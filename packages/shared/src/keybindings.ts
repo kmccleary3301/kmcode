@@ -120,6 +120,9 @@ type WhenToken =
   | { type: "lparen" }
   | { type: "rparen" };
 
+const CHAT_SCROLL_WHEN =
+  "!terminalFocus && !previewFocus && (!editableFocus || (composerFocus && !composerDraft))";
+
 export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+b", command: "sidebar.toggle" },
   { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
@@ -175,6 +178,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+n", command: "chat.newLocal", when: "!terminalFocus" },
   { key: "mod+alt+n", command: "chat.newWithoutProject", when: "!terminalFocus" },
   { key: "mod+f", command: "chat.find", when: "!terminalFocus" },
+  { key: "mod+arrowup", command: "chat.scrollToTop", when: CHAT_SCROLL_WHEN },
+  { key: "mod+arrowdown", command: "chat.scrollToBottom", when: CHAT_SCROLL_WHEN },
   { key: "mod+shift+m", command: "modelPicker.toggle", when: "!terminalFocus" },
   { key: "mod+shift+h", command: "composer.host", when: "!terminalFocus" },
   { key: "mod+shift+e", command: "composer.effort", when: "!terminalFocus" },

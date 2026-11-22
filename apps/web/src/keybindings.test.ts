@@ -956,6 +956,26 @@ describe("terminal cycling shortcuts", () => {
 });
 
 describe("resolveChatShortcutCommand", () => {
+  it.each([
+    ["ArrowUp", "chat.scrollToTop"],
+    ["ArrowDown", "chat.scrollToBottom"],
+  ])("uses Cmd+%s for reading a chat but not for editing text", (key, command) => {
+    const resolve = (context: Record<string, boolean>) =>
+      resolveChatShortcutCommand(
+        event({ key, metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context },
+      );
+
+    assert.strictEqual(resolve({}), command);
+    assert.strictEqual(resolve({ editableFocus: true, composerFocus: true }), command);
+    assert.isNull(resolve({ editableFocus: true, composerFocus: true, composerDraft: true }));
+    assert.isNull(resolve({ editableFocus: true }));
+    assert.isNull(resolve({ terminalFocus: true }));
+    assert.isNull(resolve({ previewFocus: true }));
+  });
+
   it("resolves the default Cmd/Ctrl+F thread-find shortcut and honors remapping", () => {
     const defaults = DEFAULT_RESOLVED_KEYBINDINGS;
     assert.strictEqual(

@@ -7012,7 +7012,9 @@ export default function ChatView(props: ChatViewProps) {
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end (#6519).
     requestAnimationFrame(() => {
-      void legendListRef.current?.scrollToEnd?.({ animated });
+      if (timelineScrollModeRef.current === "following-end") {
+        void legendListRef.current?.scrollToEnd?.({ animated });
+      }
     });
   }, []);
   useEffect(() => {
@@ -8428,6 +8430,7 @@ export default function ChatView(props: ChatViewProps) {
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
+      composerDraft: promptRef.current.length > 0,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
       isWeb: !isElectron,
@@ -8504,6 +8507,38 @@ export default function ChatView(props: ChatViewProps) {
         event.preventDefault();
         event.stopPropagation();
         openThreadFind();
+        return;
+      }
+
+      if (command === "chat.scrollToTop" || command === "chat.scrollToBottom") {
+        const list = legendListRef.current;
+        if (
+          !list ||
+          paintOnlyDisplayedTimeline ||
+          event.isComposing ||
+          event.keyCode === 229 ||
+          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+          (event.target !== document.body &&
+            event.target !== document.documentElement &&
+            !eventPathContainsSelector(event, '[data-t3-surface="timeline"]'))
+        )
+          return;
+
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.repeat) return;
+        if (command === "chat.scrollToTop") {
+          timelineScrollIntentRef.current = "away-from-end";
+          if (timelineRealContentOverflowsViewport(list)) {
+            cancelTimelineLiveFollowForUserNavigation();
+            composerRef.current?.collapseForTimelineScrollKey("Home");
+          }
+          void list.scrollToOffset({ offset: 0, animated: false });
+        } else {
+          timelineScrollIntentRef.current = "toward-end";
+          composerRef.current?.restoreAfterTimelineReachedEnd();
+          scrollToEnd();
+        }
         return;
       }
 
@@ -8837,6 +8872,10 @@ export default function ChatView(props: ChatViewProps) {
     closeThreadFind,
     isThreadFindActive,
     focusComposer,
+    paintOnlyDisplayedTimeline,
+    cancelTimelineLiveFollowForUserNavigation,
+    timelineRealContentOverflowsViewport,
+    scrollToEnd,
     onInterrupt,
     onToggleDiff,
     pinThread,

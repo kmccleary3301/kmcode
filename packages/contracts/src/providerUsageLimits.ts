@@ -81,9 +81,8 @@ export const ProviderUsageLimitsUpdate = Schema.Struct({
 export type ProviderUsageLimitsUpdate = typeof ProviderUsageLimitsUpdate.Type;
 
 /**
- * One account a usage-limit source reports on. `driver` is the provider the
- * account belongs to, for the icon and colour clients already have; the
- * account itself is not something this environment can run turns on.
+ * One account reported by a hub or harness. `driver` identifies the billing
+ * provider, not the harness that runs the turn.
  */
 export const UsageLimitSourceAccount = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -97,13 +96,13 @@ export const UsageLimitSourceAccount = Schema.Struct({
 export type UsageLimitSourceAccount = typeof UsageLimitSourceAccount.Type;
 
 /**
- * The published state of one configured `usageLimitSources` entry. A source
- * that could not be read keeps `error` beside an empty account list rather
- * than vanishing, so the user can see it is configured but failing.
+ * A configured hub or a provider instance reporting its underlying accounts.
+ * Keep failed sources visible instead of treating an unreadable quota as zero.
  */
 export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
-  kind: Schema.Literal("cliproxy"),
+  kind: Schema.Literals(["cliproxy", "omp"]),
+  instanceId: Schema.optional(ProviderInstanceId),
   label: TrimmedNonEmptyString,
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),

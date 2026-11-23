@@ -3,6 +3,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
@@ -1108,6 +1109,240 @@ describe("/usage-limits", () => {
     expect(
       withUsageLimitsCommands([selected], [])[0]?.slashCommands.map((command) => command.name),
     ).toEqual(["usage-limits"]);
+  });
+});
+
+describe("OMP account limits", () => {
+  const checkedAt = "2026-09-03T11:00:00.000Z";
+  const limits = { checkedAt, windows: [window] };
+  const codex = ProviderDriverKind.make("codex");
+  const omp = provider({
+    instanceId: ProviderInstanceId.make("team-omp"),
+    driver: ProviderDriverKind.make("omp"),
+  });
+  const other = { ...omp, instanceId: ProviderInstanceId.make("personal-omp") };
+  const source = (accounts: UsageLimitSourceSnapshot["accounts"]): UsageLimitSourceSnapshot => ({
+    id: UsageLimitSourceId.make("omp:team-omp"),
+    kind: "omp",
+    instanceId: omp.instanceId,
+    label: "OMP team",
+    checkedAt,
+    accounts,
+  });
+  const presentation = (label: string, ...usageLimitSources: UsageLimitSourceSnapshot[]) => ({
+    entry: { target: { label } },
+    serverConfig: { usageLimitSources },
+  });
+  const primary = {
+    id: "opaque-id",
+    driver: codex,
+    email: "person@example.com",
+    plan: "Team",
+    usageLimits: { ...limits, credentialFingerprint: "subscription-a" },
+  };
+  const zyphra = {
+    id: "opaque-configured-zyphra",
+    driver: ProviderDriverKind.make("zyphra"),
+    usageLimits: {
+      checkedAt,
+      windows: [],
+      unavailable: { reason: "unsupported" as const, message: "Check Billing for your balance." },
+      externalUsage: { label: "Zyphra Cloud Billing", url: "https://cloud.zyphra.com/billing" },
+    },
+  };
+
+  it("merges a unique email across OMP, the native instance, and a hub without redirecting redemption to OMP", () => {
+    const latest = {
+      ...primary,
+      usageLimits: {
+        ...primary.usageLimits,
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [{ ...window, usedPercent: 73 }],
+      },
+    };
+    const native = provider({
+      auth: { status: "authenticated", email: "PERSON@example.com" },
+      usageLimits: limits,
+    });
+    const hub: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy",
+      label: "Hub",
+      checkedAt,
+      accounts: [
+        {
+          ...primary,
+          id: "seat",
+          usageLimits: { ...limits, resetCredits: { availableCount: 1, nextCreditId: "banked" } },
+        },
+      ],
+    };
+    const accounts = collectLimitAccounts(
+      new Map([
+        [
+          EnvironmentId.make("a"),
+          {
+            entry: { target: { label: "Laptop" } },
+            serverConfig: { providers: [native], usageLimitSources: [source([latest]), hub] },
+          },
+        ],
+      ]),
+    );
+    expect(accounts).toHaveLength(1);
+    expect(accounts[0]).toMatchObject({
+      key: "a:codex",
+      driver: "codex",
+      plan: "Team",
+      limits: { windows: [{ usedPercent: 73 }], resetCredits: { availableCount: 1 } },
+      redeem: {
+        environmentId: "a",
+        input: { sourceId: "hub", accountId: "seat", creditId: "banked" },
+      },
+    });
+  });
+
+  it("keeps subscriptions sharing an email distinct and only shares durable identities across environments", () => {
+    const local = { id: "local-1", driver: codex, usageLimits: limits };
+    const second = {
+      ...primary,
+      id: "another-opaque-id",
+      usageLimits: { ...limits, credentialFingerprint: "subscription-b" },
+    };
+    const sources = source([primary, second, local]);
+    const accounts = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("a"), presentation("Laptop", sources)],
+        [EnvironmentId.make("b"), presentation("Desktop", sources)],
+      ]),
+    );
+    expect(accounts).toHaveLength(4);
+    expect(new Set(accounts.map((account) => account.key)).size).toBe(4);
+    expect(accounts.filter((account) => account.email === primary.email)).toHaveLength(2);
+    expect(accounts.map((account) => account.displayName)).toEqual([
+      "Codex account 1",
+      "Codex account 2",
+      "Codex account 3",
+      "Codex account 3",
+    ]);
+    expect(accounts.every((account) => account.redeem === null)).toBe(true);
+  });
+
+  it("matches an email-only report unless the same profile reports multiple accounts with that email", () => {
+    const unknown = { ...primary, usageLimits: limits };
+    const extra = { ...unknown, id: "another-local-row" };
+    const snapshots = (accounts: UsageLimitSourceSnapshot["accounts"]) =>
+      new Map([
+        [EnvironmentId.make("a"), presentation("Laptop", source(accounts))],
+        [EnvironmentId.make("b"), presentation("Desktop", source([unknown]))],
+      ]);
+    expect(collectLimitAccounts(snapshots([unknown]))).toHaveLength(1);
+    expect(collectLimitAccounts(snapshots([primary]))).toHaveLength(1);
+    expect(collectLimitAccounts(snapshots([unknown, extra]))).toHaveLength(3);
+  });
+
+  it("shows unavailable accounts by service without leaking identifiers or drawing bars", () => {
+    const silent = {
+      id: "do-not-display",
+      driver: ProviderDriverKind.make("claudeAgent"),
+      email: "private@example.com",
+      usageLimits: { checkedAt, windows: [] },
+    };
+    const input = new Map([
+      [EnvironmentId.make("a"), presentation("Laptop", source([silent, zyphra]))],
+    ]);
+    expect(collectLimitAccounts(input)).toEqual([]);
+    expect(collectLimitNotices(input)).toEqual([
+      "OMP team · Claude account 1: No limits reported.",
+    ]);
+    expect(collectExternalUsageLinks(input)).toEqual([
+      {
+        ...zyphra.usageLimits.externalUsage,
+        accounts: ["OMP team · Zyphra Cloud account 1 on Laptop"],
+        message: zyphra.usageLimits.unavailable.message,
+      },
+    ]);
+  });
+
+  it("keeps OMP billing destinations separate from native links and lists each destination once", () => {
+    const chatgpt = { label: "ChatGPT usage", url: "https://chatgpt.com/#settings/Usage" };
+    const managed = provider({
+      usageLimits: { checkedAt, windows: [], externalUsage: chatgpt },
+    });
+    const work = source([zyphra]);
+    const home = { ...work, label: "OMP home", instanceId: other.instanceId };
+    const links = collectExternalUsageLinks(
+      new Map([
+        [
+          EnvironmentId.make("a"),
+          {
+            entry: { target: { label: "Laptop" } },
+            serverConfig: { providers: [managed], usageLimitSources: [work, home] },
+          },
+        ],
+      ]),
+    );
+    expect(links.map(({ url, accounts }) => [url, accounts])).toEqual([
+      [chatgpt.url, ["codex on Laptop"]],
+      [
+        zyphra.usageLimits.externalUsage.url,
+        [
+          "OMP team · Zyphra Cloud account 1 on Laptop",
+          "OMP home · Zyphra Cloud account 1 on Laptop",
+        ],
+      ],
+    ]);
+  });
+
+  it("shows all billing drivers for the selected OMP instance, without hub branding or redeem actions", () => {
+    const credits = { ...limits, resetCredits: { availableCount: 1, nextCreditId: "ignore" } };
+    const selected = source([{ ...primary, usageLimits: credits }, zyphra]);
+    const unrelated = { ...source([]), instanceId: other.instanceId, error: "Other OMP failed." };
+    const report = collectProviderUsageLimits(
+      omp.instanceId,
+      [omp, other],
+      [selected, unrelated],
+      now,
+    );
+    expect(report?.notices).toEqual([]);
+    expect(
+      report?.accounts.map((account) => [account.driver, account.label, account.sourceLabel]),
+    ).toEqual([
+      ["codex", "OMP team · Codex account 1", "Oh My Pi"],
+      ["zyphra", "OMP team · Zyphra Cloud account 1", "Oh My Pi"],
+    ]);
+    expect(report?.accounts[0]?.email).toBe(primary.email);
+    expect(report?.accounts[1]?.limits).toEqual(zyphra.usageLimits);
+    expect(
+      report?.accounts.every((account) => !account.instanceId && !account.resetCreditInput),
+    ).toBe(true);
+    const pooled = collectLimitAccounts(
+      new Map([[EnvironmentId.make("a"), presentation("Laptop", selected)]]),
+    );
+    expect(pooled[0]?.redeem).toBeNull();
+  });
+
+  it("advertises empty and failed OMP reads only on the owning instance", () => {
+    const empty = source([]);
+    const failure = { ...empty, error: "OMP usage unavailable." };
+    const pi = provider({
+      instanceId: ProviderInstanceId.make("pi"),
+      driver: ProviderDriverKind.make("pi"),
+    });
+    const providers = [omp, other, provider({}), pi];
+    const commands = withUsageLimitsCommands(providers, [failure]);
+    expect(commands.map((provider) => provider.slashCommands.length)).toEqual([1, 0, 0, 0]);
+    expect(collectProviderUsageLimits(omp.instanceId, providers, [empty], now)?.notices).toEqual([
+      "OMP team: No accounts reported.",
+    ]);
+    expect(collectProviderUsageLimits(omp.instanceId, providers, [failure], now)?.notices).toEqual([
+      "OMP team: OMP usage unavailable.",
+    ]);
+    expect(collectProviderUsageLimits(other.instanceId, providers, [failure], now)).toBeNull();
+    expect(sameUsageLimitCommandCoverage([empty], [failure])).toBe(true);
+    expect(sameUsageLimitCommandCoverage([failure], [source([primary])])).toBe(true);
+    expect(
+      sameUsageLimitCommandCoverage([failure], [{ ...failure, instanceId: other.instanceId }]),
+    ).toBe(false);
   });
 });
 

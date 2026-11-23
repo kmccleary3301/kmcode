@@ -54,7 +54,7 @@ export function ComposerUsageLimits({
               driver={account.driver}
               label={driverLabel}
               // Siblings need telling apart: a custom instance without a name shows its
-              // id, and a pooled account shows its hub and account id.
+              // id, and a source account shows its source and account label.
               instanceLabel={
                 account.instanceId
                   ? account.displayName?.trim() ||
@@ -63,6 +63,7 @@ export function ComposerUsageLimits({
                       : driverLabel)
                   : account.label
               }
+              email={account.instanceId ? undefined : account.email}
               detail={account.plan}
               limits={account.limits}
               now={now}

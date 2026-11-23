@@ -2352,13 +2352,6 @@ const layerWsRpc = (
                 { concurrency: "unbounded", discard: true },
               );
             }
-            // An untargeted refresh is "re-read everything's status", which
-            // includes quota from configured usage-limit sources. Awaited,
-            // not forked: the RPC scope closes on return and would
-            // interrupt a fork before the hub answered.
-            if (input.instanceId === undefined) {
-              yield* usageLimitSources.refresh;
-            }
             let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
               ? providerRegistry.refreshWorkspaceSnapshot({
                   instanceId: input.instanceId,
@@ -2368,6 +2361,9 @@ const layerWsRpc = (
               : input.instanceId !== undefined
                 ? providerRegistry.refreshInstance(input.instanceId)
                 : providerRegistry.refresh();
+            // Read account sources after discovery: OMP's catalog identifies
+            // configured billing providers that don't publish quota windows.
+            if (input.instanceId === undefined) yield* usageLimitSources.refresh;
             if (input.refreshModels) {
               const instances = yield* providerInstances.listInstances;
               for (const instance of instances) {

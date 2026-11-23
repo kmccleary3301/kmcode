@@ -6,6 +6,7 @@ import {
   resolveCodexArtifactTemplate,
   type CodexArtifactTemplate,
 } from "@t3tools/client-runtime/codex-artifact-templates";
+import { isMarkdownFileLinkLabel } from "@t3tools/client-runtime/markdown-links";
 import type { Block, InlineNode } from "@stream-mdx/core";
 import type { InlineExtension } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
@@ -349,6 +350,7 @@ function spacedPathDestinationEnd(source: string, start: number): number {
 function createSpacedPathLinkExtension(): InlineExtension {
   return {
     name: "spaced-path-link",
+    isLiteralLinkLabel: isMarkdownFileLinkLabel,
     lezer: {
       parseInline: [
         {

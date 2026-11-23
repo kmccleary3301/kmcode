@@ -1,228 +1,754 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index a75d1f370f8e2e9b55a06a63df32275d4d539f14..e150fe8b95db0e78c0c71c02bc04e2c2bcf5939a 100644
+index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc3ebcf937 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
-@@ -3651,7 +3651,7 @@ function createMathExtension(singleDollar = "permissive") {
-           if (!isDisplay && singleDollar === "currency-safe") {
-             let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
-             if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
--              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
-+              return -1;
+@@ -1,4 +1,5 @@
+ "use strict";
++var mathScopes = require("./math-scopes.cjs");
+ var __create = Object.create;
+ var __defProp = Object.defineProperty;
+ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+@@ -3611,7 +3612,8 @@
+ };
+ 
+ // src/inline/math-extension.ts
+-function createMathExtension(singleDollar = "permissive") {
++function createMathExtension(singleDollar, owner) {
++  const contexts = new WeakMap();
+   return {
+     defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
+     parseInline: [
+@@ -3621,38 +3623,17 @@
+         parse(cx, next, pos) {
+           if (next !== 36)
+             return -1;
+-          let isDisplay = cx.char(pos + 1) === 36, delimLen = isDisplay ? 2 : 1, close = -1, crossedInlineLine = !1;
+-          for (let i = pos + delimLen; i < cx.end; i++) {
+-            let ch = cx.char(i);
+-            if (!isDisplay && (ch === 10 || ch === 13)) {
+-              crossedInlineLine = !0;
+-              break;
+-            }
+-            if (ch === 92) {
+-              i++;
+-              continue;
+-            }
+-            if (ch === 36)
+-              if (isDisplay) {
+-                if (cx.char(i + 1) === 36) {
+-                  close = i;
+-                  break;
+-                }
+-              } else {
+-                close = i;
+-                break;
+-              }
++          let scopes = contexts.get(cx);
++          if (scopes === undefined) {
++            scopes = owner.getMathScopes(cx.text);
++            contexts.set(cx, scopes);
            }
+-          if (close === -1)
+-            return (isDisplay || !crossedInlineLine) && reportUnfinishedNativeToken(cx, pos), -1;
+-          if (close === pos + delimLen)
++          const local = pos - cx.offset, match = mathScopes.span(cx.text, local, cx.text.length, scopes, singleDollar === "currency-safe");
++          if (match <= 0) {
++            if (match === 0) reportUnfinishedNativeToken(cx, pos);
+             return -1;
+-          let end = close + delimLen;
+-          if (!isDisplay && singleDollar === "currency-safe") {
+-            let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
+-            if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
+-              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
+           }
++          const isDisplay = cx.char(pos + 1) === 36, end = cx.offset + match;
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
-@@ -4556,7 +4556,22 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+         }
+@@ -3968,14 +3949,29 @@
+     let extension = compileSyntaxRuleToExtension(rule);
+     this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
+   }
++  getMathScopes(text) {
++    if (!text.includes("$") || !/[\[\x60<:\\]/.test(text)) return null;
++    const parser = this.mathStructureParser ??= this.lezerParser.configure({ remove: ["Math"] });
++    const previous = getActiveReferencePredicate();
++    const refs = this.references;
++    const href = raw => {
++      const key = normalizeLinkLabel(raw);
++      return (refs instanceof Map ? refs.get(key) : refs?.[key])?.href;
++    };
++    if (!previous) setActiveReferencePredicate(raw => href(raw) !== undefined);
++    try { return mathScopes.collect(parser, text, this.literalMathLabel, href); }
++    finally { if (!previous) setActiveReferencePredicate(previous); }
++  }
+   rebuildParser() {
++    this.mathStructureParser = undefined;
++    this.literalMathLabel = this.extensions.find(ext => ext.isLiteralLinkLabel)?.isLiteralLinkLabel;
+     let lezerConfigs = [
+       import_markdown2.GFM,
+       FtpAutolink,
+       referenceGuardExtension,
+       HtmlCommentCompatibility
+     ];
+-    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive"));
++    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive", this));
+     let extensionsByName = {};
+     this.customInlineParserNames.clear(), this.inlineSettlements.clear();
+     let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
+@@ -4485,10 +4481,10 @@
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -4551,12 +4547,10 @@
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
      stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
-   }, shouldOpenInlineMath = (index) => {
-     let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
 -    return !/\d/.test(next);
-+    if (!/\d/.test(next))
-+      return !0;
-+    for (let j = index + 1; j < scanEnd; j += 1) {
-+      let ch = content.charCodeAt(j);
-+      if (ch === 10 || ch === 13)
-+        return !1;
-+      if (ch === 92) {
-+        j += 1;
-+        continue;
-+      }
-+      if (ch === 36) {
-+        let before = content.charCodeAt(j - 1), after = content.charCodeAt(j + 1);
-+        return before !== 32 && before !== 9 && before !== 44 && !(after >= 48 && after <= 57);
-+      }
-+    }
-+    return !1;
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -4564,6 +4579,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -4564,6 +4558,7 @@
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
-+    let open = stack[stack.length - 1];
-+    if (open === "code" && code !== 96)
-+      continue;
-+    if (enableMath && (open === "math-inline" || open === "math-display")) {
-+      if (code === 92) {
-+        i += 1;
-+        continue;
-+      }
-+      if (code !== 36 || open === "math-display" && content.charCodeAt(i + 1) !== 36)
-+        continue;
-+    }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
      if (code === 96) {
        toggleToken("code");
        continue;
+@@ -4576,7 +4571,17 @@
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -5097,7 +5102,7 @@
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 0f4dc14cc15361547a2e258707b5e483d9e00815..dd3676aa1615de168e22cb19997dcf6e9e69c4dd 100644
+index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616cabbf02141 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
-@@ -3510,7 +3510,7 @@ function createMathExtension(singleDollar = "permissive") {
-           if (!isDisplay && singleDollar === "currency-safe") {
-             let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
-             if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
--              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
-+              return -1;
+@@ -1,3 +1,4 @@
++import mathScopes from "./math-scopes.cjs";
+ // src/types.ts
+ var STREAM_MDX_SCHEMA_VERSION = "2.0", LANGUAGE_ALIASES = {
+   ts: "typescript",
+@@ -3470,7 +3471,8 @@
+ };
+ 
+ // src/inline/math-extension.ts
+-function createMathExtension(singleDollar = "permissive") {
++function createMathExtension(singleDollar, owner) {
++  const contexts = new WeakMap();
+   return {
+     defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
+     parseInline: [
+@@ -3480,38 +3482,17 @@
+         parse(cx, next, pos) {
+           if (next !== 36)
+             return -1;
+-          let isDisplay = cx.char(pos + 1) === 36, delimLen = isDisplay ? 2 : 1, close = -1, crossedInlineLine = !1;
+-          for (let i = pos + delimLen; i < cx.end; i++) {
+-            let ch = cx.char(i);
+-            if (!isDisplay && (ch === 10 || ch === 13)) {
+-              crossedInlineLine = !0;
+-              break;
+-            }
+-            if (ch === 92) {
+-              i++;
+-              continue;
+-            }
+-            if (ch === 36)
+-              if (isDisplay) {
+-                if (cx.char(i + 1) === 36) {
+-                  close = i;
+-                  break;
+-                }
+-              } else {
+-                close = i;
+-                break;
+-              }
++          let scopes = contexts.get(cx);
++          if (scopes === undefined) {
++            scopes = owner.getMathScopes(cx.text);
++            contexts.set(cx, scopes);
            }
+-          if (close === -1)
+-            return (isDisplay || !crossedInlineLine) && reportUnfinishedNativeToken(cx, pos), -1;
+-          if (close === pos + delimLen)
++          const local = pos - cx.offset, match = mathScopes.span(cx.text, local, cx.text.length, scopes, singleDollar === "currency-safe");
++          if (match <= 0) {
++            if (match === 0) reportUnfinishedNativeToken(cx, pos);
+             return -1;
+-          let end = close + delimLen;
+-          if (!isDisplay && singleDollar === "currency-safe") {
+-            let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
+-            if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
+-              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
+           }
++          const isDisplay = cx.char(pos + 1) === 36, end = cx.offset + match;
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
-@@ -4415,7 +4415,22 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+         }
+@@ -3827,14 +3808,29 @@
+     let extension = compileSyntaxRuleToExtension(rule);
+     this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
+   }
++  getMathScopes(text) {
++    if (!text.includes("$") || !/[\[\x60<:\\]/.test(text)) return null;
++    const parser = this.mathStructureParser ??= this.lezerParser.configure({ remove: ["Math"] });
++    const previous = getActiveReferencePredicate();
++    const refs = this.references;
++    const href = raw => {
++      const key = normalizeLinkLabel(raw);
++      return (refs instanceof Map ? refs.get(key) : refs?.[key])?.href;
++    };
++    if (!previous) setActiveReferencePredicate(raw => href(raw) !== undefined);
++    try { return mathScopes.collect(parser, text, this.literalMathLabel, href); }
++    finally { if (!previous) setActiveReferencePredicate(previous); }
++  }
+   rebuildParser() {
++    this.mathStructureParser = undefined;
++    this.literalMathLabel = this.extensions.find(ext => ext.isLiteralLinkLabel)?.isLiteralLinkLabel;
+     let lezerConfigs = [
+       GFM,
+       FtpAutolink,
+       referenceGuardExtension,
+       HtmlCommentCompatibility
+     ];
+-    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive"));
++    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive", this));
+     let extensionsByName = {};
+     this.customInlineParserNames.clear(), this.inlineSettlements.clear();
+     let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
+@@ -4344,10 +4340,10 @@
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -4410,12 +4406,10 @@
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
      stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
-   }, shouldOpenInlineMath = (index) => {
-     let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
 -    return !/\d/.test(next);
-+    if (!/\d/.test(next))
-+      return !0;
-+    for (let j = index + 1; j < scanEnd; j += 1) {
-+      let ch = content.charCodeAt(j);
-+      if (ch === 10 || ch === 13)
-+        return !1;
-+      if (ch === 92) {
-+        j += 1;
-+        continue;
-+      }
-+      if (ch === 36) {
-+        let before = content.charCodeAt(j - 1), after = content.charCodeAt(j + 1);
-+        return before !== 32 && before !== 9 && before !== 44 && !(after >= 48 && after <= 57);
-+      }
-+    }
-+    return !1;
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -4423,6 +4438,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -4423,6 +4417,7 @@
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
-+    let open = stack[stack.length - 1];
-+    if (open === "code" && code !== 96)
-+      continue;
-+    if (enableMath && (open === "math-inline" || open === "math-display")) {
-+      if (code === 92) {
-+        i += 1;
-+        continue;
-+      }
-+      if (code !== 36 || open === "math-display" && content.charCodeAt(i + 1) !== 36)
-+        continue;
-+    }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
      if (code === 96) {
        toggleToken("code");
        continue;
+@@ -4435,7 +4430,17 @@
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -4956,7 +4961,7 @@
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {
 diff --git a/dist/inline-parser.cjs b/dist/inline-parser.cjs
-index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..7e28b09f92deb88ad3f07c3e23e221c1a0f03e92 100644
+index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..eaa15e53e87b41cfd867ff39a7806257fccbf722 100644
 --- a/dist/inline-parser.cjs
 +++ b/dist/inline-parser.cjs
-@@ -1144,7 +1144,7 @@ function createMathExtension(singleDollar = "permissive") {
-           if (!isDisplay && singleDollar === "currency-safe") {
-             let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
-             if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
--              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
-+              return -1;
+@@ -1,4 +1,5 @@
+ "use strict";
++var mathScopes = require("./math-scopes.cjs");
+ var __create = Object.create;
+ var __defProp = Object.defineProperty;
+ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+@@ -1104,7 +1105,8 @@
+ };
+ 
+ // src/inline/math-extension.ts
+-function createMathExtension(singleDollar = "permissive") {
++function createMathExtension(singleDollar, owner) {
++  const contexts = new WeakMap();
+   return {
+     defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
+     parseInline: [
+@@ -1114,38 +1116,17 @@
+         parse(cx, next, pos) {
+           if (next !== 36)
+             return -1;
+-          let isDisplay = cx.char(pos + 1) === 36, delimLen = isDisplay ? 2 : 1, close = -1, crossedInlineLine = !1;
+-          for (let i = pos + delimLen; i < cx.end; i++) {
+-            let ch = cx.char(i);
+-            if (!isDisplay && (ch === 10 || ch === 13)) {
+-              crossedInlineLine = !0;
+-              break;
+-            }
+-            if (ch === 92) {
+-              i++;
+-              continue;
+-            }
+-            if (ch === 36)
+-              if (isDisplay) {
+-                if (cx.char(i + 1) === 36) {
+-                  close = i;
+-                  break;
+-                }
+-              } else {
+-                close = i;
+-                break;
+-              }
++          let scopes = contexts.get(cx);
++          if (scopes === undefined) {
++            scopes = owner.getMathScopes(cx.text);
++            contexts.set(cx, scopes);
            }
+-          if (close === -1)
+-            return (isDisplay || !crossedInlineLine) && reportUnfinishedNativeToken(cx, pos), -1;
+-          if (close === pos + delimLen)
++          const local = pos - cx.offset, match = mathScopes.span(cx.text, local, cx.text.length, scopes, singleDollar === "currency-safe");
++          if (match <= 0) {
++            if (match === 0) reportUnfinishedNativeToken(cx, pos);
+             return -1;
+-          let end = close + delimLen;
+-          if (!isDisplay && singleDollar === "currency-safe") {
+-            let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
+-            if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
+-              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
+           }
++          const isDisplay = cx.char(pos + 1) === 36, end = cx.offset + match;
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
+         }
+@@ -1461,14 +1442,29 @@
+     let extension = compileSyntaxRuleToExtension(rule);
+     this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
+   }
++  getMathScopes(text) {
++    if (!text.includes("$") || !/[\[\x60<:\\]/.test(text)) return null;
++    const parser = this.mathStructureParser ??= this.lezerParser.configure({ remove: ["Math"] });
++    const previous = getActiveReferencePredicate();
++    const refs = this.references;
++    const href = raw => {
++      const key = normalizeLinkLabel(raw);
++      return (refs instanceof Map ? refs.get(key) : refs?.[key])?.href;
++    };
++    if (!previous) setActiveReferencePredicate(raw => href(raw) !== undefined);
++    try { return mathScopes.collect(parser, text, this.literalMathLabel, href); }
++    finally { if (!previous) setActiveReferencePredicate(previous); }
++  }
+   rebuildParser() {
++    this.mathStructureParser = undefined;
++    this.literalMathLabel = this.extensions.find(ext => ext.isLiteralLinkLabel)?.isLiteralLinkLabel;
+     let lezerConfigs = [
+       import_markdown2.GFM,
+       FtpAutolink,
+       referenceGuardExtension,
+       HtmlCommentCompatibility
+     ];
+-    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive"));
++    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive", this));
+     let extensionsByName = {};
+     this.customInlineParserNames.clear(), this.inlineSettlements.clear();
+     let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
 diff --git a/dist/inline-parser.mjs b/dist/inline-parser.mjs
-index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..7aafa68aa32f7cfb209c658d1badd1bfbf970573 100644
+index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..04415a2516ec5df024e1dcafc6b63600f3e15d7e 100644
 --- a/dist/inline-parser.mjs
 +++ b/dist/inline-parser.mjs
-@@ -1117,7 +1117,7 @@ function createMathExtension(singleDollar = "permissive") {
-           if (!isDisplay && singleDollar === "currency-safe") {
-             let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
-             if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
--              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
-+              return -1;
+@@ -1,3 +1,4 @@
++import mathScopes from "./math-scopes.cjs";
+ // src/inline-parser.ts
+ import { GFM, parser as baseParser } from "@lezer/markdown";
+ 
+@@ -1077,7 +1078,8 @@
+ };
+ 
+ // src/inline/math-extension.ts
+-function createMathExtension(singleDollar = "permissive") {
++function createMathExtension(singleDollar, owner) {
++  const contexts = new WeakMap();
+   return {
+     defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
+     parseInline: [
+@@ -1087,38 +1089,17 @@
+         parse(cx, next, pos) {
+           if (next !== 36)
+             return -1;
+-          let isDisplay = cx.char(pos + 1) === 36, delimLen = isDisplay ? 2 : 1, close = -1, crossedInlineLine = !1;
+-          for (let i = pos + delimLen; i < cx.end; i++) {
+-            let ch = cx.char(i);
+-            if (!isDisplay && (ch === 10 || ch === 13)) {
+-              crossedInlineLine = !0;
+-              break;
+-            }
+-            if (ch === 92) {
+-              i++;
+-              continue;
+-            }
+-            if (ch === 36)
+-              if (isDisplay) {
+-                if (cx.char(i + 1) === 36) {
+-                  close = i;
+-                  break;
+-                }
+-              } else {
+-                close = i;
+-                break;
+-              }
++          let scopes = contexts.get(cx);
++          if (scopes === undefined) {
++            scopes = owner.getMathScopes(cx.text);
++            contexts.set(cx, scopes);
            }
+-          if (close === -1)
+-            return (isDisplay || !crossedInlineLine) && reportUnfinishedNativeToken(cx, pos), -1;
+-          if (close === pos + delimLen)
++          const local = pos - cx.offset, match = mathScopes.span(cx.text, local, cx.text.length, scopes, singleDollar === "currency-safe");
++          if (match <= 0) {
++            if (match === 0) reportUnfinishedNativeToken(cx, pos);
+             return -1;
+-          let end = close + delimLen;
+-          if (!isDisplay && singleDollar === "currency-safe") {
+-            let openingCharacter = cx.char(pos + 1), closingCharacter = cx.char(close - 1), openingWhitespace = openingCharacter === 32 || openingCharacter === 9 || openingCharacter === 44, closingWhitespace = closingCharacter === 32 || closingCharacter === 9 || closingCharacter === 44, followingCharacter = cx.char(end), closesBeforeAmount = followingCharacter >= 48 && followingCharacter <= 57;
+-            if (openingWhitespace || openingWhitespace !== closingWhitespace || closesBeforeAmount)
+-              return cx.addElement(cx.elt("RejectedInlineMath", pos, end));
+           }
++          const isDisplay = cx.char(pos + 1) === 36, end = cx.offset + match;
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
+         }
+@@ -1434,14 +1415,29 @@
+     let extension = compileSyntaxRuleToExtension(rule);
+     this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
+   }
++  getMathScopes(text) {
++    if (!text.includes("$") || !/[\[\x60<:\\]/.test(text)) return null;
++    const parser = this.mathStructureParser ??= this.lezerParser.configure({ remove: ["Math"] });
++    const previous = getActiveReferencePredicate();
++    const refs = this.references;
++    const href = raw => {
++      const key = normalizeLinkLabel(raw);
++      return (refs instanceof Map ? refs.get(key) : refs?.[key])?.href;
++    };
++    if (!previous) setActiveReferencePredicate(raw => href(raw) !== undefined);
++    try { return mathScopes.collect(parser, text, this.literalMathLabel, href); }
++    finally { if (!previous) setActiveReferencePredicate(previous); }
++  }
+   rebuildParser() {
++    this.mathStructureParser = undefined;
++    this.literalMathLabel = this.extensions.find(ext => ext.isLiteralLinkLabel)?.isLiteralLinkLabel;
+     let lezerConfigs = [
+       GFM,
+       FtpAutolink,
+       referenceGuardExtension,
+       HtmlCommentCompatibility
+     ];
+-    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive"));
++    this.enableMath && lezerConfigs.push(createMathExtension(this.mathOptions?.singleDollar ?? "permissive", this));
+     let extensionsByName = {};
+     this.customInlineParserNames.clear(), this.inlineSettlements.clear();
+     let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
 diff --git a/dist/streaming/inline-streaming.cjs b/dist/streaming/inline-streaming.cjs
-index ccc9ccc82b1941bfded7596b0411c0394b9bdcd1..60c501749fea421402f4032088d033b1cc0559b9 100644
+index ccc9ccc82b1941bfded7596b0411c0394b9bdcd1..1d1fbe1895f7da030e7d2febb39f9244fbe97aa6 100644
 --- a/dist/streaming/inline-streaming.cjs
 +++ b/dist/streaming/inline-streaming.cjs
-@@ -396,7 +396,22 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -1,4 +1,5 @@
+ "use strict";
++var mathScopes = require("../math-scopes.cjs");
+ var __defProp = Object.defineProperty;
+ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+ var __getOwnPropNames = Object.getOwnPropertyNames;
+@@ -325,10 +326,10 @@
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -391,12 +392,10 @@
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
      stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
-   }, shouldOpenInlineMath = (index) => {
-     let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
 -    return !/\d/.test(next);
-+    if (!/\d/.test(next))
-+      return !0;
-+    for (let j = index + 1; j < scanEnd; j += 1) {
-+      let ch = content.charCodeAt(j);
-+      if (ch === 10 || ch === 13)
-+        return !1;
-+      if (ch === 92) {
-+        j += 1;
-+        continue;
-+      }
-+      if (ch === 36) {
-+        let before = content.charCodeAt(j - 1), after = content.charCodeAt(j + 1);
-+        return before !== 32 && before !== 9 && before !== 44 && !(after >= 48 && after <= 57);
-+      }
-+    }
-+    return !1;
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -404,6 +419,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -404,6 +403,7 @@
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
-+    let open = stack[stack.length - 1];
-+    if (open === "code" && code !== 96)
-+      continue;
-+    if (enableMath && (open === "math-inline" || open === "math-display")) {
-+      if (code === 92) {
-+        i += 1;
-+        continue;
-+      }
-+      if (code !== 36 || open === "math-display" && content.charCodeAt(i + 1) !== 36)
-+        continue;
-+    }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
      if (code === 96) {
        toggleToken("code");
        continue;
+@@ -416,7 +416,17 @@
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -937,7 +947,7 @@
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {
 diff --git a/dist/streaming/inline-streaming.mjs b/dist/streaming/inline-streaming.mjs
-index a335ef099113caa3c3aeb8c131196cd6e47448b0..2fcd63719e6c24238d43772f49f50ed9c798d354 100644
+index a335ef099113caa3c3aeb8c131196cd6e47448b0..3038b8eb0bad26682eafa2f456aefedb6e6a6c89 100644
 --- a/dist/streaming/inline-streaming.mjs
 +++ b/dist/streaming/inline-streaming.mjs
-@@ -367,7 +367,22 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -1,3 +1,4 @@
++import mathScopes from "../math-scopes.cjs";
+ // src/streaming/math-tail-shadow.ts
+ function analyzeMathTailShadowReport(input) {
+   let raw = input.raw, mode = input.surface === "math-block" ? "display" : "inline", family = classifyMathFamily(raw, input.surface, input.notes), unsupportedReason = resolveUnsupportedReason(input.notes, input.downgradeReason, family), liveCandidateId = input.candidateId ?? (input.decision === "repair" ? "repair-candidate" : "raw-fallback"), candidates = buildCandidates(raw, family, input, liveCandidateId), preferredCandidate = candidates.find((entry) => entry.accepted) ?? candidates[candidates.length - 1];
+@@ -296,10 +297,10 @@
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -362,12 +363,10 @@
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
      stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
-   }, shouldOpenInlineMath = (index) => {
-     let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
 -    return !/\d/.test(next);
-+    if (!/\d/.test(next))
-+      return !0;
-+    for (let j = index + 1; j < scanEnd; j += 1) {
-+      let ch = content.charCodeAt(j);
-+      if (ch === 10 || ch === 13)
-+        return !1;
-+      if (ch === 92) {
-+        j += 1;
-+        continue;
-+      }
-+      if (ch === 36) {
-+        let before = content.charCodeAt(j - 1), after = content.charCodeAt(j + 1);
-+        return before !== 32 && before !== 9 && before !== 44 && !(after >= 48 && after <= 57);
-+      }
-+    }
-+    return !1;
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -375,6 +390,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+@@ -375,6 +374,7 @@
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
-+    let open = stack[stack.length - 1];
-+    if (open === "code" && code !== 96)
-+      continue;
-+    if (enableMath && (open === "math-inline" || open === "math-display")) {
-+      if (code === 92) {
-+        i += 1;
-+        continue;
-+      }
-+      if (code !== 36 || open === "math-display" && content.charCodeAt(i + 1) !== 36)
-+        continue;
-+    }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
      if (code === 96) {
        toggleToken("code");
        continue;
+@@ -387,7 +387,17 @@
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -908,7 +918,7 @@
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {
+diff --git a/dist/inline-parser-BT9n_UxF.d.cts b/dist/inline-parser-BT9n_UxF.d.cts
+index 9e9d2d5adf0e439b18662fcd922ab55ffa935482..e09bf471cc4a0f6ba298a82aa6eef68b889446e0 100644
+--- a/dist/inline-parser-BT9n_UxF.d.cts
++++ b/dist/inline-parser-BT9n_UxF.d.cts
+@@ -14,6 +14,7 @@
+ }
+ type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
+ interface InlineExtension {
++    isLiteralLinkLabel?: (label: string, href: string) => boolean;
+     name: string;
+     lezer: MarkdownConfig;
+     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
+diff --git a/dist/inline-parser-C8u7l0fn.d.ts b/dist/inline-parser-C8u7l0fn.d.ts
+index 7e4539c66fec5b4ad5601832bb380287c4b1fd1e..71b417734c891dab674b38e0a61eb867cfcbab9f 100644
+--- a/dist/inline-parser-C8u7l0fn.d.ts
++++ b/dist/inline-parser-C8u7l0fn.d.ts
+@@ -14,6 +14,7 @@
+ }
+ type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
+ interface InlineExtension {
++    isLiteralLinkLabel?: (label: string, href: string) => boolean;
+     name: string;
+     lezer: MarkdownConfig;
+     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
+diff --git a/dist/math-scopes.cjs b/dist/math-scopes.cjs
+new file mode 100644
+index 0000000000000000000000000000000000000000..83b3a93f55a417dbbfd3ab20cbc279a2bb1c0527
+--- /dev/null
++++ b/dist/math-scopes.cjs
+@@ -0,0 +1,59 @@
++"use strict";
++
++// Only track dollars: zero is prose, -1 is literal, and a positive value is
++// the closing offset of the specific link/image label that owns this dollar.
++function collect(parser, text, literalLabel, referenceHref) {
++  const scopes = new Map();
++  const name = node => parser.nodeSet.types[node.type].name;
++  function mark(from, to, scope) {
++    for (let i = from; i < to; i++) if (text.charCodeAt(i) === 36) scopes.set(i, scope);
++  }
++  function visit(node) {
++    switch (name(node)) {
++      case "InlineCode": case "Escape": case "URL": case "Autolink": case "LinkTitle": case "LinkLabel":
++        mark(node.from, node.to, -1);
++        return;
++      case "Link": case "Image": {
++        const open = node.children[0];
++        const close = node.children.find(c => name(c) === "LinkMark" && text[c.from] === "]");
++        if (!close) break;
++        const raw = text.slice(open.to, close.from);
++        if (raw.includes("$")) {
++          const url = node.children.find(c => name(c) === "URL");
++          const ref = node.children.find(c => name(c) === "LinkLabel");
++          const href = url ? text.slice(url.from, url.to) : referenceHref(ref && text.slice(ref.from + 1, ref.to - 1) || raw);
++          mark(open.to, close.from, href && literalLabel?.(raw, href) ? -1 : close.from);
++        }
++        mark(close.from, node.to, -1);
++        // Nested code and images have narrower scopes than their parent label.
++        for (const child of node.children) if (child.from < close.from) visit(child);
++        return;
++      }
++    }
++    for (const child of node.children) visit(child);
++  }
++  for (const node of parser.parseInline(text, 0)) visit(node);
++  return scopes;
++}
++
++// The parser and provisional lookahead must agree on the same delimiter. A
++// positive return consumes a complete span; 0 can still complete; -1 is literal.
++function span(text, start, limit, scopes, currencySafe) {
++  const scope = scopes?.get(start) ?? 0;
++  if (scope < 0) return -1;
++  const display = text[start + 1] === "$", width = display ? 2 : 1;
++  const stop = scope || limit;
++  for (let i = start + width; i < stop; i++) {
++    const c = text[i];
++    if (!display && (c === "\n" || c === "\r")) return -1;
++    if (c === "\\") { i++; continue; }
++    if (c !== "$" || (display && text[i + 1] !== "$")) continue;
++    if (i === start + width || (scopes?.get(i) ?? 0) !== scope) return -1;
++    const end = i + width;
++    if (!display && currencySafe && (/[ \t,]/.test(text[start + 1]) || /[ \t,]/.test(text[i - 1]) || /[0-9]/.test(text[end] || ""))) return -1;
++    return end;
++  }
++  return scope ? -1 : 0;
++}
++
++module.exports = { collect, span };

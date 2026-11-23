@@ -42,9 +42,9 @@ without replaying its transitions.
 
 ## Transcript
 
-Web and desktop typeset math written between `$$` delimiters: inline in a sentence, or as a
-display block on its own lines. A single `$` stays literal, so prices and `$skill` mentions are
-unaffected. Put diagrams in `mermaid` or `svg` fences. Graphics render once the message finishes
+Web and desktop typeset inline math between `$` delimiters and display math between `$$` on their
+own lines. Math in a Markdown link must open and close within the label; a `$` in the destination
+is part of the path. Put diagrams in `mermaid` or `svg` fences. Graphics render once the message finishes
 streaming; use the source toggle to inspect their markup. Mermaid diagrams follow the light or dark
 theme unless the diagram sets its own. A graphic that does not parse keeps its source.
 Model-authored SVG renders as an isolated image, never inside the application page. A table whose

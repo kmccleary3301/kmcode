@@ -1695,6 +1695,123 @@ describe("ChatMarkdown math and graphics safety", () => {
     expect(markdown?.textContent).toContain("Between $5 and");
   });
 
+  it("links files whose names contain `$` instead of typesetting the path", async () => {
+    const routes = "/tmp/project/apps/web/src/routes";
+    const document = await renderChatMarkdownDocument(
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={`See [projects.$projectKey.tsx](${routes}/projects.$projectKey.tsx) and [_chat.$environmentId.$threadId.tsx](${routes}/_chat.$environmentId.$threadId.tsx), which cost $x^2$.`}
+      />,
+    );
+    const markdown = document.querySelector('[data-t3-part="markdown"]');
+
+    expect(
+      Array.from(
+        markdown?.querySelectorAll(".chat-markdown-file-link") ?? [],
+        (chip) => chip.textContent,
+      ),
+    ).toEqual(["projects.$projectKey.tsx", "_chat.$environmentId.$threadId.tsx"]);
+    expect(markdown?.querySelectorAll("math")).toHaveLength(1);
+    expect(markdown?.querySelectorAll("math msup")).toHaveLength(1);
+  });
+
+  it.each([false, true])(
+    "keeps math inside link labels even when the destination contains dollars (streaming=%s)",
+    async (isStreaming) => {
+      const text = [
+        "[ref$.]: /tmp/guide.md",
+        "Open [draft$.tsx](/tmp/draft$.tsx), [notes$$.md](/tmp/notes$$.md), or [guide$][ref$.].",
+        "See [$f[x](y)$](#plot) for the $n$th term.",
+        "End of examples.",
+      ].join("\n\n");
+      const document = await renderChatMarkdownDocument(
+        <ChatMarkdown
+          cwd="/tmp"
+          environmentId={EnvironmentId.make("env-math-links")}
+          text={text}
+          isStreaming={isStreaming}
+        />,
+        "End of examples.",
+      );
+
+      const links = [...document.querySelectorAll("a.chat-markdown-file-link")];
+      expect(links.map((link) => link.getAttribute("href"))).toEqual([
+        "/tmp/draft$.tsx",
+        "/tmp/notes$$.md",
+        "/tmp/guide.md",
+      ]);
+      expect(links[0]?.textContent).toBe("draft$.tsx");
+      const plot = document.querySelector('a[href="#plot"] math annotation');
+      expect(plot?.textContent).toBe("f[x](y)");
+      expect(
+        Array.from(document.querySelectorAll("math annotation"), (node) => node.textContent),
+      ).toEqual(["f[x](y)", "n"]);
+    },
+  );
+
+  it("keeps prose currency and filename dollars literal without disabling label math", async () => {
+    const name = "route.$x$th.tsx";
+    const path = `/tmp/${name}`;
+    const fileLink = `[${name}](${path})`;
+    const text = [
+      "It costs $5. Open [source](/tmp/draft$.tsx).",
+      `${fileLink}[Read \`]\` for the $n$th term](${path})`,
+    ].join("\n\n");
+    const document = await renderChatMarkdownDocument(
+      <ChatMarkdown cwd="/tmp" environmentId={EnvironmentId.make("env-math-links")} text={text} />,
+    );
+
+    expect(document.querySelector("p")?.textContent).toContain("It costs $5. Open");
+    expect(document.querySelector('a[href="/tmp/draft$.tsx"]')).not.toBeNull();
+    const [chip, describedChip] = document.querySelectorAll(
+      `a.chat-markdown-file-link[href="${path}"]`,
+    );
+    expect(chip?.textContent).toBe(name);
+    expect(chip?.getAttribute("data-markdown-copy")).toBe(fileLink);
+    const description = describedChip?.closest("span[data-markdown-copy]");
+    expect(description?.querySelector("code")?.textContent).toBe("]");
+    expect(description?.querySelector("math annotation")?.textContent).toBe("n");
+    expect(document.querySelectorAll("math")).toHaveLength(1);
+  });
+
+  it("renders a dollar in the destination before the streaming paragraph is finalized", async () => {
+    const path = "/tmp/routes/$thread.tsx";
+    const text = `Open [source](${path}).`;
+    const assertLink = (root: ParentNode) => {
+      const link = root.querySelector(`p a.chat-markdown-file-link[href="${path}"]`);
+      expect(link?.textContent, root.querySelector("p")?.outerHTML).toBe("$thread.tsx");
+      expect(root.querySelector("math")).toBeNull();
+      expect(root.querySelector("p")?.textContent).toContain("Open source");
+    };
+    const message = (content: string, isStreaming: boolean) => (
+      <ChatMarkdown
+        cwd="/tmp"
+        environmentId={EnvironmentId.make("env-math-links")}
+        text={content}
+        isStreaming={isStreaming}
+      />
+    );
+    assertLink(await renderChatMarkdownDocument(message(text, false)));
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(message("Open ", true)));
+      await vi.waitFor(() => expect(container.querySelector("p")?.textContent).toContain("Open"));
+      for (const end of [text.indexOf("]") + 1, text.indexOf("$") + 1, text.length - 1]) {
+        await act(async () => root.render(message(text.slice(0, end), true)));
+      }
+      // The closing parenthesis arrived, but the paragraph hasn't even received its period.
+      await vi.waitFor(() => assertLink(container));
+      await act(async () => root.render(message(text, false)));
+      await vi.waitFor(() => {
+        assertLink(container);
+        expect(container.querySelector("p")?.textContent?.endsWith(".")).toBe(true);
+      });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("keeps authored SVG as escaped source while the response streams", async () => {
     const document = await renderChatMarkdownDocument(
       <ChatMarkdown

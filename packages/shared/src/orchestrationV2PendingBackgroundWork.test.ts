@@ -557,12 +557,12 @@ describe("derivePendingBackgroundWork kinds", () => {
       link(5, { state: "closed" }),
     ];
 
-    it("settles merged watches but keeps closed pull requests waiting", () => {
+    it("lists a watch only while its pull request is open or not yet synced", () => {
       const tasks = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
         providerThreads: [],
         turnItems: [],
-        pullRequests,
+        pullRequests: [...pullRequests, link(6, { state: "open" })],
       });
       expect(tasks).toEqual([
         {
@@ -571,12 +571,23 @@ describe("derivePendingBackgroundWork kinds", () => {
           kind: "monitor",
         },
         {
-          taskId: "pull-request-watch:github.com/acme/app#5",
-          description: "Watching pull request #5",
+          taskId: "pull-request-watch:github.com/acme/app#6",
+          description: "Watching pull request #6",
           kind: "monitor",
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
+    });
+
+    it("stops holding a thread whose watched pull request closed without merging", () => {
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [link(5, { state: "closed" })],
+      });
+      expect(tasks).toEqual([]);
+      expect(backgroundWorkHoldsCompletion(tasks)).toBe(false);
     });
 
     it("keeps a thread that never ran waiting on its watch", () => {
@@ -587,10 +598,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           turnItems: [],
           pullRequests,
         }).map((task) => task.taskId),
-      ).toEqual([
-        "pull-request-watch:github.com/acme/app#1",
-        "pull-request-watch:github.com/acme/app#5",
-      ]);
+      ).toEqual(["pull-request-watch:github.com/acme/app#1"]);
     });
 
     it("lists no watch while a run is active", () => {

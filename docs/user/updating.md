@@ -88,6 +88,10 @@ Homebrew-managed providers use Homebrew's version information.
 at once. Hover it to see which providers it will update. Providers that only
 offer a manual update command are not included.
 
+A standalone Oh My Pi installation uses its own update channel, not npm. If
+`omp update --check` says self-update is disabled, install the next build from
+the same source as your current binary. **Update all** will leave it alone.
+
 ## Mobile updates
 
 To update an environment from your phone, open **Settings → Environments** and

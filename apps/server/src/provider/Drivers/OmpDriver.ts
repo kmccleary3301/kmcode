@@ -31,9 +31,9 @@ import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import { mergeProviderInstanceEnvironment } from "../ProviderInstanceEnvironment.ts";
 import {
   makeCachedProviderMaintenanceResolution,
-  makePackageManagedProviderMaintenanceResolver,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "../providerMaintenance.ts";
+import { manualOmpMaintenance, ompMaintenanceResolver } from "../ompMaintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
@@ -43,11 +43,6 @@ import {
 const decodeOmpSettings = Schema.decodeSync(OmpSettings);
 
 const DRIVER_KIND = OMP_DIALECT.driverKind;
-const UPDATE = makePackageManagedProviderMaintenanceResolver({
-  provider: DRIVER_KIND,
-  npmPackageName: OMP_DIALECT.npmPackage,
-  nativeUpdate: { args: ["update"] },
-});
 
 export type OmpDriverEnv =
   | PiAdapterV2DriverEnv
@@ -103,8 +98,8 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
         continuationGroupKey: continuationIdentity.continuationKey,
       });
       const effectiveConfig = { ...config, enabled } satisfies OmpSettings;
-      const resolveMaintenance = yield* makeCachedProviderMaintenanceResolution(
-        resolveProviderMaintenanceCapabilitiesEffect(UPDATE, {
+      const resolveCheckedMaintenance = yield* makeCachedProviderMaintenanceResolution(
+        resolveProviderMaintenanceCapabilitiesEffect(ompMaintenanceResolver, {
           binaryPath: effectiveConfig.binaryPath,
           env: processEnv,
         }).pipe(
@@ -113,6 +108,14 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
           Effect.provideService(Path.Path, pathService),
         ),
       );
+      const resolveMaintenance: typeof resolveCheckedMaintenance = (options) =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) => enabled && settings.enableProviderUpdateChecks),
+          Effect.orElseSucceed(() => false),
+          Effect.flatMap((check) =>
+            check ? resolveCheckedMaintenance(options) : Effect.succeed(manualOmpMaintenance),
+          ),
+        );
 
       const orchestrationAdapter = yield* OmpAdapterV2Driver.create({
         instanceId,

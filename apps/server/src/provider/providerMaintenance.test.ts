@@ -34,6 +34,7 @@ import {
   resolveProviderMaintenanceCapabilitiesEffect,
   type ProviderMaintenanceCapabilities,
 } from "./providerMaintenance.ts";
+import { ompMaintenanceResolver } from "./ompMaintenance.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
 const driver = (value: string) => ProviderDriverKind.make(value);
@@ -186,6 +187,83 @@ it.layer(NodeServices.layer.pipe(Layer.merge(Layer.succeed(HostProcessEnvironmen
 
         expect(yield* Effect.forEach(callers, Fiber.join)).toEqual(["2.0.0", "2.0.0", "2.0.0"]);
         expect(requests).toBe(1);
+      }),
+    );
+
+    it.effect.each([
+      {
+        label: "does not offer a public update to a private OMP build",
+        output:
+          "omp/19.1.0+history.1 is a private history build kept up to date by its operator. Self-update is disabled; install a newer private build manually.",
+        installed: "19.1.0+history.1",
+        latest: null,
+        status: "unknown",
+      },
+      {
+        label: "offers the version available on the native OMP channel",
+        output: "Current version: 19.1.0-canary.1\nNew version available: 19.1.0-canary.2\n",
+        installed: "19.1.0-canary.1",
+        latest: "19.1.0-canary.2",
+        status: "behind_latest",
+      },
+      {
+        label: "accepts the native channel as current even when npm is ahead",
+        output: "Current version: 19.1.0\n✔ Already up to date\n",
+        installed: "19.1.0",
+        latest: "19.1.0",
+        status: "current",
+      },
+    ])("$label", ({ output, installed, latest, status }) =>
+      Effect.gen(function* () {
+        const executable = NodePath.join(
+          yield* makeTempDir("t3-omp"),
+          windowsHost ? "omp.exe" : "omp",
+        );
+        const capabilities = yield* ompMaintenanceResolver
+          .resolve({
+            binaryPath: executable,
+            resolvedCommandPath: executable,
+            realCommandPath: executable,
+            platform: HostProcessPlatform.defaultValue(),
+            env: {},
+          })
+          .pipe(
+            Effect.provideService(
+              ChildProcessSpawner.ChildProcessSpawner,
+              stdoutSpawner((cmd, args) => {
+                expect(cmd).toBe(executable);
+                expect(args).toEqual(["update", "--check"]);
+                return output;
+              }),
+            ),
+          );
+        const latestVersion = yield* resolveLatestProviderVersion(capabilities).pipe(
+          Effect.provideService(
+            ProviderVersionCache,
+            new Map([
+              [
+                "@oh-my-pi/pi-coding-agent",
+                { version: "20.0.0", expiresAt: Number.MAX_SAFE_INTEGER },
+              ],
+            ]),
+          ),
+          Effect.provideService(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected HTTP")),
+          ),
+        );
+        const advisory = createProviderVersionAdvisory({
+          driver: driver("omp"),
+          currentVersion: installed,
+          latestVersion,
+          maintenanceCapabilities: capabilities,
+        });
+        expect(advisory).toMatchObject({
+          status,
+          latestVersion: latest,
+          canUpdate: latest !== null,
+        });
+        expect(capabilities.update?.executable ?? null).toBe(latest ? executable : null);
       }),
     );
 

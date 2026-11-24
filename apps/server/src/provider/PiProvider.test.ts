@@ -8,7 +8,7 @@ import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import { checkPiProviderStatus } from "./PiProvider.ts";
-import { PI_DIALECT } from "./piDialect.ts";
+import { OMP_DIALECT, PI_DIALECT } from "./piDialect.ts";
 
 const encoder = new TextEncoder();
 
@@ -36,12 +36,12 @@ function processHandle(input: {
   });
 }
 
-function piProbeSpawner(version: string) {
+function piProbeSpawner(versionOutput: string) {
   return ChildProcessSpawner.make((command) => {
     const args = ChildProcess.isStandardCommand(command) ? command.args : [];
     return Effect.succeed(
       args.includes("--version")
-        ? processHandle({ stdout: `pi ${version}\n` })
+        ? processHandle({ stdout: `${versionOutput}\n` })
         : processHandle({ stderr: "RPC startup failed", exitCode: 1 }),
     );
   });
@@ -114,6 +114,21 @@ describe("PiProvider", () => {
       );
       assert.equal(snapshot.status, "error");
       assert.equal(snapshot.version, "0.80.3");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("retains OMP's build identity in provider settings", () =>
+    Effect.gen(function* () {
+      const snapshot = yield* checkPiProviderStatus(OMP_DIALECT, {
+        ...settings,
+        binaryPath: "omp",
+      }).pipe(
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          piProbeSpawner("omp/19.1.0+history.1"),
+        ),
+      );
+      assert.equal(snapshot.version, "19.1.0+history.1");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

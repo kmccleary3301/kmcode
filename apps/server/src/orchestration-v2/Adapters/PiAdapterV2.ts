@@ -84,6 +84,7 @@ import {
   type PiCompactCommand,
 } from "../../provider/PiCommands.ts";
 import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanceEnvironment.ts";
+import { isOmpNarration } from "../../provider/ompNarration.ts";
 import { OMP_DIALECT, PI_DIALECT, type PiDialect } from "../../provider/piDialect.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
@@ -369,17 +370,30 @@ export interface PiAdapterV2Options {
   readonly threadLiveOverlay: ThreadLiveOverlay.ThreadLiveOverlay["Service"];
 }
 
-/** Concatenate the `text` fields of a Pi content-block array. */
-function contentText(content: unknown): string {
+/** Tool/user content is text-only; OMP assistant presentation also includes explicit narration. */
+function contentText(content: unknown, includeOmpNarration = false): string {
   if (!Array.isArray(content)) {
     return typeof content === "string" ? content : "";
   }
   return content
     .map((block) => {
       if (recordField(block, "type") === "text") return recordString(block, "text") ?? "";
+      if (includeOmpNarration && isOmpNarration(block)) {
+        return recordString(block, "thinking") ?? "";
+      }
       return "";
     })
     .join("");
+}
+
+/** Compact RPC start/end frames carry `block`; full frames carry the indexed partial. */
+function piUpdateBlock(event: unknown, update: unknown, contentIndex: number): unknown {
+  const block = recordField(update, "block");
+  if (block !== undefined) return block;
+  const partial = recordField(recordField(update, "partial"), "content");
+  if (Array.isArray(partial) && partial[contentIndex] !== undefined) return partial[contentIndex];
+  const content = recordField(recordField(event, "message"), "content");
+  return Array.isArray(content) ? content[contentIndex] : undefined;
 }
 
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -506,7 +520,7 @@ function normalizeOmpSubagentRecord(payload: unknown): Record<string, unknown> {
 
 interface PiStreamItemState {
   readonly nativeItemId: string;
-  readonly kind: "assistant_message" | "reasoning";
+  kind: "assistant_message" | "reasoning";
   text: string;
   completed: boolean;
   completedAt?: DateTime.Utc | undefined;
@@ -630,6 +644,7 @@ interface ActivePiTurn {
   nextItemOrdinal: number;
   /** Increments on assistant `message_start` so content indexes stay unique. */
   messageOrdinal: number;
+  lastEndedMessageOrdinal?: number;
   readonly streamItems: Map<string, PiStreamItemState>;
   readonly toolArgs: Map<string, unknown>;
   readonly toolNames: Map<string, string>;
@@ -1470,14 +1485,22 @@ export function makePiAdapterV2(
         turn: ActivePiTurn,
         kind: PiStreamItemState["kind"],
         contentIndex: number,
+        narration = false,
       ) {
         const nativeItemId = `${turn.providerTurn.id}:m${turn.messageOrdinal}:c${contentIndex}`;
         const existing = turn.streamItems.get(nativeItemId);
-        if (existing !== undefined) return existing;
+        if (existing !== undefined) {
+          if (narration && existing.kind === "reasoning") {
+            // A late narration marker reuses the original node, item, ordinal and message identity.
+            existing.kind = "assistant_message";
+            existing.completed = false;
+          }
+          return existing;
+        }
         const startedAt = yield* DateTime.now;
         const item: PiStreamItemState = {
           nativeItemId,
-          kind,
+          kind: narration ? "assistant_message" : kind,
           text: "",
           completed: false,
           flushScheduled: false,
@@ -2171,7 +2194,7 @@ export function makePiAdapterV2(
           recordString(record, "summary") ??
           recordString(record, "result") ??
           recordString(recordField(record, "result"), "content") ??
-          piSubagentOutput(record);
+          piSubagentOutput(record, driver === "omp");
 
         const progress =
           status === "running" && outputText.length > 0
@@ -3764,33 +3787,38 @@ export function makePiAdapterV2(
           }
           case "message_update": {
             if (turn === null) return;
+            if (driver === "omp" && turn.lastEndedMessageOrdinal === turn.messageOrdinal) {
+              turn.messageOrdinal += 1;
+            }
             turn.sawAgentActivity = true;
             yield* invalidateSettleProbe(turn);
             yield* reportLiveUsage(turn, event["usage"] ?? recordField(event["message"], "usage"));
             const delta = event["assistantMessageEvent"];
             const deltaType = recordString(delta, "type");
             const contentIndex = recordNumber(delta, "contentIndex") ?? 0;
-            if (deltaType === "text_delta" || deltaType === "thinking_delta") {
+            const isThinking =
+              deltaType === "thinking_delta" ||
+              deltaType === "thinking_end" ||
+              (driver === "omp" && deltaType === "thinking_start");
+            if (isThinking || deltaType === "text_delta" || deltaType === "text_end") {
+              const block =
+                driver === "omp" && isThinking
+                  ? piUpdateBlock(event, delta, contentIndex)
+                  : undefined;
               const item = yield* streamItemFor(
                 turn,
-                deltaType === "text_delta" ? "assistant_message" : "reasoning",
+                isThinking ? "reasoning" : "assistant_message",
                 contentIndex,
+                isOmpNarration(block),
               );
-              item.text += recordString(delta, "delta") ?? "";
-              yield* scheduleStreamFlush(turn, item);
-              return;
-            }
-            if (deltaType === "text_end" || deltaType === "thinking_end") {
-              const item = yield* streamItemFor(
-                turn,
-                deltaType === "text_end" ? "assistant_message" : "reasoning",
-                contentIndex,
-              );
-              yield* completeStreamItem(
-                turn,
-                item,
-                recordString(delta, "content") ?? recordString(delta, "thinking"),
-              );
+              if (deltaType === "thinking_start") return;
+              if (deltaType === "text_end" || deltaType === "thinking_end") {
+                const text = recordString(delta, "content") ?? recordString(delta, "thinking");
+                yield* completeStreamItem(turn, item, text);
+              } else {
+                item.text += recordString(delta, "delta") ?? "";
+                yield* scheduleStreamFlush(turn, item);
+              }
               return;
             }
             if (
@@ -4065,6 +4093,29 @@ export function makePiAdapterV2(
               return;
             }
             if (turn === null || role !== "assistant") return;
+            if (driver === "omp") {
+              // Some OMP message filters omit start/update frames. Keep consecutive end-only
+              // messages distinct, and use the full native block (never guessed delta text).
+              if (turn.lastEndedMessageOrdinal === turn.messageOrdinal) turn.messageOrdinal += 1;
+              turn.lastEndedMessageOrdinal = turn.messageOrdinal;
+              const content = recordField(message, "content");
+              if (isUnknownArray(content)) {
+                for (const [index, block] of content.entries()) {
+                  const type = recordString(block, "type");
+                  if (type !== "text" && type !== "thinking") continue;
+                  const text = recordString(block, type);
+                  if (text === undefined || text.length === 0) continue;
+                  const item = yield* streamItemFor(
+                    turn,
+                    type === "text" ? "assistant_message" : "reasoning",
+                    index,
+                    isOmpNarration(block),
+                  );
+                  if (item.text !== text) item.completed = false;
+                  yield* completeStreamItem(turn, item, text);
+                }
+              }
+            }
             yield* completeOpenStreamItems(turn);
             if (recordString(message, "stopReason") === "error" && turn.failure === null) {
               turn.failure = makeProviderFailure({
@@ -4113,7 +4164,10 @@ export function makePiAdapterV2(
             }
             live.transcriptFile = recordString(payload, "sessionFile") ?? live.transcriptFile;
             if (isLiveEvent && desiredSubagentSubscriptionLevel === "events") {
-              const content = piSubagentLiveContent(recordField(payload, "event"));
+              const content = piSubagentLiveContent(
+                recordField(payload, "event"),
+                driver === "omp",
+              );
               if (content !== undefined) {
                 live.liveContent = content;
                 yield* scheduleSubagentLivePreview(owningTurn, live);
@@ -5827,7 +5881,7 @@ function piRollbackForkEntry(input: {
  * Human-readable output for one subagent-extension task result: the last
  * assistant text from its transcript, or the error/stderr when it failed.
  */
-function piSubagentOutput(result: unknown): string {
+function piSubagentOutput(result: unknown, includeOmpNarration: boolean): string {
   const summary =
     recordString(result, "summary") ||
     recordString(result, "output") ||
@@ -5849,7 +5903,7 @@ function piSubagentOutput(result: unknown): string {
     for (let index = messages.length - 1; index >= 0; index -= 1) {
       const message = messages[index];
       if (recordString(message, "role") !== "assistant") continue;
-      const text = contentText(recordField(message, "content"));
+      const text = contentText(recordField(message, "content"), includeOmpNarration);
       if (text.length > 0) return text;
     }
   }
@@ -5933,7 +5987,10 @@ function estimateJsonStringByteLength(value: string): number {
   return total;
 }
 
-function piSubagentLiveContent(event: unknown): OrchestrationV2SubagentLiveContent | undefined {
+function piSubagentLiveContent(
+  event: unknown,
+  omp: boolean,
+): OrchestrationV2SubagentLiveContent | undefined {
   const type = recordString(event, "type");
   let kind: OrchestrationV2SubagentLiveContent["kind"];
   let text: string | undefined;
@@ -5941,21 +5998,32 @@ function piSubagentLiveContent(event: unknown): OrchestrationV2SubagentLiveConte
     const update = recordField(event, "assistantMessageEvent");
     const updateType = recordString(update, "type") ?? "";
     const contentIndex = recordNumber(update, "contentIndex");
-    const content = recordField(
-      recordField(update, "partial") ?? recordField(event, "message"),
-      "content",
-    );
     const part =
-      contentIndex !== undefined && Array.isArray(content) ? content[contentIndex] : undefined;
+      contentIndex === undefined ? undefined : piUpdateBlock(event, update, contentIndex);
     if (updateType.startsWith("thinking_")) {
-      kind = "reasoning";
-      text = recordString(part, "thinking");
+      kind = omp && isOmpNarration(part) ? "assistant" : "reasoning";
+      text = recordString(part, "thinking") ?? recordString(update, "content");
     } else if (updateType.startsWith("text_")) {
       kind = "assistant";
       text = recordString(part, "text");
     } else if (updateType.startsWith("toolcall_")) {
       kind = "tool";
       text = piToolPreviewText(recordString(part, "name"), recordField(part, "arguments"));
+    } else {
+      return undefined;
+    }
+  } else if (omp && type === "message_end") {
+    const message = recordField(event, "message");
+    if (recordString(message, "role") !== "assistant") return undefined;
+    const content = recordField(message, "content");
+    if (!isUnknownArray(content)) return undefined;
+    const part = content.at(-1);
+    if (recordField(part, "type") === "thinking") {
+      kind = isOmpNarration(part) ? "assistant" : "reasoning";
+      text = recordString(part, "thinking");
+    } else if (recordField(part, "type") === "text") {
+      kind = "assistant";
+      text = recordString(part, "text");
     } else {
       return undefined;
     }

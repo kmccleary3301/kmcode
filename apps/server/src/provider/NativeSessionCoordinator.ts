@@ -296,9 +296,9 @@ const make = Effect.gen(function* () {
   ) {
     const { summary } = session;
     const project = yield* resolveProject(summary.cwd);
-    const history = yield* Effect.tryPromise(() => readNativeHistory(session.filePath)).pipe(
-      Effect.mapError(asNativeSessionError("Could not read the session history.")),
-    );
+    const history = yield* Effect.tryPromise(() =>
+      readNativeHistory(session.filePath, summary.runtime),
+    ).pipe(Effect.mapError(asNativeSessionError("Could not read the session history.")));
     const models =
       (yield* providerRegistry.getProviders).find(
         (provider) => provider.instanceId === summary.providerInstanceId,

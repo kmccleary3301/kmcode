@@ -18,6 +18,8 @@ import type {
   ProviderNativeSessionSummary,
 } from "@t3tools/contracts";
 
+import { isOmpNarration } from "./ompNarration.ts";
+
 const SESSION_PREFIX_BYTES = 16 * 1024;
 const SESSION_SUFFIX_BYTES = 32 * 1024;
 const MAX_SESSION_FILES = 2_000;
@@ -403,6 +405,7 @@ async function readTree(filePath: string): Promise<{
  */
 export async function readNativeHistory(
   filePath: string,
+  runtime: ProviderNativeSessionRuntime,
 ): Promise<ReadonlyArray<NativeHistoryMessage>> {
   const { nodes, leafId } = await readTree(filePath);
   const branch: JsonRecord[] = [];
@@ -456,7 +459,10 @@ export async function readNativeHistory(
         block?.type === "text" ? block.text : block?.type === "thinking" ? block.thinking : null;
       if (typeof text === "string") {
         if (text.trim().length === 0) continue;
-        const role = block?.type === "thinking" ? "reasoning" : "assistant";
+        const role =
+          block?.type === "thinking" && !(runtime === "omp" && isOmpNarration(block))
+            ? "reasoning"
+            : "assistant";
         const previous = history.at(-1);
         // Adjacent blocks of one kind read as one message.
         if (previous?.role === role && previous.createdAt === createdAt) {

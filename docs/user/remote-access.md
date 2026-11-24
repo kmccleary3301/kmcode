@@ -68,6 +68,12 @@ created in Settings can only be copied from the client that created them while
 its Connections page stays open. If you leave or reload that page, create
 another link to share.
 
+For a personal phone you want to keep paired until you revoke it, run
+`t3 auth pairing create --remember-device --label "My phone" --base-url <private-https-origin>`
+on the host. Open that one-time link in the native app, even if the phone was
+already paired. The link still expires; only the session created from it is
+remembered. If you lose the phone, revoke its session in **Settings → Connections**.
+
 ### Reach one machine several ways
 
 A machine can have more than one route: LAN, Tailscale, a public URL, SSH, or

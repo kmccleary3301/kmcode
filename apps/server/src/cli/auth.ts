@@ -96,6 +96,11 @@ const pairingCreateCommand = Command.make("create", {
   ...authLocationFlags,
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
+  rememberDevice: Flag.Boolean("remember-device").pipe(
+    Flag.withDescription(
+      "Keep the paired app's bearer session valid until revoked; the link still expires.",
+    ),
+  ),
   label: labelFlag,
   baseUrl: baseUrlFlag,
   json: jsonFlag,
@@ -108,7 +113,9 @@ const pairingCreateCommand = Command.make("create", {
         Effect.gen(function* () {
           const issued = yield* environmentAuth.createPairingLink({
             scopes: flags.scopes,
-            subject: "one-time-token",
+            subject: flags.rememberDevice
+              ? EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT
+              : "one-time-token",
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });

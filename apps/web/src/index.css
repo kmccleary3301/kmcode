@@ -2335,10 +2335,10 @@ form[data-t3-surface="composer"] {
   transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
 }
 
+/* Popover, menu and tooltip surfaces mark the Base UI positioner, whose height is
+   frozen at open; their popups draw their own chrome. Bordering the positioner
+   drew a second box that went stale whenever popup content resized while open. */
 [data-t3-surface="dialog"],
-[data-t3-surface="popover"],
-[data-t3-surface="menu"],
-[data-t3-surface="tooltip"],
 [data-t3-surface="toast"] [data-t3-part="toast"] {
   border-radius: var(--t3-radius-lg, 12px);
   border-width: var(--t3-border-regular, 1px);

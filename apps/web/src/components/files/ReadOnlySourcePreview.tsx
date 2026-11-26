@@ -1,6 +1,7 @@
 import { File, type FileOptions, Virtualizer } from "@pierre/diffs/react";
 
 import { DiffWorkerPoolProvider } from "~/components/DiffWorkerPoolProvider";
+import { useCodeThemeOverride } from "~/hooks/useCodeThemeOverride";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useTheme } from "~/hooks/useTheme";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
@@ -22,6 +23,7 @@ export default function ReadOnlySourcePreview(props: {
   readonly wordWrap?: boolean;
 }) {
   const { resolvedTheme } = useTheme();
+  const codeTheme = useCodeThemeOverride();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
   return (
@@ -43,6 +45,7 @@ export default function ReadOnlySourcePreview(props: {
             theme: resolveDiffThemeName(resolvedTheme),
             preferredHighlighter: PREFERRED_HIGHLIGHTER,
             themeType: resolvedTheme,
+            ...codeTheme,
             unsafeCSS: FILE_LINK_REVEAL_UNSAFE_CSS,
             ...(props.onPostRender ? { onPostRender: props.onPostRender } : {}),
           }}

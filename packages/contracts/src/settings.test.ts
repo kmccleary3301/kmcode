@@ -432,6 +432,18 @@ describe("ClientSettings diff colors", () => {
   });
 });
 
+describe("ClientSettings code theme", () => {
+  it("follows the app on existing installs and preserves an explicit code-only selection", () => {
+    expect(decodeClientSettings({}).codeTheme).toBe("app");
+    const patch = decodeClientSettingsPatch({ codeTheme: "vscode-default-high-contrast" });
+    const settings = decodeClientSettings({ ...patch, diffColorScheme: "blue-orange" });
+    expect(encodeClientSettings(settings)).toMatchObject({
+      codeTheme: "vscode-default-high-contrast",
+      diffColorScheme: "blue-orange",
+    });
+  });
+});
+
 describe("ClientSettings chat width", () => {
   it("keeps the comfortable width for existing settings without a saved width", () => {
     expect(decodeClientSettings({}).chatWidth).toBe("comfortable");

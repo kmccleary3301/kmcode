@@ -285,6 +285,11 @@ function ContrastAppearanceSync() {
     document.documentElement.dataset.diffColorScheme = diffColorScheme;
   }, [diffColorScheme]);
 
+  const codeTheme = useClientSettings((settings) => settings.codeTheme);
+  useEffect(() => {
+    document.documentElement.dataset.codeTheme = codeTheme;
+  }, [codeTheme]);
+
   const chatWidth = useClientSettings((settings) => settings.chatWidth);
   useEffect(() => {
     document.documentElement.dataset.chatWidth = chatWidth;

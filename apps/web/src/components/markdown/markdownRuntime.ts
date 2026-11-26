@@ -23,14 +23,16 @@ import { defaultSchema } from "rehype-sanitize";
 import { useMemo } from "react";
 import { THREAD_LINK_PROTOCOL } from "@t3tools/shared/threadLinks";
 import { resolveAppearanceForMode } from "../../appearanceRuntime";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
-import { syntaxThemeRegistration } from "../../lib/syntaxHighlighting";
+import { syntaxThemeRegistration, VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
 import { useThemedMermaidEngine } from "../chat/ThemedMermaidBlock";
 import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdownExtensions";
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
+const highContrastThemes = { light: VS_CODE_HIGH_CONTRAST, dark: VS_CODE_HIGH_CONTRAST };
 
 export interface KmMarkdownRenderOptions {
   readonly lineBreaks: boolean;
@@ -206,7 +208,7 @@ export function kmMarkdownSnapshotCacheKey(text: string, config: KmMarkdownRende
     text,
     extensionId: config.extensionId,
     features: config.features,
-    themes: config.themes,
+    themes: config.themes === highContrastThemes ? VS_CODE_HIGH_CONTRAST.name : config.themes,
     highlightEngine: config.highlightEngine,
     syntax: config.syntax,
     html: config.html,
@@ -282,14 +284,15 @@ export function useKmMarkdownRenderConfig(
 ): KmMarkdownRenderConfig {
   const mermaidEngine = useThemedMermaidEngine();
   const { theme, appearanceMode, themeHalves, resolvedTheme } = useTheme();
+  const codeTheme = useClientSettings((settings) => settings.codeTheme);
   const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
     options;
   const skillNamesKey = skillNames.join("\u0000");
   return useMemo(() => {
-    const themes = {
-      light: markdownTheme("light"),
-      dark: markdownTheme("dark"),
-    };
+    const themes =
+      codeTheme === VS_CODE_HIGH_CONTRAST.name
+        ? highContrastThemes
+        : { light: markdownTheme("light"), dark: markdownTheme("dark") };
     const features: StreamingFeatureFlags = {
       tables: true,
       math: true,
@@ -371,6 +374,7 @@ export function useKmMarkdownRenderConfig(
       engines: { math: chatMarkdownMathEngine, mermaid: mermaidEngine },
     };
   }, [
+    codeTheme,
     isStreaming,
     lineBreaks,
     parseRawHtml,

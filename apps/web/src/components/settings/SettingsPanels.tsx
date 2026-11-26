@@ -572,6 +572,7 @@ export function useSettingsRestore(onRestored?: () => void) {
         ? ["Contrast"]
         : []),
       ...(settings.glassOpacity !== DEFAULT_UNIFIED_SETTINGS.glassOpacity ? ["Glass opacity"] : []),
+      ...(settings.codeTheme !== DEFAULT_UNIFIED_SETTINGS.codeTheme ? ["Code theme"] : []),
       ...(settings.diffColorScheme !== DEFAULT_UNIFIED_SETTINGS.diffColorScheme
         ? ["Diff colors"]
         : []),
@@ -713,6 +714,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.browserLinkTarget,
       settings.browserAutoShowFloatingPreview,
       settings.appearanceContrast,
+      settings.codeTheme,
       settings.diffColorScheme,
       settings.chatWidth,
       settings.transcriptStyle,
@@ -836,6 +838,7 @@ export function useSettingsRestore(onRestored?: () => void) {
     }
     updateSettings({
       appearanceContrast: DEFAULT_UNIFIED_SETTINGS.appearanceContrast,
+      codeTheme: DEFAULT_UNIFIED_SETTINGS.codeTheme,
       diffColorScheme: DEFAULT_UNIFIED_SETTINGS.diffColorScheme,
       chatWidth: DEFAULT_UNIFIED_SETTINGS.chatWidth,
       transcriptStyle: DEFAULT_UNIFIED_SETTINGS.transcriptStyle,
@@ -1405,6 +1408,35 @@ export function AppearanceSettingsPanel() {
             }
           />
         ) : null}
+
+        <SettingsRow
+          {...searchableSetting("code-theme")}
+          description="Choose syntax and editor colors for files, diffs, and code blocks without changing the app theme."
+          control={
+            <Select
+              value={settings.codeTheme}
+              onValueChange={(value) => {
+                if (value === "app" || value === "vscode-default-high-contrast") {
+                  updateSettings({ codeTheme: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-auto" aria-label="Code theme">
+                <SelectValue>
+                  {settings.codeTheme === "app"
+                    ? "Follow app theme"
+                    : "VS Code Default High Contrast"}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="app">Follow app theme</SelectItem>
+                <SelectItem value="vscode-default-high-contrast">
+                  VS Code Default High Contrast
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
 
         <SettingsRow
           {...searchableSetting("diff-color-scheme")}

@@ -2733,6 +2733,53 @@ form[data-t3-surface="composer"] {
   --trees-git-untracked-color-override: var(--diff-addition);
 }
 
+/* Keep a dark code palette local even when the surrounding workbench is light.
+   Set Pierre's variables on the host as well: its shadow stylesheet supplies
+   its own defaults there rather than inheriting them from the panel. */
+@media (forced-colors: none) {
+  html[data-code-theme="vscode-default-high-contrast"]
+    :is(
+      .diff-render-surface,
+      .file-preview-virtualizer,
+      [data-large-source-preview],
+      :is(.diff-render-surface, .file-preview-virtualizer) diffs-container,
+      .code-font-preview > div
+    ) {
+    color-scheme: dark;
+    --code-background: #000;
+    --code-foreground: #fff;
+    --code-gutter-guide: 1px solid #fff;
+    --diffs-fg: #fff;
+    --diffs-fg-number: #fff;
+    --diffs-fg-gutter: #fff;
+    --diffs-fg-hunk: #fff;
+    --diffs-bg-context: #000;
+    --diffs-bg-context-gutter: #000;
+    --diffs-bg-separator: #000;
+    --diffs-header-bg: #000;
+    --diffs-header-fg: #fff;
+    --diffs-addition-base: var(--diff-addition);
+    --diffs-deletion-base: var(--diff-deletion);
+    --diffs-bg-addition: color-mix(in srgb, var(--diff-addition) 20%, black);
+    --diffs-bg-deletion: color-mix(in srgb, var(--diff-deletion) 20%, black);
+    --diffs-bg-modification: color-mix(in srgb, #569cd6 25%, black);
+    --diffs-bg-selection: color-mix(in srgb, #569cd6 40%, black);
+    background-color: var(--code-background);
+    color: var(--code-foreground);
+  }
+
+  html[data-code-theme="vscode-default-high-contrast"] [data-large-source-preview] {
+    --background: var(--code-background);
+    --muted-foreground: var(--code-foreground);
+    --border: var(--code-foreground);
+  }
+
+  html[data-code-theme="vscode-default-high-contrast"] .chat-markdown .chat-markdown-codeblock pre {
+    background-color: #000;
+    color: #fff;
+  }
+}
+
 .diff-render-surface diffs-container {
   border: 0;
   border-radius: 0;

@@ -2493,6 +2493,46 @@ export function makePiAdapterV2(
         }
       });
 
+      /**
+       * omp settled with no pending async work it owns. Close children still shown
+       * active, including those parked on earlier finalized turns, which would
+       * otherwise stay running forever. omp does not count jobs owned by other
+       * agents, so the activation stays open and a late native terminal still wins.
+       */
+      const settleOrphanedOmpSubagents = Effect.fnUntraced(function* (
+        state: PiThreadState,
+        settledAt: DateTime.Utc,
+      ) {
+        const turns = new Set<ActivePiTurn>(state.finishedTurnsWithActiveChildren ?? []);
+        if (state.activeTurn !== null) turns.add(state.activeTurn);
+        for (const turn of turns) {
+          for (const [nativeTaskId, item] of Object.entries(turn.subagentItems)) {
+            if (!isOrchestrationV2WorkActive(item.status)) continue;
+            const marker = nativeTaskId.lastIndexOf(":subagent:");
+            if (marker === -1) continue;
+            const parentToolCallId = nativeTaskId.slice(0, marker);
+            const suffix = nativeTaskId.slice(marker + ":subagent:".length);
+            const index = /^\d+$/.test(suffix) ? Number(suffix) : undefined;
+            const id = index === undefined ? suffix : (item.nativeAgentId ?? suffix);
+            const activationId = turn.subagentActivations[nativeTaskId]?.currentActivationId ?? id;
+            yield* emitSubagentRecord(
+              turn,
+              parentToolCallId,
+              {
+                id,
+                jobId: activationId,
+                ...(index === undefined ? {} : { index }),
+                parentToolCallId,
+                status: "interrupted",
+              },
+              settledAt,
+            );
+            turn.subagentActivations[nativeTaskId]?.terminalActivationIds.delete(activationId);
+          }
+          pruneFinishedTurnIfIdle(state, turn);
+        }
+      });
+
       /** Re-sends a running subagent item when its transcript file changes. */
       const emitSubagentLive = (turn: ActivePiTurn, live: PiSubagentLiveState) =>
         Effect.gen(function* () {
@@ -4436,6 +4476,13 @@ export function makePiAdapterV2(
                 : !contradictoryBusy && !hasActiveSubagents;
             if (settled) {
               turn.settleWhenIdle = false;
+              if (
+                driver === "omp" &&
+                recordField(data, "hasPendingAsyncWork") === false &&
+                state !== null
+              ) {
+                yield* settleOrphanedOmpSubagents(state, yield* DateTime.now);
+              }
               if (state !== null) yield* finalizeTurn(state);
             } else if (turn.settleWhenIdle) {
               yield* scheduleSettleProbeRetry(turn);

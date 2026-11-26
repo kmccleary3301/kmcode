@@ -1458,15 +1458,9 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
         const reliabilityEvents = subagentEvents.filter(
           (e) => e.subagent.title === "ReliabilityEvidence",
         );
-        const swapEvents = subagentEvents.filter(
-          (e) => e.subagent.title === "SwapHistory",
-        );
-        const wrapperEvents = subagentEvents.filter(
-          (e) => e.subagent.title === "WrapperLedger",
-        );
-        const gymEvents = subagentEvents.filter(
-          (e) => e.subagent.title === "GymLedger",
-        );
+        const swapEvents = subagentEvents.filter((e) => e.subagent.title === "SwapHistory");
+        const wrapperEvents = subagentEvents.filter((e) => e.subagent.title === "WrapperLedger");
+        const gymEvents = subagentEvents.filter((e) => e.subagent.title === "GymLedger");
 
         assert.isAbove(reliabilityEvents.length, 0);
         assert.isAbove(swapEvents.length, 0);
@@ -1475,9 +1469,7 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
 
         // 1. ReliabilityEvidence completed first, then resumed as ReliabilityEvidence-2 (running), then completed
         assert.isAtLeast(reliabilityEvents.length, 3);
-        const relFirstComplete = reliabilityEvents.find(
-          (e) => e.subagent.status === "completed",
-        );
+        const relFirstComplete = reliabilityEvents.find((e) => e.subagent.status === "completed");
         assert.isDefined(relFirstComplete);
         const relResumedRunning = reliabilityEvents.find(
           (e) =>
@@ -1520,170 +1512,168 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
         }
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
-  it.effect(
-    "preserves OMP tool-start intent after the end frame omits it",
-    () =>
-      Effect.gen(function* () {
-        const stdout = yield* Queue.unbounded<Uint8Array>();
-        const push = (text: string) =>
-          Queue.offer(stdout, new TextEncoder().encode(text + "\n")).pipe(Effect.asVoid);
-        const toolCallId = "bash-intent";
-        const toolIntent = "Checking repository status";
+  it.effect("preserves OMP tool-start intent after the end frame omits it", () =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array>();
+      const push = (text: string) =>
+        Queue.offer(stdout, new TextEncoder().encode(text + "\n")).pipe(Effect.asVoid);
+      const toolCallId = "bash-intent";
+      const toolIntent = "Checking repository status";
 
-        yield* push(
-          JSON.stringify({
-            type: "ready",
-            protocolVersion: 1,
-            supportedProtocolVersions: [1, 2],
-            maxFrameBytes: 1048576,
-          }),
-        );
+      yield* push(
+        JSON.stringify({
+          type: "ready",
+          protocolVersion: 1,
+          supportedProtocolVersions: [1, 2],
+          maxFrameBytes: 1048576,
+        }),
+      );
 
-        const spawner = ChildProcessSpawner.make(() =>
-          Effect.succeed(
-            ChildProcessSpawner.makeHandle({
-              pid: ChildProcessSpawner.ProcessId(FAKE_PID),
-              exitCode: Effect.never,
-              isRunning: Effect.succeed(true),
-              kill: () => Effect.void,
-              unref: Effect.succeed(Effect.void),
-              stdin: Sink.forEach((chunk: Uint8Array) =>
-                Effect.gen(function* () {
-                  const text = new TextDecoder().decode(chunk);
-                  for (const line of text.split("\n")) {
-                    const trimmed = line.trim();
-                    if (trimmed.length === 0) continue;
-                    const record = JSON.parse(trimmed) as Record<string, unknown>;
-                    if (typeof record["id"] === "string") {
-                      let responseData: unknown = undefined;
-                      if (record["type"] === "get_state") {
-                        responseData = {
-                          sessionFile: "/tmp/omp-session.jsonl",
-                          isStreaming: false,
-                          isCompacting: false,
-                          pendingMessageCount: 0,
-                          isSettled: true,
-                        };
-                      } else if (record["type"] === "get_entries") {
-                        responseData = { entries: [], leafId: "leaf-1" };
-                      } else if (record["type"] === "get_available_models") {
-                        responseData = { models: [] };
-                      } else if (record["type"] === "get_commands") {
-                        responseData = { commands: [] };
-                      } else if (record["type"] === "get_session_stats") {
-                        responseData = {};
-                      }
-                      yield* push(
-                        JSON.stringify({
-                          id: record["id"],
-                          type: "response",
-                          command: record["type"],
-                          success: true,
-                          ...(responseData === undefined ? {} : { data: responseData }),
-                        }),
-                      );
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(FAKE_PID),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach((chunk: Uint8Array) =>
+              Effect.gen(function* () {
+                const text = new TextDecoder().decode(chunk);
+                for (const line of text.split("\n")) {
+                  const trimmed = line.trim();
+                  if (trimmed.length === 0) continue;
+                  const record = JSON.parse(trimmed) as Record<string, unknown>;
+                  if (typeof record["id"] === "string") {
+                    let responseData: unknown = undefined;
+                    if (record["type"] === "get_state") {
+                      responseData = {
+                        sessionFile: "/tmp/omp-session.jsonl",
+                        isStreaming: false,
+                        isCompacting: false,
+                        pendingMessageCount: 0,
+                        isSettled: true,
+                      };
+                    } else if (record["type"] === "get_entries") {
+                      responseData = { entries: [], leafId: "leaf-1" };
+                    } else if (record["type"] === "get_available_models") {
+                      responseData = { models: [] };
+                    } else if (record["type"] === "get_commands") {
+                      responseData = { commands: [] };
+                    } else if (record["type"] === "get_session_stats") {
+                      responseData = {};
                     }
-                    if (record["type"] === "prompt") {
-                      yield* push(JSON.stringify({ type: "agent_start" }));
-                      yield* push(
-                        JSON.stringify({
-                          type: "tool_execution_start",
-                          toolCallId,
-                          toolName: "bash",
-                          args: { command: "git status" },
-                          intent: toolIntent,
-                        }),
-                      );
-                      yield* push(
-                        JSON.stringify({
-                          type: "tool_execution_end",
-                          toolCallId,
-                          toolName: "bash",
-                          result: {
-                            content: [{ type: "text", text: "On branch main" }],
-                            details: { exitCode: 0 },
-                          },
-                        }),
-                      );
-                      yield* push(
-                        JSON.stringify({
-                          type: "message_end",
-                          message: {
-                            role: "assistant",
-                            content: [{ type: "text", text: "Done." }],
-                            stopReason: "stop",
-                          },
-                        }),
-                      );
-                      yield* push(JSON.stringify({ type: "agent_end", isTerminal: true }));
-                    }
+                    yield* push(
+                      JSON.stringify({
+                        id: record["id"],
+                        type: "response",
+                        command: record["type"],
+                        success: true,
+                        ...(responseData === undefined ? {} : { data: responseData }),
+                      }),
+                    );
                   }
-                }),
-              ),
-              stdout: Stream.fromQueue(stdout),
-              stderr: Stream.empty,
-              all: Stream.empty,
-              getInputFd: () => Sink.drain,
-              getOutputFd: () => Stream.empty,
-            }),
-          ),
-        );
+                  if (record["type"] === "prompt") {
+                    yield* push(JSON.stringify({ type: "agent_start" }));
+                    yield* push(
+                      JSON.stringify({
+                        type: "tool_execution_start",
+                        toolCallId,
+                        toolName: "bash",
+                        args: { command: "git status" },
+                        intent: toolIntent,
+                      }),
+                    );
+                    yield* push(
+                      JSON.stringify({
+                        type: "tool_execution_end",
+                        toolCallId,
+                        toolName: "bash",
+                        result: {
+                          content: [{ type: "text", text: "On branch main" }],
+                          details: { exitCode: 0 },
+                        },
+                      }),
+                    );
+                    yield* push(
+                      JSON.stringify({
+                        type: "message_end",
+                        message: {
+                          role: "assistant",
+                          content: [{ type: "text", text: "Done." }],
+                          stopReason: "stop",
+                        },
+                      }),
+                    );
+                    yield* push(JSON.stringify({ type: "agent_end", isTerminal: true }));
+                  }
+                }
+              }),
+            ),
+            stdout: Stream.fromQueue(stdout),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
 
-        const fileSystem = yield* FileSystem.FileSystem;
-        const idAllocator = yield* IdAllocator.IdAllocatorV2;
-        const serverConfig = yield* ServerConfig.ServerConfig;
-        const adapter = yield* makeOmpAdapter({
-          instanceId: OMP_INSTANCE_ID,
-          settings: { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
-          environment: {},
-          spawner,
-          fileSystem,
-          idAllocator,
-          serverConfig,
-          dialect: OMP_DIALECT,
-        });
-        const runtime = yield* adapter.openSession({
-          threadId: THREAD_ID,
-          providerSessionId: SESSION_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
-        yield* runtime.events.pipe(
-          Stream.runForEach((event) => Queue.offer(events, event)),
-          Effect.forkScoped,
-        );
-        const providerThread = yield* runtime.ensureThread({
-          threadId: THREAD_ID,
-          modelSelection: modelSelection("default"),
-          runtimePolicy,
-        });
-        yield* startTurn(runtime, providerThread);
+      const fileSystem = yield* FileSystem.FileSystem;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const adapter = yield* makeOmpAdapter({
+        instanceId: OMP_INSTANCE_ID,
+        settings: { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
+        environment: {},
+        spawner,
+        fileSystem,
+        idAllocator,
+        serverConfig,
+        dialect: OMP_DIALECT,
+      });
+      const runtime = yield* adapter.openSession({
+        threadId: THREAD_ID,
+        providerSessionId: SESSION_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
+      yield* runtime.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
 
-        let terminalEvent: ProviderAdapterV2Event | undefined;
-        let finalToolItem: OrchestrationV2TurnItem | undefined;
-        while (terminalEvent === undefined) {
-          const event = yield* Queue.take(events);
-          if (
-            event.type === "turn_item.updated" &&
-            event.turnItem.nativeItemRef?.nativeId === toolCallId
-          ) {
-            finalToolItem = event.turnItem;
-          }
-          if (event.type === "turn.terminal") terminalEvent = event;
+      let terminalEvent: ProviderAdapterV2Event | undefined;
+      let finalToolItem: OrchestrationV2TurnItem | undefined;
+      while (terminalEvent === undefined) {
+        const event = yield* Queue.take(events);
+        if (
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === toolCallId
+        ) {
+          finalToolItem = event.turnItem;
         }
+        if (event.type === "turn.terminal") terminalEvent = event;
+      }
 
-        assert.strictEqual(terminalEvent?.type, "turn.terminal");
-        if (terminalEvent?.type === "turn.terminal") {
-          assert.strictEqual(terminalEvent.status, "completed");
-        }
-        assert.strictEqual(finalToolItem?.type, "command_execution");
-        assert.strictEqual(finalToolItem?.status, "completed");
-        assert.strictEqual(
-          finalToolItem?.type === "command_execution" ? finalToolItem.intent : undefined,
-          toolIntent,
-        );
-      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+      assert.strictEqual(terminalEvent?.type, "turn.terminal");
+      if (terminalEvent?.type === "turn.terminal") {
+        assert.strictEqual(terminalEvent.status, "completed");
+      }
+      assert.strictEqual(finalToolItem?.type, "command_execution");
+      assert.strictEqual(finalToolItem?.status, "completed");
+      assert.strictEqual(
+        finalToolItem?.type === "command_execution" ? finalToolItem.intent : undefined,
+        toolIntent,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
   it.effect(
@@ -2092,6 +2082,183 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
             assert.strictEqual(ev.subagent.runId, "run:thread-omp-test:1");
           }
         }
+      }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "interrupts a parked background child once OMP settles with no pending async work",
+    () =>
+      Effect.gen(function* () {
+        const stdout = yield* Queue.unbounded<Uint8Array>();
+        const push = (text: string) =>
+          Queue.offer(stdout, new TextEncoder().encode(text + "\n")).pipe(Effect.asVoid);
+
+        yield* push(
+          JSON.stringify({
+            type: "ready",
+            protocolVersion: 1,
+            supportedProtocolVersions: [1, 2],
+            maxFrameBytes: 1048576,
+          }),
+        );
+
+        let promptCount = 0;
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(FAKE_PID),
+              exitCode: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.forEach((chunk: Uint8Array) =>
+                Effect.gen(function* () {
+                  const text = new TextDecoder().decode(chunk);
+                  for (const line of text.split("\n")) {
+                    const trimmed = line.trim();
+                    if (trimmed.length === 0) continue;
+                    const record = JSON.parse(trimmed) as Record<string, unknown>;
+                    if (typeof record["id"] === "string") {
+                      let responseData: unknown = undefined;
+                      if (record["type"] === "get_state") {
+                        // Turn 1 settles without an async-work verdict, so its child is
+                        // parked; turn 2 settles with OMP's explicit "nothing pending".
+                        responseData = {
+                          sessionFile: "/tmp/omp-session.jsonl",
+                          isStreaming: false,
+                          isCompacting: false,
+                          pendingMessageCount: 0,
+                          isSettled: true,
+                          ...(promptCount >= 2 ? { hasPendingAsyncWork: false } : {}),
+                        };
+                      } else if (record["type"] === "get_entries") {
+                        responseData = { entries: [], leafId: "leaf-1" };
+                      } else if (record["type"] === "get_available_models") {
+                        responseData = { models: [] };
+                      } else if (record["type"] === "get_commands") {
+                        responseData = { commands: [] };
+                      } else if (record["type"] === "get_session_stats") {
+                        responseData = {};
+                      }
+                      yield* push(
+                        JSON.stringify({
+                          id: record["id"],
+                          type: "response",
+                          command: record["type"],
+                          success: true,
+                          ...(responseData === undefined ? {} : { data: responseData }),
+                        }),
+                      );
+                    }
+                    if (record["type"] !== "prompt") continue;
+                    promptCount += 1;
+                    yield* push(JSON.stringify({ type: "agent_start" }));
+                    if (promptCount === 1) {
+                      yield* push(
+                        JSON.stringify({
+                          type: "tool_execution_start",
+                          toolCallId: "task-spawn-orphan",
+                          toolName: "task",
+                          args: { tasks: [{ id: "OrphanWorker", task: "Never starts" }] },
+                        }),
+                      );
+                      yield* push(
+                        JSON.stringify({
+                          type: "tool_execution_end",
+                          toolCallId: "task-spawn-orphan",
+                          toolName: "task",
+                          result: {
+                            content: [{ type: "text", text: "Spawned 1 background agent" }],
+                            details: {
+                              async: { state: "running", jobId: "OrphanWorker", type: "task" },
+                              progress: [
+                                { index: 0, id: "OrphanWorker", status: "pending", requests: 0 },
+                              ],
+                            },
+                          },
+                        }),
+                      );
+                    }
+                    yield* push(
+                      JSON.stringify({
+                        type: "message_end",
+                        message: {
+                          role: "assistant",
+                          content: [{ type: "text", text: `Turn ${promptCount} answer` }],
+                          stopReason: "stop",
+                        },
+                      }),
+                    );
+                    yield* push(JSON.stringify({ type: "agent_end", isTerminal: true }));
+                  }
+                }),
+              ),
+              stdout: Stream.fromQueue(stdout),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        );
+
+        const fileSystem = yield* FileSystem.FileSystem;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const adapter = yield* makeOmpAdapter({
+          instanceId: OMP_INSTANCE_ID,
+          settings: { enabled: true, binaryPath: "omp", launchArgs: "", customModels: [] },
+          environment: {},
+          spawner,
+          fileSystem,
+          idAllocator,
+          serverConfig,
+          dialect: OMP_DIALECT,
+        });
+        const runtime = yield* adapter.openSession({
+          threadId: THREAD_ID,
+          providerSessionId: SESSION_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+        const events = yield* Queue.unbounded<ProviderAdapterV2Event>();
+        yield* runtime.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const providerThread = yield* runtime.ensureThread({
+          threadId: THREAD_ID,
+          modelSelection: modelSelection("default"),
+          runtimePolicy,
+        });
+
+        const orphanEvents: Array<Extract<ProviderAdapterV2Event, { type: "subagent.updated" }>> =
+          [];
+        const runUntilTerminal = Effect.gen(function* () {
+          while (true) {
+            const event = yield* Queue.take(events);
+            if (event.type === "subagent.updated" && event.subagent.title === "OrphanWorker") {
+              orphanEvents.push(event);
+            }
+            if (event.type === "turn.terminal") return event;
+          }
+        });
+
+        yield* startTurn(runtime, providerThread, "default", [], "turn 1 prompt", undefined, 1);
+        const turn1Terminal = yield* runUntilTerminal;
+        assert.strictEqual(
+          turn1Terminal.type === "turn.terminal" && turn1Terminal.status,
+          "completed",
+        );
+        assert.oneOf(orphanEvents.at(-1)?.subagent.status, ["pending", "running"]);
+
+        yield* startTurn(runtime, providerThread, "default", [], "turn 2 prompt", undefined, 2);
+        yield* runUntilTerminal;
+        const last = orphanEvents.at(-1)?.subagent;
+        assert.strictEqual(last?.status, "interrupted");
+        assert.isNotNull(last?.completedAt ?? null);
+        assert.strictEqual(last?.runId, "run:thread-omp-test:1");
+        assert.strictEqual(new Set(orphanEvents.map((event) => event.subagent.id)).size, 1);
       }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
@@ -2891,9 +3058,7 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
                             toolCallId: "task-spawn-old",
                             toolName: "task",
                             args: {
-                              tasks: [
-                                { id: "OldJob", label: "WorkerAgent", task: "Old work" },
-                              ],
+                              tasks: [{ id: "OldJob", label: "WorkerAgent", task: "Old work" }],
                             },
                           }),
                         );
@@ -2937,9 +3102,7 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
                             toolCallId: "task-spawn-new",
                             toolName: "task",
                             args: {
-                              tasks: [
-                                { id: "NewJob", label: "WorkerAgent", task: "New work" },
-                              ],
+                              tasks: [{ id: "NewJob", label: "WorkerAgent", task: "New work" }],
                             },
                           }),
                         );
@@ -3116,13 +3279,17 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
         assert.isDefined(oldJobCompleted);
         assert.strictEqual(oldJobCompleted?.runId, turn1RunId);
         assert.strictEqual(oldJobCompleted?.status, "completed");
-        assert.isTrue(oldJobCompleted?.nativeTaskRef?.nativeId?.startsWith("task-spawn-old:subagent:"));
+        assert.isTrue(
+          oldJobCompleted?.nativeTaskRef?.nativeId?.startsWith("task-spawn-old:subagent:"),
+        );
 
         // Verify NewJob routed to Root 2 with canonical completion
         assert.isDefined(newJobCompleted);
         assert.strictEqual(newJobCompleted?.runId, turn2RunId);
         assert.strictEqual(newJobCompleted?.status, "completed");
-        assert.isTrue(newJobCompleted?.nativeTaskRef?.nativeId?.startsWith("task-spawn-new:subagent:"));
+        assert.isTrue(
+          newJobCompleted?.nativeTaskRef?.nativeId?.startsWith("task-spawn-new:subagent:"),
+        );
 
         // Verify wait tool item was emitted ONLY on Root 2
         assert.isTrue(waitToolItems.length > 0);
@@ -3317,7 +3484,15 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
         });
 
         const runId = RunId.make(`run:${THREAD_ID}:1`);
-        yield* startTurn(sessionRuntime, providerThread, "default", [], "Explain ParadeDB FTS", undefined, 1);
+        yield* startTurn(
+          sessionRuntime,
+          providerThread,
+          "default",
+          [],
+          "Explain ParadeDB FTS",
+          undefined,
+          1,
+        );
         let assistantCompleted = false;
         while (!assistantCompleted) {
           const ev = yield* Queue.take(events);
@@ -3972,10 +4147,8 @@ describe("OMP Protocol v2 Turn and Subagent Completion", () => {
 
         let terminalEvent: ProviderAdapterV2Event | undefined;
         const subagentEvents: Extract<ProviderAdapterV2Event, { type: "subagent.updated" }>[] = [];
-        const turnItemEvents: Extract<
-          OrchestrationV2TurnItem,
-          { readonly type: "subagent" }
-        >[] = [];
+        const turnItemEvents: Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>[] =
+          [];
 
         while (terminalEvent === undefined) {
           const event = yield* Queue.take(events);

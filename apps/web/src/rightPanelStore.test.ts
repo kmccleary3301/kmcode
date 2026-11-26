@@ -31,6 +31,18 @@ beforeEach(() => {
 });
 
 describe("rightPanelStore", () => {
+  it("restores a single Links tab beside the thread's other surfaces", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "links");
+    store.open(refA, "diff");
+    store.open(refA, "links");
+    const restored = migratePersistedRightPanelState(useRightPanelStore.getState());
+    const panel = selectThreadRightPanelState(restored.byThreadKey, refA);
+    expect(panel.surfaces.map((surface) => surface.id)).toEqual(["links", "diff"]);
+    expect(panel.activeSurfaceId).toBe("links");
+    expect(selectThreadRightPanelState(restored.byThreadKey, refB).surfaces).toEqual([]);
+  });
+
   it("records single and bulk tab closes, newest first", () => {
     const store = useRightPanelStore.getState();
     const pr = pullRequestSurface({

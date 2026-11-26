@@ -58,6 +58,7 @@ import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "../chat/externalLinkContextMenu";
+import { reportTranscriptPinFailure, TranscriptLinkThread } from "../chat/TranscriptLinkScope";
 import { ChatMarkdownRendererContext, type ChatMarkdownComponentState } from "./markdownContext";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
@@ -846,6 +847,7 @@ export function MarkdownAnchor({
     renderContextReference,
     text,
   } = markdownState;
+  const transcriptThread = use(TranscriptLinkThread);
   const plainText = suppliedPlainText ?? nodeToPlainText(children);
   const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
   const citation = href ? parseAssistantCitationHref(href) : null;
@@ -978,6 +980,7 @@ export function MarkdownAnchor({
                 : "link-to-thread";
           void showExternalLinkContextMenu({
             href,
+            threadRef: transcriptThread ?? threadRef,
             canOpenInPreview,
             threadLinkAction,
             position: { x: event.clientX, y: event.clientY },
@@ -996,6 +999,7 @@ export function MarkdownAnchor({
             updateThreadLink: updateThreadPullRequestLink,
             reportFailure: (operation, cause) => {
               reportMarkdownActionFailure({ operation, target: href }, cause);
+              reportTranscriptPinFailure(operation, cause);
               if (
                 operation === "link-pull-request-to-thread" ||
                 operation === "unlink-pull-request-from-thread"

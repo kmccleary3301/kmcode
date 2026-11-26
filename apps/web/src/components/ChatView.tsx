@@ -307,6 +307,7 @@ import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "./RightPanelTabs";
 import { LinkedThreadPane } from "./chat/LinkedThreadPane";
+import { ThreadLinksPanel } from "./ThreadLinksPanel";
 import { PortsView } from "./ports/PortsView";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
@@ -5874,6 +5875,9 @@ export default function ChatView(props: ChatViewProps) {
     if (!activeThreadRef || !activeProject) return;
     useRightPanelStore.getState().open(activeThreadRef, "files");
   }, [activeProject, activeThreadRef]);
+  const addLinksSurface = useCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "links");
+  }, [activeThreadRef]);
   const addAgentsSurface = useCallback(() => {
     if (!activeThreadRef) return;
     useRightPanelStore.getState().open(activeThreadRef, "agents");
@@ -11762,6 +11766,13 @@ export default function ChatView(props: ChatViewProps) {
       />
     ) : renderedRightPanelSurface?.kind === "pull-requests" && activeThreadRef ? (
       <ThreadPullRequestsPanel threadRef={activeThreadRef} />
+    ) : renderedRightPanelSurface?.kind === "links" ? (
+      <ThreadLinksPanel
+        key={scopedThreadKey(activeThreadRef)}
+        threadRef={activeThreadRef}
+        browserAvailable={canOperatePreview && browserAvailable}
+        openPreview={openPreview}
+      />
     ) : renderedRightPanelSurface?.kind === "ports" ? (
       <PortsView threadRef={activeThreadRef} />
     ) : renderedRightPanelSurface?.kind === "agents" ? (
@@ -12763,6 +12774,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddPorts={addPortsSurface}
           onAddDiff={addDiffSurface}
           onAddFiles={addFilesSurface}
+          onAddLinks={addLinksSurface}
           onAddPullRequest={addPullRequestSurface}
           onAddPullRequests={addPullRequestsSurface}
           onAddDevice={addDeviceSurface}
@@ -12830,6 +12842,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddPorts={addPortsSurface}
             onAddDiff={addDiffSurface}
             onAddFiles={addFilesSurface}
+            onAddLinks={addLinksSurface}
             onAddPullRequest={addPullRequestSurface}
             onAddPullRequests={addPullRequestsSurface}
             onAddDevice={addDeviceSurface}

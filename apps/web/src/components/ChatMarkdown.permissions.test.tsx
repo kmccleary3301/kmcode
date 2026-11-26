@@ -258,7 +258,7 @@ it.each([false, true])(
     state.choose.mockResolvedValue("open-external");
     await renderMarkdown(`[Review](${linkedPullRequest.url})`);
     await openContextMenu();
-    expect(offeredActions()).toEqual(["open-external", "copy-link"]);
+    expect(offeredActions()).toEqual(["open-external", "copy-link", "pin-link"]);
     expect(state.openExternal).toHaveBeenCalledWith(linkedPullRequest.url);
     expect(state.updateMetadata).not.toHaveBeenCalled();
   },

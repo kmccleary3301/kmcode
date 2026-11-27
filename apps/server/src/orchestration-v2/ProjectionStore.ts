@@ -3689,10 +3689,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           messages.length > 1 &&
           !(loadsEveryItemOf("user_message") && (userOnly || loadsEveryItemOf("assistant_message")))
         ) {
+          // The conversation index carries `type`, so only message rows are read from the table.
+          // The thread index alone read every item's payload (tool output included): 12 s on
+          // long km-dev threads.
           const rows = yield* sql<{ message_id: string; ordinal: number }>`
             SELECT json_extract(payload_json, '$.messageId') AS message_id, MIN(ordinal) AS ordinal
             FROM orchestration_v2_projection_turn_items
+              INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
             WHERE thread_id = ${threadId} AND type IN ('user_message', 'assistant_message')
+              AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
             GROUP BY json_extract(payload_json, '$.messageId')
           `;
           for (const row of rows) messageOrdinals.set(row.message_id, row.ordinal);

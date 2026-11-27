@@ -7,7 +7,6 @@
 import * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
 import * as NodeWorkerThreads from "node:worker_threads";
-import * as NodeSqliteCheckpoint from "./nodeSqliteCheckpoint.ts";
 
 import * as Cache from "effect/Cache";
 import * as Duration from "effect/Duration";
@@ -70,16 +69,16 @@ export interface SqliteClientConfig {
   readonly spanAttributes?: Record<string, unknown> | undefined;
   readonly transformResultNames?: ((str: string) => string) | undefined;
   readonly transformQueryNames?: ((str: string) => string) | undefined;
-  readonly checkpointWorker?: boolean | undefined;
   /**
    * Run statements outside transactions that only read on a pool of query-only worker connections.
    * WAL readers never wait for the writer, and independent workers avoid read queues.
-   * File databases only.
+   * Requires `workerConnection`: the writer worker classifies each statement once for routing.
    */
   readonly readerConnection?: boolean | undefined;
   /**
-   * Run all SQLite work asynchronously on one worker-owned connection.
-   * File databases only; incompatible with the read-only reader pool and checkpoint worker.
+   * Run all SQLite work asynchronously on one worker-owned connection, so a statement waiting on
+   * disk or a lock never blocks the event loop. SQLite's automatic WAL checkpoints run on that
+   * worker too. File databases only.
    */
   readonly workerConnection?: boolean | undefined;
 }
@@ -191,9 +190,14 @@ const READER_POOL_SIZE = 4;
 const READER_RETRY_DELAY = Duration.seconds(1);
 const READER_RETRY_MAX_DELAY = Duration.minutes(1);
 
+// Classification mirrors what a reader may run: plain reads, with no pragmas, transactions,
+// writes, or functions that report this connection's own state.
 const sqliteWorkerSource = `
 const { parentPort, workerData } = require("node:worker_threads");
-const { DatabaseSync } = require("node:sqlite");
+const { DatabaseSync, constants } = require("node:sqlite");
+const connectionStateFunctions = new Set(["changes", "last_insert_rowid", "total_changes"]);
+const classifications = new WeakMap();
+let activeClassification;
 let db;
 try {
   const next = new DatabaseSync(workerData.filename, {
@@ -210,6 +214,24 @@ try {
       });
     }
   }
+  if (workerData.classify) {
+    // Collects statement effects across prepare and automatic reprepare.
+    next.setAuthorizer((actionCode, _action, argument) => {
+      if (
+        activeClassification !== undefined &&
+        !(
+          actionCode === constants.SQLITE_READ ||
+          actionCode === constants.SQLITE_SELECT ||
+          actionCode === constants.SQLITE_RECURSIVE ||
+          (actionCode === constants.SQLITE_FUNCTION &&
+            !connectionStateFunctions.has(String(argument ?? "").toLowerCase()))
+        )
+      ) {
+        activeClassification.notPlainRead = true;
+      }
+      return constants.SQLITE_OK;
+    });
+  }
   db = next;
   parentPort.postMessage({ type: "ready" });
 } catch (error) {
@@ -219,9 +241,32 @@ try {
     code: error && error.code,
   });
 }
+const classified = (statement, f) => {
+  if (!workerData.classify) return f();
+  const previous = activeClassification;
+  activeClassification = classifications.get(statement);
+  try {
+    return f();
+  } finally {
+    activeClassification = previous;
+  }
+};
+const prepareClassified = (sql) => {
+  if (!workerData.classify) return db.prepare(sql);
+  const classification = { notPlainRead: false };
+  const previous = activeClassification;
+  activeClassification = classification;
+  try {
+    const statement = db.prepare(sql);
+    classifications.set(statement, classification);
+    return statement;
+  } finally {
+    activeClassification = previous;
+  }
+};
 const statements = new Map();
 const prepare = (sql, cached) => {
-  if (!cached) return db.prepare(sql);
+  if (!cached) return prepareClassified(sql);
   let entry = statements.get(sql);
   const now = Date.now();
   if (
@@ -233,7 +278,7 @@ const prepare = (sql, cached) => {
     entry = undefined;
   }
   if (entry === undefined) {
-    const statement = db.prepare(sql);
+    const statement = prepareClassified(sql);
     if (statements.size >= workerData.prepareCacheSize) {
       const oldest = statements.keys().next().value;
       if (oldest !== undefined) statements.delete(oldest);
@@ -259,6 +304,18 @@ parentPort.on("message", (message) => {
     }
     return;
   }
+  if (message.type === "classify") {
+    let plainRead = false;
+    try {
+      if (db !== undefined) {
+        plainRead = classifications.get(prepare(message.sql, true))?.notPlainRead === false;
+      }
+    } catch {
+      // A statement that fails to prepare is not a plain read; the writer reports the error.
+    }
+    parentPort.postMessage({ id: message.id, type: "classified", plainRead });
+    return;
+  }
   const { id, sql, params, cached, values, raw, safeIntegers } = message;
   let operation = "open";
   try {
@@ -272,10 +329,10 @@ parentPort.on("message", (message) => {
       parentPort.postMessage({
         id,
         type: values ? "values" : "rows",
-        rows: statement.all(...params),
+        rows: classified(statement, () => statement.all(...params)),
       });
     } else {
-      const result = statement.run(...params);
+      const result = classified(statement, () => statement.run(...params));
       parentPort.postMessage(
         raw
           ? { id, type: "raw", result }
@@ -306,6 +363,11 @@ interface SqliteWorkerRequest {
   readonly raw: boolean;
 }
 
+interface SqliteWorkerClassifyRequest {
+  readonly type: "classify";
+  readonly sql: string;
+}
+
 type SqliteWorkerStartup =
   | { readonly type: "ready" }
   | { readonly type: "unavailable"; readonly message: string; readonly code?: unknown };
@@ -324,7 +386,8 @@ type SqliteWorkerError = {
 type SqliteWorkerResult =
   | { readonly type: "rows"; readonly rows: ReadonlyArray<object> }
   | { readonly type: "values"; readonly rows: ReadonlyArray<ReadonlyArray<unknown>> }
-  | { readonly type: "raw"; readonly result: unknown };
+  | { readonly type: "raw"; readonly result: unknown }
+  | { readonly type: "classified"; readonly plainRead: boolean };
 
 type SqliteWorkerReply =
   | (SqliteWorkerResult & { readonly id: number })
@@ -372,6 +435,14 @@ const rawFromWorker = (reply: SqliteWorkerResult): Effect.Effect<unknown, SqlErr
     : reply.type === "rows"
       ? Effect.succeed(reply.rows)
       : Effect.fail(unexpectedWorkerResult());
+
+const classifiedFromWorker = (reply: SqliteWorkerResult): Effect.Effect<boolean, SqlError> =>
+  reply.type === "classified"
+    ? Effect.succeed(reply.plainRead)
+    : Effect.fail(unexpectedWorkerResult());
+
+// Classifications are booleans keyed by SQL text, so they can outlive prepared statements.
+const CLASSIFICATION_CACHE_SIZE = 1024;
 
 const makeReader = Effect.fnUntraced(function* (
   options: SqliteClientConfig,
@@ -635,11 +706,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
       ? "workerConnection requires a file-backed database"
       : options.readonly === true
         ? "workerConnection cannot open a read-only database"
-        : options.readerConnection === true
-          ? "workerConnection cannot be combined with readerConnection"
-          : options.checkpointWorker === true
-            ? "workerConnection cannot be combined with checkpointWorker"
-            : undefined;
+        : undefined;
   if (invalidConfiguration !== undefined) {
     return yield* Effect.fail(workerSqlError({ operation: "open", message: invalidConfiguration }));
   }
@@ -655,6 +722,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
           readOnly: false,
           allowExtension: options.allowExtension ?? false,
           requireWal: false,
+          classify: options.readerConnection === true,
         },
       }),
     catch: (cause) => workerSqlError({ operation: "open", message: String(cause) }),
@@ -764,7 +832,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
     );
   }
 
-  const request = (input: SqliteWorkerRequest) =>
+  const request = (input: SqliteWorkerRequest | SqliteWorkerClassifyRequest) =>
     Effect.withFiber<SqliteWorkerResult, SqlError>((fiber) => {
       if (closing) {
         return Effect.fail(
@@ -800,10 +868,18 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
         };
         pending.set(id, { complete });
         if (pending.size === 1) worker.ref();
-        const cached = input.cached && !hasLargeBinding(input.params);
+        const message =
+          "type" in input
+            ? { id, ...input }
+            : {
+                id,
+                safeIntegers,
+                ...input,
+                cached: input.cached && !hasLargeBinding(input.params),
+              };
         try {
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
-          worker.postMessage({ id, safeIntegers, ...input, cached });
+          worker.postMessage(message);
         } catch (cause) {
           complete({
             id,
@@ -856,9 +932,20 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
     },
   });
 
+  if (options.readerConnection !== true) return { connection, isPlainRead: undefined };
+  const classifications = yield* Cache.makeWith(
+    (sql: string) => request({ type: "classify", sql }).pipe(Effect.flatMap(classifiedFromWorker)),
+    {
+      capacity: CLASSIFICATION_CACHE_SIZE,
+      // A worker failure must not pin a statement to the writer.
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
   return {
     connection,
-    checkpoint: undefined,
+    /** Whether `sql` is a plain read, classified on the writer worker. */
+    isPlainRead: (sql: string) =>
+      Cache.get(classifications, sql).pipe(Effect.orElseSucceed(() => false)),
   };
 });
 
@@ -897,12 +984,6 @@ const make = Effect.fn("makeWithDatabase")(function* (
             }),
         }).pipe(Effect.orDie),
       );
-      // Stop the worker before closing the writer connection.
-      const checkpoint =
-        options.checkpointWorker && isFileDatabase
-          ? yield* NodeSqliteCheckpoint.startCheckpointWorker(options.filename, db)
-          : undefined;
-
       const statementReaderCache = new WeakMap<NodeSqlite.StatementSync, boolean>();
       const hasRows = (statement: NodeSqlite.StatementSync): boolean => {
         const cached = statementReaderCache.get(statement);
@@ -913,99 +994,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
         statementReaderCache.set(statement, value);
         return value;
       };
-      interface CheckpointClassification {
-        backpressure: boolean;
-        check: boolean;
-        /**
-         * Anything beyond a plain read: pragmas, transactions, writes, or functions that report
-         * this connection's own state. Only statements without it may run on the reader.
-         */
-        notPlainRead: boolean;
-      }
-      const checkpointClassifications = new WeakMap<
-        NodeSqlite.StatementSync,
-        CheckpointClassification
-      >();
-      const mutatingPragmasWithValues: Record<string, true> = {
-        application_id: true,
-        auto_vacuum: true,
-        journal_mode: true,
-        schema_version: true,
-        user_version: true,
-      };
-      let activeClassification: CheckpointClassification | undefined;
-      const withClassification = <A>(
-        classification: CheckpointClassification | undefined,
-        f: () => A,
-      ): A => {
-        if (classification === undefined) return f();
-        const previous = activeClassification;
-        activeClassification = classification;
-        try {
-          return f();
-        } finally {
-          activeClassification = previous;
-        }
-      };
-      const connectionStateFunctions = new Set(["changes", "last_insert_rowid", "total_changes"]);
-      // The writer classifies statements for checkpoint backpressure and for reader routing.
-      const classifies = checkpoint !== undefined || options.readerConnection;
-      if (classifies) {
-        // Collect statement effects across prepare and automatic reprepare.
-        db.setAuthorizer((actionCode, action, argument) => {
-          const classification = activeClassification;
-          if (classification === undefined) return NodeSqlite.constants.SQLITE_OK;
-          const constants = NodeSqlite.constants;
-          if (
-            !(
-              actionCode === constants.SQLITE_READ ||
-              actionCode === constants.SQLITE_SELECT ||
-              actionCode === constants.SQLITE_RECURSIVE ||
-              (actionCode === constants.SQLITE_FUNCTION &&
-                !connectionStateFunctions.has(argument?.toLowerCase() ?? ""))
-            )
-          ) {
-            classification.notPlainRead = true;
-          }
-          if (actionCode === constants.SQLITE_TRANSACTION) {
-            classification.backpressure ||= action === "BEGIN";
-            classification.check ||= action === "COMMIT" || action === "ROLLBACK";
-          } else if (actionCode === constants.SQLITE_SAVEPOINT) {
-            classification.backpressure ||= action === "BEGIN";
-            classification.check = true;
-          } else if (actionCode === constants.SQLITE_PRAGMA) {
-            const pragma = action?.toLowerCase();
-            const value = argument?.toLowerCase();
-            if (
-              pragma === "incremental_vacuum" ||
-              pragma === "optimize" ||
-              (pragma === "wal_checkpoint" && value !== "noop") ||
-              (value !== undefined && Object.hasOwn(mutatingPragmasWithValues, pragma ?? ""))
-            ) {
-              classification.backpressure = true;
-              classification.check = true;
-            }
-          } else if (
-            actionCode !== constants.SQLITE_READ &&
-            actionCode !== constants.SQLITE_SELECT &&
-            actionCode !== constants.SQLITE_FUNCTION &&
-            actionCode !== constants.SQLITE_RECURSIVE
-          ) {
-            classification.backpressure = true;
-            classification.check = true;
-          }
-          return constants.SQLITE_OK;
-        });
-      }
-
       const prepare = (sql: string) =>
         Effect.try({
-          try: () => {
-            const classification = { backpressure: false, check: false, notPlainRead: false };
-            const statement = withClassification(classification, () => db.prepare(sql));
-            if (classifies) checkpointClassifications.set(statement, classification);
-            return statement;
-          },
+          try: () => db.prepare(sql),
           catch: (cause) =>
             new SqlError({
               reason: classifyError(cause, "Failed to prepare statement", "prepare"),
@@ -1027,53 +1018,44 @@ const make = Effect.fn("makeWithDatabase")(function* (
         mode: Mode = "rows" as Mode,
       ): Effect.Effect<StatementResult<Mode>, SqlError> =>
         Effect.withFiber<StatementResult<Mode>, SqlError>((fiber) => {
-          const classification = checkpointClassifications.get(statement);
           const bindings = params as Parameters<typeof statement.all>;
-          const execute = () => {
-            let arrays = false;
-            let result: Effect.Effect<StatementResult<Mode>, SqlError>;
+          let arrays = false;
+          let result: Effect.Effect<StatementResult<Mode>, SqlError>;
+          try {
+            statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
+            let value: unknown;
+            if (hasRows(statement)) {
+              arrays = mode === "values";
+              if (arrays) statement.setReturnArrays(true);
+              value = statement.all(...bindings);
+            } else {
+              const nativeResult = statement.run(...bindings);
+              value = mode === "raw" ? nativeResult : [];
+            }
+            result = Effect.succeed(value as StatementResult<Mode>);
+          } catch (cause) {
+            result = Effect.fail(
+              new SqlError({
+                reason: classifyError(cause, "Failed to execute statement", "execute"),
+              }),
+            );
+          }
+          if (arrays) {
             try {
-              const value: unknown = withClassification(classification, () => {
-                statement.setReadBigInts(Boolean(Context.get(fiber.context, Client.SafeIntegers)));
-                if (hasRows(statement)) {
-                  arrays = mode === "values";
-                  if (arrays) statement.setReturnArrays(true);
-                  return statement.all(...bindings);
-                }
-                const nativeResult = statement.run(...bindings);
-                return mode === "raw" ? nativeResult : [];
-              });
-              result = Effect.succeed(value as StatementResult<Mode>);
+              statement.setReturnArrays(false);
             } catch (cause) {
-              result = Effect.fail(
+              return Effect.die(
                 new SqlError({
-                  reason: classifyError(cause, "Failed to execute statement", "execute"),
+                  reason: classifyError(
+                    cause,
+                    "Failed to reset statement result mode",
+                    "resetResultMode",
+                  ),
                 }),
               );
-            } finally {
-              // OR FAIL may have committed earlier rows even when execution throws.
-              if (classification?.check) checkpoint?.check();
             }
-            if (arrays) {
-              try {
-                statement.setReturnArrays(false);
-              } catch (cause) {
-                return Effect.die(
-                  new SqlError({
-                    reason: classifyError(
-                      cause,
-                      "Failed to reset statement result mode",
-                      "resetResultMode",
-                    ),
-                  }),
-                );
-              }
-            }
-            return result;
-          };
-          return checkpoint !== undefined && classification?.backpressure
-            ? checkpoint.runWithAdmission(execute)
-            : execute();
+          }
+          return result;
         });
 
       return {
@@ -1109,27 +1091,18 @@ const make = Effect.fn("makeWithDatabase")(function* (
             return Stream.die(new UnsupportedNodeSqliteOperationError());
           },
         }),
-        checkpoint,
-        /**
-         * Whether `sql` is a plain read, classified on the writer. A statement that fails to
-         * prepare is not, so the writer reports the real error.
-         */
-        isPlainRead: (sql: string) =>
-          Cache.get(prepareCache, sql).pipe(
-            Effect.map(
-              (statement) => checkpointClassifications.get(statement)?.notPlainRead === false,
-            ),
-            Effect.orElseSucceed(() => false),
-          ),
       };
     });
 
+  if (options.readerConnection === true && options.workerConnection !== true) {
+    return yield* Effect.fail(
+      workerSqlError({ operation: "open", message: "readerConnection requires workerConnection" }),
+    );
+  }
   const semaphore = yield* Semaphore.make(1);
-  const connectionSetup = options.workerConnection
+  const { connection, isPlainRead } = options.workerConnection
     ? yield* makeWorkerConnection(options)
-    : yield* makeConnection();
-  const { connection, checkpoint } = connectionSetup;
-  const isPlainRead = "isPlainRead" in connectionSetup ? connectionSetup.isPlainRead : undefined;
+    : { ...(yield* makeConnection()), isPlainRead: undefined };
   const readerPool: {
     unavailable: boolean;
     retrying: boolean;
@@ -1147,35 +1120,8 @@ const make = Effect.fn("makeWithDatabase")(function* (
         )
       : [];
 
-  let writerBorrowsSinceYield = 0;
-  const writerBorrower: Borrower = (use) => {
-    const useConnection = Effect.suspend(() => use(connection));
-    if (checkpoint === undefined) return semaphore.withPermits(1)(useConnection);
-    const writerUse = Effect.onExit(useConnection, (exit) =>
-      Effect.sync(() => {
-        writerBorrowsSinceYield = Exit.hasInterrupts(exit)
-          ? 0
-          : Math.min(writerBorrowsSinceYield + 1, 16);
-      }),
-    );
-    return Effect.flatMap(semaphore.withPermitsIfAvailable(1)(writerUse), (result) =>
-      result._tag === "Some"
-        ? Effect.succeed(result.value)
-        : semaphore.withPermits(1)(
-            Effect.andThen(
-              Effect.suspend(() => {
-                if (writerBorrowsSinceYield < 16) return Effect.void;
-                writerBorrowsSinceYield = 0;
-                return Effect.callback<void>((resume) => {
-                  const immediate = setImmediate(() => resume(Effect.void));
-                  return Effect.sync(() => clearImmediate(immediate));
-                });
-              }),
-              writerUse,
-            ),
-          ),
-    );
-  };
+  const writerBorrower: Borrower = (use) =>
+    semaphore.withPermits(1)(Effect.suspend(() => use(connection)));
   // Borrowed statements never run inside a transaction (the client routes those to the
   // transaction's connection), so a plain read can use a worker's latest committed snapshot.
   const routed = <A>(

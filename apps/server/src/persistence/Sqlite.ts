@@ -21,11 +21,14 @@ const layerSetup = Layer.effectDiscard(
     yield* sql`PRAGMA foreign_keys = ON;`;
     yield* sql`PRAGMA journal_mode = WAL;`;
     // WAL + NORMAL fsyncs only at checkpoints. The default (FULL) fsyncs every commit: ~150/s
-    // on km-dev 10-28, which saturated the disk and blocked this synchronous connection for
-    // seconds (event-loop stalls, client disconnects). A power loss can drop the newest
-    // commits; the database stays consistent and a process crash loses nothing.
+    // on km-dev 10-28, which saturated the disk and stalled every write behind fsyncs. A power
+    // loss can drop the newest commits; the database stays consistent and a process crash loses
+    // nothing.
     yield* sql`PRAGMA synchronous = NORMAL;`;
-    // Keep statement journals and sort spills off the main thread's disk path.
+    // The writer runs SQLite's automatic checkpoints; macOS needs F_FULLFSYNC to flush the drive
+    // cache before a checkpoint lets the WAL be reused.
+    yield* sql`PRAGMA checkpoint_fullfsync = ON;`;
+    // Keep statement journals and sort spills in memory instead of temp files.
     // Large statements and open savepoints can increase peak memory use.
     yield* sql`PRAGMA temp_store = MEMORY;`;
     // Retain the VPS tuning: this is a lazy 1 GiB page-cache ceiling, not a reservation.
@@ -57,9 +60,11 @@ export const layerFromPath = Effect.fn("makeSqlitePersistenceLive")(function* (d
 
   return Layer.provideMerge(
     layerSetup,
+    // Every statement runs off the event loop: the writer on its own worker, plain reads on the
+    // reader pool. A page read that waits on a busy disk then delays SQL, not every client socket.
     NodeSqliteClient.layer({
       filename: dbPath,
-      checkpointWorker: true,
+      workerConnection: true,
       readerConnection: true,
       spanAttributes: {
         "db.name": path.basename(dbPath),

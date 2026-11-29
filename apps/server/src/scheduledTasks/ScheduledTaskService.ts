@@ -833,8 +833,9 @@ export const layer = Layer.effect(
                   scheduledTaskId: active.id,
                   text: prompt,
                   attachments: [],
-                  modelSelection: active.modelSelection,
-                  // Bound schedules use the same provider-aware admission as other automatic offers.
+                  // Bound schedules continue the thread with its current model rather than
+                  // reverting it to the model snapshotted when the task was created.
+                  // They use the same provider-aware admission as other automatic offers.
                   mode: "auto",
                   createdBy: active.createdBy,
                   creationSource: active.creationSource,

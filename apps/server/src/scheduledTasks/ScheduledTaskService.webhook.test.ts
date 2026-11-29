@@ -942,3 +942,39 @@ it.effect("counts each handled request by what happened to it", () =>
     }),
   ),
 );
+
+it.effect("bound webhook tasks continue the thread without overriding its current model", () =>
+  Effect.gen(function* () {
+    const sent = yield* Queue.unbounded<ThreadManagementService.ThreadManagementSendInput>();
+    const layerDependencies = Layer.mergeAll(
+      NodePlatformCrypto.layer,
+      Scheduler.layer,
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        sendToThread: (input) => Queue.offer(sent, input).pipe(Effect.as({} as never)),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.succeed(
+        ScheduledTaskService.ScheduledTaskWebhookOrigin,
+        Effect.succeed({ relayHookBaseUrl: null }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* webhookTaskInput({
+          id: "scheduled-task:bound-hook",
+          threadId: "thread-bound-hook",
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        }),
+      );
+      const result = yield* service.triggerWebhook(requestFor(task));
+      assert.equal(result._tag, "accepted");
+      const dispatched = yield* Queue.take(sent);
+      assert.equal(dispatched.threadId, "thread-bound-hook");
+      assert.equal(dispatched.mode, "auto");
+      assert.isUndefined(dispatched.modelSelection);
+      assert.isFalse("modelSelection" in dispatched);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);

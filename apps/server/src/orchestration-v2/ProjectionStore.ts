@@ -3405,10 +3405,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT payload_json
             FROM orchestration_v2_projection_provider_threads
             WHERE (thread_id = ${threadId}
+               -- Start from the few node-owned provider threads, not from every node
+               -- in the thread: a long thread has 100k+ nodes, and listing them read
+               -- ~50k pages per call inside the dispatch write transaction.
                OR owner_node_id IN (
-                 SELECT node.node_id
-                 FROM orchestration_v2_projection_nodes AS node
-                 WHERE node.thread_id = ${threadId}
+                 SELECT owned.owner_node_id
+                 FROM orchestration_v2_projection_provider_threads AS owned
+                   INDEXED BY orchestration_v2_projection_provider_threads_owner_idx
+                 CROSS JOIN orchestration_v2_projection_nodes AS node
+                 WHERE owned.owner_node_id IS NOT NULL
+                   AND node.node_id = owned.owner_node_id
+                   AND node.thread_id = ${threadId}
                    ${
                      filter?.omitSettledSubagentRecords === true
                        ? sql`AND node.node_id NOT IN (
@@ -5085,7 +5092,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${target.providerThreadId} AND (
               thread_id = ${threadId}
-              OR owner_node_id IN (SELECT node_id FROM orchestration_v2_projection_nodes WHERE thread_id = ${threadId})
+              OR EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes AS node
+                WHERE node.node_id = orchestration_v2_projection_provider_threads.owner_node_id AND node.thread_id = ${threadId})
               OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId})
             )`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_turns
@@ -5320,7 +5328,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_provider_threads
             WHERE provider_thread_id = ${run?.providerThreadId ?? null}
               AND (thread_id = ${threadId}
-                OR owner_node_id IN (SELECT node_id FROM orchestration_v2_projection_nodes WHERE thread_id = ${threadId})
+                OR EXISTS (SELECT 1 FROM orchestration_v2_projection_nodes AS node
+                  WHERE node.node_id = orchestration_v2_projection_provider_threads.owner_node_id AND node.thread_id = ${threadId})
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
               sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
             FROM orchestration_v2_projection_checkpoints

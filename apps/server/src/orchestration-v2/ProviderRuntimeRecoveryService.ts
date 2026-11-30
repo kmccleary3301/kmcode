@@ -34,6 +34,9 @@ import {
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import type { ProviderAdapterV2SettlementResult } from "./ProviderAdapter.ts";
 
+/** Threads reconciled at once on shutdown; each holds one runtime projection in memory. */
+const SHUTDOWN_RECONCILE_CONCURRENCY = 8;
+
 export class ProviderRuntimeRecoveryError extends Schema.TaggedError<ProviderRuntimeRecoveryError>()(
   "ProviderRuntimeRecoveryError",
   {
@@ -591,25 +594,43 @@ export const make = Effect.gen(function* () {
       >();
       if (trigger === "shutdown" && Option.isSome(providerSessions)) {
         const sessionManager = providerSessions.value;
-        for (const run of runs) {
-          if (run.providerThreadId === null) continue;
-          const providerThread = projection.providerThreads.find(
-            (candidate) => candidate.id === run.providerThreadId,
+        // Probe all runs at once: a probe to a provider that stopped answering
+        // waits out its request timeout (25 s for Pi), and probes run one after
+        // another used up systemd's whole stop timeout.
+        const settlements = yield* Effect.forEach(
+          runs,
+          (run) => {
+            const providerThread =
+              run.providerThreadId === null
+                ? undefined
+                : projection.providerThreads.find(
+                    (candidate) => candidate.id === run.providerThreadId,
+                  );
+            if (providerThread === undefined || providerThread.providerSessionId === null) {
+              return Effect.succeed(null);
+            }
+            return sessionManager
+              .inspectSettlement({
+                providerSessionId: providerThread.providerSessionId,
+                providerThread,
+                runId: run.id,
+              })
+              .pipe(
+                Effect.map((settlement) =>
+                  settlement === null ? null : { run, providerThread, settlement },
+                ),
+                Effect.orElseSucceed(() => null),
+              );
+          },
+          { concurrency: "unbounded" },
+        );
+        for (const probe of settlements) {
+          if (probe === null) continue;
+          nativeSettlementByRunId.set(probe.run.id, probe.settlement);
+          nativeHeadRefByThreadId.set(
+            probe.providerThread.id,
+            probe.settlement.nativeConversationHeadRef,
           );
-          if (providerThread === undefined || providerThread.providerSessionId === null) {
-            continue;
-          }
-          const settlement = yield* sessionManager
-            .inspectSettlement({
-              providerSessionId: providerThread.providerSessionId,
-              providerThread,
-              runId: run.id,
-            })
-            .pipe(Effect.orElseSucceed(() => null));
-          if (settlement !== null) {
-            nativeSettlementByRunId.set(run.id, settlement);
-            nativeHeadRefByThreadId.set(providerThread.id, settlement.nativeConversationHeadRef);
-          }
         }
       }
       const pendingRequests = projection.runtimeRequests.filter(
@@ -1421,26 +1442,36 @@ export const make = Effect.gen(function* () {
             (cause) => new ProviderRuntimeRecoveryError({ operation: "read-projections", cause }),
           ),
         );
+      // Shutdown has a deadline (systemd's stop timeout), and each thread can wait on
+      // settlement probes, so threads are reconciled side by side. Startup keeps
+      // one at a time: nothing probes there, and its order stays as before.
+      const results = yield* Effect.forEach(
+        threadIds,
+        (threadId) =>
+          Effect.gen(function* () {
+            const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderRuntimeRecoveryError({
+                    operation: "read-projections",
+                    threadId,
+                    cause,
+                  }),
+              ),
+            );
+            const enabled =
+              continueAfterRestart !== null &&
+              resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
+                .continueThreadsAfterServerUpdate;
+            return yield* reconcileProjection(projection, trigger, enabled);
+          }),
+        { concurrency: trigger === "shutdown" ? SHUTDOWN_RECONCILE_CONCURRENCY : 1 },
+      );
       let terminalizedRuns = 0;
       let stoppedSessions = 0;
       let closedRequests = 0;
       let retiredEffects = 0;
-      for (const threadId of threadIds) {
-        const projection = yield* projections.getRuntimeRecoveryProjection(threadId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new ProviderRuntimeRecoveryError({
-                operation: "read-projections",
-                threadId,
-                cause,
-              }),
-          ),
-        );
-        const enabled =
-          continueAfterRestart !== null &&
-          resolveProjectSettings(continueAfterRestart, projection.thread.projectId).settings
-            .continueThreadsAfterServerUpdate;
-        const result = yield* reconcileProjection(projection, trigger, enabled);
+      for (const result of results) {
         terminalizedRuns += result.terminalizedRuns;
         stoppedSessions += result.stoppedSessions;
         closedRequests += result.closedRequests;

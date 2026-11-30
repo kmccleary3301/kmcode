@@ -2132,7 +2132,9 @@ export const layerWithOptions = (
                 }),
               ),
             ),
-          { discard: true },
+          // Each release can take up to RELEASE_SCOPE_CLOSE_TIMEOUT_MS; one after
+          // another, eight sessions could hold shutdown for minutes.
+          { discard: true, concurrency: "unbounded" },
         );
       });
       yield* Effect.addFinalizer(() =>

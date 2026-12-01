@@ -31,6 +31,7 @@ import {
 } from "@t3tools/contracts";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
+import * as PortScanner from "../../preview/PortScanner.ts";
 import { dynamicToolTitle } from "@t3tools/shared/toolActivity";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
@@ -1533,6 +1534,7 @@ export const layerAppServerClientFactory: Layer.Layer<
           const scope = yield* Scope.Scope;
           const environment = {
             ...input.environment,
+            [PortScanner.AGENT_THREAD_ENV]: input.threadId,
             ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
           };
           const command = yield* makeCodexAppServerSpawnCommand({

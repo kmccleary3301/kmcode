@@ -111,6 +111,7 @@ import {
 } from "./piT3McpInjection.ts";
 import { PI_FILE_CHANGE_TOOLS } from "./piT3McpExtensionSource.ts";
 import { buildRuntimeInstructions } from "../../provider/RuntimeInstructions.ts";
+import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ThreadLiveOverlay from "../ThreadLiveOverlay.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
@@ -782,7 +783,10 @@ export function makePiAdapterV2(
       const launchArgs = resolvedLaunchArgs.args;
       const launch = buildPiRpcLaunch({
         launchArgs,
-        environment: options.environment,
+        environment: {
+          ...options.environment,
+          [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+        },
         mcpSession,
         extensionPath,
         runtimeMode: input.runtimePolicy.runtimeMode,

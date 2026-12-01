@@ -14,6 +14,7 @@ import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 
 import * as Environment from "../../../environment/ServerEnvironment.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -64,6 +65,7 @@ it.effect("refuses a preferences update when the caller's turn ends while it wai
         updateSettings: () =>
           Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
       }),
+      Layer.mock(HostResources.HostResources)({}),
     );
     yield* Effect.gen(function* () {
       const toolkit = yield* EnvironmentToolkit;

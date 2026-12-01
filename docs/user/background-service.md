@@ -56,6 +56,18 @@ Windows background services are not supported.
 T3 Connect can offer service installation during setup, but the two are managed
 separately. Signing out of T3 Connect does not stop or uninstall the service.
 
+## Machine load
+
+For a connected machine, the web sidebar warns when memory, disk, CPU, or I/O
+pressure is severe. Use the close button to hide the current warning until the
+load clears; the dismissal is stored in that browser. Thread details show the
+machine's CPU use, memory, and free disk space. The environment MCP tool also
+reports machine load so agents can take it into account.
+
+On Linux, CPU and memory readings respect the server's cgroup limits, which is
+important when the service shares a host with other workloads. On macOS, memory
+availability is read from the local VM statistics.
+
 ## Troubleshooting
 
 Start with `t3 service status` on the host. It prints the log path and, on Linux,

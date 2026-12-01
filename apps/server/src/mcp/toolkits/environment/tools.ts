@@ -2,6 +2,7 @@ import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
   ExecutionEnvironmentDescriptor,
+  HostPressureLevel,
   OrchestratorMcpFailure,
   ServerSettings,
   ServerSettingsPatch,
@@ -12,6 +13,7 @@ import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../../../serverSettings.ts";
+import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
@@ -35,18 +37,34 @@ const shared = {
     ServerEnvironment.ServerEnvironment,
     Settings.ServerSettingsService,
     ThreadCommandExecutor.ThreadCommandExecutor,
+    HostResources.HostResources,
   ],
 };
+const Machine = Schema.Struct({
+  pressure: Schema.Struct({
+    memory: HostPressureLevel,
+    cpu: HostPressureLevel,
+    io: HostPressureLevel,
+    disk: HostPressureLevel,
+  }),
+  cpuCount: Schema.Number,
+  cpuUsedPercent: Schema.NullOr(Schema.Number),
+  memoryAvailableGb: Schema.Number,
+  memoryTotalGb: Schema.Number,
+  diskFreeGb: Schema.NullOr(Schema.Number),
+});
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.",
+    "Read this server's identity, preferences, and current machine load. To choose the least loaded machine, compare `machine` across linked environments. Providers and models: `orchestrator_capabilities`.",
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
     serverVersion: Schema.String,
     platform: ExecutionEnvironmentDescriptor.fields.platform,
     preferences: Schema.Struct(PreferenceFields),
+    /** Absent from older servers. */
+    machine: Schema.optionalKey(Machine),
   }),
 })
   .annotate(Tool.Readonly, true)

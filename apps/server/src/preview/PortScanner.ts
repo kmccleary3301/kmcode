@@ -50,6 +50,7 @@ export class PortDiscovery extends Context.Service<
     readonly scan: (
       configuredUrls?: ReadonlyArray<string>,
     ) => Effect.Effect<ReadonlyArray<DiscoveredLocalServer>>;
+    readonly retain: Effect.Effect<void, never, Scope.Scope>;
     readonly subscribe: (
       input: {
         readonly configuredUrls: ReadonlyArray<string>;
@@ -57,7 +58,9 @@ export class PortDiscovery extends Context.Service<
       },
       listener: (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>,
     ) => Effect.Effect<void, never, Scope.Scope>;
-    readonly retain: Effect.Effect<void, never, Scope.Scope>;
+    readonly trackedProcessOwners: () => Effect.Effect<
+      ReadonlyArray<{ readonly pid: number; readonly threadId: ThreadId }>
+    >;
     readonly registerTerminalProcesses: (input: {
       readonly threadId: string;
       readonly terminalId: string;
@@ -460,6 +463,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   >(new Map());
   const socketOwnerMissesRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
   const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, ThreadId | null>>(new Map());
+  let processOwnersCachedAt = Number.NEGATIVE_INFINITY;
+  let processOwnersCache: ReadonlyArray<{ readonly pid: number; readonly threadId: ThreadId }> = [];
   let runningAgents = 0;
   let agentScanPending = true;
 
@@ -1001,6 +1006,50 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return { ...state, terminalProcesses };
     });
   });
+  const trackedProcessOwners: PortDiscovery["Service"]["trackedProcessOwners"] = Effect.fn(
+    "PortDiscovery.trackedProcessOwners",
+  )(function* () {
+    const now = yield* Clock.currentTimeMillis;
+    if (now - processOwnersCachedAt < Duration.toMillis(Duration.seconds(5))) {
+      return processOwnersCache;
+    }
+    const processIds =
+      hostPlatform === "linux"
+        ? (yield* fileSystem
+            .readDirectory("/proc")
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []))).flatMap((entry) => {
+            const pid = Number(entry);
+            return /^\d+$/.test(entry) && Number.isSafeInteger(pid) && pid > 0 ? [pid] : [];
+          })
+        : yield* processRunner
+            .run({
+              command: "ps",
+              args: ["-A", "-o", "pid="],
+              timeout: Duration.millis(PS_TIMEOUT_MS),
+              maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+            })
+            .pipe(
+              Effect.map((result) =>
+                result.stdout
+                  .split(/\s+/)
+                  .map(Number)
+                  .filter((pid) => Number.isSafeInteger(pid) && pid > 0),
+              ),
+              Effect.orElseSucceed((): ReadonlyArray<number> => []),
+            );
+    const threadIds = yield* readAgentThreads(processIds, true);
+    const owners = new Map<number, ThreadId>();
+    for (const [pid, threadId] of threadIds) {
+      if (threadId !== null && threadId !== undefined) owners.set(pid, threadId);
+    }
+    const current = yield* Ref.get(stateRef);
+    for (const registration of current.terminalProcesses.values()) {
+      for (const pid of registration.processIds) owners.set(pid, registration.owner.threadId);
+    }
+    processOwnersCache = [...owners].map(([pid, threadId]) => ({ pid, threadId }));
+    processOwnersCachedAt = now;
+    return processOwnersCache;
+  });
 
   const trackAgent: PortDiscovery["Service"]["trackAgent"] = () => {
     runningAgents += 1;
@@ -1107,6 +1156,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     registerTerminalProcesses,
     unregisterTerminal,
     trackAgent,
+    trackedProcessOwners,
     stopServer,
   });
 }).pipe(Effect.withSpan("PortDiscovery.make"));
@@ -1121,6 +1171,7 @@ export const layerTest = Layer.succeed(
     registerTerminalProcesses: () => Effect.void,
     unregisterTerminal: () => Effect.void,
     trackAgent: () => () => undefined,
+    trackedProcessOwners: () => Effect.succeed([]),
     stopServer: () => Effect.void,
   }),
 );

@@ -57,6 +57,7 @@ import { mergeProviderInstanceEnvironment } from "../../provider/ProviderInstanc
 import { acpPermissionDisposition } from "../../provider/acp/AcpClientPolicy.ts";
 import * as AcpSessionRuntime from "../../provider/acp/AcpSessionRuntime.ts";
 import * as ProviderEventLoggers from "../../provider/ProviderEventLoggers.ts";
+import * as PortScanner from "../../preview/PortScanner.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as ProviderContinuationRequests from "../ProviderContinuationRequests.ts";
 import * as ProviderAdapter from "../ProviderAdapter.ts";
@@ -279,7 +280,10 @@ export function makeGrokAcpAdapterFlavor(options: GrokAdapterV2Options): AcpAdap
           ...input,
           interruptPromptOnCancel: input.interruptPromptOnCancel ?? false,
           grokSettings: options.settings,
-          environment: options.environment,
+          environment:
+            input.threadId === null
+              ? options.environment
+              : { ...options.environment, [PortScanner.AGENT_THREAD_ENV]: input.threadId },
           childProcessSpawner: options.childProcessSpawner,
           runtimeMode: grokLaunchRuntimeMode(runtimePolicy),
         })),

@@ -8,16 +8,24 @@ export interface ServerConfigProjection {
 }
 
 /**
- * Cached config keeps the provider and model catalog available across reconnects.
- * Published themes and usage-limit sources are current machine state, so a
- * cache could restore a set the machine no longer reports. Replay sends both
- * as separate events.
+ * Published themes, usage-limit sources, and host pressure are live machine
+ * state, so a cache could restore values the environment no longer reports.
+ * Each stream sends the authoritative value on subscribe.
  */
 export function withoutEnvironmentThemes(config: ServerConfig): ServerConfig {
-  if (config.environmentThemes === undefined && config.usageLimitSources === undefined) {
+  if (
+    config.environmentThemes === undefined &&
+    config.usageLimitSources === undefined &&
+    config.hostPressure === undefined
+  ) {
     return config;
   }
-  const { environmentThemes: _themes, usageLimitSources: _sources, ...rest } = config;
+  const {
+    environmentThemes: _themes,
+    usageLimitSources: _sources,
+    hostPressure: _pressure,
+    ...rest
+  } = config;
   return rest;
 }
 
@@ -39,11 +47,16 @@ export function applyServerConfigProjection(
         capabilities.usageLimitSources === true && Option.isSome(current)
           ? current.value.config.usageLimitSources
           : undefined;
+      const carriedPressure =
+        capabilities.hostPressure === true && Option.isSome(current)
+          ? current.value.config.hostPressure
+          : undefined;
       return Option.some({
         config: {
           ...event.config,
           ...(carriedThemes === undefined ? {} : { environmentThemes: carriedThemes }),
           ...(carriedSources === undefined ? {} : { usageLimitSources: carriedSources }),
+          ...(carriedPressure === undefined ? {} : { hostPressure: carriedPressure }),
         },
         latestEvent: event,
         source: "live" as const,
@@ -91,6 +104,15 @@ export function applyServerConfigProjection(
         config: {
           ...projection.config,
           usageLimitSources: event.payload.sources.length > 0 ? event.payload.sources : undefined,
+        },
+        latestEvent: event,
+        source: "live",
+      }));
+    case "hostPressureUpdated":
+      return Option.map(current, (projection) => ({
+        config: {
+          ...projection.config,
+          hostPressure: event.payload,
         },
         latestEvent: event,
         source: "live",

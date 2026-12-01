@@ -1,10 +1,79 @@
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonNegativeInt, PositiveInt, ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { HostPowerSnapshot } from "./background.ts";
 import { DesktopUpdateStateSchema } from "./ipc.ts";
 
 export const RESOURCE_MONITOR_PROTOCOL_VERSION = 3 as const;
+
+export const HostPressureLevel = Schema.Literals(["none", "elevated", "severe"]);
+export type HostPressureLevel = typeof HostPressureLevel.Type;
+
+export const HostPressureAgent = Schema.Struct({
+  threadId: Schema.NullOr(ThreadId),
+  agent: TrimmedNonEmptyString,
+  memoryBytes: NonNegativeInt,
+  cpuCores: Schema.NullOr(Schema.Number),
+});
+export type HostPressureAgent = typeof HostPressureAgent.Type;
+
+export const HOST_PRESSURE_KINDS = ["memory", "disk", "cpu", "io"] as const;
+export const HostPressureKind = Schema.Literals(HOST_PRESSURE_KINDS);
+export type HostPressureKind = typeof HostPressureKind.Type;
+
+export const HostPressureSevereSince = Schema.Struct({
+  memory: Schema.optionalKey(NonNegativeInt),
+  disk: Schema.optionalKey(NonNegativeInt),
+  cpu: Schema.optionalKey(NonNegativeInt),
+  io: Schema.optionalKey(NonNegativeInt),
+});
+export type HostPressureSevereSince = typeof HostPressureSevereSince.Type;
+
+export const HostPressure = Schema.Struct({
+  memory: HostPressureLevel,
+  cpu: HostPressureLevel,
+  io: HostPressureLevel,
+  disk: HostPressureLevel,
+  diskFreeBytes: Schema.NullOr(NonNegativeInt),
+  heaviestAgents: Schema.Array(HostPressureAgent),
+  severeSince: Schema.optionalKey(HostPressureSevereSince),
+});
+export type HostPressure = typeof HostPressure.Type;
+
+export const CALM_HOST_PRESSURE: HostPressure = {
+  memory: "none",
+  cpu: "none",
+  io: "none",
+  disk: "none",
+  diskFreeBytes: null,
+  heaviestAgents: [],
+};
+
+const HOST_PRESSURE_RANK = { none: 0, elevated: 1, severe: 2 } as const;
+
+export function worstHostPressureLevel(pressure: HostPressure): HostPressureLevel {
+  return [pressure.memory, pressure.cpu, pressure.io, pressure.disk].reduce((worst, level) =>
+    HOST_PRESSURE_RANK[level] > HOST_PRESSURE_RANK[worst] ? level : worst,
+  );
+}
+
+export function severeHostPressureKinds(pressure: HostPressure): ReadonlyArray<HostPressureKind> {
+  return HOST_PRESSURE_KINDS.filter((kind) => pressure[kind] === "severe");
+}
+
+export function hostPressureRanking(pressure: HostPressure): "memory" | "cpu" {
+  return HOST_PRESSURE_RANK[pressure.cpu] > HOST_PRESSURE_RANK[pressure.memory] ? "cpu" : "memory";
+}
+
+export function hostPressureCulprit(
+  pressure: HostPressure | undefined,
+  threadId: ThreadId,
+): HostPressureAgent | null {
+  if (pressure === undefined || (pressure.memory !== "severe" && pressure.cpu !== "severe")) {
+    return null;
+  }
+  return pressure.heaviestAgents.find((agent) => agent.threadId === threadId) ?? null;
+}
 
 /** Whole-host capacity, independent of T3's process diagnostics. */
 export const HostResourcesSnapshot = Schema.Struct({
@@ -13,6 +82,8 @@ export const HostResourcesSnapshot = Schema.Struct({
   cpuCount: NonNegativeInt,
   availableMemoryBytes: NonNegativeInt,
   totalMemoryBytes: NonNegativeInt,
+  diskFreeBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
+  diskTotalBytes: Schema.optionalKey(Schema.NullOr(NonNegativeInt)),
 });
 export type HostResourcesSnapshot = typeof HostResourcesSnapshot.Type;
 

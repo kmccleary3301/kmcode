@@ -137,6 +137,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   threadSnooze: Schema.optionalKey(Schema.Boolean),
   /** Server supports the Force stop thread action for unresponsive provider turns. */
   threadForceStop: Schema.optionalKey(Schema.Boolean),
+  /** Server streams host pressure to subscribers that opt in. */
+  hostPressure: Schema.optionalKey(Schema.Boolean),
   /** Server streams themes an environment publishes. Absent on servers from
       before environment themes shipped, which never emit the events -- so a
       client reconnecting to one must drop published themes rather than keep

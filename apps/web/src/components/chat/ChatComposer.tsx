@@ -280,6 +280,9 @@ import { ComposerPendingApprovalActions } from "./ComposerPendingApprovalActions
 import { CompactComposerControlsMenu } from "./CompactComposerControlsMenu";
 import { ComposerImageThumbnail } from "./ComposerImageThumbnail";
 import { ComposerPrimaryActions } from "./ComposerPrimaryActions";
+import { AppleSpeechControl } from "./AppleSpeechControl";
+import { useAppleSpeechLocales } from "../../speech/appleSpeech";
+import { useAppleSpeechInput } from "../../speech/useAppleSpeechInput";
 import { ComposerPendingApprovalPanel } from "./ComposerPendingApprovalPanel";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
@@ -1416,6 +1419,8 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
   compactBeforeSendTokens: number | null;
   keepFullHistory: boolean;
   onToggleKeepFullHistory: () => void;
+  dictationControl?: React.ReactNode;
+  voiceInputActive: boolean;
 }) {
   return (
     <>
@@ -1440,6 +1445,7 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
         forceStopping={props.forceStopping === true}
         followUpBehavior={props.followUpBehavior}
         alternateShortcutLabel={props.alternateShortcutLabel}
+        voiceInputActive={props.voiceInputActive}
         showPlanFollowUpPrompt={props.showPlanFollowUpPrompt}
         promptHasText={props.promptHasText}
         isSendBusy={props.isSendBusy}
@@ -1461,7 +1467,9 @@ const ComposerFooterPrimaryActions = memo(function ComposerFooterPrimaryActions(
         goalCommandLabel={props.goalCommandLabel}
         keepFullHistory={props.keepFullHistory}
         onToggleKeepFullHistory={props.onToggleKeepFullHistory}
-      />
+      >
+        {props.dictationControl}
+      </ComposerPrimaryActions>
     </>
   );
 });
@@ -1848,6 +1856,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   } = props;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const composerDraftTargetKey = composerTargetKey(composerDraftTarget);
+  const appleSpeechLocales = useAppleSpeechLocales();
   // Opening a running thread resyncs for a few frames. Show the sync row only
   // when the sync lasts; logic that depends on phase reads the real value.
   const shownSyncPhase = useDelayedStatus(composerDraftTargetKey, props.threadSyncPhase);
@@ -4053,6 +4062,45 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       contextIds: collectInlineContextIds(promptRef.current),
     };
   }, [composerCursor, promptRef]);
+  const appleSpeechInput = useAppleSpeechInput({
+    locales: appleSpeechLocales,
+    ownerKey: attachmentTargetKey,
+    readDraft: () => {
+      if (
+        activePendingProgress?.activeQuestion?.allowCustomAnswer === false ||
+        activePendingIsResponding
+      ) {
+        return null;
+      }
+      const snapshot = readComposerSnapshot();
+      return {
+        ownerKey: attachmentTargetKey,
+        text: snapshot.value,
+        selection: composerEditorRef.current?.readSelectionRange() ?? {
+          start: snapshot.expandedCursor,
+          end: snapshot.expandedCursor,
+        },
+        revision: 0,
+      };
+    },
+    commitDraft: (text, selection) => {
+      const snapshot = readComposerSnapshot();
+      const applied = applyPromptReplacement(0, snapshot.value.length, text, {
+        expectedText: snapshot.value,
+        expandedCursorAfterReplace: selection.start,
+        focusEditorAfterReplace: false,
+      });
+      if (!applied) return;
+      const cursor = collapseExpandedComposerCursor(text, selection.start);
+      window.requestAnimationFrame(() => composerEditorRef.current?.focusAt(cursor));
+    },
+  });
+  const appleSpeechControl =
+    appleSpeechInput.available &&
+    activePendingProgress?.activeQuestion?.allowCustomAnswer !== false &&
+    !activePendingIsResponding ? (
+      <AppleSpeechControl input={appleSpeechInput} />
+    ) : undefined;
 
   const resolveActiveComposerTrigger = useCallback((): {
     snapshot: { value: string; cursor: number; expandedCursor: number };
@@ -4373,6 +4421,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
     ) => {
+      if (appleSpeechInput.blocksSubmission) {
+        event?.preventDefault();
+        return;
+      }
       if (
         noProviderAvailable ||
         isSendDisabled ||
@@ -4436,6 +4488,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
     },
     [
+      appleSpeechInput.blocksSubmission,
       activeThreadId,
       activePendingProgress,
       attachmentTargetKey,
@@ -6995,6 +7048,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                               }
                               isPreparingWorktree={false}
                               hasSendableContent={false}
+                              voiceInputActive={appleSpeechInput.blocksSubmission}
                               preserveComposerFocusOnPointerDown
                               onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                               onInterrupt={handleInterruptPrimaryAction}
@@ -7643,7 +7697,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       projectSelectionRequired ||
                       Boolean(props.threadSyncPhase) ||
                       isChoiceOnlyPendingQuestion ||
-                      activePendingIsResponding
+                      activePendingIsResponding ||
+                      appleSpeechInput.blocksSubmission
                     }
                   />
                 </ComposerContextActionsContext>
@@ -7671,6 +7726,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       }
                       isPreparingWorktree={false}
                       hasSendableContent={false}
+                      voiceInputActive={appleSpeechInput.blocksSubmission}
                       preserveComposerFocusOnPointerDown
                       onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                       onInterrupt={handleInterruptPrimaryAction}
@@ -7761,6 +7817,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     </>
                   ) : null}
                   <ComposerFooterPrimaryActions
+                    dictationControl={appleSpeechControl}
+                    voiceInputActive={appleSpeechInput.blocksSubmission}
                     compact={isComposerResting || isComposerPrimaryActionsCompact}
                     canOperateThread={canOperateThread}
                     activeContextWindow={

@@ -1190,6 +1190,22 @@ export const DesktopAppearanceReadInputSchema = Schema.Struct({
 });
 export type DesktopAppearanceReadInput = typeof DesktopAppearanceReadInputSchema.Type;
 
+/** Result shared by the native Apple Speech helper's preparation and transcription calls. */
+export const DesktopAppleSpeechResultSchema = Schema.Union([
+  Schema.Struct({ ok: Schema.Literal(true), value: Schema.String }),
+  Schema.Struct({
+    ok: Schema.Literal(false),
+    code: Schema.Literals(["unavailable", "unsupported-locale", "failed"]),
+  }),
+]);
+export type DesktopAppleSpeechResult = typeof DesktopAppleSpeechResultSchema.Type;
+
+export const DesktopAppleSpeechTranscribeInputSchema = Schema.Struct({
+  locale: Schema.String.check(Schema.isMaxLength(64)),
+  // 16 kHz mono Float32 PCM, at most five minutes.
+  pcm: Schema.Uint8Array,
+});
+
 /**
  * A System Settings pane the app can deep-link to. The identifier crosses IPC
  * rather than a URL, so the renderer can only reach these known destinations.
@@ -1365,6 +1381,12 @@ export interface DesktopBridge {
   preview?: DesktopPreviewBridge;
   /** Local port forwarding manager. Present iff hosted by the Electron desktop build. */
   portForwarding?: DesktopPortForwardingBridge;
+  /** On-device dictation on supported macOS desktop builds; absent from browser clients. */
+  appleSpeech?: {
+    supportedLocales: () => Promise<readonly string[]>;
+    prepare: (locale: string) => Promise<DesktopAppleSpeechResult>;
+    transcribe: (input: { locale: string; pcm: Uint8Array }) => Promise<DesktopAppleSpeechResult>;
+  };
 }
 
 /** Renderer callback invoked by Electron with a fresh user gesture before display-media capture. */

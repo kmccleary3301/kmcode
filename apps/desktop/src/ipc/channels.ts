@@ -146,3 +146,6 @@ export const PORT_FORWARD_STOP_ALL_CHANNEL = "desktop:port-forward-stop-all";
 export const PORT_FORWARD_CHANGED_CHANNEL = "desktop:port-forward-changed";
 export const PORT_FORWARD_CONNECTION_REQUEST_CHANNEL = "desktop:port-forward-connection-request";
 export const PORT_FORWARD_RESOLVE_CONNECTION_CHANNEL = "desktop:port-forward-resolve-connection";
+export const APPLE_SPEECH_AVAILABLE_CHANNEL = "desktop:apple-speech-available";
+export const APPLE_SPEECH_PREPARE_CHANNEL = "desktop:apple-speech-prepare";
+export const APPLE_SPEECH_TRANSCRIBE_CHANNEL = "desktop:apple-speech-transcribe";

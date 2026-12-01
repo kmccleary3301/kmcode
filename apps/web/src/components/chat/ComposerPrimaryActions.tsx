@@ -1,4 +1,4 @@
-import { memo, type MouseEventHandler, type PointerEventHandler } from "react";
+import { memo, type MouseEventHandler, type PointerEventHandler, type ReactNode } from "react";
 import {
   CheckIcon,
   ChevronDownIcon,
@@ -33,6 +33,8 @@ interface PendingActionState {
 }
 
 interface ComposerPrimaryActionsProps {
+  /** Optional composer controls displayed immediately before the primary action. */
+  children?: ReactNode;
   compact: boolean;
   canOperateThread: boolean;
   pendingAction: PendingActionState | null;
@@ -46,6 +48,7 @@ interface ComposerPrimaryActionsProps {
   followUpBehavior?: "queue" | "steer";
   alternateShortcutLabel?: string | null;
   showPlanFollowUpPrompt: boolean;
+  voiceInputActive?: boolean;
   promptHasText: boolean;
   isSendBusy: boolean;
   sendDisabledReason: string | null;
@@ -97,6 +100,7 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 };
 
 export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
+  children,
   compact,
   canOperateThread,
   pendingAction,
@@ -107,6 +111,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   followUpBehavior = "steer",
   alternateShortcutLabel = null,
   showPlanFollowUpPrompt,
+  voiceInputActive = false,
   promptHasText,
   isSendBusy,
   sendDisabledReason,
@@ -141,10 +146,19 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       alternateModifier: shortcutModifiers.metaKey || shortcutModifiers.ctrlKey,
     }) === "queue";
   const alternateAction = alternateComposerDispatchAction(followUpBehavior);
-  const isSendDisabled = !canOperateThread || sendDisabledReason !== null;
+  const isSendDisabled = !canOperateThread || sendDisabledReason !== null || voiceInputActive;
   const stageBackdropVariant = useSidebarStageBackdropVariant(
     environmentIdentificationMode === "artwork",
   );
+  const withFooterControl = (action: ReactNode) =>
+    children === undefined ? (
+      action
+    ) : (
+      <div className="flex items-center justify-end gap-1.5">
+        {children}
+        {action}
+      </div>
+    );
 
   const renderStopGenerationButton = (insidePendingAction: boolean) => (
     <Tooltip key={forceStopAvailable ? "force-stop" : "interrupt"}>
@@ -210,6 +224,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             </Button>
           )
         ) : null}
+        {children}
         <button
           type="submit"
           className={cn(messageActionPillClassName, "h-8 sm:h-7", compact ? "px-3" : "px-4")}
@@ -218,6 +233,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             !canOperateThread ||
             isEnvironmentUnavailable ||
             pendingAction.isResponding ||
+            voiceInputActive ||
             (pendingAction.isLastQuestion ? !pendingAction.isComplete : !pendingAction.canAdvance)
           }
         >
@@ -232,12 +248,12 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     );
   }
   if (forceStopAvailable) {
-    return renderStopGenerationButton(false);
+    return withFooterControl(renderStopGenerationButton(false));
   }
 
   if (showPlanFollowUpPrompt && (promptHasText || !canResume)) {
     if (promptHasText) {
-      return (
+      return withFooterControl(
         <button
           type="submit"
           className={cn(messageActionPillClassName, "h-9 sm:h-8", compact ? "px-3" : "px-4")}
@@ -245,12 +261,13 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           disabled={isSendBusy || isSendDisabled || isConnecting || isEnvironmentUnavailable}
         >
           {isConnecting || isSendBusy ? "Sending..." : "Refine"}
-        </button>
+        </button>,
       );
     }
 
     return (
       <div data-chat-composer-implement-actions="true" className="flex items-center justify-end">
+        {children}
         <button
           type="submit"
           className={cn(messageActionPillClassName, "h-9 rounded-r-none px-4 sm:h-8")}
@@ -292,7 +309,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   }
 
   if (canInterrupt && !hasSendableContent && !isEditingQueuedMessage) {
-    return renderStopGenerationButton(false);
+    return withFooterControl(renderStopGenerationButton(false));
   }
 
   const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
@@ -315,18 +332,20 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             : isRunning
               ? "Steer message"
               : "Submit message";
-  const submitStatus = isEnvironmentUnavailable
-    ? "Environment disconnected"
-    : (sendDisabledReason ??
-      (isConnecting
-        ? "Connecting"
-        : isPreparingWorktree
-          ? "Preparing worktree"
-          : isSendBusy
-            ? isEditingQueuedMessage
-              ? "Updating queued message"
-              : "Submitting message"
-            : null));
+  const submitStatus = voiceInputActive
+    ? "Finish dictation before sending"
+    : isEnvironmentUnavailable
+      ? "Environment disconnected"
+      : (sendDisabledReason ??
+        (isConnecting
+          ? "Connecting"
+          : isPreparingWorktree
+            ? "Preparing worktree"
+            : isSendBusy
+              ? isEditingQueuedMessage
+                ? "Updating queued message"
+                : "Submitting message"
+              : null));
   const submitTooltip =
     submitStatus ??
     (compactsBeforeSend
@@ -391,7 +410,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
       <TooltipPopup>{submitTooltip}</TooltipPopup>
     </Tooltip>
   );
-  if (compactTokens === null) return submit;
+  if (compactTokens === null) return withFooterControl(submit);
 
   return (
     <div data-chat-composer-compact-send="true" className="flex items-center justify-end gap-1.5">
@@ -425,6 +444,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
             : `Next send compacts ${compactTokens} tokens first. Click to keep full history`}
         </TooltipPopup>
       </Tooltip>
+      {children}
       {submit}
     </div>
   );

@@ -194,6 +194,13 @@ awake; it can sleep normally once recording stops.
 Transcription runs on your device. T3 Code deletes the temporary audio after
 transcription or cancellation; only the message text is sent when you submit.
 
+## Voice input on Mac
+
+In KM Code's desktop app on macOS 26 or later, use the composer's microphone to
+dictate with Apple Speech. Audio stays on your Mac. The first recording in a
+language may take longer while macOS downloads its speech model. The transcript
+is added to your draft; only the message text is sent when you submit.
+
 ## Queued messages
 
 On web and desktop, the composer shows **Interrupt** while the agent is working and the draft is

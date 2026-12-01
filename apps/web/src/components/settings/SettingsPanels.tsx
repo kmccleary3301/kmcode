@@ -184,6 +184,7 @@ import { TRANSCRIPT_STYLE_OPTIONS } from "../chat/transcriptStyle";
 import { LoaderGallery } from "../chat/LoaderGallery";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
+import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
 // The preview renders a real transcript; load it with the Appearance page, not settings.
 const TranscriptStylePicker = lazy(() =>
@@ -1512,6 +1513,7 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <SidebarRowLayoutRow />
 
         <SettingsRow
           {...searchableSetting("transcript-style")}

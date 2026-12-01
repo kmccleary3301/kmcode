@@ -99,7 +99,11 @@ import {
 } from "@t3tools/client-runtime/errors";
 import { readPastedComposerContext } from "./composerInlineTokenPaste";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
-import { effectiveSnoozed, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  effectiveSnoozed,
+  isIndefiniteSnooze,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import {
   deriveProviderSubagentStatus,
@@ -253,6 +257,7 @@ import {
 import { useTheme } from "../hooks/useTheme";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
+import { isContextMenuOpen } from "../contextMenuFallback";
 import { subscribeSnapShotComposerFocus } from "../lib/desktopSnapShot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
@@ -300,7 +305,7 @@ import {
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
-import { RightPanelTabs } from "./RightPanelTabs";
+import { RightPanelTabs, type RightPanelTabsHandle } from "./RightPanelTabs";
 import { PortsView } from "./ports/PortsView";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
@@ -369,6 +374,7 @@ import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
+import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import {
   preventRepeatedTerminalCloseShortcut,
   preventTerminalCloseShortcut,
@@ -786,6 +792,7 @@ const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
   '[data-slot="combobox-popup"]:is([data-open],[data-ending-style])',
   '[data-slot="autocomplete-popup"]:is([data-open],[data-ending-style])',
 ].join(",");
+const RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
 
 type EnvironmentUnavailableState = {
@@ -6484,11 +6491,22 @@ export default function ChatView(props: ChatViewProps) {
     useRightPanelStore.getState().toggleThreadPanel(activeThreadRef, threadPanelPresentation);
   }, [activeThreadRef, threadPanelPresentation]);
   const toggleRightPanelMaximized = useCallback(() => {
-    if (!canMaximizeRightPanel) return;
+    if (!activeThreadRef || shouldUsePlanSidebarSheet) return;
+    if (!rightPanelOpen) {
+      toggleRightPanel();
+      setMaximizedRightPanelThreadKey(routeThreadKey);
+      return;
+    }
     setMaximizedRightPanelThreadKey((threadKey) =>
       threadKey === routeThreadKey ? null : routeThreadKey,
     );
-  }, [canMaximizeRightPanel, routeThreadKey]);
+  }, [
+    activeThreadRef,
+    rightPanelOpen,
+    routeThreadKey,
+    shouldUsePlanSidebarSheet,
+    toggleRightPanel,
+  ]);
   const cleanupRightPanelSurfaces = useCallback(
     (surfaces: readonly RightPanelSurface[], target: ScopedThreadRef) => {
       for (const surface of surfaces) {
@@ -6562,10 +6580,11 @@ export default function ChatView(props: ChatViewProps) {
       const ordered = surfaces.toSorted(
         (left, right) => Number(left.id === activeId) - Number(right.id === activeId),
       );
-      for (const surface of ordered) {
-        cleanupRightPanelSurfaces([surface], target);
-        store.closeSurface(target, surface.id);
-      }
+      for (const surface of ordered) cleanupRightPanelSurfaces([surface], target);
+      store.closeSurfaces(
+        target,
+        ordered.map((surface) => surface.id),
+      );
       syncActivePreviewSurface(target);
     },
     [cleanupRightPanelSurfaces, syncActivePreviewSurface],
@@ -6602,6 +6621,52 @@ export default function ChatView(props: ChatViewProps) {
       activeThreadRef,
       activeTerminalLabelsById,
       closeAfterAgentBrowserConfirmation,
+      finishRightPanelSurfaceClose,
+    ],
+  );
+  const closeRightPanelSurfaces = useCallback(
+    (surfaces: readonly RightPanelSurface[]) => {
+      const target = activeThreadRef;
+      if (!target || surfaces.length === 0) return;
+      const finishClose = () => finishRightPanelSurfaceClose(surfaces, target);
+      const confirmTerminals = () => {
+        if (!readEnvironmentScope(target.environmentId, AuthTerminalOperateScope)) {
+          finishClose();
+          return;
+        }
+        const labels = surfaces.flatMap((surface) => {
+          if (surface.kind !== "terminal") return [];
+          const activeLabel =
+            activeTerminalLabelsById.get(surface.activeTerminalId) ??
+            getTerminalLabel(surface.activeTerminalId);
+          const otherLabels = surface.terminalIds
+            .filter((terminalId) => terminalId !== surface.activeTerminalId)
+            .map(
+              (terminalId) =>
+                activeTerminalLabelsById.get(terminalId) ?? getTerminalLabel(terminalId),
+            );
+          return [activeLabel, ...otherLabels];
+        });
+        if (labels.length === 0) {
+          finishClose();
+          return;
+        }
+        const [firstLabel, ...otherLabels] = labels;
+        if (firstLabel === undefined) {
+          finishClose();
+          return;
+        }
+        void confirmTerminalClose([firstLabel, ...otherLabels]).then((confirmed) => {
+          if (confirmed) finishClose();
+        });
+      };
+      closeAfterAgentBrowserConfirmation(surfaces, confirmTerminals);
+    },
+    [
+      activeThreadRef,
+      activeTerminalLabelsById,
+      closeAfterAgentBrowserConfirmation,
+      confirmTerminalClose,
       finishRightPanelSurfaceClose,
     ],
   );
@@ -6648,10 +6713,10 @@ export default function ChatView(props: ChatViewProps) {
     finishRightPanelSurfaceClose,
     rightPanelState.surfaces,
   ]);
-  const moveRightPanelSurface = useCallback(
-    (surfaceId: string, toIndex: number) => {
+  const moveRightPanelSurfaces = useCallback(
+    (surfaceIds: readonly string[], targetId: string) => {
       if (activeThreadRef)
-        useRightPanelStore.getState().moveSurface(activeThreadRef, surfaceId, toIndex);
+        useRightPanelStore.getState().moveSurfaces(activeThreadRef, surfaceIds, targetId);
     },
     [activeThreadRef],
   );
@@ -7564,10 +7629,9 @@ export default function ChatView(props: ChatViewProps) {
     effectiveSnoozed(activeThreadShell, { now: new Date().toISOString() });
   const [snoozeWakeTick, bumpSnoozeWakeTick] = useState(0);
   useEffect(() => {
-    void snoozeWakeTick;
-    if (!activeThreadSnoozed) return;
-    const wakeAtMs = Date.parse(activeThreadShell?.snoozedUntil ?? "");
-    if (!Number.isFinite(wakeAtMs)) return;
+    const snoozedUntil = activeThreadShell?.snoozedUntil;
+    if (!activeThreadSnoozed || !snoozedUntil || isIndefiniteSnooze(snoozedUntil)) return;
+    const wakeAtMs = Date.parse(snoozedUntil);
     const id = window.setTimeout(
       () => bumpSnoozeWakeTick((tick) => tick + 1),
       Math.min(Math.max(0, wakeAtMs - Date.now()) + 50, 2_147_483_647),
@@ -8030,7 +8094,7 @@ export default function ChatView(props: ChatViewProps) {
       <ThreadStatusLine
         icon={<AlarmClockIcon />}
         label={
-          activeThreadShell?.snoozedUntil
+          activeThreadShell?.snoozedUntil && !isIndefiniteSnooze(activeThreadShell.snoozedUntil)
             ? `Snoozed, ${formatRelativeTimeUntilLabel(activeThreadShell.snoozedUntil)}`
             : "Snoozed"
         }
@@ -8360,6 +8424,7 @@ export default function ChatView(props: ChatViewProps) {
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
     : EMPTY_PROVIDER_SKILLS;
   const threadFindControlsRef = useRef<ThreadFindControls | null>(null);
+  const rightPanelTabsRef = useRef<RightPanelTabsHandle | null>(null);
   const [isThreadFindActive, setIsThreadFindActive] = useState(false);
   const openThreadFind = useCallback(() => threadFindControlsRef.current?.open(), []);
   const closeThreadFind = useCallback(() => threadFindControlsRef.current?.close(), []);
@@ -8410,6 +8475,16 @@ export default function ChatView(props: ChatViewProps) {
         context: shortcutContext,
       });
       if (!command) return;
+      const isRightPanelShortcut =
+        command === "rightPanel.close" ||
+        command === "rightPanel.toggle" ||
+        command === "rightPanel.toggleMaximized";
+      if (
+        isRightPanelShortcut &&
+        (isContextMenuOpen() ||
+          document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null)
+      )
+        return;
       if (command === "chat.find" && isServerThread && serverConfig?.threadFind === true) {
         event.preventDefault();
         event.stopPropagation();
@@ -8478,6 +8553,13 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
 
+      if (command === "rightPanel.toggleMaximized") {
+        if (!activeThreadRef || shouldUsePlanSidebarSheet) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) toggleRightPanelMaximized();
+        return;
+      }
       if (command === "rightPanel.toggle") {
         event.preventDefault();
         event.stopPropagation();
@@ -8498,7 +8580,9 @@ export default function ChatView(props: ChatViewProps) {
         if (!activeRightPanelSurface) return;
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) closeRightPanelSurface(activeRightPanelSurface);
+        if (event.repeat) return;
+        if (!rightPanelTabsRef.current?.closeSelectedTabs())
+          closeRightPanelSurface(activeRightPanelSurface);
         return;
       }
 
@@ -8565,6 +8649,22 @@ export default function ChatView(props: ChatViewProps) {
           setTerminalOpen(true);
         }
         createNewTerminal();
+        return;
+      }
+
+      if (command === "terminal.previous" || command === "terminal.next") {
+        if (!activeThreadRef || terminalFocusOwner === null) return;
+        if (
+          cycleThreadTerminal(
+            activeThreadRef,
+            terminalFocusOwner,
+            command === "terminal.next" ? "next" : "previous",
+          )
+        ) {
+          setTerminalFocusRequestId((value) => value + 1);
+        }
+        event.preventDefault();
+        event.stopPropagation();
         return;
       }
 
@@ -11805,6 +11905,7 @@ export default function ChatView(props: ChatViewProps) {
         >
           <RightPanelMaximizeControl
             maximized={rightPanelMaximized}
+            shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
             onToggle={toggleRightPanelMaximized}
           />
         </span>
@@ -12580,8 +12681,10 @@ export default function ChatView(props: ChatViewProps) {
 
       {rightPanelPresent && !shouldUsePlanSidebarSheet && activeThreadRef ? (
         <RightPanelTabs
+          ref={rightPanelTabsRef}
           mode="inline"
           open={rightPanelOpen}
+          selectionScope={activeThreadKey}
           keybindings={keybindings}
           getShortcutContext={getShortcutContext}
           maximized={rightPanelMaximized}
@@ -12594,6 +12697,7 @@ export default function ChatView(props: ChatViewProps) {
           desktopByTabId={activePreviewState.desktopByTabId}
           previewRuntimeTabId={resolvePreviewRuntimeTabId}
           terminalLabelsById={activeTerminalLabelsById}
+          onCloseSelectedSurfaces={closeRightPanelSurfaces}
           onActivate={activateRightPanelSurface}
           onCloseSurface={closeRightPanelSurface}
           onRenameDevice={(surfaceId, title) => {
@@ -12603,7 +12707,7 @@ export default function ChatView(props: ChatViewProps) {
           onCloseOtherSurfaces={closeOtherRightPanelSurfaces}
           onCloseSurfacesToRight={closeRightPanelSurfacesToRight}
           onCloseAllSurfaces={closeAllRightPanelSurfaces}
-          onMoveSurface={moveRightPanelSurface}
+          onMoveSurfaces={moveRightPanelSurfaces}
           onCopyFilePath={copyRightPanelFilePath}
           onAddBrowser={() => createBrowserSurface()}
           onAddBrowserInProfile={createBrowserSurface}
@@ -12636,8 +12740,10 @@ export default function ChatView(props: ChatViewProps) {
           onClose={closePreviewPanel}
         >
           <RightPanelTabs
+            ref={rightPanelTabsRef}
             mode="sheet"
             open={rightPanelOpen}
+            selectionScope={activeThreadKey}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             inlineSize={previewPanelInlineSize}
@@ -12666,8 +12772,9 @@ export default function ChatView(props: ChatViewProps) {
             }}
             onCloseOtherSurfaces={closeOtherRightPanelSurfaces}
             onCloseSurfacesToRight={closeRightPanelSurfacesToRight}
+            onCloseSelectedSurfaces={closeRightPanelSurfaces}
             onCloseAllSurfaces={closeAllRightPanelSurfaces}
-            onMoveSurface={moveRightPanelSurface}
+            onMoveSurfaces={moveRightPanelSurfaces}
             onCopyFilePath={copyRightPanelFilePath}
             onAddBrowser={() => createBrowserSurface()}
             onAddBrowserInProfile={createBrowserSurface}

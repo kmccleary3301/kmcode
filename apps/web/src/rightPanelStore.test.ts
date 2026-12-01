@@ -50,6 +50,24 @@ describe("rightPanelStore", () => {
         .entries.map((entry) => (entry.kind === "panel-tab" ? entry.surface.id : null)),
     ).toEqual(["device", "diff", pr.id]);
   });
+  it("closes a selected range in one transition and keeps the next tab active", () => {
+    const store = useRightPanelStore.getState();
+    store.openFile(refA, "one.md");
+    store.open(refA, "diff");
+    store.openFile(refA, "three.md");
+    store.openFile(refA, "four.md");
+    store.activateSurface(refA, "diff");
+
+    store.closeSurfaces(refA, ["diff", "file:three.md"]);
+
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA),
+    ).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "file:four.md",
+      surfaces: [{ id: "file:one.md" }, { id: "file:four.md" }],
+    });
+  });
 
   it("reopens the active tab first after a bulk close", () => {
     const store = useRightPanelStore.getState();
@@ -1262,5 +1280,20 @@ describe("rightPanelStore", () => {
     store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-b"]);
     expect(surfaceIds()).toEqual(["browser:tab-a", "terminal:term-1", "diff", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+  it("moves selected surfaces together without changing their relative order", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    store.openBrowser(refA, "tab-a");
+    store.open(refA, "diff");
+    store.openBrowser(refA, "tab-b");
+
+    store.moveSurfaces(refA, ["browser:tab-a", "diff"], "browser:tab-b");
+
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces.map(
+        (surface) => surface.id,
+      ),
+    ).toEqual(["terminal:term-1", "browser:tab-b", "browser:tab-a", "diff"]);
   });
 });

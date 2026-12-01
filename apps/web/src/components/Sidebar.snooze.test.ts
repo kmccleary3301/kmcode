@@ -8,7 +8,7 @@ function localDate(year: number, month: number, day: number, hour: number, minut
 }
 
 describe("resolveSnoozePresets", () => {
-  it("offers one hour, three hours, evening, tomorrow, and next week in the morning", () => {
+  it("offers standard timed presets and an indefinite preset", () => {
     // Wednesday 2026-04-08 10:00 local.
     const presets = resolveSnoozePresets(localDate(2026, 4, 8, 10), "locale");
     expect(presets.map((preset) => preset.id)).toEqual([
@@ -17,7 +17,14 @@ describe("resolveSnoozePresets", () => {
       "evening",
       "tomorrow",
       "next-week",
+      "indefinite",
     ]);
+    expect(presets.at(-1)).toMatchObject({
+      id: "indefinite",
+      label: "Indefinitely",
+      whenLabel: "",
+      snoozedUntil: "9999-12-31T23:59:59.000Z",
+    });
     const threeHours = presets.find((preset) => preset.id === "three-hours");
     expect(new Date(threeHours!.snoozedUntil).getHours()).toBe(13);
     const evening = presets.find((preset) => preset.id === "evening");
@@ -48,10 +55,10 @@ describe("resolveSnoozePresets", () => {
   it("drops the evening preset once evening is near or past", () => {
     expect(
       resolveSnoozePresets(localDate(2026, 4, 8, 17, 30), "locale").map((preset) => preset.id),
-    ).toEqual(["hour", "three-hours", "tomorrow", "next-week"]);
+    ).toEqual(["hour", "three-hours", "tomorrow", "next-week", "indefinite"]);
     expect(
       resolveSnoozePresets(localDate(2026, 4, 8, 21), "locale").map((preset) => preset.id),
-    ).toEqual(["hour", "three-hours", "tomorrow", "next-week"]);
+    ).toEqual(["hour", "three-hours", "tomorrow", "next-week", "indefinite"]);
   });
 
   it("puts next week a full week out when today is Monday", () => {
@@ -92,5 +99,13 @@ describe("snoozeWakeDescription", () => {
     expect(snoozeWakeDescription(localDate(2026, 4, 8, 18).toISOString(), now, "24-hour")).toBe(
       "18:00",
     );
+  });
+});
+
+describe("snoozeWakeDescription indefinite", () => {
+  it("uses an infinity marker instead of a distant date", () => {
+    expect(
+      snoozeWakeDescription("9999-12-31T23:59:59.000Z", localDate(2026, 4, 8, 10), "locale"),
+    ).toBe("∞");
   });
 });

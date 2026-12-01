@@ -43,6 +43,10 @@ in a new thread's model picker to add or remove them. A regular click returns to
 single model. Choose a base branch and send. Each selection starts a separate thread
 and worktree while you stay in the new thread composer. This requires a Git project.
 
+## Customize sidebar cards
+
+On web and desktop, choose **Settings → Appearance → Sidebar thread rows** to change which details appear on active thread cards, move them between lines, and reorder or hide them. Thread titles stay visible; settled and snoozed rows remain compact.
+
 ## Pin and reorder threads
 
 Pin a thread from its menu to keep it above your active work.
@@ -248,3 +252,4 @@ Choose **Snooze → Custom…** from a thread's menu to pick a date and time in 
 local time zone, or a duration in minutes, hours, or days. Durations start when
 you confirm; one day means 24 hours. On web and desktop, you can also snooze
 several selected threads together. Choose **Wake thread** to bring a thread back early.
+Choose **Indefinitely** to keep the thread snoozed until you choose **Wake thread**.

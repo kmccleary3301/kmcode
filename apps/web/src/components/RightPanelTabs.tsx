@@ -23,7 +23,12 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
-import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
+import {
+  horizontalListSortingStrategy,
+  SortableContext,
+  type SortingStrategy,
+  useSortable,
+} from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
   Bot,
@@ -45,9 +50,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
   type ReactNode,
+  type Ref,
+  type RefObject,
   useCallback,
   useEffect,
   useEffectEvent,
+  useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -58,6 +67,7 @@ import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
+import { isContextMenuOpen } from "~/contextMenuFallback";
 import { readLocalApi } from "~/localApi";
 import { Button } from "~/components/ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -97,10 +107,16 @@ import { PierreEntryIcon } from "./chat/PierreEntryIcon";
 import { resolvePullRequestState } from "./pullRequest/pullRequestPresentation";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 
+export interface RightPanelTabsHandle {
+  closeSelectedTabs: () => boolean;
+}
+
 interface RightPanelTabsProps {
+  ref?: Ref<RightPanelTabsHandle>;
   mode: PreviewPanelMode;
   maximized?: boolean;
   open?: boolean;
+  selectionScope: string | null;
   keybindings: ResolvedKeybindingsConfig;
   getShortcutContext: () => ShortcutMatchContext;
   /** Forwarded to PreviewPanelShell so this surface persists its own width. */
@@ -109,6 +125,7 @@ interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
+  onCloseSelectedSurfaces: (surfaces: readonly RightPanelSurface[]) => void;
   surfaces: readonly RightPanelSurface[];
   /** Fallback environment for surfaces that do not carry their own. */
   environmentId: EnvironmentId | null;
@@ -130,7 +147,7 @@ interface RightPanelTabsProps {
   onCloseSurfacesToRight: (surface: RightPanelSurface) => void;
   onCloseAllSurfaces: () => void;
   /** Tabs are draggable only when the owner can persist the new order. */
-  onMoveSurface?: (surfaceId: string, toIndex: number) => void;
+  onMoveSurfaces?: (surfaceIds: readonly string[], targetId: string) => void;
   onCopyFilePath: (relativePath: string) => void;
   onAddBrowser: () => void;
   /**
@@ -213,6 +230,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 type TabContextMenuAction =
+  | "close-selected"
   | "rename"
   | "copy-path"
   | "toggle-mute"
@@ -341,6 +359,7 @@ function SurfaceMenuItem(props: {
  * surfaces stay visible with a one-line reason.
  */
 function RightPanelEmptyState(props: {
+  open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
@@ -454,6 +473,7 @@ function RightPanelEmptyState(props: {
   // Capture phase so app-level key handlers cannot swallow the event first;
   // typing contexts and already-handled events are left alone.
   const runShortcutAction = useEffectEvent((event: KeyboardEvent) => {
+    if (!props.open) return;
     const action = surfaceShortcutActionForKey(availableActions, event);
     if (!action) return;
     if (document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
@@ -521,7 +541,9 @@ function RightPanelEmptyState(props: {
       tabIndex={0}
       onKeyDown={handleKeyDown}
       aria-label="Open a surface"
-      data-surface-launcher-keys={availableActions.map((action) => action.shortcut).join("")}
+      data-surface-launcher-keys={
+        props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
+      }
       className={cn(
         "flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
         // The panel topbar sits above this container; matching bottom padding
@@ -846,35 +868,76 @@ function PullRequestSurfaceIcon({
   return <presentation.Icon className={cn("size-3 shrink-0", presentation.toneClassName)} />;
 }
 
+function tabSortingStrategy(selectionStart: number, selectionLength: number): SortingStrategy {
+  if (selectionLength < 2) return horizontalListSortingStrategy;
+  const selectionEnd = selectionStart + selectionLength - 1;
+  return (input) => {
+    const { activeIndex, overIndex, index, rects } = input;
+    if (activeIndex < selectionStart || activeIndex > selectionEnd) {
+      return horizontalListSortingStrategy(input);
+    }
+    const first = rects[selectionStart];
+    const last = rects[selectionEnd];
+    const second = rects[selectionStart + 1];
+    if (!first || !last || !second) return null;
+    const stride = last.right - first.left + (second.left - first.right);
+    if (index > selectionEnd && index <= overIndex) {
+      return { x: -stride, y: 0, scaleX: 1, scaleY: 1 };
+    }
+    if (index < selectionStart && index >= overIndex) {
+      return { x: stride, y: 0, scaleX: 1, scaleY: 1 };
+    }
+    return null;
+  };
+}
+
 /**
  * Lets panel tabs be dragged into a new order. Neighbours slide aside while dragging,
  * and the order commits on drop.
  */
 function SortableTabList(props: {
   surfaces: readonly RightPanelSurface[];
-  onMove: ((surfaceId: string, toIndex: number) => void) | undefined;
+  selectedIds: readonly string[];
+  onClearSelection: () => void;
+  onMove: RightPanelTabsProps["onMoveSurfaces"];
   children: ReactNode;
 }) {
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }));
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const surfaceIds = useMemo(() => props.surfaces.map((surface) => surface.id), [props.surfaces]);
-  const { onMove, surfaces } = props;
+  const { onMove, selectedIds } = props;
+  const selectionStart = surfaceIds.findIndex((id) => id === selectedIds[0]);
+  const strategy = tabSortingStrategy(selectionStart, selectedIds.length);
   const handleDragEnd = useCallback(
     ({ active, over }: DragEndEvent) => {
-      if (!over || active.id === over.id) return;
-      const toIndex = surfaces.findIndex((surface) => surface.id === over.id);
-      if (toIndex >= 0) onMove?.(String(active.id), toIndex);
+      if (!mounted.current || !over) return;
+      const activeId = String(active.id);
+      const targetId = String(over.id);
+      const movingIds = selectedIds.includes(activeId) ? selectedIds : [activeId];
+      if (!movingIds.includes(targetId)) onMove?.(movingIds, targetId);
     },
-    [onMove, surfaces],
+    [onMove, selectedIds],
   );
   return (
     <DndContext
       sensors={sensors}
       collisionDetection={closestCenter}
       modifiers={TAB_DRAG_MODIFIERS}
+      onDragStart={({ active }) => {
+        if (mounted.current && !selectedIds.includes(String(active.id))) props.onClearSelection();
+      }}
       onDragEnd={handleDragEnd}
     >
-      <SortableContext items={surfaceIds} strategy={horizontalListSortingStrategy}>
-        {props.children}
+      <SortableContext items={surfaceIds} strategy={strategy}>
+        <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
+          {props.children}
+        </div>
       </SortableContext>
     </DndContext>
   );
@@ -883,30 +946,111 @@ function SortableTabList(props: {
 function SortableTab({
   surfaceId,
   disabled,
+  selected,
+  tabListRef,
   className,
   ...props
-}: ComponentProps<"div"> & { surfaceId: string; disabled: boolean }) {
+}: ComponentProps<"div"> & {
+  surfaceId: string;
+  disabled: boolean;
+  selected: boolean;
+  tabListRef: RefObject<HTMLDivElement | null>;
+}) {
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: surfaceId,
     disabled,
   });
+  const translation = CSS.Translate.toString(transform);
+  const groupTranslation = selected && isDragging ? translation : undefined;
+  useLayoutEffect(() => {
+    if (groupTranslation === undefined) return;
+    const strip = tabListRef.current;
+    if (!strip) return;
+    strip.setAttribute("data-dragging-selection", "");
+    strip.style.setProperty("--selected-tab-drag-transform", groupTranslation);
+    return () => {
+      strip.removeAttribute("data-dragging-selection");
+      strip.style.removeProperty("--selected-tab-drag-transform");
+    };
+  }, [groupTranslation, tabListRef]);
   return (
     <div
       {...props}
       {...listeners}
       ref={setNodeRef}
-      style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn(className, isDragging && "relative z-10")}
+      style={{ transform: translation, transition }}
+      className={cn(
+        className,
+        selected &&
+          "bg-primary/15 text-foreground ring-1 ring-inset ring-primary/50 hover:bg-primary/20",
+        selected &&
+          !isDragging &&
+          "in-data-dragging-selection:relative in-data-dragging-selection:z-10 in-data-dragging-selection:transform-(--selected-tab-drag-transform)! in-data-dragging-selection:transition-none!",
+        isDragging && "relative z-10",
+      )}
     />
   );
 }
 
-export function RightPanelTabs(props: RightPanelTabsProps) {
+export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
+  const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const browserProfiles = useBrowserDefaults().profiles;
   const { resolvedTheme } = useTheme();
   const tabListRef = useRef<HTMLDivElement>(null);
+  const tabScrollControlsRef = useRef<HTMLDivElement>(null);
   const addSurfaceTriggerRef = useRef<HTMLButtonElement>(null);
+  const [selection, setSelection] = useState<{
+    scope: string | null;
+    anchorId: string;
+    endId: string;
+  } | null>(null);
+  const anchorIndex = selection
+    ? props.surfaces.findIndex((surface) => surface.id === selection.anchorId)
+    : -1;
+  const endIndex = selection
+    ? props.surfaces.findIndex((surface) => surface.id === selection.endId)
+    : -1;
+  const hasSelection =
+    selection !== null &&
+    props.open !== false &&
+    selection.scope === props.selectionScope &&
+    selection.anchorId === props.activeSurfaceId &&
+    anchorIndex >= 0 &&
+    endIndex >= 0;
+  useEffect(() => {
+    if (selection !== null && !hasSelection) setSelection(null);
+  }, [hasSelection, selection]);
+  const selectedSurfaces = hasSelection
+    ? props.surfaces.slice(Math.min(anchorIndex, endIndex), Math.max(anchorIndex, endIndex) + 1)
+    : [];
+  const selectedIds = selectedSurfaces.map((surface) => surface.id);
+  const clearSelection = useCallback(() => setSelection(null), []);
+  const closeSelectedTabs = useCallback(() => {
+    if (!hasSelection) return false;
+    props.onCloseSelectedSurfaces(selectedSurfaces);
+    return true;
+  }, [hasSelection, props.onCloseSelectedSurfaces, selectedSurfaces]);
+  useImperativeHandle(ref, () => ({ closeSelectedTabs }), [closeSelectedTabs]);
+  const onActivateTab = useCallback(
+    (surface: RightPanelSurface, extendSelection: boolean) => {
+      if (extendSelection && focusedSurface) {
+        setSelection(
+          surface.id === focusedSurface.id
+            ? null
+            : {
+                scope: props.selectionScope,
+                anchorId: focusedSurface.id,
+                endId: surface.id,
+              },
+        );
+        return;
+      }
+      setSelection(null);
+      props.onActivate(surface);
+    },
+    [focusedSurface, props.onActivate, props.selectionScope],
+  );
   const [renamingDevice, setRenamingDevice] = useState<string | null>(null);
   const [addSurfaceMenuOpen, setAddSurfaceMenuOpen] = useState(false);
   const [tabScrollState, setTabScrollState] = useState({
@@ -925,7 +1069,11 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       }) !== "rightPanel.new"
     )
       return;
-    if (!addSurfaceMenuOpen && document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS)) return;
+    if (
+      !addSurfaceMenuOpen &&
+      (isContextMenuOpen() || document.querySelector(LAUNCHER_SHORTCUT_BLOCKING_LAYERS))
+    )
+      return;
     event.preventDefault();
     event.stopPropagation();
     if (!event.repeat) {
@@ -943,7 +1091,13 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
     const viewport = tabScrollViewport(tabListRef.current);
     if (!viewport) return;
 
-    const hasOverflow = viewport.scrollWidth - viewport.clientWidth > TAB_SCROLL_EDGE_TOLERANCE;
+    const controls = tabScrollControlsRef.current;
+    const controlsParent = controls?.parentElement;
+    const controlsGap = controlsParent
+      ? Number.parseFloat(window.getComputedStyle(controlsParent).columnGap) || 0
+      : 0;
+    const availableWidth = viewport.clientWidth + (controls?.clientWidth ?? 0) + controlsGap;
+    const hasOverflow = viewport.scrollWidth - availableWidth > TAB_SCROLL_EDGE_TOLERANCE;
     const canScrollLeft = hasOverflow && viewport.scrollLeft > TAB_SCROLL_EDGE_TOLERANCE;
     const canScrollRight =
       hasOverflow &&
@@ -1091,7 +1245,9 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         });
       }
       items.push(
-        { id: "close", label: "Close" },
+        selectedIds.includes(surface.id)
+          ? { id: "close-selected", label: "Close selected tabs" }
+          : { id: "close", label: "Close" },
         {
           id: "close-others",
           label: "Close others",
@@ -1143,11 +1299,14 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         case "close-all":
           props.onCloseAllSurfaces();
           break;
+        case "close-selected":
+          props.onCloseSelectedSurfaces(selectedSurfaces);
+          break;
         case null:
           break;
       }
     },
-    [props],
+    [props, selectedIds, selectedSurfaces],
   );
   const handleTabMouseDown = useCallback((event: ReactMouseEvent) => {
     if (event.button !== 1) return;
@@ -1237,13 +1396,29 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
           hideScrollbars
           scrollFade
           className="min-w-0 flex-1"
+          data-drag-region-clipped-no-drag={
+            ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
+          }
           data-right-panel-tab-list
           data-t3-part="tab"
+          onKeyDown={(event) => {
+            if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;
+            event.preventDefault();
+            event.stopPropagation();
+            clearSelection();
+          }}
         >
-          <div className="flex h-full w-max min-w-full items-center gap-1">
-            <SortableTabList surfaces={props.surfaces} onMove={props.onMoveSurface}>
+          <div className="flex h-full w-max min-w-full items-center gap-1 in-data-dragging-selection:overflow-x-clip">
+            <SortableTabList
+              key={props.selectionScope}
+              surfaces={props.surfaces}
+              selectedIds={selectedIds}
+              onClearSelection={clearSelection}
+              onMove={props.onMoveSurfaces}
+            >
               {props.surfaces.map((surface) => {
                 const active = surface.id === props.activeSurfaceId;
+                const selected = selectedIds.includes(surface.id);
                 const pending = props.pendingSurfaceIds.has(surface.id);
                 const title = surfaceTitle(
                   surface,
@@ -1263,14 +1438,22 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                   <SortableTab
                     key={surface.id}
                     surfaceId={surface.id}
-                    disabled={!props.onMoveSurface || renamingDevice === surface.id}
+                    selected={selected}
+                    tabListRef={tabListRef}
+                    disabled={!props.onMoveSurfaces || renamingDevice === surface.id}
                     data-active-tab={active}
+                    data-selected-tab={selected || undefined}
                     data-t3-part="tab"
+                    onClick={(event) => {
+                      if (event.target === event.currentTarget) {
+                        onActivateTab(surface, event.shiftKey);
+                      }
+                    }}
                     onMouseDown={handleTabMouseDown}
                     onAuxClick={(event) => handleTabAuxClick(event, surface)}
                     onContextMenu={(event) => void handleTabContextMenu(event, surface)}
                     className={cn(
-                      "cursor-pointer group/tab flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
+                      "cursor-pointer group/tab relative isolate flex h-6 max-w-36 shrink-0 items-center gap-0.5 rounded-md pr-2 pl-1.5 text-xs",
                       ownsDesktopTitleBar && "[-webkit-app-region:no-drag]",
                       active
                         ? "bg-accent text-foreground"
@@ -1351,12 +1534,18 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
                           render={
                             <button
                               type="button"
-                              onDoubleClick={() => {
-                                if (surface.kind === "device" && props.onRenameDevice)
+                              onDoubleClick={(event) => {
+                                if (
+                                  !event.shiftKey &&
+                                  surface.kind === "device" &&
+                                  props.onRenameDevice
+                                ) {
                                   setRenamingDevice(surface.id);
+                                }
                               }}
-                              className="cursor-pointer flex min-w-0 items-center"
-                              onClick={() => props.onActivate(surface)}
+                              className="cursor-pointer flex min-w-0 items-center before:absolute before:inset-0 before:-z-10 before:rounded-md"
+                              aria-pressed={active || selected}
+                              onClick={(event) => onActivateTab(surface, event.shiftKey)}
                             >
                               <span className="truncate">{title}</span>
                             </button>
@@ -1471,6 +1660,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
         </ScrollArea>
         {tabScrollState.hasOverflow ? (
           <div
+            ref={tabScrollControlsRef}
             className="flex shrink-0 items-center gap-0.5 [-webkit-app-region:no-drag]"
             role="group"
             aria-label="Scroll panel tabs"
@@ -1532,6 +1722,7 @@ export function RightPanelTabs(props: RightPanelTabsProps) {
       >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}

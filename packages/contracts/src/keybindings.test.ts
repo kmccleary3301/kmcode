@@ -59,6 +59,18 @@ it.effect("parses keybinding rules", () =>
     });
     assert.strictEqual(parsedClose.command, "terminal.close");
 
+    const parsedTerminalPrevious = yield* decode(KeybindingRule, {
+      key: "cmd+shift+[",
+      command: "terminal.previous",
+    });
+    assert.strictEqual(parsedTerminalPrevious.command, "terminal.previous");
+
+    const parsedTerminalNext = yield* decode(KeybindingRule, {
+      key: "cmd+shift+]",
+      command: "terminal.next",
+    });
+    assert.strictEqual(parsedTerminalNext.command, "terminal.next");
+
     const parsedDiffToggle = yield* decode(KeybindingRule, {
       key: "mod+d",
       command: "diff.toggle",

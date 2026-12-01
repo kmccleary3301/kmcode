@@ -134,11 +134,15 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
 export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl({
   maximized,
   onToggle,
+  shortcutLabel,
 }: {
   maximized: boolean;
   onToggle: () => void;
+  shortcutLabel: string | null;
 }) {
-  const label = maximized ? "Restore panel size" : "Maximize panel";
+  const label = `${maximized ? "Restore panel size" : "Maximize panel"}${
+    shortcutLabel ? ` (${shortcutLabel})` : ""
+  }`;
   return (
     <Tooltip>
       <TooltipTrigger

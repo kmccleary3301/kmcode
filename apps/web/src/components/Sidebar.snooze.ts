@@ -1,5 +1,6 @@
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import {
+  isIndefiniteSnooze,
   resolveSnoozePresets as resolveSharedSnoozePresets,
   snoozeWakeLabel,
   type SnoozePreset,
@@ -20,6 +21,7 @@ export function resolveSnoozePresets(
   timestampFormat: TimestampFormat,
 ): ReadonlyArray<SnoozePreset> {
   return resolveSharedSnoozePresets(now).map((preset) => {
+    if (isIndefiniteSnooze(preset.snoozedUntil)) return preset;
     const wake = parseTimestampDate(preset.snoozedUntil);
     if (wake === null) return preset;
     const time = timeOfDayLabel(wake, timestampFormat);
@@ -42,6 +44,7 @@ export function snoozeWakeDescription(
   now: Date,
   timestampFormat: TimestampFormat,
 ): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return "∞";
   const wake = parseTimestampDate(snoozedUntil);
   if (wake === null) return "";
   const time = timeOfDayLabel(wake, timestampFormat);

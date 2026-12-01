@@ -7,6 +7,7 @@ import {
   canSnooze,
   effectiveSnoozed,
   hasQueuedTurnStart,
+  INDEFINITE_SNOOZE_UNTIL,
   resolveSnoozePresets,
   snoozeWakeLabel,
   threadRaisedHandWhileSnoozed,
@@ -308,6 +309,10 @@ describe("snoozeWakeLabel", () => {
     expect(snoozeWakeLabel("2026-06-03T02:00:00.000Z", { now })).toBe("2d");
   });
 
+  it("labels indefinite snoozes without a distant wake date", () => {
+    expect(snoozeWakeLabel(INDEFINITE_SNOOZE_UNTIL, { now })).toBe("∞");
+  });
+
   it("never reads zero or negative while still snoozed", () => {
     expect(snoozeWakeLabel("2026-06-02T00:00:30.000Z", { now })).toBe("1m");
     expect(snoozeWakeLabel("2026-06-01T23:59:59.000Z", { now })).toBe("now");
@@ -317,7 +322,7 @@ describe("snoozeWakeLabel", () => {
 });
 
 describe("resolveSnoozePresets", () => {
-  it("offers the shared desktop and mobile choices", () => {
+  it("offers the shared desktop and mobile choices followed by indefinite snooze", () => {
     const presets = resolveSnoozePresets(localDate(2026, 4, 8, 10));
     expect(presets.map((preset) => preset.id)).toEqual([
       "hour",
@@ -325,6 +330,7 @@ describe("resolveSnoozePresets", () => {
       "evening",
       "tomorrow",
       "next-week",
+      "indefinite",
     ]);
     expect(presets.find((preset) => preset.id === "three-hours")?.snoozedUntil).toBe(
       localDate(2026, 4, 8, 13).toISOString(),
@@ -334,6 +340,12 @@ describe("resolveSnoozePresets", () => {
     expect(
       new Date(presets.find((preset) => preset.id === "tomorrow")!.snoozedUntil).getHours(),
     ).toBe(9);
+    expect(presets.at(-1)).toEqual({
+      id: "indefinite",
+      label: "Indefinitely",
+      whenLabel: "",
+      snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+    });
   });
 
   it("drops the evening choice once evening is near or past", () => {
@@ -342,6 +354,7 @@ describe("resolveSnoozePresets", () => {
       "three-hours",
       "tomorrow",
       "next-week",
+      "indefinite",
     ]);
   });
 
@@ -362,6 +375,7 @@ describe("resolveSnoozePresets", () => {
       "three-hours",
       "evening",
       "tomorrow",
+      "indefinite",
     ]);
     const tomorrow = new Date(presets.find((preset) => preset.id === "tomorrow")!.snoozedUntil);
     expect(tomorrow.getDay()).toBe(1);

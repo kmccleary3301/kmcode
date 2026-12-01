@@ -214,7 +214,21 @@ const HOUR_MS = 60 * 60 * 1_000;
 const EVENING_HOUR = 18;
 const MORNING_HOUR = 9;
 
-export type SnoozePresetId = "hour" | "three-hours" | "evening" | "tomorrow" | "next-week";
+/** A wake so far out it never comes; the thread stays snoozed until woken by hand. */
+export const INDEFINITE_SNOOZE_UNTIL = "9999-12-31T23:59:59.000Z";
+const INDEFINITE_SNOOZE_UNTIL_MS = Date.parse(INDEFINITE_SNOOZE_UNTIL);
+
+export function isIndefiniteSnooze(snoozedUntil: string): boolean {
+  return Date.parse(snoozedUntil) >= INDEFINITE_SNOOZE_UNTIL_MS;
+}
+
+export type SnoozePresetId =
+  | "hour"
+  | "three-hours"
+  | "evening"
+  | "tomorrow"
+  | "next-week"
+  | "indefinite";
 
 export interface SnoozePreset {
   readonly id: SnoozePresetId;
@@ -299,6 +313,12 @@ export function resolveSnoozePresets(now: Date): ReadonlyArray<SnoozePreset> {
     });
   }
 
+  presets.push({
+    id: "indefinite",
+    label: "Indefinitely",
+    whenLabel: "",
+    snoozedUntil: INDEFINITE_SNOOZE_UNTIL,
+  });
   return presets;
 }
 
@@ -308,6 +328,7 @@ export function resolveSnoozePresets(now: Date): ReadonlyArray<SnoozePreset> {
  * and mobile so the same wake time never reads differently per client.
  */
 export function snoozeWakeLabel(snoozedUntil: string, options: { readonly now: string }): string {
+  if (isIndefiniteSnooze(snoozedUntil)) return "∞";
   const wakeMs = Date.parse(snoozedUntil);
   const nowMs = Date.parse(options.now);
   if (Number.isNaN(wakeMs) || Number.isNaN(nowMs)) return "now";

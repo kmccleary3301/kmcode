@@ -82,6 +82,7 @@ import {
   XIcon,
 } from "lucide-react";
 import {
+  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -177,6 +178,7 @@ import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
   threadActionRequiresOperate,
 } from "./threadActionMenu.logic";
 import {
@@ -227,6 +229,13 @@ import {
   type SidebarListMarker,
   type SidebarSection,
 } from "./Sidebar.logic";
+import {
+  resolveSidebarRowLayout,
+  resolveSidebarRowLineItems,
+  type SidebarRowItemId,
+  type SidebarRowLayout,
+  type SidebarRowVisibleLine,
+} from "./sidebar/sidebarRowLayout";
 import { resolveLocalCheckoutBranchMismatch } from "./BranchToolbar.logic";
 import {
   createSidebarCollisionDetection,
@@ -622,7 +631,7 @@ function SnoozeMenuButton(props: {
             }}
           >
             {preset.label}
-            <MenuShortcut>{preset.whenLabel}</MenuShortcut>
+            {preset.whenLabel ? <MenuShortcut>{preset.whenLabel}</MenuShortcut> : null}
           </MenuItem>
         ))}
         <MenuSeparator />
@@ -1119,6 +1128,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 const SidebarThreadRow = memo(function SidebarThreadRow(props: {
   thread: SidebarThreadSummary;
   variant: "card" | "slim";
+  layout: SidebarRowLayout;
   // Settled rows un-settle, snoozed rows wake, and cards settle.
   variantAction: SidebarSweepAction;
   // False on environments whose server predates thread.settle/unsettle:
@@ -1997,8 +2007,139 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
       <EnvironmentMachineIcon aria-hidden kind={props.environmentMachine} className="size-3.5" />
     </span>
   ) : null;
-  const metaLineEmpty =
-    !thread.branch && terminalStatusIcon === null && prBadge === null && diff === null;
+  const hasBottomContent = props.layout.bottom.some((id) => {
+    switch (id) {
+      case "projectIcon":
+        return props.project !== null;
+      case "projectName":
+        return props.projectDisplayName !== null;
+      case "title":
+        return true;
+      case "time":
+        return threadTimeLabel(thread).length > 0;
+      case "branch":
+        return Boolean(thread.branch);
+      case "terminals":
+        return terminalStatusIcon !== null;
+      case "pullRequest":
+        return prBadge !== null;
+      case "diff":
+        return diff !== null;
+      case "environment":
+      case "agents":
+        return false;
+    }
+  });
+  const rowLineItems = resolveSidebarRowLineItems(props.layout, !hasBottomContent);
+  const timeInStatusSlot = props.layout.top.at(-1) === "time";
+  const statusInSlot = topStatus !== null || timeInStatusSlot;
+
+  const renderLayoutItem = (id: SidebarRowItemId, line: SidebarRowVisibleLine): ReactNode => {
+    switch (id) {
+      case "projectIcon":
+        return props.project ? (
+          <ProjectFavicon project={props.project} className="size-4 shrink-0" />
+        ) : null;
+      case "projectName":
+        return props.projectDisplayName ? (
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-secondary-label text-xs",
+              shouldRecede ? "font-normal" : "font-medium",
+            )}
+          >
+            {props.projectDisplayName}
+          </span>
+        ) : line === "top" ? (
+          <span className="flex-1" />
+        ) : null;
+      case "title":
+        return title;
+      case "time":
+        return (
+          <span className="inline-flex shrink-0 items-center tabular-nums text-secondary-label text-xs">
+            {threadTimeLabel(thread)}
+          </span>
+        );
+      case "branch":
+        return thread.branch ? (
+          <>
+            <ThreadWorktreeIndicator thread={thread} />
+            <span className="flex min-w-0 flex-1 text-muted-foreground/40">
+              <MiddleTruncate value={thread.branch} showTitle={false} />
+            </span>
+          </>
+        ) : line === "bottom" ? (
+          <span className="flex-1" />
+        ) : null;
+      case "terminals":
+        return terminalStatusIcon;
+      case "pullRequest":
+        return prBadge;
+      case "diff":
+        return diff ? (
+          <span className="shrink-0 font-mono">
+            <span className="text-diff-addition-foreground">+{diff.insertions}</span>{" "}
+            <span className="text-diff-deletion-foreground">−{diff.deletions}</span>
+          </span>
+        ) : null;
+      case "environment":
+        return remoteMachineIcon ? (
+          <span aria-hidden className="inline-flex shrink-0 items-center">
+            {remoteMachineIcon}
+          </span>
+        ) : null;
+      case "agents":
+        return (
+          <span aria-hidden className="inline-flex shrink-0 items-center">
+            <SidebarProviderStack
+              thread={thread}
+              providerEntryByInstanceId={props.providerEntryByInstanceId}
+            />
+          </span>
+        );
+    }
+  };
+  const renderLayoutLine = (
+    line: SidebarRowVisibleLine,
+    items: ReadonlyArray<SidebarRowItemId>,
+  ): ReactNode[] => {
+    const rendered: ReactNode[] = [];
+    if (
+      line === "bottom" &&
+      items.length > 0 &&
+      !items.some((id) => id === "branch" || id === "title" || id === "projectName")
+    ) {
+      rendered.push(<span key={`${line}-spacer`} className="flex-1" />);
+    }
+    for (let index = 0; index < items.length; index++) {
+      const id = items[index]!;
+      if (id === "environment" && items[index + 1] === "agents") {
+        const isTrailingBottomPair = line === "bottom" && index === items.length - 2;
+        rendered.push(
+          <span
+            key={`${line}-environment-agents`}
+            aria-hidden
+            className={
+              isTrailingBottomPair
+                ? "pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
+                : "inline-flex shrink-0 items-center gap-1"
+            }
+          >
+            {remoteMachineIcon}
+            <SidebarProviderStack
+              thread={thread}
+              providerEntryByInstanceId={props.providerEntryByInstanceId}
+            />
+          </span>,
+        );
+        index++;
+        continue;
+      }
+      rendered.push(<Fragment key={`${line}-${id}`}>{renderLayoutItem(id, line)}</Fragment>);
+    }
+    return rendered;
+  };
 
   return (
     <li
@@ -2008,7 +2149,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
       {...(fileDropHandlers ?? {})}
       className={cn(
         // Matches the h-[4.875rem] content box; the py-0.5 padding is added on top.
-        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_78px]",
+        "list-none py-0.5 [content-visibility:auto] [contain-intrinsic-size:auto_4.875rem]",
         sortable?.isDragging && "relative z-20",
       )}
     >
@@ -2035,22 +2176,10 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
           <div className="relative z-10 h-[4.875rem] px-(--sidebar-row-content-inset) py-(--sidebar-content-inset)">
             <div className="flex h-5 min-w-0 items-center gap-1.5">
               {draftIndicator}
-              {props.project ? (
-                <ProjectFavicon project={props.project} className="size-4 shrink-0" />
-              ) : null}
-              {props.projectDisplayName ? (
-                <span
-                  className={cn(
-                    "min-w-0 flex-1 truncate text-secondary-label text-xs",
-                    shouldRecede ? "font-normal" : "font-medium",
-                  )}
-                >
-                  {props.projectDisplayName}
-                </span>
-              ) : (
-                <span className="flex-1" />
+              {renderLayoutLine(
+                "top",
+                timeInStatusSlot ? (rowLineItems.top ?? []).slice(0, -1) : (rowLineItems.top ?? []),
               )}
-              {pinIndicator}
               {/* The visible state owns this slot's width: status at rest,
                   actions on hover/keyboard focus or while the popover is open. Keeping
                   the hidden state out of flow lets the project label reclaim
@@ -2060,8 +2189,8 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
               ) : (
                 <span
                   className={cn(
-                    "group/sidebar-status-slot relative ml-auto flex h-5 min-w-8 shrink-0 items-stretch justify-end text-xs",
-                    props.sweepAction !== null && "hidden",
+                    "group/sidebar-status-slot relative ml-auto flex h-5 shrink-0 items-stretch justify-end text-xs",
+                    statusInSlot && "min-w-8",
                   )}
                 >
                   {/* Read-only status labels yield to the hover actions. Woke is
@@ -2157,9 +2286,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                           ) : null}
                         </span>
                       )
-                    ) : (
+                    ) : timeInStatusSlot ? (
                       threadTimeLabel(thread)
-                    )}
+                    ) : null}
                   </span>
                   {props.settlementSupported || showSnoozeButton || hasUnsentDraft ? (
                     <span
@@ -2226,58 +2355,19 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
                   release click still fires and is consumed. */}
               {props.sweepAction !== null ? dragDestination : null}
             </div>
-            <div className="mt-1 flex min-w-0 items-center gap-1.5">
-              {title}
+            <div className="mt-1 flex min-h-5 min-w-0 items-center gap-1.5">
+              {renderLayoutLine("middle", rowLineItems.middle ?? [])}
               {isRegeneratingTitle ? (
                 <span role="status" className="sr-only">
                   Regenerating title
                 </span>
               ) : null}
-              {metaLineEmpty ? (
-                <span aria-hidden className="inline-flex shrink-0 items-center gap-1">
-                  {remoteMachineIcon}
-                  <SidebarProviderStack
-                    thread={thread}
-                    providerEntryByInstanceId={props.providerEntryByInstanceId}
-                  />
-                </span>
-              ) : null}
             </div>
-            {metaLineEmpty ? null : (
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-secondary-label text-xs">
-                {/* Always the branch. The plan step used to take this slot while
-                    working, but it truncated to a half-sentence and dropped the
-                    branch, so the row lost its most stable identifier. */}
-                {thread.branch ? (
-                  <>
-                    <ThreadWorktreeIndicator thread={thread} />
-                    <span className="flex min-w-0 flex-1 text-muted-foreground/40">
-                      <MiddleTruncate value={thread.branch} showTitle={false} />
-                    </span>
-                  </>
-                ) : (
-                  <span className="flex-1" />
-                )}
-                {terminalStatusIcon}
-                {prBadge}
-                {diff ? (
-                  <span className="shrink-0 font-mono">
-                    <span className="text-diff-addition-foreground">+{diff.insertions}</span>{" "}
-                    <span className="text-diff-deletion-foreground">−{diff.deletions}</span>
-                  </span>
-                ) : null}
-                <span
-                  aria-hidden
-                  className="pointer-events-none ml-auto inline-flex shrink-0 items-center gap-1"
-                >
-                  {remoteMachineIcon}
-                  <SidebarProviderStack
-                    thread={thread}
-                    providerEntryByInstanceId={props.providerEntryByInstanceId}
-                  />
-                </span>
+            {rowLineItems.bottom !== null && rowLineItems.bottom.length > 0 ? (
+              <div className="mt-0.5 flex min-h-4 min-w-0 items-center gap-1.5 text-secondary-label text-xs">
+                {renderLayoutLine("bottom", rowLineItems.bottom)}
               </div>
-            )}
+            ) : null}
           </div>
           {props.jumpLabel ? <JumpHintBadge label={props.jumpLabel} /> : null}
         </TooltipTrigger>
@@ -2464,6 +2554,8 @@ export default function Sidebar() {
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
   const workingShelfEnabled = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
+  const storedRowLayout = useClientSettings((s) => s.sidebarRowLayout);
+  const rowLayout = resolveSidebarRowLayout(storedRowLayout);
   const {
     settleThread,
     unsettleThread,
@@ -2637,8 +2729,9 @@ export default function Sidebar() {
     () =>
       new Map(
         projectGroups.flatMap((group) =>
-          group.memberProjects.map(
-            (project) => [`${project.environmentId}:${project.id}`, group.displayName] as const,
+          group.memberProjectRefs.map(
+            (project) =>
+              [`${project.environmentId}:${project.projectId}`, group.displayName] as const,
           ),
         ),
       ),
@@ -4686,6 +4779,7 @@ export default function Sidebar() {
               canSnoozeNow: canSnooze(thread, { now: new Date().toISOString() }),
               isRegeneratingTitle,
               isRunning: !threadRuntimeCanArchive(thread.runtime),
+              hasCompletedRun: canMarkLatestRunUnread(thread.latestRun),
               supports: {
                 settlement: supportsSettlement,
                 autoSettleOptOut: supportsAutoSettleOptOut,
@@ -5326,6 +5420,7 @@ export default function Sidebar() {
                             key={`${threadKey}:${rowVariant}`}
                             thread={thread}
                             variant={rowVariant}
+                            layout={rowLayout}
                             // Snoozed rows wake, settled rows un-settle, and cards settle.
                             variantAction={
                               section === "snoozed"

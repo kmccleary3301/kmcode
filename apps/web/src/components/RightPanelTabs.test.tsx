@@ -99,6 +99,7 @@ function renderTabs(
   return renderToStaticMarkup(
     <RightPanelTabs
       mode="inline"
+      selectionScope="thread-1"
       keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
       getShortcutContext={() => ({
         terminalFocus: false,
@@ -121,6 +122,7 @@ function renderTabs(
       terminalLabelsById={new Map()}
       onActivate={() => undefined}
       onCloseSurface={() => undefined}
+      onCloseSelectedSurfaces={() => undefined}
       onCloseOtherSurfaces={() => undefined}
       onCloseSurfacesToRight={() => undefined}
       onCloseAllSurfaces={() => undefined}

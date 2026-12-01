@@ -116,7 +116,11 @@ import {
   type PullRequestRowTarget,
 } from "../components/pullRequest/PullRequestRow";
 import { PullRequestsUnavailableState } from "../components/pullRequest/PullRequestsUnavailableState";
-import { RightPanelTabs, type PullRequestTabStatusSeed } from "../components/RightPanelTabs";
+import {
+  RightPanelTabs,
+  type PullRequestTabStatusSeed,
+  type RightPanelTabsHandle,
+} from "../components/RightPanelTabs";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -124,11 +128,15 @@ import {
 } from "../components/WorkspaceBreadcrumb";
 import { WorkspacePageContainer } from "../components/WorkspacePageContainer";
 import { WorkspacePageHeader } from "../components/WorkspacePageHeader";
+import { isContextMenuOpen } from "../contextMenuFallback";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../keybindings";
 import { isTerminalFocused } from "../lib/terminalFocus";
-import { PanelLayoutControls } from "../components/chat/PanelLayoutControls";
+import {
+  PanelLayoutControls,
+  RightPanelMaximizeControl,
+} from "../components/chat/PanelLayoutControls";
 import { Button } from "../components/ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../components/ui/menu";
 import { SidebarInset } from "../components/ui/sidebar";
@@ -147,6 +155,7 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
   type PullRequestSurface,
+  type RightPanelSurface,
 } from "../rightPanelStore";
 import { useDebouncedValue } from "../state/queries";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "../state/entities";
@@ -486,6 +495,8 @@ function PullRequestsRouteView() {
   // uses a fixed sentinel environment, not whichever server happens to sort first, so the tab
   // strip survives a capable server disconnecting or losing the pull-requests capability.
   const rightPanelRef = capableEnvironments.length === 0 ? null : PULL_REQUESTS_PANEL_REF;
+  const rightPanelTabsRef = useRef<RightPanelTabsHandle | null>(null);
+  const [rightPanelMaximized, setRightPanelMaximized] = useState(false);
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(rightPanelRef);
   const rightPanelState = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, rightPanelRef),
@@ -1765,6 +1776,17 @@ function PullRequestsRouteView() {
     useRightPanelStore.getState().show(rightPanelRef);
     selectSurfaceInUrl(selectedPullRequestSurface);
   };
+  const toggleRightPanelMaximized = () => {
+    if (rightPanelRef === null) return;
+    if (!rightPanelState.isOpen) {
+      if (selectedPullRequestSurface === null) return;
+      useRightPanelStore.getState().show(rightPanelRef);
+      selectSurfaceInUrl(selectedPullRequestSurface);
+      setRightPanelMaximized(true);
+      return;
+    }
+    setRightPanelMaximized((maximized) => !maximized);
+  };
 
   // The provider list is the workspace's hosts, not the filtered ones, so switching to a host
   // cannot make the switcher that got you there disappear.
@@ -1861,6 +1883,13 @@ function PullRequestsRouteView() {
       className="absolute top-[var(--workspace-controls-top)] right-[var(--workspace-controls-right)] z-50 mr-px flex h-[var(--workspace-topbar-height)] items-center gap-1 [-webkit-app-region:no-drag]"
       data-workspace-titlebar-controls
     >
+      {rightPanelPresent ? (
+        <RightPanelMaximizeControl
+          maximized={rightPanelMaximized}
+          onToggle={toggleRightPanelMaximized}
+          shortcutLabel={shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized")}
+        />
+      ) : null}
       {panelToggleControls}
     </div>
   );
@@ -2127,15 +2156,17 @@ function PullRequestsRouteView() {
     useRightPanelStore.getState().activateSurface(rightPanelRef, surface.id);
     selectSurfaceInUrl(surface);
   };
-  const closeSurface = (surface: PullRequestSurface) => {
-    if (rightPanelRef === null) return;
-    useRightPanelStore.getState().closeSurface(rightPanelRef, surface.id);
-    const next = selectActiveRightPanelSurface(
-      useRightPanelStore.getState().byThreadKey,
+  const closeRightPanelSurfaces = (surfaces: readonly RightPanelSurface[]) => {
+    if (rightPanelRef === null || surfaces.length === 0) return;
+    const store = useRightPanelStore.getState();
+    store.closeSurfaces(
       rightPanelRef,
+      surfaces.map((surface) => surface.id),
     );
+    const next = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
     selectSurfaceInUrl(next?.kind === "pull-request" ? next : null);
   };
+  const closeSurface = (surface: PullRequestSurface) => closeRightPanelSurfaces([surface]);
   const closeOtherSurfaces = (surface: PullRequestSurface) => {
     if (rightPanelRef === null) return;
     useRightPanelStore.getState().closeOtherSurfaces(rightPanelRef, surface.id);
@@ -2181,7 +2212,8 @@ function PullRequestsRouteView() {
     if (activePullRequestSurface === null) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) closeSurface(activePullRequestSurface);
+    if (event.repeat) return;
+    if (!rightPanelTabsRef.current?.closeSelectedTabs()) closeSurface(activePullRequestSurface);
   });
   const toggleRightPanelFromShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!rightPanelAvailable) return;
@@ -2189,13 +2221,26 @@ function PullRequestsRouteView() {
     event.stopPropagation();
     if (!event.repeat) toggleRightPanel();
   });
+  const toggleRightPanelMaximizedFromShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!rightPanelAvailable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) toggleRightPanelMaximized();
+  });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isCommandPaletteOpen()) return;
+      if (
+        event.defaultPrevented ||
+        isCommandPaletteOpen() ||
+        isContextMenuOpen() ||
+        (event.target instanceof Element && event.target.closest('[role="alertdialog"]') !== null)
+      )
+        return;
       const command = resolveShortcutCommand(event, keybindings, {
         context: getShortcutContext(),
       });
       if (command === "rightPanel.close") closeActiveSurfaceFromShortcut(event);
+      if (command === "rightPanel.toggleMaximized") toggleRightPanelMaximizedFromShortcut(event);
       if (command === "rightPanel.toggle") toggleRightPanelFromShortcut(event);
       if (command === "thread.copyReference") copyPullRequestFromShortcut(event);
     };
@@ -2212,8 +2257,15 @@ function PullRequestsRouteView() {
 
         {rightPanelPresent && renderedPullRequestSurface && panelEnvironmentId !== null ? (
           <RightPanelTabs
+            ref={rightPanelTabsRef}
             mode="inline"
             open={rightPanelState.isOpen}
+            selectionScope={
+              rightPanelRef === null
+                ? null
+                : JSON.stringify([rightPanelRef.environmentId, rightPanelRef.threadId])
+            }
+            maximized={rightPanelState.isOpen && rightPanelMaximized}
             keybindings={keybindings}
             getShortcutContext={getShortcutContext}
             widthStorageKey="t3code:pull-request-panel-width"
@@ -2234,6 +2286,7 @@ function PullRequestsRouteView() {
             onCloseSurface={(surface) => {
               if (surface.kind === "pull-request") closeSurface(surface);
             }}
+            onCloseSelectedSurfaces={closeRightPanelSurfaces}
             onCloseOtherSurfaces={(surface) => {
               if (surface.kind === "pull-request") closeOtherSurfaces(surface);
             }}
@@ -2241,9 +2294,9 @@ function PullRequestsRouteView() {
               if (surface.kind === "pull-request") closeSurfacesToRight(surface);
             }}
             onCloseAllSurfaces={closeAllSurfaces}
-            onMoveSurface={(surfaceId, toIndex) => {
+            onMoveSurfaces={(surfaceIds, targetId) => {
               if (rightPanelRef !== null)
-                useRightPanelStore.getState().moveSurface(rightPanelRef, surfaceId, toIndex);
+                useRightPanelStore.getState().moveSurfaces(rightPanelRef, surfaceIds, targetId);
             }}
             onCopyFilePath={() => undefined}
             onAddBrowser={() => undefined}

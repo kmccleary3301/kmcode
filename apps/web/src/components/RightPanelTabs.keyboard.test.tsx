@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, type ComponentProps } from "react";
+import { act, createRef, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
@@ -8,7 +8,7 @@ import {
   DEFAULT_RESOLVED_KEYBINDINGS,
 } from "@t3tools/shared/keybindings";
 
-import { RightPanelTabs } from "./RightPanelTabs";
+import { RightPanelTabs, type RightPanelTabsHandle } from "./RightPanelTabs";
 
 vi.mock("~/hooks/useTheme", () => ({ useTheme: () => ({ resolvedTheme: "light" }) }));
 vi.mock("~/browser/browserDefaults", () => ({ useBrowserDefaults: () => ({ profiles: [] }) }));
@@ -54,6 +54,7 @@ async function renderPanel(overrides: Partial<ComponentProps<typeof RightPanelTa
       <RightPanelTabs
         mode="inline"
         open
+        selectionScope="thread-1"
         keybindings={DEFAULT_RESOLVED_KEYBINDINGS}
         getShortcutContext={() => ({
           terminalFocus: false,
@@ -72,6 +73,7 @@ async function renderPanel(overrides: Partial<ComponentProps<typeof RightPanelTa
         terminalLabelsById={new Map()}
         onActivate={noop}
         onCloseSurface={noop}
+        onCloseSelectedSurfaces={noop}
         onCloseOtherSurfaces={noop}
         onCloseSurfacesToRight={noop}
         onCloseAllSurfaces={noop}
@@ -144,6 +146,56 @@ describe("right panel new-tab shortcut", () => {
     expect((await press("t", { metaKey: true })).defaultPrevented).toBe(false);
     expect(document.querySelector('[role="menu"]:not([data-closed])')).toBeNull();
   });
+  it("selects and closes a Shift-clicked range as one group", async () => {
+    const surfaces = [
+      { id: "diff", kind: "diff" },
+      { id: "files", kind: "files" },
+      { id: "pull-requests", kind: "pull-requests" },
+    ] as const;
+    const closeSelected = vi.fn();
+    const ref = createRef<RightPanelTabsHandle>();
+    await renderPanel({
+      ref,
+      surfaces,
+      activeSurfaceId: "diff",
+      selectionScope: "thread-A",
+      onCloseSelectedSurfaces: closeSelected,
+    });
+
+    const tabs = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"));
+    await act(() =>
+      tabs()[1]?.dispatchEvent(new MouseEvent("click", { bubbles: true, shiftKey: true })),
+    );
+    expect(tabs().map((tab) => tab.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "true",
+      "false",
+    ]);
+    expect(ref.current?.closeSelectedTabs()).toBe(true);
+    expect(closeSelected).toHaveBeenCalledOnce();
+    expect(closeSelected).toHaveBeenCalledWith(surfaces.slice(0, 2));
+
+    await act(() =>
+      tabs()[1]?.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      ),
+    );
+    expect(tabs().map((tab) => tab.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+      "false",
+    ]);
+    expect(ref.current?.closeSelectedTabs()).toBe(false);
+  });
+
+  it("does not launch an empty-panel shortcut while the panel is closed", async () => {
+    await renderPanel({ open: false });
+
+    expect((await press("f")).defaultPrevented).toBe(false);
+    expect(addFiles).not.toHaveBeenCalled();
+    expect(container.querySelector("[data-surface-launcher-keys]")).toBeNull();
+  });
 
   it.each(["Win32", "Linux x86_64"])(
     "leaves Ctrl+T for the focused terminal on %s",
@@ -198,5 +250,4 @@ describe("right panel new-tab shortcut", () => {
     expect((await press("t", { metaKey: true })).defaultPrevented).toBe(false);
     expect(document.querySelector('[role="menu"]')).toBeNull();
   });
-
 });

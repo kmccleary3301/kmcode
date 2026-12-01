@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   buildDraftActionMenuItems,
   buildThreadActionMenuItems,
+  canMarkLatestRunUnread,
   type ThreadActionMenuState,
 } from "./threadActionMenu.logic";
 
@@ -16,6 +17,7 @@ const baseState: ThreadActionMenuState = {
   isSnoozed: false,
   canSnoozeNow: true,
   isRegeneratingTitle: false,
+  hasCompletedRun: true,
   isRunning: false,
   supports: {
     settlement: true,
@@ -26,6 +28,12 @@ const baseState: ThreadActionMenuState = {
   },
   snoozePresets: [
     { id: "hour", label: "In 1 hour", whenLabel: "3:00 PM", snoozedUntil: "2026-08-07T15:00:00Z" },
+    {
+      id: "indefinite",
+      label: "Indefinitely",
+      whenLabel: "",
+      snoozedUntil: "9999-12-31T23:59:59.000Z",
+    },
   ],
 };
 
@@ -89,6 +97,13 @@ describe("buildThreadActionMenuItems", () => {
     ]);
     const allowed = buildThreadActionMenuItems({ ...baseState, canOperate: true });
     expect(allowed.every((item) => !item.disabled)).toBe(true);
+  });
+  it.each([
+    ["while the thread is running", { isRunning: true }],
+    ["before any run has completed", { hasCompletedRun: false }],
+  ])("omits mark unread %s", (_, overrides) => {
+    const items = buildThreadActionMenuItems({ ...baseState, ...overrides });
+    expect(items.map((item) => item.id)).not.toContain("mark-unread");
   });
 
   it("hides lifecycle items when the environment lacks the capabilities", () => {
@@ -177,7 +192,11 @@ describe("buildThreadActionMenuItems", () => {
       (item) => item.id === "snooze",
     );
     expect(snooze?.disabled).toBe(true);
-    expect(snooze?.children?.map((child) => child.id)).toEqual(["snooze:hour", "snooze:custom"]);
+    expect(snooze?.children?.map((child) => child.id)).toEqual([
+      "snooze:hour",
+      "snooze:indefinite",
+      "snooze:custom",
+    ]);
   });
 
   it("disables title regeneration while one is in flight", () => {
@@ -242,5 +261,18 @@ describe("buildDraftActionMenuItems", () => {
     const items = buildDraftActionMenuItems({ hasPath: true, hasBranch: false, hasProject: false });
     expect(items.map((item) => item.id)).toEqual(["copy", "discard"]);
     expect(items.at(-1)).toMatchObject({ label: "Discard draft", destructive: true });
+  });
+});
+
+describe("canMarkLatestRunUnread", () => {
+  it.each([
+    [null, false],
+    [undefined, false],
+    [{ status: "completed", completedAt: "2026-01-01T00:00:00.000Z" }, true],
+    [{ status: "interrupted", completedAt: "2026-01-01T00:00:00.000Z" }, false],
+    [{ status: "cancelled", completedAt: "2026-01-01T00:00:00.000Z" }, false],
+    [{ status: "completed", completedAt: null }, false],
+  ])("resolves the latest run's unread eligibility", (run, canMark) => {
+    expect(canMarkLatestRunUnread(run)).toBe(canMark);
   });
 });

@@ -230,6 +230,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["wide full width column layout messages composer monitor"],
   },
   {
+    id: "sidebar-row-layout",
+    title: "Sidebar thread rows",
+    to: "/settings/appearance",
+    searchTerms: [
+      "thread cards sidebar content fields metadata order hide move line layout customize",
+    ],
+  },
+  {
     id: "transcript-style",
     title: "Transcript style",
     to: "/settings/appearance",

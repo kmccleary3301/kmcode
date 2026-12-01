@@ -2140,6 +2140,15 @@ code {
   -webkit-app-region: no-drag;
 }
 
+/* Clipped side-panel tabs must not leave stale Electron drag regions outside the viewport. */
+.drag-region [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: var(--app-scrollbar-width);

@@ -21,6 +21,7 @@ import {
   isOpenFavoriteEditorShortcut,
   isTerminalClearShortcut,
   isTerminalCloseShortcut,
+  isTerminalCycleShortcut,
   isTerminalNewShortcut,
   isTerminalSplitShortcut,
   isTerminalSplitVerticalShortcut,
@@ -887,6 +888,73 @@ describe("cross-command precedence", () => {
   });
 });
 
+describe("terminal cycling shortcuts", () => {
+  it("cycles in platform defaults only while a terminal has focus", () => {
+    const macPrevious = event({
+      key: "{",
+      code: "BracketLeft",
+      metaKey: true,
+      shiftKey: true,
+    });
+    const macNext = event({
+      key: "}",
+      code: "BracketRight",
+      metaKey: true,
+      shiftKey: true,
+    });
+    const linuxPrevious = event({ key: "[", code: "BracketLeft", ctrlKey: true, altKey: true });
+    const linuxNext = event({ key: "]", code: "BracketRight", ctrlKey: true, altKey: true });
+
+    assert.strictEqual(
+      resolveShortcutCommand(macPrevious, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: true },
+      }),
+      "terminal.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(macNext, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: true },
+      }),
+      "terminal.next",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(macPrevious, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: false },
+      }),
+      "thread.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(linuxPrevious, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux x86_64",
+        context: { terminalFocus: true },
+      }),
+      "terminal.previous",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(linuxNext, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Win32",
+        context: { terminalFocus: true },
+      }),
+      "terminal.next",
+    );
+    assert.isTrue(
+      isTerminalCycleShortcut(macPrevious, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: true },
+      }),
+    );
+    assert.isFalse(
+      isTerminalCycleShortcut(macPrevious, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { terminalFocus: false },
+      }),
+    );
+  });
+});
+
 describe("resolveChatShortcutCommand", () => {
   it("resolves the default Cmd/Ctrl+F thread-find shortcut and honors remapping", () => {
     const defaults = DEFAULT_RESOLVED_KEYBINDINGS;
@@ -1100,6 +1168,20 @@ describe("resolveShortcutCommand", () => {
       resolveShortcutCommand(event({ key: "m", metaKey: true, shiftKey: true }), keybindings, {
         platform: "MacIntel",
       }),
+      "rightPanel.toggleMaximized",
+    );
+  });
+
+  it("resolves the default mod+alt+e right panel maximize shortcut", () => {
+    const macShortcut = event({ key: "´", code: "KeyE", metaKey: true, altKey: true });
+    const linuxShortcut = event({ key: "e", code: "KeyE", ctrlKey: true, altKey: true });
+
+    assert.strictEqual(
+      resolveShortcutCommand(macShortcut, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "MacIntel" }),
+      "rightPanel.toggleMaximized",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(linuxShortcut, DEFAULT_RESOLVED_KEYBINDINGS, { platform: "Linux" }),
       "rightPanel.toggleMaximized",
     );
   });

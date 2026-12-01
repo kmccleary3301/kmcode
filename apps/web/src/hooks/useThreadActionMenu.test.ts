@@ -19,6 +19,7 @@ function deferred<T>() {
 
 const state = vi.hoisted(() => ({
   granted: new Set<string>(),
+  latestRun: null as { status: string; completedAt: string | null } | null,
   effects: [] as string[],
   completed: deferred<void>(),
   show: vi.fn<
@@ -60,7 +61,7 @@ vi.mock("../state/entities", () => ({
     branch: "main",
     worktreePath: null,
     runtime: null,
-    latestRun: null,
+    latestRun: state.latestRun,
   }),
   useProjects: () => [{ id: "project", environmentId: "secondary" }],
 }));
@@ -161,6 +162,7 @@ const createMenu = () =>
 beforeEach(() => {
   state.granted = new Set(["primary"]);
   state.effects = [];
+  state.latestRun = null;
   state.completed = deferred<void>();
   state.show.mockReset().mockResolvedValue(null);
 });
@@ -217,5 +219,33 @@ describe("thread menu permissions", () => {
     createMenu().openMenu(position);
     await state.completed.promise;
     expect(state.effects).toEqual([effect]);
+  });
+});
+
+describe("mark unread availability", () => {
+  it.each([
+    ["completed", "2025-01-01T00:00:00.000Z", true],
+    ["interrupted", "2025-01-01T00:00:00.000Z", false],
+    ["cancelled", "2025-01-01T00:00:00.000Z", false],
+    ["running", null, false],
+  ] as const)(
+    "only includes mark unread for a completed %s run",
+    (status, completedAt, expected) => {
+      state.latestRun = { status, completedAt };
+      const items = createMenu().readMenu()?.items ?? [];
+      expect(items.some((item) => item.id === "mark-unread")).toBe(expected);
+    },
+  );
+});
+
+describe("non-context-menu thread actions", () => {
+  it("runs current-thread actions without opening the native context menu", async () => {
+    state.latestRun = { status: "completed", completedAt: "2025-01-01T00:00:00.000Z" };
+    const menu = createMenu().readMenu();
+    expect(menu?.items.some((item) => item.id === "mark-unread")).toBe(true);
+    await menu!.run("mark-unread");
+    await state.completed.promise;
+    expect(state.effects).toEqual(["mark-unread"]);
+    expect(state.show).not.toHaveBeenCalled();
   });
 });

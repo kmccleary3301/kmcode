@@ -2561,6 +2561,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         groupedEntries={workGroup.groupedEntries}
         isExpandedToolGroup={workGroup.isExpandedToolGroup}
         displayLabel={workGroup.displayLabel}
+        nativeNoticeRepeat={workGroup.nativeNoticeRepeat}
       />
     ));
 
@@ -4373,12 +4374,14 @@ const WorkGroupSection = memo(function WorkGroupSection({
   groupedEntries,
   isExpandedToolGroup,
   displayLabel,
+  nativeNoticeRepeat,
 }: {
   anchorKey: string;
   disclosureAnchorKey?: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
+  nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
 }) {
   const { workspaceRoot, routeThreadKey, onToggleWorkEntry, pendingApprovals } =
     use(TimelineRowCtx);
@@ -4419,6 +4422,7 @@ const WorkGroupSection = memo(function WorkGroupSection({
           workEntry={workEntry}
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
+          nativeNoticeRepeat={nativeNoticeRepeat}
           onToggleEntry={onToggleStandaloneEntry}
         />
       ))}
@@ -6644,6 +6648,7 @@ type WorkEntryRowProps = {
   workEntry: TimelineWorkEntry;
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
+  nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
   onToggleEntry?: ((collapsed: boolean) => void) | undefined;
   hideReasoningHeader?: boolean | undefined;
   forceReasoningOpen?: boolean | undefined;
@@ -6910,6 +6915,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         item={failureItem}
         timestampFormat={timestampFormat}
         expanded={expanded}
+        repeat={props.nativeNoticeRepeat}
         onExpandedChange={(open) => {
           if (open !== expanded) handleToggleExpanded();
         }}

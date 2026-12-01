@@ -58,11 +58,19 @@ export function NativeNotice({
   timestampFormat,
   expanded,
   onExpandedChange,
+  repeat,
 }: {
   readonly item: NativeNoticeItem;
   readonly timestampFormat: TimestampFormat;
   readonly expanded: boolean;
   readonly onExpandedChange: (expanded: boolean) => void;
+  readonly repeat?:
+    | {
+        readonly count: number;
+        readonly firstUpdatedAt: NativeNoticeItem["updatedAt"];
+        readonly lastUpdatedAt: NativeNoticeItem["updatedAt"];
+      }
+    | undefined;
 }) {
   const bodyId = `native-notice-${useId()}`;
   // Expanding a long notice swaps preview for full text; the height glides between them.
@@ -97,6 +105,20 @@ export function NativeNotice({
     item.nativeLevel === undefined ? null : NATIVE_LEVEL_PRESENTATION[item.nativeLevel];
   const timestamp = DateTime.formatIso(item.updatedAt);
   const visibleTimestamp = formatShortTimestamp(timestamp, timestampFormat);
+  let repeatTimestampRange: string | null = null;
+  let repeatTimestampTitle: string | undefined;
+  if (repeat !== undefined) {
+    const firstTimestamp = DateTime.formatIso(repeat.firstUpdatedAt);
+    const lastTimestamp = DateTime.formatIso(repeat.lastUpdatedAt);
+    if (firstTimestamp !== lastTimestamp) {
+      const firstVisibleTimestamp = formatShortTimestamp(firstTimestamp, timestampFormat);
+      const lastVisibleTimestamp = formatShortTimestamp(lastTimestamp, timestampFormat);
+      if (firstVisibleTimestamp !== "" && lastVisibleTimestamp !== "") {
+        repeatTimestampRange = `${firstVisibleTimestamp}–${lastVisibleTimestamp}`;
+        repeatTimestampTitle = `${firstTimestamp} – ${lastTimestamp}`;
+      }
+    }
+  }
   const accessibilityLabel = isIrc
     ? `IRC message from ${irc.from} to ${irc.to}`
     : isBackgroundCompletion
@@ -196,6 +218,22 @@ export function NativeNotice({
             </>
           )}
         </div>
+        {repeat !== undefined ? (
+          <span
+            aria-label={`${repeat.count} identical notices`}
+            className="shrink-0 rounded bg-muted/40 px-1 text-2xs font-medium tabular-nums text-muted-foreground"
+          >
+            ×{repeat.count}
+          </span>
+        ) : null}
+        {repeatTimestampRange !== null ? (
+          <span
+            className="shrink-0 text-2xs tabular-nums text-muted-foreground"
+            title={repeatTimestampTitle}
+          >
+            {repeatTimestampRange}
+          </span>
+        ) : null}
 
         {/* Duration only when >= 1s; the wall clock lives in its tooltip, never inline. */}
         {jobCompletion?.durationMs !== undefined && jobCompletion.durationMs >= 1000 ? (

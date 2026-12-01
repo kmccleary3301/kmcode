@@ -688,6 +688,17 @@ type MessagesTimelineRowContent =
       groupedEntries: (WorkLogEntry & { autoExpanded?: boolean | undefined })[];
       isExpandedToolGroup: boolean;
       displayLabel?: string;
+      nativeNoticeRepeat?: {
+        readonly count: number;
+        readonly firstUpdatedAt: Extract<
+          OrchestrationV2TurnItem,
+          { type: "system_notice" }
+        >["updatedAt"];
+        readonly lastUpdatedAt: Extract<
+          OrchestrationV2TurnItem,
+          { type: "system_notice" }
+        >["updatedAt"];
+      };
     }
   | {
       kind: "work-live";
@@ -845,6 +856,78 @@ type MessagesTimelineRowContent =
       revision: string;
       mcpApp: McpAppReference;
     };
+type NativeNoticeItem = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
+
+interface RepeatedNativeNoticeRun {
+  readonly firstIndex: number;
+  readonly lastIndex: number;
+  readonly count: number;
+  readonly firstUpdatedAt: NativeNoticeItem["updatedAt"];
+  readonly lastUpdatedAt: NativeNoticeItem["updatedAt"];
+}
+
+function timelineEntryNativeNotice(entry: TimelineEntry): NativeNoticeItem | null {
+  if (entry.kind !== "work") return null;
+  const item = entry.entry.projectedItem?.item;
+  return item?.type === "system_notice" ? item : null;
+}
+
+function deriveRepeatedNativeNoticeRuns(
+  entries: ReadonlyArray<TimelineEntry>,
+): RepeatedNativeNoticeRun[] {
+  const runs: RepeatedNativeNoticeRun[] = [];
+  let current:
+    | {
+        firstIndex: number;
+        lastIndex: number;
+        count: number;
+        item: NativeNoticeItem;
+        lastUpdatedAt: NativeNoticeItem["updatedAt"];
+      }
+    | undefined;
+
+  const flush = () => {
+    if (current !== undefined && current.count > 1) {
+      runs.push({
+        firstIndex: current.firstIndex,
+        lastIndex: current.lastIndex,
+        count: current.count,
+        firstUpdatedAt: current.item.updatedAt,
+        lastUpdatedAt: current.lastUpdatedAt,
+      });
+    }
+    current = undefined;
+  };
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const item = timelineEntryNativeNotice(entries[index]!);
+    if (item === null || item.irc !== undefined || item.jobCompletion !== undefined) {
+      flush();
+      continue;
+    }
+    if (
+      current !== undefined &&
+      current.item.nativeSource === item.nativeSource &&
+      current.item.nativeLevel === item.nativeLevel &&
+      current.item.message === item.message
+    ) {
+      current.lastIndex = index;
+      current.lastUpdatedAt = item.updatedAt;
+      current.count += 1;
+      continue;
+    }
+    flush();
+    current = {
+      firstIndex: index,
+      lastIndex: index,
+      count: 1,
+      item,
+      lastUpdatedAt: item.updatedAt,
+    };
+  }
+  flush();
+  return runs;
+}
 
 export interface StableMessagesTimelineRowsState {
   byId: Map<string, MessagesTimelineRow>;
@@ -2343,6 +2426,27 @@ export function deriveMessagesTimelineRows(input: {
   const activeWorkEntryIds = new Set(
     activeWorkRow !== null ? activeToolEntries.map((entry) => entry.id) : [],
   );
+  const repeatedNativeNoticeRunsByFirstEntryId = new Map<string, RepeatedNativeNoticeRun>();
+  for (const run of deriveRepeatedNativeNoticeRuns(timelineEntries)) {
+    let canCollapse =
+      !hasActiveStatus || activitySlotIndex <= run.firstIndex || activitySlotIndex > run.lastIndex;
+    for (let index = run.firstIndex; canCollapse && index <= run.lastIndex; index += 1) {
+      const entry = timelineEntries[index]!;
+      canCollapse =
+        !collapsedEntryIds.has(entry.id) &&
+        !collapsedSupersededEntryIds.has(entry.id) &&
+        !activityBoundaryRows.entryIds.has(entry.id) &&
+        !foldsByAnchorEntryId.has(entry.id) &&
+        !supersededFoldsByAnchorEntryId.has(entry.id) &&
+        !activeWorkEntryIds.has(entry.id);
+    }
+    if (canCollapse) {
+      const firstEntry = timelineEntries[run.firstIndex];
+      if (firstEntry !== undefined) {
+        repeatedNativeNoticeRunsByFirstEntryId.set(firstEntry.id, run);
+      }
+    }
+  }
   const appendWorkingRow = () => {
     if (activityStatus === null) return;
     nextRows.push({
@@ -2591,6 +2695,24 @@ export function deriveMessagesTimelineRows(input: {
     }
 
     if (activeWorkEntryIds.has(timelineEntry.id)) {
+      continue;
+    }
+    const repeatedNoticeRun = repeatedNativeNoticeRunsByFirstEntryId.get(timelineEntry.id);
+    if (timelineEntry.kind === "work" && repeatedNoticeRun !== undefined) {
+      nextRows.push({
+        kind: "work",
+        id: timelineEntry.id,
+        activityAnchorId: timelineEntry.id,
+        createdAt: timelineEntry.createdAt,
+        groupedEntries: [timelineEntry.entry],
+        isExpandedToolGroup: false,
+        nativeNoticeRepeat: {
+          count: repeatedNoticeRun.count,
+          firstUpdatedAt: repeatedNoticeRun.firstUpdatedAt,
+          lastUpdatedAt: repeatedNoticeRun.lastUpdatedAt,
+        },
+      });
+      index = repeatedNoticeRun.lastIndex;
       continue;
     }
 
@@ -3479,6 +3601,9 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
         a.displayLabel === bw.displayLabel &&
+        a.nativeNoticeRepeat?.count === bw.nativeNoticeRepeat?.count &&
+        a.nativeNoticeRepeat?.firstUpdatedAt === bw.nativeNoticeRepeat?.firstUpdatedAt &&
+        a.nativeNoticeRepeat?.lastUpdatedAt === bw.nativeNoticeRepeat?.lastUpdatedAt &&
         Equal.equals(a.groupedEntries, bw.groupedEntries)
       );
     }

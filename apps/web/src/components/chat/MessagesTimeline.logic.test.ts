@@ -55,6 +55,156 @@ import {
 } from "./MessagesTimeline.logic";
 import type { WorkLogEntry } from "../../session-logic";
 
+describe("consecutive native notice rows", () => {
+  type NativeNoticeItem = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
+  const fixture = makeStreamingTimelineFixture();
+  const source = fixture.visibleTurnItems[0]!;
+  const notice = (
+    id: string,
+    ordinal: number,
+    options: {
+      readonly message?: string;
+      readonly nativeSource?: string;
+      readonly nativeLevel?: NonNullable<NativeNoticeItem["nativeLevel"]>;
+      readonly jobCompletion?: NonNullable<NativeNoticeItem["jobCompletion"]>;
+      readonly irc?: NonNullable<NativeNoticeItem["irc"]>;
+    } = {},
+  ): NativeNoticeItem => {
+    const at = DateTime.makeUnsafe(fixture.time(ordinal));
+    return {
+      id: TurnItemId.make(id),
+      type: "system_notice",
+      status: "completed",
+      threadId: fixture.threadId,
+      runId: fixture.runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal,
+      startedAt: at,
+      completedAt: at,
+      updatedAt: at,
+      title: "Quota governor",
+      message: options.message ?? "Waiting for quota.",
+      ...(options.nativeSource === undefined ? {} : { nativeSource: options.nativeSource }),
+      ...(options.nativeLevel === undefined ? {} : { nativeLevel: options.nativeLevel }),
+      ...(options.jobCompletion === undefined ? {} : { jobCompletion: options.jobCompletion }),
+      ...(options.irc === undefined ? {} : { irc: options.irc }),
+    };
+  };
+  const rowsFor = (items: ReadonlyArray<NativeNoticeItem>) => {
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: items.map((item, position) => ({
+        ...source,
+        sourceItemId: item.id,
+        item,
+        position,
+      })),
+      optimisticMessages: [],
+    });
+    return deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      turnDiffSummaries: [],
+      supportsConversationRollback: false,
+    });
+  };
+  const repeatedRows = (rows: ReadonlyArray<MessagesTimelineRow>) =>
+    rows.flatMap((row) =>
+      row.kind === "work" && row.nativeNoticeRepeat !== undefined ? [row] : [],
+    );
+
+  it("collapses 21 identical notices into one row with a stable first-item key", () => {
+    const items = Array.from({ length: 21 }, (_, index) =>
+      notice(`notice-${index}`, index, {
+        nativeSource: "quota-governor",
+        nativeLevel: "info",
+      }),
+    );
+    const rows = rowsFor(items);
+    const singleRow = rowsFor(items.slice(0, 1)).find((row) => row.kind === "work");
+    const [row] = repeatedRows(rows);
+
+    expect(rows).toHaveLength(1);
+    expect(row).toMatchObject({
+      id: String(items[0]!.id),
+      nativeNoticeRepeat: {
+        count: 21,
+        firstUpdatedAt: items[0]!.updatedAt,
+        lastUpdatedAt: items[20]!.updatedAt,
+      },
+      groupedEntries: [{ id: String(items[0]!.id) }],
+    });
+    if (row === undefined || singleRow === undefined) {
+      throw new Error("Expected one single and one repeated notice row.");
+    }
+    expect(timelineRowKey(row)).toBe(timelineRowKey(singleRow));
+  });
+
+  it("splits a notice run when a different message intervenes", () => {
+    const items = [
+      notice("first", 0, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("first-repeat", 1, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("different", 2, {
+        nativeSource: "quota-governor",
+        nativeLevel: "info",
+        message: "Quota is available.",
+      }),
+      notice("last", 3, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("last-repeat", 4, { nativeSource: "quota-governor", nativeLevel: "info" }),
+    ];
+    expect(
+      repeatedRows(rowsFor(items)).map((row) => [row.id, row.nativeNoticeRepeat?.count]),
+    ).toEqual([
+      [String(items[0]!.id), 2],
+      [String(items[3]!.id), 2],
+    ]);
+  });
+
+  it("does not merge notices with a different native level or source", () => {
+    const items = [
+      notice("info-a", 0, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("info-b", 1, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("source-a", 2, { nativeSource: "other", nativeLevel: "info" }),
+      notice("source-b", 3, { nativeSource: "other", nativeLevel: "info" }),
+      notice("level-a", 4, { nativeSource: "other", nativeLevel: "warning" }),
+      notice("level-b", 5, { nativeSource: "other", nativeLevel: "warning" }),
+    ];
+    expect(repeatedRows(rowsFor(items)).map((row) => row.nativeNoticeRepeat?.count)).toEqual([
+      2, 2, 2,
+    ]);
+  });
+
+  it("keeps job completion and IRC notices out of repeated runs", () => {
+    const jobCompletion = {
+      jobId: "job-1",
+      type: "task",
+      status: "completed",
+      durationMs: 1_000,
+    } satisfies NonNullable<NativeNoticeItem["jobCompletion"]>;
+    const irc = { from: "Scout", to: "main" } satisfies NonNullable<NativeNoticeItem["irc"]>;
+    const items = [
+      notice("before-a", 0, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("before-b", 1, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("job-a", 2, { jobCompletion }),
+      notice("job-b", 3, { jobCompletion }),
+      notice("irc-a", 4, { irc }),
+      notice("irc-b", 5, { irc }),
+      notice("after-a", 6, { nativeSource: "quota-governor", nativeLevel: "info" }),
+      notice("after-b", 7, { nativeSource: "quota-governor", nativeLevel: "info" }),
+    ];
+    expect(
+      repeatedRows(rowsFor(items)).map((row) => [row.id, row.nativeNoticeRepeat?.count]),
+    ).toEqual([
+      [String(items[0]!.id), 2],
+      [String(items[6]!.id), 2],
+    ]);
+  });
+});
+
 describe("expanded tool group scrolling", () => {
   const entries = [{ id: "first" }, { id: "second" }];
 

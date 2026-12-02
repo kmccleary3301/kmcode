@@ -25,10 +25,10 @@ instead of shortening your request. Compact the target conversation or select a 
 model before trying again.
 
 Server operators can set `T3CODE_CONTEXT_HANDOFF_TOKEN_CAP` to change the initial history allowance
-(default 16,000; clamped to 1,024–64,000). This is an upper bound, not a provider context-window
-guarantee. Text accounting conservatively charges one token per UTF-8 byte, including attribution
-and JSON escaping. Imported history has a separate 64,000-byte ceiling; your current input and
-attachment payloads do not consume that ceiling.
+(default 16,000; clamped to 1,024–64,000 tokens). The allowance is converted to four UTF-8 bytes
+per configured token, up to a 64,000-byte history ceiling. Serialized attribution and JSON wrappers
+count toward that ceiling. Imported history has a separate 64,000-byte ceiling; your current input
+and attachment payloads do not consume it.
 
 T3 Code uses available capacity information for your selected model and options, together with
 provider context telemetry. Starting a fresh provider conversation clears prior usage, while keeping
@@ -42,3 +42,11 @@ attachments reserve 4,096 each for their references. Existing context is estimat
 activity when usage telemetry is unavailable. Known smaller windows still constrain the handoff.
 These are fallback estimates, not exact token counts. Image resolution, custom models, and hidden
 native context can differ, so the provider may still reject an input.
+
+## Context reset boundaries
+
+Sending the exact `/clear` command (surrounding whitespace and letter case are ignored) starts a
+fresh application-context boundary without deleting the thread's saved history. Later provider
+handoffs, forks, merge-backs, and MCP app context use activity from that boundary onward. Recreating
+a provider session for recovery does not clear the application context. Other provider-native reset
+commands are not currently recorded as thread context boundaries.

@@ -161,4 +161,20 @@ it.layer(layerTest)("ContextHandoffService legacy import", (it) => {
       assert.notInclude(handoff.summaryText, "\ufffd");
     }),
   );
+  it.effect("converts configured token caps to a four-byte history budget", () =>
+    Effect.gen(function* () {
+      const service = yield* ContextHandoffService.ContextHandoffServiceV2;
+      const text = "Detailed handoff note. ".repeat(1_000);
+      const handoff = yield* service.prepareLegacyImport({
+        threadId: ThreadId.make("thread:legacy-context"),
+        targetRunId: RunId.make("run:first-v2"),
+        toProviderThreadId: ProviderThreadId.make("provider-thread:first-v2"),
+        toProviderInstanceId: ProviderInstanceId.make("codex"),
+        items: [importedItem({ role: "assistant", id: "long-reply", text, ordinal: 1 })],
+        createdAt: DateTime.makeUnsafe("2026-01-02T00:00:00.000Z"),
+      });
+
+      assert.include(handoff.summaryText, text);
+    }),
+  );
 });

@@ -84,6 +84,7 @@ import Migration0066 from "./Migrations/066_OpenProviderTurnRecoveryIndex.ts";
 import Migration0067 from "./Migrations/067_TurnItemConversationIndex.ts";
 import Migration0068 from "./Migrations/068_CommandReadIndexes.ts";
 import Migration0069 from "./Migrations/069_NodesLiveIndex.ts";
+import Migration0093 from "./Migrations/093_ForkHistoryMembership.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -167,6 +168,7 @@ export const migrationEntries = [
   [67, "TurnItemConversationIndex", Migration0067],
   [68, "CommandReadIndexes", Migration0068],
   [69, "NodesLiveIndex", Migration0069],
+  [93, "ForkHistoryMembership", Migration0093],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

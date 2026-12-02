@@ -87,6 +87,7 @@ import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { CommandPolicyV2, resolveMessageDispatchIntent } from "./CommandPolicy.ts";
 import { CommandReceiptStoreV2 } from "./CommandReceiptStore.ts";
 import { ContextHandoffServiceV2 } from "./ContextHandoffService.ts";
+import { isClearContextCommand, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
 import { notificationTurnItem } from "./Notification.ts";
 import {
   continuationFailedBeforePrompt,
@@ -1102,6 +1103,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.map((records) => records.turnItems),
         Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
       );
+  const readVisibleHandoffItems = (
+    threadId: ThreadId,
+    throughRunOrdinal: number,
+    includeInherited: boolean,
+  ) =>
+    projectionStore.getThreadProjection(threadId).pipe(
+      Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })),
+      Effect.map((projection) => {
+        const sourceRuns = projection.runs.filter((run) => run.ordinal <= throughRunOrdinal);
+        const throughRunIds = new Set(sourceRuns.map((run) => run.id));
+        const turnItems = projection.visibleTurnItems
+          .filter((record) =>
+            record.visibility === "inherited"
+              ? includeInherited
+              : record.item.runId === null
+                ? includeInherited
+                : throughRunIds.has(record.item.runId),
+          )
+          .map((record) => record.item);
+        return turnItemsSinceContextBoundary({ runs: sourceRuns, turnItems }).turnItems;
+      }),
+    );
 
   const getProjectionWithPendingEvents = (
     threadId: ThreadId,
@@ -5628,6 +5651,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           modelSelection,
           providerThreadId: queuedProviderThread.id,
           userMessageId: command.messageId,
+          ...(isClearContextCommand(command.text) ? { freshContext: true } : {}),
           rootNodeId,
           activeAttemptId: attemptId,
           status: "queued",
@@ -5984,6 +6008,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           providerInstanceId: modelSelection.instanceId,
           modelSelection,
           providerThreadId,
+          ...(isClearContextCommand(command.text) ? { freshContext: true } : {}),
           userMessageId: command.messageId,
           rootNodeId,
           activeAttemptId: attemptId,
@@ -6389,12 +6414,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const portableForkItems =
         !requiresPortableFork || sourceProjection === null || sourceRun === null
           ? []
-          : yield* readHandoffItems(sourceProjection.thread.id, [
-              ...sourceProjection.runs
-                .filter((run) => run.ordinal <= sourceRun.ordinal)
-                .map((run) => run.id),
-              ...(sourceProjection.thread.historyOrigin === "v1_import" ? [null] : []),
-            ]);
+          : yield* readVisibleHandoffItems(sourceProjection.thread.id, sourceRun.ordinal, true);
       const portableForkHandoff =
         !requiresPortableFork ||
         pendingForkTransfer === undefined ||
@@ -6613,11 +6633,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const mergeBackDeltaItems =
         mergeBackSourceProjection === null || mergeBackSourceRun === null
           ? []
-          : yield* readHandoffItems(
+          : yield* readVisibleHandoffItems(
               mergeBackSourceProjection.thread.id,
-              mergeBackSourceProjection.runs
-                .filter((run) => run.ordinal <= mergeBackSourceRun.ordinal)
-                .map((run) => run.id),
+              mergeBackSourceRun.ordinal,
+              false,
             );
       const mergeBackHandoff =
         pendingMergeBackTransfer === undefined ||
@@ -6682,6 +6701,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: modelSelection.instanceId,
         modelSelection,
         providerThreadId: providerThread.id,
+        ...(isClearContextCommand(command.text) ? { freshContext: true } : {}),
         userMessageId: command.messageId,
         rootNodeId,
         activeAttemptId: attemptId,
@@ -6785,17 +6805,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
       };
-      const activeHandoff = portableForkHandoff ?? mergeBackHandoff ?? providerSwitchHandoff;
+      const activeHandoff =
+        portableForkHandoff ??
+        providerSwitchHandoff ??
+        mergeBackHandoff ??
+        legacyImportRecoveryHandoff;
       const handoffSourceRuns =
         portableForkHandoff !== null
           ? sourceRun === null
             ? []
             : [sourceRun]
-          : providerSwitchHandoff === null
-            ? mergeBackSourceRun === null
-              ? []
-              : [mergeBackSourceRun]
-            : providerSwitchCoveredRuns;
+          : providerSwitchHandoff !== null
+            ? providerSwitchCoveredRuns
+            : mergeBackHandoff !== null && mergeBackSourceRun !== null
+              ? [mergeBackSourceRun]
+              : [];
       const handoffFromModelSelections = Array.from(
         new Map(
           handoffSourceRuns.map((run) => [
@@ -6826,7 +6850,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ? "Fork context"
                   : providerSwitchHandoff !== null
                     ? "Provider handoff"
-                    : "Merge-back context",
+                    : mergeBackHandoff !== null
+                      ? "Merge-back context"
+                      : "Imported context",
               startedAt: now,
               completedAt: now,
               updatedAt: now,

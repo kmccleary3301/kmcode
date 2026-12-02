@@ -576,6 +576,8 @@ export const OrchestrationV2Run = Schema.Struct({
   queueHeld: Schema.optional(Schema.Boolean),
   /** Automatic admissions queued during provider startup are promoted when its turn becomes live. */
   automaticDelivery: Schema.optional(Schema.Boolean),
+  /** Starts a fresh provider session at this run's history boundary. */
+  freshContext: Schema.optional(Schema.Boolean),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),

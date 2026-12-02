@@ -9,11 +9,11 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 const layer = it.layer(Layer.mergeAll(NodeSqliteClient.layer({ filename: ":memory:" })));
 
 layer("055_OrchestrationV2", (it) => {
-  it.effect("keeps released migrations contiguous", () =>
+  it.effect("keeps released migration ids in order", () =>
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 69 }, (_, index) => index + 1),
+        [...Array.from({ length: 69 }, (_, index) => index + 1), 93],
       );
     }),
   );
@@ -41,6 +41,7 @@ layer("055_OrchestrationV2", (it) => {
         [67, "TurnItemConversationIndex"],
         [68, "CommandReadIndexes"],
         [69, "NodesLiveIndex"],
+        [93, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -76,6 +77,7 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 67, name: "TurnItemConversationIndex" },
         { migration_id: 68, name: "CommandReadIndexes" },
         { migration_id: 69, name: "NodesLiveIndex" },
+        { migration_id: 93, name: "ForkHistoryMembership" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

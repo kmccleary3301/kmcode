@@ -217,6 +217,7 @@ it.effect(
           countThreads: () => Effect.die("unused countThreads"),
           listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),
           getThreadShell: () => Effect.die("unused getThreadShell"),
+          getForkSourceRunIds: () => Effect.die("unused getForkSourceRunIds"),
           getThread: () => Ref.get(projection).pipe(Effect.map((state) => state.thread)),
           getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
           getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),

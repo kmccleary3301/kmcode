@@ -293,8 +293,17 @@ export const layer: Layer.Layer<
               projection.runs.some(
                 (source) =>
                   source.id === handoff.targetRunId &&
-                  (source.status === "failed" ||
+                  (((source.status === "failed" ||
                     source.status === "interrupted" ||
+                    source.status === "cancelled") &&
+                    !(
+                      (handoff.delivery?.status === "injected" ||
+                        handoff.delivery?.status === "inline") &&
+                      handoff.fromProviderThreadIds.length > 0 &&
+                      handoff.fromProviderThreadIds.every((id) =>
+                        projection.providerThreads.some((candidate) => candidate.id === id),
+                      )
+                    )) ||
                     (source.status === "completed" &&
                       handoff.delivery === undefined &&
                       projection.messages.some(
@@ -1261,6 +1270,8 @@ export const layer: Layer.Layer<
             .join("\n\n");
           // A note continuation has no turn to resume; its text is the prompt.
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
+          const requestText =
+            delivery.context !== "" && userText === "" ? "Continue where you left off." : userText;
           yield* start({
             ...(noteContinuation ? promptedInput : turnInput),
             message: {
@@ -1268,7 +1279,7 @@ export const layer: Layer.Layer<
               text:
                 context === "" || goalCommand
                   ? userText
-                  : `${context}\n\nUser message:\n${userText}`,
+                  : `${context}\n\nUser message:\n${requestText}`,
             },
           }).pipe(
             // A pending marker would make the next turn abandon this native

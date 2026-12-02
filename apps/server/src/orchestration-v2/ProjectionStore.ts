@@ -460,6 +460,9 @@ export interface ProjectionStoreV2Shape {
     fields: ReadonlyArray<K>,
     filter?: ProjectionRecordFilter,
   ) => Effect.Effect<ProjectionRecords<K>, ProjectionStoreV2Error>;
+  readonly getForkSourceRunIds: (
+    threadId: ThreadId,
+  ) => Effect.Effect<ReadonlyArray<RunId>, ProjectionStoreV2Error>;
 
   readonly apply: (
     event: OrchestrationV2DomainEvent,
@@ -971,12 +974,14 @@ export function applyToProjection(
 export interface ProjectionReplayState {
   readonly projections: Map<ThreadId, OrchestrationV2ThreadProjection>;
   readonly providerSessionThreadIds: Map<ProviderSessionId, ReadonlySet<ThreadId>>;
+  readonly forkSourceRunIdsByThreadId: Map<ThreadId, ReadonlyArray<RunId>>;
 }
 
 function makeProjectionReplayState(): ProjectionReplayState {
   return {
     projections: new Map(),
     providerSessionThreadIds: new Map(),
+    forkSourceRunIdsByThreadId: new Map(),
   };
 }
 
@@ -985,7 +990,21 @@ function applyToProjectionReplayState(
   event: OrchestrationV2DomainEvent,
 ): boolean {
   if (event.type === "thread.created" && !state.projections.has(event.threadId)) {
-    state.projections.set(event.threadId, emptyProjection(event));
+    const projection = emptyProjection(event);
+    state.projections.set(event.threadId, projection);
+    if (event.payload.forkedFrom?.type === "run") {
+      const forkedFrom = event.payload.forkedFrom;
+      const sourceProjection = state.projections.get(forkedFrom.threadId);
+      const sourceRun = sourceProjection?.runs.find((run) => run.id === forkedFrom.runId);
+      // Keep unresolved membership uncached: imports/replays can deliver the
+      // fork event before its source run, and reads can derive it once present.
+      if (sourceProjection !== undefined && sourceRun !== undefined) {
+        state.forkSourceRunIdsByThreadId.set(
+          event.threadId,
+          forkSourceRunIdsForProjection(projection, sourceProjection),
+        );
+      }
+    }
     return true;
   }
 
@@ -1058,6 +1077,7 @@ type PayloadRow = {
 type ShellThreadRow = {
   readonly thread_id: string;
   readonly payload_json: string;
+  readonly fork_run_ids_json: string | null;
   readonly forked_from_run_source_thread_id: string | null;
   readonly latest_run_id: string | null;
   readonly latest_run_status: string | null;
@@ -1090,6 +1110,13 @@ type ShellRunRow = {
   readonly thread_id: string;
   readonly run_id: string;
   readonly ordinal: number;
+  readonly status: string;
+  readonly completed_at: string | null;
+};
+
+type ShellRun = {
+  readonly ordinal: number;
+  readonly rolledBackAt: DateTime.Utc | null;
 };
 
 type SettlementThreadRow = Pick<
@@ -1191,6 +1218,10 @@ const decodeThreadPayload = Schema.decodeUnknownEffect(
 const decodeRunPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema),
 );
+const forkRunIdsJson = Schema.fromJsonString(Schema.Array(RunId));
+const decodeForkRunIds = Schema.decodeUnknownEffect(forkRunIdsJson);
+const encodeForkRunIds = Schema.encodeEffect(forkRunIdsJson);
+
 const decodeRunAttemptPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
 );
@@ -1405,16 +1436,60 @@ export function isTurnItemAtOrBeforeRun(input: {
   return ordinal !== undefined && ordinal <= input.sourceRunOrdinal;
 }
 
+function runRolledBackAt(run: Pick<OrchestrationV2Run, "status" | "completedAt">) {
+  return run.status === "rolled_back" ? run.completedAt : null;
+}
+
+function isRolledBackBeforeFork(
+  rolledBackAt: DateTime.Utc | null,
+  forkCreatedAt: DateTime.Utc,
+): boolean {
+  return (
+    rolledBackAt !== null &&
+    DateTime.toEpochMillis(rolledBackAt) < DateTime.toEpochMillis(forkCreatedAt)
+  );
+}
+
+function forkSourceRunIdsForProjection(
+  forkProjection: OrchestrationV2ThreadProjection,
+  sourceProjection: OrchestrationV2ThreadProjection,
+): ReadonlyArray<RunId> {
+  const forkedFrom = forkProjection.thread.forkedFrom;
+  if (forkedFrom?.type !== "run") {
+    return [];
+  }
+  const sourceRun = sourceProjection.runs.find((run) => run.id === forkedFrom.runId);
+  if (sourceRun === undefined) {
+    return [];
+  }
+  return sourceProjection.runs
+    .filter(
+      (run) =>
+        run.ordinal <= sourceRun.ordinal &&
+        !isRolledBackBeforeFork(runRolledBackAt(run), forkProjection.thread.createdAt),
+    )
+    .map((run) => run.id);
+}
+
+function forkMemberRunOrdinals(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  inheritedRunIds: ReadonlyArray<RunId>,
+): Map<RunId, number> {
+  const membership = new Set(inheritedRunIds);
+  return new Map(runs.filter((run) => membership.has(run.id)).map((run) => [run.id, run.ordinal]));
+}
+
 function visibleTurnItemsThroughRun(input: {
   readonly sourceProjection: OrchestrationV2ThreadProjection;
   readonly sourceRunId: NonNullable<OrchestrationV2TurnItem["runId"]>;
+  readonly inheritedRunIds: ReadonlyArray<RunId>;
 }): Array<Omit<OrchestrationV2ProjectedTurnItem, "position">> {
   const sourceRun = input.sourceProjection.runs.find((run) => run.id === input.sourceRunId);
   if (sourceRun === undefined) {
     return [];
   }
 
-  const runOrdinalById = new Map(input.sourceProjection.runs.map((run) => [run.id, run.ordinal]));
+  const runOrdinalById = forkMemberRunOrdinals(input.sourceProjection.runs, input.inheritedRunIds);
   const inheritedPrefix = input.sourceProjection.visibleTurnItems
     .filter(
       (row) => row.item.threadId !== input.sourceProjection.thread.id || row.item.type === "fork",
@@ -1451,6 +1526,7 @@ function visibleTurnItemsThroughRun(input: {
 function buildVisibleTurnItems(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly sourceProjection: OrchestrationV2ThreadProjection | null;
+  readonly inheritedRunIds?: ReadonlyArray<RunId>;
 }): Array<OrchestrationV2ProjectedTurnItem> {
   const forkedFrom = input.projection.thread.forkedFrom;
   if (forkedFrom?.type !== "run" || input.sourceProjection === null) {
@@ -1460,6 +1536,7 @@ function buildVisibleTurnItems(input: {
   const inherited = visibleTurnItemsThroughRun({
     sourceProjection: input.sourceProjection,
     sourceRunId: forkedFrom.runId,
+    inheritedRunIds: input.inheritedRunIds ?? [],
   });
   const markerItem = makeForkMarkerTurnItem({
     targetProjection: input.projection,
@@ -1757,7 +1834,8 @@ type ShellThreadState = {
   readonly itemCount: number;
   readonly runlessItemCount: number;
   readonly updatedAt: OrchestrationV2ThreadProjection["updatedAt"];
-  readonly runOrdinalById: ReadonlyMap<RunId, number>;
+  readonly inheritedRunIds: ReadonlySet<RunId> | null;
+  readonly runOrdinalById: ReadonlyMap<RunId, ShellRun>;
   readonly itemCountByRunId: ReadonlyMap<RunId, number>;
 };
 
@@ -1784,16 +1862,23 @@ function shellStatusFromStoredRunStatus(status: string | null): OrchestrationV2S
 function itemCountThroughRun(input: {
   readonly state: ShellThreadState;
   readonly runId: RunId;
+  readonly forkCreatedAt: DateTime.Utc;
+  readonly inheritedRunIds: ReadonlySet<RunId> | null;
 }): number {
-  const runOrdinal = input.state.runOrdinalById.get(input.runId);
-  if (runOrdinal === undefined) {
+  const run = input.state.runOrdinalById.get(input.runId);
+  if (run === undefined) {
     return 0;
   }
 
   let count = input.state.thread.historyOrigin === "v1_import" ? input.state.runlessItemCount : 0;
   for (const [runId, itemCount] of input.state.itemCountByRunId) {
-    const itemRunOrdinal = input.state.runOrdinalById.get(runId);
-    if (itemRunOrdinal !== undefined && itemRunOrdinal <= runOrdinal) {
+    const itemRun = input.state.runOrdinalById.get(runId);
+    if (
+      itemRun !== undefined &&
+      itemRun.ordinal <= run.ordinal &&
+      (input.inheritedRunIds?.has(runId) ??
+        !isRolledBackBeforeFork(itemRun.rolledBackAt, input.forkCreatedAt))
+    ) {
       count += itemCount;
     }
   }
@@ -1856,7 +1941,12 @@ function visibleItemCountForShell(input: {
 
   return (
     inheritedPrefixCount +
-    itemCountThroughRun({ state: sourceState, runId: forkedFrom.runId }) +
+    itemCountThroughRun({
+      state: sourceState,
+      runId: forkedFrom.runId,
+      forkCreatedAt: state.thread.createdAt,
+      inheritedRunIds: state.inheritedRunIds,
+    }) +
     1 +
     state.itemCount
   );
@@ -2044,6 +2134,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 deleted_at = excluded.deleted_at,
                 payload_json = excluded.payload_json
             `;
+            // EventSink applies committed events serially; retries retain the original membership.
+            if (event.type === "thread.created" && event.payload.forkedFrom?.type === "run") {
+              const fork = event.payload.forkedFrom;
+              yield* sql`
+                UPDATE orchestration_v2_projection_threads
+                SET fork_run_ids_json = CASE WHEN EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_runs
+                  WHERE thread_id = ${fork.threadId} AND run_id = ${fork.runId}
+                ) THEN (
+                  SELECT json_group_array(run.run_id)
+                  FROM orchestration_v2_projection_runs AS run
+                  WHERE run.thread_id = ${fork.threadId}
+                    AND run.ordinal <= (
+                      SELECT ordinal
+                      FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${fork.threadId} AND run_id = ${fork.runId}
+                    )
+                    AND NOT COALESCE(
+                      run.status = 'rolled_back'
+                        AND julianday(run.completed_at) < julianday(${stringField(payload, "createdAt")}),
+                      0
+                    )
+                ) ELSE NULL END
+                WHERE thread_id = ${event.threadId} AND fork_run_ids_json IS NULL
+              `;
+            }
+
             break;
           }
           case "run.created":
@@ -2089,6 +2206,35 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
                   "$.restartCancelledBackgroundWork",
                 )}
+            `;
+            // A fork event can precede source run events during import or replay.
+            // Persist its exact membership as soon as the base run is available.
+            yield* sql`
+              UPDATE orchestration_v2_projection_threads AS fork
+              SET fork_run_ids_json = (
+                SELECT json_group_array(run.run_id)
+                FROM orchestration_v2_projection_runs AS run
+                WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+                  AND run.ordinal <= (
+                    SELECT ordinal
+                    FROM orchestration_v2_projection_runs
+                    WHERE thread_id = ${event.threadId}
+                      AND run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+                  )
+                  AND NOT COALESCE(
+                    run.status = 'rolled_back'
+                      AND julianday(run.completed_at) < julianday(fork.created_at),
+                    0
+                  )
+              )
+              WHERE fork.fork_run_ids_json IS NULL
+                AND json_extract(fork.payload_json, '$.forkedFrom.threadId') = ${event.threadId}
+                AND EXISTS (
+                  SELECT 1
+                  FROM orchestration_v2_projection_runs AS base
+                  WHERE base.thread_id = ${event.threadId}
+                    AND base.run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+                )
             `;
             break;
           }
@@ -2865,6 +3011,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly userTurnLimit?: number | undefined;
         readonly anchorItemId?: TurnItemId | undefined;
         readonly requiredRunId?: RunId | undefined;
+        readonly forkRunIdsJson?: string | undefined;
         readonly suppressLocal?: boolean | undefined;
         readonly compact?: boolean | undefined;
       },
@@ -3007,12 +3154,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                             AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
                         )
                       )
-                      OR run.ordinal <= (
-                        SELECT required_run.ordinal
-                        FROM orchestration_v2_projection_runs AS required_run
-                        WHERE required_run.thread_id = item.thread_id
-                          AND required_run.run_id = ${window.requiredRunId ?? null}
-                        LIMIT 1
+                      OR (
+                        run.ordinal <= (
+                          SELECT required_run.ordinal
+                          FROM orchestration_v2_projection_runs AS required_run
+                          WHERE required_run.thread_id = item.thread_id
+                            AND required_run.run_id = ${window.requiredRunId ?? null}
+                          LIMIT 1
+                        )
+                        AND run.run_id IN (
+                          SELECT value FROM json_each(${window.forkRunIdsJson ?? "[]"})
+                        )
                       )
                     )
                     AND NOT (
@@ -3076,12 +3228,17 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                             AND json_extract(source_thread.payload_json, '$.historyOrigin') = 'v1_import'
                         )
                       )
-                      OR run.ordinal <= (
-                        SELECT required_run.ordinal
-                        FROM orchestration_v2_projection_runs AS required_run
-                        WHERE required_run.thread_id = item.thread_id
-                          AND required_run.run_id = ${window.requiredRunId ?? null}
-                        LIMIT 1
+                      OR (
+                        run.ordinal <= (
+                          SELECT required_run.ordinal
+                          FROM orchestration_v2_projection_runs AS required_run
+                          WHERE required_run.thread_id = item.thread_id
+                            AND required_run.run_id = ${window.requiredRunId ?? null}
+                          LIMIT 1
+                        )
+                        AND run.run_id IN (
+                          SELECT value FROM json_each(${window.forkRunIdsJson ?? "[]"})
+                        )
                       )
                     )
                   ORDER BY item.ordinal DESC
@@ -3750,6 +3907,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         readonly userTurnLimit?: number | undefined;
         readonly anchorItemId?: TurnItemId | undefined;
         readonly requiredRunId?: RunId | undefined;
+        readonly forkRunIdsJson?: string | undefined;
         readonly suppressLocal?: boolean | undefined;
         readonly compact?: boolean | undefined;
         readonly historyAnchor?:
@@ -3780,6 +3938,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ) {
           return withLocalVisibleTurnItems(projection);
         }
+        const inheritedRunIds = yield* getForkSourceRunIds(threadId);
+        const forkRunIdsJson = yield* encodeForkRunIds(inheritedRunIds);
 
         const sourceWindow =
           window === undefined
@@ -3859,6 +4019,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   compact: window.compact,
                   userTurnLimit: window.userTurnLimit,
                   requiredRunId: forkedFrom.runId,
+                  forkRunIdsJson,
                   suppressLocal: anchor === undefined || anchorIsInDescendant,
                   ...(anchor === undefined || anchorIsInDescendant
                     ? {}
@@ -3879,6 +4040,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           visibleTurnItems: buildVisibleTurnItems({
             projection,
             sourceProjection,
+            inheritedRunIds,
           }),
         };
       }).pipe(
@@ -4982,6 +5144,34 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         ? cause
         : new ProjectionStoreReadError({ threadId, cause });
 
+    const getForkSourceRunIds: ProjectionStoreV2Shape["getForkSourceRunIds"] = Effect.fn(
+      "ProjectionStore.getForkSourceRunIds",
+    )(
+      function* (threadId: ThreadId) {
+        const rows = yield* sql<{ readonly run_ids: string | null }>`
+          SELECT COALESCE(fork.fork_run_ids_json, (
+            SELECT json_group_array(run.run_id)
+            FROM orchestration_v2_projection_runs AS run
+            WHERE run.thread_id = json_extract(fork.payload_json, '$.forkedFrom.threadId')
+              AND run.ordinal <= (
+                SELECT ordinal
+                FROM orchestration_v2_projection_runs
+                WHERE run_id = json_extract(fork.payload_json, '$.forkedFrom.runId')
+              )
+              AND NOT COALESCE(
+                run.status = 'rolled_back'
+                  AND julianday(run.completed_at) < julianday(fork.created_at),
+                0
+              )
+          )) AS run_ids
+          FROM orchestration_v2_projection_threads AS fork
+          WHERE fork.thread_id = ${threadId}
+        `;
+        return yield* decodeForkRunIds(rows[0]?.run_ids ?? "[]");
+      },
+      (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
     const getPendingNativeUserInputs: ProjectionStoreV2Shape["getPendingNativeUserInputs"] = (
       threadId,
       providerTurnId,
@@ -5585,11 +5775,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         const visible = local.filter((row) => isVisible(row.item));
         const fork = records.thread.forkedFrom;
         if (fork?.type !== "run" || seen.has(fork.threadId)) return { records, local, visible };
+        const inheritedRunIds = yield* getForkSourceRunIds(threadId);
         const source = yield* readTimelineIndex(fork.threadId, new Set([...seen, threadId]));
         const sourceRun = source.records.runs.find((run) => run.id === fork.runId);
         let inherited: Array<TimelineIndexRow> = [];
         if (sourceRun !== undefined) {
-          const ordinals = new Map(source.records.runs.map((run) => [run.id, run.ordinal]));
+          const ordinals = forkMemberRunOrdinals(source.records.runs, inheritedRunIds);
           const sourceItems = source.local.map((row) => row.item);
           inherited = [
             ...source.visible.filter(
@@ -6223,6 +6414,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT
               t.thread_id,
               t.payload_json,
+              t.fork_run_ids_json,
               CASE
                 WHEN json_extract(t.payload_json, '$.forkedFrom.type') = 'run'
                   THEN json_extract(t.payload_json, '$.forkedFrom.threadId')
@@ -6431,11 +6623,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
     const selectShellRunRows = (threadIds?: ReadonlyArray<ThreadId>) =>
       threadIds === undefined
         ? sql<ShellRunRow>`
-            SELECT thread_id, run_id, ordinal
+            SELECT thread_id, run_id, ordinal, status, completed_at
             FROM orchestration_v2_projection_runs
           `
         : sql<ShellRunRow>`
-            SELECT thread_id, run_id, ordinal
+            SELECT thread_id, run_id, ordinal, status, completed_at
             FROM orchestration_v2_projection_runs
             WHERE thread_id IN (SELECT value FROM json_each(${encodeIdList(threadIds)}))
           `;
@@ -6498,12 +6690,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       readonly runRows: ReadonlyArray<ShellRunRow>;
       readonly itemCountRows: ReadonlyArray<ShellRunItemCountRow>;
     }) => {
-      const runOrdinalsByThreadId = new Map<ThreadId, Map<RunId, number>>();
+      const runOrdinalsByThreadId = new Map<ThreadId, Map<RunId, ShellRun>>();
       for (const row of input.runRows) {
         const threadId = ThreadId.make(row.thread_id);
         const runId = RunId.make(row.run_id);
-        const existing = runOrdinalsByThreadId.get(threadId) ?? new Map<RunId, number>();
-        existing.set(runId, row.ordinal);
+        const existing = runOrdinalsByThreadId.get(threadId) ?? new Map<RunId, ShellRun>();
+        existing.set(runId, {
+          ordinal: row.ordinal,
+          rolledBackAt:
+            row.status === "rolled_back" && row.completed_at !== null
+              ? DateTime.makeUnsafe(row.completed_at)
+              : null,
+        });
         runOrdinalsByThreadId.set(threadId, existing);
       }
       const itemCountsByThreadId = new Map<ThreadId, Map<RunId, number>>();
@@ -6694,7 +6892,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const shellThreadStateFromRow = (input: {
       readonly row: ShellThreadRow;
-      readonly runOrdinalsByThreadId: ReadonlyMap<ThreadId, Map<RunId, number>>;
+      readonly runOrdinalsByThreadId: ReadonlyMap<ThreadId, Map<RunId, ShellRun>>;
       readonly itemCountsByThreadId: ReadonlyMap<ThreadId, Map<RunId, number>>;
       readonly providerThreadsByThreadId: ReadonlyMap<
         ThreadId,
@@ -6714,6 +6912,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           pendingTurnItemsByThreadId,
         } = input;
         const thread = yield* decodeThreadPayload(row.payload_json);
+        const inheritedRunIds =
+          row.fork_run_ids_json === null
+            ? null
+            : new Set(yield* decodeForkRunIds(row.fork_run_ids_json));
         const pendingRuntimeRequest =
           row.pending_request_payload_json !== null
             ? yield* decodeRuntimeRequestPayload(row.pending_request_payload_json)
@@ -6857,6 +7059,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           itemCount: row.item_count,
           runlessItemCount: row.runless_item_count,
           updatedAt,
+          inheritedRunIds,
           runOrdinalById: runOrdinalsByThreadId.get(ThreadId.make(row.thread_id)) ?? new Map(),
           itemCountByRunId: itemCountsByThreadId.get(ThreadId.make(row.thread_id)) ?? new Map(),
         } satisfies ShellThreadState;
@@ -7165,6 +7368,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       getNextTurnItemOrdinal,
       getTurnItem,
       getThreadRecords,
+      getForkSourceRunIds,
       getRuntimeRequest,
       getPlan,
       getProviderControlContext,
@@ -7442,6 +7646,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             const next: ProjectionReplayState = {
               projections: new Map(existing.projections),
               providerSessionThreadIds: new Map(existing.providerSessionThreadIds),
+              forkSourceRunIdsByThreadId: new Map(existing.forkSourceRunIdsByThreadId),
             };
             if (!applyToProjectionReplayState(next, event)) {
               return [
@@ -7456,6 +7661,20 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             return yield* result;
           }
           yield* Ref.update(sequence, (current) => current + 1);
+        }),
+      getForkSourceRunIds: (threadId) =>
+        Effect.gen(function* () {
+          const state = yield* Ref.get(replayState);
+          const projection = state.projections.get(threadId);
+          if (projection === undefined) return [];
+          const inheritedRunIds = state.forkSourceRunIdsByThreadId.get(threadId);
+          if (inheritedRunIds !== undefined) return inheritedRunIds;
+          const forkedFrom = projection.thread.forkedFrom;
+          const sourceProjection =
+            forkedFrom?.type === "run" ? state.projections.get(forkedFrom.threadId) : undefined;
+          return sourceProjection === undefined
+            ? []
+            : forkSourceRunIdsForProjection(projection, sourceProjection);
         }),
       getShellSnapshot: (options) =>
         Effect.gen(function* () {
@@ -8033,7 +8252,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
         }),
       getThreadProjection: (threadId) =>
         Effect.gen(function* () {
-          const existing = (yield* Ref.get(replayState)).projections;
+          const replay = yield* Ref.get(replayState);
+          const existing = replay.projections;
           const readProjection = (
             targetThreadId: ThreadId,
             seenThreadIds: ReadonlySet<ThreadId>,
@@ -8050,11 +8270,17 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
               forkedFrom.threadId,
               new Set([...seenThreadIds, targetThreadId]),
             );
+            const inheritedRunIds =
+              replay.forkSourceRunIdsByThreadId.get(targetThreadId) ??
+              (sourceProjection === null
+                ? []
+                : forkSourceRunIdsForProjection(projection, sourceProjection));
             return {
               ...projection,
               visibleTurnItems: buildVisibleTurnItems({
                 projection,
                 sourceProjection,
+                inheritedRunIds,
               }),
             };
           };

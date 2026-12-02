@@ -24,6 +24,8 @@ import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskServ
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
+import * as GitManager from "../../../git/GitManager.ts";
+import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -47,6 +49,8 @@ const layerStubServices = Layer.mergeAll(
   ServerSettings.layerTest({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
+  Layer.mock(GitManager.GitManager)({}),
+  Layer.mock(PullRequestService.PullRequestService)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),
   Layer.mock(ApertureConnection.ApertureConnection)({}),
   Layer.mock(ApertureRuntime.ApertureRuntime)({}),

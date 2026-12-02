@@ -369,6 +369,9 @@ broadest mode that provider offers within the caller's limit. Launch has no retr
 key, so inspect existing threads after a failed or lost response before launching
 again. `create_threads` remains the batch option for a shared checkout.
 
+For a structured result, pass `outputSchema` with the initial `message`. The
+validated value is available as `output` on the run.
+
 ### `t3_thread_list`
 
 Lists durable thread shells in one project, newest first: `projectId` when
@@ -433,6 +436,12 @@ idempotent retries.
 When the message creates a new delegated follow-up, the result includes its
 fresh `taskId`.
 
+For a structured result, pass `outputSchema` with the message. The schema is
+recorded on the run and included in the provider prompt; its hidden
+`t3_submit_output` tool validates the submitted JSON before storing it. The
+matching result is returned as `output` by `t3_thread_wait`; set
+`untilOutput: true` to keep waiting if the run completes before submitting it.
+
 ### `t3_thread_broadcast`
 
 Sends one message to 1–32 unique thread IDs using the same modes and caller
@@ -448,6 +457,10 @@ Waits for a selected run to become `completed`, `failed`, `cancelled`,
 `interrupted`, or `rolled_back`. Without `runId`, it pins the latest run at call
 time; an idle thread returns immediately. A timeout reports the latest durable
 status and does not cancel work.
+
+When the run has an `outputSchema`, `output` is the validated result. Set
+`untilOutput: true` to keep waiting if the run finishes before it submits; a
+later turn in the same conversation can submit the result the run still owes.
 
 ### `t3_thread_interrupt`
 

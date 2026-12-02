@@ -287,6 +287,17 @@ export function continuationFailedBeforePrompt(
   );
 }
 
+/** Restart-cancelled runs that never started do not replace the latest request for output. */
+export function cancelledBeforeStart(
+  run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
+): boolean {
+  return (
+    run.status === "cancelled" &&
+    run.startedAt === null &&
+    run.restartContinuationOfRunId === undefined
+  );
+}
+
 const CONTINUATION_START_RETRY_DELAYS_MS = [60_000, 180_000];
 
 /** Backoff before restarting a continuation that failed to start, or undefined to let it fail. */

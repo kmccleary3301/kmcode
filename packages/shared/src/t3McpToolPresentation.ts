@@ -60,6 +60,15 @@ export type T3McpToolSummaryAction =
   | "list-prs"
   | "watch-pr"
   | "unwatch-pr"
+  | "read-pr"
+  | "list-repo-prs"
+  | "create-pr"
+  | "update-pr"
+  | "respond-pr"
+  | "review-pr"
+  | "ci-logs"
+  | "ci-rerun"
+  | "merge-pr"
   | "browser"
   | "device"
   | "html-preview"
@@ -118,6 +127,39 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   unwatch_pull_request: tool(
     ["Stop watching", "Stopping watching", "Stopped watching", "a pull request"],
     "unwatch-pr",
+    "pull-request",
+  ),
+  pull_request_read: tool(["Read", "Reading", "Read", "a pull request"], "read-pr", "pull-request"),
+  pull_request_list: tool(
+    ["List", "Listing", "Listed", "pull requests"],
+    "list-repo-prs",
+    "pull-request",
+  ),
+  pull_request_create: tool(
+    ["Open", "Opening", "Opened", "a pull request"],
+    "create-pr",
+    "pull-request",
+  ),
+  pull_request_update: tool(
+    ["Update", "Updating", "Updated", "a pull request"],
+    "update-pr",
+    "pull-request",
+  ),
+  pull_request_respond: tool(
+    ["Respond", "Responding", "Responded", "on a pull request"],
+    "respond-pr",
+    "pull-request",
+  ),
+  pull_request_review: tool(
+    ["Review", "Reviewing", "Reviewed", "a pull request"],
+    "review-pr",
+    "pull-request",
+  ),
+  ci_logs: tool(["Read", "Reading", "Read", "CI logs"], "ci-logs", "pull-request"),
+  ci_rerun: tool(["Re-run", "Re-running", "Re-ran", "CI"], "ci-rerun", "pull-request"),
+  pull_request_merge: tool(
+    ["Merge", "Merging", "Merged", "a pull request"],
+    "merge-pr",
     "pull-request",
   ),
   orchestrator_capabilities: tool(
@@ -292,6 +334,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     ["Answer", "Answering", "Answered", "pending questions"],
     "question-respond",
   ),
+  t3_submit_output: tool(["Submit", "Submitting", "Submitted", "the result"], "thread-send"),
   t3_thread_configuration: tool(
     ["Read", "Reading", "Read", "thread configuration"],
     "thread-configuration",

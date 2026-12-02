@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   decodeAwardEmojiJson,
+  decodePipelineStageChecksJson,
   decodeRepositoryBlobsJson,
   decodeCommitsJson,
   decodeMergeRequestDetailJson,
@@ -49,6 +50,117 @@ function expectSuccess<A>(result: Result.Result<A, unknown>): A {
   if (!Result.isSuccess(result)) throw new Error("expected a successful decode");
   return result.success;
 }
+
+describe("decodePipelineStageChecksJson", () => {
+  it("keeps current native jobs and omits retried and downstream identities", () => {
+    const checks = decodePipelineStageChecksJson(
+      JSON.stringify({
+        data: {
+          project: {
+            id: "gid://gitlab/Project/7",
+            mergeRequest: {
+              headPipeline: {
+                stages: {
+                  pageInfo: { hasNextPage: false },
+                  nodes: [
+                    {
+                      name: "test",
+                      status: "FAILED",
+                      detailedStatus: { label: "Failed", detailsPath: "/acme/web/pipelines/2" },
+                      jobs: {
+                        pageInfo: { hasNextPage: false },
+                        nodes: [
+                          {
+                            id: "gid://gitlab/Ci::Build/15",
+                            name: "unit",
+                            status: "FAILED",
+                            allowFailure: false,
+                            retried: false,
+                            webPath: "/acme/web/-/jobs/15",
+                            detailedStatus: { label: "Failed" },
+                          },
+                          {
+                            id: "gid://gitlab/Ci::Build/16",
+                            name: "allowed",
+                            status: "FAILED",
+                            allowFailure: true,
+                            retried: false,
+                            webPath: "/acme/web/-/jobs/16",
+                            detailedStatus: { label: "Allowed to fail" },
+                          },
+                          {
+                            id: "gid://gitlab/Ci::Build/14",
+                            name: "retried",
+                            status: "SUCCESS",
+                            retried: true,
+                            webPath: "/acme/web/-/jobs/14",
+                          },
+                          {
+                            id: "gid://gitlab/Ci::Build/17",
+                            name: "bridge",
+                            status: "PENDING",
+                            retried: false,
+                            downstreamPipeline: {
+                              status: "SUCCESS",
+                              path: "/acme/child/-/pipelines/3",
+                            },
+                          },
+                        ],
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      }),
+      "https://gitlab.com",
+    );
+
+    expect(checks).toEqual([
+      {
+        name: "test / unit",
+        status: "failure",
+        description: "Failed",
+        url: "https://gitlab.com/acme/web/-/jobs/15",
+        nativeId: "7/15",
+      },
+      {
+        name: "test / allowed",
+        status: "neutral",
+        description: "Allowed to fail",
+        url: "https://gitlab.com/acme/web/-/jobs/16",
+        nativeId: "7/16",
+      },
+      {
+        name: "test / bridge",
+        status: "success",
+        description: null,
+        url: "https://gitlab.com/acme/child/-/pipelines/3",
+      },
+    ]);
+    expect(
+      decodePipelineStageChecksJson(
+        JSON.stringify({
+          data: {
+            project: {
+              mergeRequest: {
+                headPipeline: {
+                  stages: {
+                    pageInfo: { hasNextPage: true },
+                    nodes: [],
+                  },
+                },
+              },
+            },
+          },
+        }),
+        "https://gitlab.com",
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("decodeMergeRequestListJson", () => {
   it("reads a merge request as a change request", () => {

@@ -225,6 +225,8 @@ function threadManagementFailure(error: unknown): OrchestratorMcpFailure {
     case "ThreadManagementThreadArchivedError":
     case "ThreadManagementNoSteerableRunError":
       return failure("thread_not_sendable", error.message);
+    case "ThreadManagementRunOutputRejectedError":
+      return failure("invalid_request", error.message);
     case "ThreadManagementThreadNotInterruptibleError":
       return failure("thread_not_interruptible", error.message);
     case "ThreadManagementProjectionLoadError":
@@ -1658,6 +1660,7 @@ const make = Effect.gen(function* () {
           text: input.message,
           attachments: [],
           mode: input.mode ?? "auto",
+          ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           createdBy: "agent",
           creationSource: "mcp",
         })
@@ -2743,6 +2746,7 @@ const make = Effect.gen(function* () {
               MAX_WAIT_TIMEOUT_MS,
               Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
             ),
+            ...(input.untilOutput === true ? { untilOutput: true } : {}),
           })
           .pipe(Effect.mapError(threadManagementFailure));
         return {
@@ -2750,6 +2754,7 @@ const make = Effect.gen(function* () {
           runId: result.run?.id ?? null,
           status: result.run?.status ?? "idle",
           timedOut: result.timedOut,
+          ...(result.run?.output === undefined ? {} : { output: result.run.output.value }),
         } satisfies OrchestratorMcpThreadWaitResult;
       }),
     interruptThread: (scope, input) =>

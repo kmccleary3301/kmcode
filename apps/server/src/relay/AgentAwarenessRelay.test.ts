@@ -211,6 +211,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     getProjectThread: unused,
     listProjectThreads: unused,
     sendToThread: unused,
+    submitRunOutput: unused,
     waitForThread: unused,
     interruptThread: unused,
     settleAfterRun: unused,

@@ -259,6 +259,7 @@ function launchInput(input: {
   readonly thread: string;
   readonly message?: string;
   readonly workspace?: ThreadLaunch.ThreadLaunchWorkspaceStrategy;
+  readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
 }) {
   return {
     commandId: CommandId.make(input.command),
@@ -276,6 +277,7 @@ function launchInput(input: {
             messageId: MessageId.make(`${input.message}:id`),
             text: input.message,
             attachments: [],
+            ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
           },
         }),
     createdBy: "user" as const,
@@ -400,6 +402,47 @@ it.effect("retains automation and sender attribution while a message waits in th
     assert.equal(message?.scheduledTaskId, scheduledTaskId);
     assert.equal(message?.senderThreadId, senderThreadId);
     assert.equal(message?.text, "Run the audit");
+  }).pipe(Effect.provide(harness.layer));
+});
+it.effect("stores a launch output schema and accepts only matching submitted results", () => {
+  const harness = makeHarness({ runSetup: () => Effect.never });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const outputSchema = {
+      type: "object",
+      properties: { verdict: { enum: ["merge", "fix-first"] } },
+      required: ["verdict"],
+    };
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:typed-output",
+        thread: "thread:launch:typed-output",
+        message: "Review the patch and return its verdict.",
+        outputSchema,
+      }),
+    );
+    const run = launched.projection.runs.at(-1);
+    assert.isDefined(run);
+    const rejected = yield* threads
+      .submitRunOutput({
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:launch:typed-output-invalid"),
+        json: '{"verdict":"maybe"}',
+      })
+      .pipe(Effect.flip);
+    assert.equal(rejected._tag, "ThreadManagementRunOutputRejectedError");
+
+    const submitted = yield* threads.submitRunOutput({
+      threadId: launched.threadId,
+      commandId: CommandId.make("command:launch:typed-output-submit"),
+      json: '{"verdict":"merge","note":"preserved"}',
+    });
+    const projection = yield* threads.getThreadProjection(launched.threadId);
+    const storedRun = projection.runs.find((candidate) => candidate.id === run!.id);
+    assert.deepEqual(submitted, { runId: run!.id });
+    assert.deepEqual(storedRun?.outputSchema, outputSchema);
+    assert.deepEqual(storedRun?.output?.value, { verdict: "merge", note: "preserved" });
   }).pipe(Effect.provide(harness.layer));
 });
 

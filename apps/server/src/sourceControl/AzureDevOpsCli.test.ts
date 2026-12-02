@@ -320,13 +320,14 @@ describe("AzureDevOpsCli.layer", () => {
         headSelector: "feature/provider",
         title: "Provider PR",
         bodyFile,
+        draft: true,
       });
 
       expect(mockRun).toHaveBeenCalledWith(
         expect.objectContaining({
           command: "az",
           cwd: "/repo",
-          args: expect.arrayContaining(["--description", `@${bodyFile}`]),
+          args: expect.arrayContaining(["--description", `@${bodyFile}`, "--draft"]),
         }),
       );
       expect(mockRun.mock.calls[0]?.[0].args).not.toContain("--output");

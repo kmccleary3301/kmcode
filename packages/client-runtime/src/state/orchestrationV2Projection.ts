@@ -187,9 +187,21 @@ export function applyOrchestrationV2ProjectionEvent(
       return { ...projection, thread: event.payload };
     case "run.created":
     case "run.updated": {
-      const next = { ...base, runs: upsertEntity(base.runs, event.payload) };
+      const current = base.runs.find((run) => run.id === event.payload.id);
+      const run =
+        event.payload.output === undefined && current?.output !== undefined
+          ? { ...event.payload, output: current.output }
+          : event.payload;
+      const next = { ...base, runs: upsertEntity(base.runs, run) };
       return { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
     }
+    case "run.output-submitted":
+      return {
+        ...base,
+        runs: base.runs.map((run) =>
+          run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
+        ),
+      };
     case "run.background-work-cancelled":
       return {
         ...base,

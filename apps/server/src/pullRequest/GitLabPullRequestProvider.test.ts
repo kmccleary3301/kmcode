@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -74,6 +75,7 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
             ),
           ),
         ),
+        Effect.provide(NodeCrypto.layer),
       );
       const provider = yield* make.pipe(
         Effect.provideService(GitLabPullRequestCli.GitLabPullRequestCli, cli),
@@ -383,6 +385,52 @@ describe("merge request reads", () => {
       yield* checks(reference);
 
       expect(calls.detail).toBe(2);
+    }),
+  );
+
+  it.effect("forwards check retries and refreshes the cached job identities", () =>
+    Effect.gen(function* () {
+      let detailReads = 0;
+      let forwarded: unknown;
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            getMergeRequestDetail: () =>
+              Effect.sync(() => {
+                detailReads += 1;
+                return detail;
+              }),
+            getProjectMergeCapabilities: () =>
+              Effect.succeed({ merge: true, squash: true, rebase: true }),
+            listMergeRequestStats: () => Effect.succeed([]),
+            rerunChecks: (input) =>
+              Effect.sync(() => {
+                forwarded = input;
+                return [{ name: "test / unit", rerun: true, detail: null }];
+              }),
+          }),
+        ),
+      );
+      const rerun = provider.rerunChecks;
+      const checks = provider.getChangeRequestChecks;
+      if (rerun === undefined || checks === undefined) {
+        return yield* Effect.die("GitLab reads logs and retries checks");
+      }
+      yield* provider.getChangeRequest(reference);
+      const selected = [
+        {
+          name: "test / unit",
+          url: "https://gitlab.com/acme/web/-/jobs/31",
+          nativeId: "7/31",
+        },
+      ];
+      expect(yield* rerun({ ...reference, checks: selected })).toEqual([
+        { name: "test / unit", rerun: true, detail: null },
+      ]);
+      yield* checks(reference);
+
+      expect(forwarded).toEqual({ cwd: "/w", host: "gitlab.com", checks: selected });
+      expect(detailReads).toBe(2);
     }),
   );
 

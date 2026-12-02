@@ -522,6 +522,41 @@ const clientLaunchHarness = (input: {
   );
   return { projectId, modelSelection, dependencies: layerDependencies };
 };
+it.effect("treats blank launch messages as no turn and rejects typed output without a prompt", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "auto-accept-edits",
+      launched,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    const handle = (params: Parameters<typeof toolkit.handle<"t3_thread_launch">>[1]) =>
+      toolkit
+        .handle("t3_thread_launch", params)
+        .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    const blank = yield* handle({ title: "Blank", projectId, message: " \t " });
+    expect(blank.at(-1)?.result).toMatchObject({ runId: null, status: null });
+    expect(launched[0]?.initialMessage).toBeUndefined();
+
+    const typed = yield* handle({
+      title: "Typed",
+      projectId,
+      message: " \t ",
+      outputSchema: { type: "object" },
+    });
+    expect(typed.at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: "outputSchema needs a message that asks for the result.",
+    });
+    expect(launched).toHaveLength(1);
+  }),
+);
+
 it.effect("uses a caller-scoped clientRequestId to replay a thread launch", () =>
   Effect.gen(function* () {
     const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];

@@ -110,6 +110,11 @@ message to read it from stdin.
 2 when the agent is waiting for an answer you give in the app. Add `--json` for
 a result that always includes the thread id.
 
+For a machine-readable result, pass `--output-schema <file>` to `start` or
+`send`; the file contains a JSON Schema and can use a `~/...` path. With
+`--wait --json`, the result includes the submitted `output` alongside the
+agent's reply.
+
 ## Remove an agent
 
 Approved agents appear under **Settings → Connections** like other clients.

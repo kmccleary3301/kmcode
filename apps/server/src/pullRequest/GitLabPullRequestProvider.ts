@@ -357,6 +357,32 @@ export const make = Effect.gen(function* () {
         .getMergeRequestDetail(input)
         .pipe(Effect.mapError(fail("getViewerPermissions")), Effect.map(gitLabViewerPermissions)),
 
+    getCheckLogs: (input) =>
+      cli
+        .readCheckLogs({
+          cwd: input.cwd,
+          host: input.host,
+          checks: input.checks,
+          tailLines: input.tailLines,
+        })
+        .pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) => {
+      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      return invalidate.pipe(
+        Effect.andThen(
+          cli
+            .rerunChecks({
+              cwd: input.cwd,
+              host: input.host,
+              checks: input.checks,
+            })
+            .pipe(Effect.mapError(fail("rerunChecks"))),
+        ),
+        Effect.ensuring(invalidate),
+      );
+    },
+
     forgetChangeRequestReads: (scope) =>
       Cache.keys(mergeRequestDetails).pipe(
         Effect.flatMap((keys) =>
@@ -419,6 +445,9 @@ export const make = Effect.gen(function* () {
           repository: input.repository,
           number: input.number,
           action: input.action,
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
         })
         .pipe(Effect.mapError(fail("runAction"))),

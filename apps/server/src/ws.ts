@@ -2062,6 +2062,9 @@ const layerWsRpc = (
                               : { messageId: input.initialMessage.messageId }),
                             text: input.initialMessage.text,
                             attachments: input.initialMessage.attachments,
+                            ...(input.initialMessage.outputSchema === undefined
+                              ? {}
+                              : { outputSchema: input.initialMessage.outputSchema }),
                             ...(input.initialMessage.context === undefined
                               ? {}
                               : { context: input.initialMessage.context }),

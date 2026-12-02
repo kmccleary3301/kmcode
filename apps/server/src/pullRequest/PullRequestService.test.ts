@@ -1430,6 +1430,156 @@ it.effect("refuses an action the host never claimed it could run", () =>
   }),
 );
 
+it.effect(
+  "reads logs for failing checks or a named check, without exposing provider identities",
+  () =>
+    Effect.gen(function* () {
+      const asked: Array<ReadonlyArray<string>> = [];
+      const checks = [
+        {
+          name: "Lint",
+          status: "success" as const,
+          description: null,
+          url: "https://github.com/acme/web/actions/runs/10/job/11",
+        },
+        {
+          name: "Test",
+          status: "failure" as const,
+          description: null,
+          url: "https://github.com/acme/web/actions/runs/10/job/12",
+          nativeId: "42/12",
+        },
+        {
+          name: "E2E",
+          status: "cancelled" as const,
+          description: null,
+          url: "https://github.com/acme/web/actions/runs/10/job/13",
+          nativeId: "42/13",
+        },
+      ];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakeProvider("github", {
+            getChangeRequestChecks: () => Effect.succeed({ state: "open", checks }),
+            getCheckLogs: ({ checks: references }) =>
+              Effect.sync(() => {
+                asked.push(references.map(({ name }) => name));
+                return references.map(({ name, url }) => ({
+                  name,
+                  url,
+                  log: "boom",
+                  truncated: false,
+                  detail: null,
+                }));
+              }),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+
+      yield* service.checkLogs({ ...reference, tailLines: 2 });
+      const named = yield* service.checkLogs({ ...reference, check: "lint", tailLines: 2 });
+      const missing = yield* Effect.flip(
+        service.checkLogs({ ...reference, check: "Deploy", tailLines: 2 }),
+      );
+
+      assert.deepStrictEqual(asked, [["Test", "E2E"], ["Lint"]]);
+      assert.deepStrictEqual(named, [
+        {
+          name: "Lint",
+          url: "https://github.com/acme/web/actions/runs/10/job/11",
+          log: "boom",
+          truncated: false,
+          detail: null,
+        },
+      ]);
+      assert.include(missing.message, "Lint, Test, E2E");
+    }),
+);
+
+it.effect("refreshes checks before rerunning and keeps provider job identities internal", () =>
+  Effect.gen(function* () {
+    let jobId = 11;
+    let cachedJobId: number | undefined;
+    let rerun = false;
+    const rerunIdentities: Array<string | undefined> = [];
+    const forgotten: Array<{ readonly repository: string; readonly number?: number } | undefined> =
+      [];
+    const check = (id: number, status: "failure" | "pending") => ({
+      name: "Unit",
+      url: `https://gitlab.example.test/acme/web/-/jobs/${id}`,
+      nativeId: `42/${id}`,
+      status,
+      description: null,
+    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakeProvider("gitlab", {
+          getChangeRequest: () =>
+            Effect.succeed({ ...hostedChangeRequest("body"), checks: [check(jobId, "failure")] }),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              cachedJobId ??= jobId;
+              return {
+                state: "open" as const,
+                checks: [check(cachedJobId, rerun ? "pending" : "failure")],
+              };
+            }),
+          forgetChangeRequestReads: (scope) =>
+            Effect.sync(() => {
+              forgotten.push(scope);
+              cachedJobId = undefined;
+            }),
+          rerunChecks: ({ checks }) =>
+            Effect.sync(() => {
+              rerunIdentities.push(...checks.map(({ nativeId }) => nativeId));
+              rerun = true;
+              return checks.map(({ name }) => ({ name, rerun: true, detail: null }));
+            }),
+        }),
+      ],
+    });
+
+    const detail = yield* service.detail(reference);
+    assert.deepStrictEqual(
+      detail.checks,
+      [check(jobId, "failure")].map(({ nativeId: _, ...item }) => item),
+    );
+    const displayed = yield* service.checks(reference);
+    assert.deepStrictEqual(displayed?.checks, [
+      {
+        name: "Unit",
+        url: "https://gitlab.example.test/acme/web/-/jobs/11",
+        status: "failure",
+        description: null,
+      },
+    ]);
+
+    jobId = 12;
+    const reruns = yield* service.rerunChecks(reference);
+    assert.deepStrictEqual(rerunIdentities, ["42/12"]);
+    assert.deepStrictEqual(reruns, [{ name: "Unit", rerun: true, detail: null }]);
+    assert.deepStrictEqual(forgotten[0], {
+      repository: reference.repository,
+      number: reference.number,
+    });
+    assert.strictEqual((yield* service.checks(reference))?.checks[0]?.status, "pending");
+  }),
+);
+
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -2188,14 +2338,16 @@ it.effect("caches stack membership separately from action details", () =>
     const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 7 };
     yield* service.stack(reference, { includeDetails: false });
     yield* service.stack(reference, { includeDetails: false });
+    yield* service.stack(reference, { includeDetails: false, bypassCache: true });
+    yield* service.stack(reference, { includeDetails: false, bypassCache: true });
     const detail = yield* service.stack(reference);
     yield* service.stack(reference);
-    assert.deepStrictEqual(reads, [false, true]);
+    assert.deepStrictEqual(reads, [false, false, false, true]);
     assert.strictEqual(detail?.layers[0]?.headSha, "abc");
     yield* service.invalidate({ reference });
     yield* service.stack(reference, { includeDetails: false });
     yield* service.stack(reference);
-    assert.deepStrictEqual(reads, [false, true, false, true]);
+    assert.deepStrictEqual(reads, [false, false, false, true, false, true]);
   }),
 );
 

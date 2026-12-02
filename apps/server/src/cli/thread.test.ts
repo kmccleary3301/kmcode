@@ -1,4 +1,7 @@
+// @effect-diagnostics nodeBuiltinImport:off
 import { assert, it } from "@effect/vitest";
+import * as NodeOS from "node:os";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   ProjectId,
   ProviderInstanceId,
@@ -9,13 +12,23 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import { vi } from "vite-plus/test";
 
 import {
   readLatestMessages,
   ThreadToolFailedError,
   type ThreadTools,
   waitForRun,
+  readOutputSchema,
 } from "./thread.ts";
+
+vi.mock("node:os", async (importOriginal) => {
+  const actual = await importOriginal<typeof NodeOS>();
+  return { ...actual, homedir: vi.fn(actual.homedir) };
+});
 
 const threadId = ThreadId.make("thread-1");
 const runId = RunId.make("run-1");
@@ -108,6 +121,49 @@ it.effect("--wait follows the sent run to its continuation's terminal status", (
       ],
     );
   }),
+);
+
+it.effect("--wait returns a submitted output for a requested schema", () =>
+  Effect.gen(function* () {
+    const output = { verdict: "merge" };
+    const { tools, calls } = scriptedTools({
+      t3_thread_wait: [{ threadId, runId, status: "completed", timedOut: false, output }],
+    });
+
+    const outcome = yield* waitForRun(tools, threadId, runId, true);
+
+    assert.deepStrictEqual(outcome, { type: "ended", runId, status: "completed", output });
+    assert.deepStrictEqual(calls[0]?.args, {
+      threadId,
+      runId,
+      timeoutMs: 15_000,
+      untilOutput: true,
+    });
+  }),
+);
+
+it.effect("reads a tilde-relative output schema from the home directory", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-cli-output-schema-",
+    });
+    const home = path.join(directory, "var", "home", "alice");
+    const schemaPath = path.join(home, "output-schema.json");
+    yield* fileSystem.makeDirectory(home, { recursive: true });
+    const expected = { type: "object", required: ["verdict"] };
+    yield* fileSystem.writeFileString(schemaPath, JSON.stringify(expected));
+    const homeSpy = vi.mocked(NodeOS.homedir).mockReturnValue(home);
+    try {
+      assert.deepStrictEqual(
+        yield* readOutputSchema(Option.some("~/output-schema.json")),
+        expected,
+      );
+    } finally {
+      homeSpy.mockReset();
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("--wait stops when the thread waits for an answer instead of polling forever", () =>

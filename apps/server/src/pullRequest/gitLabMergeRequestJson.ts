@@ -22,6 +22,7 @@ import type {
 import { TrimmedNonEmptyString } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
+import type { ProviderCheck } from "./PullRequestProvider.ts";
 
 /**
  * GitLab's REST enums are decoded as plain strings and normalized here: a GitLab release that
@@ -39,6 +40,8 @@ const RawUserSchema = Schema.Struct({
 });
 
 const RawPipelineSchema = Schema.Struct({
+  id: Schema.optional(Schema.NullOr(Schema.Int)),
+  project_id: Schema.optional(Schema.NullOr(Schema.Int)),
   status: Schema.optional(Schema.NullOr(Schema.String)),
   web_url: Schema.optional(Schema.NullOr(Schema.String)),
   source: Schema.optional(Schema.NullOr(Schema.String)),
@@ -227,7 +230,9 @@ export interface GitLabMergeRequestDetail extends GitLabMergeRequestListItem {
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
   readonly reviewers: ReadonlyArray<PullRequestActor>;
-  readonly checks: ReadonlyArray<PullRequestCheck>;
+  readonly checks: ReadonlyArray<ProviderCheck>;
+  /** REST identity for the head pipeline, when GitLab supplied both ids. */
+  readonly headPipeline?: { readonly id: number; readonly projectId: number };
   /** False only where GitLab said so; an answer without the field leaves merging permitted. */
   readonly viewerCanMerge: boolean;
   /** The reviewers as GitLab addresses them, which is what writing the set back takes. */
@@ -319,13 +324,243 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
   }
 }
 
+const PipelineStagesGraphQlSchema = Schema.Struct({
+  errors: Schema.optional(Schema.Array(Schema.Unknown)),
+  data: Schema.optional(
+    Schema.NullOr(
+      Schema.Struct({
+        project: Schema.optional(
+          Schema.NullOr(
+            Schema.Struct({
+              id: Schema.optional(Schema.NullOr(Schema.String)),
+              mergeRequest: Schema.optional(
+                Schema.NullOr(
+                  Schema.Struct({
+                    headPipeline: Schema.optional(
+                      Schema.NullOr(
+                        Schema.Struct({
+                          stages: Schema.optional(
+                            Schema.NullOr(
+                              Schema.Struct({
+                                pageInfo: Schema.optional(
+                                  Schema.NullOr(
+                                    Schema.Struct({
+                                      hasNextPage: Schema.optional(Schema.Boolean),
+                                    }),
+                                  ),
+                                ),
+                                nodes: Schema.optional(
+                                  Schema.NullOr(
+                                    Schema.Array(
+                                      Schema.NullOr(
+                                        Schema.Struct({
+                                          name: Schema.optional(Schema.NullOr(Schema.String)),
+                                          status: Schema.optional(Schema.NullOr(Schema.String)),
+                                          detailedStatus: Schema.optional(
+                                            Schema.NullOr(
+                                              Schema.Struct({
+                                                label: Schema.optional(
+                                                  Schema.NullOr(Schema.String),
+                                                ),
+                                                detailsPath: Schema.optional(
+                                                  Schema.NullOr(Schema.String),
+                                                ),
+                                              }),
+                                            ),
+                                          ),
+                                          jobs: Schema.optional(
+                                            Schema.NullOr(
+                                              Schema.Struct({
+                                                pageInfo: Schema.optional(
+                                                  Schema.NullOr(
+                                                    Schema.Struct({
+                                                      hasNextPage: Schema.optional(Schema.Boolean),
+                                                    }),
+                                                  ),
+                                                ),
+                                                nodes: Schema.optional(
+                                                  Schema.NullOr(
+                                                    Schema.Array(
+                                                      Schema.NullOr(
+                                                        Schema.Struct({
+                                                          id: Schema.optional(
+                                                            Schema.NullOr(Schema.String),
+                                                          ),
+                                                          name: Schema.optional(
+                                                            Schema.NullOr(Schema.String),
+                                                          ),
+                                                          status: Schema.optional(
+                                                            Schema.NullOr(Schema.String),
+                                                          ),
+                                                          allowFailure: Schema.optional(
+                                                            Schema.Boolean,
+                                                          ),
+                                                          retried: Schema.optional(Schema.Boolean),
+                                                          webPath: Schema.optional(
+                                                            Schema.NullOr(Schema.String),
+                                                          ),
+                                                          detailedStatus: Schema.optional(
+                                                            Schema.NullOr(
+                                                              Schema.Struct({
+                                                                label: Schema.optional(
+                                                                  Schema.NullOr(Schema.String),
+                                                                ),
+                                                              }),
+                                                            ),
+                                                          ),
+                                                          downstreamPipeline: Schema.optional(
+                                                            Schema.NullOr(
+                                                              Schema.Struct({
+                                                                status: Schema.optional(
+                                                                  Schema.NullOr(Schema.String),
+                                                                ),
+                                                                path: Schema.optional(
+                                                                  Schema.NullOr(Schema.String),
+                                                                ),
+                                                              }),
+                                                            ),
+                                                          ),
+                                                        }),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              }),
+                                            ),
+                                          ),
+                                        }),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              }),
+                            ),
+                          ),
+                        }),
+                      ),
+                    ),
+                  }),
+                ),
+              ),
+            }),
+          ),
+        ),
+      }),
+    ),
+  ),
+});
+const decodePipelineStagesGraphQl = decodeJsonResult(PipelineStagesGraphQlSchema);
+
+export const PIPELINE_STAGES_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!) {
+  project(fullPath: $fullPath) {
+    id
+    mergeRequest(iid: $iid) {
+      headPipeline {
+        stages(first: 100) {
+          nodes {
+            name
+            status
+            detailedStatus { label detailsPath }
+            jobs(first: 100) {
+              nodes {
+                id
+                name
+                status
+                allowFailure
+                retried
+                webPath
+                detailedStatus { label }
+                downstreamPipeline { status path }
+              }
+              pageInfo { hasNextPage }
+            }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+    }
+  }
+}`;
+
+function pipelineUrl(path: string | null | undefined, origin: string): string | null {
+  const value = trimmed(path);
+  if (value === null) return null;
+  try {
+    const url = new URL(value, origin);
+    return url.origin === origin ? url.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Null means GitLab omitted or only partly paged a pipeline, so the REST aggregate is safer. */
+export function decodePipelineStageChecksJson(
+  raw: string,
+  origin: string,
+): ReadonlyArray<ProviderCheck> | null {
+  const result = decodePipelineStagesGraphQl(raw);
+  if (!Result.isSuccess(result)) return null;
+  const response = result.success;
+  if (response.errors !== undefined && response.errors.length > 0) return null;
+  const project = response.data?.project;
+  const stagesConnection = project?.mergeRequest?.headPipeline?.stages;
+  if (
+    project === undefined ||
+    project === null ||
+    stagesConnection === undefined ||
+    stagesConnection === null ||
+    stagesConnection.pageInfo?.hasNextPage !== false
+  ) {
+    return null;
+  }
+  const projectId = project.id?.match(/^gid:\/\/gitlab\/Project\/([1-9]\d*)$/)?.[1];
+  const stages = stagesConnection.nodes;
+  if (stages === undefined || stages === null) return null;
+  const checks: ProviderCheck[] = [];
+  for (const stage of stages) {
+    if (stage === null) return null;
+    const name = trimmed(stage.name);
+    if (name === null) return null;
+    const jobs = stage.jobs?.nodes;
+    if (jobs === undefined || jobs === null || stage.jobs?.pageInfo?.hasNextPage !== false) {
+      checks.push({
+        name,
+        status: toPipelineStatus(stage.status),
+        description: trimmed(stage.detailedStatus?.label),
+        url: pipelineUrl(stage.detailedStatus?.detailsPath, origin),
+      });
+      continue;
+    }
+    for (const job of jobs) {
+      if (job === null || job.retried === true) continue;
+      const jobName = trimmed(job.name);
+      if (jobName === null) continue;
+      const downstream = job.downstreamPipeline ?? null;
+      const id = job.id?.match(/^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/)?.[1];
+      checks.push({
+        name: `${name} / ${jobName}`,
+        status:
+          job.allowFailure === true
+            ? "neutral"
+            : toPipelineStatus(downstream?.status ?? job.status),
+        description: trimmed(job.detailedStatus?.label),
+        url: pipelineUrl(downstream?.path ?? job.webPath, origin),
+        ...(downstream === null && projectId !== undefined && id !== undefined
+          ? { nativeId: `${projectId}/${id}` }
+          : {}),
+      });
+    }
+  }
+  return checks;
+}
+
 /**
  * GitLab has no per-job check list on a merge request, so its pipeline is reported as the one
  * check. The jobs behind it stay one click away through the pipeline URL.
  */
 function toChecks(
   raw: Schema.Schema.Type<typeof RawMergeRequestSchema>,
-): ReadonlyArray<PullRequestCheck> {
+): ReadonlyArray<ProviderCheck> {
   const pipeline = raw.head_pipeline;
   if (!pipeline) return [];
   return [
@@ -381,6 +616,14 @@ function toDetail(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): GitLab
       return actor === null ? [] : [actor];
     }),
     checks: toChecks(raw),
+    ...(raw.head_pipeline?.id == null || raw.head_pipeline.project_id == null
+      ? {}
+      : {
+          headPipeline: {
+            id: raw.head_pipeline.id,
+            projectId: raw.head_pipeline.project_id,
+          },
+        }),
     viewerCanMerge: raw.user?.can_merge !== false,
     reviewerIds: (raw.reviewers ?? []).flatMap((reviewer) =>
       reviewer.id === undefined ? [] : [reviewer.id],

@@ -45,6 +45,7 @@ const layerManagementDependencies = (
     readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly getSession?: ProviderSessionManager.ProviderSessionManagerV2["Service"]["get"];
     readonly hasReceipt?: boolean;
+    readonly getReceipt?: CommandReceiptStore.CommandReceiptStoreV2["Service"]["getByCommandId"];
     readonly sessionOverrides?: Partial<ProviderSessionManager.ProviderSessionManagerV2["Service"]>;
   } = {},
 ) =>
@@ -56,8 +57,9 @@ const layerManagementDependencies = (
     }),
     ServerSettings.layerTest(options.serverSettings).pipe(Layer.orDie),
     Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
-      getByCommandId: () =>
-        Effect.succeed(options.hasReceipt ? Option.some({} as never) : Option.none()),
+      getByCommandId:
+        options.getReceipt ??
+        (() => Effect.succeed(options.hasReceipt ? Option.some({} as never) : Option.none())),
     }),
   );
 
@@ -764,6 +766,190 @@ it.effect("waitForThread reads the run again only when the run updates", () =>
     expect(result).toMatchObject({ timedOut: false, run: { id: runId, status: "completed" } });
     // The first read plus one for this run's update. The other run caused none.
     expect(reads).toBe(2);
+  }),
+);
+it.effect("waitForThread waits for output only from a run that was asked for one", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:wait-output");
+    const threadId = ThreadId.make("thread:thread-management:wait-output");
+    const askedRunId = RunId.make("run:thread-management:asked-output");
+    const plainRunId = RunId.make("run:thread-management:plain-output");
+    const subscribed = yield* Deferred.make<void>();
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            streamStoredEventsFrom: () =>
+              Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                Stream.drain,
+                Stream.concat(Stream.never),
+              ),
+            getThreadRecords: () =>
+              Effect.succeed({
+                thread: { id: threadId, projectId, deletedAt: null },
+                runs: [
+                  {
+                    id: askedRunId,
+                    status: "completed",
+                    outputSchema: { type: "object" },
+                  },
+                  { id: plainRunId, status: "completed" },
+                ],
+              } as unknown as OrchestrationV2ThreadProjection),
+          }),
+          layerManagementDependencies(),
+        ),
+      ),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+    const asked = yield* service
+      .waitForThread({
+        projectId,
+        threadId,
+        runId: askedRunId,
+        timeoutMs: 60_000,
+        untilOutput: true,
+      })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(subscribed);
+
+    const plain = yield* service.waitForThread({
+      projectId,
+      threadId,
+      runId: plainRunId,
+      timeoutMs: 60_000,
+      untilOutput: true,
+    });
+    expect(plain).toMatchObject({
+      timedOut: false,
+      run: { id: plainRunId, status: "completed" },
+    });
+
+    yield* TestClock.adjust(Duration.millis(60_000));
+    expect(yield* Fiber.join(asked)).toMatchObject({
+      timedOut: true,
+      run: { id: askedRunId, status: "completed" },
+    });
+  }),
+);
+it.effect("submits an owed result from the latest started request and replays it", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management:submit-output");
+    const threadId = ThreadId.make("thread:thread-management:submit-output");
+    const askedRunId = RunId.make("run:thread-management:submit-output:asked");
+    const wakeRunId = RunId.make("run:thread-management:submit-output:wake");
+    const queuedRunId = RunId.make("run:thread-management:submit-output:queued");
+    const cancelledRunId = RunId.make("run:thread-management:submit-output:cancelled");
+    const commandId = CommandId.make("command:thread-management:submit-output");
+    const outputSchema = {
+      type: "object",
+      properties: { head: { type: "string" } },
+      required: ["head"],
+      additionalProperties: false,
+    } as const;
+    const output = { head: "abc" };
+    const submittedAt = "2026-01-01T00:00:00.000Z";
+    let runs: Array<OrchestrationV2Run> = [
+      {
+        id: askedRunId,
+        ordinal: 1,
+        status: "completed",
+        outputSchema,
+      } as unknown as OrchestrationV2Run,
+      { id: wakeRunId, ordinal: 2, status: "running" } as unknown as OrchestrationV2Run,
+      {
+        id: queuedRunId,
+        ordinal: 3,
+        status: "queued",
+        outputSchema,
+      } as unknown as OrchestrationV2Run,
+      {
+        id: cancelledRunId,
+        ordinal: 4,
+        status: "cancelled",
+        startedAt: null,
+        outputSchema,
+      } as unknown as OrchestrationV2Run,
+    ];
+    const receipts = new Set<CommandId>();
+    const storedEvents = new Map<
+      CommandId,
+      ReadonlyArray<{ readonly event: { readonly type: string; readonly runId: RunId } }>
+    >();
+    const submitted: Array<OrchestrationV2ServerCommand> = [];
+    const layerTest = ThreadManagementService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            getThreadEventSequence: () => Effect.succeed(0),
+            getThreadRecords: () =>
+              Effect.sync(
+                () =>
+                  ({
+                    thread: { id: threadId, projectId, deletedAt: null },
+                    runs,
+                  }) as unknown as OrchestrationV2ThreadProjection,
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                const replayed = storedEvents.get(command.commandId);
+                if (replayed !== undefined) return { sequence: 1, storedEvents: replayed } as never;
+                if (command.type !== "run.output.submit") {
+                  return { sequence: 1, storedEvents: [] } as never;
+                }
+                submitted.push(command);
+                const events = [{ event: { type: "run.output-submitted", runId: command.runId } }];
+                storedEvents.set(command.commandId, events);
+                receipts.add(command.commandId);
+                runs = runs.map((run) =>
+                  run.id === command.runId
+                    ? { ...run, output: { value: command.value, submittedAt } }
+                    : run,
+                );
+                return { sequence: 1, storedEvents: events } as never;
+              }),
+          }),
+          layerManagementDependencies({
+            getReceipt: (lookupId) =>
+              Effect.succeed(
+                receipts.has(lookupId)
+                  ? Option.some({ status: "accepted" } as never)
+                  : Option.none(),
+              ),
+          }),
+        ),
+      ),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(layerTest),
+    );
+
+    expect(
+      yield* service.submitRunOutput({ threadId, commandId, json: JSON.stringify(output) }),
+    ).toEqual({ runId: askedRunId });
+    expect(submitted).toMatchObject([
+      { type: "run.output.submit", runId: askedRunId, value: output },
+    ]);
+    expect(
+      yield* service.waitForThread({
+        projectId,
+        threadId,
+        runId: askedRunId,
+        timeoutMs: 60_000,
+        untilOutput: true,
+      }),
+    ).toMatchObject({
+      timedOut: false,
+      run: { id: askedRunId, output: { value: output } },
+    });
+
+    expect(yield* service.submitRunOutput({ threadId, commandId, json: "not valid JSON" })).toEqual(
+      { runId: askedRunId },
+    );
+    expect(submitted).toHaveLength(1);
   }),
 );
 

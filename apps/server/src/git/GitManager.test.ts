@@ -63,6 +63,7 @@ import * as SourceControlProviderRegistry from "../sourceControl/SourceControlPr
 import * as ServerConfig from "../config.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -706,6 +707,7 @@ function makeManager(input?: {
     ProjectionStore.ProjectionStoreV2Error | ProjectStore.ProjectStoreV2Error,
     ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
   >;
+  pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
 }) {
   const { service: fakeGitHubProvider, ghCalls } = createGitHubProviderWithFakeGh(
     input?.ghScenario,
@@ -769,6 +771,7 @@ function makeManager(input?: {
     ),
     layerVcsDriver,
     layerServerSettings,
+    Layer.mock(PullRequestService.PullRequestService)(input?.pullRequests ?? {}),
   ).pipe(Layer.provideMerge(layerSourceControlRegistry), Layer.provideMerge(NodeServices.layer));
   // Built into the test's scope: the manager reads these stores after this returns.
   const layerStores = Layer.merge(ProjectionStore.layer, ProjectStore.layer).pipe(
@@ -4449,6 +4452,216 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ghCalls.some((call) => call.includes("pr create --base main --head feature-create-pr")),
       ).toBe(true);
       expect(ghCalls.some((call) => call.startsWith("pr view "))).toBe(false);
+    }),
+  );
+
+  it.effect("creates a PR from another worktree without pushing the current checkout's HEAD", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const remoteHead = (branch: string) =>
+        runGit(repoDir, ["ls-remote", "origin", `refs/heads/${branch}`]).pipe(
+          Effect.map((result) => result.stdout.split("\t")[0] ?? ""),
+        );
+      const remoteMainBefore = yield* remoteHead("main");
+
+      const siblingDir = NodePath.join(yield* makeTempDir("t3code-git-manager-sibling-"), "wt");
+      yield* runGit(repoDir, ["worktree", "add", "-b", "feature/sibling", siblingDir]);
+      NodeFS.writeFileSync(NodePath.join(siblingDir, "feature.txt"), "feature\n");
+      yield* runGit(siblingDir, ["add", "feature.txt"]);
+      yield* runGit(siblingDir, ["commit", "-m", "Feature commit"]);
+      const siblingHead = (yield* runGit(siblingDir, ["rev-parse", "HEAD"])).stdout.trim();
+      yield* runGit(repoDir, ["branch", "feature/idle", "feature/sibling"]);
+
+      NodeFS.writeFileSync(NodePath.join(repoDir, "main-only.txt"), "main only\n");
+      yield* runGit(repoDir, ["add", "main-only.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Main-only commit"]);
+      const localMainHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+
+      // Two lookups before the create (one per head resolution), then the lookup after it.
+      const { service: github } = createGitHubProviderWithFakeGh({
+        prListSequence: [
+          "[]",
+          "[]",
+          JSON.stringify([
+            {
+              number: 7,
+              title: "Feature PR",
+              url: "https://github.com/acme/web/pull/7",
+              baseRefName: "main",
+              headRefName: "feature/sibling",
+              headRepository: { nameWithOwner: "acme/web" },
+              headRepositoryOwner: { login: "acme" },
+              state: "OPEN",
+            },
+          ]),
+        ],
+      });
+      let requestedDraft = false;
+      let requestedLabels: unknown;
+      const projectId = ProjectId.make("project:git-manager-label-test");
+      const { manager } = yield* makeManager({
+        sourceControlProvider: {
+          ...github,
+          createChangeRequest: (input) => {
+            requestedDraft = input.draft === true;
+            return github.createChangeRequest(input);
+          },
+        },
+        pullRequests: {
+          setLabels: (input) =>
+            Effect.sync(() => {
+              requestedLabels = input;
+            }),
+        },
+      });
+
+      const result = yield* manager.createPullRequest({
+        cwd: repoDir,
+        projectId,
+        headBranch: "feature/sibling",
+        title: "Feature PR",
+        body: "Feature body",
+        draft: true,
+        labels: ["team:frontend"],
+      });
+
+      expect(result).toMatchObject({
+        status: "created",
+        headBranch: "feature/sibling",
+        baseBranch: "main",
+      });
+      expect(result).toMatchObject({ labelsAdded: true });
+      expect(requestedLabels).toMatchObject({
+        projectId,
+        repository: "acme/web",
+        labels: ["team:frontend"],
+        applied: true,
+      });
+      expect(requestedDraft).toBe(true);
+      expect(yield* remoteHead("main")).toBe(remoteMainBefore);
+      expect(yield* remoteHead("feature/sibling")).toBe(siblingHead);
+      expect((yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim()).toBe(localMainHead);
+
+      const idle = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          headBranch: "feature/idle",
+          title: "Idle PR",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(idle.message).toContain("feature/idle is not checked out in any worktree");
+      expect(yield* remoteHead("feature/idle")).toBe("");
+
+      const prefix = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          headBranch: "feature",
+          title: "Prefix PR",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(prefix.message).toContain("no local branch feature.");
+
+      NodeFS.renameSync(siblingDir, `${siblingDir}-moved`);
+      NodeFS.mkdirSync(siblingDir);
+      yield* initRepo(siblingDir);
+      yield* runGit(siblingDir, ["checkout", "-b", "feature/sibling"]);
+      const stale = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          headBranch: "feature/sibling",
+          title: "Stale PR",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      expect(stale.message).toContain("is not a worktree of this repository now");
+    }),
+  );
+
+  it.effect("reports a completed push when opening the pull request fails", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/open-fails"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "feature.txt"), "feature\n");
+      yield* runGit(repoDir, ["add", "feature.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Feature commit"]);
+
+      const { service: github } = createGitHubProviderWithFakeGh({
+        prListSequence: ["[]", "[]", "[]"],
+      });
+      const provider = {
+        ...github,
+        createChangeRequest: (input: Parameters<typeof github.createChangeRequest>[0]) =>
+          Effect.fail(
+            new SourceControlProviderFailure({
+              provider: "github",
+              operation: "createChangeRequest",
+              cwd: input.cwd,
+              reference: input.headSelector,
+              detail: "GitHub refused the pull request.",
+            }),
+          ),
+      };
+      const { manager } = yield* makeManager({ sourceControlProvider: provider });
+
+      const error = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          title: "Feature PR",
+          body: "Feature body",
+        })
+        .pipe(Effect.flip);
+      const remoteFeature = yield* runGit(repoDir, [
+        "ls-remote",
+        "origin",
+        "refs/heads/feature/open-fails",
+      ]);
+
+      expect(error).toMatchObject({
+        _tag: "GitPullRequestNotOpenedError",
+        branch: "feature/open-fails",
+        push: "pushed",
+      });
+      expect(error.message).toContain("Pushed feature/open-fails");
+      expect(remoteFeature.stdout.split("\t")[0]).toBe(
+        (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim(),
+      );
+    }),
+  );
+
+  it.effect("does not push the base branch when creating a pull request", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      const remoteMainBefore = yield* runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]);
+      NodeFS.writeFileSync(NodePath.join(repoDir, "main-only.txt"), "main only\n");
+      yield* runGit(repoDir, ["add", "main-only.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Main-only commit"]);
+
+      const { manager } = yield* makeManager({ ghScenario: { prListSequence: ["[]"] } });
+      const error = yield* manager
+        .createPullRequest({
+          cwd: repoDir,
+          title: "Invalid PR",
+          body: "Body",
+        })
+        .pipe(Effect.flip);
+      const remoteMainAfter = yield* runGit(repoDir, ["ls-remote", "origin", "refs/heads/main"]);
+
+      expect(error.message).toContain("main is the base branch");
+      expect(remoteMainAfter.stdout).toBe(remoteMainBefore.stdout);
     }),
   );
 

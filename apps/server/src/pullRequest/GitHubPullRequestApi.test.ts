@@ -847,6 +847,124 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "reads Actions logs with useful empty-log details and re-runs selected failed jobs",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute.mockImplementation((call) => {
+          if (call.kind !== "rest") return Effect.succeed(output("{}"));
+          if (call.path.endsWith("/actions/jobs/11/logs")) {
+            return Effect.succeed(output("setup\nbuild\nError: boom\n"));
+          }
+          if (call.path.endsWith("/actions/jobs/12/logs")) {
+            return Effect.fail(
+              new GitHubApi.GitHubApiNotFoundError({
+                host: "github.com",
+                operation: "readCheckLog",
+              }),
+            );
+          }
+          if (call.path.endsWith("/actions/check-runs/12")) {
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  conclusion: "failure",
+                  output: { title: "Unit failed", summary: "The assertion failed." },
+                }),
+              ),
+            );
+          }
+          if (call.path.endsWith("/actions/check-runs/12/annotations?per_page=50")) {
+            return Effect.succeed(
+              output(encodeJson([{ annotation_level: "failure", message: "assertion" }])),
+            );
+          }
+          if (call.path.endsWith("/actions/jobs/13/logs")) {
+            return Effect.succeed(output(`x😀${"x".repeat(31_999)}`));
+          }
+          if (/\/actions\/jobs\/(?:11|12)$/.test(call.path)) {
+            return Effect.succeed(output('{"run_id":10}'));
+          }
+          if (call.path.endsWith("/actions/runs/10/jobs?filter=latest&per_page=100")) {
+            return Effect.succeed(
+              output(
+                encodeJson({
+                  total_count: 2,
+                  jobs: [
+                    { id: 11, conclusion: "failure" },
+                    { id: 12, conclusion: "cancelled" },
+                  ],
+                }),
+              ),
+            );
+          }
+          return Effect.succeed(output("{}"));
+        });
+        const api = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+        const job = (id: number) => ({
+          name: `job ${id}`,
+          url: `https://github.com/octo/repo/actions/runs/10/job/${id}`,
+        });
+        const external = { name: "Vercel", url: "https://vercel.com/octo/repo/deployments/1" };
+        const logs = yield* api.readCheckLogs({
+          host: "github.com",
+          repository: "octo/repo",
+          checks: [
+            job(11),
+            job(12),
+            { name: "large", url: "https://github.com/octo/repo/actions/runs/30/job/13" },
+            external,
+          ],
+          tailLines: 2,
+        });
+        expect(logs.slice(0, 2)).toEqual([
+          {
+            name: "job 11",
+            url: job(11).url,
+            log: "build\nError: boom",
+            truncated: true,
+            detail: null,
+          },
+          {
+            name: "job 12",
+            url: job(12).url,
+            log: null,
+            truncated: false,
+            detail: "Conclusion: failure\nUnit failed\nThe assertion failed.\nfailure: assertion",
+          },
+        ]);
+        expect(logs.at(-1)).toMatchObject({
+          name: "Vercel",
+          log: null,
+          detail: expect.any(String),
+        });
+        const [large] = yield* api.readCheckLogs({
+          host: "github.com",
+          repository: "octo/repo",
+          checks: [{ name: "large", url: "https://github.com/octo/repo/actions/runs/30/job/13" }],
+          tailLines: 5,
+        });
+        expect(large?.log?.length).toBe(31_999);
+        expect(large?.truncated).toBe(true);
+
+        const reruns = yield* api.rerunChecks({
+          host: "github.com",
+          repository: "octo/repo",
+          checks: [job(11), job(12), external],
+        });
+        expect(reruns.map(({ name, rerun }) => [name, rerun])).toEqual([
+          ["job 11", true],
+          ["job 12", true],
+          ["Vercel", false],
+        ]);
+        expect(
+          mockedExecute.mock.calls.flatMap(([call]) =>
+            call.kind === "rest" && call.method === "POST" ? [call.path] : [],
+          ),
+        ).toEqual(["repos/octo/repo/actions/runs/10/rerun-failed-jobs"]);
+      }),
+  );
+
   it.effect("fingerprints watched pull requests on one host in one read", () =>
     Effect.gen(function* () {
       const node = (comments: number) => ({
@@ -2283,7 +2401,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       expect(variablesOf("mergePullRequest(")).toEqual([
-        { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
+        { input: { pullRequestId: "PR_7", expectedHeadOid: "abc123", mergeMethod: "SQUASH" } },
       ]);
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
     }),
@@ -2358,7 +2476,13 @@ layer("GitHubPullRequestApi.layer", (it) => {
       expect(variablesOf("query PullRequestMergeMessage")[0]?.["method"]).toBe("MERGE");
       // A merge queue takes the pull request through auto-merge, with its own message.
       expect(variablesOf(queued ? "enablePullRequestAutoMerge(" : "mergePullRequest(")).toEqual([
-        { input: { pullRequestId: "PR_7", mergeMethod: "MERGE" } },
+        {
+          input: {
+            pullRequestId: "PR_7",
+            mergeMethod: "MERGE",
+            expectedHeadOid: "abc123",
+          },
+        },
       ]);
     }),
   );
@@ -2409,7 +2533,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
       expect(variablesOf("query PullRequestMergeMessage")).toEqual([]);
       expect(variablesOf("mergePullRequest(")).toEqual([
-        { input: { pullRequestId: "PR_7", mergeMethod: "REBASE" } },
+        { input: { pullRequestId: "PR_7", mergeMethod: "REBASE", expectedHeadOid: "abc123" } },
       ]);
     }),
   );
@@ -2459,8 +2583,20 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([
-        { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
-        { input: { pullRequestId: "PR_7", mergeMethod: "MERGE" } },
+        {
+          input: {
+            pullRequestId: "PR_7",
+            mergeMethod: "SQUASH",
+            expectedHeadOid: "abc123",
+          },
+        },
+        {
+          input: {
+            pullRequestId: "PR_7",
+            mergeMethod: "MERGE",
+            expectedHeadOid: "abc123",
+          },
+        },
       ]);
       expect(variablesOf("mergePullRequest(")).toEqual([]);
     }),
@@ -2481,7 +2617,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
       });
 
       expect(variablesOf("mergePullRequest(")).toEqual([
-        { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH" } },
+        { input: { pullRequestId: "PR_7", mergeMethod: "SQUASH", expectedHeadOid: "abc123" } },
       ]);
       expect(variablesOf("enablePullRequestAutoMerge(")).toEqual([]);
     }),

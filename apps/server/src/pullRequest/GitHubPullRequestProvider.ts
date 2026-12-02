@@ -619,10 +619,31 @@ export const make = Effect.gen(function* () {
           ...(input.expectedStackHeads === undefined
             ? {}
             : { expectedStackHeads: input.expectedStackHeads }),
+          ...(input.expectedHeadSha === undefined
+            ? {}
+            : { expectedHeadSha: input.expectedHeadSha }),
           ...(input.mergeMethod === undefined ? {} : { mergeMethod: input.mergeMethod }),
           ...(input.updateMethod === undefined ? {} : { updateMethod: input.updateMethod }),
         })
         .pipe(Effect.mapError(fail("runAction"))),
+    getCheckLogs: (input) =>
+      cli
+        .readCheckLogs({
+          repository: input.repository,
+          host: input.host,
+          checks: input.checks,
+          tailLines: input.tailLines,
+        })
+        .pipe(Effect.mapError(fail("getCheckLogs"))),
+
+    rerunChecks: (input) =>
+      cli
+        .rerunChecks({
+          repository: input.repository,
+          host: input.host,
+          checks: input.checks,
+        })
+        .pipe(Effect.mapError(fail("rerunChecks"))),
 
     updateChangeRequest: (input) =>
       cli

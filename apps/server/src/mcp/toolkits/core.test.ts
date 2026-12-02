@@ -36,6 +36,9 @@ import * as SecretRequests from "../../secrets/SecretRequests.ts";
 import * as ScheduledTaskService from "../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
+import * as GitManager from "../../git/GitManager.ts";
+import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
@@ -68,6 +71,7 @@ const declaredFailure = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 import { PullRequestsToolkit } from "./pullRequests/tools.ts";
+import { AgentPullRequestsToolkit } from "./pullRequests/agentTools.ts";
 import { HtmlToolkit } from "./html/tools.ts";
 import {
   resolveT3McpToolDefinition,
@@ -91,6 +95,7 @@ it("publishes unique tool names with reference-free object-root inputs", () => {
     PreviewControlsToolkit,
     DeviceToolkit,
     PullRequestsToolkit,
+    AgentPullRequestsToolkit,
     HtmlToolkit,
   ]) {
     for (const tool of Object.values(toolkit.tools)) {
@@ -142,6 +147,38 @@ const client = McpSchema.McpServerClient.of({
   },
   getClient: Effect.die("unused"),
 });
+
+it.effect("registers PR agent tools behind the pull-requests capability", () =>
+  Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    expect(server.tools.some(({ tool }) => tool.name === "pull_request_read")).toBe(true);
+    expect(server.tools.some(({ tool }) => tool.name === "ci_rerun")).toBe(true);
+    const result = yield* server.callTool({ name: "pull_request_read", arguments: {} }).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, {
+        ...scope,
+        capabilities: new Set<never>(),
+      }),
+      Effect.provideService(McpSchema.McpServerClient, client),
+    );
+    expect(result.isError).toBe(true);
+  }).pipe(
+    Effect.provide(
+      McpHttpServer.layerPullRequestAgentsToolkit.pipe(
+        Layer.provideMerge(McpServer.McpServer.layer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(McpToolAccessTestkit.liveThreadsLayer),
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.mock(Orchestrator.OrchestratorV2)({}),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(PullRequestService.PullRequestService)({}),
+            Layer.mock(GitManager.GitManager)({}),
+          ),
+        ),
+      ),
+    ),
+  ),
+);
 
 it.effect("checks capability through the production registration", () =>
   Effect.gen(function* () {

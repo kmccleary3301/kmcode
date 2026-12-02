@@ -149,6 +149,70 @@ it.effect("refreshes checks without permissions or comparison reads", () =>
   }),
 );
 
+it.effect("forwards check log and rerun requests to the GitHub API", () =>
+  Effect.gen(function* () {
+    const received: Array<unknown> = [];
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          readCheckLogs: (input) =>
+            Effect.sync(() => {
+              received.push(["logs", input]);
+              return [
+                {
+                  name: "unit",
+                  url: "https://github.com/acme/web/actions/runs/10/job/11",
+                  log: "failed",
+                  truncated: false,
+                  detail: null,
+                },
+              ];
+            }),
+          rerunChecks: (input) =>
+            Effect.sync(() => {
+              received.push(["rerun", input]);
+              return [{ name: "unit", rerun: true, detail: null }];
+            }),
+        }),
+      ),
+    );
+    const reference = {
+      cwd: "/w",
+      repository: "acme/web",
+      host: "github.com",
+      number: 7,
+      checks: [
+        {
+          name: "unit",
+          url: "https://github.com/acme/web/actions/runs/10/job/11",
+        },
+      ],
+    };
+
+    expect(provider.getCheckLogs).toBeDefined();
+    expect(provider.rerunChecks).toBeDefined();
+    if (provider.getCheckLogs === undefined || provider.rerunChecks === undefined) {
+      return yield* Effect.die("GitHub check actions were not implemented");
+    }
+    yield* provider.getCheckLogs({ ...reference, tailLines: 50 });
+    yield* provider.rerunChecks(reference);
+
+    expect(received).toEqual([
+      [
+        "logs",
+        {
+          host: "github.com",
+          repository: "acme/web",
+          checks: reference.checks,
+          tailLines: 50,
+        },
+      ],
+      // Re-runs address jobs, not the pull request, so the number is not forwarded.
+      ["rerun", { host: "github.com", repository: "acme/web", checks: reference.checks }],
+    ]);
+  }),
+);
+
 it.effect("uses one narrow read for a linked pull request summary", () =>
   Effect.gen(function* () {
     let summaryReads = 0;

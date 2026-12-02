@@ -41,6 +41,7 @@ import {
   OrchestrationV2ThreadActivitySummary,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2ThreadLaunchInput,
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2ThreadLiveItem,
   OrchestrationV2ThreadShell,
@@ -1640,4 +1641,27 @@ describe("latestProviderTurnForAttempt", () => {
     expect(latestProviderTurnForAttempt(turns, RunAttemptId.make("goal-attempt"))?.id).toBe("last");
     expect(latestProviderTurnForAttempt(turns, null)).toBeUndefined();
   });
+});
+
+it("accepts a structured output schema on the initial RPC launch message", () => {
+  const decode = Schema.decodeSync(OrchestrationV2ThreadLaunchInput);
+  const outputSchema = { type: "object", required: ["verdict"] };
+  const launch = decode({
+    commandId: CommandId.make("command:typed-output-rpc"),
+    projectId: ProjectId.make("project:typed-output-rpc"),
+    title: "Structured output",
+    modelSelection: {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5-codex",
+    },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    workspaceStrategy: { type: "root" },
+    initialMessage: {
+      text: "Review the change",
+      attachments: [],
+      outputSchema,
+    },
+  });
+  expect(launch.initialMessage?.outputSchema).toEqual(outputSchema);
 });

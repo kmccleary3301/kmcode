@@ -444,7 +444,12 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
 const ORCHESTRATOR_MCP_THREAD_BROADCAST_MAX_THREADS = 32;
-const OrchestratorMcpThreadSendMode = Schema.Literals(["auto", "queue", "steer", "restart"]).annotate({
+const OrchestratorMcpThreadSendMode = Schema.Literals([
+  "auto",
+  "queue",
+  "steer",
+  "restart",
+]).annotate({
   description:
     "`auto` is recommended. Keep `queue` accepted for cached schemas. For an agent caller with a sender thread, it behaves like `auto`: it starts an idle target immediately, steers a running target when its provider turn is running and active steering is supported, and otherwise queues after active work. Other `queue` calls keep queue-after-active behavior. `steer` updates a running turn; `restart` interrupts it.",
 });
@@ -471,6 +476,13 @@ export const OrchestratorMcpFailureCode = Schema.Literals([
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
+  /** Ask the provider to return a value matching this JSON Schema. */
+  outputSchema: Schema.optional(
+    Schema.Record(Schema.String, Schema.Json).annotate({
+      description:
+        "JSON Schema for a result this run must return as data, read back as `output` from `t3_thread_wait`. Never steers.",
+    }),
+  ),
   mode: Schema.optional(OrchestratorMcpThreadSendMode),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
 });
@@ -523,6 +535,8 @@ export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   threadId: ThreadId,
   runId: Schema.optional(RunId),
   timeoutMs: Schema.optional(Schema.Number),
+  /** Keep waiting after the run ends until it submits the requested result. */
+  untilOutput: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadWaitInput = typeof OrchestratorMcpThreadWaitInput.Type;
 
@@ -531,6 +545,7 @@ export const OrchestratorMcpThreadWaitResult = Schema.Struct({
   runId: Schema.NullOr(RunId),
   status: OrchestratorMcpThreadStatus,
   timedOut: Schema.Boolean,
+  output: Schema.optional(Schema.Json),
 });
 export type OrchestratorMcpThreadWaitResult = typeof OrchestratorMcpThreadWaitResult.Type;
 

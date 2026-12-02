@@ -430,7 +430,7 @@ describe("GitHubSourceControlProvider.getChangeRequest", () => {
 });
 
 describe("GitHubSourceControlProvider writes", () => {
-  it.effect("creates a cross-repository pull request with an owner:branch head", () => {
+  it.effect("creates a draft cross-repository pull request with an owner:branch head", () => {
     const requests: Array<GitHubApi.GitHubRestInput> = [];
     const { layer } = harness({
       remotes: remotesOutput(
@@ -456,6 +456,7 @@ describe("GitHubSourceControlProvider writes", () => {
         headSelector: "me:feature",
         title: "Title",
         bodyFile,
+        draft: true,
       });
       assert.strictEqual(requests[0]!.method, "POST");
       assert.strictEqual(requests[0]!.path, "repos/acme/web/pulls");
@@ -467,6 +468,7 @@ describe("GitHubSourceControlProvider writes", () => {
         title: "Title",
         body: "Body",
         maintainer_can_modify: true,
+        draft: true,
       });
     }).pipe(Effect.provide(Layer.merge(layer, NodeServices.layer)), Effect.scoped);
   });

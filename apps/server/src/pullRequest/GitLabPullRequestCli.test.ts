@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { afterEach, assert, expect, it, vi } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,6 +17,7 @@ const layer = it.layer(
         execute: mockedExecute,
       }),
     ),
+    Layer.provide(NodeCrypto.layer),
   ),
 );
 
@@ -420,6 +422,70 @@ layer("GitLabPullRequestCli.layer", (it) => {
         "--yes",
         "--squash",
       ]);
+    }),
+  );
+  it.effect("pins a merge to the reviewed head", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                diff_refs: { base_sha: "base", head_sha: "head", start_sha: "start" },
+              }),
+            ),
+          ),
+        )
+        .mockReturnValueOnce(Effect.succeed(output("")));
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      yield* cli.runMergeRequestAction({
+        cwd: "/w",
+        repository: "acme/web",
+        number: 7,
+        action: "merge",
+        expectedHeadSha: "head",
+      });
+
+      expect(argsOfCall(1)).toEqual([
+        "mr",
+        "merge",
+        "7",
+        "--repo",
+        "acme/web",
+        "--auto-merge=false",
+        "--yes",
+        "--sha",
+        "head",
+      ]);
+    }),
+  );
+
+  it.effect("refuses to merge when the reviewed GitLab head moved", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            JSON.stringify({
+              diff_refs: { base_sha: "base", head_sha: "new-head", start_sha: "start" },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const error = yield* Effect.flip(
+        cli.runMergeRequestAction({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          action: "merge",
+          expectedHeadSha: "old-head",
+        }),
+      );
+
+      assert.strictEqual(error._tag, "GitLabMutationRefusedError");
+      assert.strictEqual(mockedExecute.mock.calls.length, 1);
     }),
   );
 
@@ -1082,12 +1148,14 @@ layer("GitLabPullRequestCli.layer", (it) => {
         repository: "acme/web",
         number: 7,
         verdict: "approve",
+        expectedHeadSha: "head",
         body: "Looks right.",
         comments: [
           {
             path: "src/b.ts",
             oldPath: "src/a.ts",
             position: { kind: "deleted", oldLine: 4 },
+            startPosition: { kind: "deleted", oldLine: 2 },
             body: "why remove?",
           },
         ],
@@ -1108,11 +1176,24 @@ layer("GitLabPullRequestCli.layer", (it) => {
           old_path: "src/a.ts",
           new_path: "src/b.ts",
           old_line: 4,
+          line_range: {
+            start: {
+              line_code: expect.stringMatching(/^[a-f0-9]{40}_2_0$/),
+              type: "old",
+              old_line: 2,
+            },
+            end: {
+              line_code: expect.stringMatching(/^[a-f0-9]{40}_4_0$/),
+              type: "old",
+              old_line: 4,
+            },
+          },
         },
       });
       expect(argsOfCall(2)[1]).toContain("/notes");
       // The verdict goes last, so a review that failed part-way is never an approval.
       expect(argsOfCall(3)[1]).toContain("/approve");
+      expect(JSON.parse(callAt(3).stdin ?? "")).toEqual({ sha: "head" });
     }),
   );
 
@@ -1684,6 +1765,109 @@ layer("GitLabPullRequestCli.layer", (it) => {
       );
 
       expect(result).toMatchObject({ _tag: "Failure", failure: error });
+    }),
+  );
+  it.effect("reads and retries GitLab pipeline jobs from the native job ids", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              mergeRequestJson({
+                head_pipeline: {
+                  id: 22,
+                  project_id: 7,
+                  status: "failed",
+                  web_url: "https://gitlab.com/acme/web/-/pipelines/22",
+                },
+              }),
+            ),
+          ),
+        )
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                data: {
+                  project: {
+                    id: "gid://gitlab/Project/7",
+                    mergeRequest: {
+                      headPipeline: {
+                        stages: {
+                          pageInfo: { hasNextPage: false },
+                          nodes: [
+                            {
+                              name: "test",
+                              status: "FAILED",
+                              detailedStatus: {
+                                label: "Failed",
+                                detailsPath: "/acme/web/-/pipelines/22#test",
+                              },
+                              jobs: {
+                                pageInfo: { hasNextPage: false },
+                                nodes: [
+                                  {
+                                    id: "gid://gitlab/Ci::Build/31",
+                                    name: "unit",
+                                    status: "FAILED",
+                                    allowFailure: false,
+                                    retried: false,
+                                    webPath: "/acme/web/-/jobs/31",
+                                    detailedStatus: { label: "Failed" },
+                                  },
+                                  {
+                                    name: "external",
+                                    status: "SUCCESS",
+                                    retried: false,
+                                    webPath: "/acme/web/-/jobs/external",
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        },
+                      },
+                    },
+                  },
+                },
+              }),
+            ),
+          ),
+        )
+        .mockReturnValueOnce(Effect.succeed(output("line one\nline two\n")))
+        .mockReturnValueOnce(Effect.succeed(output("")));
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const detail = yield* cli.getMergeRequestDetail({
+        cwd: "/w",
+        repository: "acme/web",
+        number: 7,
+      });
+      const logs = yield* cli.readCheckLogs({
+        cwd: "/w",
+        checks: detail.checks,
+        tailLines: 1,
+      });
+      const reruns = yield* cli.rerunChecks({ cwd: "/w", checks: detail.checks });
+
+      expect(detail.checks).toMatchObject([
+        { name: "test / unit", nativeId: "7/31", status: "failure" },
+        { name: "test / external", status: "success" },
+      ]);
+      expect(logs).toMatchObject([
+        { name: "test / unit", log: "line two", truncated: true, detail: null },
+        {
+          name: "test / external",
+          log: null,
+          truncated: false,
+          detail: "This check does not identify a native GitLab job.",
+        },
+      ]);
+      expect(reruns).toMatchObject([
+        { name: "test / unit", rerun: true, detail: null },
+        { name: "test / external", rerun: false, detail: "This check is not a native GitLab job." },
+      ]);
+      expect(argsOfCall(2)[1]).toBe("projects/7/jobs/31/trace");
+      expect(argsOfCall(3)).toEqual(["api", "projects/7/jobs/31/retry", "--method", "POST"]);
     }),
   );
 });

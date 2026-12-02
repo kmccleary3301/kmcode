@@ -29,6 +29,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { expandHomePathWith } from "../pathExpansion.ts";
 import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -39,6 +40,7 @@ import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 const WAIT_SLICE_MS = 15_000;
 const READ_PAGE_LIMIT = 100;
 const TITLE_MAX_CHARS = 80;
+const outputSchemaObject = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json));
 
 export class ThreadServerNotRunningError extends Schema.TaggedError<ThreadServerNotRunningError>()(
   "ThreadServerNotRunningError",
@@ -258,6 +260,21 @@ const readMessageArgument = Effect.fn("cli.thread.readMessage")(function* (argum
   return text;
 });
 
+export const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(function* (
+  requested: Option.Option<string>,
+) {
+  if (Option.isNone(requested)) return undefined;
+  const filePath = expandHomePathWith(requested.value, yield* Path.Path);
+  const fileSystem = yield* FileSystem.FileSystem;
+  const usageError = new ThreadUsageError({
+    detail: `--output-schema must point to a readable JSON object schema file: ${requested.value}`,
+  });
+  return yield* fileSystem.readFileString(filePath).pipe(
+    Effect.flatMap(Schema.decodeUnknownEffect(outputSchemaObject)),
+    Effect.mapError(() => usageError),
+  );
+});
+
 const listAllProjects = Effect.fn("cli.thread.listAllProjects")(function* (tools: ThreadTools) {
   const projects: Array<(typeof ProjectListResult.Type)["projects"][number]> = [];
   let cursor: number | null = 0;
@@ -432,6 +449,7 @@ type WaitOutcome =
       readonly type: "ended";
       readonly runId: RunId | null;
       readonly status: OrchestratorMcpThreadStatus;
+      readonly output?: Schema.Json;
     }
   | { readonly type: "needs_input" };
 
@@ -443,11 +461,21 @@ export const waitForRun = Effect.fn("cli.thread.waitForRun")(function* (
   tools: ThreadTools,
   threadId: ThreadId,
   runId: RunId,
+  untilOutput = false,
 ) {
   const waitSlice = (timeoutMs: number) =>
-    tools.call("t3_thread_wait", { threadId, runId, timeoutMs }, OrchestratorMcpThreadWaitResult);
+    tools.call(
+      "t3_thread_wait",
+      { threadId, runId, timeoutMs, ...(untilOutput ? { untilOutput: true } : {}) },
+      OrchestratorMcpThreadWaitResult,
+    );
   const ended = (waited: OrchestratorMcpThreadWaitResult) =>
-    ({ type: "ended", runId: waited.runId, status: waited.status }) satisfies WaitOutcome;
+    ({
+      type: "ended",
+      runId: waited.runId,
+      status: waited.status,
+      ...(waited.output === undefined ? {} : { output: waited.output }),
+    }) satisfies WaitOutcome;
   while (true) {
     const waited = yield* waitSlice(WAIT_SLICE_MS);
     if (!waited.timedOut) return ended(waited);
@@ -477,9 +505,10 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly json: boolean;
+    readonly untilOutput?: boolean;
   },
 ) {
-  const outcome = yield* waitForRun(tools, input.threadId, input.runId);
+  const outcome = yield* waitForRun(tools, input.threadId, input.runId, input.untilOutput);
   const runId = outcome.type === "ended" ? (outcome.runId ?? input.runId) : input.runId;
   const status = outcome.type === "ended" ? outcome.status : "waiting";
   const reply =
@@ -491,7 +520,16 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
       ? null
       : yield* runResultText(tools, input.threadId, runId, "error");
   if (input.json) {
-    yield* printJson({ threadId: input.threadId, runId, status, reply, error });
+    yield* printJson({
+      threadId: input.threadId,
+      runId,
+      status,
+      reply,
+      error,
+      ...(outcome.type === "ended" && outcome.output !== undefined
+        ? { output: outcome.output }
+        : {}),
+    });
   } else if (reply !== null) {
     yield* Console.log(reply);
   }
@@ -540,6 +578,10 @@ const waitFlag = Flag.Boolean("wait").pipe(
     "Wait for the agent to finish and print its reply. Exits 1 if the run fails and 2 if it waits for an answer.",
   ),
   Flag.withDefault(false),
+);
+const outputSchemaFlag = Flag.String("output-schema").pipe(
+  Flag.withDescription("JSON Schema file for the agent's structured result."),
+  Flag.optional,
 );
 const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
@@ -619,11 +661,13 @@ const threadStartCommand = Command.make("start", {
   ),
   wait: waitFlag,
   json: jsonFlag,
+  outputSchema: outputSchemaFlag,
 }).pipe(
   Command.withDescription("Start a thread in a project and print its id."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const message = yield* readMessageArgument(flags.message);
+      const outputSchema = yield* readOutputSchema(flags.outputSchema);
       const workspaceStrategy = yield* launchWorkspaceStrategy(flags);
       if (Option.isSome(flags.provider) !== Option.isSome(flags.model)) {
         return yield* new ThreadUsageError({ detail: "--provider and --model go together." });
@@ -641,6 +685,7 @@ const threadStartCommand = Command.make("start", {
               projectId: project.id,
               title,
               message,
+              ...(outputSchema === undefined ? {} : { outputSchema }),
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),
               ...(Option.isSome(flags.provider) && Option.isSome(flags.model)
                 ? {
@@ -659,6 +704,7 @@ const threadStartCommand = Command.make("start", {
               threadId: launched.threadId,
               runId: launched.runId,
               json: flags.json,
+              untilOutput: outputSchema !== undefined,
             });
           }
           yield* flags.json ? printJson(launched) : Console.log(launched.threadId);
@@ -674,6 +720,7 @@ const threadSendCommand = Command.make("send", {
   message: messageArgument,
   wait: waitFlag,
   json: jsonFlag,
+  outputSchema: outputSchemaFlag,
 }).pipe(
   Command.withDescription(
     "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted.",
@@ -682,16 +729,27 @@ const threadSendCommand = Command.make("send", {
     Effect.gen(function* () {
       const threadId = yield* decodeThreadId(flags.thread);
       const message = yield* readMessageArgument(flags.message);
+      const outputSchema = yield* readOutputSchema(flags.outputSchema);
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.send")(function* (tools) {
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "auto" },
+            {
+              threadId,
+              message,
+              mode: outputSchema === undefined ? "auto" : "queue",
+              ...(outputSchema === undefined ? {} : { outputSchema }),
+            },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait) {
-            return yield* finishRun(tools, { threadId, runId: sent.runId, json: flags.json });
+            return yield* finishRun(tools, {
+              threadId,
+              runId: sent.runId,
+              json: flags.json,
+              untilOutput: outputSchema !== undefined,
+            });
           }
           yield* flags.json
             ? printJson(sent)

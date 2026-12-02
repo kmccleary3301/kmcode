@@ -191,6 +191,8 @@ Use **Link pull request** in the command palette or **Linked pull requests** pan
 pull request link in the conversation. Creating a pull request from Git actions links it automatically.
 Agents can link their pull requests with the `link_pull_request` tool.
 
+Agents can read, list, create, update, respond to, review, and merge pull requests with the PR MCP tools. `pull_request_read` returns a compact summary by default; use `include` for the body, checks, review threads, comments, or diff. `pull_request_create` accepts labels, `ci_logs` reads failing check output, and `ci_rerun` starts checks again.
+
 Use **Link this PR** in a branch-detected badge's tooltip to keep it with the thread. From a review
 on the Pull Requests page, **Link to thread** lets you search for an active thread. The review header
 also lists the threads that link to it, including archived threads, so you can return to their context.
@@ -231,6 +233,8 @@ The Pull Requests page shows each PR's position in its GitHub stack. Open the st
 review to navigate its layers. **Merge stack** submits the selected pull request and every unmerged
 layer below it to GitHub together, respecting branch rules and merge queues. The confirmation shows
 the scope and merge strategy. GitHub rebases the remaining stack after merging.
+
+Agents can merge a stack with `pull_request_merge` and `stack: true`; they must pass the `expectedHeadSha` returned by `pull_request_read` so the merge applies only to the reviewed commit.
 
 **Rebase stack** updates remote branches from bottom to top without changing your local checkout.
 It can rewrite history and restart checks. If a layer fails, earlier updates remain; resolve that

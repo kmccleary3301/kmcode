@@ -451,6 +451,33 @@ export function summarizeT3ToolCalls(
         `linked pull requests${selected.length === 1 ? "" : ` ${times}`}`,
       );
       break;
+    case "read-pr":
+      label = phrase("Read", "read", quantity(selected.length, "pull request"));
+      break;
+    case "list-repo-prs":
+      label = phrase("Listed", "list", `repository pull requests ${times}`);
+      break;
+    case "create-pr":
+      label = phrase("Opened", "open", quantity(selected.length, "pull request"));
+      break;
+    case "update-pr":
+      label = phrase("Updated", "update", quantity(selected.length, "pull request"));
+      break;
+    case "respond-pr":
+      label = phrase("Responded to", "respond to", quantity(selected.length, "pull request"));
+      break;
+    case "review-pr":
+      label = phrase("Reviewed", "review", quantity(selected.length, "pull request"));
+      break;
+    case "ci-logs":
+      label = phrase("Read", "read", `CI logs ${times}`);
+      break;
+    case "ci-rerun":
+      label = phrase("Re-ran", "re-run", quantity(selected.length, "check"));
+      break;
+    case "merge-pr":
+      label = phrase("Merged", "merge", quantity(selected.length, "pull request"));
+      break;
     case "browser":
       label = phrase("Used", "use", `browser ${times}`);
       break;

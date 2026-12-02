@@ -57,6 +57,7 @@ import {
   pendingRestartCancelledBackgroundWork,
   restartCancelledBackgroundWorkNote,
 } from "./RestartBackgroundNote.ts";
+import * as RunOutput from "./runOutput.ts";
 
 export class ProviderTurnStartError extends Schema.TaggedError<ProviderTurnStartError>()(
   "ProviderTurnStartError",
@@ -1029,7 +1030,7 @@ export const layer: Layer.Layer<
       const routableSubagents = projection.subagents.filter((subagent) =>
         RunExecutionService.canRouteRelatedSubagent(subagent.status),
       );
-      const userText = projectComposerContextForProvider({
+      const messageText = projectComposerContextForProvider({
         text: message.text,
         records: message.context?.records ?? [],
       });
@@ -1040,6 +1041,10 @@ export const layer: Layer.Layer<
         session.providerSession.capabilities,
       );
       const goalCommand = goalDriver && isGoalCommandMessage(message);
+      const userText =
+        run.outputSchema === undefined || goalCommand || RunOutput.isProviderCommand(message)
+          ? messageText
+          : `${messageText}\n\n${RunOutput.outputInstructions(run.outputSchema)}`;
       // Delivered once: this run's provider turn marks the work as told. A
       // restart continuation is prompted by its own text or resumes natively.
       const noteContinuation = isRestartNoteContinuation(

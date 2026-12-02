@@ -96,3 +96,34 @@ it.effect("refuses thread-owned capabilities to a caller signed in from outside 
     expect(error.threadId).toBeUndefined();
   });
 });
+
+it.effect("hides thread-bound tools from callers outside a thread", () =>
+  Effect.gen(function* () {
+    const caller = (
+      thread: McpInvocationContext.McpThreadCaller | undefined,
+      client: McpInvocationContext.McpInvocationScope["client"],
+    ) => {
+      const invocation: McpInvocationContext.McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment-1"),
+        requestNamespace: "mcp:caller",
+        thread,
+        client,
+        capabilities: new Set(),
+        issuedAt: 1,
+      };
+      return Effect.sync(() => McpInvocationContext.hiddenFromOutsideClients()).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+      );
+    };
+    const providerThread = {
+      threadId: ThreadId.make("thread-1"),
+      providerSessionId: "provider-session-1",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+    };
+
+    expect(yield* caller(undefined, { sessionId: "session-1", label: "CLI", access: "auto" })).toBe(
+      false,
+    );
+    expect(yield* caller(providerThread, undefined)).toBe(true);
+  }),
+);

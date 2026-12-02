@@ -1244,11 +1244,14 @@ export const UPDATE_REVIEW_COMMENT_GRAPHQL_MUTATION = `mutation($commentId: ID!,
 const ReviewSubmissionSchema = Schema.Struct({
   event: Schema.Literals(["COMMENT", "APPROVE", "REQUEST_CHANGES"]),
   body: Schema.String,
+  commit_id: Schema.optional(Schema.String),
   comments: Schema.Array(
     Schema.Struct({
       path: Schema.String,
       line: Schema.Int,
       side: Schema.Literals(["LEFT", "RIGHT"]),
+      start_line: Schema.optional(Schema.Int),
+      start_side: Schema.optional(Schema.Literals(["LEFT", "RIGHT"])),
       body: Schema.String,
     }),
   ),
@@ -1296,15 +1299,27 @@ export function buildReviewSubmission(input: {
   readonly verdict: PullRequestReviewVerdict;
   readonly body: string;
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
+  readonly expectedHeadSha?: string;
 }): typeof ReviewSubmissionSchema.Type {
   return {
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
-    comments: input.comments.map((comment) => ({
-      path: comment.path,
-      ...gitHubReviewPosition(comment.position),
-      body: comment.body,
-    })),
+    ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
+    comments: input.comments.map((comment) => {
+      const end = gitHubReviewPosition(comment.position);
+      const start =
+        comment.startPosition === undefined
+          ? undefined
+          : gitHubReviewPosition(comment.startPosition);
+      return {
+        path: comment.path,
+        ...end,
+        ...(start !== undefined && (start.line !== end.line || start.side !== end.side)
+          ? { start_line: start.line, start_side: start.side }
+          : {}),
+        body: comment.body,
+      };
+    }),
   };
 }
 

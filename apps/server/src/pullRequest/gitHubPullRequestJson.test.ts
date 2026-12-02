@@ -1488,10 +1488,12 @@ describe("review submission payload", () => {
     const payload = buildReviewSubmission({
       verdict: "request-changes",
       body: "Two things.",
+      expectedHeadSha: "reviewed-head",
       comments: [
         {
           path: "src/a.ts",
           position: { kind: "added", newLine: 12 },
+          startPosition: { kind: "added", newLine: 9 },
           body: "rename this",
         },
         {
@@ -1504,8 +1506,16 @@ describe("review submission payload", () => {
     expect(payload).toEqual({
       event: "REQUEST_CHANGES",
       body: "Two things.",
+      commit_id: "reviewed-head",
       comments: [
-        { path: "src/a.ts", line: 12, side: "RIGHT", body: "rename this" },
+        {
+          path: "src/a.ts",
+          line: 12,
+          side: "RIGHT",
+          start_line: 9,
+          start_side: "RIGHT",
+          body: "rename this",
+        },
         { path: "src/b.ts", line: 3, side: "LEFT", body: "why remove?" },
       ],
     });

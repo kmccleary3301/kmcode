@@ -56,6 +56,8 @@ import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import { PullRequestsToolkit } from "./toolkits/pullRequests/tools.ts";
+import * as PullRequestAgentsHandlers from "./toolkits/pullRequests/agentHandlers.ts";
+import { AgentPullRequestsToolkit } from "./toolkits/pullRequests/agentTools.ts";
 import * as DeviceHandlers from "./toolkits/device/handlers.ts";
 import {
   DeviceScreenshotTool,
@@ -925,6 +927,11 @@ export const layerPullRequestsToolkit = toolkitRegistration(
   PullRequestsHandlers.layer,
 );
 
+export const layerPullRequestAgentsToolkit = toolkitRegistration(
+  AgentPullRequestsToolkit,
+  PullRequestAgentsHandlers.agentLayer,
+);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -957,6 +964,7 @@ export const layer = Layer.mergeAll(
   layerPreviewControlsRegistration,
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
+  layerPullRequestAgentsToolkit,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerApertureToolkit,

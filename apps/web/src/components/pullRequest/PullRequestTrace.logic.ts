@@ -8,6 +8,8 @@ export interface TraceWindow {
 export interface TraceAxis {
   readonly originMs: number;
   readonly spanMs: number;
+  /** Current time while any span is still running; null once the trace has settled. */
+  readonly nowMs: number | null;
 }
 
 export interface TraceAxisTick {
@@ -26,6 +28,8 @@ export interface PullRequestTraceRow {
 }
 
 const MIN_TRACE_WINDOW = 0.04;
+/** Where "now" sits on a live full-run axis, leaving headroom for running bars to grow into. */
+export const LIVE_TRACE_NOW_POSITION = 0.94;
 const clampUnit = (value: number) => Math.min(1, Math.max(0, value));
 
 function timeOf(value: string | null): number | null {
@@ -44,16 +48,34 @@ function spanEnd(span: PullRequestTraceSpan, start: number, nowMs: number): numb
 export function buildTraceAxis(trace: PullRequestTrace, nowMs: number): TraceAxis | null {
   const starts: number[] = [];
   let last = Number.NEGATIVE_INFINITY;
+  let live = false;
   for (const span of trace.spans) {
     const start = timeOf(span.startedAt);
     if (start === null) continue;
     starts.push(start);
+    if (
+      span.completedAt === null &&
+      (span.status === "pending" || span.status === "action-required")
+    )
+      live = true;
     last = Math.max(last, spanEnd(span, start, nowMs) ?? start);
   }
   if (starts.length === 0) return null;
   const originMs = Math.min(...starts);
   last = Math.max(last, originMs);
-  return { originMs, spanMs: Math.max(last - originMs, 1_000) };
+  const elapsedMs = Math.max(last - originMs, 1_000);
+  return live
+    ? { originMs, spanMs: elapsedMs / LIVE_TRACE_NOW_POSITION, nowMs: last }
+    : { originMs, spanMs: elapsedMs, nowMs: null };
+}
+
+/** Position of the live "now" marker inside the zoom window, or null when settled or off-screen. */
+export function traceNowPosition(axis: TraceAxis, window: TraceWindow): number | null {
+  if (axis.nowMs === null) return null;
+  const visible = normalizeTraceWindow(window);
+  const position =
+    ((axis.nowMs - axis.originMs) / axis.spanMs - visible.start) / (visible.end - visible.start);
+  return position < 0 || position > 1 ? null : position;
 }
 
 export function normalizeTraceWindow(window: TraceWindow): TraceWindow {

@@ -10,6 +10,7 @@ import {
   moveTraceWindow,
   normalizeTraceWindow,
   resizeTraceWindow,
+  traceNowPosition,
   traceWindowAtPointer,
 } from "./PullRequestTrace.logic";
 
@@ -79,7 +80,7 @@ const FULL_WINDOW = { start: 0, end: 1 };
 describe("pull request CI trace logic", () => {
   it("builds one axis and a nested timeline, with running durations ending at now", () => {
     const axis = buildTraceAxis(trace, BASE_MS + 70_000);
-    expect(axis).toEqual({ originMs: BASE_MS, spanMs: 60_000 });
+    expect(axis).toEqual({ originMs: BASE_MS, spanMs: 60_000, nowMs: null });
 
     const rows = buildTraceRows(trace, BASE_MS + 70_000, "", new Set(), FULL_WINDOW);
     expect(rows.map((row) => [row.span.name, row.depth, row.childCount])).toEqual([
@@ -96,6 +97,33 @@ describe("pull request CI trace logic", () => {
     ]);
     expect(rows[2]?.bar).toEqual({ offset: 10 / 60, width: 30 / 60 });
     expect(rows[2]?.durationMs).toBe(30_000);
+  });
+
+  it("keeps live runs short of the axis end and grows the scale as time passes", () => {
+    const live: PullRequestTrace = {
+      ...trace,
+      spans: trace.spans.map((span) =>
+        span.id === "run:1" ? { ...span, status: "pending", completedAt: null } : span,
+      ),
+    };
+    const axisAt = (source: PullRequestTrace, nowMs: number) => {
+      const axis = buildTraceAxis(source, nowMs);
+      if (axis === null) throw new Error("expected a timed trace");
+      return axis;
+    };
+    const early = axisAt(live, BASE_MS + 94_000);
+    expect(early.nowMs).toBe(BASE_MS + 94_000);
+    expect(early.spanMs).toBeCloseTo(100_000);
+    expect(axisAt(live, BASE_MS + 188_000).spanMs).toBeCloseTo(200_000);
+    expect(traceNowPosition(early, FULL_WINDOW)).toBeCloseTo(0.94);
+    // The finished build bar shrinks as the running workflow stretches the scale.
+    const earlyBuild = buildTraceRows(live, BASE_MS + 94_000, "", new Set(), FULL_WINDOW)[2];
+    const laterBuild = buildTraceRows(live, BASE_MS + 188_000, "", new Set(), FULL_WINDOW)[2];
+    expect(earlyBuild?.bar?.width).toBeCloseTo(0.3);
+    expect(laterBuild?.bar?.width).toBeCloseTo(0.15);
+    expect(traceNowPosition(early, { start: 0, end: 0.5 })).toBeNull();
+    expect(traceNowPosition(early, { start: 0.5, end: 1 })).toBeCloseTo(0.88);
+    expect(traceNowPosition(axisAt(trace, BASE_MS + 94_000), FULL_WINDOW)).toBeNull();
   });
 
   it("filters matching spans while retaining ancestors and respects collapsed groups", () => {
@@ -121,7 +149,9 @@ describe("pull request CI trace logic", () => {
     const rows = buildTraceRows(trace, BASE_MS + 60_000, "", new Set(), window);
     expect(rows[2]?.bar).toEqual({ offset: 0, width: 25 / 30 });
     expect(
-      buildTraceAxisTicks({ originMs: BASE_MS, spanMs: 60_000 }, window).map((tick) => tick.label),
+      buildTraceAxisTicks({ originMs: BASE_MS, spanMs: 60_000, nowMs: null }, window).map(
+        (tick) => tick.label,
+      ),
     ).toEqual(["15s", "20s", "25s", "30s", "35s", "40s", "45s"]);
   });
 

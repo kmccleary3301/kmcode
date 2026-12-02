@@ -14,6 +14,7 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
+  type SetStateAction,
 } from "react";
 
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
@@ -36,10 +37,16 @@ import {
   moveTraceWindow,
   normalizeTraceWindow,
   resizeTraceWindow,
+  traceNowPosition,
   type TraceWindow,
 } from "./PullRequestTrace.logic";
 
 const FULL_WINDOW: TraceWindow = { start: 0, end: 1 };
+const NOW_TICK_MS = 1_000;
+/** Linear, one tick long: successive ticks chain into continuous motion while the run grows. */
+const SCALE_TRANSITION =
+  "transition-[left,right,width,opacity] duration-1000 ease-linear motion-reduce:transition-none";
+const TIMELINE_COLUMNS = "grid-cols-[minmax(18rem,38%)_minmax(0,1fr)]";
 const TRACE_STATUS_TONE: Record<PullRequestCheckStatus, string> = {
   pending: "bg-sky-500/80",
   "action-required": "bg-amber-500/80",
@@ -58,6 +65,14 @@ interface TraceDrag {
 
 function percent(value: number): string {
   return `${value * 100}%`;
+}
+
+/** Keeps a duration label inside the timeline cell: after the bar, else before it, else inside. */
+function durationLabelStyle(bar: { readonly offset: number; readonly width: number }) {
+  const end = Math.min(1, bar.offset + bar.width);
+  if (end <= 0.85) return { left: percent(end) };
+  if (bar.offset >= 0.15) return { right: percent(1 - bar.offset) };
+  return { right: percent(1 - end) };
 }
 
 export function PullRequestTraceDialog({
@@ -84,7 +99,13 @@ export function PullRequestTraceDialog({
   const key = `${environmentId}:${reference?.projectId ?? ""}:${reference?.host ?? ""}:${reference?.repository ?? ""}:${reference?.number ?? 0}`;
   const [search, setSearch] = useState("");
   const [collapsedIds, setCollapsedIds] = useState<ReadonlySet<string>>(() => new Set());
-  const [zoomWindow, setZoomWindow] = useState<TraceWindow>(FULL_WINDOW);
+  const [zoomWindow, setZoomWindowState] = useState<TraceWindow>(FULL_WINDOW);
+  // Zoom and pan follow the pointer directly; only the clock tick that follows animates.
+  const [zoomChangedAtMs, setZoomChangedAtMs] = useState(0);
+  const setZoomWindow = (next: SetStateAction<TraceWindow>) => {
+    setZoomWindowState(next);
+    setZoomChangedAtMs(Date.now());
+  };
   const [nowMs, setNowMs] = useState(() => Date.now());
   const overviewRef = useRef<HTMLDivElement>(null);
   const drag = useRef<TraceDrag | null>(null);
@@ -102,12 +123,12 @@ export function PullRequestTraceDialog({
     if (!open) return;
     setSearch("");
     setCollapsedIds(new Set());
-    setZoomWindow(FULL_WINDOW);
+    setZoomWindowState(FULL_WINDOW);
   }, [key, open]);
 
   useEffect(() => {
     if (!open || !hasPending) return;
-    const interval = window.setInterval(() => setNowMs(Date.now()), 1_000);
+    const interval = window.setInterval(() => setNowMs(Date.now()), NOW_TICK_MS);
     return () => window.clearInterval(interval);
   }, [hasPending, open]);
 
@@ -128,6 +149,10 @@ export function PullRequestTraceDialog({
     [nowMs, trace],
   );
   const ticks = axis === null ? [] : buildTraceAxisTicks(axis, zoomWindow);
+  const nowPosition = axis === null ? null : traceNowPosition(axis, zoomWindow);
+  const overviewNowPosition = axis === null ? null : traceNowPosition(axis, FULL_WINDOW);
+  const animateScale = axis !== null && axis.nowMs !== null && nowMs > zoomChangedAtMs;
+  const scaleTransition = animateScale ? SCALE_TRANSITION : "transition-none";
   const workflowName = trace?.headSha ?? reference?.repository ?? "CI";
   const spanCount = trace?.spans.length ?? 0;
   const expandableIds = useMemo(
@@ -253,7 +278,7 @@ export function PullRequestTraceDialog({
             </DialogDescription>
           </DialogHeader>
         </div>
-        <div className="grid shrink-0 grid-cols-[minmax(18rem,38%)_minmax(0,1fr)] border-b border-border bg-card/70">
+        <div className={cn("grid shrink-0 border-b border-border bg-card/70", TIMELINE_COLUMNS)}>
           <div className="flex min-w-0 items-center gap-2 px-5 py-2.5 text-muted-foreground">
             <SearchIcon aria-hidden className="size-4 shrink-0" />
             <input
@@ -297,16 +322,24 @@ export function PullRequestTraceDialog({
                   key={row.span.id}
                   aria-hidden
                   className={cn(
-                    "pointer-events-none absolute h-px",
+                    "pointer-events-none absolute h-px min-w-px",
                     TRACE_STATUS_TONE[row.span.status],
+                    scaleTransition,
                   )}
                   style={{
                     left: percent(row.bar.offset),
-                    width: `max(${percent(row.bar.width)}, 1px)`,
+                    width: percent(row.bar.width),
                     top: `${Math.min(96, Math.max(4, ((index + 1) / (overviewRows.length + 1)) * 100))}%`,
                   }}
                 />
               ),
+            )}
+            {overviewNowPosition === null ? null : (
+              <span
+                aria-hidden
+                className="pointer-events-none absolute inset-y-0 w-px bg-info/70"
+                style={{ left: percent(overviewNowPosition) }}
+              />
             )}
             <div
               role="slider"
@@ -339,23 +372,58 @@ export function PullRequestTraceDialog({
             />
           </div>
         </div>
-        <div className="grid min-w-[54rem] shrink-0 grid-cols-[minmax(18rem,38%)_minmax(0,1fr)] border-b border-border bg-background text-xs text-muted-foreground">
-          <div className="truncate px-5 py-2 font-mono tabular-nums">
-            {axis === null ? "No timing data" : formatTraceTimestamp(axis.originMs)}
+        <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <div
+            className={cn(
+              "sticky top-0 z-20 grid border-b border-border bg-background text-xs text-muted-foreground",
+              TIMELINE_COLUMNS,
+            )}
+          >
+            <div className="truncate px-5 py-2 font-mono tabular-nums">
+              {axis === null ? "No timing data" : formatTraceTimestamp(axis.originMs)}
+            </div>
+            <div className="relative h-9 overflow-hidden border-l border-border/70">
+              {ticks.map((tick) => (
+                <span
+                  key={tick.label}
+                  className={cn(
+                    "absolute top-1/2 -translate-y-1/2 font-mono tabular-nums",
+                    tick.position < 0.03
+                      ? "translate-x-1"
+                      : tick.position > 0.97
+                        ? "-translate-x-full"
+                        : "-translate-x-1/2",
+                    nowPosition !== null && Math.abs(tick.position - nowPosition) < 0.07
+                      ? "opacity-0"
+                      : "opacity-100",
+                    scaleTransition,
+                  )}
+                  style={{ left: percent(tick.position) }}
+                >
+                  {tick.label}
+                </span>
+              ))}
+              {nowPosition === null || axis === null || axis.nowMs === null ? null : (
+                <>
+                  <span
+                    aria-hidden
+                    className={cn("absolute inset-y-0 w-px bg-info/70", scaleTransition)}
+                    style={{ left: percent(nowPosition) }}
+                  />
+                  <span
+                    className={cn(
+                      "absolute top-1/2 -translate-y-1/2 rounded-sm bg-info/15 px-1 font-mono tabular-nums text-info-foreground",
+                      nowPosition > 0.9 ? "-translate-x-full" : "translate-x-1",
+                      scaleTransition,
+                    )}
+                    style={{ left: percent(nowPosition) }}
+                  >
+                    {formatTraceDuration(axis.nowMs - axis.originMs)}
+                  </span>
+                </>
+              )}
+            </div>
           </div>
-          <div className="relative h-9 border-l border-border/70">
-            {ticks.map((tick) => (
-              <span
-                key={`${tick.position}:${tick.label}`}
-                className="absolute top-1/2 -translate-x-1/2 -translate-y-1/2 font-mono tabular-nums"
-                style={{ left: percent(tick.position) }}
-              >
-                {tick.label}
-              </span>
-            ))}
-          </div>
-        </div>
-        <div className="min-h-0 flex-1 overflow-auto">
           {query.isPending && trace === null ? (
             <div className="flex h-40 items-center justify-center gap-2 text-sm text-muted-foreground">
               <Spinner /> Loading CI trace
@@ -371,15 +439,32 @@ export function PullRequestTraceDialog({
                 : "No spans match this search."}
             </div>
           ) : (
-            <div className="min-w-[54rem]">
+            <div className="relative">
+              {nowPosition === null ? null : (
+                <div
+                  aria-hidden
+                  className={cn("pointer-events-none absolute inset-0 z-10 grid", TIMELINE_COLUMNS)}
+                >
+                  <div />
+                  <div className="relative">
+                    <span
+                      className={cn("absolute inset-y-0 w-px bg-info/50", scaleTransition)}
+                      style={{ left: percent(nowPosition) }}
+                    />
+                  </div>
+                </div>
+              )}
               {rows.map((row) => {
                 const speed = classifyTraceSpeed(row.durationMs, row.span.baselineDurationMs);
                 const collapsed = search.trim().length === 0 && collapsedIds.has(row.span.id);
-                const barEnd = row.bar === null ? 0 : Math.min(1, row.bar.offset + row.bar.width);
+                const durationStyle = row.bar === null ? null : durationLabelStyle(row.bar);
                 return (
                   <div
                     key={row.span.id}
-                    className="grid min-h-8 grid-cols-[minmax(18rem,38%)_minmax(0,1fr)] border-b border-border/40 text-xs hover:bg-muted/25"
+                    className={cn(
+                      "grid min-h-8 border-b border-border/40 text-xs hover:bg-muted/25",
+                      TIMELINE_COLUMNS,
+                    )}
                   >
                     <div
                       className="relative flex min-w-0 items-center gap-2 overflow-hidden px-3"
@@ -470,7 +555,7 @@ export function PullRequestTraceDialog({
                         </span>
                       )}
                     </div>
-                    <div className="relative flex items-center border-l border-border/50 px-0">
+                    <div className="relative flex items-center overflow-hidden border-l border-border/50 px-0">
                       <div
                         aria-hidden
                         className="absolute inset-x-0 top-1/2 border-t border-border/40"
@@ -482,16 +567,20 @@ export function PullRequestTraceDialog({
                             className={cn(
                               "absolute top-1/2 h-1.5 min-w-1 -translate-y-1/2 rounded-[1px]",
                               TRACE_STATUS_TONE[row.span.status],
+                              scaleTransition,
                             )}
                             style={{
                               left: percent(row.bar.offset),
-                              width: `max(${percent(row.bar.width)}, 0.25rem)`,
+                              width: percent(row.bar.width),
                             }}
                           />
-                          {row.durationMs === null ? null : (
+                          {row.durationMs === null || durationStyle === null ? null : (
                             <span
-                              className="absolute top-1/2 -translate-y-1/2 whitespace-nowrap pl-1 font-mono text-[10px] tabular-nums text-muted-foreground"
-                              style={{ left: percent(barEnd) }}
+                              className={cn(
+                                "absolute top-1/2 -translate-y-1/2 whitespace-nowrap px-1 font-mono text-[10px] tabular-nums text-muted-foreground",
+                                scaleTransition,
+                              )}
+                              style={durationStyle}
                             >
                               {formatTraceDuration(row.durationMs)}
                             </span>

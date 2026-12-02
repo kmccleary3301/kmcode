@@ -60,7 +60,7 @@ import {
   narrowPullRequestsToFilters,
   mergePullRequestDiffStats,
   partitionPullRequestsWithPriority,
-  pullRequestDiffStatKey,
+  readPullRequestDiffStat,
   pullRequestEntryKey,
   pullRequestEntryViewer,
   rankPullRequestMatches,
@@ -1585,8 +1585,7 @@ function PullRequestsRouteView() {
       enriched,
       sort,
       typedParsed.text,
-      (entry) =>
-        entry.additions + entry.deletions > 0 || statsByRow.has(pullRequestDiffStatKey(entry)),
+      (entry) => readPullRequestDiffStat(statsByRow, entry) !== undefined,
       search.involvement,
     );
   }, [

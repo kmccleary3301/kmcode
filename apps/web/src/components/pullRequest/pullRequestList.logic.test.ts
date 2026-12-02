@@ -90,8 +90,32 @@ describe("visible pull request line-count targets", () => {
     );
 
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
-      { projectId: "project-1", repository: "pingdotgg/t3code", number: 3 },
+      { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 3 },
     ]);
+  });
+
+  it("keeps diff stats apart by host, and lets a host-less stat stand in", () => {
+    const own = entry({ additions: 0, deletions: 0, number: 42 });
+    const stat = {
+      environmentId: ENV_1,
+      projectId: "project-1",
+      repository: "pingdotgg/t3code",
+      number: 42,
+      deletions: 0,
+    };
+    const mirrored = mergePullRequestDiffStats(new Map(), [
+      { ...stat, host: "gitlab.com", additions: 20 },
+    ]);
+    expect(withDiffStat(own, mirrored)).toEqual(own);
+    expect(
+      withDiffStat(
+        own,
+        mergePullRequestDiffStats(mirrored, [{ ...stat, host: "github.com", additions: 10 }]),
+      ),
+    ).toMatchObject({ additions: 10 });
+    expect(
+      withDiffStat(own, mergePullRequestDiffStats(new Map(), [{ ...stat, additions: 5 }])),
+    ).toMatchObject({ additions: 5 });
   });
 
   it("does not request a row again after its received batch is pruned", () => {
@@ -106,6 +130,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: ENV_1,
         projectId: "project-1",
+        repository: "pingdotgg/t3code",
         number: 1,
         additions: 1,
         deletions: 1,
@@ -120,7 +145,7 @@ describe("visible pull request line-count targets", () => {
     );
     expect([...keys]).toEqual([secondKey]);
     expect(pullRequestStatsBatches(entriesByKey, keys)[0]?.input.refs).toEqual([
-      { projectId: "project-1", repository: "pingdotgg/t3code", number: 2 },
+      { projectId: "project-1", host: "github.com", repository: "pingdotgg/t3code", number: 2 },
     ]);
   });
 
@@ -167,6 +192,7 @@ describe("visible pull request line-count targets", () => {
       {
         environmentId: ENV_1,
         projectId: "project-1",
+        repository: "pingdotgg/t3code",
         number: 1,
         additions: 1,
         deletions: 1,
@@ -206,6 +232,8 @@ describe("visible pull request line-count targets", () => {
       entries.map((item) => ({
         environmentId: ENV_1,
         projectId: item.projectId,
+        repository: item.repository,
+        host: item.host,
         number: item.number,
         additions: item.additions,
         deletions: item.deletions,
@@ -284,6 +312,8 @@ describe("visible pull request line-count targets", () => {
       entries.map((item) => ({
         environmentId: ENV_1,
         projectId: item.projectId,
+        repository: item.repository,
+        host: item.host,
         number: item.number,
         additions: item.additions,
         deletions: item.deletions,
@@ -982,7 +1012,9 @@ describe("blocked-on-me ranking", () => {
 });
 
 describe("line counts that arrive after the rows", () => {
-  const stats = new Map([["env-1 project-1 7", { additions: 42, deletions: 3 }]]);
+  const stats = new Map([
+    ["env-1 project-1 github.com pingdotgg/t3code 7", { additions: 42, deletions: 3 }],
+  ]);
 
   it("fills in a row whose host left the counts for later", () => {
     const row = entry({ number: 7, additions: 0, deletions: 0 });
@@ -1003,33 +1035,98 @@ describe("line counts that arrive after the rows", () => {
 describe("merging line counts across keyed stats queries", () => {
   it("keeps counts already held while a fresh batch says nothing about them", () => {
     const held = mergePullRequestDiffStats(new Map(), [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 10, deletions: 2 },
-      { environmentId: "env-1", projectId: "project-1", number: 2, additions: 5, deletions: 1 },
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        additions: 10,
+        deletions: 2,
+      },
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 2,
+        additions: 5,
+        deletions: 1,
+      },
     ]);
     // A third row appeared; its batch is still pending and contributes nothing yet.
     const merged = mergePullRequestDiffStats(held, []);
-    expect(merged.get("env-1 project-1 1")).toEqual({ additions: 10, deletions: 2 });
-    expect(merged.get("env-1 project-1 2")).toEqual({ additions: 5, deletions: 1 });
+    expect(merged.get("env-1 project-1 github.com pingdotgg/t3code 1")).toEqual({
+      additions: 10,
+      deletions: 2,
+    });
+    expect(merged.get("env-1 project-1 github.com pingdotgg/t3code 2")).toEqual({
+      additions: 5,
+      deletions: 1,
+    });
   });
 
   it("replaces a count once its replacement arrives, keeping its neighbours", () => {
     const held = mergePullRequestDiffStats(new Map(), [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 10, deletions: 2 },
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        additions: 10,
+        deletions: 2,
+      },
     ]);
     const merged = mergePullRequestDiffStats(held, [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 11, deletions: 2 },
-      { environmentId: "env-1", projectId: "project-1", number: 3, additions: 7, deletions: 0 },
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        additions: 11,
+        deletions: 2,
+      },
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 3,
+        additions: 7,
+        deletions: 0,
+      },
     ]);
-    expect(merged.get("env-1 project-1 1")).toEqual({ additions: 11, deletions: 2 });
-    expect(merged.get("env-1 project-1 3")).toEqual({ additions: 7, deletions: 0 });
+    expect(merged.get("env-1 project-1 github.com pingdotgg/t3code 1")).toEqual({
+      additions: 11,
+      deletions: 2,
+    });
+    expect(merged.get("env-1 project-1 github.com pingdotgg/t3code 3")).toEqual({
+      additions: 7,
+      deletions: 0,
+    });
   });
 
   it("does not mutate the map it was handed", () => {
-    const held = new Map([["env-1 project-1 1", { additions: 1, deletions: 1 }]]);
-    mergePullRequestDiffStats(held, [
-      { environmentId: "env-1", projectId: "project-1", number: 1, additions: 2, deletions: 2 },
+    const held = new Map([
+      ["env-1 project-1 github.com pingdotgg/t3code 1", { additions: 1, deletions: 1 }],
     ]);
-    expect(held.get("env-1 project-1 1")).toEqual({ additions: 1, deletions: 1 });
+    mergePullRequestDiffStats(held, [
+      {
+        environmentId: "env-1",
+        projectId: "project-1",
+        host: "github.com",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        additions: 2,
+        deletions: 2,
+      },
+    ]);
+    expect(held.get("env-1 project-1 github.com pingdotgg/t3code 1")).toEqual({
+      additions: 1,
+      deletions: 1,
+    });
   });
 });
 

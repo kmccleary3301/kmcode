@@ -26,7 +26,7 @@ import {
   pullRequestProviderRequirement,
   resolvePullRequestAuthorFilter,
   type OrchestrationProjectShell,
-  type ProjectId,
+  ProjectId,
   type PullRequestAction,
   type PullRequestActionInput,
   type PullRequestActivity,
@@ -887,6 +887,29 @@ export const make = Effect.gen(function* () {
           { concurrency: REPOSITORY_CONCURRENCY },
         ),
       ),
+      // A multi-repository project's folder is usually not a repository itself: each tracked
+      // repository stands in as the project, checked out at its own folder.
+      Effect.flatMap((projects) =>
+        Effect.forEach(
+          projects,
+          (project) =>
+            Effect.forEach(
+              project.trackedFolders ?? [],
+              (folder) =>
+                repositoryIdentities
+                  .resolve(folder.path)
+                  .pipe(
+                    Effect.map((repositoryIdentity) =>
+                      repositoryIdentity === null
+                        ? []
+                        : [{ ...project, workspaceRoot: folder.path, repositoryIdentity }],
+                    ),
+                  ),
+              { concurrency: REPOSITORY_CONCURRENCY },
+            ).pipe(Effect.map((folders) => [project, ...folders.flat()])),
+          { concurrency: REPOSITORY_CONCURRENCY },
+        ).pipe(Effect.map((expanded) => expanded.flat())),
+      ),
       Effect.flatMap((projects) =>
         refineUnknownProjectKinds(projects, filter).pipe(
           Effect.map((refinedProviders) => ({ refinedProviders, projects })),
@@ -964,11 +987,10 @@ export const make = Effect.gen(function* () {
     );
 
   /**
-   * The project whose checkout and credentials serve a reference. The project's own
-   * repository is the default; a reference that names a `host` may instead point at any
-   * repository on that host. Prefer its own checkout; providers with explicit repository
-   * targeting can fall back to another checkout on the host. Azure derives its organization
-   * from the checkout, so it requires a matching repository.
+   * A project may have several tracked repository folders, each with its own checkout and
+   * credentials. Match the requested repository among them before considering a host-wide
+   * fallback. Providers with explicit repository targeting can use another checkout on that host.
+   * Azure derives its organization from the checkout, so it requires a matching repository.
    */
   const requireProject = (ref: PullRequestRef): Effect.Effect<SupportedProject, PullRequestError> =>
     listWorkspaceProjects({ projectId: ref.projectId }).pipe(
@@ -976,11 +998,12 @@ export const make = Effect.gen(function* () {
         const own = supported[0];
         const repository = ref.repository.trim();
         const host = ref.host?.trim().toLowerCase();
-        if (own !== undefined && own.repository.toLowerCase() === repository.toLowerCase()) {
-          // Hostless references only ever meant the project's own repository, and a hosted one
-          // naming it still is; either way the project serves itself.
-          if (host === undefined || host === own.host) return Effect.succeed(own);
-        }
+        const match = supported.find(
+          (candidate) =>
+            candidate.repository.toLowerCase() === repository.toLowerCase() &&
+            (host === undefined || host === candidate.host),
+        );
+        if (match !== undefined) return Effect.succeed(match);
         if (host === undefined) {
           if (own === undefined) {
             return Effect.fail(new PullRequestUnavailableError({ reason: "provider-unsupported" }));
@@ -2676,31 +2699,36 @@ export const make = Effect.gen(function* () {
    *
    * One read per host rather than per row, and only for a host whose listing defers them; a row
    * whose host answered with the counts in the first place is not here to be asked about. A ref
-   * that names no project this workspace has, or a repository that is not the one the project's
-   * remote points at, is dropped rather than refused: it is one row's two numbers, and the page
-   * that asked has already moved on.
+   * that names no project this workspace has, or a repository the project does not track, is
+   * dropped rather than refused: it is one row's two numbers, and the page that asked has moved on.
    */
   const listStatsUncached: PullRequestService["Service"]["listStats"] = (input) =>
     Effect.gen(function* () {
       if (input.refs.length === 0) return { stats: [] };
-      const { supported } = yield* listWorkspaceProjects({});
-      const byProject = new Map(supported.map((project) => [project.project.id, project]));
+      const supported = (yield* Effect.forEach(
+        new Set(input.refs.map((ref) => ref.projectId)),
+        (projectId) =>
+          listWorkspaceProjects({ projectId }).pipe(Effect.map((read) => read.supported)),
+        { concurrency: REPOSITORY_CONCURRENCY },
+      )).flat();
       const wanted = new Map<
         string,
         { readonly project: SupportedProject; readonly number: number }
       >();
       for (const ref of input.refs) {
-        const project = byProject.get(ref.projectId);
-        // The repository travels through the client, so it is checked against the project's own
-        // remote rather than being handed to a provider verbatim.
-        if (
-          project === undefined ||
-          project.api.listChangeRequestStats === undefined ||
-          project.repository.toLowerCase() !== ref.repository.trim().toLowerCase()
-        ) {
-          continue;
-        }
-        wanted.set(`${project.project.id} ${ref.number}`, { project, number: ref.number });
+        const repository = ref.repository.trim().toLowerCase();
+        const host = ref.host?.trim().toLowerCase();
+        const project = supported.find(
+          (candidate) =>
+            candidate.project.id === ref.projectId &&
+            candidate.repository.toLowerCase() === repository &&
+            (host === undefined || candidate.host === host),
+        );
+        if (project === undefined || project.api.listChangeRequestStats === undefined) continue;
+        wanted.set(`${ref.projectId} ${project.host} ${repository} ${ref.number}`, {
+          project,
+          number: ref.number,
+        });
       }
       const byHost = new Map<string, Array<{ project: SupportedProject; number: number }>>();
       for (const entry of wanted.values()) {
@@ -2715,37 +2743,42 @@ export const make = Effect.gen(function* () {
           const readStats = first.project.api.listChangeRequestStats;
           if (readStats === undefined)
             return Effect.succeed<ReadonlyArray<PullRequestDiffStat>>([]);
-          const projectsByRepository = new Map(
-            entries.map((entry) => [
-              `${entry.project.repository.toLowerCase()} ${entry.number}`,
-              entry.project,
-            ]),
-          );
+          const requesters = new Map<
+            string,
+            { readonly repository: string; readonly number: number; projects: SupportedProject[] }
+          >();
+          for (const entry of entries) {
+            const key = `${entry.project.repository.toLowerCase()} ${entry.number}`;
+            const held = requesters.get(key);
+            if (held === undefined) {
+              requesters.set(key, {
+                repository: entry.project.repository,
+                number: entry.number,
+                projects: [entry.project],
+              });
+            } else held.projects.push(entry.project);
+          }
           return readStats({
             cwd: first.project.project.workspaceRoot,
             host: first.project.host,
-            changeRequests: entries.map((entry) => ({
-              repository: entry.project.repository,
-              number: entry.number,
+            changeRequests: [...requesters.values()].map(({ repository, number }) => ({
+              repository,
+              number,
             })),
           }).pipe(
             Effect.map((read) =>
-              read.flatMap((stat): ReadonlyArray<PullRequestDiffStat> => {
-                const project = projectsByRepository.get(
-                  `${stat.repository.toLowerCase()} ${stat.number}`,
-                );
-                return project === undefined
-                  ? []
-                  : [
-                      {
-                        projectId: project.project.id,
-                        repository: project.repository,
-                        number: stat.number,
-                        additions: stat.additions,
-                        deletions: stat.deletions,
-                      },
-                    ];
-              }),
+              read.flatMap((stat): ReadonlyArray<PullRequestDiffStat> =>
+                (
+                  requesters.get(`${stat.repository.toLowerCase()} ${stat.number}`)?.projects ?? []
+                ).map((project) => ({
+                  projectId: project.project.id,
+                  host: project.host,
+                  repository: project.repository,
+                  number: stat.number,
+                  additions: stat.additions,
+                  deletions: stat.deletions,
+                })),
+              ),
             ),
             // A row without its counts is a row the page already draws without them, so a host
             // that could not answer costs the numbers rather than the answer.
@@ -3314,13 +3347,15 @@ export const make = Effect.gen(function* () {
   const detailCache = yield* Cache.makeWith(
     (key: string) => {
       const statsKey = statsCacheKey(key);
-      return detailUncached(refOfCacheKey(key)).pipe(
+      const ref = refOfCacheKey(key);
+      return detailUncached(ref).pipe(
         Effect.tap(
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
             recordStats(
               statsKey,
               {
                 projectId: value.projectId,
+                ...(ref.host === undefined ? {} : { host: ref.host.toLowerCase() }),
                 repository: value.repository,
                 number: value.number,
                 additions: value.additions,
@@ -3548,12 +3583,29 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const listStatsCacheKeySchema = Schema.Struct({
+    listingsEpoch: Schema.Number,
+    refs: Schema.Array(
+      Schema.Struct({
+        projectId: ProjectId,
+        host: Schema.String,
+        repository: Schema.String,
+        number: Schema.Number,
+        refEpoch: Schema.Number,
+      }),
+    ),
+  });
   const listStatsCache = yield* Cache.makeWith(
     (key: string) => {
-      const [, refs] = JSON.parse(key) as [number, ReadonlyArray<[string, string, number, number]>];
+      const { refs } = Schema.decodeUnknownSync(listStatsCacheKeySchema)(JSON.parse(key));
       return listStatsUncached({
-        refs: refs.map(([projectId, repository, number]) => ({ projectId, repository, number })),
-      } as unknown as PullRequestListStatsInput).pipe(
+        refs: refs.map(({ projectId, host, repository, number }) => ({
+          projectId,
+          ...(host === "" ? {} : { host }),
+          repository,
+          number,
+        })),
+      }).pipe(
         Effect.flatMap((result) =>
           Clock.currentTimeMillis.pipe(Effect.map((at) => ({ result, at }))),
         ),
@@ -3565,14 +3617,22 @@ export const make = Effect.gen(function* () {
     },
   );
   const statsBatchKey = (refs: Iterable<PullRequestRef>) =>
-    JSON.stringify([
+    JSON.stringify({
       listingsEpoch,
-      [...refs]
-        .map((ref) => [ref.projectId, ref.repository, ref.number, refEpoch(ref)] as const)
+      refs: [...refs]
+        .map((ref) => ({
+          projectId: ref.projectId,
+          host: ref.host?.toLowerCase() ?? "",
+          repository: ref.repository,
+          number: ref.number,
+          refEpoch: refEpoch(ref),
+        }))
         .toSorted((left, right) =>
-          `${left[0]} ${left[1]} ${left[2]}`.localeCompare(`${right[0]} ${right[1]} ${right[2]}`),
+          `${left.projectId} ${left.host} ${left.repository} ${left.number}`.localeCompare(
+            `${right.projectId} ${right.host} ${right.repository} ${right.number}`,
+          ),
         ),
-    ]);
+    });
   // Exact batches share in-flight reads; overlapping pages reuse each row already fetched.
   const listStats: PullRequestService["Service"]["listStats"] = Effect.fn(
     "PullRequestService.listStats",
@@ -3601,6 +3661,7 @@ export const make = Effect.gen(function* () {
       const stat = result.stats.find(
         (stat) =>
           stat.projectId === ref.projectId &&
+          (ref.host === undefined || stat.host === ref.host.toLowerCase()) &&
           stat.repository.toLowerCase() === ref.repository.toLowerCase() &&
           stat.number === ref.number,
       );

@@ -788,6 +788,9 @@ export type PullRequestStack = typeof PullRequestStack.Type;
  */
 export const PullRequestDiffStat = Schema.Struct({
   projectId: ProjectId,
+  /** Distinguishes same-named repositories a project tracks on several hosts. Absent from older
+   * servers. */
+  host: Schema.optional(TrimmedNonEmptyString),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
   additions: NonNegativeInt,

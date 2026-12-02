@@ -96,6 +96,10 @@ capture workspace state without adding commits to the user's branch. A revert mu
 workspace state with the provider conversation. A provider that cannot roll back its conversation
 must reject that operation before changing the filesystem.
 
+Task-folder records persist each worktree's repository source and checkout paths. Launch retries and
+provider recovery use that selection instead of recomputing it from current project settings;
+lookup can add a tracked repository checked out later inside the task folder.
+
 Thread settlement is server-owned. The
 [settlement service](../../apps/server/src/orchestration-v2/ThreadSettlementService.ts) evaluates PR
 and inactivity settings without a connected client. Merge notifications invalidate cached PR state

@@ -65,6 +65,8 @@ import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
 import * as WorkflowStore from "../workflows/WorkflowStore.ts";
 import * as Workflows from "../workflows/Workflows.ts";
 import * as Stream from "effect/Stream";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 /** The shared application event log and its command receipts. */
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -91,6 +93,9 @@ const layerStores = Layer.mergeAll(
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
   TurnItemPositionStore.layer,
+);
+const layerTaskFoldersProvided = TaskFolders.layer.pipe(
+  Layer.provide(Layer.mergeAll(TaskFolderStore.layer, ProjectStore.layer)),
 );
 
 export const layerEventSink = EventSink.layerFromStores.pipe(Layer.provide(layerStores));
@@ -199,6 +204,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
       layerProviderAuthServiceProvided,
       layerRunExecutionServiceProvided,
       layerRuntimePolicyProvided,
+      layerTaskFoldersProvided,
     ),
   ),
 );
@@ -300,6 +306,7 @@ const layerThreadLaunchProvided = ThreadLaunchService.layer.pipe(
       layerThreadManagementProvided,
       layerCommandReceiptStoreProvided,
       IdAllocator.layer,
+      layerTaskFoldersProvided,
     ),
   ),
 );
@@ -458,6 +465,7 @@ export const layer = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
+  layerTaskFoldersProvided,
   ThreadLiveOverlay.layer,
 );
 

@@ -18,6 +18,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 
 import {
@@ -45,8 +46,12 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 const layerService = OrchestratorMcpService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        childWorktreeRepositories: () => Effect.succeed([{ path: "/parent/worktree/api" }]),
+      }),
+      Layer.mock(GitVcsDriver.GitVcsDriver)({
+        resolveCommit: () => Effect.succeed({ commitSha: "parent-commit" } as never),
+      }),
     ),
   ),
 );
@@ -1911,4 +1916,121 @@ describe("OrchestratorMcpService provider resolution", () => {
       }),
     );
   });
+
+  it.effect("uses the parent's selected repositories for delegated worktrees", () =>
+    Effect.gen(function* () {
+      const task = {
+        id: taskId,
+        threadId: parentThreadId,
+        runId: parentRunId,
+        parentNodeId,
+        origin: "app_owned",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("antigravity"),
+        providerInstanceId: antigravityInstanceId,
+        providerThreadId: null,
+        childThreadId,
+        nativeTaskRef: null,
+        prompt: "Summarize the diff.",
+        title: null,
+        model: "ant-model",
+        status: "running",
+        result: null,
+        startedAt: null,
+        completedAt: null,
+      };
+      const parent = parentProjection([]);
+      const parentWithWorktree = {
+        ...parent,
+        thread: { ...parent.thread, branch: "feature/parent", worktreePath: "/parent/worktree" },
+      } as OrchestrationV2ThreadProjection;
+      const dispatched = yield* Ref.make<ReadonlyArray<unknown>>([]);
+      let delegated = false;
+      const layerDependencies = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          hasReceipt: () => Effect.succeed(false),
+          isProviderInstanceEnabledForProject: () => Effect.succeed(true),
+          getThreadRecords: (threadId) =>
+            Effect.succeed(
+              threadId === parentThreadId
+                ? delegated
+                  ? parentProjection([task])
+                  : parentWithWorktree
+                : childProjection,
+            ),
+          dispatch: (command) =>
+            Ref.update(dispatched, (commands) => [...commands, command]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  delegated = true;
+                }),
+              ),
+              Effect.as({
+                sequence: 1,
+                storedEvents: [
+                  {
+                    sequence: 1,
+                    commandId: null,
+                    event: { type: "subagent.updated", payload: task },
+                  },
+                ],
+              } as never),
+            ),
+        }),
+        providerRegistryLayer([
+          providerSnapshot({
+            instanceId: codexInstanceId,
+            driver: ProviderDriverKind.make("codex"),
+            model: "gpt-5.4",
+          }),
+          providerSnapshot({
+            instanceId: antigravityInstanceId,
+            driver: ProviderDriverKind.make("antigravity"),
+            model: "ant-model",
+          }),
+        ]),
+        adapterRegistryLayer([codexInstanceId, antigravityInstanceId]),
+        Layer.mock(ProjectService.ProjectService)({
+          getById: () =>
+            Effect.succeed(
+              Option.some({
+                id: projectId,
+                title: "MCP project",
+                workspaceRoot: "/workspace",
+                trackedFolders: [{ name: "api", path: "/workspace/api" }],
+              } as never),
+            ),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+      );
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        yield* service.delegateTask(scope, {
+          task: "Summarize the diff.",
+          target: { providerInstanceId: antigravityInstanceId, model: "ant-model" },
+          mode: "async",
+          isolation: "worktree",
+          clientRequestId: "delegate-selected-repositories",
+        });
+        const request = (yield* Ref.get(dispatched))[0];
+        if (
+          request === undefined ||
+          typeof request !== "object" ||
+          request === null ||
+          !("workspaceStrategy" in request)
+        ) {
+          assert.fail("Expected delegated worktree request.");
+        }
+        assert.deepEqual(request.workspaceStrategy, {
+          type: "worktree",
+          baseRef: "feature/parent",
+          startFromOrigin: false,
+          repositories: [{ path: "/parent/worktree/api" }],
+        });
+      }).pipe(Effect.provide(layerService.pipe(Layer.provide(layerDependencies))));
+    }),
+  );
 });

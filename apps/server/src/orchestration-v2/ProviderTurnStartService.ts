@@ -2,12 +2,16 @@ import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import {
   CommandId,
+  CheckpointId,
   latestProviderTurnForAttempt,
+  MessageId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   ProviderThreadId,
   RunId,
@@ -21,12 +25,14 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -88,6 +94,59 @@ const supportsNativeGoalDriver = (
   ((driver === "opencode" || driver === "antigravity") &&
     capabilities?.turns.supportsNativeGoals === true);
 
+type BaselineSourceRun = {
+  readonly id: RunId;
+  readonly ordinal: number;
+  readonly status: OrchestrationV2Run["status"];
+  readonly checkpointId: CheckpointId | null;
+  readonly userMessageId: MessageId;
+};
+
+type BaselineSourceCheckpoint = {
+  readonly status: OrchestrationV2Checkpoint["status"];
+  readonly runId: RunId | null;
+  readonly appRunOrdinal: number | null;
+};
+
+type BaselineSourcePrompt = Pick<
+  Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+  "type" | "inputIntent" | "runId"
+>;
+/** The last run whose end checkpoint still holds this turn's baseline. */
+export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(function* (
+  runs: ReadonlyArray<BaselineSourceRun>,
+  run: { readonly ordinal: number },
+  readPrompt: (messageId: MessageId) => Effect.Effect<BaselineSourcePrompt | null>,
+  readCheckpoints: (id: CheckpointId) => Effect.Effect<ReadonlyArray<BaselineSourceCheckpoint>>,
+) {
+  const owners: Array<RunId | null> = [];
+  let index = runs.findLastIndex((candidate) => candidate.ordinal < run.ordinal);
+  for (let ordinal = run.ordinal - 1; runs[index]?.ordinal === ordinal; ordinal -= 1, index -= 1) {
+    const previous = runs[index]!;
+    const prompt =
+      previous.status === "cancelled" && previous.checkpointId === null
+        ? yield* readPrompt(previous.userMessageId)
+        : null;
+    if (prompt?.type === "user_message" && prompt.inputIntent === "promoted_queued_to_steer") {
+      owners.push(prompt.runId);
+      continue;
+    }
+    const [checkpoint] =
+      owners.length > 0 &&
+      owners.every((owner) => owner === previous.id) &&
+      previous.checkpointId !== null &&
+      ["completed", "interrupted", "cancelled"].includes(previous.status)
+        ? yield* readCheckpoints(previous.checkpointId)
+        : [];
+    return checkpoint?.status === "ready" &&
+      checkpoint.runId === previous.id &&
+      checkpoint.appRunOrdinal === ordinal
+      ? ordinal
+      : undefined;
+  }
+  return undefined;
+});
+
 export interface ProviderTurnStartServiceV2Shape {
   /**
    * Starts the run's provider turn. When `willRetry` is true, a session open
@@ -113,6 +172,7 @@ export const layer: Layer.Layer<
   | ContextHandoffService.ContextHandoffServiceV2
   | IdAllocator.IdAllocatorV2
   | FileSystem.FileSystem
+  | Path.Path
   | GitWorkflowService.GitWorkflowService
   | ProjectService.ProjectService
   | ProviderAuthService.ProviderAuthService
@@ -120,6 +180,7 @@ export const layer: Layer.Layer<
   | ProviderSessionManager.ProviderSessionManagerV2
   | RunExecutionService.RunExecutionServiceV2
   | RuntimePolicy.RuntimePolicyV2
+  | TaskFolders.TaskFolders
 > = Layer.effect(
   ProviderTurnStartServiceV2,
   Effect.gen(function* () {
@@ -127,9 +188,11 @@ export const layer: Layer.Layer<
     const contextHandoffService = yield* ContextHandoffService.ContextHandoffServiceV2;
     const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
     const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
     const projects = yield* ProjectService.ProjectService;
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
+    const taskFolders = yield* TaskFolders.TaskFolders;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
@@ -557,13 +620,46 @@ export const layer: Layer.Layer<
               worktreePath,
               branch,
             });
-            yield* gitWorkflow.pruneWorktrees({ cwd: project.workspaceRoot }).pipe(
+            const existingTaskFolder = yield* taskFolders.find(worktreePath);
+            const taskFolder =
+              existingTaskFolder ??
+              TaskFolders.taskFolderRecord({
+                root: worktreePath,
+                projectId: project.id,
+                projectRoot: project.workspaceRoot,
+                repositories: project.trackedFolders ?? [],
+                path,
+              });
+            if (existingTaskFolder === null) yield* taskFolders.put(taskFolder);
+            const primaryRepositoryPath =
+              taskFolder.repositories[0]?.repositoryPath ??
+              project.trackedFolders?.[0]?.path ??
+              project.workspaceRoot;
+            yield* gitWorkflow.pruneWorktrees({ cwd: primaryRepositoryPath }).pipe(
               Effect.andThen(
                 gitWorkflow.createWorktree({
-                  cwd: project.workspaceRoot,
+                  cwd: primaryRepositoryPath,
                   refName: branch,
                   path: worktreePath,
                 }),
+              ),
+              Effect.andThen(
+                taskFolders.createAdditionalRepositories({
+                  repositories: taskFolder.repositories,
+                  baseRef: branch,
+                  branch,
+                  git: gitWorkflow,
+                  preferExistingBranch: true,
+                }),
+              ),
+              Effect.onError(() =>
+                gitWorkflow
+                  .removeWorktree({
+                    cwd: primaryRepositoryPath,
+                    path: worktreePath,
+                    force: true,
+                  })
+                  .pipe(Effect.ignoreCause({ log: true })),
               ),
               Effect.catchCause((cause) =>
                 Cause.hasInterruptsOnly(cause)
@@ -1331,6 +1427,25 @@ export const layer: Layer.Layer<
         !noteContinuation
           ? session
           : makeDeliverySession(session, startWithHandoffs);
+      const sourceOrdinalWithinScope = yield* findBaselineSourceOrdinal(
+        projection.runs,
+        runningRun,
+        (messageId) =>
+          projectionStore
+            .getTurnItem({
+              threadId: projection.thread.id,
+              itemId: idAllocator.derive.userTurnItem({ messageId }),
+            })
+            .pipe(
+              Effect.map((item) => (item?.type === "user_message" ? item : null)),
+              Effect.orElseSucceed(() => null),
+            ),
+        () =>
+          projectionStore.getThreadRecords(projection.thread.id, ["checkpoints"]).pipe(
+            Effect.map((records) => records.checkpoints),
+            Effect.orElseSucceed(() => []),
+          ),
+      );
       yield* runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -1339,6 +1454,7 @@ export const layer: Layer.Layer<
         run: runningRun,
         rootNode: runningRootNode,
         checkpointScope,
+        sourceOrdinalWithinScope,
         providerThread: runningProviderThread,
         attempt: runningAttempt,
         attemptId: attempt.id,
@@ -1388,6 +1504,7 @@ export const layer: Layer.Layer<
     return ProviderTurnStartServiceV2.of({
       start: (input) =>
         start(input).pipe(
+          Effect.asVoid,
           Effect.mapError((cause) =>
             isProviderTurnStartError(cause)
               ? cause

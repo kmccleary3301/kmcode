@@ -30,6 +30,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
 
@@ -198,6 +199,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
             : Option.none(),
         ),
   );
+  const putTaskFolder = vi.fn((_: unknown) => Effect.void);
+  const removeTaskFolder = vi.fn((_: unknown) => Effect.void);
   const removeWorktree = vi.fn((_: unknown) =>
     options.removeWorktreeFails
       ? (Effect.fail("simulated worktree removal failure") as never)
@@ -315,6 +318,13 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(ProjectService.ProjectService)({
           getById,
         } satisfies Partial<ProjectService.ProjectService["Service"]>),
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: () => Effect.succeed(null),
+          put: putTaskFolder,
+          remove: removeTaskFolder,
+          createAdditionalRepositories: () => Effect.succeed([]),
+          removeAdditionalRepositories: () => Effect.void,
+        } satisfies Partial<TaskFolders.TaskFolders["Service"]>),
         ServerSettings.layerTest({
           newWorktreesStartFromOrigin: options.newWorktreesStartFromOrigin ?? false,
         }),
@@ -348,6 +358,8 @@ const makeHarness = (options: HarnessOptions = {}) => {
     resolveRemoteTrackingCommit,
     createWorktree,
     removeWorktree,
+    putTaskFolder,
+    removeTaskFolder,
     deleteLocalBranch,
     localStatus,
     runForThread,
@@ -427,6 +439,12 @@ describe("t3_worktree_handoff", () => {
         worktreePath: "/worktrees/project/feature/handoff",
         project: { id: projectId, workspaceRoot, scripts: [] },
       });
+      expect(harness.putTaskFolder).toHaveBeenCalledWith(
+        expect.objectContaining({
+          root: "/worktrees/project/feature/handoff",
+          projectId,
+        }),
+      );
     });
   });
 
@@ -933,6 +951,9 @@ describe("t3_worktree_handoff", () => {
         path: "/worktrees/project/feature/dispatch-fails",
         force: true,
       });
+      expect(harness.removeTaskFolder).toHaveBeenCalledWith(
+        "/worktrees/project/feature/dispatch-fails",
+      );
     });
   });
 

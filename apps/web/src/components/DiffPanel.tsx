@@ -7,6 +7,10 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { safeErrorLogAttributes } from "@t3tools/client-runtime/errors";
+import {
+  revisionedQuery,
+  workingTreeStatusRevision,
+} from "@t3tools/client-runtime/state/revisionedQuery";
 import type { ScopedThreadRef, RunId } from "@t3tools/contracts";
 import {
   ArrowRightIcon,
@@ -30,8 +34,13 @@ import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId } from "../composerDraftStore";
 import { openDiffFilePrimaryAction } from "../diffFileActions";
 import { useCheckpointDiff } from "~/lib/checkpointDiffState";
+import { selectTurnDiffPatch, shouldEnableTurnDiff } from "./DiffPanel.logic";
 import { cn } from "~/lib/utils";
-import { selectThreadDiffPanelSelection, useDiffPanelStore } from "../diffPanelStore";
+import {
+  selectThreadDiffPanelSelection,
+  selectThreadRepositoryPath,
+  useDiffPanelStore,
+} from "../diffPanelStore";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useTheme } from "../hooks/useTheme";
 import {
@@ -46,7 +55,6 @@ import {
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { areAllDiffFilesCollapsed, toggleAllDiffFiles } from "../lib/diffCollapse";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
-import { useWorkspaceMutationRefresh } from "../hooks/useWorkspaceMutationRefresh";
 import { useProject, useThreadProjection, useThreadShell } from "../state/entities";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { useClientSettings, useUpdateClientSettings } from "../hooks/useSettings";
@@ -97,6 +105,7 @@ import { DiffFileStatus } from "./diffs/DiffFileStatus";
 
 type DiffThemeType = "light" | "dark";
 const AUTOMATIC_BASE_REF = "__automatic_base_ref__";
+const THREAD_REPOSITORY_SELECTION = "__thread_repository__";
 const DIFF_FILE_TREE_STORAGE_KEY = "t3code.diffFileTreeOpen";
 const fileEntryCache = new WeakMap<
   FileDiffMetadata,
@@ -244,6 +253,17 @@ export default function DiffPanel({
   const activeRepositoryRoot = activeThread?.worktreePath
     ? undefined
     : activeProject?.repositoryIdentity?.rootPath;
+  const repositoryScopes =
+    activeThreadProjection?.checkpointScopes.filter(
+      (scope) => typeof scope.repositoryPath === "string",
+    ) ?? [];
+  const selectedRepositoryPath = useDiffPanelStore((state) =>
+    selectThreadRepositoryPath(state.repositoryPathByThreadKey, routeThreadRef),
+  );
+  const selectedRepositoryScope = repositoryScopes.find(
+    (scope) => scope.repositoryPath === selectedRepositoryPath,
+  );
+  const selectedCwd = selectedRepositoryScope?.cwd ?? activeCwd;
   const serverConfig = useAtomValue(
     serverEnvironment.configValueAtom(activeThread?.environmentId ?? null),
   );
@@ -254,10 +274,10 @@ export default function DiffPanel({
   );
   const getDiffFileContents = useAtomCommand(reviewEnvironment.diffFileContents);
   const gitStatusQuery = useEnvironmentQuery(
-    activeThread !== null && activeThread !== undefined && activeCwd != null
+    activeThread !== null && activeThread !== undefined && selectedCwd != null
       ? vcsEnvironment.status({
           environmentId: activeThread.environmentId,
-          input: { cwd: activeCwd },
+          input: { cwd: selectedCwd },
         })
       : null,
   );
@@ -342,45 +362,59 @@ export default function DiffPanel({
       ignoreWhitespace: diffIgnoreWhitespace,
       cacheScope: selectedTurn ? `turn:${selectedTurn.runId}` : null,
     },
-    { enabled: isGitRepo && selectedTurn !== undefined },
+    {
+      enabled: shouldEnableTurnDiff({
+        isGitRepo,
+        hasRepositoryScopes: repositoryScopes.length > 0,
+        hasTurnSelection: selectedTurn !== undefined,
+      }),
+    },
   );
+  const statusRevision =
+    selectedGitScope === "unstaged" ? workingTreeStatusRevision(gitStatusQuery.data) : undefined;
+  const canRefreshGitDiff =
+    isGitRepo && selectedRunId === null && activeThread != null && selectedCwd != null;
   const primaryBranchDiffPreview = useEnvironmentQuery(
-    canReadFiles && selectedRunId === null && activeThread && activeCwd
-      ? reviewEnvironment.diffPreview({
-          environmentId: activeThread.environmentId,
-          input: {
-            cwd: activeCwd,
-            ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
-            ignoreWhitespace: diffIgnoreWhitespace,
-          },
-        })
+    canReadFiles && selectedRunId === null && activeThread && selectedCwd
+      ? revisionedQuery(
+          reviewEnvironment.diffPreview({
+            environmentId: activeThread.environmentId,
+            input: {
+              cwd: selectedCwd,
+              ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
+              ignoreWhitespace: diffIgnoreWhitespace,
+            },
+          }),
+          canRefreshGitDiff ? workspaceMutationId : undefined,
+          statusRevision === undefined ? {} : { detail: statusRevision },
+        )
       : null,
   );
   const shouldRetryBranchDiffAtEnvironmentCwd =
     selectedRunId === null &&
+    selectedRepositoryScope === undefined &&
     primaryBranchDiffPreview.error?.includes("configured workspace root") === true &&
     serverConfig?.cwd !== undefined &&
-    serverConfig.cwd !== activeCwd;
+    serverConfig.cwd !== selectedCwd;
   const fallbackBranchDiffPreview = useEnvironmentQuery(
     canReadFiles && shouldRetryBranchDiffAtEnvironmentCwd && activeThread && serverConfig
-      ? reviewEnvironment.diffPreview({
-          environmentId: activeThread.environmentId,
-          input: {
-            cwd: serverConfig.cwd,
-            ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
-            ignoreWhitespace: diffIgnoreWhitespace,
-          },
-        })
+      ? revisionedQuery(
+          reviewEnvironment.diffPreview({
+            environmentId: activeThread.environmentId,
+            input: {
+              cwd: serverConfig.cwd,
+              ...(selectedBaseRef ? { baseRef: selectedBaseRef } : {}),
+              ignoreWhitespace: diffIgnoreWhitespace,
+            },
+          }),
+          canRefreshGitDiff ? workspaceMutationId : undefined,
+          statusRevision === undefined ? {} : { detail: statusRevision },
+        )
       : null,
   );
   const branchDiffPreview = shouldRetryBranchDiffAtEnvironmentCwd
     ? fallbackBranchDiffPreview
     : primaryBranchDiffPreview;
-  const canRefreshGitDiff =
-    isGitRepo && selectedRunId === null && activeThread != null && activeCwd != null;
-  const activeThreadRefreshKey = routeThreadRef
-    ? `${routeThreadRef.environmentId}:${routeThreadRef.threadId}`
-    : null;
 
   const selectedGitSource = branchDiffPreview.data?.sources.find(
     (source) => source.kind === (selectedGitScope === "unstaged" ? "working-tree" : "branch-range"),
@@ -468,7 +502,13 @@ export default function DiffPanel({
   ];
   const gitDiff = selectedGitSource?.diff;
 
-  const selectedPatch = selectedTurn ? activeCheckpointDiff.data?.diff : gitDiff;
+  const selectedRepositoryPatch = activeCheckpointDiff.data
+    ? selectTurnDiffPatch(
+        activeCheckpointDiff.data,
+        selectedRepositoryScope?.repositoryPath ?? null,
+      )
+    : undefined;
+  const selectedPatch = selectedTurn ? selectedRepositoryPatch : gitDiff;
   const isSelectedPatchTruncated = !selectedTurn && selectedGitSource?.truncated === true;
   const isLoadingSelectedPatch = selectedTurn
     ? activeCheckpointDiff.isPending
@@ -523,13 +563,6 @@ export default function DiffPanel({
     window.addEventListener("focus", refreshOnFocus);
     return () => window.removeEventListener("focus", refreshOnFocus);
   }, [canRefreshGitDiff, refreshBranchDiffPreview]);
-
-  useWorkspaceMutationRefresh({
-    enabled: canRefreshGitDiff,
-    mutationId: workspaceMutationId,
-    refresh: refreshBranchDiffPreview,
-    resourceKey: `diff:${activeThreadRefreshKey ?? ""}`,
-  });
 
   const isRefreshingDiff = branchDiffPreview.isPending || areFilePatchesPending;
   const renderableFileEntries = useMemo(
@@ -756,6 +789,15 @@ export default function DiffPanel({
     if (!routeThreadRef) return;
     useDiffPanelStore.getState().selectBranchBaseRef(routeThreadRef, baseRef);
   };
+  const selectRepository = (repositoryPath: string) => {
+    if (!routeThreadRef) return;
+    useDiffPanelStore
+      .getState()
+      .selectRepository(
+        routeThreadRef,
+        repositoryPath === THREAD_REPOSITORY_SELECTION ? null : repositoryPath,
+      );
+  };
   // The scope menu has two radio groups: the top-level one treats the latest
   // turn as "latest", while the turn sub-menu keys every turn by id so the
   // latest turn is also marked there.
@@ -830,6 +872,39 @@ export default function DiffPanel({
             </DropdownMenuSub>
           </DropdownMenuContent>
         </DropdownMenu>
+        {repositoryScopes.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button size="xs" variant="ghost" />}
+              className="max-w-48"
+              aria-label={`Repository: ${selectedRepositoryScope?.label ?? "All repositories"}`}
+            >
+              <span className="truncate">
+                {selectedRepositoryScope?.label ?? "All repositories"}
+              </span>
+              <ChevronDownIcon className="size-3.5 shrink-0 opacity-70" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start">
+              <DropdownMenuRadioGroup
+                value={selectedRepositoryScope?.repositoryPath ?? THREAD_REPOSITORY_SELECTION}
+                onValueChange={selectRepository}
+              >
+                <DropdownMenuRadioItem value={THREAD_REPOSITORY_SELECTION} closeOnClick>
+                  All repositories
+                </DropdownMenuRadioItem>
+                {repositoryScopes.map((scope) => (
+                  <DropdownMenuRadioItem
+                    key={scope.repositoryPath}
+                    value={scope.repositoryPath!}
+                    closeOnClick
+                  >
+                    {scope.label ?? scope.repositoryPath}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
         {selectedRunId === null && selectedGitScope === "branch" && selectedGitSource?.baseRef && (
           <div
             className="flex min-w-0 max-w-full items-center gap-2 overflow-hidden text-xs text-muted-foreground"
@@ -1111,7 +1186,7 @@ export default function DiffPanel({
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           Select a thread to inspect turn diffs.
         </div>
-      ) : !isGitRepo ? (
+      ) : !isGitRepo && repositoryScopes.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-5 text-center text-xs text-muted-foreground/70">
           Turn diffs are unavailable because this project is not a git repository.
         </div>

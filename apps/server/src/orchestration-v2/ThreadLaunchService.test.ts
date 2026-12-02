@@ -34,6 +34,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
@@ -59,6 +60,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const projectId = ProjectId.make("project:launch-test");
@@ -101,12 +103,14 @@ interface HarnessOptions {
   readonly createWorktree?: GitWorkflow.GitWorkflowService["Service"]["createWorktree"];
   readonly fetchRemote?: GitWorkflow.GitWorkflowService["Service"]["fetchRemote"];
   readonly hasCommit?: GitWorkflow.GitWorkflowService["Service"]["hasCommit"];
+  readonly isRepository?: GitWorkflow.GitWorkflowService["Service"]["isRepository"];
   readonly renameBranch?: GitWorkflow.GitWorkflowService["Service"]["renameBranch"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly generateTitle?: TextGeneration.TextGeneration["Service"]["generateThreadTitle"];
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
   readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
   readonly providers?: ReadonlyArray<ServerProvider>;
+  readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
 }
 
 function makeHarness(options: HarnessOptions = {}) {
@@ -175,6 +179,7 @@ function makeHarness(options: HarnessOptions = {}) {
       listShells: () => Effect.die("unused"),
     }),
     Layer.mock(GitWorkflow.GitWorkflowService)({
+      isRepository: options.isRepository ?? (() => Effect.succeed(true)),
       createWorktree,
       renameBranch,
       fetchRemote: options.fetchRemote ?? (() => Effect.void),
@@ -193,6 +198,14 @@ function makeHarness(options: HarnessOptions = {}) {
       generateBranchName,
     }),
     layerServerSettings,
+    options.taskFolders ??
+      Layer.mock(TaskFolders.TaskFolders)({
+        find: () => Effect.succeed(null),
+        put: () => Effect.void,
+        remove: () => Effect.void,
+        createAdditionalRepositories: () => Effect.succeed([]),
+        removeAdditionalRepositories: () => Effect.void,
+      }),
     ProviderRegistryMock.layer(options.providers),
     options.managedFolders ??
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -207,6 +220,7 @@ function makeHarness(options: HarnessOptions = {}) {
         layerThreadManagement,
         layerReceipts,
         IdAllocator.layer,
+        Path.layer,
       ),
     ),
   );
@@ -224,6 +238,7 @@ function makeHarness(options: HarnessOptions = {}) {
               faviconPath: null,
               projectIcon: null,
               scripts: project.scripts,
+              trackedFolders: [],
               createdAt: project.createdAt,
               updatedAt: project.updatedAt,
               deletedAt: project.deletedAt,
@@ -1155,6 +1170,23 @@ it.effect("runs a Scratch thread launched at the root in its own folder", () =>
     }).pipe(Effect.provide(harness.layer));
   }),
 );
+it.effect("runs a client worktree request in a plain project folder", () => {
+  const harness = makeHarness({ isRepository: () => Effect.succeed(false) });
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const launched = yield* launches.launch(
+      launchInput({
+        command: "command:launch:plain-folder-worktree",
+        thread: "thread:launch:plain-folder-worktree",
+        message: "Start in this folder",
+        workspace: { type: "worktree", baseRef: "main" },
+      }),
+    );
+    assert.isNull(launched.projection.thread.worktreePath);
+    yield* waitUntil(() => Effect.sync(() => harness.runSetup.mock.calls.length === 1));
+    assert.equal(harness.createWorktree.mock.calls.length, 0);
+  }).pipe(Effect.provide(harness.layer));
+});
 
 it.effect("names the worktree itself when the client provides no branch", () =>
   Effect.gen(function* () {
@@ -2256,6 +2288,7 @@ it.effect("shared intake preserves durable attachment bytes after a lost launch 
             ),
           ),
         retryPreparation: launches.retryPreparation,
+        childWorktreeRepositories: launches.childWorktreeRepositories,
         prepareRun: launches.prepareRun,
       }),
       Effect.flip,
@@ -2539,3 +2572,54 @@ it.effect(
     }).pipe(Effect.provide(harness.layer));
   },
 );
+it.effect("uses a task folder's repository selection for delegated worktrees", () => {
+  const selectedFolder = {
+    root: "/task/feature",
+    projectId,
+    projectRoot: "/repo",
+    anchor: "/repo",
+    projectPath: "/task/feature",
+    projectIsWorktree: true,
+    repositories: [
+      { repositoryPath: "/repo/api", worktreePath: "/task/feature", name: "api" },
+      {
+        repositoryPath: "/repo/web",
+        worktreePath: "/task/feature/.t3-repositories/1-web",
+        name: "web",
+      },
+    ],
+  } as const;
+  const emptyFolder = { ...selectedFolder, root: "/task/empty", repositories: [] };
+  const harness = makeHarness({
+    taskFolders: Layer.mock(TaskFolders.TaskFolders)({
+      find: (target) =>
+        Effect.succeed(
+          target === selectedFolder.root
+            ? selectedFolder
+            : target === emptyFolder.root
+              ? emptyFolder
+              : null,
+        ),
+      put: () => Effect.void,
+      remove: () => Effect.void,
+    }),
+  });
+
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    assert.deepEqual(
+      yield* launches.childWorktreeRepositories({
+        projectId,
+        parentWorktreePath: selectedFolder.root,
+      }),
+      [{ path: "/repo/api" }, { path: "/repo/web" }],
+    );
+    assert.isUndefined(
+      yield* launches.childWorktreeRepositories({ projectId, parentWorktreePath: null }),
+    );
+    const error = yield* launches
+      .childWorktreeRepositories({ projectId, parentWorktreePath: emptyFolder.root })
+      .pipe(Effect.flip);
+    assert.include(error.detail, "no tracked repositories");
+  }).pipe(Effect.provide(harness.layer));
+});

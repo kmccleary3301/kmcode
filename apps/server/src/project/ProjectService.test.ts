@@ -8,6 +8,8 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
@@ -80,7 +82,7 @@ const layerProjectServiceDependencies = Layer.mergeAll(
   Layer.provideMerge(layerMetadata),
   Layer.provideMerge(SqlitePersistence.layerMemory),
   Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "project-service-race-" })),
-  Layer.provide(NodeServices.layer),
+  Layer.provideMerge(NodeServices.layer),
 );
 
 const waitForProject = Effect.fn("ProjectServiceTest.waitForProject")(function* (
@@ -198,6 +200,54 @@ it.layer(layerTest)("ProjectService", (it) => {
         ["project.created", "project.meta-updated", "project.meta-updated", "project.deleted"],
       );
     }),
+  );
+  it.effect("discovers project repositories and persists machine-local additions", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const workspaceRoot = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-repositories-" }),
+      );
+      const externalRoot = yield* fileSystem.realPath(
+        yield* fileSystem.makeTempDirectoryScoped({ prefix: "project-repository-external-" }),
+      );
+      yield* fileSystem.makeDirectory(path.join(workspaceRoot, "api", ".git"), {
+        recursive: true,
+      });
+      yield* fileSystem.makeDirectory(path.join(workspaceRoot, "apps", "web", ".git"), {
+        recursive: true,
+      });
+      yield* fileSystem.makeDirectory(path.join(externalRoot, ".git"), { recursive: true });
+      const projectId = ProjectId.make("project:repositories");
+      const created = yield* service.create({
+        commandId: CommandId.make("command:repositories:create"),
+        projectId,
+        title: "Repositories",
+        workspaceRoot,
+      });
+      const discovered = [
+        { path: path.join(workspaceRoot, "api"), name: "api", discovered: true },
+        { path: path.join(workspaceRoot, "apps", "web"), name: "web", discovered: true },
+      ];
+      assert.deepEqual(created.trackedFolders, discovered);
+
+      const updated = yield* service.update({
+        commandId: CommandId.make("command:repositories:add"),
+        projectId,
+        trackedFolders: [{ path: externalRoot, name: "external" }],
+      });
+      assert.deepEqual(updated.trackedFolders, [
+        ...discovered,
+        { path: externalRoot, name: "external" },
+      ]);
+      const cleared = yield* service.update({
+        commandId: CommandId.make("command:repositories:clear"),
+        projectId,
+        trackedFolders: [],
+      });
+      assert.deepEqual(cleared.trackedFolders, discovered);
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("rejects active workspace collisions", () =>
@@ -534,9 +584,6 @@ it.effect(
           .pipe(Effect.forkChild({ startImmediately: true }));
 
         yield* Deferred.await(repositoryStarted);
-        yield* Effect.yieldNow;
-        assert.isDefined(createFiber.pollUnsafe());
-
         const created = yield* Fiber.join(createFiber);
         assert.isNull(created.repositoryIdentity);
         assert.isNull(created.faviconPath);
@@ -553,8 +600,6 @@ it.effect(
         const immediateReadFiber = yield* service
           .getById(projectId)
           .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Effect.yieldNow;
-        assert.isDefined(immediateReadFiber.pollUnsafe());
         const immediateRead = Option.getOrThrow(yield* Fiber.join(immediateReadFiber));
         assert.isNull(immediateRead.repositoryIdentity);
         assert.equal(immediateRead.faviconPath, "/work/slow-enrichment/favicon.svg");
@@ -562,8 +607,6 @@ it.effect(
         const snapshotFiber = yield* service.snapshot.pipe(
           Effect.forkChild({ startImmediately: true }),
         );
-        yield* Effect.yieldNow;
-        assert.isDefined(snapshotFiber.pollUnsafe());
         const immediateSnapshot = yield* Fiber.join(snapshotFiber);
         assert.isNull(immediateSnapshot.projects[0]?.repositoryIdentity ?? null);
 

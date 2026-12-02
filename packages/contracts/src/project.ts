@@ -45,6 +45,30 @@ export const ProjectScript = Schema.Struct({
 });
 export type ProjectScript = typeof ProjectScript.Type;
 
+export const PROJECT_TRACKED_FOLDERS_MAX = 128;
+
+/** One repository folder a project uses, either discovered inside it or added in Settings. */
+export const ProjectTrackedFolder = Schema.Struct({
+  path: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  /** The server discovers this folder inside the project and does not let Settings remove it. */
+  discovered: Schema.optional(Schema.Boolean),
+});
+export type ProjectTrackedFolder = typeof ProjectTrackedFolder.Type;
+
+/** Clients may add folders but cannot claim that a folder was discovered. */
+export const ProjectAddedFolders = Schema.Array(
+  Schema.Struct({
+    path: TrimmedNonEmptyString,
+    name: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
+).check(Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX));
+export type ProjectAddedFolders = typeof ProjectAddedFolders.Type;
+
+export const ProjectTrackedFolders = Schema.Array(ProjectTrackedFolder).check(
+  Schema.isMaxLength(PROJECT_TRACKED_FOLDERS_MAX),
+);
+
 export const ProjectIconColor = Schema.Literals([
   "gray",
   "red",
@@ -174,6 +198,8 @@ export const Project = Schema.Struct({
   // Opt-in because background sync performs network I/O and may move the checkout.
   autoPull: Schema.optional(Schema.Boolean),
   scripts: Schema.Array(ProjectScript),
+  // Older project snapshots have no folder list and continue to use the project root.
+  trackedFolders: Schema.optional(ProjectTrackedFolders),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
   deletedAt: Schema.NullOr(IsoDateTime),
@@ -202,6 +228,7 @@ export const ProjectCreatePayload = Schema.Struct({
   createWorkspaceRootIfMissing: Schema.optional(Schema.Boolean),
   defaultModelSelection: Schema.optional(Schema.NullOr(ModelSelection)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
+  trackedFolders: Schema.optional(ProjectAddedFolders),
 });
 export type ProjectCreatePayload = typeof ProjectCreatePayload.Type;
 
@@ -214,6 +241,7 @@ export const ProjectUpdatePayload = Schema.Struct({
   faviconPath: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
   defaultThreadEnvMode: Schema.optional(Schema.NullOr(ThreadEnvMode)),
   scripts: Schema.optional(Schema.Array(ProjectScript)),
+  trackedFolders: Schema.optional(ProjectAddedFolders),
 });
 export type ProjectUpdatePayload = typeof ProjectUpdatePayload.Type;
 

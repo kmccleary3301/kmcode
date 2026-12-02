@@ -2,6 +2,7 @@ import type {
   EditorId,
   EnvironmentId,
   ProjectScript,
+  ProjectTrackedFolder,
   ResolvedKeybindingsConfig,
   ThreadId,
 } from "@t3tools/contracts";
@@ -17,6 +18,8 @@ import ProjectScriptsControl, {
 } from "../ProjectScriptsControl";
 import type { ComponentProps } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
+import { filesystemEnvironment } from "../../state/filesystem";
+import { useEnvironmentQuery } from "../../state/query";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
@@ -37,6 +40,10 @@ export interface ThreadDetailsPanelProps extends Pick<
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   showOpenInPicker: boolean;
+  workspaceRoot?: string;
+  trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+  worktreePath: string | null;
+  isServerThread: boolean;
   gitCwd: string | null;
   isGitRepo: boolean;
   envLocked: boolean;
@@ -68,6 +75,24 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
     props.environmentId,
     props.activeProjectScripts ? props.gitCwd : null,
   );
+  const taskFolderQuery = useEnvironmentQuery(
+    props.isServerThread && props.worktreePath
+      ? filesystemEnvironment.taskFolder({
+          environmentId: props.environmentId,
+          input: { worktreePath: props.worktreePath },
+        })
+      : null,
+  );
+  const taskFolder = taskFolderQuery.data?.taskFolder;
+  const projectRoot = props.workspaceRoot?.replace(/[\\/]+$/, "");
+  const repositories =
+    taskFolder?.repositories ??
+    (props.trackedFolders ?? []).map((folder) => {
+      const absolute = /^([a-zA-Z]:[\\/]|\/|\\\\)/.test(folder.path);
+      const repositoryPath =
+        absolute || projectRoot === undefined ? folder.path : `${projectRoot}/${folder.path}`;
+      return { repositoryPath, worktreePath: repositoryPath, name: folder.name };
+    });
   const branchToolbarProps = {
     showGitControls: props.isGitRepo,
     environmentId: props.environmentId,
@@ -156,19 +181,41 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 {props.isGitRepo ? (
                   <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                 ) : null}
-                {props.activeProjectName ? (
-                  <GitActionsControl
-                    displayMode="panel"
-                    compact={density !== "full"}
-                    gitCwd={props.gitCwd}
-                    activeThreadRef={{
-                      environmentId: props.environmentId,
-                      threadId: props.threadId,
-                    }}
-                    {...(props.draftId ? { draftId: props.draftId } : {})}
-                    {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
-                  />
-                ) : null}
+                {props.activeProjectName && repositories.length > 1
+                  ? repositories.map((repository) => (
+                      <div
+                        key={repository.repositoryPath}
+                        className="border-b border-border/70 last:border-0"
+                      >
+                        <div className="px-3 pt-2 text-2xs font-medium text-muted-foreground">
+                          {repository.name}
+                        </div>
+                        <GitActionsControl
+                          displayMode="panel"
+                          compact={density !== "full"}
+                          gitCwd={repository.worktreePath}
+                          activeThreadRef={{
+                            environmentId: props.environmentId,
+                            threadId: props.threadId,
+                          }}
+                          {...(props.draftId ? { draftId: props.draftId } : {})}
+                          {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                        />
+                      </div>
+                    ))
+                  : props.activeProjectName && (
+                      <GitActionsControl
+                        displayMode="panel"
+                        compact={density !== "full"}
+                        gitCwd={props.gitCwd}
+                        activeThreadRef={{
+                          environmentId: props.environmentId,
+                          threadId: props.threadId,
+                        }}
+                        {...(props.draftId ? { draftId: props.draftId } : {})}
+                        {...(props.onOpenChanges ? { onOpenChanges: props.onOpenChanges } : {})}
+                      />
+                    )}
               </div>
             </ThreadDetailsSection>
           ) : null}

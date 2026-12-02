@@ -2,21 +2,24 @@ import {
   CommandId,
   type OrchestrationProjectShell,
   ProjectId,
+  type ProjectAddedFolders,
   type Project,
   type ProjectCreatePayload,
   type ProjectUpdatePayload,
   type ProjectSnapshot,
+  type ProjectTrackedFolder,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "../orchestration-v2/IdAllocator.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -32,6 +35,7 @@ import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecuto
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 export interface ProjectCreateInput extends ProjectCreatePayload {
   readonly commandId: CommandId;
@@ -153,6 +157,8 @@ export const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
   // Commands for one project run in order. Commands that claim a workspace root
   // also hold that root, so two projects cannot both claim it.
   const projectLocks = yield* KeyedLock.make<ProjectId>();
@@ -161,6 +167,7 @@ export const make = Effect.gen(function* () {
   const toProject = (
     row: ProjectStore.ProjectRow,
     enrichment: ProjectEnrichmentService.ProjectEnrichment | null,
+    trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
   ): Project => ({
     id: row.projectId,
     title: row.title,
@@ -172,17 +179,28 @@ export const make = Effect.gen(function* () {
     autoPull: row.autoPull,
     projectIcon: row.projectIcon,
     scripts: row.scripts,
+    trackedFolders,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
     deletedAt: row.deletedAt,
   });
+  const discoverFolders = (workspaceRoot: string) =>
+    WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
 
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
     const enrichment =
       row.deletedAt === null
         ? yield* projectEnrichment.getAvailable(row.workspaceRoot)
         : yield* projectEnrichment.peek(row.workspaceRoot);
-    return toProject(row, enrichment);
+    const discovered = row.deletedAt === null ? yield* discoverFolders(row.workspaceRoot) : [];
+    return toProject(
+      row,
+      enrichment,
+      WorkspaceFolders.mergeProjectFolders(discovered, row.trackedFolders),
+    );
   });
 
   const readRow = (projectId: ProjectId, options?: { readonly includeDeleted?: boolean }) =>
@@ -214,6 +232,43 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+  const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(
+    function* (input: {
+      readonly projectId: ProjectId;
+      readonly workspaceRoot: string;
+      readonly folders: ProjectAddedFolders;
+    }) {
+      const normalized: Array<ProjectTrackedFolder> = [];
+      const seen = new Set<string>();
+      for (const folder of input.folders) {
+        const folderRoot = yield* normalizeWorkspaceRoot({
+          projectId: input.projectId,
+          workspaceRoot: folder.path,
+        });
+        if (seen.has(folderRoot)) {
+          return yield* new ProjectOperationError({
+            operation: "normalize-workspace",
+            projectId: input.projectId,
+            workspaceRoot: folderRoot,
+            cause: new Error("A repository folder cannot be added more than once."),
+          });
+        }
+        const repositories = yield* discoverFolders(folderRoot);
+        if (!repositories.some((repository) => repository.path === folderRoot)) {
+          return yield* new ProjectOperationError({
+            operation: "normalize-workspace",
+            projectId: input.projectId,
+            workspaceRoot: folderRoot,
+            cause: new Error("A tracked folder must be a Git repository root."),
+          });
+        }
+        seen.add(folderRoot);
+        normalized.push({ path: folderRoot, name: folder.name });
+      }
+      const discovered = yield* discoverFolders(input.workspaceRoot);
+      return WorkspaceFolders.mergeProjectFolders(discovered, normalized);
+    },
+  );
 
   /**
    * Plan one command against rows read under its locks, then commit its event or
@@ -341,6 +396,11 @@ export const make = Effect.gen(function* () {
         workspaceRoot: input.workspaceRoot,
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
+      const trackedFolders = yield* normalizeTrackedFolders({
+        projectId: input.projectId,
+        workspaceRoot,
+        folders: input.trackedFolders ?? [],
+      });
       yield* commit({
         type: "project.create",
         commandId: input.commandId,
@@ -348,6 +408,7 @@ export const make = Effect.gen(function* () {
         title: input.title,
         workspaceRoot,
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        trackedFolders,
       });
       yield* projectEnrichment.invalidate([workspaceRoot]);
       return yield* readCommitted(input.projectId);
@@ -368,6 +429,15 @@ export const make = Effect.gen(function* () {
               projectId: input.projectId,
               workspaceRoot: input.workspaceRoot,
             });
+      let trackedFolders: ReadonlyArray<ProjectTrackedFolder> | undefined;
+      if (input.trackedFolders !== undefined || workspaceRoot !== previousRoot) {
+        trackedFolders = yield* normalizeTrackedFolders({
+          projectId: input.projectId,
+          workspaceRoot,
+          folders:
+            input.trackedFolders ?? WorkspaceFolders.addedFolders(existing.value.trackedFolders),
+        });
+      }
       yield* commit({
         type: "project.meta.update",
         commandId: input.commandId,
@@ -384,6 +454,7 @@ export const make = Effect.gen(function* () {
           ? {}
           : { defaultThreadEnvMode: input.defaultThreadEnvMode }),
         ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
+        ...(trackedFolders === undefined ? {} : { trackedFolders }),
       });
       if (workspaceRoot !== previousRoot) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
@@ -504,13 +575,18 @@ export const make = Effect.gen(function* () {
   );
 
   const enrichShell = (shell: OrchestrationProjectShell) =>
-    projectEnrichment.getAvailable(shell.workspaceRoot).pipe(
-      Effect.map((enrichment) => ({
+    Effect.gen(function* () {
+      const enrichment = yield* projectEnrichment.getAvailable(shell.workspaceRoot);
+      const discovered = yield* discoverFolders(shell.workspaceRoot);
+      return {
         ...shell,
         repositoryIdentity: enrichment.repositoryIdentity,
-      })),
-    );
-
+        trackedFolders: WorkspaceFolders.mergeProjectFolders(
+          discovered,
+          shell.trackedFolders ?? [],
+        ),
+      };
+    });
   const getShell: ProjectService["Service"]["getShell"] = Effect.fn("ProjectService.getShell")(
     function* (projectId) {
       const shell = yield* projects

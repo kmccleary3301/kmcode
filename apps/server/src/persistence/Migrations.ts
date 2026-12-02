@@ -89,6 +89,8 @@ import Migration0071 from "./Migrations/071_WorkflowRunIndexes.ts";
 import Migration0072 from "./Migrations/072_WorkflowTagsAndQuestionAnswers.ts";
 import Migration0073 from "./Migrations/073_WorkflowPools.ts";
 import Migration0074 from "./Migrations/074_WorkflowSubjects.ts";
+import Migration0083 from "./Migrations/083_ProjectionProjectsTrackedFolders.ts";
+import Migration0084 from "./Migrations/084_TaskFolders.ts";
 import Migration0093 from "./Migrations/093_ForkHistoryMembership.ts";
 
 /**
@@ -178,6 +180,8 @@ export const migrationEntries = [
   [72, "WorkflowTagsAndQuestionAnswers", Migration0072],
   [73, "WorkflowPools", Migration0073],
   [74, "WorkflowSubjects", Migration0074],
+  [83, "ProjectionProjectsTrackedFolders", Migration0083],
+  [84, "TaskFolders", Migration0084],
   [93, "ForkHistoryMembership", Migration0093],
 ] as const;
 

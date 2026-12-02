@@ -13,18 +13,24 @@ import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Hex from "effect/encoding/Hex";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Path from "effect/Path";
 
 import { parseTurnDiffFilesFromNumstat } from "../checkpointing/Diffs.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as IdAllocator from "./IdAllocator.ts";
+import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 
 const CHECKPOINT_REFS_PREFIX = "refs/t3/orchestration-v2/checkpoints";
 const ROOT_CHECKPOINT_SCOPE_NAME = "root";
+
+const REPOSITORY_SCOPE_CONCURRENCY = 6;
+const BASELINE_CAPTURE_BUDGET = "5 seconds";
 
 export class CheckpointRootScopePrepareError extends Schema.TaggedError<CheckpointRootScopePrepareError>()(
   "CheckpointRootScopePrepareError",
@@ -130,6 +136,8 @@ export interface CheckpointServiceV2Shape {
   readonly captureBaseline: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
     readonly ordinalWithinScope: number;
+    /** Earlier checkpoint holding the same baseline after only steered messages. */
+    readonly sourceOrdinalWithinScope?: number | undefined;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly materializeBaselineCheckpoint: (input: {
     readonly scope: OrchestrationV2CheckpointScope;
@@ -170,6 +178,53 @@ export const checkpointRefForScopeOrdinal = Effect.fn("checkpointRefForScopeOrdi
     );
   },
 );
+
+export type NestedScopePaths = ReadonlyMap<CheckpointScopeId, ReadonlyArray<string>>;
+
+/**
+ * A scope leaves a folder that has its own scope to that scope, so a clone inside another checkout
+ * is not also recorded as that checkout's gitlink. A submodule stays: its gitlink is the commit
+ * its repository pins, which belongs to that repository's changes. Real paths, since a folder can
+ * be reached through a symlink.
+ */
+export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(function* (
+  scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const resolved = yield* Effect.forEach(
+    scopes,
+    (scope) =>
+      fileSystem.realPath(scope.cwd).pipe(
+        Effect.orElseSucceed(() => path.resolve(scope.cwd)),
+        Effect.map((cwd) => ({ id: scope.id, cwd })),
+      ),
+    { concurrency: REPOSITORY_SCOPE_CONCURRENCY },
+  );
+  const nested = new Map<CheckpointScopeId, ReadonlyArray<string>>();
+  for (const outer of resolved) {
+    const inside = resolved.flatMap((inner) => {
+      const relative = path.relative(outer.cwd, inner.cwd);
+      return relative === "" ||
+        relative === ".." ||
+        relative.startsWith(`..${path.sep}`) ||
+        path.isAbsolute(relative)
+        ? []
+        : [relative.split(path.sep).join("/")];
+    });
+    if (inside.length === 0) continue;
+    const submodules = new Set(
+      WorkspaceFolders.parseGitmodulesPaths(
+        yield* fileSystem
+          .readFileString(path.join(outer.cwd, ".gitmodules"))
+          .pipe(Effect.orElseSucceed(() => "")),
+      ),
+    );
+    const excluded = [...new Set(inside)].filter((relative) => !submodules.has(relative));
+    if (excluded.length > 0) nested.set(outer.id, excluded);
+  }
+  return nested as NestedScopePaths;
+});
 
 function checkpointIdForScopeOrdinal(
   idAllocator: IdAllocator.IdAllocatorV2Shape,
@@ -293,6 +348,22 @@ export const layer: Layer.Layer<
           if (exists) {
             return;
           }
+          const copied =
+            input.sourceOrdinalWithinScope !== undefined &&
+            (yield* checkpointStore
+              .copyCheckpointRef({
+                cwd: input.scope.cwd,
+                fromCheckpointRef: yield* checkpointRefFor({
+                  scopeId: input.scope.id,
+                  ordinalWithinScope: input.sourceOrdinalWithinScope,
+                }),
+                toCheckpointRef: checkpointRef,
+              })
+              .pipe(
+                Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                Effect.orElseSucceed(() => false),
+              ));
+          if (copied) return;
 
           yield* checkpointStore.captureCheckpoint({
             cwd: input.scope.cwd,
@@ -411,6 +482,7 @@ export const layer: Layer.Layer<
             .captureCheckpoint({
               cwd: input.scope.cwd,
               checkpointRef,
+              previousCheckpointRef,
             })
             .pipe(
               Effect.catch((cause) =>

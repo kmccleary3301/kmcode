@@ -36,6 +36,8 @@ import * as IdAllocator from "../IdAllocator.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import * as ProjectStore from "../ProjectStore.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
+import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
 import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderAuthService from "../../provider/ProviderAuthService.ts";
 import * as ProviderContinuationRequests from "../ProviderContinuationRequests.ts";
@@ -318,6 +320,12 @@ export function layerWithRegistry<Error>(
     EffectOutbox.layer,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(layerDatabase));
+  const layerTaskFolderStoreProvided = TaskFolderStore.layer.pipe(
+    Layer.provide(Layer.merge(layerDatabase, NodeServices.layer)),
+  );
+  const layerTaskFoldersProvided = TaskFolders.layer.pipe(
+    Layer.provide(Layer.mergeAll(layerTaskFolderStoreProvided, layerStores, NodeServices.layer)),
+  );
   const layerEventSinkProvided = EventSink.layerFromStores.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase)),
   );
@@ -404,6 +412,7 @@ export function layerWithRegistry<Error>(
         layerEventSinkProvided,
         IdAllocator.layer,
         layerStores,
+        layerTaskFoldersProvided,
         layerProviderSessionManagerProvided,
         Layer.mock(ProviderAuthService.ProviderAuthService)({
           tryHandlePromptCommand: () => Effect.succeed(false),

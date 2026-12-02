@@ -23,6 +23,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import type { McpInvocationScope, McpThreadInvocationScope } from "./McpInvocationContext.ts";
 
 export class WorktreeMcpService extends Context.Service<
@@ -64,6 +65,7 @@ const make = Effect.gen(function* () {
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const setupScriptRunner = yield* ProjectSetupScriptRunner.ProjectSetupScriptRunner;
   const vcsStatusBroadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+  const taskFolders = yield* TaskFolders.TaskFolders;
 
   // Serializes handoffs per thread: two concurrent calls could otherwise both
   // pass the worktreePath === null check and each create a worktree, leaving
@@ -166,7 +168,7 @@ const make = Effect.gen(function* () {
     }
 
     const project = yield* loadProject(scope, projection.thread.projectId);
-    const projectCwd = project.workspaceRoot;
+    const projectCwd = project.trackedFolders?.[0]?.path ?? project.workspaceRoot;
 
     if (input.path !== undefined && !path.isAbsolute(input.path)) {
       return yield* failure(
@@ -246,6 +248,7 @@ const make = Effect.gen(function* () {
     }
 
     const ids = yield* handoffIds(scope);
+    let createdAdditionalRepositories: ReadonlyArray<TaskFolders.TaskFolderRepository> = [];
 
     // uninterruptibleMask: only the potentially slow worktree creation itself
     // stays interruptible (restore). From the moment it succeeds, through the
@@ -269,6 +272,55 @@ const make = Effect.gen(function* () {
             .pipe(asOperationFailed("Unable to create the worktree")),
         );
         const worktreePath = worktree.worktree.path;
+        const taskFolder = TaskFolders.taskFolderRecord({
+          root: worktreePath,
+          projectId: project.id,
+          projectRoot: project.workspaceRoot,
+          repositories: project.trackedFolders ?? [],
+          path,
+        });
+        yield* taskFolders.put(taskFolder).pipe(
+          asOperationFailed("Unable to record the task folder"),
+          Effect.onError(() =>
+            gitWorkflow.removeWorktree({ cwd: projectCwd, path: worktreePath, force: true }).pipe(
+              Effect.andThen(
+                gitWorkflow.deleteLocalBranch({
+                  cwd: projectCwd,
+                  refName: worktree.worktree.refName,
+                  force: true,
+                }),
+              ),
+              Effect.ignoreCause({ log: true }),
+            ),
+          ),
+        );
+        if (taskFolder.repositories.length > 1) {
+          createdAdditionalRepositories = yield* taskFolders
+            .createAdditionalRepositories({
+              repositories: taskFolder.repositories,
+              baseRef,
+              branch: worktree.worktree.refName,
+              git: gitWorkflow,
+            })
+            .pipe(
+              asOperationFailed("Unable to create additional repository worktrees"),
+              Effect.onError(() =>
+                gitWorkflow
+                  .removeWorktree({ cwd: projectCwd, path: worktreePath, force: true })
+                  .pipe(
+                    Effect.andThen(taskFolders.remove(worktreePath)),
+                    Effect.andThen(
+                      gitWorkflow.deleteLocalBranch({
+                        cwd: projectCwd,
+                        refName: worktree.worktree.refName,
+                        force: true,
+                      }),
+                    ),
+                    Effect.ignoreCause({ log: true }),
+                  ),
+              ),
+            );
+        }
 
         // Shared shape for "the handoff already succeeded, so report the failure
         // in the result instead of failing the call" (continuation, setup script).
@@ -286,17 +338,27 @@ const make = Effect.gen(function* () {
         // the worktree must succeed before deleting its freshly created branch;
         // otherwise the branch may still be checked out there.
         const removeCreatedWorktree = Effect.suspend(() =>
-          gitWorkflow.removeWorktree({ cwd: projectCwd, path: worktreePath, force: true }).pipe(
-            Effect.andThen(
-              Effect.suspend(() =>
-                gitWorkflow.deleteLocalBranch({
-                  cwd: projectCwd,
-                  refName: worktree.worktree.refName,
-                  force: true,
-                }),
+          taskFolders
+            .removeAdditionalRepositories({
+              repositories: createdAdditionalRepositories,
+              git: gitWorkflow,
+              force: true,
+            })
+            .pipe(
+              Effect.andThen(
+                gitWorkflow.removeWorktree({ cwd: projectCwd, path: worktreePath, force: true }),
+              ),
+              Effect.andThen(taskFolders.remove(worktreePath)),
+              Effect.andThen(
+                Effect.suspend(() =>
+                  gitWorkflow.deleteLocalBranch({
+                    cwd: projectCwd,
+                    refName: worktree.worktree.refName,
+                    force: true,
+                  }),
+                ),
               ),
             ),
-          ),
         ).pipe(Effect.ignoreCause({ log: true }));
 
         const recheckAndBind = Effect.gen(function* () {
@@ -506,4 +568,5 @@ export const layer: Layer.Layer<
   | GitWorkflowService.GitWorkflowService
   | ProjectSetupScriptRunner.ProjectSetupScriptRunner
   | VcsStatusBroadcaster.VcsStatusBroadcaster
+  | TaskFolders.TaskFolders
 > = Layer.effect(WorktreeMcpService, make);

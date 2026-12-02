@@ -633,6 +633,8 @@ describe("orchestration V2 contracts", () => {
       kind: "subagent",
       ordinalWithinParent: 1,
       advancesAppRunCount: false,
+      label: "UI",
+      repositoryPath: "/tmp/project/packages/ui",
       cwd: "/tmp/project",
       createdAt: now,
     });
@@ -640,6 +642,8 @@ describe("orchestration V2 contracts", () => {
     expect(rootScope.advancesAppRunCount).toBe(true);
     expect(childScope.parentScopeId).toBe(rootScope.id);
     expect(childScope.advancesAppRunCount).toBe(false);
+    expect(childScope.label).toBe("UI");
+    expect(childScope.repositoryPath).toBe("/tmp/project/packages/ui");
   });
 
   it("decodes checkpoint captures that attach to scopes, nodes, and optional app run ordinals", () => {
@@ -732,6 +736,7 @@ describe("orchestration V2 contracts", () => {
         type: "worktree",
         baseRef: "commit:parent",
         startFromOrigin: false,
+        repositories: [{ path: "/project/api" }, { path: "/project/web" }],
       },
     });
 
@@ -745,6 +750,7 @@ describe("orchestration V2 contracts", () => {
       type: "worktree",
       baseRef: "commit:parent",
       startFromOrigin: false,
+      repositories: [{ path: "/project/api" }, { path: "/project/web" }],
     });
     expect(command.parentNodeId).toBe(NodeId.make("node-parent-1"));
   });

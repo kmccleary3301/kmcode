@@ -5,6 +5,7 @@ import {
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type {
+  OrchestrationProjectShell,
   OrchestrationV2ThreadShell,
   ProjectId,
   ServerSettings,
@@ -38,6 +39,7 @@ import * as Settings from "./serverSettings.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import { isFilesystemRoot, managedWorktreesDirectories } from "./worktreesDirectory.ts";
 import * as GitVcsDriver from "./vcs/GitVcsDriver.ts";
+import * as TaskFolders from "./workspace/TaskFolders.ts";
 import { withWorkspaceLease } from "./workspace/workspaceLease.ts";
 
 const decodeCleanupThread = Schema.decodeUnknownEffect(
@@ -170,10 +172,36 @@ export function storageCleanupSessionStopShouldSweep(input: {
   });
 }
 
+const isAtOrWithin = (root: string, target: string, path: Path.Path) => {
+  const relative = path.relative(path.resolve(root), path.resolve(target));
+  return (
+    relative === "" ||
+    (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+  );
+};
+
+/** Recorded task-folder checkouts only; discard duplicate and out-of-folder paths. */
+export const storageCleanupTaskFolderRepositories = (
+  input: {
+    readonly root: string;
+    readonly repositories: ReadonlyArray<TaskFolders.TaskFolderRepository>;
+  },
+  path: Path.Path,
+) => {
+  const seen = new Set<string>();
+  return input.repositories.filter((repository) => {
+    const checkout = path.resolve(repository.worktreePath);
+    if (!isAtOrWithin(input.root, checkout, path) || seen.has(checkout)) return false;
+    seen.add(checkout);
+    return true;
+  });
+};
+
 export const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
   const settingsService = yield* Settings.ServerSettingsService;
   const projectStore = yield* ProjectStore.ProjectStoreV2;
+  const taskFolders = yield* TaskFolders.TaskFolders;
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const sql = yield* SqlClient.SqlClient;
@@ -288,18 +316,49 @@ export const make = Effect.gen(function* () {
       snapshot.threads.filter((thread) => thread.worktreePath !== null),
       (thread) => path.resolve(thread.worktreePath!),
     );
-    const candidates = [
-      ...[...groups.values()].flatMap((group) => (group.length === 1 ? [group[0]!] : [])),
-      ...deletedThreads.filter((thread) => !groups.has(path.resolve(thread.worktreePath!))),
+    type CleanupProject = Pick<OrchestrationProjectShell, "workspaceRoot" | "trackedFolders">;
+    type DeletedCleanupThread = Pick<
+      OrchestrationV2AppThreadJson,
+      "id" | "projectId" | "branch" | "worktreePath"
+    > & { readonly workspaceRoot: string };
+    type ActiveCleanupCandidate = {
+      readonly thread: OrchestrationV2ThreadShell;
+      readonly project: CleanupProject | undefined;
+      readonly deleted: false;
+    };
+    type DeletedCleanupCandidate = {
+      readonly thread: DeletedCleanupThread;
+      readonly project: CleanupProject;
+      readonly deleted: true;
+    };
+    const activeCandidates: ReadonlyArray<ActiveCleanupCandidate> = [
+      ...[...groups.values()].flatMap((group): ReadonlyArray<ActiveCleanupCandidate> =>
+        group.length === 1
+          ? [
+              {
+                thread: group[0]!,
+                project: snapshot.projects.find((entry) => entry.id === group[0]!.projectId),
+                deleted: false,
+              },
+            ]
+          : [],
+      ),
     ];
-    for (const thread of candidates) {
+    const deletedCandidates: ReadonlyArray<DeletedCleanupCandidate> = deletedThreads
+      .filter((thread) => !groups.has(path.resolve(thread.worktreePath!)))
+      .map((thread): DeletedCleanupCandidate => ({
+        thread,
+        project: { workspaceRoot: thread.workspaceRoot, trackedFolders: [] },
+        deleted: true,
+      }));
+    const candidates: ReadonlyArray<ActiveCleanupCandidate | DeletedCleanupCandidate> = [
+      ...activeCandidates,
+      ...deletedCandidates,
+    ];
+    for (const { thread, project, deleted } of candidates) {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
       if (!worktreeCleanupEnabled(settings)) continue;
       const worktreePath = path.resolve(thread.worktreePath!);
-      const deleted = "workspaceRoot" in thread;
-      const project = deleted
-        ? { workspaceRoot: thread.workspaceRoot }
-        : snapshot.projects.find((entry) => entry.id === thread.projectId);
       if (project === undefined || (!deleted && !storageCleanupThreadIdle(thread, now))) continue;
       const keepDeletedWorktree = () => {
         if (deleted && settings.worktreeOnDelete) kept.add(worktreePath);
@@ -482,9 +541,71 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        yield* git.removeWorktree({ cwd: project.workspaceRoot, path: worktreePath, force: false });
+        const taskFolder = yield* taskFolders.find(worktreePath);
+        let repositories =
+          taskFolder === null
+            ? TaskFolders.taskFolderRepositories(project.trackedFolders ?? [], worktreePath, path)
+            : storageCleanupTaskFolderRepositories(
+                { root: taskFolder.root, repositories: taskFolder.repositories },
+                path,
+              );
+        if (taskFolder !== null) {
+          const rootPath = path.resolve(taskFolder.root);
+          const root = yield* fs.realPath(rootPath).pipe(Effect.option);
+          const parent = yield* fs.realPath(path.dirname(rootPath)).pipe(Effect.option);
+          if (
+            Option.isNone(root) ||
+            Option.isNone(parent) ||
+            root.value !== path.join(parent.value, path.basename(rootPath))
+          )
+            return;
+          const safeRepositories: Array<TaskFolders.TaskFolderRepository> = [];
+          for (const repository of repositories) {
+            const checkoutPath = path.resolve(repository.worktreePath);
+            const checkout = yield* fs.realPath(checkoutPath).pipe(Effect.option);
+            const checkoutParent = yield* fs
+              .realPath(path.dirname(checkoutPath))
+              .pipe(Effect.option);
+            if (Option.isNone(checkout) || Option.isNone(checkoutParent)) continue;
+            if (
+              checkout.value !== path.join(checkoutParent.value, path.basename(checkoutPath)) ||
+              (checkout.value !== root.value && !inside(root.value, checkout.value))
+            )
+              continue;
+            safeRepositories.push(repository);
+          }
+          repositories = safeRepositories;
+        }
+        const primaryRepository =
+          taskFolder === null
+            ? {
+                repositoryPath: project.trackedFolders?.[0]?.path ?? project.workspaceRoot,
+                worktreePath,
+              }
+            : repositories.find(
+                (repository) => path.resolve(repository.worktreePath) === worktreePath,
+              );
+        if (primaryRepository === undefined) return;
+        for (const repository of repositories
+          .filter(
+            (candidate) =>
+              path.resolve(candidate.worktreePath) !== path.resolve(primaryRepository.worktreePath),
+          )
+          .toReversed()) {
+          yield* git.removeWorktree({
+            cwd: repository.repositoryPath,
+            path: repository.worktreePath,
+            force: false,
+          });
+        }
+        yield* git.removeWorktree({
+          cwd: primaryRepository.repositoryPath,
+          path: primaryRepository.worktreePath,
+          force: false,
+        });
+        if (taskFolder !== null) yield* taskFolders.remove(taskFolder.root);
         kept.delete(worktreePath);
-        yield* gitManager.invalidateStatus(project.workspaceRoot);
+        yield* gitManager.invalidateStatus(primaryRepository.repositoryPath);
         // Preserve branch and path: ProviderTurnStartService recreates the checkout
         // from that branch when the thread is resumed.
         yield* Effect.logInfo("storage cleanup removed worktree", { threadId: thread.id });
@@ -614,6 +735,10 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(events, (event) => {
         if (event.type === "thread.deleted") {
           deletions += 1;
+        } else if (event.type === "thread.archived") {
+          return anyWorktreePolicy(lastSettings, worktreeCleanupEnabled)
+            ? worker.enqueue(undefined)
+            : Effect.void;
         } else if (
           event.type !== "provider-session.updated" ||
           (event.payload.status !== "stopped" && event.payload.status !== "error")

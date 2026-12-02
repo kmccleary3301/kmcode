@@ -18,6 +18,7 @@ import {
   storageCleanupActivityAt,
   storageCleanupPullRequestMerged,
   storageCleanupSessionStopShouldSweep,
+  storageCleanupTaskFolderRepositories,
   storageCleanupThreadIdle,
 } from "./storageCleanup.ts";
 
@@ -258,6 +259,63 @@ describe("session-stop worktree cleanup scheduling", () => {
     ).toBe(false);
   });
 });
+it("limits an archived task folder cleanup to unique in-folder checkouts", () =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const taskFolder = {
+        root: "/worktrees/feature",
+        repositories: [
+          {
+            name: "api",
+            repositoryPath: "/repos/api",
+            worktreePath: "/worktrees/feature",
+          },
+          {
+            name: "web",
+            repositoryPath: "/repos/web",
+            worktreePath: "/worktrees/feature/.t3-repositories/1-web",
+          },
+          {
+            name: "outside",
+            repositoryPath: "/repos/outside",
+            worktreePath: "/worktrees/outside",
+          },
+          {
+            name: "sibling",
+            repositoryPath: "/repos/sibling",
+            worktreePath: "/worktrees/feature-neighbor",
+          },
+          {
+            name: "parent traversal",
+            repositoryPath: "/repos/outside",
+            worktreePath: "/worktrees/feature/../outside",
+          },
+          {
+            name: "duplicate",
+            repositoryPath: "/repos/web",
+            worktreePath: "/worktrees/feature/nested/../.t3-repositories/1-web",
+          },
+        ],
+      };
+
+      expect(
+        storageCleanupTaskFolderRepositories(taskFolder, path).map(
+          (repository) => repository.worktreePath,
+        ),
+      ).toEqual(["/worktrees/feature", "/worktrees/feature/.t3-repositories/1-web"]);
+      expect(
+        storageCleanupThreadIdle(
+          shell({
+            branch: "feature",
+            worktreePath: "/worktrees/feature",
+            archivedAt: at(0),
+          }),
+          NOW_MS,
+        ),
+      ).toBe(true);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  ));
 
 it.skipIf(!symlinksSupported)("allows symlinked parents but rejects a symlinked cleanup root", () =>
   Effect.runPromise(

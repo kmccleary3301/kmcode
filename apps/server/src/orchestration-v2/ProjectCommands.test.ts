@@ -30,6 +30,7 @@ const row = (overrides: Partial<ProjectRow> = {}): ProjectRow => ({
   faviconPath: null,
   projectIcon: null,
   scripts: [],
+  trackedFolders: [],
   createdAt: "2026-01-01T00:00:00.000Z",
   updatedAt: "2026-01-01T00:00:00.000Z",
   deletedAt: null,
@@ -90,7 +91,11 @@ describe("planProjectCommand", () => {
     const event = Result.getOrThrow(result);
     assert.equal(event.type, "project.created");
     assert.equal(event.occurredAt, "2026-01-01T00:00:00.000Z");
-    assert.deepInclude(event.payload, { scripts: [], defaultModelSelection: null });
+    assert.deepInclude(event.payload, {
+      scripts: [],
+      trackedFolders: [],
+      defaultModelSelection: null,
+    });
   });
 
   it("only treats metadata updates as explicit model defaults", () => {

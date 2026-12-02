@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -228,6 +229,7 @@ it.effect("resolves the thread baseline after a second root run replaces scope o
           }),
         ),
       ),
+      Layer.provideMerge(NodeServices.layer),
     );
     const result = yield* Effect.gen(function* () {
       const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;

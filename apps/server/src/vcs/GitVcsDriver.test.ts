@@ -102,6 +102,32 @@ runVcsDriverContractSuite<GitVcsDriver.GitVcsDriver, GitContractError>({
   },
 });
 
+it.effect("filterIgnoredPaths treats leading-colon paths literally and preserves ./ prefixes", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({
+      prefix: "t3-filter-ignored-pathspec-",
+    });
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    yield* runGit(cwd, ["init"]);
+    yield* fileSystem.writeFileString(
+      path.join(cwd, ".gitignore"),
+      ":ignored\nshadow\nplain.log\n",
+    );
+
+    const kept = yield* driver.filterIgnoredPaths(cwd, [
+      ":ignored",
+      ":shadow",
+      ":(foo)",
+      "keep.ts",
+      "plain.log",
+      "./plain.log",
+    ]);
+    assert.deepEqual(kept, [":shadow", ":(foo)", "keep.ts"]);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
   "GitVcsDriver detects a repository whose path contains a newline",
   () =>
@@ -160,6 +186,41 @@ const captureCheckpointRecordingCommands = Effect.fn("test.captureCheckpointReco
     yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
     return commands;
   },
+);
+
+it.effect("copies checkpoint refs without replacing an existing target", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-copy-ref-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const copiedRef = CheckpointRef.make("refs/t3/checkpoints/copied");
+    const existingRef = CheckpointRef.make("refs/t3/checkpoints/existing");
+    const head = (yield* git(["rev-parse", "HEAD"])).stdout.trim();
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+
+    assert.isTrue(
+      yield* driver.checkpoints.copyCheckpointRef({
+        cwd,
+        fromCheckpointRef: checkpointRef,
+        toCheckpointRef: copiedRef,
+      }),
+    );
+    assert.strictEqual(
+      (yield* git(["rev-parse", copiedRef])).stdout.trim(),
+      (yield* git(["rev-parse", checkpointRef])).stdout.trim(),
+    );
+
+    yield* git(["update-ref", existingRef, head]);
+    assert.isTrue(
+      yield* driver.checkpoints.copyCheckpointRef({
+        cwd,
+        fromCheckpointRef: checkpointRef,
+        toCheckpointRef: existingRef,
+      }),
+    );
+    assert.strictEqual((yield* git(["rev-parse", existingRef])).stdout.trim(), head);
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect.each(["committed", "unborn"] as const)(
@@ -225,6 +286,7 @@ it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
             "--quiet",
             "HEAD",
           ],
+          ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
           ["rev-parse", "--git-common-dir"],
           ["rev-parse", "--path-format=absolute", "--git-path", "index"],
         ],
@@ -885,6 +947,72 @@ it.effect.each(
         assert.strictEqual(yield* fs.readFileString(path.join(cwd, ".git/reads")), "");
       assert.deepEqual(yield* fs.readFile(path.join(cwd, ".git/index")), originalIndex);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("a branch switch landing after the snapshot belongs to the next checkpoint", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const liveProcess = yield* VcsProcess.VcsProcess;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-switch-race-" });
+    const git = (args: ReadonlyArray<string>) =>
+      driver.execute({ operation: "checkpoint-test", cwd, args });
+    yield* git(["init"]);
+    yield* git(["config", "user.name", "Test"]);
+    yield* git(["config", "user.email", "test@test.com"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "A\n");
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "a"]);
+    yield* git(["checkout", "-b", "b"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "f.txt"), "B\n");
+    yield* git(["commit", "-am", "b"]);
+    yield* git(["checkout", "-"]);
+    const first = CheckpointRef.make("refs/t3/checkpoints/switch-race/1");
+    const second = CheckpointRef.make("refs/t3/checkpoints/switch-race/2");
+    const third = CheckpointRef.make("refs/t3/checkpoints/switch-race/3");
+    const racedDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: Effect.fn(function* (input: VcsProcess.VcsProcessInput) {
+          const result = yield* liveProcess.run(input);
+          if (input.args.includes("write-tree")) yield* git(["checkout", "b"]).pipe(Effect.orDie);
+          return result;
+        }),
+      }),
+    );
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: first });
+    yield* racedDriver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: second,
+      previousCheckpointRef: first,
+    });
+    yield* driver.checkpoints.captureCheckpoint({
+      cwd,
+      checkpointRef: third,
+      previousCheckpointRef: second,
+    });
+
+    assert.strictEqual(
+      yield* driver.checkpoints.diffCheckpoints({
+        cwd,
+        fromCheckpointRef: first,
+        toCheckpointRef: second,
+        fallbackFromToHead: false,
+        ignoreWhitespace: false,
+      }),
+      "",
+    );
+    assert.strictEqual(
+      yield* driver.checkpoints.diffCheckpoints({
+        cwd,
+        fromCheckpointRef: second,
+        toCheckpointRef: third,
+        fallbackFromToHead: false,
+        ignoreWhitespace: false,
+      }),
+      "",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
 it.effect.each([1_700_000_000, 1_700_000_000.9999])(

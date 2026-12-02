@@ -64,6 +64,8 @@ describe("ThreadDetailsPanel", () => {
       keybindings: [],
       availableEditors: [],
       showOpenInPicker: false,
+      worktreePath: null,
+      isServerThread: false,
       gitCwd,
       isGitRepo: false,
       envLocked: false,

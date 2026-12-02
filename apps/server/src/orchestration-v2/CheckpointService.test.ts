@@ -161,3 +161,66 @@ it.effect("records a repository probe failure as an error checkpoint, not a miss
     assert.deepEqual(statuses, { baseline: "error", turn: "error" });
   }),
 );
+
+it.effect.each([true, false] as const)(
+  "copies a prior checkpoint ref when available=%s",
+  (copyAvailable) => {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:baseline-copy"),
+      threadId: ThreadId.make("thread:baseline-copy"),
+      runId: RunId.make("run:baseline-copy:3"),
+      nodeId: NodeId.make("node:baseline-copy:3"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:baseline-copy"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const copyCheckpointRef = vi.fn(
+      (_input: Parameters<CheckpointStore.CheckpointStore["Service"]["copyCheckpointRef"]>[0]) =>
+        Effect.succeed(copyAvailable),
+    );
+    const captureCheckpoint = vi.fn(
+      (_input: Parameters<CheckpointStore.CheckpointStore["Service"]["captureCheckpoint"]>[0]) =>
+        Effect.succeed("captured" as const),
+    );
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            copyCheckpointRef,
+            captureCheckpoint,
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    return Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      yield* checkpoints.captureBaseline({
+        scope,
+        ordinalWithinScope: 4,
+        sourceOrdinalWithinScope: 2,
+      });
+      assert.equal(copyCheckpointRef.mock.calls.length, 1);
+      assert.equal(captureCheckpoint.mock.calls.length, copyAvailable ? 0 : 1);
+      assert.deepEqual(copyCheckpointRef.mock.calls[0]?.[0], {
+        cwd: scope.cwd,
+        fromCheckpointRef: yield* CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId: scope.id,
+          ordinalWithinScope: 2,
+        }),
+        toCheckpointRef: yield* CheckpointService.checkpointRefForScopeOrdinal({
+          scopeId: scope.id,
+          ordinalWithinScope: 4,
+        }),
+      });
+    }).pipe(Effect.provide(layerTest));
+  },
+);

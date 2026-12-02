@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        [...Array.from({ length: 74 }, (_, index) => index + 1), 93],
+        [...Array.from({ length: 74 }, (_, index) => index + 1), 83, 84, 93],
       );
     }),
   );
@@ -46,6 +46,8 @@ layer("055_OrchestrationV2", (it) => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
+        [83, "ProjectionProjectsTrackedFolders"],
+        [84, "TaskFolders"],
         [93, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -87,6 +89,8 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 72, name: "WorkflowTagsAndQuestionAnswers" },
         { migration_id: 73, name: "WorkflowPools" },
         { migration_id: 74, name: "WorkflowSubjects" },
+        { migration_id: 83, name: "ProjectionProjectsTrackedFolders" },
+        { migration_id: 84, name: "TaskFolders" },
         { migration_id: 93, name: "ForkHistoryMembership" },
       ]);
 
@@ -104,6 +108,7 @@ layer("055_OrchestrationV2", (it) => {
             'orchestration_v2_thread_launch_workflows',
             'orchestration_v2_legacy_imports',
             'scheduled_tasks',
+            'task_folders',
             'workflow_hooks',
             'workflow_mail',
             'workflow_marks',
@@ -131,6 +136,7 @@ layer("055_OrchestrationV2", (it) => {
           "orchestration_v2_thread_launch_workflows",
           "orchestration_v2_turn_item_positions",
           "scheduled_tasks",
+          "task_folders",
           "workflow_hooks",
           "workflow_mail",
           "workflow_marks",

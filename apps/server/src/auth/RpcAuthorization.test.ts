@@ -484,3 +484,6 @@ it.effect("separates host file URLs from readable attachment URLs", () =>
     expect(handled).toBe(1);
   }).pipe(Effect.scoped),
 );
+it("requires filesystem read scope to inspect a thread task folder", () => {
+  expect(requiredScopeForRpcMethod(WS_METHODS.workspaceTaskFolder)).toBe(AuthFilesystemReadScope);
+});

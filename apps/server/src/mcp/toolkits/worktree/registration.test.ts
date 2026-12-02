@@ -27,6 +27,7 @@ import * as MilestoneHub from "../../../milestones/MilestoneHub.ts";
 import * as VcsStatusBroadcaster from "../../../vcs/VcsStatusBroadcaster.ts";
 import * as GitManager from "../../../git/GitManager.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
@@ -47,6 +48,7 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ProjectService.ProjectService)({}),
+  Layer.mock(TaskFolders.TaskFolders)({}),
   ServerSettings.layerTest({}),
   MilestoneHub.layer,
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),

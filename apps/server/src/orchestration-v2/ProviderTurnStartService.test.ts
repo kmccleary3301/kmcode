@@ -1,6 +1,7 @@
 import { expect, it, vi } from "vite-plus/test";
 import { it as effectIt } from "@effect/vitest";
 import {
+  CheckpointId,
   CheckpointScopeId,
   MessageId,
   NodeId,
@@ -14,6 +15,9 @@ import {
   ThreadId,
   ProjectId,
   type OrchestrationV2ThreadProjection,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2Run,
+  type OrchestrationV2TurnItem,
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -22,11 +26,13 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EventSink from "./EventSink.ts";
 import * as IdAllocator from "./IdAllocator.ts";
@@ -96,6 +102,7 @@ it("does not commit running state when inherited background routing cannot be re
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
+        Path.layer,
         Layer.succeed(FileSystem.FileSystem, { exists: () => Effect.succeed(false) } as never),
         Layer.mock(GitWorkflow.GitWorkflowService)({ pruneWorktrees, createWorktree }),
         Layer.mock(ProjectService.ProjectService)({
@@ -103,6 +110,13 @@ it("does not commit running state when inherited background routing cannot be re
             Effect.succeed(
               Option.some({ workspaceRoot: "/tmp/provider-turn-start-project" } as never),
             ),
+        }),
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: () => Effect.succeed(null),
+          put: () => Effect.void,
+          remove: () => Effect.void,
+          createAdditionalRepositories: () => Effect.succeed([]),
+          removeAdditionalRepositories: () => Effect.void,
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getTurnStartContext: () => {
@@ -493,9 +507,18 @@ function makeLocalCommandHarness(input: {
         Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
         IdAllocator.layer,
         FileSystem.layerNoop({}),
+        Path.layer,
         Layer.mock(GitWorkflow.GitWorkflowService)({}),
         Layer.mock(ProjectService.ProjectService)({}),
+        Layer.mock(TaskFolders.TaskFolders)({
+          find: () => Effect.succeed(null),
+          put: () => Effect.void,
+          remove: () => Effect.void,
+          createAdditionalRepositories: () => Effect.succeed([]),
+          removeAdditionalRepositories: () => Effect.void,
+        }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
+          getThreadRecords: () => Effect.succeed(projection),
           getTurnStartContext: () =>
             Effect.succeed({
               ...projection,
@@ -856,3 +879,210 @@ for (const previousMessages of [[], ["/compact", " /COMPACT "]]) {
       }),
   );
 }
+effectIt.effect(
+  "reuses a baseline only after every queued message was steered into its source run",
+  () =>
+    Effect.gen(function* () {
+      type SourceRun = {
+        readonly id: RunId;
+        readonly ordinal: number;
+        readonly status: OrchestrationV2Run["status"];
+        readonly checkpointId: CheckpointId | null;
+        readonly userMessageId: MessageId;
+      };
+      type SourceCheckpoint = {
+        readonly status: OrchestrationV2Checkpoint["status"];
+        readonly runId: RunId | null;
+        readonly appRunOrdinal: number | null;
+      };
+      type SourcePrompt = Pick<
+        Extract<OrchestrationV2TurnItem, { readonly type: "user_message" }>,
+        "type" | "inputIntent" | "runId"
+      >;
+      const makeRun = (
+        ordinal: number,
+        status: OrchestrationV2Run["status"],
+        checkpointId: OrchestrationV2Run["checkpointId"],
+      ) =>
+        ({
+          id: RunId.make(`run:baseline-reuse:${ordinal}`),
+          ordinal,
+          status,
+          checkpointId,
+          userMessageId: MessageId.make(`message:baseline-reuse:${ordinal}`),
+        }) satisfies SourceRun;
+      const makeCheckpoint = (
+        run: SourceRun,
+        overrides: Partial<SourceCheckpoint> = {},
+      ): SourceCheckpoint => ({
+        status: "ready",
+        runId: run.id,
+        appRunOrdinal: run.ordinal,
+        ...overrides,
+      });
+      const checkpointRows = (
+        run: SourceRun,
+        checkpoint: SourceCheckpoint,
+      ): ReadonlyMap<CheckpointId, ReadonlyArray<SourceCheckpoint>> => {
+        const rows = new Map<CheckpointId, ReadonlyArray<SourceCheckpoint>>();
+        if (run.checkpointId !== null) rows.set(run.checkpointId, [checkpoint]);
+        return rows;
+      };
+      const steeredInto = (
+        ...entries: ReadonlyArray<readonly [MessageId, RunId]>
+      ): ReadonlyMap<MessageId, RunId> => new Map(entries);
+      const sourceOrdinal = (
+        runs: ReadonlyArray<SourceRun>,
+        ordinal: number,
+        targets: ReadonlyMap<MessageId, RunId>,
+        checkpoints: ReadonlyMap<CheckpointId, ReadonlyArray<SourceCheckpoint>>,
+      ) =>
+        ProviderTurnStart.findBaselineSourceOrdinal(
+          runs,
+          { ordinal },
+          (messageId) => {
+            const runId = targets.get(messageId);
+            const prompt: SourcePrompt | null =
+              runId === undefined
+                ? null
+                : {
+                    type: "user_message",
+                    inputIntent: "promoted_queued_to_steer",
+                    runId,
+                  };
+            return Effect.succeed(prompt);
+          },
+          (checkpointId) => Effect.succeed(checkpoints.get(checkpointId) ?? []),
+        );
+
+      const checkpointId = CheckpointId.make("checkpoint:baseline-reuse:1");
+      const prior = makeRun(1, "completed", checkpointId);
+      const queued = makeRun(2, "cancelled", null);
+      const secondQueued = makeRun(3, "cancelled", null);
+      const currentRunId = RunId.make("run:baseline-reuse:current");
+      const noCheckpoint = makeRun(1, "completed", null);
+      const failed = makeRun(1, "failed", checkpointId);
+      const ran = makeRun(2, "completed", null);
+      const ready = checkpointRows(prior, makeCheckpoint(prior));
+      const emptyTargets = new Map<MessageId, RunId>();
+      const noCheckpoints = new Map<CheckpointId, ReadonlyArray<SourceCheckpoint>>();
+      const cases: ReadonlyArray<{
+        readonly label: string;
+        readonly runs: ReadonlyArray<SourceRun>;
+        readonly ordinal: number;
+        readonly targets: ReadonlyMap<MessageId, RunId>;
+        readonly checkpoints: ReadonlyMap<CheckpointId, ReadonlyArray<SourceCheckpoint>>;
+        readonly expected: number | undefined;
+      }> = [
+        {
+          label: "one queued message",
+          runs: [prior, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, prior.id]),
+          checkpoints: ready,
+          expected: 1,
+        },
+        {
+          label: "several queued messages",
+          runs: [prior, queued, secondQueued],
+          ordinal: 4,
+          targets: steeredInto(
+            [queued.userMessageId, prior.id],
+            [secondQueued.userMessageId, prior.id],
+          ),
+          checkpoints: ready,
+          expected: 1,
+        },
+        {
+          label: "a removed queued message",
+          runs: [prior, queued],
+          ordinal: 3,
+          targets: emptyTargets,
+          checkpoints: ready,
+          expected: undefined,
+        },
+        {
+          label: "a queued message that ran",
+          runs: [prior, ran],
+          ordinal: 3,
+          targets: emptyTargets,
+          checkpoints: ready,
+          expected: undefined,
+        },
+        {
+          label: "a message steered into the starting run",
+          runs: [prior, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, currentRunId]),
+          checkpoints: ready,
+          expected: undefined,
+        },
+        {
+          label: "a source without a captured checkpoint",
+          runs: [noCheckpoint, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, noCheckpoint.id]),
+          checkpoints: noCheckpoints,
+          expected: undefined,
+        },
+        {
+          label: "a source with a non-ready checkpoint",
+          runs: [prior, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, prior.id]),
+          checkpoints: checkpointRows(prior, makeCheckpoint(prior, { status: "error" })),
+          expected: undefined,
+        },
+        {
+          label: "a ready checkpoint from a different source ordinal",
+          runs: [prior, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, prior.id]),
+          checkpoints: checkpointRows(
+            prior,
+            makeCheckpoint(prior, { appRunOrdinal: prior.ordinal + 1 }),
+          ),
+          expected: undefined,
+        },
+        {
+          label: "a failed source run",
+          runs: [failed, queued],
+          ordinal: 3,
+          targets: steeredInto([queued.userMessageId, failed.id]),
+          checkpoints: checkpointRows(failed, makeCheckpoint(failed)),
+          expected: undefined,
+        },
+        {
+          label: "a gap in run ordinals",
+          runs: [prior, makeRun(3, "cancelled", null)],
+          ordinal: 4,
+          targets: steeredInto([MessageId.make("message:baseline-reuse:3"), prior.id]),
+          checkpoints: ready,
+          expected: undefined,
+        },
+        {
+          label: "queued messages steered into different runs",
+          runs: [prior, queued, secondQueued],
+          ordinal: 4,
+          targets: steeredInto(
+            [queued.userMessageId, prior.id],
+            [secondQueued.userMessageId, RunId.make("run:baseline-reuse:other")],
+          ),
+          checkpoints: ready,
+          expected: undefined,
+        },
+      ];
+
+      for (const scenario of cases) {
+        expect(
+          yield* sourceOrdinal(
+            scenario.runs,
+            scenario.ordinal,
+            scenario.targets,
+            scenario.checkpoints,
+          ),
+          scenario.label,
+        ).toBe(scenario.expected);
+      }
+    }),
+);

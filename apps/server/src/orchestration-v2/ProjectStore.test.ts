@@ -11,12 +11,18 @@ import * as ProjectStore from "./ProjectStore.ts";
 it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)))(
   "ProjectStoreV2",
   (it) => {
-    it.effect("stores a model selection without options as JSON without an options key", () =>
+    it.effect("persists tracked folders in the project read model", () =>
       Effect.gen(function* () {
         const projects = yield* ProjectStore.ProjectStoreV2;
         const sql = yield* SqlClient.SqlClient;
         const projectId = ProjectId.make("project-null-options");
-        const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+        const trackedFolders = [
+          { path: "/tmp/project-null-options/api", name: "api", discovered: true },
+        ];
+        const modelSelection = {
+          instanceId: ProviderInstanceId.make("codex"),
+          model: "gpt-5.1-codex",
+        };
         yield* projects.apply({
           sequence: 1,
           eventId: EventId.make("event-null-options"),
@@ -33,22 +39,28 @@ it.layer(ProjectStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemor
             title: "Null options project",
             workspaceRoot: "/tmp/project-null-options",
             defaultModelSelection: modelSelection,
+            trackedFolders,
             scripts: [],
             createdAt: "2026-03-24T00:00:00.000Z",
             updatedAt: "2026-03-24T00:00:00.000Z",
           },
         });
 
-        const rows = yield* sql<{ readonly defaultModelSelection: string | null }>`
-          SELECT default_model_selection_json AS "defaultModelSelection"
+        const rows = yield* sql<{
+          readonly defaultModelSelection: string | null;
+          readonly trackedFolders: string;
+        }>`
+          SELECT
+            default_model_selection_json AS "defaultModelSelection",
+            tracked_folders_json AS "trackedFolders"
           FROM projection_projects
           WHERE project_id = ${projectId}
         `;
         assert.strictEqual(rows[0]?.defaultModelSelection, JSON.stringify(modelSelection));
-        assert.deepStrictEqual(
-          Option.getOrNull(yield* projects.get(projectId))?.defaultModelSelection,
-          modelSelection,
-        );
+        assert.strictEqual(rows[0]?.trackedFolders, JSON.stringify(trackedFolders));
+        const row = Option.getOrNull(yield* projects.get(projectId));
+        assert.deepEqual(row?.defaultModelSelection, modelSelection);
+        assert.deepEqual(row?.trackedFolders, trackedFolders);
       }),
     );
   },

@@ -258,6 +258,14 @@ beforeEach(() => {
     defaultModelSelection: { instanceId, model: "gpt-5-codex" },
     createdAt: "2026-01-01T00:00:00.000Z",
     updatedAt: "2026-01-01T00:00:00.000Z",
+    trackedFolders: [
+      { path: `/work/${environmentId}/manual`, name: "Manual repository" },
+      {
+        path: `/work/${environmentId}/discovered`,
+        name: "Discovered repository",
+        discovered: true,
+      },
+    ],
     scripts: [],
   }));
   state.providers = Atom.make<ReadonlyArray<ServerProvider>>([
@@ -309,11 +317,11 @@ function group() {
   })[0]!;
 }
 
-async function mountPanel() {
+async function mountPanel(environmentId: EnvironmentId | null = null) {
   await act(() => {
     renderer = create(
       <RegistryContext.Provider value={state.registry!}>
-        <ProjectSettingsPanel projectKey={group().projectKey} />
+        <ProjectSettingsPanel projectKey={group().projectKey} environmentId={environmentId} />
       </RegistryContext.Provider>,
     );
   });
@@ -358,6 +366,42 @@ describe("project settings permissions", () => {
       remoteId,
     ]);
     expect(state.projects.map((project) => project.title)).toEqual(["Renamed", "Renamed"]);
+  });
+
+  it("adds a repository only to the selected physical project", async () => {
+    const root = await mountPanel(remoteId);
+    const path = root.findByProps({ "aria-label": "Repository path" });
+    await act(() => path.props.onChange({ currentTarget: { value: "/repos/new" } }));
+    await act(async () => {
+      root.findByType("form").props.onSubmit({ preventDefault: vi.fn() });
+    });
+
+    expect(state.update).toHaveBeenCalledExactlyOnceWith({
+      environmentId: remoteId,
+      input: {
+        projectId: state.projects[1]!.id,
+        trackedFolders: [
+          { path: "/work/remote/manual", name: "Manual repository" },
+          { path: "/repos/new", name: "new" },
+        ],
+      },
+    });
+  });
+
+  it("keeps discovered repositories read-only when removing a manual repository", async () => {
+    const root = await mountPanel(remoteId);
+    expect(
+      root.findAllByProps({ "aria-label": "Remove repository /work/remote/discovered" }),
+    ).toHaveLength(0);
+
+    await act(async () => {
+      root.findByProps({ "aria-label": "Remove repository /work/remote/manual" }).props.onClick();
+    });
+
+    expect(state.update).toHaveBeenCalledExactlyOnceWith({
+      environmentId: remoteId,
+      input: { projectId: state.projects[1]!.id, trackedFolders: [] },
+    });
   });
 
   it("stops before the next member if its grant is revoked during an earlier update", async () => {

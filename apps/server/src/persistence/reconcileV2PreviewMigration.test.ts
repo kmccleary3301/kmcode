@@ -55,6 +55,8 @@ describe("V2 preview upgrade", () => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
+        [83, "ProjectionProjectsTrackedFolders"],
+        [84, "TaskFolders"],
         [93, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -153,6 +155,8 @@ describe("V2 preview upgrade", () => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
+        [83, "ProjectionProjectsTrackedFolders"],
+        [84, "TaskFolders"],
         [93, "ForkHistoryMembership"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

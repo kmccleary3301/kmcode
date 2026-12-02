@@ -44,6 +44,7 @@ import {
 } from "./ProjectFaviconPickerDialog";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
+import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
 import { projectGroupTitleNeedsUpdate } from "./ProjectSettingsPanel.logic";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 
@@ -182,6 +183,11 @@ function ProjectDetail({
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
     ) ?? group.memberProjects[0]!;
+  const representativeEnvironment = environmentById.get(representative.environmentId);
+  const canEditRepositories =
+    editableIds.has(representative.environmentId) &&
+    representativeEnvironment?.connection.phase === "connected" &&
+    representativeEnvironment?.serverConfig != null;
   const threads = useThreadShells();
   const updateProject = useOrchestrationCommand(projectEnvironment.update, {
     reportFailure: false,
@@ -232,6 +238,44 @@ function ProjectDetail({
       return result;
     },
     [reportFailure],
+  );
+  const saveTrackedFolders = useCallback(
+    async (trackedFolders: ReadonlyArray<{ path: string; name: string }>) => {
+      const failureTitle = "Failed to update repositories";
+      const denied = checkProjectAccess([representative], failureTitle);
+      if (denied) return false;
+
+      const environment = environmentById.get(representative.environmentId);
+      if (
+        !environment ||
+        environment.connection.phase !== "connected" ||
+        !environment.serverConfig
+      ) {
+        const result: AtomCommandResult<void, unknown> = AsyncResult.failure(
+          Cause.fail(
+            new Error(
+              `Connect ${representative.environmentLabel ?? "the selected environment"} and try again.`,
+            ),
+          ),
+        );
+        reportFailure(failureTitle, result);
+        return false;
+      }
+
+      const result = mapAtomCommandResult(
+        await updateProject({
+          environmentId: representative.environmentId,
+          input: { projectId: representative.id, trackedFolders },
+        }),
+        () => undefined,
+      );
+      if (result._tag === "Failure") {
+        reportFailure(failureTitle, result);
+        return false;
+      }
+      return true;
+    },
+    [checkProjectAccess, environmentById, representative, reportFailure, updateProject],
   );
 
   // Group-shared fields live on each physical project record, so a
@@ -536,6 +580,13 @@ function ProjectDetail({
             }
           />
         </SettingsSection>
+        <ProjectRepositoriesSettings
+          environmentLabel={representative.environmentLabel ?? "this environment"}
+          workspaceRoot={representative.workspaceRoot}
+          trackedFolders={representative.trackedFolders ?? []}
+          disabled={!canEditRepositories}
+          onSave={saveTrackedFolders}
+        />
         <ProjectDefaultsSettings category="project" />
         <ProjectActionsSettings />
         {hasMultipleCheckouts ? checkoutChoices : null}

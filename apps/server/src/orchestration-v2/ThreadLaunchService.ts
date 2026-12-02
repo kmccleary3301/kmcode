@@ -20,6 +20,8 @@ import {
   type RuntimeMode,
   type ScheduledTaskId,
   type ThreadToolOverrides,
+  TaskFolderError,
+  type TaskFolder,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -29,6 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import {
   buildTemporaryWorktreeBranchName,
@@ -41,6 +44,7 @@ import * as GitWorkflow from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -63,6 +67,7 @@ export type ThreadLaunchWorkspaceStrategy =
       readonly baseRef: string;
       readonly branch?: string | undefined;
       readonly startFromOrigin?: boolean | undefined;
+      readonly repositories?: ReadonlyArray<{ readonly path: string }> | undefined;
     };
 
 export interface ThreadLaunchInitialMessage {
@@ -175,6 +180,10 @@ export class ThreadLaunchService extends Context.Service<
     >;
     /** Prepares a newly deferred run before the provider runtime can start it. */
     readonly prepareRun: (input: ThreadLaunchPreparationInput) => Effect.Effect<void>;
+    readonly childWorktreeRepositories: (input: {
+      readonly projectId: ProjectId;
+      readonly parentWorktreePath: string | null;
+    }) => Effect.Effect<ReadonlyArray<{ readonly path: string }> | undefined, TaskFolderError>;
   }
 >()("t3/orchestration-v2/ThreadLaunchService") {}
 
@@ -203,6 +212,8 @@ const make = Effect.gen(function* () {
   const ids = yield* IdAllocator.IdAllocatorV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const taskFolders = yield* TaskFolders.TaskFolders;
+  const path = yield* Path.Path;
   const preparationScope = yield* Scope.make("sequential");
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
@@ -265,6 +276,35 @@ const make = Effect.gen(function* () {
 
     const reused = input.reusedWorktree;
     const tracked = input.workspaceStrategy.type === "worktree" || reused !== undefined;
+    const allRepositories = project.trackedFolders ?? [];
+    const selectedRepositoryPaths =
+      input.workspaceStrategy.type === "worktree"
+        ? input.workspaceStrategy.repositories
+        : undefined;
+    const selectedRepositoryPathSet =
+      selectedRepositoryPaths === undefined
+        ? null
+        : new Set(selectedRepositoryPaths.map(({ path }) => path));
+    if (
+      selectedRepositoryPaths !== undefined &&
+      (selectedRepositoryPathSet?.size !== selectedRepositoryPaths.length ||
+        selectedRepositoryPaths.some(
+          ({ path }) => !allRepositories.some((folder) => folder.path === path),
+        ))
+    ) {
+      return yield* mapError(
+        input,
+        "provision-worktree",
+        threadId,
+      )("A selected repository is no longer tracked by the project.");
+    }
+    const repositories =
+      selectedRepositoryPathSet === null
+        ? allRepositories
+        : allRepositories.filter((folder) => selectedRepositoryPathSet.has(folder.path));
+    const primaryRepositoryPath = repositories[0]?.path ?? project.workspaceRoot;
+    let createdAdditionalRepositories: ReadonlyArray<TaskFolders.TaskFolderRepository> = [];
+    let createdTaskFolder: TaskFolder | null = null;
     let createdWorktreePath: string | null = null;
     let setupTerminalId: string | null = null;
     let workspaceRecorded = false;
@@ -350,25 +390,36 @@ const make = Effect.gen(function* () {
             .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
         }
         let startRef = input.workspaceStrategy.baseRef;
+        if (
+          input.workspaceStrategy.repositories !== undefined &&
+          !(yield* git
+            .hasCommit({ cwd: primaryRepositoryPath, refName: startRef })
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
+        ) {
+          startRef =
+            (yield* git
+              .currentBranch(primaryRepositoryPath)
+              .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)))) ?? "HEAD";
+        }
         // "Start from origin" is a stored default; repos without the requested
         // remote branch fall back to the local base branch.
         const startFromOrigin =
           input.workspaceStrategy.startFromOrigin === true &&
           (yield* git
-            .remoteExists({ cwd: project.workspaceRoot, remoteName: "origin" })
+            .remoteExists({ cwd: primaryRepositoryPath, remoteName: "origin" })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))));
         yield* setupTracker.stageStatus(threadId, "fetch", startFromOrigin ? "running" : "skipped");
         if (startFromOrigin) {
           yield* git
             .fetchRemote({
-              cwd: project.workspaceRoot,
+              cwd: primaryRepositoryPath,
               remoteName: "origin",
               refName: input.workspaceStrategy.baseRef,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
           const remoteBaseExists = yield* git
             .remoteBranchExists({
-              cwd: project.workspaceRoot,
+              cwd: primaryRepositoryPath,
               refName: input.workspaceStrategy.baseRef,
               remoteName: "origin",
             })
@@ -376,7 +427,7 @@ const make = Effect.gen(function* () {
           if (remoteBaseExists) {
             startRef = yield* git
               .resolveRemoteTrackingCommit({
-                cwd: project.workspaceRoot,
+                cwd: primaryRepositoryPath,
                 refName: input.workspaceStrategy.baseRef,
                 fallbackRemoteName: "origin",
               })
@@ -392,7 +443,7 @@ const make = Effect.gen(function* () {
           isTemporaryWorktreeBranch(branch) &&
           (yield* git
             .hasCommit({
-              cwd: project.workspaceRoot,
+              cwd: primaryRepositoryPath,
               refName: `refs/heads/${WORKTREE_BRANCH_PREFIX}`,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId))))
@@ -403,7 +454,7 @@ const make = Effect.gen(function* () {
         const worktree = yield* git
           .createWorktree(
             {
-              cwd: project.workspaceRoot,
+              cwd: primaryRepositoryPath,
               refName: startRef,
               newRefName: branch!,
               baseRefName: input.workspaceStrategy.baseRef,
@@ -424,6 +475,27 @@ const make = Effect.gen(function* () {
         worktreePath = worktree.worktree.path;
         branch = worktree.worktree.refName;
         createdWorktreePath = worktreePath;
+        const taskFolder = TaskFolders.taskFolderRecord({
+          root: worktreePath,
+          projectId: input.projectId,
+          projectRoot: project.workspaceRoot,
+          repositories,
+          path,
+        });
+        createdTaskFolder = taskFolder;
+        yield* taskFolders
+          .put(taskFolder)
+          .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+        if (taskFolder.repositories.length > 1) {
+          createdAdditionalRepositories = yield* taskFolders
+            .createAdditionalRepositories({
+              repositories: taskFolder.repositories,
+              baseRef: input.workspaceStrategy.baseRef,
+              branch,
+              git,
+            })
+            .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
+        }
         yield* setupTracker.update(threadId, (snapshot) => ({ ...snapshot, worktreePath, branch }));
         yield* setupTracker.stageStatus(threadId, "checkout", "done");
       }
@@ -464,6 +536,15 @@ const make = Effect.gen(function* () {
               newBranch,
               ...(exactName ? { exactName: true } : {}),
             }),
+          ),
+          Effect.flatMap((renamed) =>
+            Effect.forEach(createdAdditionalRepositories, (repository) =>
+              git.renameBranch({
+                cwd: repository.worktreePath,
+                oldBranch,
+                newBranch: renamed.branch,
+              }),
+            ).pipe(Effect.as(renamed)),
           ),
           Effect.flatMap((renamed) =>
             threads.dispatch({
@@ -597,12 +678,29 @@ const make = Effect.gen(function* () {
                 .close({ threadId, terminalId: setupTerminalId, deleteHistory: true })
                 .pipe(Effect.ignore);
             const removedPath = createdWorktreePath;
+            yield* taskFolders
+              .removeAdditionalRepositories({
+                repositories:
+                  createdTaskFolder?.repositories.slice(1) ?? createdAdditionalRepositories,
+                git,
+                force: true,
+              })
+              .pipe(
+                Effect.catchCause((removeCause) =>
+                  Effect.logWarning("Failed to remove additional thread repositories", {
+                    commandId: input.commandId,
+                    threadId,
+                    cause: removeCause,
+                  }),
+                ),
+              );
             // The thread forgets the worktree only once it is gone; a failed
             // removal leaves the directory for the user to clean up rather than
             // reusing a checkout that may be half written.
             yield* git
-              .removeWorktree({ cwd: project.workspaceRoot, path: removedPath, force: true })
+              .removeWorktree({ cwd: primaryRepositoryPath, path: removedPath, force: true })
               .pipe(
+                Effect.andThen(taskFolders.remove(removedPath).pipe(Effect.ignore)),
                 Effect.andThen(
                   threads
                     .dispatch({
@@ -769,10 +867,21 @@ const make = Effect.gen(function* () {
           yield* validateReusableThread(input, candidateThreadId);
         }
 
+        const plainFolderWorktreeRequest =
+          input.createdBy === "user" &&
+          input.workspaceStrategy.type === "worktree" &&
+          (input.workspaceStrategy.repositories?.length ?? 0) === 0 &&
+          (project.trackedFolders?.length ?? 0) === 0 &&
+          !(yield* git.isRepository(project.workspaceRoot).pipe(Effect.orElseSucceed(() => true)));
+        const requestedWorkspaceStrategy: ThreadLaunchWorkspaceStrategy = plainFolderWorktreeRequest
+          ? { type: "root" }
+          : input.workspaceStrategy;
         // A Scratch thread launched at the project root runs in a folder of its
         // own. Only the first attempt claims one; a retry replays its create.
         const workspaceStrategy: ThreadLaunchWorkspaceStrategy =
-          input.workspaceStrategy.type === "root" && Option.isNone(launchReceipt)
+          requestedWorkspaceStrategy.type === "root" &&
+          !plainFolderWorktreeRequest &&
+          Option.isNone(launchReceipt)
             ? Option.match(
                 yield* managedFolders
                   .folderForThread({
@@ -782,11 +891,11 @@ const make = Effect.gen(function* () {
                   })
                   .pipe(Effect.mapError(mapError(input, "provision-worktree", candidateThreadId))),
                 {
-                  onNone: () => input.workspaceStrategy,
+                  onNone: () => requestedWorkspaceStrategy,
                   onSome: (worktreePath) => ({ type: "existing_worktree", worktreePath }),
                 },
               )
-            : input.workspaceStrategy;
+            : requestedWorkspaceStrategy;
         const initialBranch = workspaceStrategy.branch ?? null;
         const initialWorktreePath =
           workspaceStrategy.type === "existing_worktree" ? workspaceStrategy.worktreePath : null;
@@ -1016,7 +1125,31 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return ThreadLaunchService.of({ launch, retryPreparation, prepareRun });
+  const childWorktreeRepositories: ThreadLaunchService["Service"]["childWorktreeRepositories"] =
+    Effect.fn("ThreadLaunchService.childWorktreeRepositories")(function* (input) {
+      const parentFolder =
+        input.parentWorktreePath === null
+          ? null
+          : yield* taskFolders.find(input.parentWorktreePath);
+      if (parentFolder === null) return undefined;
+      if (parentFolder.repositories.length === 0)
+        return yield* Effect.fail(
+          new TaskFolderError({
+            operation: "plan",
+            detail: "The parent's task folder has no tracked repositories to include.",
+          }),
+        );
+      return parentFolder.repositories.map((repository) => ({
+        path: repository.repositoryPath,
+      }));
+    });
+
+  return ThreadLaunchService.of({
+    launch,
+    retryPreparation,
+    prepareRun,
+    childWorktreeRepositories,
+  });
 });
 
 export const layer = Layer.effect(ThreadLaunchService, make);

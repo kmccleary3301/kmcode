@@ -40,6 +40,7 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
 import * as MilestoneHub from "../../../milestones/MilestoneHub.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
@@ -606,6 +607,7 @@ const layerStubServices = Layer.mergeAll(
   Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
   Layer.mock(ProjectService.ProjectService)({}),
+  Layer.mock(TaskFolders.TaskFolders)({}),
   Layer.mock(GitWorkflowService.GitWorkflowService)({}),
   Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({}),
   Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({}),

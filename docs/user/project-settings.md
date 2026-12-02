@@ -111,6 +111,15 @@ checkouts and removal. Actions belong to a project: editing them creates the pro
 on each selected environment, and reset returns to the environment's shared list. A project's
 `t3.json` actions can be imported there.
 
+The Project category's **Repositories** section lists repositories discovered in the workspace and
+repositories you add manually. Discovered repositories are read-only; add or remove manual
+repositories there. New worktrees create a checkout for each tracked repository. A project's
+`t3.json` can exclude workspace-relative paths from automatic discovery with `ignoreRepositories`.
+
+Each worktree keeps the repositories selected for its task folder. If a tracked repository is
+checked out inside that folder later, T3 Code discovers it on a later lookup so turns and delegated
+threads can keep using it.
+
 Settings a repository can also declare in `t3.json`, such as the workspace for new threads,
 resolve in one order: a project override, then the environment setting, then `t3.json`, then the
 built-in default. Leave a setting on **Inherit** to let the next tier decide.

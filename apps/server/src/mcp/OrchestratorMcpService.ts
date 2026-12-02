@@ -2065,10 +2065,24 @@ const make = Effect.gen(function* () {
         );
         let workspaceStrategy: OrchestrationV2ThreadLaunchWorkspaceStrategy | undefined;
         if (input.isolation === "worktree" && !isRetryOfAcceptedDelegation) {
+          const parentRepositories = yield* threadLaunch
+            .childWorktreeRepositories({
+              projectId: parent.thread.projectId,
+              parentWorktreePath: parent.thread.worktreePath,
+            })
+            .pipe(
+              Effect.mapError((error) =>
+                failure(
+                  "invalid_request",
+                  `${error.detail} Use isolation "shared" to work in the parent's folder.`,
+                ),
+              ),
+            );
           const project = yield* requireProject(parent.thread.projectId);
+          const primaryRepositoryPath = project.trackedFolders?.[0]?.path ?? project.workspaceRoot;
           const base = yield* gitDriver
             .resolveCommit({
-              cwd: parent.thread.worktreePath ?? project.workspaceRoot,
+              cwd: parent.thread.worktreePath ?? primaryRepositoryPath,
               revision: "HEAD",
             })
             .pipe(
@@ -2078,17 +2092,26 @@ const make = Effect.gen(function* () {
             );
           if (parent.thread.worktreePath !== null) {
             yield* gitDriver
-              .resolveCommit({ cwd: project.workspaceRoot, revision: base.commitSha })
+              .resolveCommit({ cwd: primaryRepositoryPath, revision: base.commitSha })
               .pipe(
                 Effect.mapError(() =>
                   failure(
                     "invalid_request",
-                    `Isolation "worktree" creates the child checkout in project "${project.title}" (${project.workspaceRoot}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
+                    `Isolation "worktree" creates the child checkout in project "${project.title}" (${primaryRepositoryPath}), which does not contain the parent checkout's commit. Use isolation "shared" to work in the parent's checkout.`,
                   ),
                 ),
               );
           }
-          workspaceStrategy = { type: "worktree", baseRef: base.commitSha, startFromOrigin: false };
+          workspaceStrategy = {
+            type: "worktree",
+            baseRef: parent.thread.branch ?? base.commitSha,
+            startFromOrigin: false,
+            ...(parentRepositories !== undefined
+              ? { repositories: parentRepositories }
+              : project.trackedFolders === undefined
+                ? {}
+                : { repositories: project.trackedFolders.map(({ path }) => ({ path })) }),
+          };
         }
         const result = yield* threadManagement
           .dispatch({

@@ -195,14 +195,14 @@ function offeredActions() {
 it("removes host actions after revocation while keeping file preview and copying", async () => {
   await renderMarkdown("[Readme](docs/readme.md)");
   await openContextMenu();
-  expect(offeredActions()).toEqual(["open", "reveal", "copy-relative", "copy-full"]);
+  expect(offeredActions()).toEqual(["open", "reveal", "download", "copy-relative", "copy-full"]);
   await act(async () => {
     state.allowed = false;
     for (const listener of state.listeners) listener();
   });
   state.choose.mockResolvedValue("copy-full");
   await openContextMenu();
-  expect(offeredActions()).toEqual(["copy-relative", "copy-full"]);
+  expect(offeredActions()).toEqual(["download", "copy-relative", "copy-full"]);
   expect(state.copy).toHaveBeenCalledWith("/work/docs/readme.md");
   await act(async () => anchor().props.onClick(menuEvent()));
   expect(state.openFile).toHaveBeenCalledWith(threadRef, "docs/readme.md", undefined);

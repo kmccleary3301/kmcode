@@ -383,7 +383,9 @@ function restoreProviderSettingsSecrets(
     const schema = Object.hasOwn(PROVIDER_SETTINGS_SCHEMAS, instance.driver)
       ? PROVIDER_SETTINGS_SCHEMAS[instance.driver as keyof typeof PROVIDER_SETTINGS_SCHEMAS]
       : undefined;
-    if (schema === undefined) continue;
+    // An instance saved without a config must stay without the key: an explicit `undefined`
+    // is not JSON, and clients reject the whole settings payload over it.
+    if (schema === undefined || instance.config === undefined) continue;
     providerInstances[instanceId] = {
       ...instance,
       config: restoreProviderSettingsConfig(previous.config, instance.config, schema.fields),
@@ -418,7 +420,7 @@ export function redactServerSettingsForClient(settings: ServerSettings): ServerS
         instanceId,
         {
           ...instance,
-          ...(schema === undefined
+          ...(schema === undefined || instance.config === undefined
             ? {}
             : { config: redactProviderSettingsConfig(instance.config, schema.fields) }),
           ...(instance.environment

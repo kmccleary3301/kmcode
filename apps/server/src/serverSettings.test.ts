@@ -270,6 +270,29 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     ).pipe(TestClock.withLive, Effect.provide(layerServerSettings())),
   );
 
+  it("keeps a config-less provider instance JSON-encodable for clients", () => {
+    const instanceId = ProviderInstanceId.make("antigravity");
+    const settings: ServerSettings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      providerInstances: {
+        [instanceId]: {
+          driver: ProviderDriverKind.make("antigravity"),
+          displayName: "Antigravity",
+          enabled: true,
+        },
+      },
+    };
+
+    const redacted = ServerSettingsModule.redactServerSettingsForClient(settings);
+
+    assert.isFalse(Object.hasOwn(redacted.providerInstances[instanceId] ?? {}, "config"));
+    const encoded = Schema.encodeUnknownSync(Schema.toCodecJson(ServerSettings))(redacted);
+    assert.deepEqual(
+      Schema.decodeUnknownSync(Schema.toCodecJson(ServerSettings))(encoded),
+      redacted,
+    );
+  });
+
   it.effect("preserves context when reading a provider environment secret fails", () => {
     const platformCause = PlatformError.systemError({
       _tag: "PermissionDenied",

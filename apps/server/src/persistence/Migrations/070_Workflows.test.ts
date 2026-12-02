@@ -14,7 +14,7 @@ layer("070_Workflows", (it) => {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 53 });
       yield* runMigrations({ toMigrationInclusive: 69 });
-      const executed = yield* runMigrations();
+      const executed = yield* runMigrations({ toMigrationInclusive: 74 });
 
       assert.deepStrictEqual(executed, [
         [70, "DurableWorkflows"],

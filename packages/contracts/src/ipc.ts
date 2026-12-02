@@ -1098,6 +1098,11 @@ export const DesktopPreviewArtifactInputSchema = Schema.Struct({
   path: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
 });
 
+export const DesktopPreviewReadArtifactInputSchema = Schema.Struct({
+  artifactId: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  maxBytes: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+
 export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   tabId: DesktopPreviewTabIdSchema,
   mimeType: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
@@ -1469,6 +1474,8 @@ export interface DesktopPreviewBridge {
   captureScreenshot: (tabId: string) => Promise<DesktopPreviewScreenshotArtifact>;
   revealArtifact: (path: string) => Promise<void>;
   copyArtifactToClipboard: (path: string) => Promise<void>;
+  /** Reads a capture saved by this app, rejecting files over `maxBytes`. */
+  readArtifact: (artifactId: string, maxBytes: number) => Promise<Uint8Array>;
   pictureInPicture: {
     open: (tabId: string) => Promise<void>;
     close: (tabId: string) => Promise<void>;

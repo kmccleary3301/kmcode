@@ -173,6 +173,7 @@ interface MarkdownFileLinkProps {
   onOpenInBrowser?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenMedia?: (() => void) | undefined;
   onReveal?: (() => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
+  onDownload?: (() => void) | undefined;
   /** Platform-specific menu label ("Reveal in Finder", ...); required for the
       reveal item to show. */
   revealLabel?: string | undefined;
@@ -451,6 +452,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   onOpenInBrowser,
   onOpenMedia,
   onReveal,
+  onDownload,
   revealLabel,
   reportMarkdownActionFailure,
 }: MarkdownFileLinkProps) {
@@ -633,6 +635,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
               ? ([{ id: "open-in-browser", label: "Open in integrated browser" }] as const)
               : []),
             ...(onReveal && revealLabel ? ([{ id: "reveal", label: revealLabel }] as const) : []),
+            ...(onDownload ? ([{ id: "download", label: "Download" }] as const) : []),
             { id: "copy-relative", label: "Copy relative path" },
             { id: "copy-full", label: "Copy full path" },
           ] as const,
@@ -653,6 +656,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         }
         if (clicked === "reveal") {
           handleRevealInFileManager();
+          return;
+        }
+        if (clicked === "download") {
+          onDownload?.();
           return;
         }
         if (clicked === "copy-relative") {
@@ -682,6 +689,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       openInEditorMenuLabel,
       revealLabel,
       targetPath,
+      onDownload,
     ],
   );
 
@@ -792,6 +800,7 @@ function areMarkdownFileLinkPropsEqual(
     previous.onOpenInBrowser === next.onOpenInBrowser &&
     previous.onOpenMedia === next.onOpenMedia &&
     previous.onReveal === next.onReveal &&
+    previous.onDownload === next.onDownload &&
     previous.reportMarkdownActionFailure === next.reportMarkdownActionFailure &&
     previous.revealLabel === next.revealLabel
   );

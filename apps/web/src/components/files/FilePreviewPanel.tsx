@@ -126,6 +126,7 @@ import {
   pickWorkspacePathSuffixMatch,
 } from "~/workspaceBasenameLookup";
 import { useFileSaveCoordinator } from "./useFileSaveCoordinator";
+import { useFileDownload } from "./useFileDownload";
 import {
   getOptimisticProjectFileQueryData,
   getProjectFileContents,
@@ -1112,6 +1113,7 @@ export default function FilePreviewPanel({
   const fileAccess = useFilesystemReadAccess(environmentId);
   const { canReadFiles } = fileAccess;
   const canWriteFiles = useEnvironmentScope(environmentId, AuthFilesystemWriteScope);
+  const downloadFile = useFileDownload(environmentId);
   const searchProjectEntries = useAtomQueryRunner(projectEnvironment.searchEntries, {
     reportFailure: false,
   });
@@ -1504,6 +1506,17 @@ export default function FilePreviewPanel({
           {canOpenInBrowser ? (
             <FileSurfaceAction label="Open file in preview browser" onPress={handleOpenInBrowser}>
               <Globe2 className="size-3.5" />
+            </FileSurfaceAction>
+          ) : null}
+          {absolutePath &&
+          isWorkspaceFile &&
+          attachment === undefined &&
+          downloadFile &&
+          !isDirectory &&
+          !isPdf &&
+          !streamsLargeText ? (
+            <FileSurfaceAction label="Save file" onPress={() => downloadFile(cwd, absolutePath)}>
+              <DownloadIcon className="size-3.5" />
             </FileSurfaceAction>
           ) : null}
           {!isHostFile && previewPath !== null ? (

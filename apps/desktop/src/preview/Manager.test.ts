@@ -268,6 +268,15 @@ const layerFileSystem = FileSystem.layerNoop({
     Effect.sync(() => {
       writeFile(path, data);
     }),
+  // Captures are written through an exclusive open; the stub records them like writeFile.
+  open: (path) =>
+    Effect.succeed({
+      writeAll: (data: Uint8Array) =>
+        Effect.sync(() => {
+          writeFile(path, data);
+        }),
+      stat: Effect.succeed({ type: "File", dev: 1, ino: Option.some(1), size: 0 }),
+    } as unknown as FileSystem.File),
 });
 
 const managerLayer = (platform: NodeJS.Platform = "darwin") =>

@@ -14,6 +14,8 @@ import {
   type ScopedThreadRef,
   DEFAULT_PREVIEW_ZOOM_FACTOR,
   PREVIEW_ZOOM_LEVELS,
+  type DesktopPreviewRecordingArtifact,
+  type DesktopPreviewScreenshotArtifact,
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import { isPreviewUrlNormalizationError, normalizePreviewUrl } from "@t3tools/shared/preview";
@@ -46,6 +48,7 @@ import {
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useRightPanelStore } from "~/rightPanelStore";
 
+import { useComposerHandleContext } from "~/composerHandleContext";
 import { previewBridge } from "./previewBridge";
 import { subscribePreviewAction } from "./previewActionBus";
 import { openPreviewSession } from "./openPreviewSession";
@@ -103,6 +106,74 @@ function previewProfileName(
 
 const localApi = typeof window === "undefined" ? null : ensureLocalApi();
 
+type PreviewCaptureArtifact = Pick<
+  DesktopPreviewScreenshotArtifact | DesktopPreviewRecordingArtifact,
+  "id" | "path" | "mimeType" | "sizeBytes"
+>;
+
+async function attachSavedPreviewArtifactToChat(
+  bridge: NonNullable<typeof previewBridge>,
+  composerRef: ReturnType<typeof useComposerHandleContext>,
+  threadRef: ScopedThreadRef,
+  artifact: PreviewCaptureArtifact,
+): Promise<void> {
+  const composer = composerRef?.current;
+  if (!composer) {
+    toastManager.add({
+      type: "error",
+      title: "Unable to attach capture",
+      description: "The chat composer is unavailable.",
+    });
+    return;
+  }
+  const name = artifact.path.split(/[\\/]/u).at(-1) || "capture";
+  const limit = composer.attachmentLimitFor(threadRef, {
+    name,
+    type: artifact.mimeType,
+  });
+  if (limit === null) {
+    toastManager.add({
+      type: "error",
+      title: "Unable to attach capture",
+      description: "The chat composer is no longer open in this thread.",
+    });
+    return;
+  }
+  if ("error" in limit) {
+    toastManager.add({
+      type: "error",
+      title: "Unable to attach capture",
+      description: limit.error,
+    });
+    return;
+  }
+  if (artifact.sizeBytes > limit.maxBytes) {
+    toastManager.add({
+      type: "error",
+      title: "Capture is too large to attach",
+      description: `${name} is ${artifact.sizeBytes.toLocaleString()} bytes; the limit is ${limit.maxBytes.toLocaleString()} bytes.`,
+    });
+    return;
+  }
+  try {
+    const bytes = await bridge.readArtifact(artifact.id, limit.maxBytes);
+    const ownedBytes = new Uint8Array(bytes.byteLength);
+    ownedBytes.set(bytes);
+    const file = new File([ownedBytes.buffer], name, { type: artifact.mimeType });
+    const attached = await composer.attachFilesToThread(threadRef, [file]);
+    if (attached !== true) {
+      throw new Error("The capture was not added to the chat.");
+    }
+    toastManager.add({ type: "success", title: "Capture attached to chat" });
+  } catch (cause) {
+    toastManager.add({
+      type: "error",
+      title: "Unable to attach capture",
+      description: cause instanceof Error ? cause.message : "An error occurred.",
+    });
+  }
+}
+
 /**
  * Single-tab preview surface: chrome row on top, one webview below, empty
  * state when no session exists for the thread.
@@ -114,6 +185,7 @@ export function PreviewView({
   visible,
   onSendAnnotation,
 }: Props) {
+  const composerRef = useComposerHandleContext();
   const [focusUrlNonce, setFocusUrlNonce] = useState<number | undefined>(undefined);
   const [pickActive, setPickActive] = useState(false);
   const canSendAnnotation =
@@ -551,6 +623,14 @@ export function PreviewView({
               children: revealInFileExplorerLabel(navigator.platform),
               onClick: () => void bridge.revealArtifact(artifact.path),
             };
+            const attachToChatAction = {
+              id: "attach-to-chat",
+              props: {
+                children: "Attach to chat",
+                onClick: () =>
+                  void attachSavedPreviewArtifactToChat(bridge, composerRef, threadRef, artifact),
+              },
+            };
             const updateRecordingToast = () => {
               toastManager.update(
                 toastId,
@@ -559,6 +639,7 @@ export function PreviewView({
                   title: "Recording saved",
                   actionProps: revealAction,
                   data: {
+                    additionalActions: [attachToChatAction],
                     secondaryActionProps: {
                       children: pathCopied ? "Copied!" : "Copy path",
                       disabled: pathCopied,
@@ -576,6 +657,7 @@ export function PreviewView({
                 title: "Recording saved",
                 actionProps: revealAction,
                 data: {
+                  additionalActions: [attachToChatAction],
                   secondaryActionProps: {
                     children: "Copy path",
                     onClick: copyPath,
@@ -641,6 +723,19 @@ export function PreviewView({
                         children: pathCopied ? "Copied!" : "Copy path",
                         disabled: pathCopied,
                         onClick: copyPath,
+                      },
+                    },
+                    {
+                      id: "attach-to-chat",
+                      props: {
+                        children: "Attach to chat",
+                        onClick: () =>
+                          void attachSavedPreviewArtifactToChat(
+                            bridge,
+                            composerRef,
+                            threadRef,
+                            artifact,
+                          ),
                       },
                     },
                   ],
@@ -719,6 +814,19 @@ export function PreviewView({
                       onClick: copyPath,
                     },
                   },
+                  {
+                    id: "attach-to-chat",
+                    props: {
+                      children: "Attach to chat",
+                      onClick: () =>
+                        void attachSavedPreviewArtifactToChat(
+                          bridge,
+                          composerRef,
+                          threadRef,
+                          artifact,
+                        ),
+                    },
+                  },
                 ],
                 secondaryActionProps: {
                   ...revealAction,
@@ -737,7 +845,7 @@ export function PreviewView({
         },
       );
     },
-    [recordingRuntimeTabId, runtimeTabId, tabId, threadRef],
+    [composerRef, recordingRuntimeTabId, runtimeTabId, tabId, threadRef],
   );
 
   const handlePickElement = useCallback(() => {

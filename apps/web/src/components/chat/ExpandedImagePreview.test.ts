@@ -112,6 +112,42 @@ describe("buildExpandedImagePreview", () => {
     detach();
     await expect(fetch(url)).rejects.toThrow();
   });
+
+  it("offers editing only for composer image attachments with local bytes", async () => {
+    const file = new File(["source"], "shot.png", { type: "image/png" });
+    const image = {
+      type: "image" as const,
+      id: "composer-image",
+      name: file.name,
+      mimeType: file.type,
+      sizeBytes: file.size,
+      previewUrl: "blob:composer-image",
+      file,
+    };
+    const save = vi.fn(async (_id: string, _file: File) => null);
+    const editable = buildExpandedImagePreview([image], image.id, save);
+
+    expect(editable?.images[0]?.edit).toMatchObject({
+      file,
+      name: file.name,
+      mimeType: file.type,
+    });
+    await editable?.images[0]?.edit?.save(file);
+    expect(save).toHaveBeenCalledWith(image.id, file);
+    expect(buildExpandedImagePreview([image], image.id)?.images[0]).not.toHaveProperty("edit");
+
+    const sentImage = {
+      type: "image" as const,
+      id: "sent-image",
+      name: "sent.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+      previewUrl: "https://example.com/sent.png",
+    };
+    expect(
+      buildExpandedImagePreview([sentImage], sentImage.id, save)?.images[0],
+    ).not.toHaveProperty("edit");
+  });
 });
 
 it("keeps backward media navigation visible beyond a complete cycle", () => {

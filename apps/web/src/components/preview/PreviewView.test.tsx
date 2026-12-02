@@ -39,6 +39,9 @@ const mocks = vi.hoisted(() => ({
   serverEpoch: null as string | null,
   recordingTabIds: new Set<string>(),
   recordingRuntimeTabId: null as string | null,
+  capture: null as ((record: boolean) => void) | null,
+  captureScreenshot: vi.fn(),
+  readArtifact: vi.fn(async (_artifactId: string, _maxBytes: number) => new Uint8Array([1, 2, 3])),
   recordVisitForThread: vi.fn(),
 }));
 
@@ -219,6 +222,9 @@ vi.mock("./previewBridge", () => ({
   previewBridge: {
     navigate: mocks.navigate,
     pickElement: mocks.pickElement,
+    captureScreenshot: mocks.captureScreenshot,
+    readArtifact: mocks.readArtifact,
+    revealArtifact: vi.fn(),
     setAnnotationSendEnabled: mocks.setAnnotationSendEnabled,
     cancelPickElement: mocks.cancelPickElement,
     pictureInPicture: {
@@ -231,6 +237,7 @@ vi.mock("./previewBridge", () => ({
 vi.mock("./PreviewChromeRow", () => ({
   PreviewChromeRow: (props: {
     onSubmit: (url: string) => void;
+    onCapture?: (record: boolean) => void;
     onPickElement?: () => void;
     onPictureInPicture?: () => void;
     pictureInPicture?: boolean;
@@ -239,6 +246,7 @@ vi.mock("./PreviewChromeRow", () => ({
     };
   }) => {
     mocks.submittedUrl = props.onSubmit;
+    mocks.capture = props.onCapture ?? null;
     mocks.toggleAnnotation = props.onPickElement ?? null;
     mocks.togglePictureInPicture = props.onPictureInPicture ?? null;
     mocks.toggleNativePictureInPicture =
@@ -269,14 +277,22 @@ vi.mock("~/browser/BrowserSurfaceSlot", () => ({ BrowserSurfaceSlot: () => null 
 vi.mock("./usePreviewSession", () => ({ usePreviewSession: vi.fn() }));
 
 import { PreviewView } from "./PreviewView";
-import { toastManager } from "~/components/ui/toast";
+import { ComposerHandleContext } from "~/composerHandleContext";
+import type { ChatComposerHandle } from "../chat/ChatComposer";
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
-
 const TEST_THREAD_REF = {
   environmentId: EnvironmentId.make("environment-1"),
   threadId: ThreadId.make("thread-1"),
 } as const;
 const TEST_RUNTIME_TAB_ID = previewRuntimeTabId(TEST_THREAD_REF, null, "tab-1");
+function renderWithComposer(handle: Partial<ChatComposerHandle>) {
+  return renderToStaticMarkup(
+    <ComposerHandleContext.Provider value={{ current: handle as ChatComposerHandle }}>
+      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />
+    </ComposerHandleContext.Provider>,
+  );
+}
 
 // ReactDOM needs a host, but this unit suite intentionally has no DOM dependency.
 class TestNode {
@@ -371,6 +387,46 @@ describe("PreviewView navigation", () => {
     mocks.recordingTabIds = new Set();
     mocks.recordingRuntimeTabId = null;
     mocks.recordVisitForThread.mockClear();
+    mocks.capture = null;
+    mocks.captureScreenshot.mockReset();
+    mocks.readArtifact.mockClear();
+    vi.mocked(stackedThreadToast).mockClear();
+  });
+  it("attaches a saved screenshot to the originating chat", async () => {
+    const artifact = {
+      id: "screenshot-id",
+      path: "/artifacts/shot.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    mocks.captureScreenshot.mockResolvedValue(artifact);
+    const attachFilesToThread = vi.fn(async (_threadRef: unknown, _files: File[]) => true);
+    const attachmentLimitFor = vi.fn(() => ({ maxBytes: 1024 }));
+    renderWithComposer({ attachFilesToThread, attachmentLimitFor });
+    expect(mocks.capture).toBeDefined();
+
+    await act(async () => mocks.capture?.(false));
+    await vi.waitFor(() => expect(stackedThreadToast).toHaveBeenCalled());
+    const options = vi
+      .mocked(stackedThreadToast)
+      .mock.calls.map(([value]) => value)
+      .find((value) => value.data?.additionalActions?.some(({ id }) => id === "attach-to-chat"));
+    const attachAction = options?.data?.additionalActions?.find(
+      ({ id }) => id === "attach-to-chat",
+    );
+    if (!attachAction) throw new Error("Expected an attach-to-chat action.");
+
+    await act(async () => attachAction.props.onClick?.({} as never));
+    await vi.waitFor(() => expect(attachFilesToThread).toHaveBeenCalledOnce());
+
+    expect(attachmentLimitFor).toHaveBeenCalledWith(TEST_THREAD_REF, {
+      name: "shot.png",
+      type: "image/png",
+    });
+    expect(mocks.readArtifact).toHaveBeenCalledWith(artifact.id, 1024);
+    const [threadRef, [file]] = attachFilesToThread.mock.calls[0]!;
+    expect(threadRef).toBe(TEST_THREAD_REF);
+    expect(file).toMatchObject({ name: "shot.png", type: "image/png", size: 3 });
   });
   it.each(["mailto:alice@example.com", "http://"])(
     "reports rejected address %s without navigating or recording it",

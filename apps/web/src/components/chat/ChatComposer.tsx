@@ -6,6 +6,7 @@ import { usePrimaryEnvironmentId } from "../../state/environments";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { AttachmentFilePreview } from "../files/AttachmentFilePreview";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import {
   composerPullRequestsFromLinks,
   filterComposerPullRequestMatches,
@@ -47,6 +48,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
@@ -1485,6 +1487,13 @@ export interface ChatComposerHandle {
   restoreAfterTimelineReachedEnd: () => void;
   collapseForTimelineScrollKey: (key: string) => void;
   addDroppedFiles: (files: File[]) => void;
+  /** Stages files only when this composer belongs to `threadRef`; null means another thread. */
+  attachFilesToThread: (threadRef: ScopedThreadRef, files: File[]) => Promise<boolean> | null;
+  /** The largest file `threadRef`'s composer accepts, or why it cannot stage the file. */
+  attachmentLimitFor: (
+    threadRef: ScopedThreadRef,
+    file: Pick<File, "name" | "type">,
+  ) => { readonly maxBytes: number } | { readonly error: string } | null;
   addDroppedFolders: (folders: File[]) => void;
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
@@ -1936,11 +1945,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const openPrLink = useOpenPrLink(routeThreadRef);
   const [previewFileId, setPreviewFileId] = useState<string | null>(null);
   const previewFile = composerFiles.find((file) => file.id === previewFileId);
+  const saveComposerImageEdit = useCallback(
+    async (imageId: string, file: File) => {
+      if (questionAttachmentTarget && activePendingIsResponding) return null;
+      releaseAttachmentUpload(imageId);
+      if (
+        !useComposerDraftStore.getState().replaceImageFile(attachmentDraftTarget, imageId, file)
+      ) {
+        return null;
+      }
+      const savedImage = useComposerDraftStore
+        .getState()
+        .getComposerDraft(attachmentDraftTarget)
+        ?.images.find((image) => image.id === imageId);
+      if (!(savedImage?.file instanceof File)) return null;
+      return { src: savedImage.previewUrl, file: savedImage.file };
+    },
+    [activePendingIsResponding, attachmentDraftTarget, questionAttachmentTarget],
+  );
+
   const composerContextActions = useMemo(
     () => ({
       environmentId,
       expandImage: (imageId: string) => {
-        const preview = buildExpandedImagePreview(composerImages, imageId);
+        const preview = buildExpandedImagePreview(composerImages, imageId, saveComposerImageEdit);
         if (preview) onExpandImage(preview);
       },
       openFile: setPreviewFileId,
@@ -1969,7 +1997,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         openPrLink(event, url);
       },
     }),
-    [composerFiles, composerImages, environmentId, onExpandImage, openPrLink, routeThreadRef],
+    [
+      composerFiles,
+      composerImages,
+      environmentId,
+      onExpandImage,
+      openPrLink,
+      routeThreadRef,
+      saveComposerImageEdit,
+    ],
   );
   const composerContextRecords = useMemo(
     () =>
@@ -2990,6 +3026,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (!activePendingProgress ||
       (supportsQuestionAttachments &&
         activePendingProgress.activeQuestion?.allowCustomAnswer !== false));
+  const canPickComposerFolder =
+    typeof window !== "undefined" &&
+    typeof window.desktopBridge?.pickFolder === "function" &&
+    folderDropTarget({
+      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
+      environmentId,
+      primaryEnvironmentId,
+    }) === "local";
   const composerFooterHasWideActions = showPlanFollowUpPrompt || activePendingProgress !== null;
   const composerFooterActionLayoutKey = useMemo(() => {
     if (activePendingProgress) {
@@ -5425,7 +5469,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             aria-label={`Preview ${image.name}`}
             onPointerDown={(event) => event.preventDefault()}
             onClick={() => {
-              const preview = buildExpandedImagePreview(composerImages, image.id);
+              const preview = buildExpandedImagePreview(
+                composerImages,
+                image.id,
+                saveComposerImageEdit,
+              );
               if (preview) onExpandImage(preview);
             }}
           >
@@ -6490,6 +6538,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     setIsComposerModelPickerOpen(true);
   }, [composerControlsHidden, setIsComposerFocused, setIsComposerScrollCollapsed]);
+  const pickComposerFolder = useCallback(async () => {
+    const target = folderDropTarget({
+      localEnvironmentDisabled: isLocalEnvironmentDisabled(),
+      environmentId,
+      primaryEnvironmentId,
+    });
+    const pickFolder = window.desktopBridge?.pickFolder;
+    if (target !== "local" || !pickFolder) return;
+    const draftKey = attachmentTargetKeyRef.current;
+    let path: string | null;
+    try {
+      const runningDistro = window.desktopBridge
+        ?.getLocalEnvironmentBootstraps()
+        .find((bootstrap) => bootstrap.id === primaryEnvironmentId)?.runningDistro;
+      const targetEnvironmentId =
+        typeof runningDistro === "string" ? `wsl:${runningDistro}` : environmentId;
+      const initialPath = typeof runningDistro === "string" ? null : gitCwd;
+      path = await pickFolder({
+        ...(initialPath ? { initialPath } : {}),
+        targetEnvironmentId,
+      });
+    } catch (cause) {
+      toastManager.add({
+        type: "error",
+        title: "Couldn't choose a folder",
+        description: cause instanceof Error ? cause.message : "An error occurred.",
+      });
+      return;
+    }
+    if (path === null || attachmentTargetKeyRef.current !== draftKey) {
+      return;
+    }
+    insertComposerTextAtEnd(`${serializeComposerFileLink(path)} `, {
+      ensureLeadingBoundary: true,
+    });
+    focusComposer();
+  }, [environmentId, focusComposer, gitCwd, insertComposerTextAtEnd, primaryEnvironmentId]);
 
   useImperativeHandle(
     composerRef,
@@ -6521,6 +6606,43 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         void addComposerAttachments(files).then((inserted) => {
           if (!inserted) focusComposer();
         });
+      },
+      attachFilesToThread: (threadRef, files) => {
+        if (environmentId !== threadRef.environmentId || activeThreadId !== threadRef.threadId) {
+          return null;
+        }
+        const target = attachmentDraftTarget;
+        const draftKey = attachmentTargetKeyRef.current;
+        const beforeIds = new Set([
+          ...(useComposerDraftStore
+            .getState()
+            .getComposerDraft(target)
+            ?.images.map((image) => image.id) ?? []),
+          ...(useComposerDraftStore
+            .getState()
+            .getComposerDraft(target)
+            ?.files.map((file) => file.id) ?? []),
+        ]);
+        return addComposerAttachments(files).then((inserted) => {
+          const sameDraft = attachmentTargetKeyRef.current === draftKey;
+          if (!inserted && sameDraft) focusComposer();
+          const draft = useComposerDraftStore.getState().getComposerDraft(target);
+          return (
+            draft?.images.some((image) => !beforeIds.has(image.id)) === true ||
+            draft?.files.some((file) => !beforeIds.has(file.id)) === true
+          );
+        });
+      },
+      attachmentLimitFor: (threadRef, file) => {
+        if (environmentId !== threadRef.environmentId || activeThreadId !== threadRef.threadId) {
+          return null;
+        }
+        if (classifyComposerAttachmentFile(file) !== "file") {
+          return { maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES };
+        }
+        return fileStagingLimit === null
+          ? { error: "This server does not support file attachments." }
+          : { maxBytes: fileStagingLimit };
       },
       addDroppedFolders: (folders: File[]) => {
         const target = folderDropTarget({
@@ -6759,6 +6881,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }),
     [
       activeThread,
+      activeThreadId,
       addComposerAttachments,
       foldPastedText,
       composerDraftTarget,
@@ -6776,6 +6899,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       focusComposer,
       environmentId,
+      fileStagingLimit,
       primaryEnvironmentId,
       isConnecting,
       isChoiceOnlyPendingQuestion,
@@ -7300,6 +7424,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                                   const preview = buildExpandedImagePreview(
                                     composerImages,
                                     image.id,
+                                    saveComposerImageEdit,
                                   );
                                   if (!preview) return;
                                   onExpandImage(preview);
@@ -7797,23 +7922,54 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                           });
                         }}
                       />
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              size="icon-sm"
-                              onPointerDown={(event) => event.preventDefault()}
-                              onClick={() => attachmentInputRef.current?.click()}
-                              aria-label="Attach files"
-                            />
-                          }
-                        >
-                          <PaperclipIcon />
-                        </TooltipTrigger>
-                        <TooltipPopup>Attach files</TooltipPopup>
-                      </Tooltip>
+                      {canPickComposerFolder ? (
+                        <Menu>
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <MenuTrigger
+                                  render={
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="icon-sm"
+                                      onPointerDown={(event) => event.preventDefault()}
+                                      aria-label="Attach files"
+                                    />
+                                  }
+                                />
+                              }
+                            >
+                              <PaperclipIcon />
+                            </TooltipTrigger>
+                            <TooltipPopup>Attach files or a folder</TooltipPopup>
+                          </Tooltip>
+                          <MenuPopup>
+                            <MenuItem onClick={() => attachmentInputRef.current?.click()}>
+                              Files…
+                            </MenuItem>
+                            <MenuItem onClick={() => void pickComposerFolder()}>Folder…</MenuItem>
+                          </MenuPopup>
+                        </Menu>
+                      ) : (
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon-sm"
+                                onPointerDown={(event) => event.preventDefault()}
+                                onClick={() => attachmentInputRef.current?.click()}
+                                aria-label="Attach files"
+                              />
+                            }
+                          >
+                            <PaperclipIcon />
+                          </TooltipTrigger>
+                          <TooltipPopup>Attach files</TooltipPopup>
+                        </Tooltip>
+                      )}
                     </>
                   ) : null}
                   <ComposerFooterPrimaryActions

@@ -26,6 +26,7 @@ import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import { areAllDirectoriesExpanded, setAllDirectoriesExpanded } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates } from "./fileTreePathReconciliation";
+import { useFileDownload } from "./useFileDownload";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useProjectPathSearch } from "~/state/queries";
 
@@ -108,6 +109,7 @@ export default function FileBrowserPanel({
   const { resolvedTheme } = useTheme();
   const composerRef = useComposerHandleContext();
   const fileContextMenu = useFileContextMenu(environmentId);
+  const downloadFile = useFileDownload(environmentId);
   const {
     entries: directoryEntries,
     load,
@@ -184,6 +186,9 @@ export default function FileBrowserPanel({
     const clicked = await api.contextMenu.show(
       [
         ...fileMenuItems,
+        ...(downloadFile && item.kind !== "directory"
+          ? [{ id: "download", label: "Download" }]
+          : []),
         { id: "copy-mention", label: "Copy mention" },
         { id: "add-to-chat", label: "Add to chat" },
       ],
@@ -196,6 +201,10 @@ export default function FileBrowserPanel({
       fileMenuItems.some((entry) => entry.id === clicked) || clicked.startsWith("editor:");
     if (isFileMenuAction) {
       await fileContextMenu.activate(clicked as FileContextMenuAction, fileTarget);
+      return;
+    }
+    if (clicked === "download") {
+      downloadFile?.(cwd, relativePath);
       return;
     }
     if (clicked === "copy-mention") {

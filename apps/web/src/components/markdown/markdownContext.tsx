@@ -54,9 +54,7 @@ import {
 } from "../../editorPreferences";
 import { openInEditorMenuLabel } from "../../editorLabels";
 import { resolveDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
-import {
-  chatMarkdownClipboardPayload,
-} from "../../markdown-clipboard";
+import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import {
   extractMarkdownLinkHrefs,
   isWindowsDrivePathHref,
@@ -80,7 +78,12 @@ import { useTheme } from "../../hooks/useTheme";
 import { serverEnvironment } from "../../state/server";
 import { shellEnvironment } from "../../state/shell";
 import { assetEnvironment } from "../../state/assets";
-import { readEnvironmentScope, usePreparedConnection, useEnvironmentScope } from "../../state/session";
+import { useFileDownload } from "../files/useFileDownload";
+import {
+  readEnvironmentScope,
+  usePreparedConnection,
+  useEnvironmentScope,
+} from "../../state/session";
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
@@ -131,6 +134,7 @@ export interface ChatMarkdownComponentState {
   readonly imageBaseDir: string | undefined;
   readonly inlineCodeFileLinkMetaByText: Map<string, MarkdownFileLinkMeta>;
   readonly isStreaming: boolean;
+  readonly previewMarkdownFences: boolean;
   readonly linkTargetPreference: BrowserLinkTarget;
   readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
   readonly onTaskListChange:
@@ -206,6 +210,8 @@ export interface ChatMarkdownProps {
   isStreaming?: boolean;
   /** Wrap the words of the streaming block so arriving words fade in (the minimal style animates them). */
   streamWordFade?: boolean;
+  /** Enable rendered previews for closed Markdown fences in assistant replies. */
+  previewMarkdownFences?: boolean;
   skills?: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   className?: string;
   /** Treat single newlines as hard breaks — chat-style user input. */
@@ -247,13 +253,16 @@ export function canUseMarkdownFileShellActions(
 interface MarkdownActionFailureContext {
   readonly operation: string;
   readonly target?: string;
-  readonly format?: "markdown" | "csv";
+  readonly format?: "markdown" | "csv" | "html" | "png" | "chat";
   readonly language?: string;
   readonly fenceTitle?: string;
   readonly copyTarget?: string;
 }
 
-export function reportMarkdownActionFailure(context: MarkdownActionFailureContext, cause: unknown): void {
+export function reportMarkdownActionFailure(
+  context: MarkdownActionFailureContext,
+  cause: unknown,
+): void {
   console.error("[chat-markdown] action failed", context, cause);
 }
 export function useChatMarkdownState({
@@ -273,6 +282,7 @@ export function useChatMarkdownState({
   renderContextReference,
   headingLevelOffset = 0,
   githubMedia = false,
+  previewMarkdownFences = false,
 }: ChatMarkdownProps): ChatMarkdownState {
   const { resolvedTheme } = useTheme();
   const [localMediaPreview, setLocalMediaPreview] = useState<ExpandedImagePreview | null>(null);
@@ -297,6 +307,7 @@ export function useChatMarkdownState({
   });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
+  const downloadFile = useFileDownload(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const remoteOpen = useRemoteOpenResolution(environmentId);
@@ -655,6 +666,11 @@ export function useChatMarkdownState({
               ? () => revealMarkdownFileInFileManager(fileLinkMeta)
               : undefined
           }
+          onDownload={
+            downloadFile && cwd && !/[\\/]+$/.test(fileLinkMeta.filePath)
+              ? () => downloadFile(cwd, fileLinkMeta.filePath)
+              : undefined
+          }
           revealLabel={revealInFileManagerLabel}
           onOpenInBrowser={
             threadRef &&
@@ -680,6 +696,8 @@ export function useChatMarkdownState({
       revealInFileManagerLabel,
       revealMarkdownFileInFileManager,
       threadRef,
+      cwd,
+      downloadFile,
     ],
   );
 
@@ -700,6 +718,7 @@ export function useChatMarkdownState({
       inlineCodeFileLinkMetaByText,
       isStreaming,
       linkTargetPreference,
+      previewMarkdownFences,
       markdownFileLinkMetaByHref,
       onTaskListChange,
       onUseArtifactTemplate,
@@ -733,6 +752,7 @@ export function useChatMarkdownState({
       imageBaseDir,
       inlineCodeFileLinkMetaByText,
       isStreaming,
+      previewMarkdownFences,
       linkTargetPreference,
       markdownFileLinkMetaByHref,
       onTaskListChange,
@@ -763,5 +783,4 @@ export function useChatMarkdownState({
     setLocalMediaPreview,
   };
 }
-export const ChatMarkdownRendererContext =
-  React.createContext<ChatMarkdownComponentState>(null!);
+export const ChatMarkdownRendererContext = React.createContext<ChatMarkdownComponentState>(null!);

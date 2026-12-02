@@ -6,6 +6,9 @@
  * copy of the rendered fragment for rich-paste targets.
  */
 
+const TEXT_NODE = 3;
+const ELEMENT_NODE = 1;
+
 const SKIPPED_TAGS = new Set(["BUTTON", "INPUT", "SCRIPT", "STYLE", "TEMPLATE"]);
 const SKIPPED_CLASS_NAMES = ["select-none", "sr-only"];
 const SANITIZED_HTML_SELECTOR = [
@@ -46,7 +49,7 @@ function wrapInlineMarker(content: string, marker: string): string {
 function isBlockCodeElement(element: Element, content: string): boolean {
   if (content.includes("\n")) return true;
   for (const child of element.childNodes) {
-    if (child.nodeType === Node.ELEMENT_NODE && (child as Element).classList.contains("line")) {
+    if (child.nodeType === ELEMENT_NODE && (child as Element).classList.contains("line")) {
       return true;
     }
   }
@@ -100,7 +103,7 @@ function tableSeparatorFor(headerCells: Element[]): string {
 }
 
 function serializeTable(table: Element): string {
-  const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
+  const rows = tableRowGroups(table).flat();
   if (rows.length === 0) return "";
   const lines: string[] = [];
   let emittedSeparator = false;
@@ -202,14 +205,14 @@ function serializeChildren(node: Node, inTableCell = false): string {
 }
 
 function serializeNode(node: Node, inTableCell = false): string {
-  if (node.nodeType === Node.TEXT_NODE) {
+  if (node.nodeType === TEXT_NODE) {
     const text = node.textContent ?? "";
     // Inter-block formatting whitespace from the renderer collapses to a
     // newline; real inline whitespace passes through untouched.
     if (text.includes("\n") && text.trim().length === 0) return "\n";
     return escapeTablePipes(text, inTableCell);
   }
-  if (node.nodeType !== Node.ELEMENT_NODE) return "";
+  if (node.nodeType !== ELEMENT_NODE) return "";
   const element = node as Element;
   if (element.hasAttribute("data-markdown-details")) {
     return escapeTablePipes(serializeDetails(element), inTableCell);
@@ -287,11 +290,11 @@ interface SoleCodeBlockScan {
 function scanForSoleCodeBlock(node: Node, scan: SoleCodeBlockScan): void {
   for (const child of node.childNodes) {
     if (scan.other) return;
-    if (child.nodeType === Node.TEXT_NODE) {
+    if (child.nodeType === TEXT_NODE) {
       if ((child.textContent ?? "").trim().length > 0) scan.other = true;
       continue;
     }
-    if (child.nodeType !== Node.ELEMENT_NODE) continue;
+    if (child.nodeType !== ELEMENT_NODE) continue;
     const element = child as Element;
     // Mirrors serializeNode's order: an element carrying markdown of its own
     // still contributes it even when its tag is otherwise skipped, as a file
@@ -369,16 +372,251 @@ function csvCell(value: string): string {
 }
 
 export function serializeTableElementToCsv(table: Element): string {
-  const rows = [...table.querySelectorAll(":scope > thead > tr, :scope > tbody > tr, :scope > tr")];
-  const lines: string[] = [];
-  for (const row of rows) {
-    const cells = [...row.children].filter(
-      (cell) => cell.tagName === "TH" || cell.tagName === "TD",
-    );
-    if (cells.length === 0) continue;
-    lines.push(cells.map((cell) => csvCell(cell.textContent ?? "")).join(","));
+  // Spanned slots stay empty so values after them remain under their headers.
+  return tableGrid(table)
+    .map((row) => Array.from(row, (slot) => csvCell(slot?.text ?? "")).join(","))
+    .join("\n");
+}
+const TABLE_SECTION_TAGS: Readonly<Record<string, true>> = {
+  THEAD: true,
+  TBODY: true,
+  TFOOT: true,
+};
+// CJK, emoji, flags and keycaps count as two columns; skip nonspacing marks.
+// Text-style symbols count as one unless a variation selector requests emoji presentation.
+const WIDE_TABLE_GRAPHEME =
+  /\p{Emoji_Presentation}|\ufe0f|\p{Regional_Indicator}|\u20e3|[\u1100-\u115f\u2e80-\u3029\u302e-\u3098\u309b-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe4f\uff00-\uff60\uffe0-\uffe6\u{16fe0}-\u{16fe3}\u{16ff0}-\u{191d2}\u{1aff0}-\u{1b2fb}\u{20000}-\u{2fffd}\u{30000}-\u{3fffd}]/u;
+const tableGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function escapeTableHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function tableCellSpan(
+  cell: Element,
+  property: "colSpan" | "rowSpan",
+  attribute: "colspan" | "rowspan",
+): number {
+  const span = (cell as Partial<HTMLTableCellElement>)[property];
+  if (typeof span === "number") return span;
+  const value = Number.parseInt(cell.getAttribute(attribute) ?? "", 10);
+  return Number.isFinite(value) && value >= 0 ? value : 1;
+}
+
+function tableCellAlignment(cell: Element | undefined): string {
+  if (!cell) return "";
+  const alignment = (cell as HTMLElement).style?.textAlign || cell.getAttribute("align") || "";
+  return /^(?:start|end|left|right|center|justify)$/iu.test(alignment) ? alignment : "";
+}
+
+function tableRowGroups(table: Element): Element[][] {
+  const groups: Element[][] = [];
+  const footers: Element[][] = [];
+  let looseRows: Element[] | null = null;
+  for (const child of table.children) {
+    if (child.tagName === "TR") {
+      if (looseRows === null) {
+        looseRows = [];
+        groups.push(looseRows);
+      }
+      looseRows.push(child);
+      continue;
+    }
+    looseRows = null;
+    if (!Object.hasOwn(TABLE_SECTION_TAGS, child.tagName)) continue;
+    const rows = [...child.children].filter((row) => row.tagName === "TR");
+    (child.tagName === "TFOOT" ? footers : groups).push(rows);
   }
-  return lines.join("\n");
+  groups.push(...footers);
+  return groups;
+}
+function tableGrid(table: Element): Array<Array<{ text: string; cell: Element } | undefined>> {
+  const grid: Array<{
+    slots: Array<{ text: string; cell: Element } | undefined>;
+    hasCells: boolean;
+  }> = [];
+  for (const group of tableRowGroups(table)) {
+    const start = grid.length;
+    for (const _row of group) grid.push({ slots: [], hasCells: false });
+    group.forEach((row, rowOffset) => {
+      const gridRow = grid[start + rowOffset]!;
+      let column = 0;
+      for (const cell of row.children) {
+        if (cell.tagName !== "TH" && cell.tagName !== "TD") continue;
+        gridRow.hasCells = true;
+        while (gridRow.slots[column]) column++;
+        const text = (cell.textContent ?? "").replace(/\s+/g, " ").trim();
+        const columnSpan = Math.max(1, tableCellSpan(cell, "colSpan", "colspan"));
+        const remainingRows = group.length - rowOffset;
+        const rowSpan = Math.min(
+          tableCellSpan(cell, "rowSpan", "rowspan") || remainingRows,
+          remainingRows,
+        );
+        for (let down = 0; down < rowSpan; down++) {
+          for (let across = 0; across < columnSpan; across++) {
+            grid[start + rowOffset + down]!.slots[column + across] = {
+              text: down === 0 && across === 0 ? text : "",
+              cell,
+            };
+          }
+        }
+        column += columnSpan;
+      }
+    });
+  }
+  return grid.filter((row) => row.hasCells).map((row) => row.slots);
+}
+
+function tableTextWidth(text: string): number {
+  let width = 0;
+  for (const { segment } of tableGraphemes.segment(text)) {
+    width += WIDE_TABLE_GRAPHEME.test(segment) ? 2 : 1;
+  }
+  return width;
+}
+
+function padTableCell(text: string, width: number, alignment: string): string {
+  const gap = Math.max(0, width - tableTextWidth(text));
+  if (alignment === "right" || alignment === "end") return " ".repeat(gap) + text;
+  if (alignment === "center") {
+    const left = Math.floor(gap / 2);
+    return " ".repeat(left) + text + " ".repeat(gap - left);
+  }
+  return text + " ".repeat(gap);
+}
+
+/** Space-aligned text with an HTML preformatted flavor for chat applications. */
+export function serializeTableElementForChat(table: Element): MarkdownClipboardPayload {
+  const rows = tableGrid(table);
+  if (rows.length === 0) return { text: "", html: "" };
+  const columnCount = Math.max(...rows.map((row) => row.length));
+  const cells = rows.map((row) =>
+    Array.from({ length: columnCount }, (_, column) => row[column]?.text ?? ""),
+  );
+  const widths = Array.from({ length: columnCount }, (_, column) =>
+    Math.max(1, ...cells.map((row) => tableTextWidth(row[column] ?? ""))),
+  );
+  const alignments = widths.map((_, column) => tableCellAlignment(rows[0]?.[column]?.cell));
+  const line = (row: string[]) =>
+    widths
+      .map((width, column) => padTableCell(row[column] ?? "", width, alignments[column] ?? ""))
+      .join("  ")
+      .trimEnd();
+  const [header = [], ...body] = cells;
+  const aligned = [
+    line(header),
+    widths.map((width) => "-".repeat(width)).join("  "),
+    ...body.map(line),
+  ].join("\n");
+  const fence = codeFenceFor(aligned);
+  return {
+    text: `${fence}\n${aligned}\n${fence}`,
+    html: `<pre>${escapeTableHtml(aligned)}</pre>`,
+  };
+}
+
+function tableCellContentHtml(node: Node): string {
+  if (node.nodeType === 3) return escapeTableHtml(node.textContent ?? "");
+  if (node.nodeType !== 1) return "";
+  const element = node as Element;
+  if (
+    element.tagName === "BUTTON" ||
+    element.tagName === "INPUT" ||
+    element.tagName === "SVG" ||
+    element.getAttribute("aria-hidden") === "true"
+  ) {
+    return "";
+  }
+  const math = element.getAttribute("data-markdown-copy");
+  if (element.hasAttribute("data-markdown-math") && math !== null) {
+    return escapeTableHtml(math);
+  }
+  if (element.tagName === "BR") return "<br>";
+  const content = [...element.childNodes].map(tableCellContentHtml).join("");
+  switch (element.tagName) {
+    case "B":
+    case "STRONG":
+    case "I":
+    case "EM":
+    case "DEL":
+    case "S":
+    case "CODE":
+    case "PRE":
+    case "P":
+    case "UL":
+    case "OL":
+    case "LI":
+    case "BLOCKQUOTE":
+      return `<${element.localName}>${content}</${element.localName}>`;
+    case "A": {
+      const href = element.getAttribute("href");
+      return href && /^(?:https?:|mailto:)/iu.test(href)
+        ? `<a href="${escapeTableHtml(href)}">${content}</a>`
+        : content;
+    }
+    case "IMG":
+      return escapeTableHtml(element.getAttribute("alt") ?? "");
+    default:
+      return content;
+  }
+}
+
+/** Inline-styled table HTML without application chrome or unsafe source attributes. */
+export function serializeTableElementToHtml(table: Element): string {
+  const sections: string[] = [];
+  let looseRows: Element[] = [];
+  const appendSection = (tag: string, rows: ReadonlyArray<Element>) => {
+    const rendered = rows
+      .map((row) => {
+        const cells = [...row.children].filter(
+          (cell) => cell.tagName === "TH" || cell.tagName === "TD",
+        );
+        if (cells.length === 0) return null;
+        const html = cells
+          .map((cell) => {
+            const tagName = cell.tagName === "TH" ? "th" : "td";
+            const alignment = tableCellAlignment(cell);
+            const style =
+              tagName === "th"
+                ? "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top;background-color:#f6f8fa;color:#1f2328;font-weight:600"
+                : "border:1px solid #d0d7de;padding:6px 12px;vertical-align:top";
+            const alignmentStyle = alignment ? `;text-align:${alignment}` : "";
+            const columnSpan = tableCellSpan(cell, "colSpan", "colspan");
+            const rowSpan = tableCellSpan(cell, "rowSpan", "rowspan");
+            const spans = `${columnSpan > 1 ? ` colspan="${columnSpan}"` : ""}${
+              rowSpan !== 1 ? ` rowspan="${rowSpan}"` : ""
+            }`;
+            const content = [...cell.childNodes].map(tableCellContentHtml).join("");
+            return `<${tagName} style="${style}${alignmentStyle}"${spans}>${content}</${tagName}>`;
+          })
+          .join("");
+        return `    <tr>${html}</tr>`;
+      })
+      .filter((line): line is string => line !== null);
+    if (rendered.length > 0) {
+      sections.push(`  <${tag}>`, ...rendered, `  </${tag}>`);
+    }
+  };
+  for (const child of table.children) {
+    if (child.tagName === "TR") {
+      looseRows.push(child);
+      continue;
+    }
+    if (!Object.hasOwn(TABLE_SECTION_TAGS, child.tagName)) continue;
+    appendSection("tbody", looseRows);
+    looseRows = [];
+    appendSection(
+      child.localName,
+      [...child.children].filter((row) => row.tagName === "TR"),
+    );
+  }
+  appendSection("tbody", looseRows);
+  if (sections.length === 0) return "";
+  return [`<table style="border-collapse:collapse">`, ...sections, `</table>`].join("\n");
 }
 
 function sanitizedHtmlFrom(container: Element): string {

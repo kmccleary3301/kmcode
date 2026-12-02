@@ -1,14 +1,19 @@
 import {
+  createContext,
   useCallback,
   useEffect,
   useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
+  type ReactNode,
   type Ref,
 } from "react";
 
 const MAX_ZOOM = 8;
+
+/** Natural dimensions for overlays that draw in the image's pixel space. */
+export const ZoomableImageNaturalSize = createContext({ width: 0, height: 0 });
 
 export interface ZoomableImageHandle {
   pan: (key: string) => boolean;
@@ -19,11 +24,13 @@ export function ZoomableImage({
   src,
   name,
   onError,
+  overlay,
   ref,
 }: {
   src: string;
   name: string;
   onError: () => void;
+  overlay?: ReactNode;
   ref?: Ref<ZoomableImageHandle>;
 }) {
   const viewportRef = useRef<HTMLDivElement>(null);
@@ -32,7 +39,8 @@ export function ZoomableImage({
     width: window.innerWidth,
     height: window.innerHeight,
   }));
-  const [zoom, setZoom] = useState(1);
+  const [zoomState, setZoom] = useState(1);
+  const zoom = overlay ? 1 : zoomState;
   const zoomRef = useRef(1);
   const anchorRef = useRef<{ x: number; y: number; clientX: number; clientY: number } | null>(null);
   const dragRef = useRef<{
@@ -58,7 +66,7 @@ export function ZoomableImage({
     () => ({
       pan(key) {
         const viewport = viewportRef.current;
-        if (!viewport || zoomRef.current <= 1) return false;
+        if (overlay || !viewport || zoomRef.current <= 1) return false;
         // A vertical scrollbar alone must not swallow gallery navigation.
         if (
           (key === "ArrowLeft" || key === "ArrowRight") &&
@@ -84,26 +92,29 @@ export function ZoomableImage({
         return true;
       },
     }),
-    [],
+    [overlay],
   );
 
-  const changeZoom = useCallback((next: number, point?: { x: number; y: number }) => {
-    const viewport = viewportRef.current;
-    const previous = zoomRef.current;
-    const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
-    if (!viewport || previous === clamped) return;
-    const bounds = viewport.getBoundingClientRect();
-    const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
-    const y = point ? point.y - bounds.top : viewport.clientHeight / 2;
-    anchorRef.current = {
-      x: (viewport.scrollLeft + x) / previous,
-      y: (viewport.scrollTop + y) / previous,
-      clientX: bounds.left + x,
-      clientY: bounds.top + y,
-    };
-    zoomRef.current = clamped;
-    setZoom(clamped);
-  }, []);
+  const changeZoom = useCallback(
+    (next: number, point?: { x: number; y: number }) => {
+      const viewport = viewportRef.current;
+      const previous = zoomRef.current;
+      const clamped = Math.min(MAX_ZOOM, Math.max(1, next));
+      if (!viewport || overlay || previous === clamped) return;
+      const bounds = viewport.getBoundingClientRect();
+      const x = point ? point.x - bounds.left : viewport.clientWidth / 2;
+      const y = point ? point.y - bounds.top : viewport.clientHeight / 2;
+      anchorRef.current = {
+        x: (viewport.scrollLeft + x) / previous,
+        y: (viewport.scrollTop + y) / previous,
+        clientX: bounds.left + x,
+        clientY: bounds.top + y,
+      };
+      zoomRef.current = clamped;
+      setZoom(clamped);
+    },
+    [overlay],
+  );
 
   useLayoutEffect(() => {
     const viewport = viewportRef.current;
@@ -143,7 +154,7 @@ export function ZoomableImage({
   }, [changeZoom]);
 
   return (
-    <div className="min-w-0">
+    <div className={overlay ? "relative min-w-0" : "min-w-0"}>
       <div
         ref={viewportRef}
         role="region"
@@ -159,7 +170,7 @@ export function ZoomableImage({
         }}
         onClick={(event) => {
           // Pointer capture also produces a click after dragging; leave the image zoomed.
-          if (suppressClickRef.current || event.detail > 1) return;
+          if (overlay || suppressClickRef.current || event.detail > 1) return;
           changeZoom(zoomRef.current > 1 ? 1 : 2, { x: event.clientX, y: event.clientY });
         }}
         onKeyDown={(event) => {
@@ -179,7 +190,7 @@ export function ZoomableImage({
           }
         }}
         onPointerDown={(event) => {
-          if (dragRef.current) return;
+          if (overlay || dragRef.current) return;
           suppressClickRef.current = false;
           if (event.pointerType !== "mouse" || event.button !== 0 || zoomRef.current <= 1) return;
           const viewport = event.currentTarget;
@@ -242,6 +253,11 @@ export function ZoomableImage({
       <span className="sr-only" aria-live="polite">
         {Math.round(zoom * 100)}% zoom
       </span>
+      {overlay && naturalSize.width > 0 ? (
+        <ZoomableImageNaturalSize.Provider value={naturalSize}>
+          {overlay}
+        </ZoomableImageNaturalSize.Provider>
+      ) : null}
     </div>
   );
 }

@@ -596,6 +596,52 @@ describe("ChatMarkdown Mermaid controls", () => {
   });
 });
 
+describe("ChatMarkdown fenced Markdown previews", () => {
+  it("toggles a closed Markdown fence between source and a rendered preview", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    let renderer: ReactTestRenderer | undefined;
+    const source = "```markdown\n# Previewed heading\n\n**bold text**\n```";
+    try {
+      await act(async () => {
+        renderer = create(<ChatMarkdown cwd="/tmp/project" text={source} previewMarkdownFences />);
+      });
+      await waitForMarkdownState(renderer!, () => {
+        expect(codeButton(renderer!, "Preview Markdown")).toBeDefined();
+        expect(renderer!.root.findAllByType("h1")).toHaveLength(0);
+      });
+
+      await act(async () => {
+        codeButton(renderer!, "Preview Markdown").onClick?.({} as never);
+      });
+      await waitForMarkdownState(renderer!, () => {
+        expect(codeButton(renderer!, "Show code")).toBeDefined();
+        expect(renderer!.root.findAllByType("h1")).toHaveLength(1);
+        expect(renderer!.root.findAllByType("strong")).toHaveLength(1);
+      });
+
+      await act(async () => {
+        codeButton(renderer!, "Show code").onClick?.({} as never);
+      });
+      await waitForMarkdownState(renderer!, () => {
+        expect(codeButton(renderer!, "Preview Markdown")).toBeDefined();
+        expect(renderer!.root.findAllByType("h1")).toHaveLength(0);
+      });
+    } finally {
+      await act(async () => renderer?.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps the preview toggle out of non-assistant Markdown by default", async () => {
+    const document = await renderChatMarkdownDocument(
+      <ChatMarkdown cwd="/tmp/project" text={"```markdown\n# Still source\n```"} />,
+      "Still source",
+    );
+
+    expect(document.querySelector('button[aria-label="Preview Markdown"]')).toBeNull();
+  });
+});
+
 describe("ChatMarkdown streaming", () => {
   it("matches the static render after appending chunks across Markdown split points", async () => {
     const text = [

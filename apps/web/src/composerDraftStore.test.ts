@@ -3657,6 +3657,28 @@ describe("composerDraftStore attachment references", () => {
     expect(store.addImages(threadRef, [image])).toEqual(["img-1"]);
     expect(store.addImages(threadRef, [duplicate])).toEqual([]);
   });
+  it("replaces edited image bytes while keeping its draft identity and position", () => {
+    const store = useComposerDraftStore.getState();
+    const original = makeImage({ id: "img-edit", previewUrl: "blob:original", name: "shot.png" });
+    const other = makeImage({ id: "img-other", previewUrl: "blob:other", name: "other.png" });
+    store.addImages(threadRef, [original, other]);
+    const edited = new File(["edited image"], "shot.png", { type: "image/png" });
+
+    expect(store.replaceImageFile(threadRef, original.id, edited)).toBe(true);
+
+    const images = draftFor(threadId, TEST_ENVIRONMENT_ID)?.images;
+    expect(images?.map((image) => image.id)).toEqual(["img-edit", "img-other"]);
+    expect(images?.[0]).toMatchObject({
+      id: "img-edit",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: edited.size,
+    });
+    expect(images?.[0]?.file).toBe(edited);
+    expect(images?.[0]?.previewUrl).not.toBe(original.previewUrl);
+    expect(images?.[1]).toBe(other);
+    expect(store.replaceImageFile(threadRef, "missing-image", edited)).toBe(false);
+  });
 
   it("strips references when an image or file is removed", () => {
     const store = useComposerDraftStore.getState();

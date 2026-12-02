@@ -2,6 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import {
   serializeRenderedMarkdownFragment,
+  serializeTableElementForChat,
+  serializeTableElementToCsv,
+  serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "./markdown-clipboard";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
@@ -425,5 +428,115 @@ describe("copying rendered Markdown tables", () => {
     expect(markdown).toContain(String.raw`- \(|z|\) a \| b`);
     expect(markdown).toContain(String.raw`> c \| d`);
     expect(markdown).toContain(String.raw`https://example.com/?q=a\|b`);
+  });
+});
+describe("copying rendered tables for rich and chat targets", () => {
+  it("keeps safe inline markup and spans in the HTML table flavor", () => {
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(
+        new FakeElement("TR").append(
+          new FakeElement("TH", [], { colspan: "2" }).append(
+            new FakeElement("STRONG").append(new FakeText("Title")),
+          ),
+        ),
+      ),
+      new FakeElement("TBODY").append(
+        new FakeElement("TR").append(
+          new FakeElement("TD").append(
+            new FakeElement("A", [], { href: "javascript:alert(1)" }).append(
+              new FakeText("unsafe link"),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const html = serializeTableElementToHtml(table as unknown as Element);
+
+    expect(html).toContain('<th style="');
+    expect(html).toContain('colspan="2"');
+    expect(html).toContain("<strong>Title</strong>");
+    expect(html).toContain("unsafe link");
+    expect(html).not.toContain("javascript:");
+  });
+
+  it("aligns CJK text by grapheme width and keeps a preformatted chat flavor", () => {
+    const table = renderedTable(
+      [new FakeText("Name"), new FakeText("City")],
+      [new FakeText("A"), new FakeText("東京")],
+    );
+
+    const payload = serializeTableElementForChat(table as unknown as Element);
+
+    expect(payload.text).toContain("Name  City\n----  ----\nA     東京");
+    expect(payload.html).toContain("<pre>Name  City");
+  });
+  it("keeps footer rows after body rows in Markdown and CSV", () => {
+    const row = (tag: "TH" | "TD", text: string) =>
+      new FakeElement("TR").append(new FakeElement(tag).append(new FakeText(text)));
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row("TH", "Header")),
+      new FakeElement("TFOOT").append(row("TD", "Footer")),
+      new FakeElement("TBODY").append(row("TD", "Body")),
+    );
+
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      "| Header |\n| --- |\n| Body |\n| Footer |",
+    );
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe("Header\nBody\nFooter");
+  });
+
+  it("keeps values under their headers across colspans and rowspans", () => {
+    const cell = (tag: string, text: string, attributes: Record<string, string> = {}) =>
+      new FakeElement(tag, [], attributes).append(new FakeText(text));
+    const row = (...cells: FakeElement[]) => new FakeElement("TR").append(...cells);
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(cell("TH", "A"), cell("TH", "B"), cell("TH", "C"))),
+      new FakeElement("TBODY").append(
+        row(cell("TD", "wide", { colspan: "2" }), cell("TD", "c1")),
+        row(cell("TD", "tall", { rowspan: "2" }), cell("TD", "b2"), cell("TD", "c2")),
+        row(cell("TD", "b3"), cell("TD", "c3")),
+      ),
+    );
+
+    expect(serializeTableElementToCsv(table as unknown as Element)).toBe(
+      "A,B,C\nwide,,c1\ntall,b2,c2\n,b3,c3",
+    );
+  });
+
+  it("counts supplementary CJK and skips combining marks in aligned chat text", () => {
+    const table = renderedTable(
+      [new FakeText("ID"), new FakeText("Value")],
+      [new FakeText("𠮷"), new FakeText("w")],
+      [new FakeText("𛀀"), new FakeText("v")],
+      [new FakeText("A\u3099"), new FakeText("u")],
+    );
+
+    expect(serializeTableElementForChat(table as unknown as Element).text).toBe(
+      ["```", "ID  Value", "--  -----", "𠮷  w", "𛀀  v", "A\u3099   u", "```"].join("\n"),
+    );
+  });
+
+  it("counts text-style symbols as one column unless shown as emoji", () => {
+    const table = renderedTable(
+      [new FakeText("Name"), new FakeText("Note")],
+      [new FakeText("Acme™"), new FakeText("a")],
+      [new FakeText("©2026"), new FakeText("b")],
+      [new FakeText("A↔B"), new FakeText("c")],
+      [new FakeText("❤️"), new FakeText("d")],
+    );
+
+    expect(serializeTableElementForChat(table as unknown as Element).text).toBe(
+      [
+        "```",
+        "Name   Note",
+        "-----  ----",
+        "Acme™  a",
+        "©2026  b",
+        "A↔B    c",
+        "❤️     d",
+        "```",
+      ].join("\n"),
+    );
   });
 });

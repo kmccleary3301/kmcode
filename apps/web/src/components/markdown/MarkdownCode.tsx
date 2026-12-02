@@ -1,5 +1,5 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/client-runtime/markdown-links";
-import { CodeIcon, Maximize2Icon, PlayIcon, WrapTextIcon } from "lucide-react";
+import { CodeIcon, EyeIcon, Maximize2Icon, PlayIcon, WrapTextIcon } from "lucide-react";
 import { Check, Copy } from "lucide";
 import React, {
   Suspense,
@@ -16,6 +16,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { SvgGraphic, standaloneSvgImageUrl } from "../chat/SvgGraphic";
+import ChatMarkdown from "../ChatMarkdown";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Button } from "../ui/button";
 import { MorphIcon } from "../MorphIcon";
@@ -449,6 +450,78 @@ function plainCodeBody(code: string) {
   );
 }
 
+function MarkdownFencePreviewCodeBlock({
+  code,
+  language,
+  fenceTitle,
+  theme,
+  isStreaming,
+  markdownState,
+  children,
+}: {
+  code: string;
+  language: string;
+  fenceTitle: string | null;
+  theme: "light" | "dark";
+  isStreaming: boolean;
+  markdownState: ChatMarkdownComponentState;
+  children: ReactNode;
+}) {
+  const [showPreview, setShowPreview] = useState(false);
+  const toggleLabel = showPreview ? "Show code" : "Preview Markdown";
+  return (
+    <MarkdownCodeBlock
+      code={code}
+      language={language}
+      fenceTitle={fenceTitle}
+      theme={theme}
+      isStreaming={isStreaming}
+      reportMarkdownActionFailure={markdownState.reportMarkdownActionFailure}
+      canWrap={!showPreview}
+      leadingActions={
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant={showPreview ? "secondary" : "ghost-muted"}
+                size="icon-xs"
+                aria-label={toggleLabel}
+                aria-pressed={showPreview}
+                onClick={() => setShowPreview((value) => !value)}
+              />
+            }
+          >
+            {showPreview ? <CodeIcon className="size-3" /> : <EyeIcon className="size-3" />}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{toggleLabel}</TooltipPopup>
+        </Tooltip>
+      }
+    >
+      {showPreview ? (
+        <div className="px-3 pb-3">
+          <ChatMarkdown
+            text={code}
+            cwd={markdownState.cwd}
+            threadRef={markdownState.threadRef}
+            skills={markdownState.skills}
+            onUseArtifactTemplate={markdownState.onUseArtifactTemplate}
+            onRunShellCommand={markdownState.onRunShellCommand}
+            imageBaseDir={markdownState.imageBaseDir}
+            onImageExpand={markdownState.expandMedia}
+            pullRequestRepositoryUrl={markdownState.pullRequestRepositoryUrl}
+            renderContextReference={markdownState.renderContextReference}
+            githubMedia={markdownState.githubMedia}
+            headingLevelOffset={markdownState.headingLevelOffset}
+          />
+        </div>
+      ) : (
+        children
+      )}
+    </MarkdownCodeBlock>
+  );
+}
+
 export function MarkdownCodeBlockPresentation({ children, metadata, actions }: NodeViewProps) {
   const [showMermaidCode, setShowMermaidCode] = useState(false);
   const state = use(ChatMarkdownRendererContext);
@@ -485,6 +558,20 @@ export function MarkdownCodeBlockPresentation({ children, metadata, actions }: N
       images: [{ src, name: language === "mermaid" ? "Mermaid diagram" : "SVG graphic" }],
       index: 0,
     });
+  if (state.previewMarkdownFences && fence.isClosed && /^(?:markdown|md)$/iu.test(language)) {
+    return (
+      <MarkdownFencePreviewCodeBlock
+        code={code}
+        language={language}
+        fenceTitle={fenceTitle}
+        theme={state.resolvedTheme}
+        isStreaming={state.isStreaming}
+        markdownState={state}
+      >
+        {children}
+      </MarkdownFencePreviewCodeBlock>
+    );
+  }
 
   if (language.toLowerCase() === "mermaid") {
     const showDiagram = fence.isClosed && !showMermaidCode;

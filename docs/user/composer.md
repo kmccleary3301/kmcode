@@ -53,6 +53,10 @@ photos are converted to JPEG there and when selected from the mobile photo
 library; photos over the image limit are also resized to fit. On mobile, you can
 also send files to T3 Code through another app's system share sheet.
 
+On desktop, **Attach files** also offers **Folder…** when the composer targets
+the local environment. It adds a local folder path as context; use **Files…**
+for files or when working in a remote environment.
+
 See [images and videos](#images-and-videos-in-messages) for previewing and saving media.
 
 ## Send while the agent is working
@@ -325,13 +329,23 @@ If nothing on the device can show a format, save or share it to open it elsewher
 Select an image or video attachment or link to preview it. Playback support depends
 on your browser or device; save an unsupported video to open it in another app.
 
-On web and desktop, right-click media to save it or copy its path or URL. On mobile,
-touch and hold an image or video thumbnail and choose **Save or share**. On iOS,
-return to the thumbnail to open this menu after watching a full-screen video.
+On web and desktop, right-click media to save it or copy its path or URL. In the
+Files panel or from a chat file link, choose **Download** from the context menu
+to save a file to your machine.
+
+On mobile, touch and hold an image or video thumbnail and choose **Save or
+share**. On iOS, return to the thumbnail to open this menu after watching a
+full-screen video.
 
 File links refer to the environment's machine, including when you connect remotely.
 Previews use the original file, even outside the workspace. Moving or deleting it
 can break the preview, so save a copy if you need to keep it.
+
+## Copying tables in replies
+
+Use a rendered Markdown table's copy menu to copy it as Markdown, CSV, HTML,
+aligned text for chat apps, or a PNG image. PNG copying is available when the
+browser supports image clipboard writes.
 
 ## Files outside the workspace
 

@@ -231,6 +231,7 @@ export const layer = HttpApiBuilder.group(
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
+            hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
           });
           const compact =
             args.query.activityMode === "summary-v1" &&
@@ -318,6 +319,7 @@ export const layer = HttpApiBuilder.group(
             const bounded = buildBoundedThreadProjection({
               projection: snapshot.projection,
               snapshotSequence: snapshot.snapshotSequence,
+              hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
             });
             return {
               snapshotSequence: snapshot.snapshotSequence,

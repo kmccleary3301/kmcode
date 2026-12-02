@@ -446,6 +446,12 @@ export type ProjectionThreadSnapshotWindow = {
   readonly schemaVersion: number;
   readonly snapshotSequence: number;
   readonly projection: OrchestrationV2ThreadProjection;
+  /**
+   * Whether timeline rows exist before the oldest visible row. The SQL window can stop short of
+   * older turns (an oversized latest turn keeps only its newest rows), so the bounded snapshot
+   * cannot infer older history from the loaded rows alone.
+   */
+  readonly hasOlderTimelineRows?: boolean | undefined;
 } & (
   | {
       readonly activityMode: "summary-v1";
@@ -6551,11 +6557,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
             `;
+            // The window SQL can stop short of older turns, so ask the index directly whether
+            // anything precedes the oldest kept row.
+            const oldestVisible = projection.visibleTurnItems[0];
+            const hasOlderTimelineRows =
+              oldestVisible === undefined
+                ? false
+                : (yield* sql<{ readonly has_older: number }>`
+                    SELECT EXISTS (
+                      SELECT 1
+                      FROM orchestration_v2_projection_turn_items AS item
+                        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                      LEFT JOIN orchestration_v2_projection_runs AS run
+                        ON run.run_id = item.run_id
+                      WHERE item.thread_id = ${oldestVisible.sourceThreadId}
+                        AND item.ordinal < ${oldestVisible.item.ordinal}
+                        AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                        AND (run.status IS NULL OR run.status <> 'rolled_back')
+                    ) AS has_older
+                  `)[0]?.has_older === 1;
             if (options.activityMode !== "summary-v1") {
               return {
                 schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
                 snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
                 projection,
+                hasOlderTimelineRows,
               };
             }
             const sources = yield* resolveActivitySources(threadId);
@@ -6583,6 +6609,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection,
+              hasOlderTimelineRows,
               activityMode: "summary-v1" as const,
               activitySummaries,
             };
@@ -8713,9 +8740,17 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                     options.anchorItemId === undefined && options.requiredRunId === undefined,
                 })
               : candidates.slice(start);
+            const oldestVisible = visibleTurnItems[0];
             return {
               ...snapshot,
               projection: { ...snapshot.projection, visibleTurnItems },
+              hasOlderTimelineRows:
+                oldestVisible !== undefined &&
+                candidates.findIndex(
+                  (row) =>
+                    row.sourceThreadId === oldestVisible.sourceThreadId &&
+                    row.sourceItemId === oldestVisible.sourceItemId,
+                ) > 0,
               ...(summaryMode
                 ? {
                     activityMode: "summary-v1" as const,

@@ -295,6 +295,8 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
+  /** Rows exist before `items[0]` that the caller did not load. */
+  readonly olderRowsBeforeItems?: boolean | undefined;
 }): SelectTimelinePageResult<Row> {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
@@ -335,7 +337,8 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           row.sourceThreadId === oldest.sourceThreadId && row.sourceItemId === oldest.sourceItemId,
       )
     : -1;
-  const hasMoreHistory = oldestIndex > 0;
+  const hasMoreHistory =
+    oldestIndex > 0 || (oldestIndex === 0 && input.olderRowsBeforeItems === true);
   const nextCursor =
     hasMoreHistory && oldest
       ? encodeThreadHistoryCursor({
@@ -358,6 +361,7 @@ export function selectRecentTimelineWindow(input: {
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
+  readonly olderRowsBeforeItems?: boolean | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -365,6 +369,9 @@ export function selectRecentTimelineWindow(input: {
     snapshotSequence: input.snapshotSequence,
     ...(input.policy === undefined ? {} : { policy: input.policy }),
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
+    ...(input.olderRowsBeforeItems === undefined
+      ? {}
+      : { olderRowsBeforeItems: input.olderRowsBeforeItems }),
   });
 }
 
@@ -580,6 +587,8 @@ export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
   readonly policy?: ThreadHistoryPagePolicy | undefined;
+  /** From the snapshot window: rows exist before the loaded timeline. */
+  readonly hasOlderTimelineRows?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -627,6 +636,7 @@ export function buildBoundedThreadProjection(input: {
     snapshotSequence: input.snapshotSequence,
     policy: windowPolicy,
     rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
+    olderRowsBeforeItems: input.hasOlderTimelineRows,
   });
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);

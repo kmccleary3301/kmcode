@@ -17,7 +17,7 @@ import type {
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
-import { ChevronDownIcon } from "lucide-react";
+import { ChevronDownIcon, ExpandIcon } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
@@ -32,6 +32,7 @@ import {
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestMergeConfirmDialog } from "../pullRequest/PullRequestMergeConfirmDialog";
+import { PullRequestTraceDialog } from "../pullRequest/PullRequestTraceDialog";
 import {
   PullRequestCheckStatusIcon,
   pullRequestChecksState,
@@ -96,6 +97,16 @@ export function PullRequestChecksDock({
     number,
     fallbackState,
   });
+  const traceReferenceKey =
+    resolvedReference === null
+      ? null
+      : JSON.stringify([
+          environmentId,
+          resolvedReference.projectId,
+          resolvedReference.host ?? "",
+          resolvedReference.repository,
+          resolvedReference.number,
+        ]);
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId,
     reference: resolvedReference,
@@ -106,6 +117,8 @@ export function PullRequestChecksDock({
   // The failures a fix was asked for. A new run replaces them, which is what ends "Fixing".
   const [fixRequestedFor, setFixRequestedFor] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [traceDialogKey, setTraceDialogKey] = useState<string | null>(null);
+  const traceDialogOpen = traceReferenceKey !== null && traceDialogKey === traceReferenceKey;
 
   const checks = detail?.checks ?? [];
   const failed = failedChecksOf(checks);
@@ -240,6 +253,19 @@ export function PullRequestChecksDock({
                 {formatDuration(waterfall.spanMs)}
               </span>
             ) : null}
+            <Button
+              size="icon-xs"
+              variant="ghost"
+              aria-label="Open CI trace"
+              title="Open CI trace"
+              disabled={traceReferenceKey === null}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                if (traceReferenceKey !== null) setTraceDialogKey(traceReferenceKey);
+              }}
+            >
+              <ExpandIcon aria-hidden className="size-3.5" />
+            </Button>
             {rowAction === "fix" && !fixing ? (
               <Button
                 size="xs"
@@ -365,6 +391,13 @@ export function PullRequestChecksDock({
           onConfirm={() => void perform("merge", mergeMethod)}
         />
       ) : null}
+      <PullRequestTraceDialog
+        open={traceDialogOpen}
+        onOpenChange={(open) => setTraceDialogKey(open ? traceReferenceKey : null)}
+        environmentId={environmentId}
+        reference={resolvedReference}
+        threadRef={threadRef}
+      />
     </ComposerBanner.Attachment>
   );
 }

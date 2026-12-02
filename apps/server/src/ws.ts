@@ -2599,6 +2599,8 @@ const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.preview(input)),
         [WS_METHODS.pullRequestsChecks]: (input) =>
           withPullRequestViewer(input, pullRequests.checks(input)),
+        [WS_METHODS.pullRequestsTrace]: (input) =>
+          withPullRequestViewer(input, pullRequests.trace(input)),
         [WS_METHODS.pullRequestsActivity]: (input) =>
           withPullRequestViewer(input, pullRequests.activity(input)),
         [WS_METHODS.pullRequestsThreadComments]: (input) =>

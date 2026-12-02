@@ -120,6 +120,13 @@ Open **Pull requests** to review changes and comments, request reviewers, check 
 or merge. You can edit review titles and descriptions and your own comments where the host allows it.
 GitLab calls these merge requests.
 
+To inspect a pull request's CI timing, open **CI trace** from its checks preview or pull request
+panel. GitHub traces show workflow runs, queue time, jobs, and steps on one timeline. Search,
+collapse groups, or drag the overview to zoom. Slow and fast labels compare job and step durations
+with the median of up to five recent successful runs of the same workflow on the base branch.
+Other hosts show one row per check. Select a span to open its host details; an open trace refreshes
+while checks are pending.
+
 Enable **Remove agent credits when merging** in Settings → Source Control to remove recognized
 agent co-author and generated-by lines from GitHub merge and squash commit messages. Human
 co-authors stay credited. The setting is off by default and projects can override it. It also

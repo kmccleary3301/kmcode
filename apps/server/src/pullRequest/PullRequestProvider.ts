@@ -34,6 +34,7 @@ import type {
   PullRequestState,
   PullRequestPreview,
   PullRequestUpdateMethod,
+  PullRequestTraceSpan,
   PullRequestViewerPermissions,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
@@ -324,6 +325,29 @@ export interface ProviderRepositoryRef {
   readonly host: string;
 }
 
+export type ProviderTraceSpan = Omit<PullRequestTraceSpan, "baselineDurationMs">;
+
+export interface ProviderChangeRequestTrace {
+  readonly headSha: string | null;
+  readonly baseBranch: string | null;
+  readonly spans: ReadonlyArray<ProviderTraceSpan>;
+}
+
+export const ProviderTraceBaseline = Schema.Struct({
+  runs: Schema.Array(
+    Schema.Struct({
+      jobs: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          durationMs: Schema.Int,
+          steps: Schema.Array(Schema.Struct({ name: Schema.String, durationMs: Schema.Int })),
+        }),
+      ),
+    }),
+  ),
+});
+export type ProviderTraceBaseline = typeof ProviderTraceBaseline.Type;
+
 /**
  * One host's change requests. Implementations own their own tool and JSON shapes and hand back
  * the neutral types above; anything a host cannot do is declared in `capabilities` rather than
@@ -428,6 +452,19 @@ export interface PullRequestProviderApi {
   readonly getChangeRequestChecks?: (
     input: ProviderRepositoryRef & { readonly number: number },
   ) => Effect.Effect<PullRequestChecks, PullRequestProviderError>;
+
+  /** Full job and step timings, when the host exposes workflow runs. */
+  readonly getChangeRequestTrace?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderChangeRequestTrace, PullRequestProviderError>;
+
+  /** Successful runs on the base branch for one workflow, used as a timing baseline. */
+  readonly getChangeRequestTraceBaseline?: (
+    input: ProviderRepositoryRef & {
+      readonly workflowId: string;
+      readonly baseBranch: string;
+    },
+  ) => Effect.Effect<ProviderTraceBaseline, PullRequestProviderError>;
 
   readonly getChangeRequest: (
     input: ProviderRepositoryRef & { readonly number: number },

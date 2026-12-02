@@ -20,6 +20,7 @@ import {
   ArrowDownUpIcon,
   ArrowLeftIcon,
   ArrowUpRightIcon,
+  ExpandIcon,
   BookOpenIcon,
   CircleDotIcon,
   CopyIcon,
@@ -166,6 +167,7 @@ import {
   type PickableEnvironment,
 } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
+import { PullRequestTraceDialog } from "./PullRequestTraceDialog";
 import {
   PullRequestActorLabel,
   PullRequestDiffStat,
@@ -502,6 +504,8 @@ export function PullRequestDetailPanel({
       ? listEntry
       : null;
   const [threadPickerOpen, setThreadPickerOpen] = useState(false);
+  const [traceDialogFor, setTraceDialogFor] = useState<string | null>(null);
+  const traceDialogOpen = traceDialogFor === pullRequestKey;
   const [tab, setTab] = useState<DetailTab>("summary");
   const [timelineOrder, setTimelineOrder] = useState<"newest" | "oldest">("newest");
   const [codeCommitScope, setCodeCommitScope] = useState<{
@@ -2700,6 +2704,16 @@ export function PullRequestDetailPanel({
                 </Button>
               </div>
             ) : null}
+            <Button
+              size="icon-xs"
+              variant="ghost-muted"
+              aria-label="Open CI trace"
+              title="Open CI trace"
+              onClick={() => setTraceDialogFor(pullRequestKey)}
+              className={cn("shrink-0", tab === "code" && "ml-auto")}
+            >
+              <ExpandIcon aria-hidden className="size-3.5" />
+            </Button>
           </nav>
         ) : null}
       </div>
@@ -2899,6 +2913,13 @@ export function PullRequestDetailPanel({
           </AlertDialogFooter>
         </AlertDialogPopup>
       </AlertDialog>
+      <PullRequestTraceDialog
+        open={traceDialogOpen}
+        onOpenChange={(open) => setTraceDialogFor(open ? pullRequestKey : null)}
+        environmentId={environmentId}
+        reference={reference}
+        threadRef={threadRef}
+      />
     </div>
   );
 }

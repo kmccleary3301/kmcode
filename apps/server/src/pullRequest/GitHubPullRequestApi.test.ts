@@ -4679,4 +4679,140 @@ layer("GitHubPullRequestApi.layer", (it) => {
       assert.strictEqual(lookupsOf.get(HOT), 1);
     }),
   );
+  it.effect("decodes workflow jobs and models the workflow queue before them", () =>
+    Effect.gen(function* () {
+      const workflowRun = {
+        id: 10,
+        workflow_id: 3,
+        name: "Frontend CI",
+        status: "in_progress",
+        conclusion: null,
+        created_at: "2026-12-01T10:00:00Z",
+        run_started_at: "2026-12-01T10:00:01Z",
+        updated_at: "2026-12-01T10:00:30Z",
+        html_url: "https://github.com/acme/web/actions/runs/10",
+      };
+      const job = {
+        id: 21,
+        name: "Unit tests",
+        status: "in_progress",
+        conclusion: null,
+        created_at: "2026-12-01T10:00:02Z",
+        started_at: "2026-12-01T10:00:12Z",
+        completed_at: null,
+        html_url: "https://github.com/acme/web/actions/runs/10/job/21",
+        steps: [
+          {
+            name: "Set up job",
+            status: "completed",
+            conclusion: "success",
+            started_at: "2026-12-01T10:00:12Z",
+            completed_at: "2026-12-01T10:00:15Z",
+          },
+        ],
+      };
+      mockedExecute.mockImplementation((call) =>
+        Effect.succeed(
+          output(
+            encodeJson(
+              call.kind === "graphql"
+                ? coreResponse()
+                : call.path.includes("/jobs?")
+                  ? { jobs: [job] }
+                  : { workflow_runs: [workflowRun] },
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const trace = yield* cli.getPullRequestTrace({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+
+      expect(trace.spans.map(({ kind, parentId, name }) => [kind, parentId, name])).toEqual([
+        ["workflow", null, "Frontend CI"],
+        ["queue", "workflow:10", "Queued"],
+        ["job", "workflow:10", "Unit tests"],
+        ["step", "job:10:21", "Set up job"],
+      ]);
+      expect(trace.spans[1]).toMatchObject({
+        startedAt: "2026-12-01T10:00:00Z",
+        completedAt: "2026-12-01T10:00:01Z",
+        status: "success",
+      });
+      expect(restCallsTo("/jobs?")).toHaveLength(1);
+    }),
+  );
+
+  it.effect("uses only the latest five successful workflow runs for a trace baseline", () =>
+    Effect.gen(function* () {
+      const runs = [
+        { id: 20, conclusion: "failure" },
+        { id: 19, conclusion: "success" },
+        { id: 18, conclusion: "success" },
+        { id: 17, conclusion: "success" },
+        { id: 16, conclusion: "success" },
+        { id: 15, conclusion: "success" },
+        { id: 14, conclusion: "success" },
+      ].map(({ id, conclusion }) => ({
+        id,
+        workflow_id: 88,
+        name: "Build",
+        status: "completed",
+        conclusion,
+        created_at: "2026-12-01T10:00:00Z",
+        run_started_at: "2026-12-01T10:00:00Z",
+        updated_at: "2026-12-01T10:00:01Z",
+        html_url: `https://github.com/acme/web/actions/runs/${id}`,
+      }));
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "graphql") return Effect.succeed(output(encodeJson(coreResponse())));
+        const jobRunId = /actions\/runs\/(\d+)\/jobs/.exec(call.path)?.[1];
+        const body =
+          jobRunId === undefined
+            ? { workflow_runs: runs }
+            : {
+                jobs: [
+                  {
+                    id: Number(jobRunId) + 100,
+                    name: `Build ${jobRunId}`,
+                    status: "completed",
+                    conclusion: "success",
+                    created_at: "2026-12-01T10:00:00Z",
+                    started_at: "2026-12-01T10:00:00Z",
+                    completed_at: "2026-12-01T10:00:01Z",
+                    html_url: `https://github.com/acme/web/actions/runs/${jobRunId}`,
+                    steps: [],
+                  },
+                ],
+              };
+        return Effect.succeed(output(encodeJson(body)));
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      const baseline = yield* cli.getPullRequestTraceBaseline({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        workflowId: "88",
+        baseBranch: "main branch",
+      });
+
+      expect(baseline.runs.map((run) => run.jobs[0]?.name)).toEqual([
+        "Build 19",
+        "Build 18",
+        "Build 17",
+        "Build 16",
+        "Build 15",
+      ]);
+      expect(restCallsTo("actions/runs/14/jobs")).toHaveLength(0);
+      expect(restCallsTo("actions/workflows/88/runs")[0]?.path).toBe(
+        "repos/acme/web/actions/workflows/88/runs?branch=main%20branch&per_page=100&page=1",
+      );
+    }),
+  );
 });

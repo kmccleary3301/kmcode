@@ -395,6 +395,14 @@ export const make = Effect.gen(function* () {
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 
+    getChangeRequestTrace: (input) =>
+      cli.getPullRequestTrace(input).pipe(Effect.mapError(fail("getChangeRequestTrace"))),
+
+    getChangeRequestTraceBaseline: (input) =>
+      cli
+        .getPullRequestTraceBaseline(input)
+        .pipe(Effect.mapError(fail("getChangeRequestTraceBaseline"))),
+
     getChangeRequest: (input) =>
       readChecks(input).pipe(
         Effect.map((pullRequest): ProviderChangeRequestDetail => ({

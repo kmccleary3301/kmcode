@@ -70,7 +70,10 @@ const PI_PRESENTATION = {
   requiresNewThreadForModelChange: false,
 } as const;
 
-const VERSION_PROBE_TIMEOUT_MS = 4_000;
+// Pi-family launchers can be wrapper scripts that boot Bun from TypeScript source and verify a
+// release before answering (the OMP quota governor does both). Under memory pressure a cold
+// `--version` took 6-20s on a loaded host, so a short limit reported a healthy CLI as broken.
+const VERSION_PROBE_TIMEOUT_MS = 30_000;
 const PI_RPC_DISCOVERY_TIMEOUT_MS = 15_000;
 interface PiDiscovery extends PiDiscoveredCommands {
   readonly models: ReadonlyArray<ServerProviderModel>;

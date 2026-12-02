@@ -6365,7 +6365,7 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
           json: "{}",
         })
         .pipe(Effect.flip);
-      assert.include(rejected.message, "was stopped");
+      assert.include(String("cause" in rejected ? rejected.cause : undefined), "was stopped");
       const after = yield* orchestrator.getThreadProjection(threadId);
       assert.isUndefined(after.runs[0]?.output);
     }),

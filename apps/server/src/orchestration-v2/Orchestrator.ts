@@ -9149,6 +9149,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         queuedRun.providerInstanceId,
       );
+      const editProblem =
+        queuedRun.outputSchema === undefined
+          ? null
+          : RunOutput.outputRequestProblem(queuedRun.outputSchema, {
+              text: command.text,
+              attachments: command.attachments ?? queuedMessage.attachments,
+            });
+      if (editProblem !== null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: editProblem,
+        });
+      }
       const queuedTurnItem = projection.turnItems.find(
         (candidate) =>
           candidate.type === "user_message" && candidate.messageId === queuedMessage.id,

@@ -83,15 +83,17 @@ describe("durable workflow presentation", () => {
       parentRunId: parent.runId,
       parentStep: "deployment",
     });
+    // A question's kind is read against the workflow of the run that asks it.
+    const workflows = [workflow, { ...workflow, name: "deployment" }];
     const groups = groupWorkflowRuns(
-      [workflow],
+      workflows,
       [parent, child],
       [question({ runId: child.runId, kind: "approval" })],
     );
 
     expect(groups.needsYou[0]?.run.runId).toBe(parent.runId);
     expect(groups.needsYou[0]?.children[0]?.run.runId).toBe(child.runId);
-    expect(workflowQuestionKinds([{ workflows: [workflow], nodes: groups.needsYou }])).toEqual([
+    expect(workflowQuestionKinds([{ workflows, nodes: groups.needsYou }])).toEqual([
       { kind: "approval", label: "Approval", count: 1 },
     ]);
   });
@@ -125,7 +127,22 @@ describe("durable workflow presentation", () => {
       [waiting],
       [question({ kind: "unregistered-kind" })],
     );
-    expect(workflowQuestionKinds([{ workflows: [workflow], nodes: groups.needsYou }])).toEqual([
+    // Only kinds nobody declares: nothing to tell apart, and no filter.
+    expect(workflowQuestionKinds([{ workflows: [workflow], nodes: groups.needsYou }])).toEqual([]);
+    expect(
+      workflowQuestionKinds([
+        { workflows: [workflow], nodes: groups.needsYou },
+        {
+          workflows: [workflow],
+          nodes: groupWorkflowRuns(
+            [workflow],
+            [run({ runId: "declared", status: "waiting" })],
+            [question({ runId: "declared", kind: "approval" })],
+          ).needsYou,
+        },
+      ]),
+    ).toEqual([
+      { kind: "approval", label: "Approval", count: 1 },
       { kind: "", label: null, count: 1 },
     ]);
   });

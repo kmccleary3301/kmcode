@@ -757,6 +757,11 @@ export function makePiAdapterV2(
     ) {
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? options.serverConfig.cwd;
+      // Per-thread MCP server and disabled-skill overrides are not injected into Pi or OMP sessions.
+      // Pi has no MCP client; this extension bridges only T3's scoped endpoint. OMP has native MCP
+      // config, but its RPC adapter exposes no per-session server list and reads project/user files;
+      // writing thread overrides there would mutate shared project or global state. Native skills
+      // and trusted-extension behavior stay with both providers.
       const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
       const provideCacheFs = <A, E>(effect: Effect.Effect<A, E, FileSystem.FileSystem>) =>
         effect.pipe(

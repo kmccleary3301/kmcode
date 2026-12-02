@@ -32,6 +32,7 @@ import {
   RunAttemptId,
   RunId,
   ThreadId,
+  ProviderMcpSignInError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -392,6 +393,15 @@ export class ProviderAdapterProtocolError extends Schema.TaggedError<ProviderAda
   }
 }
 
+export class ProviderAdapterSessionStoppedError extends Schema.TaggedError<ProviderAdapterSessionStoppedError>()(
+  "ProviderAdapterSessionStoppedError",
+  { driver: ProviderDriverKind },
+) {
+  override get message(): string {
+    return `No running ${this.driver} session owns this thread.`;
+  }
+}
+
 export const ProviderAdapterV2Error = Schema.Union([
   ProviderAdapterCapabilitiesError,
   ProviderAdapterOpenSessionError,
@@ -409,6 +419,7 @@ export const ProviderAdapterV2Error = Schema.Union([
   ProviderAdapterRuntimeRequestResponseError,
   ProviderAdapterEventStreamError,
   ProviderAdapterProtocolError,
+  ProviderAdapterSessionStoppedError,
 ]);
 export type ProviderAdapterV2Error = typeof ProviderAdapterV2Error.Type;
 
@@ -684,6 +695,21 @@ export interface ProviderAdapterV2SessionRuntime {
    * provider are not interactive and their tool calls stay plain tool rows.
    */
   readonly mcpApps?: ProviderAdapterV2McpApps;
+  /** Native MCP OAuth flows supported by this live provider session. */
+  readonly mcpSignIn?: {
+    readonly start: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly server: string;
+    }) => Effect.Effect<
+      { readonly authorizationUrl: string | null },
+      ProviderMcpSignInError | ProviderAdapterV2Error
+    >;
+    readonly complete: (input: {
+      readonly providerThread: OrchestrationV2ProviderThread;
+      readonly server: string;
+      readonly callbackUrl: string;
+    }) => Effect.Effect<void, ProviderMcpSignInError | ProviderAdapterV2Error>;
+  };
   /**
    * Safe native settlement inspection while the original runtime and active turn
    * are still bound to the same canonical run.

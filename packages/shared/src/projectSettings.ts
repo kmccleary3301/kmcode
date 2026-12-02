@@ -172,6 +172,31 @@ function resolveProjectOverrides(
     // A forward-compatible decode leaves an unknown value as a present
     // undefined; that is not an override.
     if (value === undefined) continue;
+    if (key === "mcpServers") {
+      const projectServers = overrides.mcpServers ?? {};
+      const mcpServers: Record<string, ServerSettings["mcpServers"][string]> = {
+        ...settings.mcpServers,
+      };
+      for (const [name, override] of Object.entries(projectServers)) {
+        const transport = override.transport ?? settings.mcpServers[name]?.transport;
+        if (transport !== undefined) mcpServers[name] = { enabled: override.enabled, transport };
+      }
+      effective.mcpServers = mcpServers;
+      sources[key] = "project";
+      continue;
+    }
+    if (key === "disabledSkills") {
+      const disabled = new Map(
+        settings.disabledSkills.map((name) => [name.toLowerCase(), name] as const),
+      );
+      for (const [name, isDisabled] of Object.entries(overrides.disabledSkills ?? {})) {
+        if (isDisabled) disabled.set(name.toLowerCase(), name);
+        else disabled.delete(name.toLowerCase());
+      }
+      effective.disabledSkills = [...disabled.values()];
+      sources[key] = "project";
+      continue;
+    }
     // A model on a disabled provider falls back to the environment, like the
     // environment-level guards do for these keys.
     if (

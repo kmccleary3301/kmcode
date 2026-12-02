@@ -19,6 +19,9 @@ reconnect later.
 If remote sign-in cannot return automatically, paste the full URL from the final
 localhost page into the sign-in panel, even if that page could not load.
 
+If a Codex MCP server asks you to sign in, use **Sign in** on its warning in the thread. See
+[MCP servers](./mcp-servers.md#oauth).
+
 ## Use an existing Codex login
 
 T3 Code can use your installed Codex and its existing login. Run `codex login`

@@ -46,6 +46,14 @@ import {
   ProviderDriverKind,
 } from "./providerInstance.ts";
 import { PullRequestMergeMethod } from "./pullRequest.ts";
+import {
+  DisabledSkills,
+  DisabledSkillsProjectOverride,
+  McpServerConfig,
+  McpServerName,
+  McpServerProjectOverrides,
+  McpServers,
+} from "./agentTools.ts";
 
 // ── Client Settings (local-only) ───────────────────────────────
 
@@ -1338,6 +1346,8 @@ export const PROJECT_SCOPED_SERVER_SETTING_KEYS = [
   "sidebarAutoSettleAfterDays",
   "continueThreadsAfterServerUpdate",
   "responseStreamingMode",
+  "mcpServers",
+  "disabledSkills",
 ] as const;
 export type ProjectScopedServerSettingKey = (typeof PROJECT_SCOPED_SERVER_SETTING_KEYS)[number];
 
@@ -1378,6 +1388,8 @@ export const ProjectSettingsOverrides = Schema.Struct({
   sidebarAutoSettleAfterDays: Schema.optionalKey(Schema.NullOr(SidebarAutoSettleAfterDays)),
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   responseStreamingMode: Schema.optionalKey(ResponseStreamingMode),
+  mcpServers: Schema.optionalKey(McpServerProjectOverrides),
+  disabledSkills: Schema.optionalKey(DisabledSkillsProjectOverride),
   providerInstances: Schema.optionalKey(
     Schema.Record(ProviderInstanceId, ProjectProviderInstanceOverride),
   ),
@@ -1492,6 +1504,10 @@ export const ServerSettings = Schema.Struct({
     ProjectId,
     keepUnknownOverrideKeys(ProjectSettingsOverrides),
   ).pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Per-environment MCP servers; project and thread settings can switch them off. */
+  mcpServers: McpServers.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  /** Skills disabled by default for new threads. */
+  disabledSkills: DisabledSkills.pipe(Schema.withDecodingDefault(Effect.succeed([]))),
   /**
    * Whether the legacy per-project fields have been folded into
    * `projectSettingsOverrides`. The fold runs once so a later reset in the
@@ -1901,6 +1917,9 @@ export const ServerSettingsPatch = Schema.Struct({
   projectSettingsOverrides: Schema.optionalKey(
     Schema.Record(ProjectId, Schema.NullOr(keepUnknownOverrideKeys(ProjectSettingsOverrides))),
   ),
+  /** Upserts each named server; `null` removes it. Servers the patch omits are untouched. */
+  mcpServers: Schema.optionalKey(Schema.Record(McpServerName, Schema.NullOr(McpServerConfig))),
+  disabledSkills: Schema.optionalKey(DisabledSkills),
   enableAgentDeviceAccess: Schema.optionalKey(Schema.Boolean),
   enableDeviceSupport: Schema.optionalKey(Schema.Boolean),
   deviceOnboardingCompleted: Schema.optionalKey(Schema.Boolean),

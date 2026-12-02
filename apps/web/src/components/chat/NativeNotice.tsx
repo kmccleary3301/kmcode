@@ -1,5 +1,5 @@
 import * as DateTime from "effect/DateTime";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import {
   ArrowRightIcon,
   CheckIcon,
@@ -59,6 +59,7 @@ export function NativeNotice({
   expanded,
   onExpandedChange,
   repeat,
+  action,
 }: {
   readonly item: NativeNoticeItem;
   readonly timestampFormat: TimestampFormat;
@@ -71,6 +72,7 @@ export function NativeNotice({
         readonly lastUpdatedAt: NativeNoticeItem["updatedAt"];
       }
     | undefined;
+  readonly action?: ReactNode;
 }) {
   const bodyId = `native-notice-${useId()}`;
   // Expanding a long notice swaps preview for full text; the height glides between them.
@@ -340,6 +342,7 @@ export function NativeNotice({
       ) : (
         <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{item.message}</p>
       )}
+      {action !== undefined ? <div className="mt-1 flex justify-end">{action}</div> : null}
     </article>
   );
 }

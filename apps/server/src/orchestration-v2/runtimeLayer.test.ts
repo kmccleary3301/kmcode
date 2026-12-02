@@ -16,6 +16,7 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2Run,
+  type OrchestrationV2ProviderSession,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
   type PullRequestDetail,
@@ -50,6 +51,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import * as McpSessionRegistryTestkit from "../mcp/McpSessionRegistry.testkit.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
@@ -69,7 +71,11 @@ import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import { PullRequestProviderError } from "../pullRequest/PullRequestProvider.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import type { ProviderAdapterV2SessionRuntime, ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
+import type {
+  ProviderAdapterV2RuntimePolicy,
+  ProviderAdapterV2SessionRuntime,
+  ProviderAdapterV2Shape,
+} from "./ProviderAdapter.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import { shellStreamItemFromThreadShell } from "./ShellStream.ts";
@@ -283,6 +289,174 @@ const layerTest = Layer.mergeAll(
   Layer.provide(layerProjectServiceTest),
   Layer.provide(layerPlatformTest),
 );
+
+const threadToolOverrideMcpServerSnapshots: Array<ReadonlyArray<string>> = [];
+const threadToolOverrideAdapter: ProviderAdapterV2Shape = {
+  instanceId: modelSelection.instanceId,
+  driver,
+  getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+  planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+  openSession: (input) =>
+    Effect.gen(function* () {
+      threadToolOverrideMcpServerSnapshots.push(
+        McpProviderSession.readMcpProviderSession(input.threadId)?.mcpServers?.map(
+          (server) => server.name,
+        ) ?? [],
+      );
+      const now = yield* DateTime.now;
+      const providerSession: OrchestrationV2ProviderSession = {
+        id: input.providerSessionId,
+        driver,
+        providerInstanceId: input.modelSelection.instanceId,
+        status: "ready",
+        cwd: input.runtimePolicy.cwd ?? process.cwd(),
+        model: input.modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      const unused = () => Effect.die("unused provider session operation");
+      return {
+        instanceId: input.modelSelection.instanceId,
+        driver,
+        providerSessionId: input.providerSessionId,
+        providerSession,
+        events: Stream.never,
+        ensureThread: unused,
+        resumeThread: unused,
+        startTurn: unused,
+        steerTurn: unused,
+        interruptTurn: unused,
+        respondToRuntimeRequest: unused,
+        readThreadSnapshot: unused,
+        rollbackThread: unused,
+        forkThread: unused,
+      } satisfies ProviderAdapterV2SessionRuntime;
+    }),
+};
+const threadToolOverrideProviderInstance = {
+  ...providerInstance,
+  orchestrationAdapter: threadToolOverrideAdapter,
+} satisfies ProviderInstance;
+const layerThreadToolOverrideProviderInstanceRegistry = Layer.succeed(
+  ProviderInstanceRegistry.ProviderInstanceRegistry,
+  {
+    getInstance: (instanceId) =>
+      Effect.succeed(
+        [threadToolOverrideProviderInstance, alternateProviderInstance].find(
+          (instance) => instanceId === instance.instanceId,
+        ),
+      ),
+    listInstances: Effect.succeed([threadToolOverrideProviderInstance, alternateProviderInstance]),
+    listUnavailable: Effect.succeed([]),
+    streamChanges: Stream.empty,
+    subscribeChanges: Effect.never,
+  },
+);
+const layerThreadToolOverrideTest = Layer.mergeAll(
+  RuntimeLayer.layer,
+  RuntimeLayer.layerEventSink,
+  ProjectStore.layer,
+  ProjectionStore.layer,
+  EffectOutbox.layer,
+  ThreadCommandExecutor.layer,
+).pipe(
+  Layer.provide(McpSessionRegistryTestkit.layer),
+  Layer.provide(SqlitePersistence.layerMemory),
+  Layer.provide(layerCheckpointStoreTest),
+  Layer.provide(layerServerConfig),
+  Layer.provide(
+    ServerSettings.layerTest({
+      mcpServers: {
+        linear: {
+          enabled: true,
+          transport: {
+            type: "http",
+            url: "https://mcp.example.test",
+            headers: [],
+          },
+        },
+      },
+    }),
+  ),
+  Layer.provide(layerThreadToolOverrideProviderInstanceRegistry),
+  Layer.provide(layerGitWorkflowTest),
+  Layer.provide(layerProjectServiceTest),
+  Layer.provide(layerPlatformTest),
+);
+
+it.layer(layerThreadToolOverrideTest)("OrchestrationV2 thread tool override sessions", (it) => {
+  it.effect("detaches the old session and reloads MCP config on the next open", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        threadToolOverrideMcpServerSnapshots.length = 0;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const projectId = ProjectId.make("runtime-tool-override-project");
+        const threadId = ThreadId.make("runtime-tool-override-thread");
+        yield* seedProject({
+          projectId,
+          title: "Tool override project",
+          workspaceRoot: "/workspace/tool-overrides",
+          defaultModelSelection: modelSelection,
+          createdAt: "2026-12-01T00:00:00.000Z",
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("runtime-tool-override-create"),
+          createdBy: "user",
+          creationSource: "web",
+          threadId,
+          projectId,
+          title: "Tool override thread",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        const runtimePolicy = {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        } satisfies ProviderAdapterV2RuntimePolicy;
+        const firstSessionId = ProviderSessionId.make("provider-session-tool-overrides-first");
+        yield* sessions.open({
+          threadId,
+          providerSessionId: firstSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(threadToolOverrideMcpServerSnapshots, [["linear"]]);
+        assert.isTrue(Option.isSome(yield* sessions.get(firstSessionId)));
+
+        yield* orchestrator.dispatch({
+          type: "thread.tool-overrides.set",
+          commandId: CommandId.make("runtime-tool-override-disable-linear"),
+          threadId,
+          toolOverrides: { mcpServers: { linear: false } },
+        });
+        yield* worker.drain();
+        assert.isTrue(Option.isNone(yield* sessions.get(firstSessionId)));
+
+        const secondSessionId = ProviderSessionId.make("provider-session-tool-overrides-second");
+        yield* sessions.open({
+          threadId,
+          providerSessionId: secondSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.deepEqual(threadToolOverrideMcpServerSnapshots, [["linear"], []]);
+        assert.isTrue(Option.isSome(yield* sessions.get(secondSessionId)));
+        assert.deepEqual((yield* orchestrator.getThreadProjection(threadId)).thread.toolOverrides, {
+          mcpServers: { linear: false },
+        });
+      }),
+    ),
+  );
+});
 
 const layerLegacyImportTest = RuntimeLayer.layer.pipe(
   Layer.provide(McpSessionRegistryTestkit.layer),
@@ -3006,6 +3180,12 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         messages.flatMap((message) => message.notification?.summary ?? []),
         ["#8: stopped watching, could not read it"],
       );
+      assert.deepEqual(
+        messages.flatMap(({ notification }) =>
+          notification?.source.kind === "monitor" ? [notification.source.pullRequest] : [],
+        ),
+        [{ host: "github.com", repository: "pingdotgg/t3code", number: 8, watchEnded: true }],
+      );
     }),
   );
 
@@ -3602,6 +3782,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
         incomplete
           ? ["#7: checks failed", "#7: new comments"]
           : ["#7: checks failed, new comments"],
+      );
+      assert.deepEqual(
+        messages.flatMap(({ notification }) =>
+          notification?.source.kind === "monitor" ? [notification.source.pullRequest] : [],
+        ),
+        Array.from({ length: incomplete ? 2 : 1 }, () => ({
+          host: "github.com",
+          repository: "pingdotgg/t3code",
+          number: 7,
+          watchEnded: false,
+        })),
       );
       if (mode !== "single page") {
         const wake = messages.at(-1);

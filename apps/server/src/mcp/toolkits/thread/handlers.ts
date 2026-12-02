@@ -23,6 +23,9 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
+import { withThreadToolOverride } from "@t3tools/shared/agentTools";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import * as Settings from "../../../serverSettings.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function queueEntry(
@@ -207,6 +210,39 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         })
         .pipe(Effect.mapError(dispatchFailure));
       return { sequence: result.sequence };
+    }),
+  ),
+  t3_thread_tools_configure: writesThread((input) =>
+    Effect.gen(function* () {
+      const {
+        projection: { thread },
+      } = yield* readThread(input.threadId);
+      const settings = yield* Settings.ServerSettingsService;
+      const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      const project = resolveProjectSettings(current, thread.projectId).settings;
+      let overrides = thread.toolOverrides ?? {};
+      for (const [name, enabled] of Object.entries(input.mcpServers ?? {})) {
+        overrides = withThreadToolOverride(
+          overrides,
+          "mcpServers",
+          name,
+          enabled,
+          project.mcpServers[name]?.enabled ?? false,
+        );
+      }
+      for (const [name, enabled] of Object.entries(input.skills ?? {})) {
+        const defaultEnabled = !project.disabledSkills.some(
+          (disabled) => disabled.toLowerCase() === name.toLowerCase(),
+        );
+        overrides = withThreadToolOverride(overrides, "skills", name, enabled, defaultEnabled);
+      }
+      yield* dispatch(thread.id, ({ commandId, threadId }) => ({
+        type: "thread.tool-overrides.set",
+        commandId,
+        threadId,
+        toolOverrides: overrides,
+      }));
+      return { threadId: thread.id, overrides };
     }),
   ),
   t3_pending_request_list: McpToolAccess.reads((input) =>

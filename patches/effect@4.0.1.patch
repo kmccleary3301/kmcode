@@ -1,8 +1,416 @@
+diff --git a/dist/ai/McpSchema.d.ts b/dist/ai/McpSchema.d.ts
+index 40565fd6700fd42ef8e4884bbeb084026798b8c4..1592d759c398f6c228e69be02ae7872c28b6c959 100644
+--- a/dist/ai/McpSchema.d.ts
++++ b/dist/ai/McpSchema.d.ts
+@@ -815,6 +815,11 @@ export declare const PARSE_ERROR_CODE: -32700;
+  * @since 4.0.0
+  */
+ export declare const HEADER_MISMATCH_ERROR_CODE: -32020;
++export declare const NOT_FOUND_ERROR_CODE: -32023;
++export declare const FORBIDDEN_ERROR_CODE: -32024;
++export declare const RESOURCE_EXHAUSTED_ERROR_CODE: -32025;
++export declare const UNSUPPORTED_ERROR_CODE: -32026;
++export declare const CALLBACK_ENDPOINT_ERROR_CODE: -32027;
+ declare const ParseError_base: Schema.Class<ParseError, Schema.Struct<{
+     /**
+      * A short description of the error. The message SHOULD be limited to a
+@@ -976,6 +981,81 @@ declare const InternalError_base: Schema.Class<InternalError, Schema.Struct<{
+ export declare class InternalError extends InternalError_base {
+     static readonly notImplemented: InternalError;
+ }
++declare const NotFound_base: Schema.Class<NotFound, Schema.Struct<{
++    readonly message: Schema.String;
++    readonly data: Schema.decodeTo<Schema.toType<Schema.optional<Schema.Any>>, Schema.optionalKey<Schema.Any>, never, never>;
++    readonly _tag: Schema.tag<"NotFound">;
++    readonly code: Schema.tag<-32023>;
++}>, import("../Cause.ts").YieldableError>;
++/**
++ * Represents an MCP error for a referenced entity that does not exist.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export declare class NotFound extends NotFound_base {
++}
++declare const Forbidden_base: Schema.Class<Forbidden, Schema.Struct<{
++    readonly message: Schema.String;
++    readonly data: Schema.decodeTo<Schema.toType<Schema.optional<Schema.Any>>, Schema.optionalKey<Schema.Any>, never, never>;
++    readonly _tag: Schema.tag<"Forbidden">;
++    readonly code: Schema.tag<-32024>;
++}>, import("../Cause.ts").YieldableError>;
++/**
++ * Represents an MCP error for a principal that is not permitted.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export declare class Forbidden extends Forbidden_base {
++}
++declare const ResourceExhausted_base: Schema.Class<ResourceExhausted, Schema.Struct<{
++    readonly message: Schema.String;
++    readonly data: Schema.decodeTo<Schema.toType<Schema.optional<Schema.Any>>, Schema.optionalKey<Schema.Any>, never, never>;
++    readonly _tag: Schema.tag<"ResourceExhausted">;
++    readonly code: Schema.tag<-32025>;
++}>, import("../Cause.ts").YieldableError>;
++/**
++ * Represents an MCP error for a server-imposed limit or quota.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export declare class ResourceExhausted extends ResourceExhausted_base {
++}
++declare const Unsupported_base: Schema.Class<Unsupported, Schema.Struct<{
++    readonly message: Schema.String;
++    readonly data: Schema.decodeTo<Schema.toType<Schema.optional<Schema.Any>>, Schema.optionalKey<Schema.Any>, never, never>;
++    readonly _tag: Schema.tag<"Unsupported">;
++    readonly code: Schema.tag<-32026>;
++}>, import("../Cause.ts").YieldableError>;
++/**
++ * Represents an MCP error for a capability or option not supported here.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export declare class Unsupported extends Unsupported_base {
++}
++declare const CallbackEndpointError_base: Schema.Class<CallbackEndpointError, Schema.Struct<{
++    readonly message: Schema.String;
++    readonly data: Schema.decodeTo<Schema.toType<Schema.optional<Schema.Any>>, Schema.optionalKey<Schema.Any>, never, never>;
++    readonly _tag: Schema.tag<"CallbackEndpointError">;
++    readonly code: Schema.tag<-32027>;
++}>, import("../Cause.ts").YieldableError>;
++/**
++ * Represents an MCP error for a callback endpoint that failed verification or could not be reached.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export declare class CallbackEndpointError extends CallbackEndpointError_base {
++}
+ /**
+  * Schema for MCP protocol errors returned in JSON-RPC failure responses,
+  * including standard protocol errors and custom `McpErrorBase` values.
+@@ -1646,6 +1726,66 @@ declare const ResourceUpdatedNotification_base: Rpc.Rpc<"notifications/resources
+  */
+ export declare class ResourceUpdatedNotification extends ResourceUpdatedNotification_base {
+ }
++/**
++ * How a client receives an event type's occurrences under the MCP Events
++ * extension (SEP-3415): by `events/poll`, an `events/stream` push stream, or
++ * a webhook registered with `events/subscribe`.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export declare const EventDelivery: Schema.Literals<readonly ["poll", "push", "webhook"]>;
++/**
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export type EventDelivery = typeof EventDelivery.Type;
++/**
++ * An event type listed by `events/list`: its subscription arguments, its
++ * payload, and the delivery modes it supports.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export declare const EventDescriptor: Schema.Struct<{
++    readonly name: Schema.String;
++    readonly description: Schema.decodeTo<Schema.toType<Schema.optional<Schema.String>>, Schema.optionalKey<Schema.String>, never, never>;
++    readonly delivery: Schema.$Array<Schema.Literals<readonly ["poll", "push", "webhook"]>>;
++    readonly inputSchema: Schema.$Record<Schema.String, Schema.Unknown>;
++    readonly payloadSchema: Schema.$Record<Schema.String, Schema.Unknown>;
++    readonly _meta: Schema.decodeTo<Schema.toType<Schema.optional<Schema.$Record<Schema.String, Schema.Unknown>>>, Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>, never, never>;
++}>;
++/**
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export type EventDescriptor = typeof EventDescriptor.Type;
++/**
++ * One delivered event. `cursor` is the subscription's position after it, on
++ * push and webhook delivery; poll carries the cursor on the result.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export declare const EventOccurrence: Schema.Struct<{
++    readonly eventId: Schema.String;
++    readonly name: Schema.String;
++    readonly timestamp: Schema.String;
++    readonly data: Schema.$Record<Schema.String, Schema.Unknown>;
++    readonly cursor: Schema.decodeTo<Schema.toType<Schema.optional<Schema.NullOr<Schema.String>>>, Schema.optionalKey<Schema.NullOr<Schema.String>>, never, never>;
++    readonly _meta: Schema.decodeTo<Schema.toType<Schema.optional<Schema.$Record<Schema.String, Schema.Unknown>>>, Schema.optionalKey<Schema.$Record<Schema.String, Schema.Unknown>>, never, never>;
++}>;
++/**
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export type EventOccurrence = typeof EventOccurrence.Type;
+ declare const PromptArgument_base: Schema.Opaque<PromptArgument, Schema.Struct<{
+     /**
+      * The name of the argument.
+diff --git a/dist/ai/McpSchema.js b/dist/ai/McpSchema.js
+index 615a9f9d4697df6751cbce3a31dd9bcc0550dfd2..3760edcd18336f715f3785717e56e1445f8b6665 100644
+--- a/dist/ai/McpSchema.js
++++ b/dist/ai/McpSchema.js
+@@ -516,6 +516,12 @@ export const PARSE_ERROR_CODE = -32700;
+  * @since 4.0.0
+  */
+ export const HEADER_MISMATCH_ERROR_CODE = -32020;
++
++export const NOT_FOUND_ERROR_CODE = -32023;
++export const FORBIDDEN_ERROR_CODE = -32024;
++export const RESOURCE_EXHAUSTED_ERROR_CODE = -32025;
++export const UNSUPPORTED_ERROR_CODE = -32026;
++export const CALLBACK_ENDPOINT_ERROR_CODE = -32027;
+ /**
+  * Represents an MCP/JSON-RPC error for invalid JSON that could not be parsed.
+  *
+@@ -625,6 +631,66 @@ export class InternalError extends /*#__PURE__*/Schema.Error("effect/ai/McpSchem
+     message: "Not implemented"
+   });
+ }
++/**
++ * Represents an MCP error for a referenced entity that does not exist.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export class NotFound extends /*#__PURE__*/Schema.Error("effect/ai/McpSchema/NotFound")({
++  ...McpErrorBase.fields,
++  _tag: /*#__PURE__*/Schema.tag("NotFound"),
++  code: /*#__PURE__*/Schema.tag(NOT_FOUND_ERROR_CODE)
++}) {}
++/**
++ * Represents an MCP error for a principal that is not permitted.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export class Forbidden extends /*#__PURE__*/Schema.Error("effect/ai/McpSchema/Forbidden")({
++  ...McpErrorBase.fields,
++  _tag: /*#__PURE__*/Schema.tag("Forbidden"),
++  code: /*#__PURE__*/Schema.tag(FORBIDDEN_ERROR_CODE)
++}) {}
++/**
++ * Represents an MCP error for a server-imposed limit or quota.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export class ResourceExhausted extends /*#__PURE__*/Schema.Error("effect/ai/McpSchema/ResourceExhausted")({
++  ...McpErrorBase.fields,
++  _tag: /*#__PURE__*/Schema.tag("ResourceExhausted"),
++  code: /*#__PURE__*/Schema.tag(RESOURCE_EXHAUSTED_ERROR_CODE)
++}) {}
++/**
++ * Represents an MCP error for a capability or option not supported here.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export class Unsupported extends /*#__PURE__*/Schema.Error("effect/ai/McpSchema/Unsupported")({
++  ...McpErrorBase.fields,
++  _tag: /*#__PURE__*/Schema.tag("Unsupported"),
++  code: /*#__PURE__*/Schema.tag(UNSUPPORTED_ERROR_CODE)
++}) {}
++/**
++ * Represents an MCP error for a callback endpoint that failed verification or could not be reached.
++ *
++ * @stability unstable
++ * @category errors
++ * @since 4.1.4
++ */
++export class CallbackEndpointError extends /*#__PURE__*/Schema.Error("effect/ai/McpSchema/CallbackEndpointError")({
++  ...McpErrorBase.fields,
++  _tag: /*#__PURE__*/Schema.tag("CallbackEndpointError"),
++  code: /*#__PURE__*/Schema.tag(CALLBACK_ENDPOINT_ERROR_CODE)
++}) {}
+ /**
+  * Schema for MCP protocol errors returned in JSON-RPC failure responses,
+  * including standard protocol errors and custom `McpErrorBase` values.
+@@ -1101,6 +1167,53 @@ export class ResourceUpdatedNotification extends /*#__PURE__*/Rpc.make("notifica
+     uri: Schema.String
+   }
+ }) {}
++const UnknownObject = Schema.JsonObject;
++
++// =============================================================================
++// Events
++// =============================================================================
++/**
++ * How a client receives an event type's occurrences under the MCP Events
++ * extension (SEP-3415): by `events/poll`, an `events/stream` push stream, or
++ * a webhook registered with `events/subscribe`.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export const EventDelivery = /*#__PURE__*/Schema.Literals(["poll", "push", "webhook"]);
++/**
++ * An event type listed by `events/list`: its subscription arguments, its
++ * payload, and the delivery modes it supports.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export const EventDescriptor = /*#__PURE__*/Schema.Struct({
++  name: Schema.String,
++  description: /*#__PURE__*/optional(Schema.String),
++  delivery: /*#__PURE__*/Schema.Array(EventDelivery),
++  inputSchema: UnknownObject,
++  payloadSchema: UnknownObject,
++  _meta: /*#__PURE__*/optional(UnknownObject)
++});
++/**
++ * One delivered event. `cursor` is the subscription's position after it, on
++ * push and webhook delivery; poll carries the cursor on the result.
++ *
++ * @stability unstable
++ * @category events
++ * @since 4.1.4
++ */
++export const EventOccurrence = /*#__PURE__*/Schema.Struct({
++  eventId: Schema.String,
++  name: Schema.String,
++  timestamp: Schema.String,
++  data: UnknownObject,
++  cursor: /*#__PURE__*/optional(/*#__PURE__*/Schema.NullOr(Schema.String)),
++  _meta: /*#__PURE__*/optional(UnknownObject)
++});
+ // =============================================================================
+ // Prompts
+ // =============================================================================
+diff --git a/dist/ai/McpServer.d.ts b/dist/ai/McpServer.d.ts
+index 63727e74ecd75e3536307c97f30b1b8578f3794c..4670317947e9e5a9b531f27fcab155ab86b5b8f3 100644
+--- a/dist/ai/McpServer.d.ts
++++ b/dist/ai/McpServer.d.ts
+@@ -15,6 +15,7 @@ import * as Arr from "../Array.ts";
+ import * as Cause from "../Cause.ts";
+ import * as Context from "../Context.ts";
+ import * as Effect from "../Effect.ts";
++import * as HttpClient from "../http/HttpClient.ts";
+ import * as HttpRouter from "../http/HttpRouter.ts";
+ import * as Layer from "../Layer.ts";
+ import * as RpcClient from "../rpc/RpcClient.ts";
+@@ -22,6 +23,7 @@ import type * as RpcGroup from "../rpc/RpcGroup.ts";
+ import * as RpcServer from "../rpc/RpcServer.ts";
+ import * as Schema from "../Schema.ts";
+ import * as Scope from "../Scope.ts";
++import type * as Stream from "../Stream.ts";
+ import type { Stdio } from "../Stdio.ts";
+ import type * as McpProtocol from "./McpProtocol.ts";
+ import * as McpSchema from "./McpSchema.ts";
+@@ -554,5 +556,67 @@ export declare const elicit: <S extends Schema.ConstraintEncoder<Record<string,
+  * @since 4.0.0
+  */
+ export declare const clientCapabilities: Effect.Effect<ClientCapabilities, never, McpRequestContext>;
++export type EventError = InvalidParams | InternalError | McpSchema.NotFound | McpSchema.Forbidden | McpSchema.ResourceExhausted | McpSchema.Unsupported;
++export interface EventPollRequest {
++    readonly cursor: string | null;
++    readonly maxAgeMs?: number | undefined;
++    readonly maxEvents?: number | undefined;
++}
++export interface EventStreamRequest {
++    readonly cursor: string | null;
++    readonly maxAgeMs?: number | undefined;
++}
++export interface EventOccurrence<A> {
++    readonly eventId: string;
++    readonly timestamp: string;
++    readonly data: A;
++    readonly _meta?: Readonly<Record<string, unknown>> | undefined;
++}
++export interface EventPollResult<A> {
++    readonly events: ReadonlyArray<EventOccurrence<A>>;
++    readonly cursor: string | null;
++    readonly truncated?: boolean | undefined;
++    readonly hasMore?: boolean | undefined;
++    readonly nextPollMs?: number | undefined;
++}
++export type EventStreamItem<A> =
++    | ({ readonly _tag: "Event"; readonly cursor: string | null } & EventOccurrence<A>)
++    | { readonly _tag: "Position"; readonly cursor: string | null }
++    | { readonly _tag: "Gap"; readonly cursor: string | null }
++    | { readonly _tag: "Error"; readonly error: EventError };
++export interface EventSubscription<A, R> {
++    readonly cursor: string | null;
++    readonly truncated?: boolean | undefined;
++    readonly items: Stream.Stream<EventStreamItem<A>, EventError, R>;
++}
++export interface EventOptions<Params extends Schema.Codec<any, any>, Payload extends Schema.Codec<any, any>, R> {
++    readonly name: string;
++    readonly description?: string | undefined;
++    readonly parameters?: Params | undefined;
++    readonly payload: Payload;
++    readonly _meta?: Readonly<Record<string, unknown>> | undefined;
++    readonly annotations?: Context.Context<never> | undefined;
++    readonly poll?: ((args: Params["Type"], request: EventPollRequest) => Effect.Effect<EventPollResult<Payload["Type"]>, EventError, R>) | undefined;
++    readonly stream?: ((args: Params["Type"], request: EventStreamRequest) => Effect.Effect<EventSubscription<Payload["Type"], R>, EventError, R | Scope.Scope>) | undefined;
++}
++export declare const registerEvent: <Params extends Schema.Codec<any, any> = Schema.Struct<{}>, Payload extends Schema.Codec<any, any> = Schema.Codec<any, any>, R = never>(options: EventOptions<Params, Payload, R>) => Effect.Effect<void, never, Exclude<R, McpRequestContext> | McpServer>;
++export declare const event: <Params extends Schema.Codec<any, any> = Schema.Struct<{}>, Payload extends Schema.Codec<any, any> = Schema.Codec<any, any>, R = never>(options: EventOptions<Params, Payload, R>) => Layer.Layer<never, never, Exclude<R, McpRequestContext>>;
++export declare class CallbackRejected extends Error {
++    constructor(args: { readonly message: string });
++    readonly _tag: "CallbackRejected";
++}
++export declare const CallbackGuard: Context.Reference<{
++    readonly check: (url: URL) => Effect.Effect<void, CallbackRejected>;
++    readonly allowsPlaintext?: ((url: URL) => boolean) | undefined;
++}>;
++declare const EventWebhooks_base: Context.ServiceClass<EventWebhooks, "effect/ai/McpServer/EventWebhooks", {
++    readonly size: Effect.Effect<number>;
++}>;
++export declare class EventWebhooks extends EventWebhooks_base {
++}
++export interface EventWebhooksOptions {
++    readonly principal: Effect.Effect<string, McpSchema.Forbidden>;
++}
++export declare const layerEventWebhooks: (options: EventWebhooksOptions) => Layer.Layer<EventWebhooks, never, HttpClient.HttpClient>;
+ export {};
+ //# sourceMappingURL=McpServer.d.ts.map
+\ No newline at end of file
 diff --git a/dist/ai/McpServer.js b/dist/ai/McpServer.js
-index 2da594107273980144e84ab9b53636ef34043f6b..9fada51944f58fd0d988ae8f6b18f83e79583a25 100644
+index 2da594107273980144e84ab9b53636ef34043f6b..fd0b71be091774361bfa7ea34bc788798c44fab7 100644
 --- a/dist/ai/McpServer.js
 +++ b/dist/ai/McpServer.js
-@@ -1093,7 +1093,7 @@ export const layerHttp = options => {
+@@ -22,6 +22,7 @@ import * as Exit from "../Exit.js";
+ import * as Fiber from "../Fiber.js";
+ import * as FindMyWay from "../http/FindMyWay.js";
+ import * as Headers from "../http/Headers.js";
++import * as HttpClient from "../http/HttpClient.js";
+ import { appendPreResponseHandlerUnsafe } from "../http/HttpEffect.js";
+ import * as HttpRouter from "../http/HttpRouter.js";
+ import * as HttpServerRequest from "../http/HttpServerRequest.js";
+@@ -47,6 +48,7 @@ import * as AiError from "./AiError.js";
+ import * as McpCore from "./internal/mcpCore.js";
+ import * as McpProtocolInternal from "./internal/mcpProtocol.js";
+ import * as McpRuntime from "./internal/mcpRuntime.js";
++import * as McpWebhooks from "./internal/mcpWebhooks.js";
+ import * as InternalStructuredOutput from "./internal/structured-output.js";
+ import * as McpSchema from "./McpSchema.js";
+ import { CallToolResult, ElicitationDeclined, EnabledWhen, GetPromptResult, InternalError, InvalidParams, InvalidRequest, isParam, McpRequestContext, McpServerClient, McpServerClientMiddleware, MethodNotFound, Prompt, Resource, ResourceTemplate, ServerNotificationRpcs, TextContent, Tool as McpTool, ToolJson } from "./McpSchema.js";
+@@ -1093,7 +1095,7 @@ export const layerHttp = options => {
    const methodNotAllowed = request => isAllowedMcpOrigin(request, options.allowedOrigins) ? Effect.succeed(methodNotAllowedResponse) : Effect.succeed(HttpServerResponse.empty({
      status: 403
    }));
@@ -11,7 +419,7 @@ index 2da594107273980144e84ab9b53636ef34043f6b..9fada51944f58fd0d988ae8f6b18f83e
    return Layer.merge(layerWithRuntime(options, "http"), routes).pipe(Layer.provide(layerMcpProtocolHttp(options)), Layer.provide(runtime), Layer.provide(RpcSerialization.layerJsonRpc()));
  };
  const layerMcpProtocolHttp = options => Layer.effect(RpcServer.Protocol)(Effect.gen(function* () {
-@@ -1136,6 +1136,17 @@ const layerMcpProtocolHttp = options => Layer.effect(RpcServer.Protocol)(Effect.
+@@ -1136,6 +1138,17 @@ const layerMcpProtocolHttp = options => Layer.effect(RpcServer.Protocol)(Effect.
        }))) : response;
      });
    });
@@ -29,11 +437,679 @@ index 2da594107273980144e84ab9b53636ef34043f6b..9fada51944f58fd0d988ae8f6b18f83e
    return protocol;
  }));
  const mcpHttpSerialization = /*#__PURE__*/(() => {
+@@ -1655,6 +1668,99 @@ export const elicit = /*#__PURE__*/Effect.fnUntraced(function* (options) {
+  * @since 4.0.0
+  */
+ export const clientCapabilities = /*#__PURE__*/McpRequestContext.useSync(_ => _.clientCapabilities);
++const DEFAULT_NEXT_POLL_MS = 30_000;
++const webhooksState = /*#__PURE__*/new WeakMap();
++export class CallbackRejected extends /*#__PURE__*/Data.TaggedError("CallbackRejected") {}
++export const CallbackGuard = /*#__PURE__*/Context.Reference("effect/ai/McpServer/CallbackGuard", {
++  defaultValue: () => ({
++    check: url => Effect.fail(new CallbackRejected({ message: `No callback guard admits ${url.host}` }))
++  })
++});
++export class EventWebhooks extends /*#__PURE__*/Context.Service()("effect/ai/McpServer/EventWebhooks") {}
++export const layerEventWebhooks = options => Layer.effect(EventWebhooks, Effect.gen(function* () {
++  const webhooks = yield* McpWebhooks.make({
++    principal: options.principal,
++    guard: yield* CallbackGuard,
++    client: yield* HttpClient.HttpClient
++  });
++  const service = EventWebhooks.of({ size: webhooks.size });
++  webhooksState.set(service, webhooks);
++  return service;
++}));
++export const registerEvent = Effect.fnUntraced(function* (options) {
++  const { name, poll, stream } = options;
++  if (poll === undefined && stream === undefined) {
++    return yield* Effect.die(new Cause.IllegalArgumentError(`Event ${name}: give it poll, stream or both`));
++  }
++  const registry = yield* McpServer;
++  const { core } = internalState.get(registry);
++  const services = omitRequestServices(yield* Effect.context());
++  const annotations = options.annotations ?? Context.empty();
++  const enabledWhen = Context.getOrUndefined(annotations, EnabledWhen);
++  const isVisible = profile => enabledWhen === undefined || enabledWhen({
++    protocolVersion: profile.protocolVersion,
++    capabilities: profile.clientCapabilities,
++    clientInfo: profile.clientInfo
++  });
++  const webhooks = stream === undefined
++    ? undefined
++    : Option.getOrUndefined(Option.map(Context.getOption(services, EventWebhooks), service => webhooksState.get(service)));
++  const parameters = options.parameters ?? Schema.Struct({});
++  const decodeArguments = Schema.decodeUnknownEffect(Schema.toCodecJson(parameters));
++  const encodePayload = Schema.encodeUnknownEffect(Schema.toCodecJson(options.payload));
++  const argumentsOf = args => decodeArguments(args).pipe(Effect.mapError(error => new InvalidParams({ message: error.message })));
++  const encodeEvent = event => encodePayload(event.data).pipe(Effect.flatMap(data => Predicate.isReadonlyObject(data) ? Effect.succeed(data) : Effect.fail(data)), Effect.map(data => ({
++    eventId: event.eventId,
++    timestamp: event.timestamp,
++    data,
++    ...(event._meta === undefined ? {} : { _meta: event._meta })
++  })), Effect.mapError(() => new InternalError({ message: `Event '${name}' payload failed to encode` })));
++  const invoke = (effect, invocation) => provideInvocationContext(Effect.provideContext(effect, services), invocation);
++  yield* core.events.register({
++    descriptor: {
++      name,
++      ...(options.description === undefined ? {} : { description: options.description }),
++      delivery: [
++        ...(poll === undefined ? [] : ["poll"]),
++        ...(stream === undefined ? [] : ["push"]),
++        ...(webhooks === undefined ? [] : ["webhook"])
++      ],
++      inputSchema: toolJsonSchema(parameters, false),
++      payloadSchema: toolJsonSchema(options.payload, false),
++      ...(options._meta === undefined ? {} : { _meta: options._meta })
++    },
++    isVisible,
++    webhooks,
++    decodeArguments: argumentsOf,
++    poll: poll === undefined ? undefined : (request, invocation) => invoke(Effect.gen(function* () {
++      const result = yield* poll(yield* argumentsOf(request.arguments), {
++        cursor: request.cursor,
++        maxAgeMs: request.maxAgeMs,
++        maxEvents: request.maxEvents
++      });
++      return {
++        events: yield* Effect.forEach(result.events, encodeEvent),
++        cursor: result.cursor,
++        truncated: result.truncated ?? false,
++        hasMore: result.hasMore ?? false,
++        nextPollMs: result.nextPollMs ?? DEFAULT_NEXT_POLL_MS
++      };
++    }), invocation),
++    stream: stream === undefined ? undefined : (request, invocation, deliver) => invoke(Effect.scoped(Effect.gen(function* () {
++      const args = request.decoded !== undefined ? request.decoded.value : yield* argumentsOf(request.arguments);
++      const subscription = yield* stream(args, {
++        cursor: request.cursor,
++        maxAgeMs: request.maxAgeMs
++      });
++      const context = yield* Effect.context();
++      const items = subscription.items.pipe(Stream.mapEffect(item => item._tag === "Event"
++        ? encodeEvent(item).pipe(Effect.map(event => ({ ...event, _tag: "Event", cursor: item.cursor })), Effect.catch(error => Effect.succeed({ _tag: "Error", error })))
++        : Effect.succeed(item)), Stream.provideContext(context));
++      yield* deliver({ cursor: subscription.cursor, truncated: subscription.truncated ?? false, items });
++    })), invocation)
++  });
++});
++export const event = options => Layer.effectDiscard(registerEvent(options)).pipe(Layer.provide(McpServer.layer));
+ // -----------------------------------------------------------------------------
+ // Internal
+ // -----------------------------------------------------------------------------
+diff --git a/dist/ai/internal/mcpCore.js b/dist/ai/internal/mcpCore.js
+index 063320cb3482b7b931d3076cc5f9b540b86c3c02..5f5f99a83c37a314b63a92092da9146600cae383 100644
+--- a/dist/ai/internal/mcpCore.js
++++ b/dist/ai/internal/mcpCore.js
+@@ -60,6 +60,14 @@ export const ClientNotification = /*#__PURE__*/Data.taggedEnum();
+  * @internal
+  */
+ export const ServerNotification = /*#__PURE__*/Data.taggedEnum();
++
++/**
++ * @internal
++ */
++export const eventNotFound = name => new McpSchema.NotFound({
++  message: `Event '${name}' not found`,
++  data: { kind: "event" }
++});
+ /**
+  * @internal
+  */
+@@ -68,6 +76,7 @@ export const make = /*#__PURE__*/Effect.sync(() => {
+   const resourceRegistrations = [];
+   const resourceTemplateRegistrations = [];
+   const promptRegistrations = new Map();
++  const eventRegistrations = new Map();
+   const completionRegistrations = new Map();
+   const tools = {
+     register: registration => Effect.sync(() => {
+@@ -168,16 +177,28 @@ export const make = /*#__PURE__*/Effect.sync(() => {
+       };
+     })
+   };
++  const events = {
++    register: registration => Effect.sync(() => {
++      eventRegistrations.set(registration.descriptor.name, registration);
++    }),
++    list: invocation => Effect.sync(() => Array.from(eventRegistrations.values()).filter(entry => entry.isVisible(invocation.protocol)).map(entry => entry.descriptor)),
++    get: (name, invocation) => Effect.suspend(() => {
++      const registration = eventRegistrations.get(name);
++      return registration !== undefined && registration.isVisible(invocation.protocol) ? Effect.succeed(registration) : Effect.fail(eventNotFound(name));
++    })
++  };
+   const registrationPresence = Effect.sync(() => ({
+     tools: registrations.size > 0,
+     resources: resourceRegistrations.length > 0 || resourceTemplateRegistrations.length > 0,
+-    prompts: promptRegistrations.size > 0
++    prompts: promptRegistrations.size > 0,
++    events: eventRegistrations.size > 0
+   }));
+   return {
+     tools,
+     resources,
+     prompts,
+     completions,
++    events,
+     registrationPresence
+   };
+ });
+diff --git a/dist/ai/internal/mcpEvents.d.ts b/dist/ai/internal/mcpEvents.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb0ff5c3b541f646105198ee23ac0fc3d805023e
+--- /dev/null
++++ b/dist/ai/internal/mcpEvents.d.ts
+@@ -0,0 +1 @@
++export {};
+diff --git a/dist/ai/internal/mcpEvents.js b/dist/ai/internal/mcpEvents.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..23360c71e529683f2603c4914b2286f8d7be748f
+--- /dev/null
++++ b/dist/ai/internal/mcpEvents.js
+@@ -0,0 +1,266 @@
++/**
++ * The Events extension (SEP-3415): wire schemas on revision 2026-07-28 and
++ * the delivery loop behind a push stream.
++ */
++import * as Cause from "../../Cause.js";
++import * as Clock from "../../Clock.js";
++import * as Duration from "../../Duration.js";
++import * as Effect from "../../Effect.js";
++import * as Option from "../../Option.js";
++import * as Queue from "../../Queue.js";
++import * as Result from "../../Result.js";
++import * as Rpc from "../../rpc/Rpc.js";
++import * as RpcGroup from "../../rpc/RpcGroup.js";
++import * as Schema from "../../Schema.js";
++import * as Stream from "../../Stream.js";
++import * as PublicMcpSchema from "../McpSchema.js";
++import * as McpProtocol from "./mcpProtocol.js";
++import * as Stateless from "./mcpSchema/v2026_07_28.js";
++/**
++ * @internal
++ */
++export const EXTENSION_ID = "io.modelcontextprotocol/events";
++/**
++ * Adds the extension declaration while any event type is registered. The
++ * server sends no `notifications/events/list_changed`, so its settings object
++ * is empty.
++ *
++ * @internal
++ */
++export const declareExtension = (extensions, servesEvents) => servesEvents ? { ...extensions, [EXTENSION_ID]: {} } : extensions;
++const methodNotFound = (method) => new McpProtocol.ProtocolError({
++    code: PublicMcpSchema.METHOD_NOT_FOUND_ERROR_CODE,
++    message: `Method not found: ${method}`
++});
++/**
++ * Fails with `Method not found` while no event type is registered, as a
++ * server that does not declare the extension.
++ *
++ * @internal
++ */
++export const requireEvents = (core, method) => Effect.flatMap(core.registrationPresence, (presence) => presence.events ? Effect.void : Effect.fail(methodNotFound(method)));
++/**
++ * @internal
++ */
++export const unsupportedDelivery = (value) => new PublicMcpSchema.Unsupported({
++    message: `Delivery mode '${value}' is not supported for this event`,
++    data: { feature: "deliveryMode", value }
++});
++// =============================================================================
++// Wire schemas
++// =============================================================================
++const optional = Stateless.optional;
++const Cursor = Schema.NullOr(Schema.String);
++const UnknownObject = Schema.JsonObject;
++const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
++/**
++ * @internal
++ */
++export const ListEventsResult = Schema.StructWithRest(Schema.Struct({ ...Stateless.PaginatedResult, events: Schema.Array(PublicMcpSchema.EventDescriptor) }), [UnknownObject]);
++/**
++ * @internal
++ */
++export class ListEvents extends Rpc.make("events/list", {
++    success: ListEventsResult,
++    error: Stateless.McpError,
++    payload: Stateless.PaginatedRequestParams
++}) {
++}
++const SubscriptionParams = {
++    ...Stateless.RequestParams.fields,
++    name: Schema.String,
++    arguments: optional(UnknownObject),
++    cursor: optional(Cursor),
++    maxAgeMs: optional(NonNegativeInt)
++};
++/**
++ * @internal
++ */
++export const PollEventsResult = Schema.StructWithRest(Schema.Struct({
++    ...Stateless.ResultMeta,
++    events: Schema.Array(PublicMcpSchema.EventOccurrence),
++    cursor: Cursor,
++    truncated: Schema.Boolean,
++    hasMore: Schema.Boolean,
++    nextPollMs: NonNegativeInt
++}), [UnknownObject]);
++/**
++ * @internal
++ */
++export class PollEvents extends Rpc.make("events/poll", {
++    success: PollEventsResult,
++    error: Stateless.McpError,
++    payload: { ...SubscriptionParams, maxEvents: optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))) }
++}) {
++}
++/**
++ * @internal
++ */
++export class StreamEvents extends Rpc.make("events/stream", {
++    success: Stateless.SubscriptionsListenResult,
++    error: Stateless.McpError,
++    payload: { ...SubscriptionParams, heartbeatMs: optional(NonNegativeInt) }
++}) {
++}
++/**
++ * @internal
++ */
++export class SubscribeEvents extends Rpc.make("events/subscribe", {
++    success: Schema.StructWithRest(Schema.Struct({
++        ...Stateless.ResultMeta,
++        id: Schema.String,
++        refreshBefore: Schema.NullOr(Schema.String),
++        cursor: Cursor,
++        truncated: Schema.Boolean
++    }), [UnknownObject]),
++    error: Stateless.McpError,
++    payload: {
++        ...SubscriptionParams,
++        delivery: UnknownObject,
++        ttlMs: optional(Schema.NullOr(NonNegativeInt))
++    }
++}) {
++}
++/**
++ * @internal
++ */
++export class UnsubscribeEvents extends Rpc.make("events/unsubscribe", {
++    success: Schema.StructWithRest(Schema.Struct(Stateless.ResultMeta), [UnknownObject]),
++    error: Stateless.McpError,
++    payload: {
++        ...Stateless.RequestParams.fields,
++        name: Schema.String,
++        arguments: optional(UnknownObject),
++        delivery: UnknownObject
++    }
++}) {
++}
++/**
++ * @internal
++ */
++export class EventsActiveNotification extends Rpc.make("notifications/events/active", {
++    payload: { ...Stateless.NotificationParams.fields, cursor: Cursor, truncated: Schema.Boolean, heartbeatMs: NonNegativeInt }
++}) {
++}
++/**
++ * @internal
++ */
++export class EventsEventNotification extends Rpc.make("notifications/events/event", {
++    payload: { ...PublicMcpSchema.EventOccurrence.fields, ...Stateless.NotificationParams.fields }
++}) {
++}
++/**
++ * @internal
++ */
++export class EventsHeartbeatNotification extends Rpc.make("notifications/events/heartbeat", {
++    payload: { ...Stateless.NotificationParams.fields, cursor: Cursor }
++}) {
++}
++/**
++ * @internal
++ */
++export class EventsErrorNotification extends Rpc.make("notifications/events/error", {
++    payload: { ...Stateless.NotificationParams.fields, error: Stateless.McpError }
++}) {
++}
++/**
++ * @internal
++ */
++export class EventsTerminatedNotification extends Rpc.make("notifications/events/terminated", {
++    payload: { ...Stateless.NotificationParams.fields, error: Stateless.McpError }
++}) {
++}
++/**
++ * The extension's requests on revision 2026-07-28.
++ *
++ * @internal
++ */
++export class StatelessRpcs extends RpcGroup.make(ListEvents, PollEvents, StreamEvents, SubscribeEvents, UnsubscribeEvents) {
++}
++/**
++ * The notifications a push stream carries.
++ *
++ * @internal
++ */
++export class ServerNotificationRpcs extends RpcGroup.make(EventsActiveNotification, EventsEventNotification, EventsHeartbeatNotification, EventsErrorNotification, EventsTerminatedNotification) {
++}
++// =============================================================================
++// Push delivery
++// =============================================================================
++const DEFAULT_HEARTBEAT_MS = 30_000;
++const MIN_HEARTBEAT_MS = 1_000;
++const MAX_HEARTBEAT_MS = 300_000;
++// Occurrences the handler may run ahead of a slow client before it waits.
++const PENDING_ITEMS = 16;
++/**
++ * The heartbeat interval granted for a suggested one.
++ *
++ * @internal
++ */
++export const grantHeartbeat = (suggested) => Math.min(MAX_HEARTBEAT_MS, Math.max(MIN_HEARTBEAT_MS, suggested ?? DEFAULT_HEARTBEAT_MS));
++const isJson = Schema.is(Schema.Json);
++/**
++ * @internal
++ */
++export const wireError = (failure) => ({
++    code: failure.code,
++    message: failure.message,
++    ...(failure.data !== undefined && isJson(failure.data) ? { data: failure.data } : {})
++});
++/**
++ * Sends `notifications/events/active`, then each occurrence, and a heartbeat
++ * with the position checked so far whenever `heartbeatMs` passes without
++ * another message. A failure of the subscription's items ends it with
++ * `notifications/events/terminated`. `send` adds the subscription id.
++ *
++ * @internal
++ */
++export const deliver = Effect.fnUntraced(function* (options) {
++    const { heartbeatMs, name, subscription } = options;
++    let cursor = subscription.cursor;
++    // Measured from the last message sent: a Position changes the cursor but sends nothing.
++    let sentAt = 0;
++    const send = (tag, payload) =>
++        options.send(tag, payload).pipe(Effect.andThen(Clock.currentTimeMillis), Effect.map((at) => {
++            sentAt = at;
++        }));
++    const active = (truncated) => send(EventsActiveNotification._tag, { cursor, truncated, heartbeatMs });
++    yield* active(subscription.truncated);
++    const items = yield* Stream.toQueue(subscription.items, { capacity: PENDING_ITEMS });
++    while (true) {
++        const wait = Math.max(0, sentAt + heartbeatMs - (yield* Clock.currentTimeMillis));
++        const next = yield* Queue.take(items).pipe(Effect.timeoutOption(Duration.millis(wait)), Effect.result);
++        if (Result.isFailure(next)) {
++            if (!Cause.isDone(next.failure)) {
++                yield* send(EventsTerminatedNotification._tag, { error: wireError(next.failure) });
++            }
++            return;
++        }
++        if (Option.isNone(next.success)) {
++            yield* send(EventsHeartbeatNotification._tag, { cursor });
++            continue;
++        }
++        const item = next.success.value;
++        switch (item._tag) {
++            case "Event": {
++                cursor = item.cursor;
++                const { _meta, _tag, ...occurrence } = item;
++                yield* send(EventsEventNotification._tag, { ...occurrence, name, ...(_meta === undefined ? {} : { _meta }) });
++                break;
++            }
++            case "Position": {
++                cursor = item.cursor;
++                break;
++            }
++            case "Gap": {
++                cursor = item.cursor;
++                yield* active(true);
++                break;
++            }
++            case "Error": {
++                yield* send(EventsErrorNotification._tag, { error: wireError(item.error) });
++                break;
++            }
++        }
++    }
++}, Effect.scoped);
+diff --git a/dist/ai/internal/mcpProtocol/v2026_07_28.js b/dist/ai/internal/mcpProtocol/v2026_07_28.js
+index 0161147e3d2040816a3284dab67f26a1cedc5c9c..95bf48db34320ad5ea9d48089d9bca2baa243478 100644
+--- a/dist/ai/internal/mcpProtocol/v2026_07_28.js
++++ b/dist/ai/internal/mcpProtocol/v2026_07_28.js
+@@ -19,6 +19,7 @@ import * as Schema from "../../../Schema.js";
+ import * as Scope from "../../../Scope.js";
+ import * as PublicMcpSchema from "../../McpSchema.js";
+ import * as McpCore from "../mcpCore.js";
++import * as McpEvents from "../mcpEvents.js";
+ import * as McpProtocol from "../mcpProtocol.js";
+ import * as McpSchema from "../mcpSchema/v2026_07_28.js";
+ const InputResponses = /*#__PURE__*/Schema.Record(Schema.String, Schema.JsonObject);
+@@ -204,7 +205,7 @@ const unsupported = operation => new PublicMcpSchema.McpReverseOperationUnsuppor
+ /**
+  * @internal
+  */
+-export const handlerRpcs = /*#__PURE__*/McpSchema.ClientRequestRpcs.merge(McpSchema.ClientNotificationRpcs);
++export const handlerRpcs = /*#__PURE__*/McpSchema.ClientRequestRpcs.merge(McpSchema.ClientNotificationRpcs, McpEvents.StatelessRpcs);
+ /**
+  * @internal
+  */
+@@ -219,6 +220,10 @@ export const makeHandlers = (core, _lifecycle, context) => {
+   const decodePromptOutcome = Schema.decodeUnknownEffect(Schema.Union([McpSchema.GetPromptResult, McpSchema.InputRequiredResult]));
+   const decodeCompleteResult = Schema.decodeUnknownEffect(McpSchema.CompleteResult);
+   const decodeListToolsResult = Schema.decodeUnknownEffect(McpSchema.ListToolsResult);
++  const decodeListEventsResult = Schema.decodeUnknownEffect(McpEvents.ListEventsResult);
++  const decodePollEventsResult = Schema.decodeUnknownEffect(McpEvents.PollEventsResult);
++  const decodeSubscribeEventsResult = Schema.decodeUnknownEffect(McpEvents.SubscribeEvents.successSchema);
++  const decodeUnsubscribeEventsResult = Schema.decodeUnknownEffect(McpEvents.UnsubscribeEvents.successSchema);
+   const sendNotification = context.sendNotification;
+   const supportsSubscriptions = sendNotification !== undefined;
+   // Older adapters accept arbitrary JSON; this binding requires extension settings objects.
+@@ -228,7 +233,9 @@ export const makeHandlers = (core, _lifecycle, context) => {
+       completions: {},
+       logging: {}
+     };
+-    if (extensions !== undefined) capabilities.extensions = extensions;
++    const declaredExtensions = McpEvents.declareExtension(extensions, presence.events);
++    if (declaredExtensions !== undefined) capabilities.extensions = declaredExtensions;
++    if (presence.events) capabilities.events = {};
+     if (presence.tools) capabilities.tools = {
+       listChanged: supportsSubscriptions
+     };
+@@ -247,6 +254,47 @@ export const makeHandlers = (core, _lifecycle, context) => {
+       serverInfo: context.serverInfo
+     };
+   });
++  const requireEvents = method => McpEvents.requireEvents(core, method).pipe(Effect.catch(error => failWithHttpStatus(404, error)));
++  const validateEventHeaders = Effect.fnUntraced(function* (registration, args) {
++    const httpRequest = yield* Effect.serviceOption(HttpServerRequest.HttpServerRequest);
++    if (Option.isSome(httpRequest)) {
++      const pending = [{ schema: registration.descriptor.inputSchema, argument: args, path: "" }];
++      while (pending.length > 0) {
++        const { schema, argument, path } = pending.pop();
++        if (!Predicate.isReadonlyObject(schema)) continue;
++        const annotation = schema["x-mcp-header"];
++        if (typeof annotation === "string") {
++          const headerName = `mcp-param-${annotation.toLowerCase()}`;
++          if (!parameterHeaderMatches(httpRequest.value.headers[headerName], argument)) {
++            return yield* failWithHttpStatus(400, new McpProtocol.ProtocolError({
++              code: PublicMcpSchema.HEADER_MISMATCH_ERROR_CODE,
++              message: `${headerName} does not match argument '${path}'`
++            }));
++          }
++        }
++        if (Predicate.isReadonlyObject(schema.properties)) {
++          for (const [name, property] of Object.entries(schema.properties)) {
++            pending.push({
++              schema: property,
++              argument: Predicate.isReadonlyObject(argument) && Object.hasOwn(argument, name) ? argument[name] : undefined,
++              path: path === "" ? name : `${path}.${name}`
++            });
++          }
++        }
++      }
++    }
++  });
++  const webhookRegistration = Effect.fnUntraced(function* (method, name, args) {
++    yield* requireEvents(method);
++    const invocation = yield* getInvocation;
++    const registration = yield* core.events.get(name, invocation);
++    const { stream, webhooks } = registration;
++    if (webhooks === undefined || stream === undefined) {
++      return yield* McpEvents.unsupportedDelivery("webhook");
++    }
++    yield* validateEventHeaders(registration, args);
++    return { invocation, stream, webhooks, decodeArguments: registration.decodeArguments };
++  });
+   const getInvocation = PublicMcpSchema.McpRequestContext.useSync(McpProtocol.invocationFromRequestContext);
+   const getInputInvocation = Effect.fnUntraced(function* (request) {
+     const context = yield* PublicMcpSchema.McpRequestContext;
+@@ -535,6 +583,97 @@ export const makeHandlers = (core, _lifecycle, context) => {
+         _meta: toolResult._meta
+       }), context.serverInfo);
+     }, Effect.mapError(projectError)),
++    "events/list": Effect.fnUntraced(function* (request) {
++      yield* requireEvents("events/list");
++      yield* McpProtocol.rejectCursor(request.cursor);
++      const events = yield* core.events.list(yield* getInvocation);
++      // Without a notification channel nothing can be pushed.
++      const offered = supportsSubscriptions ? events : events.flatMap((event) => {
++        const delivery = event.delivery.filter((mode) => mode !== "push");
++        return delivery.length === 0 ? [] : [{ ...event, delivery }];
++      });
++      const result = yield* projectCompleteResult({ events: offered }, context.serverInfo);
++      return yield* decodeListEventsResult(result);
++    }, Effect.mapError(projectError)),
++    "events/poll": Effect.fnUntraced(function* (request) {
++      yield* requireEvents("events/poll");
++      const invocation = yield* getInvocation;
++      const registration = yield* core.events.get(request.name, invocation);
++      if (registration.poll === undefined) {
++        return yield* McpEvents.unsupportedDelivery("poll");
++      }
++      yield* validateEventHeaders(registration, request.arguments);
++      const outcome = yield* registration.poll({
++        arguments: request.arguments ?? {},
++        cursor: request.cursor ?? null,
++        maxAgeMs: request.maxAgeMs,
++        maxEvents: request.maxEvents
++      }, invocation);
++      const result = yield* projectCompleteResult({
++        events: outcome.events.map((event) => omitUndefined({
++          eventId: event.eventId,
++          name: request.name,
++          timestamp: event.timestamp,
++          data: event.data,
++          _meta: event._meta
++        })),
++        cursor: outcome.cursor,
++        truncated: outcome.truncated,
++        hasMore: outcome.hasMore,
++        nextPollMs: outcome.nextPollMs
++      }, context.serverInfo);
++      return yield* decodePollEventsResult(result);
++    }, Effect.mapError(projectError)),
++    "events/stream": Effect.fnUntraced(function* (request, { client, requestId }) {
++      yield* requireEvents("events/stream");
++      const invocation = yield* getInvocation;
++      const registration = yield* core.events.get(request.name, invocation);
++      if (registration.stream === undefined || sendNotification === undefined) {
++        return yield* McpEvents.unsupportedDelivery("push");
++      }
++      yield* validateEventHeaders(registration, request.arguments);
++      const subscriptionMetadata = { "io.modelcontextprotocol/subscriptionId": requestId };
++      const send = (tag, payload) => sendNotification(McpSchema.protocolVersion, client.id, {
++        tag,
++        payload: {
++          ...payload,
++          _meta: { ...(Predicate.isReadonlyObject(payload._meta) ? payload._meta : {}), ...subscriptionMetadata }
++        }
++      });
++      const heartbeatMs = McpEvents.grantHeartbeat(request.heartbeatMs);
++      yield* Effect.raceFirst(registration.stream({ arguments: request.arguments ?? {}, cursor: request.cursor ?? null, maxAgeMs: request.maxAgeMs }, invocation, (subscription) => McpEvents.deliver({ name: request.name, subscription, heartbeatMs, send })), context.awaitClientEnd ?? Effect.never);
++      const encodedServerInfo = yield* encodeImplementation(context.serverInfo);
++      return McpSchema.SubscriptionsListenResult.make({
++        _meta: { ...subscriptionMetadata, "io.modelcontextprotocol/serverInfo": encodedServerInfo },
++        resultType: "complete"
++      });
++    }, Effect.mapError(projectError)),
++    "events/subscribe": Effect.fnUntraced(function* (request) {
++      const { decodeArguments, invocation, stream, webhooks } = yield* webhookRegistration("events/subscribe", request.name, request.arguments);
++      const args = request.arguments ?? {};
++      const cursor = request.cursor ?? null;
++      const subscribed = yield* webhooks.subscribe({
++        name: request.name,
++        arguments: args,
++        delivery: request.delivery,
++        cursor,
++        ttlMs: request.ttlMs,
++        decode: decodeArguments(args),
++        open: (decoded, deliver) => stream({ arguments: args, decoded: { value: decoded }, cursor, maxAgeMs: request.maxAgeMs }, invocation, deliver)
++      });
++      const result = yield* projectCompleteResult(omitUndefined({ ...subscribed }), context.serverInfo);
++      return yield* decodeSubscribeEventsResult(result);
++    }, Effect.mapError(projectError)),
++    "events/unsubscribe": Effect.fnUntraced(function* (request) {
++      const { webhooks } = yield* webhookRegistration("events/unsubscribe", request.name, request.arguments);
++      yield* webhooks.unsubscribe({
++        name: request.name,
++        arguments: request.arguments ?? {},
++        delivery: request.delivery
++      });
++      const result = yield* projectCompleteResult({}, context.serverInfo);
++      return yield* decodeUnsubscribeEventsResult(result);
++    }, Effect.mapError(projectError)),
+     "notifications/cancelled": Effect.fnUntraced(function* (_request) {
+       return yield* Effect.void;
+     })
+@@ -556,10 +695,10 @@ const runtime = {
+ export const protocol = /*#__PURE__*/McpProtocol.make({
+   protocolVersion: McpSchema.protocolVersion,
+   runtime,
+-  clientRpcs: McpSchema.ClientRpcs,
++  clientRpcs: /*#__PURE__*/McpSchema.ClientRpcs.merge(McpEvents.StatelessRpcs),
+   clientNotificationRpcs: McpSchema.ClientNotificationRpcs,
+   serverRequestRpcs: McpSchema.ServerRequestRpcs,
+-  serverNotificationRpcs: McpSchema.ServerNotificationRpcs,
++  serverNotificationRpcs: /*#__PURE__*/McpSchema.ServerNotificationRpcs.merge(McpEvents.ServerNotificationRpcs),
+   handlerRpcs,
+   makeHandlers,
+   toReverseClient: () => ({
 diff --git a/dist/ai/internal/mcpRuntime.js b/dist/ai/internal/mcpRuntime.js
-index 06370fd1341ae7a6b681c513a3a3c2866a414b7b..baa945b8b4763b5472c4a900b90b817209caa4bf 100644
+index 06370fd1341ae7a6b681c513a3a3c2866a414b7b..7e032268d5da039f1feaf211981dd007d67e805d 100644
 --- a/dist/ai/internal/mcpRuntime.js
 +++ b/dist/ai/internal/mcpRuntime.js
-@@ -336,6 +336,7 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols) {
+@@ -38,6 +38,10 @@ const routingNameKey = method => {
+   switch (method) {
+     case "tools/call":
+     case "prompts/get":
++    case "events/poll":
++    case "events/stream":
++    case "events/subscribe":
++    case "events/unsubscribe":
+       return "name";
+     case "resources/read":
+       return "uri";
+@@ -148,7 +152,10 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols) {
+       if (nameKey !== undefined) {
+         const name = asRecord(inputRecord?.params)?.[nameKey];
+         const header = headers[MCP_NAME_HEADER];
+-        if (typeof name !== "string" || header === undefined || McpProtocol.decodeRoutingHeader(header) !== name) {
++        // Bridge for clients predating SEP-3415 (ChatGPT, @ai-sdk/mcp); drop per #41158.
++        // They send no Mcp-Name on these; one they do send must still match.
++        const optional = header === undefined && (method === "events/subscribe" || method === "events/unsubscribe");
++        if (!optional && (typeof name !== "string" || header === undefined || McpProtocol.decodeRoutingHeader(header) !== name)) {
+           return headerMismatch("Mcp-Name header does not match request parameters");
+         }
+       }
+@@ -331,11 +338,13 @@ export const make = /*#__PURE__*/Effect.fnUntraced(function* (protocols) {
+       return {
+         _tag: "Accepted",
+         acknowledge: !isRequest || !hasId,
+-        isSubscription: Predicate.hasProperty(input, "method") && input.method === "subscriptions/listen"
++        // A push subscription stays open until cancelled, so it is never a plain response.
++        isSubscription: Predicate.hasProperty(input, "method") && (input.method === "subscriptions/listen" || input.method === "events/stream")
+       };
      },
      effectLogLevel: (clientId, headers, fallback) => stateful?.effectLogLevel(clientId, headers, fallback) ?? fallback,
      disconnect: clientId => stateful?.disconnect(clientId),
@@ -53,6 +1129,480 @@ index 9471bdfbcff0643b44df3a08c3701f743a299638..455860316ddfccaf98ff95f9f05da500
      setLogLevel: (level, clientId, headers) => Effect.sync(() => {
        const session = resolveSession(clientId, headers);
        if (session !== undefined) {
+diff --git a/dist/ai/internal/mcpWebhooks.d.ts b/dist/ai/internal/mcpWebhooks.d.ts
+new file mode 100644
+index 0000000000000000000000000000000000000000..cb0ff5c3b541f646105198ee23ac0fc3d805023e
+--- /dev/null
++++ b/dist/ai/internal/mcpWebhooks.d.ts
+@@ -0,0 +1 @@
++export {};
+diff --git a/dist/ai/internal/mcpWebhooks.js b/dist/ai/internal/mcpWebhooks.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..5376200bf09f25709e5dff0d94cd152d52758874
+--- /dev/null
++++ b/dist/ai/internal/mcpWebhooks.js
+@@ -0,0 +1,461 @@
++import * as Clock from "../../Clock.js";
++import * as Deferred from "../../Deferred.js";
++import * as Duration from "../../Duration.js";
++import * as Effect from "../../Effect.js";
++import * as Base64 from "../../encoding/Base64.js";
++import * as Base64Url from "../../encoding/Base64Url.js";
++import * as Fiber from "../../Fiber.js";
++import * as FetchHttpClient from "../../http/FetchHttpClient.js";
++import * as HttpClient from "../../http/HttpClient.js";
++import * as HttpClientRequest from "../../http/HttpClientRequest.js";
++import * as Option from "../../Option.js";
++import * as Result from "../../Result.js";
++import * as Stream from "../../Stream.js";
++import * as PublicMcpSchema from "../McpSchema.js";
++import { wireError } from "./mcpEvents.js";
++const crypto = globalThis.crypto;
++const randomBytes = (size) => Effect.sync(() => crypto.getRandomValues(new Uint8Array(size)));
++const digest = (data) => Effect.map(Effect.promise(() => crypto.subtle.digest("SHA-256", data)), (hash) => new Uint8Array(hash));
++const importHmacKey = (bytes) => Effect.promise(() => crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]));
++const signHmac = (key, data) => Effect.map(Effect.promise(() => crypto.subtle.sign("HMAC", key, data)), (signature) => new Uint8Array(signature));
++const timingSafeEqual = (left, right) => {
++  if (left.length !== right.length) return false;
++  let difference = 0;
++  for (let index = 0; index < left.length; index++) difference |= left[index] ^ right[index];
++  return difference === 0;
++};
++const toHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
++const MINUTE_MS = 6e4;
++const MIN_TTL_MS = MINUTE_MS;
++const MAX_TTL_MS = 60 * MINUTE_MS;
++const DEFAULT_TTL_MS = 15 * MINUTE_MS;
++const MAX_ATTEMPTS = 5;
++const FIRST_RETRY_MS = 3e4;
++const REQUEST_TIMEOUT_MS = 1e4;
++const ROTATION_GRACE_MS = 5 * MINUTE_MS;
++const VERIFIED_FOR_MS = MAX_TTL_MS;
++const FAILED_FOR_MS = 5 * MINUTE_MS;
++const VERIFICATIONS_PER_HOST_PER_MINUTE = 10;
++const MAX_SUBSCRIPTIONS_PER_PRINCIPAL = 100;
++const MAX_CHALLENGE_RESPONSE_BYTES = 8192;
++const SECRET_PREFIX = "whsec_";
++const invalid = (message) => new PublicMcpSchema.InvalidParams({ message });
++const grantTtl = (suggested) => suggested === void 0 ? DEFAULT_TTL_MS : suggested === null ? MAX_TTL_MS : Math.min(MAX_TTL_MS, Math.max(MIN_TTL_MS, suggested));
++const canonicalJson = (value) => {
++  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
++  if (typeof value === "object" && value !== null) {
++    const entries = Object.entries(value).filter(([, entry]) => entry !== void 0);
++    entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
++    return `{${entries.map(([key, entry]) => `${JSON.stringify(key)}:${canonicalJson(entry)}`).join(",")}}`;
++  }
++  return JSON.stringify(value) ?? "null";
++};
++const encoder = new TextEncoder();
++const parseUrl = (value, guard) => {
++  if (typeof value !== "string") return Effect.fail(invalid("delivery.url is required"));
++  let url;
++  try {
++    url = new URL(value);
++  } catch {
++    return Effect.fail(invalid("delivery.url is not a valid URL"));
++  }
++  if (url.protocol !== "https:" && !(url.protocol === "http:" && guard.allowsPlaintext?.(url) === true)) {
++    return Effect.fail(invalid("delivery.url must use https"));
++  }
++  if (url.username !== "" || url.password !== "") {
++    return Effect.fail(invalid("delivery.url must not carry credentials"));
++  }
++  url.hash = "";
++  return Effect.succeed(url);
++};
++const parseSecret = (value) => {
++  const fail = Effect.fail(invalid("delivery.secret must be whsec_ and the base64 of 24 to 64 random bytes"));
++  if (typeof value !== "string" || !value.startsWith(SECRET_PREFIX)) return fail;
++  const bytes = Base64.decode(value.slice(SECRET_PREFIX.length));
++  if (Result.isFailure(bytes) || bytes.success.length < 24 || bytes.success.length > 64) return fail;
++  return Effect.map(importHmacKey(bytes.success), (key) => ({ text: value, key }));
++};
++const statusCategory = (status) => status >= 500 ? "http_5xx" : "http_4xx";
++const transportCategory = (error) => {
++  let current = error;
++  for (let depth = 0; depth < 8 && typeof current === "object" && current !== null; depth++) {
++    const code = current.code;
++    if (typeof code === "string" && /CERT|TLS|SSL/.test(code)) return "tls_error";
++    current = current.cause ?? current.reason;
++  }
++  return "connection_refused";
++};
++const readCapped = (response) => Effect.suspend(() => {
++  const chunks = [];
++  let total = 0;
++  let oversized = false;
++  return response.stream.pipe(
++    Stream.takeWhile((chunk) => {
++      if (total + chunk.length > MAX_CHALLENGE_RESPONSE_BYTES) {
++        oversized = true;
++        return false;
++      }
++      total += chunk.length;
++      chunks.push(chunk);
++      return true;
++    }),
++    Stream.runDrain,
++    Effect.map(() => {
++      if (oversized) return void 0;
++      const bytes = new Uint8Array(total);
++      let offset = 0;
++      for (const chunk of chunks) {
++        bytes.set(chunk, offset);
++        offset += chunk.length;
++      }
++      return new TextDecoder().decode(bytes);
++    })
++  );
++});
++const echoedChallenge = (body) => {
++  try {
++    const parsed = JSON.parse(body);
++    const challenge = typeof parsed === "object" && parsed !== null ? parsed.challenge : void 0;
++    return typeof challenge === "string" ? challenge : void 0;
++  } catch {
++    return void 0;
++  }
++};
++const callbackError = (category) => new PublicMcpSchema.CallbackEndpointError({
++  message: `The callback endpoint failed verification: ${category}`,
++  data: { reason: category }
++});
++const iso = (millis) => new Date(millis).toISOString();
++const make = Effect.fnUntraced(function* (options) {
++  const scope = yield* Effect.scope;
++  const { guard } = options;
++  const client = HttpClient.withScope(options.client);
++  const subscriptions = /* @__PURE__ */ new Map();
++  const pending = /* @__PURE__ */ new Map();
++  const verified = /* @__PURE__ */ new Map();
++  const failedVerifications = /* @__PURE__ */ new Map();
++  const verifying = /* @__PURE__ */ new Map();
++  const verificationsByHost = /* @__PURE__ */ new Map();
++  const forget = (subscription) => {
++    if (subscriptions.get(subscription.id) === subscription) subscriptions.delete(subscription.id);
++  };
++  const subscriptionId = (principal, url, name, args) => digest(encoder.encode(canonicalJson([principal, url.href, name, args]))).pipe(
++    Effect.map((hash) => `sub_${toHex(hash).slice(0, 32)}`)
++  );
++  const messageId = (prefix) => Effect.map(randomBytes(18), (bytes) => `${prefix}_${Base64Url.encode(bytes)}`);
++  const deliveryId = (subscription, eventId) => Effect.map(
++    digest(encoder.encode(`${subscription.id}\0${eventId}`)),
++    (hash) => `evt_${Base64Url.encode(hash).slice(0, 22)}`
++  );
++  const MAX_CURSORS_SINCE_GAP = 1024;
++  const advance = (subscription, cursor) => {
++    subscription.watermark = cursor;
++    const since = subscription.cursorsSinceGap;
++    if (since === void 0) return;
++    since.add(cursor);
++    if (since.size > MAX_CURSORS_SINCE_GAP) since.delete(since.values().next().value);
++  };
++  const sign = (keys, webhookId, timestamp, body) => Effect.forEach(keys, (key) => signHmac(key, encoder.encode(`${webhookId}.${timestamp}.${body}`))).pipe(
++    Effect.map((tags) => tags.map((tag) => `v1,${Base64.encode(tag)}`).join(" "))
++  );
++  const send = Effect.fnUntraced(function* (subscription, body, webhookId, readBody) {
++    const admitted = yield* Effect.result(guard.check(subscription.url));
++    if (Result.isFailure(admitted)) {
++      return { _tag: "Failed", category: "connection_refused", retryable: true };
++    }
++    const now = yield* Clock.currentTimeMillis;
++    const timestamp = Math.floor(now / 1e3);
++    const previous = subscription.previous;
++    const keys = previous !== void 0 && now < previous.until ? [subscription.key, previous.key] : [subscription.key];
++    const request = HttpClientRequest.post(subscription.url).pipe(
++      HttpClientRequest.setHeaders({
++        "webhook-id": webhookId,
++        "webhook-timestamp": String(timestamp),
++        "webhook-signature": yield* sign(keys, webhookId, timestamp, body),
++        "x-mcp-subscription-id": subscription.id
++      }),
++      HttpClientRequest.bodyText(body, "application/json")
++    );
++    const outcome = yield* client.execute(request).pipe(
++      Effect.flatMap((response) => {
++        if (response.status < 200 || response.status >= 300) {
++          return Effect.succeed({
++            _tag: "Failed",
++            category: statusCategory(response.status),
++            retryable: response.status !== 410 && response.status !== 413
++          });
++        }
++        return readBody ? Effect.map(readCapped(response), (text) => ({ _tag: "Delivered", body: text })) : Effect.succeed({ _tag: "Delivered", body: void 0 });
++      }),
++      Effect.timeoutOption(Duration.millis(REQUEST_TIMEOUT_MS)),
++      Effect.scoped,
++      // `fetch` would follow a redirect itself; webhook delivery never does.
++      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
++      // Trace ids stay inside: the endpoint belongs to someone else.
++      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
++      Effect.catch(
++        (error) => Effect.succeed(Option.some({ _tag: "Failed", category: transportCategory(error), retryable: true }))
++      )
++    );
++    return Option.getOrElse(outcome, () => ({ _tag: "Failed", category: "timeout", retryable: true }));
++  });
++  const deliver = Effect.fnUntraced(function* (subscription, body, webhookId) {
++    for (let attempt = 1; ; attempt++) {
++      const current = subscriptions.get(subscription.id);
++      if (current !== void 0 && current !== subscription) return false;
++      const startedAt = yield* Clock.currentTimeMillis;
++      const outcome = yield* send(subscription, body, webhookId, false);
++      if (outcome._tag === "Delivered") {
++        subscription.lastDeliveryAt = yield* Clock.currentTimeMillis;
++        subscription.lastError = void 0;
++        return true;
++      }
++      subscription.lastError = outcome.category;
++      if (!outcome.retryable || attempt >= MAX_ATTEMPTS) return false;
++      const wait = startedAt + FIRST_RETRY_MS * 2 ** (attempt - 1) - (yield* Clock.currentTimeMillis);
++      if (wait > 0) yield* Effect.sleep(Duration.millis(wait));
++    }
++  });
++  const control = (subscription, type, fields) => Effect.flatMap(
++    messageId(`msg_${type}`),
++    (webhookId) => deliver(subscription, JSON.stringify({ type, ...fields }), webhookId)
++  );
++  const run = (subscription, name, events) => events.items.pipe(
++    Stream.runForEach((item) => {
++      switch (item._tag) {
++        case "Event":
++          return Effect.flatMap(deliveryId(subscription, item.eventId), (webhookId) => {
++            const body = JSON.stringify({
++              eventId: webhookId,
++              name,
++              timestamp: item.timestamp,
++              data: item.data,
++              cursor: item.cursor,
++              ...item._meta === void 0 ? {} : { _meta: item._meta }
++            });
++            return deliver(subscription, body, webhookId);
++          }).pipe(Effect.andThen(Effect.sync(() => advance(subscription, item.cursor))));
++        case "Position":
++          return Effect.sync(() => advance(subscription, item.cursor));
++        case "Gap":
++          return control(subscription, "gap", { cursor: item.cursor }).pipe(
++            Effect.map((delivered) => {
++              if (!delivered) subscription.cursorsSinceGap = /* @__PURE__ */ new Set();
++              advance(subscription, item.cursor);
++            })
++          );
++        case "Error":
++          return Effect.void;
++      }
++    }),
++    // Ended before it says so, so a refresh meanwhile starts afresh instead of reporting it live.
++    Effect.catch(
++      (failure) => Effect.suspend(() => {
++        forget(subscription);
++        return control(subscription, "terminated", { error: wireError(failure) });
++      })
++    )
++  );
++  const expiry = (subscription) => Effect.gen(function* () {
++    while (true) {
++      const left = subscription.expiresAt - (yield* Clock.currentTimeMillis);
++      if (left <= 0) return forget(subscription);
++      yield* Effect.raceFirst(Effect.sleep(Duration.millis(left)), Deferred.await(subscription.deadlineMoved));
++    }
++  });
++  const handshake = Effect.fnUntraced(function* (subscription) {
++    const challenge = Base64Url.encode(yield* randomBytes(32));
++    const outcome = yield* send(
++      subscription,
++      JSON.stringify({ type: "verification", challenge }),
++      yield* messageId("msg_verification"),
++      true
++    );
++    if (outcome._tag === "Failed") return yield* Effect.fail(outcome.category);
++    const echoed = outcome.body === void 0 ? void 0 : echoedChallenge(outcome.body);
++    if (echoed === void 0 || !timingSafeEqual(encoder.encode(echoed), encoder.encode(challenge))) {
++      return yield* Effect.fail("challenge_failed");
++    }
++  });
++  const verify = Effect.fnUntraced(function* (subscription) {
++    const key = JSON.stringify([subscription.principal, subscription.url.href]);
++    const now = yield* Clock.currentTimeMillis;
++    for (const [entry, until] of verified) if (until <= now) verified.delete(entry);
++    for (const [entry, failure2] of failedVerifications) if (failure2.until <= now) failedVerifications.delete(entry);
++    if (verified.has(key)) return;
++    const failure = failedVerifications.get(key);
++    if (failure !== void 0) return yield* callbackError(failure.category);
++    const inFlight = verifying.get(key);
++    if (inFlight !== void 0) return yield* Deferred.await(inFlight);
++    const host = subscription.url.hostname;
++    const recent = (verificationsByHost.get(host) ?? []).filter((at) => at > now - MINUTE_MS);
++    if (recent.length >= VERIFICATIONS_PER_HOST_PER_MINUTE) {
++      verificationsByHost.set(host, recent);
++      return yield* new PublicMcpSchema.ResourceExhausted({
++        message: "Too many callback verifications for this host",
++        data: { limit: "verifications", max: VERIFICATIONS_PER_HOST_PER_MINUTE }
++      });
++    }
++    for (const [entry, times] of verificationsByHost) {
++      if (times.every((at) => at <= now - MINUTE_MS)) verificationsByHost.delete(entry);
++    }
++    verificationsByHost.set(host, [...recent, now]);
++    const done = Deferred.makeUnsafe();
++    verifying.set(key, done);
++    return yield* handshake(subscription).pipe(
++      Effect.tap(
++        () => Effect.map(Clock.currentTimeMillis, (at) => {
++          verified.set(key, at + VERIFIED_FOR_MS);
++        })
++      ),
++      Effect.tapError(
++        (category) => Effect.map(Clock.currentTimeMillis, (at) => {
++          failedVerifications.set(key, { until: at + FAILED_FOR_MS, category });
++        })
++      ),
++      Effect.mapError(callbackError),
++      Effect.onExit(
++        (exit) => Effect.sync(() => {
++          verifying.delete(key);
++          Deferred.doneUnsafe(done, exit);
++        })
++      )
++    );
++  });
++  const refresh = Effect.fnUntraced(function* (request, subscription, secret, expiresAt, now) {
++    const opening = !Deferred.isDoneUnsafe(subscription.accepted);
++    const start = yield* Deferred.await(subscription.accepted);
++    if (subscriptions.get(subscription.id) !== subscription) return yield* subscribe(request);
++    if (subscription.secret !== secret.text) {
++      subscription.previous = { key: subscription.key, until: now + ROTATION_GRACE_MS };
++      subscription.secret = secret.text;
++      subscription.key = secret.key;
++    }
++    subscription.expiresAt = expiresAt;
++    const moved = subscription.deadlineMoved;
++    subscription.deadlineMoved = Deferred.makeUnsafe();
++    Deferred.doneUnsafe(moved, Effect.void);
++    if (opening) return { id: subscription.id, refreshBefore: iso(expiresAt), ...start };
++    const since = subscription.cursorsSinceGap;
++    if (since !== void 0 && since.has(request.cursor)) subscription.cursorsSinceGap = void 0;
++    const truncated = subscription.cursorsSinceGap !== void 0;
++    return {
++      id: subscription.id,
++      refreshBefore: iso(expiresAt),
++      cursor: subscription.watermark,
++      truncated,
++      deliveryStatus: {
++        active: true,
++        lastDeliveryAt: subscription.lastDeliveryAt === void 0 ? null : iso(subscription.lastDeliveryAt),
++        lastError: subscription.lastError ?? null
++      }
++    };
++  });
++  const subscribe = Effect.fnUntraced(function* (request) {
++    const principal = yield* options.principal;
++    const mode = request.delivery.mode;
++    if (mode !== void 0 && mode !== "webhook") return yield* invalid("delivery.mode must be 'webhook'");
++    const url = yield* parseUrl(request.delivery.url, guard);
++    const secret = yield* parseSecret(request.delivery.secret);
++    const id = yield* subscriptionId(principal, url, request.name, request.arguments);
++    const now = yield* Clock.currentTimeMillis;
++    const expiresAt = now + grantTtl(request.ttlMs);
++    const live = subscriptions.get(id);
++    if (live !== void 0) return yield* refresh(request, live, secret, expiresAt, now);
++    let held = pending.get(principal) ?? 0;
++    for (const subscription of subscriptions.values()) if (subscription.principal === principal) held++;
++    if (held >= MAX_SUBSCRIPTIONS_PER_PRINCIPAL) {
++      return yield* new PublicMcpSchema.ResourceExhausted({
++        message: "Too many webhook subscriptions",
++        data: { limit: "subscriptions", max: MAX_SUBSCRIPTIONS_PER_PRINCIPAL }
++      });
++    }
++    pending.set(principal, (pending.get(principal) ?? 0) + 1);
++    let reserved = true;
++    const release = () => {
++      if (!reserved) return;
++      reserved = false;
++      const left = (pending.get(principal) ?? 1) - 1;
++      if (left === 0) pending.delete(principal);
++      else pending.set(principal, left);
++    };
++    return yield* create(request, { principal, url, secret, id, expiresAt, now, release }).pipe(
++      Effect.ensuring(Effect.sync(release))
++    );
++  });
++  const create = Effect.fnUntraced(function* (request, { expiresAt, id, now, principal, release, secret, url }) {
++    yield* Effect.mapError(guard.check(url), () => invalid("delivery.url is not allowed"));
++    const subscription = {
++      id,
++      principal,
++      url,
++      secret: secret.text,
++      key: secret.key,
++      previous: void 0,
++      expiresAt,
++      watermark: request.cursor,
++      lastDeliveryAt: void 0,
++      lastError: void 0,
++      fiber: void 0,
++      deadlineMoved: Deferred.makeUnsafe(),
++      accepted: Deferred.makeUnsafe(),
++      cursorsSinceGap: void 0
++    };
++    const decoded = yield* request.decode;
++    yield* verify(subscription);
++    const raced = subscriptions.get(id);
++    if (raced !== void 0) {
++      release();
++      return yield* refresh(request, raced, secret, expiresAt, now);
++    }
++    release();
++    subscriptions.set(id, subscription);
++    const { accepted } = subscription;
++    const lifetime = request.open(
++      decoded,
++      (events) => Effect.suspend(() => {
++        subscription.watermark = events.cursor;
++        return Deferred.succeed(accepted, { cursor: events.cursor, truncated: events.truncated });
++      }).pipe(Effect.andThen(run(subscription, request.name, events)))
++    ).pipe(
++      Effect.tapError((failure) => Deferred.fail(accepted, failure)),
++      Effect.raceFirst(expiry(subscription)),
++      Effect.ignore,
++      Effect.ensuring(Effect.suspend(() => {
++        forget(subscription);
++        return Deferred.fail(accepted, new PublicMcpSchema.InternalError({ message: "The subscription ended" }));
++      }))
++    );
++    subscription.fiber = yield* Effect.forkIn(lifetime, scope);
++    const start = yield* Deferred.await(accepted);
++    return { id, refreshBefore: iso(expiresAt), cursor: start.cursor, truncated: start.truncated };
++  });
++  const unsubscribe = Effect.fnUntraced(function* (request) {
++    const principal = yield* options.principal;
++    const url = yield* parseUrl(request.delivery.url, guard);
++    const id = yield* subscriptionId(principal, url, request.name, request.arguments);
++    const subscription = subscriptions.get(id);
++    if (subscription === void 0) {
++      return yield* new PublicMcpSchema.NotFound({
++        message: "No webhook subscription matches",
++        data: { kind: "subscription" }
++      });
++    }
++    subscriptions.delete(id);
++    if (subscription.fiber !== void 0) yield* Fiber.interrupt(subscription.fiber);
++  });
++  return {
++    subscribe,
++    unsubscribe,
++    size: Effect.sync(() => subscriptions.size)
++  };
++});
++export {
++  DEFAULT_TTL_MS,
++  MAX_ATTEMPTS,
++  MAX_TTL_MS,
++  MIN_TTL_MS,
++  canonicalJson,
++  grantTtl,
++  make
++};
 diff --git a/dist/http/HttpClientResponse.js b/dist/http/HttpClientResponse.js
 index 42fba673de3b6bdc089c305f2e87ad56c3bfc374..2b4981b8a88606fb93d62a29f21f9556803307c4 100644
 --- a/dist/http/HttpClientResponse.js

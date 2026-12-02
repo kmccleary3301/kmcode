@@ -235,6 +235,7 @@ const buildHandlers = (
           runtimeMode: startedRuntimeMode,
           interactionMode,
           workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
+          ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
           // Some clients send empty strings for optional messages; that starts no provider turn.
           ...(!input.message?.trim() && attachments.length === 0
             ? {}

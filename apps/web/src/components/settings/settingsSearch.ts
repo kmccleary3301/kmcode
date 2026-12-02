@@ -706,6 +706,17 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["Aperture API web URL entity project API key test connection"],
     environmentOnly: true,
   },
+
+  {
+    id: "mcp-servers",
+    title: "MCP servers",
+    to: "/settings/integrations",
+    scope: "environment-defaults",
+    searchTerms: [
+      "MCP Model Context Protocol servers environment variables secrets credentials OAuth client id client secret headers command arguments stdio HTTP agent tools",
+    ],
+    environmentOnly: true,
+  },
   {
     id: "agent-device-access",
     title: "Agent device access",

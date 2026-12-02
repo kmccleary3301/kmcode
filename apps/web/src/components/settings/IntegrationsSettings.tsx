@@ -4,6 +4,8 @@ import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings"
 import { ScopedSwitch } from "./ScopedSwitch";
 import { ApertureSettings } from "./ApertureSettings";
 import { DeviceHostsSettings } from "./DeviceHostsSettings";
+import { McpServersSettings } from "./McpServersSettings";
+
 /**
  * Integrations settings - preferences for surfaces T3 Code embeds rather than
  * owns. Browser is the first section: the defaults a preview tab opens at,
@@ -1535,6 +1537,24 @@ function ApertureIntegrationSettings() {
   );
 }
 
+function McpServersIntegrationSettings() {
+  const { environment } = useSettingsScope();
+  const environmentId =
+    environment?.connection.phase === "connected" ? environment.environmentId : null;
+
+  return (
+    <SettingsSection id={searchableSetting("mcp-servers").id} title="MCP servers">
+      {environmentId ? (
+        <McpServersSettings key={environmentId} environmentId={environmentId} />
+      ) : (
+        <p className="px-4 py-3 text-sm text-muted-foreground">
+          Choose a connected environment to configure its MCP servers.
+        </p>
+      )}
+    </SettingsSection>
+  );
+}
+
 export function IntegrationsSettingsPanel() {
   // Client-local preview defaults are editable only where the preview exists.
   const previewDefaultsDisabled = !isElectron;
@@ -1566,6 +1586,8 @@ export function IntegrationsSettingsPanel() {
         )}
       </SettingsSection>
       <DeviceIntegrationSettings />
+      <McpServersIntegrationSettings />
+
       <ApertureIntegrationSettings />
     </SettingsPageContainer>
   );

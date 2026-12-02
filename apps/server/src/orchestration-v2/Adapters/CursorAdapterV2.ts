@@ -202,12 +202,32 @@ export function cursorRuntimeAgentPolicy(
   };
 }
 
+/** Cursor supports per-thread MCP configs, but its SDK has no skill override API. */
 export function cursorMcpServers(threadId: ThreadId): Record<string, McpServerConfig> | undefined {
   const session = McpProviderSession.readMcpProviderSession(threadId);
   if (session === undefined) {
     return undefined;
   }
   return {
+    ...Object.fromEntries(
+      (session.mcpServers ?? []).map(({ name, transport }) => [
+        name,
+        transport.type === "stdio"
+          ? {
+              command: transport.command,
+              args: transport.args,
+              env: Object.fromEntries(
+                transport.env.map(({ name: variable, value }) => [variable, value]),
+              ),
+            }
+          : {
+              url: transport.url,
+              headers: Object.fromEntries(
+                transport.headers.map(({ name: header, value }) => [header, value]),
+              ),
+            },
+      ]),
+    ),
     "t3-code": {
       type: "http",
       url: session.endpoint,

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   type OrchestrationV2DomainEvent,
+  EventId,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -157,6 +158,23 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     const next = applyOrchestrationV2ProjectionEvent(emptyProjection, event);
     expect(next?.thread.archivedAt).toEqual(archivedAt);
     expect(next?.updatedAt).toEqual(archivedAt);
+  });
+  it("applies thread tool overrides without moving thread activity", () => {
+    const occurredAt = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
+    const toolOverrides = { mcpServers: { docs: false }, skills: { review: false } };
+    const event = {
+      id: EventId.make("event-tool-overrides"),
+      type: "thread.tool-overrides-updated",
+      threadId,
+      occurredAt,
+      payload: { ...emptyProjection.thread, toolOverrides, updatedAt: now },
+    } as OrchestrationV2DomainEvent;
+
+    const next = applyOrchestrationV2ProjectionEvent(emptyProjection, event);
+
+    expect(next?.thread.toolOverrides).toEqual(toolOverrides);
+    expect(next?.thread.updatedAt).toEqual(now);
+    expect(next?.updatedAt).toEqual(now);
   });
 
   it("ignores events for another thread", () => {

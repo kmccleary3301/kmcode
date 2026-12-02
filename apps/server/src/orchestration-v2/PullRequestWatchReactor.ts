@@ -299,6 +299,29 @@ export const make = Effect.gen(function* () {
     number: link.number,
   });
 
+  const withPullRequestMetadata = (
+    wake: { readonly text: string; readonly notification: OrchestrationV2Notification },
+    target: WatchTarget,
+    watchEnded: boolean,
+  ) => ({
+    ...wake,
+    notification:
+      wake.notification.source.kind === "monitor"
+        ? {
+            ...wake.notification,
+            source: {
+              ...wake.notification.source,
+              pullRequest: {
+                host: target.link.host,
+                repository: target.link.repository,
+                number: target.link.number,
+                watchEnded,
+              },
+            },
+          }
+        : wake.notification,
+  });
+
   /**
    * Records what a pass saw, and wakes the agent with it. The orchestrator applies this only
    * while the same watch is on, so a stop or restart that lands during the host read wins.
@@ -310,6 +333,8 @@ export const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const uuid = yield* crypto.randomUUIDv4;
+      const notification =
+        wake === undefined ? undefined : withPullRequestMetadata(wake, target, next === null);
       yield* engine.dispatch({
         type: "thread.pull-request-watch.sync",
         commandId: CommandId.make(`server:pr-watch:${target.thread.id}:${uuid}`),
@@ -317,9 +342,9 @@ export const make = Effect.gen(function* () {
         ...identityOf(target.link),
         startedAt: target.watch.startedAt,
         watch: next,
-        ...(wake === undefined
+        ...(notification === undefined
           ? {}
-          : { wake: { ...wake, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
+          : { wake: { ...notification, messageId: MessageId.make(`message:pr-watch:${uuid}`) } }),
       });
     });
 

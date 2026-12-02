@@ -137,6 +137,42 @@ describe("orchestration V2 contracts", () => {
       expect(json).not.toHaveProperty("output");
     }
   });
+  it("round-trips MCP sign-in metadata on system notices", () => {
+    const base = {
+      id: "mcp-sign-in-notice",
+      type: "system_notice",
+      threadId: "thread-1",
+      runId: null,
+      nodeId: null,
+      providerThreadId: "provider-thread-1",
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      message: "Sign in to continue.",
+      mcpSignIn: { server: "docs" },
+    };
+    const runtime = decodeOrchestrationV2TurnItem({ ...base, updatedAt: now });
+    const json = decodeOrchestrationV2TurnItemJson({
+      ...base,
+      startedAt: DateTime.formatIso(now),
+      updatedAt: DateTime.formatIso(now),
+    });
+
+    expect(runtime).toMatchObject({
+      providerThreadId: "provider-thread-1",
+      mcpSignIn: { server: "docs" },
+      startedAt: now,
+    });
+    expect(json).toMatchObject({
+      providerThreadId: "provider-thread-1",
+      mcpSignIn: { server: "docs" },
+    });
+  });
 
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(

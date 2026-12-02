@@ -1,4 +1,10 @@
-import type { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  McpServerName,
+  McpServerTransport,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
@@ -22,6 +28,13 @@ export interface McpProviderSessionConfig {
    * already pointed at the server's daemon; the agent never handles a token.
    */
   readonly agentDeviceEnvironment?: Readonly<Record<string, string>>;
+  /** User-configured servers enabled for this thread, separate from T3's own MCP server. */
+  readonly mcpServers?: ReadonlyArray<{
+    readonly name: McpServerName;
+    readonly transport: McpServerTransport;
+  }>;
+  /** Provider skills disabled by environment or project defaults. */
+  readonly disabledSkills?: ReadonlyArray<string>;
 }
 
 /** Provider env with the device variables applied over `base`, or `base` untouched. */

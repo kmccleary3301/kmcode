@@ -8,6 +8,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   EnvironmentId,
+  McpServerName,
   MessageId,
   NodeId,
   ProviderInstanceId,
@@ -78,6 +79,7 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
+  { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
@@ -182,7 +184,7 @@ const withInstructions = (
 
 const openCode2ReplayRuntimeWithInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean },
+  options?: { readonly external?: boolean; readonly version?: string },
 ) => openCode2ReplayRuntime(withInstructions(entries), options);
 
 /** What every session sends when it opens: the event stream, then the model list. */
@@ -2771,6 +2773,90 @@ describe("OpenCode2 adapter", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("registers per-thread MCP servers and hides disabled skills", () =>
+    Effect.gen(function* () {
+      const userServer = "t3u-c26f2f1f-docs";
+      const permissions = [
+        ...t3Rules,
+        { action: `${userServer}_*`, resource: "*", effect: "allow" },
+        { action: "skill", resource: "local-search", effect: "deny" },
+      ];
+      McpProviderSession.setMcpProviderSession({
+        environmentId: EnvironmentId.make("environment:opencode2-adapter"),
+        threadId,
+        providerSessionId: "mcp:opencode2-adapter",
+        providerInstanceId: instanceId,
+        endpoint: "http://127.0.0.1:3773/mcp",
+        authorizationHeader: "Bearer thread-credential",
+        browserToolsAvailable: false,
+        mcpServers: [
+          {
+            name: McpServerName.make("docs"),
+            transport: {
+              type: "stdio",
+              command: "node",
+              args: ["server.js"],
+              env: [{ name: "TOKEN", value: "mcp-test-token", sensitive: false }],
+            },
+          },
+        ],
+        disabledSkills: ["local-search"],
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
+      );
+      const t3Server = "t3-code-thread_opencode2-adapter";
+      // This test covers MCP configuration, not OpenCode 2.0's startup delay.
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions(
+        [
+          ...opening,
+          out("session.get", { sessionID: SESSION }),
+          replyData("session.get", sessionInfo({ permissions })),
+          ...noOpenRequests,
+          out("mcp.add", {
+            server: t3Server,
+            "location[directory]": WORK,
+            config: {
+              type: "remote",
+              url: "http://127.0.0.1:3773/mcp",
+              headers: { Authorization: "Bearer thread-credential" },
+              oauth: false,
+            },
+          }),
+          reply("mcp.add", null),
+          out("mcp.add", {
+            server: userServer,
+            "location[directory]": WORK,
+            config: {
+              type: "local",
+              command: ["node", "server.js"],
+              environment: { TOKEN: "mcp-test-token" },
+            },
+          }),
+          reply("mcp.add", null),
+          out("session.prompt", { sessionID: SESSION, text: "<any>" }),
+          promptAccepted,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+          out("mcp.remove", { server: t3Server, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+          out("mcp.remove", { server: userServer, "location[directory]": WORK }),
+          reply("mcp.remove", null),
+        ],
+        { version: "2.2.6" },
+      );
+      const thread = yield* runtime.resumeThread({
+        providerThread: providerThread(yield* DateTime.now),
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      assert.equal((yield* Fiber.join(terminal))?.status, "completed");
+      yield* runtime.unloadThread!({ providerThread: thread });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("registers a long thread id's MCP server under a name OpenCode accepts", () =>
     Effect.gen(function* () {
       // Spelled out, this delegated thread's server name would be 120 characters.
@@ -2801,6 +2887,7 @@ describe("OpenCode2 adapter", () => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
+              { action: "t3u-*", resource: "*", effect: "deny" },
             ],
           }),
         ),
@@ -3750,6 +3837,7 @@ describe("OpenCode2 adapter", () => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-thread_opencode2-adapter_fork_*", resource: "*", effect: "allow" },
+            { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),
         reply("session.update", null),

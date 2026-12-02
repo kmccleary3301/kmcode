@@ -55,6 +55,7 @@ import {
   ThreadPullRequestStack,
   ThreadPullRequestWatch,
 } from "./threadPullRequest.ts";
+import { ThreadToolOverrides } from "./agentTools.ts";
 import {
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
@@ -410,6 +411,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   /** Pull request discovered from the thread's current branch. */
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  /** MCP server and skill switches for this thread; absent means use settings defaults. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   /** Durable workflow run that owns this thread as an agent step. */
@@ -1243,6 +1246,15 @@ const SubagentNotificationSource = Schema.Struct({
   childThreadId: Schema.optional(ThreadId),
 });
 const CommandNotificationSource = Schema.Struct({ kind: Schema.Literal("command") });
+const MonitorNotificationPullRequest = Schema.Struct({
+  ...ThreadPullRequestKey.fields,
+  watchEnded: Schema.optional(Schema.Boolean),
+});
+const MonitorNotificationSource = Schema.Struct({
+  kind: Schema.Literal("monitor"),
+  pullRequest: Schema.optional(MonitorNotificationPullRequest),
+  otherPullRequests: Schema.optional(Schema.Array(MonitorNotificationPullRequest)),
+});
 
 /**
  * What a notification reports on. Several pieces of work of one kind share
@@ -1284,7 +1296,7 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({ kind: Schema.Literal("background_command").transform("command") }),
     SubagentNotificationSource,
     CommandNotificationSource,
-    Schema.Struct({ kind: Schema.Literal("monitor") }),
+    MonitorNotificationSource,
     Schema.Struct({ kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ kind }),
@@ -1639,11 +1651,14 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   secretStatus: OrchestrationV2SecretRequestStatus,
 } as const;
+/** A notice about an MCP server that a sign-in from the thread would fix. */
+const OrchestrationV2McpSignIn = Schema.Struct({ server: Schema.String });
 
 const OrchestrationV2SystemNoticeFields = {
   message: Schema.String,
   nativeLevel: Schema.optional(Schema.Literals(["info", "warning", "error"])),
   nativeSource: Schema.optional(Schema.String),
+  mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   irc: Schema.optional(
     Schema.Struct({
       from: Schema.String,
@@ -2035,6 +2050,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      "thread.tool-overrides-updated",
     ]),
     payload: OrchestrationV2AppThread,
   }),
@@ -2221,6 +2237,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   pullRequests: Schema.optional(Schema.Array(ThreadPullRequestLink)),
   /** Pull request discovered from the thread's current branch. */
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  /** Per-thread MCP server and skill switches. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(OrchestrationV2AppThread.fields.forkedFrom),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
@@ -2885,6 +2903,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
       "thread.provider-switched",
+      "thread.tool-overrides-updated",
     ]),
     payload: OrchestrationV2AppThreadJson,
   }),
@@ -3025,6 +3044,7 @@ export const OrchestrationV2Command = Schema.Union([
     branch: Schema.NullOr(TrimmedNonEmptyString),
     worktreePath: Schema.NullOr(TrimmedNonEmptyString),
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
+    toolOverrides: Schema.optional(ThreadToolOverrides),
     importedNativeThread: Schema.optional(
       Schema.Struct({
         ref: Schema.Struct({
@@ -3227,6 +3247,13 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     interactionMode: ProviderInteractionMode,
+  }),
+  Schema.Struct({
+    /** Replaces the thread's MCP server and skill switches. */
+    type: Schema.Literal("thread.tool-overrides.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    toolOverrides: ThreadToolOverrides,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.model-selection.set"),

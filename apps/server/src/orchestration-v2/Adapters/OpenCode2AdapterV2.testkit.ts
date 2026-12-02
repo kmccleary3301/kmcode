@@ -41,6 +41,13 @@ export const OPENCODE2_HTTP_PROTOCOL = "opencode2-http.sse" as const;
 const BASE_URL = "http://opencode2.replay";
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeObject = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown));
+const normalizeSessionCreateInput = (value: unknown): Record<string, unknown> => {
+  const fields = decodeObject(value ?? {});
+  return fields.title === null
+    ? Object.fromEntries(Object.entries(fields).filter(([key]) => key !== "title"))
+    : fields;
+};
 
 const OpenCode2ReplayTranscript = Schema.Struct({
   provider: Schema.Literal(OPENCODE_PROVIDER),
@@ -64,7 +71,9 @@ const operationOf = (
   if (method === "GET" && path === "/api/event") return { type: "event.subscribe" };
   if (method === "GET" && path === "/api/model") return { type: "model.list", input: query };
   if (method === "GET" && path === "/api/agent") return { type: "agent.list", input: query };
-  if (method === "POST" && path === "/api/session") return { type: "session.create", input: body };
+  if (method === "POST" && path === "/api/session") {
+    return { type: "session.create", input: normalizeSessionCreateInput(body) };
+  }
   if (method === "GET" && path === "/api/session/active") return { type: "session.active" };
   if (method === "GET" && path === "/api/command") return { type: "command.list", input: query };
   const mcp = /^\/api\/experimental\/mcp\/([^/]+)$/.exec(path);
@@ -86,11 +95,7 @@ const operationOf = (
   if (method === "GET" && path === "/api/skill") return { type: "skill.list", input: query };
   if (session !== null) {
     const [, sessionID, rest = ""] = session;
-    // The client sends absent optional fields as `null`; recordings omit them.
-    const fields = Object.entries((body ?? {}) as Record<string, unknown>).filter(
-      ([, value]) => value !== null,
-    );
-    const input = { sessionID, ...query, ...Object.fromEntries(fields) };
+    const input = { sessionID, ...query, ...decodeObject(body ?? {}) };
     if (method === "GET" && rest === "") return { type: "session.get", input };
     if (method === "DELETE" && rest === "") return { type: "session.remove", input };
     if (method === "PATCH" && rest === "") return { type: "session.update", input };
@@ -300,14 +305,18 @@ function layerRegistry(
  */
 export const openCode2ReplayRuntime = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean; readonly borrowers?: { current: number } },
+  options?: {
+    readonly external?: boolean;
+    readonly borrowers?: { current: number };
+    readonly version?: string;
+  },
 ) =>
   Effect.gen(function* () {
     const adapter = yield* makeReplayAdapter(
       {
         provider: OPENCODE_PROVIDER,
         protocol: OPENCODE2_HTTP_PROTOCOL,
-        version: "2.0.18",
+        version: options?.version ?? "2.0.18",
         scenario: "opencode2_adapter",
         entries,
       },

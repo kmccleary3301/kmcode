@@ -29,6 +29,11 @@ reporting while a response streams and after it settles.
 Pi skills appear in the composer's `$` menu. User skills load normally; project skills load only
 after the worktree folder is trusted in Pi. Selecting a skill uses Pi's native expansion.
 
+Per-thread MCP server and disabled-skill overrides are not supported by Pi or OMP. The
+Pi-family RPC adapter passes only T3 Code's scoped MCP bridge to its extension; it does not
+instantiate clients for user-configured MCP servers or change Pi's loaded skills. Pi's own
+settings and trusted extensions continue to work normally.
+
 Pi loads its normal user extensions, and project extensions once the folder is trusted in Pi.
 Blocking `select`, `confirm`, `input`, and `editor` dialogs work in KM Code. Notifications appear in
 the work log. Arbitrary terminal-only decoration is not mirrored; supported structured OMP displays

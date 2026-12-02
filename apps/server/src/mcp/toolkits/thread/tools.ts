@@ -18,6 +18,7 @@ import {
   RunId,
   NonNegativeInt,
   ProjectId,
+  ThreadToolOverrides,
 } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Schema from "effect/Schema";
@@ -27,6 +28,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as Settings from "../../../serverSettings.ts";
 
 const ThreadOrganizeTool = Tool.make("t3_thread_organize", {
   description:
@@ -198,6 +200,18 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     modelSelection: ModelSelection,
   }),
 }).annotate(Tool.Destructive, true);
+const ThreadToolsConfigureTool = Tool.make("t3_thread_tools_configure", {
+  ...commandTool,
+  description:
+    "Switch MCP servers and skills on or off for a thread. A switch matching the current project default follows that default again.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    mcpServers: Schema.optional(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+    skills: Schema.optional(Schema.Record(TrimmedNonEmptyString, Schema.Boolean)),
+  }),
+  success: Schema.Struct({ threadId: ThreadId, overrides: ThreadToolOverrides }),
+  dependencies: [...commandTool.dependencies, Settings.ServerSettingsService],
+}).annotate(Tool.Destructive, true);
 
 const transferResult = Schema.Struct({ sequence: NonNegativeInt, targetThreadId: ThreadId });
 const ThreadForkTool = Tool.make("t3_thread_fork", {
@@ -291,6 +305,7 @@ export const ThreadToolkit = Toolkit.make(
   ThreadTransfersTool,
   ThreadConfigurationTool,
   ThreadConfigureTool,
+  ThreadToolsConfigureTool,
   PendingRequestListTool,
   PendingRequestReadTool,
   PendingRequestRespondTool,

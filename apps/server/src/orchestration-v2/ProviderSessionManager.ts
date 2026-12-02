@@ -1,7 +1,12 @@
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveThreadAgentTools } from "@t3tools/shared/agentTools";
+import { HostProcessEnvironment, HostProcessPlatform } from "@t3tools/shared/hostProcess";
+import { listLoginShellCandidates, readEnvironmentFromLoginShell } from "@t3tools/shared/shell";
 import {
   ModelSelection,
+  McpServerName,
+  type ResolvedMcpServer,
   OrchestrationV2DomainEvent,
   OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
@@ -41,6 +46,10 @@ import {
 } from "../observability/Metrics.ts";
 import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import {
+  environmentReferenceNames,
+  expandEnvironmentReferences,
+} from "../mcp/mcpEnvironmentReferences.ts";
 import * as McpProviderSession from "../mcp/McpProviderSession.ts";
 import type { McpCapability } from "../mcp/McpInvocationContext.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -391,13 +400,64 @@ export const layerWithOptions = (
       const idAllocator = yield* IdAllocator.IdAllocatorV2;
       const providerEventIngestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+      const resolveThreadMcpServers = Effect.fn("ProviderSessionManagerV2.resolveThreadMcpServers")(
+        function* (servers: ReadonlyArray<ResolvedMcpServer>, threadId: ThreadId) {
+          const names = environmentReferenceNames(servers);
+          if (names.length === 0) return servers;
+
+          const environment = yield* HostProcessEnvironment;
+          const platform = yield* HostProcessPlatform;
+          const pending = names.filter((name) => environment[name] === undefined);
+          const shellEnvironment = yield* Effect.sync(() => {
+            const values: Partial<Record<string, string>> = {};
+            if (platform !== "darwin" && platform !== "linux") return values;
+            for (const shell of listLoginShellCandidates(platform, environment.SHELL)) {
+              const unresolved = pending.filter((name) => values[name] === undefined);
+              if (unresolved.length === 0) break;
+              try {
+                Object.assign(values, readEnvironmentFromLoginShell(shell, unresolved));
+              } catch {
+                // A shell may be absent or its startup files may fail; try the next candidate.
+              }
+            }
+            return values;
+          });
+          const expanded = expandEnvironmentReferences(
+            servers,
+            (name) => environment[name] ?? shellEnvironment[name],
+          );
+          if (expanded.missing.length > 0) {
+            yield* Effect.logWarning("MCP servers skipped because environment values are unset.", {
+              threadId,
+              missing: expanded.missing,
+            });
+          }
+          return expanded.servers;
+        },
+      );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings))
-            return { browser: true, device: false, aperture: false };
+            return {
+              browser: true,
+              device: false,
+              aperture: false,
+              mcpServers: [],
+              disabledSkills: [],
+            };
           return yield* Effect.gen(function* () {
             const settings = yield* serverSettings.value.getSettings;
             const thread = yield* projectionStore.getThread(threadId);
+            const tools = resolveThreadAgentTools(settings, thread.projectId, thread.toolOverrides);
+            const mcpServers = yield* resolveThreadMcpServers(
+              Object.entries(tools.mcpServers)
+                .filter(([, server]) => server.enabled)
+                .map(([name, server]) => ({
+                  name: McpServerName.make(name),
+                  transport: server.transport,
+                })),
+              threadId,
+            );
             const entries = Object.values(settings.projectSettingsOverrides);
             const browserOverridden = entries.some(
               (entry) => entry.enableAgentBrowserAccess !== undefined,
@@ -414,6 +474,8 @@ export const layerWithOptions = (
                   browser: browserOverridden ? false : settings.enableAgentBrowserAccess,
                   device: deviceOverridden ? false : settings.enableAgentDeviceAccess,
                   aperture: settings.aperture.enabled,
+                  mcpServers,
+                  disabledSkills: tools.disabledSkills,
                 };
             }
             const effective = resolveProjectSettings(settings, thread.projectId).settings;
@@ -421,13 +483,23 @@ export const layerWithOptions = (
               browser: effective.enableAgentBrowserAccess,
               device: effective.enableAgentDeviceAccess,
               aperture: settings.aperture.enabled,
+              mcpServers,
+              disabledSkills: tools.disabledSkills,
             };
           }).pipe(
             Effect.catch((cause) =>
               Effect.logWarning(
                 "Could not resolve agent access; withholding browser/device access and Aperture capability.",
                 { threadId, cause },
-              ).pipe(Effect.as({ browser: false, device: false, aperture: false })),
+              ).pipe(
+                Effect.as({
+                  browser: false,
+                  device: false,
+                  aperture: false,
+                  mcpServers: [],
+                  disabledSkills: [],
+                }),
+              ),
             ),
           );
         },
@@ -527,6 +599,8 @@ export const layerWithOptions = (
                   browser: browserToolsAvailable,
                   device: deviceToolsAvailable,
                   aperture: apertureEnabled,
+                  mcpServers,
+                  disabledSkills,
                 } = yield* agentAccessSettings(threadId);
                 const capabilities = new Set<McpCapability>([
                   "orchestration",
@@ -569,6 +643,11 @@ export const layerWithOptions = (
                     resolved.capabilities.has("device") === deviceToolsAvailable &&
                     resolved.capabilities.has("aperture") === apertureEnabled
                   ) {
+                    McpProviderSession.setMcpProviderSession({
+                      ...existing,
+                      mcpServers,
+                      disabledSkills,
+                    });
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -581,7 +660,11 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
-                McpProviderSession.setMcpProviderSession(credential.config);
+                McpProviderSession.setMcpProviderSession({
+                  ...credential.config,
+                  mcpServers,
+                  disabledSkills,
+                });
                 reserveMcpCredential(threadId, credential.config.providerSessionId);
                 return { mcpCredentialId: credential.config.providerSessionId, issued: true };
               }),
@@ -2451,6 +2534,43 @@ export const layerWithOptions = (
           Effect.gen(function* () {
             const key = sessionKey(input.providerSessionId);
             const currentEntry = (yield* Ref.get(sessions)).get(key);
+            // Shared runtimes keep their initial MCP setup; a last-thread detach must discard a stale snapshot.
+            let mcpConfigurationChanged = false;
+            const mcpCredentialId = currentEntry?.mcpCredentialIdByThread.get(input.threadId);
+            const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
+            if (
+              currentEntry?.supportsMultipleProviderThreads === true &&
+              mcpCredentialId !== undefined &&
+              mcpSession?.providerSessionId === mcpCredentialId
+            ) {
+              const currentTools = yield* agentAccessSettings(input.threadId);
+              const configuredServers = mcpSession.mcpServers;
+              let sameServers = (configuredServers?.length ?? 0) === currentTools.mcpServers.length;
+              for (
+                let index = 0;
+                sameServers && index < currentTools.mcpServers.length;
+                index += 1
+              ) {
+                const configured = configuredServers?.[index];
+                const current = currentTools.mcpServers[index];
+                sameServers =
+                  configured !== undefined &&
+                  current !== undefined &&
+                  configured.name === current.name &&
+                  configured.transport === current.transport;
+              }
+              const configuredSkills = mcpSession.disabledSkills;
+              let sameSkills =
+                (configuredSkills?.length ?? 0) === currentTools.disabledSkills.length;
+              for (
+                let index = 0;
+                sameSkills && index < currentTools.disabledSkills.length;
+                index += 1
+              ) {
+                sameSkills = configuredSkills?.[index] === currentTools.disabledSkills[index];
+              }
+              mcpConfigurationChanged = !sameServers || !sameSkills;
+            }
             let detachedProviderThreads: ReadonlyArray<OrchestrationV2ProviderThread> = [];
             if (currentEntry?.supportsMultipleProviderThreads === true) {
               const projection = yield* Effect.option(
@@ -2566,7 +2686,8 @@ export const layerWithOptions = (
             }
             if (
               detached.value.attachedThreadIds.size === 0 &&
-              !detached.value.supportsMultipleProviderThreads
+              (!detached.value.supportsMultipleProviderThreads ||
+                (mcpConfigurationChanged && detached.value.runtime === currentEntry?.runtime))
             ) {
               yield* releaseEntry({
                 providerSessionId: input.providerSessionId,

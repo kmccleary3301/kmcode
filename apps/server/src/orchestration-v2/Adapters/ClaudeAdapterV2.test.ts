@@ -16,6 +16,7 @@ import {
   ClaudeSettings,
   EnvironmentId,
   MessageId,
+  McpServerName,
   type ModelSelection,
   NodeId,
   type OrchestrationV2AppThread,
@@ -789,6 +790,24 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       endpoint: "http://127.0.0.1:43123/mcp",
       authorizationHeader: "Bearer secret-claude-token",
       browserToolsAvailable: true,
+      mcpServers: [
+        {
+          name: McpServerName.make("linear"),
+          transport: {
+            type: "http",
+            url: "https://mcp.linear.example",
+            headers: [],
+            oauth: {
+              clientId: "registered-client",
+              clientSecret: {
+                name: "LINEAR_OAUTH_CLIENT_SECRET",
+                value: "registered-secret",
+                sensitive: true,
+              },
+            },
+          },
+        },
+      ],
     });
 
     try {
@@ -797,21 +816,27 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
         readOnlySandbox: false,
         allowedTools: ["Read"],
       });
-      assert.deepEqual(overrides, {
-        allowedTools: ["Read", "mcp__t3-code__*"],
-        mcpServers: {
-          "t3-code": {
-            type: "http",
-            url: "http://127.0.0.1:43123/mcp",
-            headers: {
-              Authorization: "${T3_CODE_MCP_AUTHORIZATION}",
-            },
-            timeout: ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
-          },
-        },
-        mcpEnvironment: { T3_CODE_MCP_AUTHORIZATION: "Bearer secret-claude-token" },
+      assert.deepEqual(overrides.allowedTools, ["Read", "mcp__t3-code__*", "mcp__linear__*"]);
+      const linearServer = overrides.mcpServers?.linear;
+      assert.isDefined(linearServer);
+      assert.equal(linearServer.type, "http");
+      assert.equal(Reflect.get(linearServer, "url"), "https://mcp.linear.example");
+      assert.deepEqual(Reflect.get(linearServer, "headers"), {});
+      assert.deepEqual(Reflect.get(linearServer, "oauth"), {
+        clientId: "registered-client",
+        clientSecret: "registered-secret",
       });
-
+      assert.deepEqual(overrides.mcpServers?.["t3-code"], {
+        type: "http",
+        url: "http://127.0.0.1:43123/mcp",
+        headers: {
+          Authorization: "${T3_CODE_MCP_AUTHORIZATION}",
+        },
+        timeout: ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
+      });
+      assert.deepEqual(overrides.mcpEnvironment, {
+        T3_CODE_MCP_AUTHORIZATION: "Bearer secret-claude-token",
+      });
       const options = ClaudeAdapterV2.makeClaudeQueryOptions({
         modelSelection: {
           instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -825,6 +850,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
         environment: { ...overrides.mcpEnvironment },
       });
       assert.notInclude(JSON.stringify(options.mcpServers), "secret-claude-token");
+      assert.include(JSON.stringify(options.mcpServers), "registered-secret");
       assert.equal(options.env?.T3_CODE_MCP_AUTHORIZATION, "Bearer secret-claude-token");
       assert.isObject(options.systemPrompt);
       const systemPrompt = options.systemPrompt as {
@@ -838,6 +864,7 @@ describe("ClaudeAdapterV2 native protocol logging", () => {
       const logged = ClaudeAdapterV2.loggedClaudeQueryOptions(options);
       assert.equal(logged.hasMcpServers, true);
       assert.notInclude(JSON.stringify(logged), "secret-claude-token");
+      assert.notInclude(JSON.stringify(logged), "registered-secret");
     } finally {
       McpProviderSession.clearMcpProviderSession(threadId);
     }
@@ -2351,6 +2378,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     // A CLI process opened after the first streams from its own queue, so the
     // first one can exit (Queue.shutdown) and a later turn can start another.
     readonly freshQueueOnReopen?: boolean;
+    readonly mcpServerStatus?: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpServerStatus"];
   }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -2413,6 +2441,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                     }),
                   interrupt: Effect.void,
                   close: Queue.shutdown(processMessages),
+                  mcpServerStatus: options?.mcpServerStatus ?? Effect.succeed([]),
                 };
               }
               processQueues.push(sdkMessages);
@@ -2449,6 +2478,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
                   }),
                 interrupt: options?.interrupt ?? Effect.void,
                 close: options?.close?.(sdkMessages) ?? Effect.void,
+                mcpServerStatus: options?.mcpServerStatus ?? Effect.succeed([]),
               };
             }),
           forkSession: () => Effect.die("unused forkSession"),
@@ -2494,6 +2524,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
       return {
         runtime,
+        adapter,
         providerThread,
         threadId,
         sdkMessages,
@@ -2518,6 +2549,102 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       };
     });
   const makeWakeHarness = makeWakeHarnessWithOptions();
+
+  it.effect("announces an MCP sign-in once across a reopened Claude session", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let linearStatus: "needs-auth" | "connected" = "needs-auth";
+        const mcpServerStatus: ClaudeAdapterV2.ClaudeAgentSdkQuerySession["mcpServerStatus"] =
+          Effect.sync(() => [{ name: "linear", status: linearStatus }]);
+        const harness = yield* makeWakeHarnessWithOptions({
+          freshQueueOnReopen: true,
+          mcpServerStatus,
+        });
+        const noticeCounts: Array<number> = [];
+        const noticeCount = () =>
+          harness.events.filter(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "system_notice" &&
+              event.turnItem.mcpSignIn?.server === "linear",
+          ).length;
+        const runTurn = Effect.fnUntraced(function* (
+          runtime: typeof harness.runtime,
+          providerThread: typeof harness.providerThread,
+          turnOrdinal: number,
+          status: "needs-auth" | "connected",
+        ) {
+          linearStatus = status;
+          yield* runtime.startTurn(
+            makeClaudeTestTurnInput({
+              threadId: harness.threadId,
+              providerThread,
+              now: yield* DateTime.now,
+              attemptId: RunAttemptId.make(`attempt-claude-mcp-sign-in-${turnOrdinal}`),
+              text: "Continue.",
+              attachments: [],
+              providerTurnOrdinal: turnOrdinal,
+            }),
+          );
+          const processQueue = harness.processQueues.at(-1);
+          if (processQueue === undefined) {
+            return yield* Effect.die("Claude query did not open a process queue.");
+          }
+          const uuid = (part: number) =>
+            `00000000-0000-4000-8000-${String(turnOrdinal * 10 + part).padStart(12, "0")}`;
+          yield* Queue.offer(
+            processQueue,
+            claudeSdkFrame({
+              type: "system",
+              subtype: "init",
+              mcp_servers: [{ name: "linear", status }],
+              uuid: uuid(1),
+              session_id: WAKE_NATIVE_SESSION,
+            }),
+          );
+          yield* Queue.offer(processQueue, makeResultFrame({ uuid: uuid(2), result: "Done." }));
+          assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+          noticeCounts.push(noticeCount());
+        });
+
+        yield* runTurn(harness.runtime, harness.providerThread, 1, "needs-auth");
+        const providerThread =
+          harness.events.findLast((event) => event.type === "provider_thread.updated")
+            ?.providerThread ?? harness.providerThread;
+        const resumedRuntime = yield* harness.adapter.openSession({
+          threadId: harness.threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-claude-mcp-sign-in-resumed"),
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* resumedRuntime.resumeThread({
+          providerThread,
+          threadId: harness.threadId,
+          modelSelection: CLAUDE_TEST_MODEL_SELECTION,
+          runtimePolicy: CLAUDE_TEST_RUNTIME_POLICY,
+        });
+        yield* resumedRuntime.events.pipe(
+          Stream.runForEach((event) =>
+            Effect.gen(function* () {
+              harness.events.push(event);
+              if (event.type === "turn.terminal") {
+                yield* Queue.offer(harness.terminalReceipts, event);
+              }
+              if (event.type === "turn_item.updated" && event.turnItem.type === "system_notice") {
+                yield* Queue.offer(harness.systemNoticeReceipts, event);
+              }
+            }),
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* runTurn(resumedRuntime, providerThread, 2, "needs-auth");
+        yield* runTurn(resumedRuntime, providerThread, 3, "connected");
+        yield* runTurn(resumedRuntime, providerThread, 4, "needs-auth");
+        assert.deepEqual(noticeCounts, [1, 1, 1, 2]);
+      }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, NodeServices.layer))),
+    ),
+  );
 
   describe("MCP elicitations", () => {
     const testLayer = Layer.mergeAll(IdAllocator.layer, NodeServices.layer);

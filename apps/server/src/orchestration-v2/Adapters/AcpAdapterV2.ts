@@ -2,6 +2,7 @@
 import * as NodePath from "node:path";
 
 import {
+  mcpServerVariableRecord,
   type ChatAttachment,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
@@ -28,6 +29,7 @@ import {
   type ProviderRequestKind,
   type ProviderThreadId,
   type ProviderUserInputAnswers,
+  type ResolvedMcpServer,
   type RuntimeRequestId,
   type ThreadTokenUsageSnapshot,
   type ThreadId,
@@ -756,7 +758,31 @@ interface AcpMcpContext {
   readonly endpoint?: string;
   readonly authorization?: string;
 }
+function acpUserMcpServers(
+  servers: ReadonlyArray<ResolvedMcpServer>,
+): ReadonlyArray<EffectAcpSchema.McpServer> {
+  return servers.map((server) =>
+    server.transport.type === "stdio"
+      ? {
+          name: server.name,
+          command: server.transport.command,
+          args: [...server.transport.args],
+          env: Object.entries(mcpServerVariableRecord(server.transport.env)).map(
+            ([name, value]) => ({ name, value }),
+          ),
+        }
+      : {
+          type: "http" as const,
+          name: server.name,
+          url: server.transport.url,
+          headers: Object.entries(mcpServerVariableRecord(server.transport.headers)).map(
+            ([name, value]) => ({ name, value }),
+          ),
+        },
+  );
+}
 
+/** ACP transports MCP config but has no portable per-session skill override API. */
 function acpMcpContext(
   threadId: ThreadId | null,
   self: SelfInvocation,
@@ -787,9 +813,13 @@ function acpMcpContext(
           ...(threadId === null ? [] : [{ name: PortScanner.AGENT_THREAD_ENV, value: threadId }]),
         ],
       };
+  const userServers = acpUserMcpServers(session.mcpServers ?? []);
   return {
-    servers: [server],
-    acpServers: mcpOverHttp ? [] : [{ type: "acp", name: "t3-code", serverId: "t3-code" }],
+    servers: [server, ...userServers],
+    acpServers: [
+      ...(mcpOverHttp ? [] : [{ type: "acp", name: "t3-code", serverId: "t3-code" }]),
+      ...userServers,
+    ],
     endpoint: session.endpoint,
     authorization: session.authorizationHeader,
     processEnvironment: {

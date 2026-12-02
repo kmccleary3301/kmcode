@@ -335,6 +335,7 @@ import {
   type HandoffTimelineRun,
 } from "./V2LifecycleRow";
 import { SubagentTaskTracker } from "./SubagentTaskTracker";
+import { McpSignInAction } from "./McpSignInAction";
 import { NativeNotice } from "./NativeNotice";
 import { CursorTodoPanel } from "./CursorTodoPanel";
 import { NativeTodoPane } from "./NativeTodoPane";
@@ -6917,6 +6918,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         timestampFormat={timestampFormat}
         expanded={expanded}
         repeat={props.nativeNoticeRepeat}
+        action={
+          failureItem.mcpSignIn !== undefined && failureItem.providerThreadId !== null ? (
+            <McpSignInAction
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadId={failureItem.threadId}
+              providerThreadId={failureItem.providerThreadId}
+              server={failureItem.mcpSignIn.server}
+              noticeAt={DateTime.toEpochMillis(failureItem.updatedAt)}
+            />
+          ) : undefined
+        }
         onExpandedChange={(open) => {
           if (open !== expanded) handleToggleExpanded();
         }}

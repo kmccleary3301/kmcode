@@ -35,6 +35,7 @@ import {
   type ProviderInstanceId,
   type ProviderRequestKind,
   type ProviderSessionId,
+  mcpServerVariableRecord,
   type RuntimeRequestId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -625,6 +626,20 @@ const OPENCODE_RESTRICTED_PERMISSIONS = [
  */
 export function openCodePermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
+  disabledSkills: ReadonlyArray<string> = [],
+): PermissionRuleset {
+  return [
+    ...openCodeRuntimePermissionRules(runtimePolicy),
+    ...disabledSkills.map((name) => ({
+      permission: "skill",
+      pattern: name,
+      action: "deny" as const,
+    })),
+  ];
+}
+
+function openCodeRuntimePermissionRules(
+  runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
 ): PermissionRuleset {
   const sandboxPolicy = recordValue(runtimePolicy, "sandboxPolicy");
   const sandboxType = recordString(sandboxPolicy, "type");
@@ -735,8 +750,9 @@ function permissionRuleEquals(
 export function openCodeChildPermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   nativeChildRules: PermissionRuleset,
+  disabledSkills: ReadonlyArray<string> = [],
 ): PermissionRuleset {
-  const parentRules = openCodePermissionRules(runtimePolicy);
+  const parentRules = openCodePermissionRules(runtimePolicy, disabledSkills);
   const inheritedRules = parentRules.filter(
     (rule) => rule.permission === "external_directory" || rule.action === "deny",
   );
@@ -990,6 +1006,46 @@ export function makeOpenCodeAdapterV2(
                 oauth: false,
               },
             }),
+          );
+        }
+
+        // External OpenCode servers are shared by every thread in the
+        // directory, so only the per-thread server we own can safely receive
+        // this thread's MCP configuration.
+        for (const server of connection.external ? [] : (mcpSession?.mcpServers ?? [])) {
+          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+            client.mcp.add({
+              name: server.name,
+              config:
+                server.transport.type === "stdio"
+                  ? {
+                      type: "local",
+                      command: [server.transport.command, ...server.transport.args],
+                      environment: mcpServerVariableRecord(server.transport.env),
+                    }
+                  : {
+                      type: "remote",
+                      url: server.transport.url,
+                      headers: mcpServerVariableRecord(server.transport.headers),
+                    },
+            }),
+          ).pipe(
+            Effect.flatMap((response) => {
+              const status = response.data?.[server.name]?.status;
+              return status === undefined || status === "connected"
+                ? Effect.void
+                : Effect.logWarning("OpenCode did not connect an MCP server.", {
+                    server: server.name,
+                    status,
+                  });
+            }),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not add an MCP server to OpenCode.", {
+                server: server.name,
+                errorTag: causeErrorTag(cause),
+                reasonCount: cause.reasons.length,
+              }),
+            ),
           );
         }
 
@@ -1416,9 +1472,12 @@ export function makeOpenCodeAdapterV2(
               () => client.session.get({ sessionID: childSessionId }),
             );
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
+            const disabledSkills =
+              McpProviderSession.readMcpProviderSession(turn.threadId)?.disabledSkills ?? [];
             const childPermission = openCodeChildPermissionRules(
               turn.runtimePolicy,
               nativeChildSession.permission ?? [],
+              disabledSkills,
             );
             yield* sdkCall(
               "session.update",
@@ -3056,13 +3115,12 @@ export function makeOpenCodeAdapterV2(
               }
               // No title: OpenCode generates one from the first prompt only when
               // session.create leaves it unset (SessionPrompt.ensureTitle).
-              const response = yield* sdkCall(
-                "session.create",
-                { permission: openCodePermissionRules(threadInput.runtimePolicy) },
-                () =>
-                  client.session.create({
-                    permission: openCodePermissionRules(threadInput.runtimePolicy),
-                  }),
+              const disabledSkills =
+                McpProviderSession.readMcpProviderSession(threadInput.threadId)?.disabledSkills ??
+                [];
+              const permission = openCodePermissionRules(threadInput.runtimePolicy, disabledSkills);
+              const response = yield* sdkCall("session.create", { permission }, () =>
+                client.session.create({ permission }),
               );
               const nativeSession = unwrapData("session.create", response);
               const createdAt = yield* DateTime.now;
@@ -3627,11 +3685,15 @@ export function makeOpenCodeAdapterV2(
                   return yield* protocolError(
                     "OpenCode did not preserve the requested rewind boundary.",
                   );
-                yield* sdkCall("session.update", { sessionID: fork.id }, () =>
-                  client.session.update({
-                    sessionID: fork.id,
-                    permission: openCodePermissionRules(input.runtimePolicy),
-                  }),
+                const appThreadId = rollbackInput.providerThread.appThreadId;
+                const disabledSkills =
+                  appThreadId === null
+                    ? []
+                    : (McpProviderSession.readMcpProviderSession(appThreadId)?.disabledSkills ??
+                      []);
+                const permission = openCodePermissionRules(input.runtimePolicy, disabledSkills);
+                yield* sdkCall("session.update", { sessionID: fork.id, permission }, () =>
+                  client.session.update({ sessionID: fork.id, permission }),
                 );
                 retainedThread = {
                   ...rollbackInput.providerThread,

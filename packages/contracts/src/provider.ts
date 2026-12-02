@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { AbsolutePath, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { AbsolutePath, ProviderThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import {
   ApprovalRequestId,
   EventId,
@@ -26,6 +26,8 @@ import {
   RuntimeMode,
 } from "./providerPolicy.ts";
 import { ProviderInstanceId, ProviderDriverKind } from "./providerInstance.ts";
+
+import { SignInUrl } from "./providerSetup.ts";
 
 const ProviderSessionStatus = Schema.Literals([
   "connecting",
@@ -297,6 +299,50 @@ export const ProviderUploadFeedbackResult = Schema.Struct({
   feedbackId: TrimmedNonEmptyString,
 });
 export type ProviderUploadFeedbackResult = typeof ProviderUploadFeedbackResult.Type;
+
+const ProviderMcpServerName = TrimmedNonEmptyString.check(Schema.isMaxLength(256));
+
+/** Sign in to one MCP server through the live provider thread that reported it. */
+export const ProviderMcpSignInStartInput = Schema.Struct({
+  threadId: ThreadId,
+  providerThreadId: ProviderThreadId,
+  server: ProviderMcpServerName,
+});
+export type ProviderMcpSignInStartInput = typeof ProviderMcpSignInStartInput.Type;
+
+export const ProviderMcpSignInStartResult = Schema.Struct({
+  /** The page to approve on, or null when the server is already signed in. */
+  authorizationUrl: Schema.NullOr(SignInUrl),
+  /** The environment's time when it found the server already signed in. */
+  signedInAt: Schema.NullOr(IsoDateTime),
+});
+export type ProviderMcpSignInStartResult = typeof ProviderMcpSignInStartResult.Type;
+
+export const ProviderMcpSignInCompleteInput = Schema.Struct({
+  ...ProviderMcpSignInStartInput.fields,
+  /** The address the browser was sent to after approval, often a localhost page. */
+  callbackUrl: TrimmedNonEmptyString.check(Schema.isMaxLength(16_384)),
+});
+export type ProviderMcpSignInCompleteInput = typeof ProviderMcpSignInCompleteInput.Type;
+
+export const ProviderMcpSignInCompleteResult = Schema.Struct({
+  /** The environment's time, so a later notice can offer sign-in again. */
+  signedInAt: IsoDateTime,
+});
+export type ProviderMcpSignInCompleteResult = typeof ProviderMcpSignInCompleteResult.Type;
+
+/** Safe to show in the thread; never carries callback URLs, codes, or tokens. */
+export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignInError>()(
+  "ProviderMcpSignInError",
+  {
+    server: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return this.detail;
+  }
+}
 
 export class ProviderUploadFeedbackError extends Schema.TaggedError<ProviderUploadFeedbackError>()(
   "ProviderUploadFeedbackError",

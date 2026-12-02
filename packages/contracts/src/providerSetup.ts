@@ -31,6 +31,11 @@ export const CodexAuthCallbackState = Schema.Union([
 ]);
 
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
+// Environment-provided sign-in pages are opened by clients, so allow only web URLs.
+export const SignInUrl = TrimmedNonEmptyString.check(
+  Schema.isMaxLength(16_384),
+  Schema.isPattern(/^https?:\/\//i),
+);
 
 export const ProviderAuthMethod = Schema.Struct({
   id: SetupOperationId,

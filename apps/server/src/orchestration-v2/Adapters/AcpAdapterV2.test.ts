@@ -15,6 +15,7 @@ import {
   CheckpointId,
   GrokSettings,
   EnvironmentId,
+  McpServerName,
   MessageId,
   type ChatAttachment,
   type ModelSelection,
@@ -929,6 +930,27 @@ describe("AcpAdapterV2", () => {
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer self-contained-mcp-bridge-token",
         browserToolsAvailable: false,
+        mcpServers: [
+          {
+            name: McpServerName.make("docs"),
+            transport: {
+              type: "stdio",
+              command: "node",
+              args: ["server.js"],
+              env: [{ name: "TOKEN", value: "mcp-test-token", sensitive: false }],
+            },
+          },
+          {
+            name: McpServerName.make("remote"),
+            transport: {
+              type: "http",
+              url: "https://mcp.example.test",
+              headers: [
+                { name: "Authorization", value: "Bearer mcp-test-token", sensitive: false },
+              ],
+            },
+          },
+        ],
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
@@ -975,6 +997,27 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(mcpServer.args, ["acp-mcp-bridge"]);
       assert.equal(runtimeInput?.processEnvironment?.T3_ACP_MCP_NODE, process.execPath);
       assert.equal(runtimeInput?.processEnvironment?.T3_ACP_MCP_ENTRYPOINT, undefined);
+      const userServers: ReadonlyArray<unknown> = [
+        {
+          name: "docs",
+          command: "node",
+          args: ["server.js"],
+          env: [{ name: "TOKEN", value: "mcp-test-token" }],
+        },
+        {
+          type: "http",
+          name: "remote",
+          url: "https://mcp.example.test",
+          headers: [{ name: "Authorization", value: "Bearer mcp-test-token" }],
+        },
+      ];
+      assert.deepEqual(runtimeInput?.mcpServers.slice(1), userServers);
+      assert.deepEqual(runtimeInput?.acpMcpServers?.slice(1), userServers);
+      assert.deepEqual(runtimeInput?.acpMcpServers?.[0], {
+        type: "acp",
+        name: "t3-code",
+        serverId: "t3-code",
+      });
       let httpRuntimeInput: AcpAdapterV2RuntimeInput | undefined;
       const httpInstanceId = ProviderInstanceId.make("acp-test-http-mcp");
       const httpAdapter = makeAcpAdapterV2({
@@ -1009,7 +1052,7 @@ describe("AcpAdapterV2", () => {
       assert.deepEqual(httpServer.headers, [
         { name: "Authorization", value: "Bearer self-contained-mcp-bridge-token" },
       ]);
-      assert.deepEqual(httpRuntimeInput?.acpMcpServers, []);
+      assert.deepEqual(httpRuntimeInput?.acpMcpServers, userServers);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );
 

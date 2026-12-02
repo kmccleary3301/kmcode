@@ -36,11 +36,13 @@ import {
   type SDKRateLimitInfo,
   type SDKResultMessage,
   type SDKUserMessage,
+  type McpServerStatus as ClaudeMcpServerStatus,
 } from "@anthropic-ai/claude-agent-sdk";
 import type {
   AskUserQuestionInput,
   WebSearchOutput,
 } from "@anthropic-ai/claude-agent-sdk/sdk-tools";
+import { pastedUrl } from "@t3tools/shared/oauthCallback";
 import { parseCliArgs } from "@t3tools/shared/cliArgs";
 import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
@@ -76,6 +78,7 @@ import {
   type ProviderApprovalFullAccessOverride,
   type ProviderApprovalOption,
   ProviderDriverKind,
+  ProviderMcpSignInError,
   type ProviderInstanceId,
   type ProviderRequestKind,
   type ProviderUserInputAnswers,
@@ -367,6 +370,20 @@ export interface ClaudeAgentSdkQuerySession {
   readonly interrupt: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly stopTask?: (taskId: string) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
   readonly close: Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  readonly mcpAuthenticate?: (
+    server: string,
+  ) => Effect.Effect<string | null, ClaudeAgentSdkQueryRunnerError>;
+  readonly mcpServerStatus?: Effect.Effect<
+    ReadonlyArray<ClaudeMcpServerStatus>,
+    ClaudeAgentSdkQueryRunnerError
+  >;
+  readonly mcpSubmitOAuthCallbackUrl?: (input: {
+    readonly server: string;
+    readonly callbackUrl: string;
+  }) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
+  readonly reconnectMcpServer?: (
+    server: string,
+  ) => Effect.Effect<void, ClaudeAgentSdkQueryRunnerError>;
 }
 
 type ClaudeQueryStreamExit = Exit.Exit<void, ClaudeAgentSdkQueryRunnerError>;
@@ -582,6 +599,7 @@ export type ClaudeAgentSdkProtocolLogger = (
 export function loggedClaudeQueryOptions(
   options: ClaudeAgentSdkQueryOptions,
 ): ClaudeAgentSdkLoggedQueryOptions {
+  // MCP server definitions can contain OAuth secrets, so logs record only their presence.
   return {
     model: options.model,
     tools: options.tools,
@@ -785,6 +803,42 @@ export const layerQueryRunner: Layer.Layer<
                 }),
               ),
             ),
+          mcpAuthenticate: (server) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "mcp_authenticate",
+                  serverName: server,
+                }),
+              catch: (cause) => queryRunnerError(cause, "mcpAuthenticate"),
+            }).pipe(
+              Effect.flatMap(decodeClaudeMcpAuthenticateReply),
+              Effect.map((reply) =>
+                reply.requiresUserAction === true && reply.authUrl !== undefined
+                  ? reply.authUrl
+                  : null,
+              ),
+              Effect.mapError((cause) => queryRunnerError(cause, "mcpAuthenticate")),
+            ),
+          mcpServerStatus: Effect.tryPromise({
+            try: () => queryRuntime.mcpServerStatus(),
+            catch: (cause) => queryRunnerError(cause, "mcpServerStatus"),
+          }),
+          mcpSubmitOAuthCallbackUrl: ({ server, callbackUrl }) =>
+            Effect.tryPromise({
+              try: () =>
+                sendClaudeControlRequest(queryRuntime, {
+                  subtype: "mcp_oauth_callback_url",
+                  serverName: server,
+                  callbackUrl,
+                }),
+              catch: (cause) => queryRunnerError(cause, "mcpSubmitOAuthCallbackUrl"),
+            }).pipe(Effect.asVoid),
+          reconnectMcpServer: (server) =>
+            Effect.tryPromise({
+              try: () => queryRuntime.reconnectMcpServer(server),
+              catch: (cause) => queryRunnerError(cause, "reconnectMcpServer"),
+            }),
           close: Queue.shutdown(promptQueue).pipe(
             Effect.andThen(closeClaudeQuery(queryRuntime)),
             Effect.tap(() =>
@@ -1004,6 +1058,35 @@ export function makeClaudeQueryOptions(input: {
     additionalDirectories.length === 0 ? options : { ...options, additionalDirectories };
   return input.cwd === null ? withDirectories : { ...withDirectories, cwd: input.cwd };
 }
+type ClaudeHttpMcpServerConfigWithOAuth = Extract<
+  NonNullable<ClaudeQueryOptions["mcpServers"]>[string],
+  { readonly type: "http" }
+> & {
+  readonly oauth?: { readonly clientId: string; readonly clientSecret?: string };
+};
+type ClaudeMcpServerConfig = NonNullable<ClaudeQueryOptions["mcpServers"]>[string];
+
+async function sendClaudeControlRequest(
+  queryRuntime: ClaudeQuery,
+  request: {
+    readonly subtype: "mcp_authenticate" | "mcp_oauth_callback_url";
+    readonly [key: string]: unknown;
+  },
+): Promise<unknown> {
+  const send: unknown = Reflect.get(queryRuntime, "request");
+  if (typeof send !== "function") {
+    throw new Error(`This Claude Agent SDK cannot send ${request.subtype}.`);
+  }
+  const reply: unknown = await Reflect.apply(send, queryRuntime, [request]);
+  return typeof reply === "object" && reply !== null ? Reflect.get(reply, "response") : undefined;
+}
+
+const decodeClaudeMcpAuthenticateReply = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    authUrl: Schema.optional(Schema.String),
+    requiresUserAction: Schema.optional(Schema.Boolean),
+  }),
+);
 
 export const CLAUDE_T3_MCP_TOOL_WILDCARD = "mcp__t3-code__*";
 
@@ -1026,6 +1109,7 @@ export const CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS: ReadonlyArray<string> = [
   "mcp__t3-code__t3_thread_search",
   "mcp__t3-code__t3_preview_list",
   "mcp__t3-code__t3_environment_read",
+  "mcp__t3-code__t3_mcp_servers_read",
   "mcp__t3-code__t3_queue_list",
   "mcp__t3-code__t3_queue_read",
   "mcp__t3-code__html_preview",
@@ -1072,9 +1156,57 @@ export function claudeMcpQueryOverrides(input: {
   const mcpAllowedTools = input.readOnlySandbox
     ? CLAUDE_READ_ONLY_T3_MCP_ALLOWED_TOOLS
     : [CLAUDE_T3_MCP_TOOL_WILDCARD];
+  const mcpEnvironment: Record<string, string> = {
+    [CLAUDE_T3_MCP_AUTHORIZATION_ENV]: session.authorizationHeader,
+  };
   return {
-    allowedTools: Array.from(new Set([...(input.allowedTools ?? []), ...mcpAllowedTools])),
+    allowedTools: Array.from(
+      new Set([
+        ...(input.allowedTools ?? []),
+        ...mcpAllowedTools,
+        ...(session.mcpServers ?? []).map(({ name }) => `mcp__${name}__*`),
+      ]),
+    ),
     mcpServers: {
+      ...Object.fromEntries(
+        (session.mcpServers ?? []).map(
+          ({ name, transport }): readonly [string, ClaudeMcpServerConfig] => {
+            if (transport.type === "stdio") {
+              return [
+                name,
+                {
+                  command: transport.command,
+                  args: [...transport.args],
+                  env: Object.fromEntries(
+                    transport.env.map(({ name: variable, value }) => [variable, value]),
+                  ),
+                },
+              ];
+            }
+            const clientSecret = transport.oauth?.clientSecret;
+            return [
+              name,
+              {
+                type: "http",
+                url: transport.url,
+                headers: Object.fromEntries(
+                  transport.headers.map(({ name: header, value }) => [header, value]),
+                ),
+                ...(transport.oauth === undefined
+                  ? {}
+                  : {
+                      oauth: {
+                        clientId: transport.oauth.clientId,
+                        ...(clientSecret === undefined || clientSecret.value.length === 0
+                          ? {}
+                          : { clientSecret: clientSecret.value }),
+                      },
+                    }),
+              } satisfies ClaudeHttpMcpServerConfigWithOAuth,
+            ];
+          },
+        ),
+      ),
       "t3-code": {
         type: "http",
         url: session.endpoint,
@@ -1084,7 +1216,7 @@ export function claudeMcpQueryOverrides(input: {
         timeout: CLAUDE_T3_MCP_TOOL_TIMEOUT_MS,
       },
     },
-    mcpEnvironment: { [CLAUDE_T3_MCP_AUTHORIZATION_ENV]: session.authorizationHeader },
+    mcpEnvironment,
   };
 }
 
@@ -3067,6 +3199,7 @@ interface ClaudeLiveQueryContext {
   // is gone and never reports their end; any later task_started replaces the
   // entry, so an entry still in this set runs nowhere.
   readonly subagentsFromEarlierProcesses: ReadonlySet<ActiveClaudeSubagent>;
+  checkMcpSignIns: boolean;
 }
 
 interface ActiveClaudeToolCall {
@@ -3289,13 +3422,19 @@ export function makeClaudeAdapterV2(
   const continuationRequests = adapterOptions.continuationRequests ?? {
     offer: () => Effect.void,
   };
+  // Idle release reopens a query every few minutes; retain notice state across those sessions.
+  const announcedMcpSignIns = new Set<string>();
+  const mcpSignInKey = (nativeThreadId: string, server: string) =>
+    `${nativeThreadId}\u0000${server}`;
 
-  // Re-scan on every send: skills are added and switched off mid-session, and
-  // the scan is a few directory reads. A skill switched off via skillOverrides,
-  // or reserved for the agent with `user-invocable: false`, is left as prose:
-  // the CLI would answer `/name` with a notice instead of running it.
-  const userInvocableSkillNames = (cwd: string | null) =>
-    discoverClaudeSkills(
+  // Re-scan on every send because workspace skills can change between turns.
+  const userInvocableSkillNames = (cwd: string | null, threadId: ThreadId) => {
+    const disabledSkills = new Set(
+      (McpProviderSession.readMcpProviderSession(threadId)?.disabledSkills ?? []).map((name) =>
+        name.toLowerCase(),
+      ),
+    );
+    return discoverClaudeSkills(
       adapterOptions.settings,
       cwd ?? undefined,
       adapterOptions.environment,
@@ -3304,13 +3443,19 @@ export function makeClaudeAdapterV2(
         (skills) =>
           new Set(
             skills
-              .filter((skill) => skill.enabled && skill.userInvocable !== false)
+              .filter(
+                (skill) =>
+                  skill.enabled &&
+                  skill.userInvocable !== false &&
+                  !disabledSkills.has(skill.name.toLowerCase()),
+              )
               .map((skill) => skill.name),
           ),
       ),
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+  };
 
   return ProviderAdapter.ProviderAdapterV2.of({
     instanceId: adapterOptions.instanceId,
@@ -7783,6 +7928,77 @@ export function makeClaudeAdapterV2(
           }
           return false;
         });
+        const liveQueryForThread = Effect.fn("ClaudeAdapterV2.liveQueryForThread")(function* (
+          providerThread: OrchestrationV2ProviderThread,
+        ) {
+          const liveQuery = yield* Ref.get(queryContext);
+          const nativeId = providerThread.nativeThreadRef?.nativeId;
+          if (
+            liveQuery === null ||
+            nativeId === undefined ||
+            nativeId === null ||
+            liveQuery.nativeThreadId !== nativeId ||
+            liveQuery.stopping
+          ) {
+            return yield* new ProviderAdapter.ProviderAdapterSessionStoppedError({
+              driver: CLAUDE_PROVIDER,
+            });
+          }
+          return liveQuery;
+        });
+        const announceMcpSignIns = Effect.fn("ClaudeAdapterV2.announceMcpSignIns")(function* (
+          liveQuery: ClaudeLiveQueryContext,
+          context: ActiveClaudeTurnContext,
+        ) {
+          if (!liveQuery.checkMcpSignIns || liveQuery.query.mcpServerStatus === undefined) return;
+          const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+            Effect.timeoutOrElse({
+              duration: "2 seconds",
+              orElse: () => Effect.succeed<ReadonlyArray<ClaudeMcpServerStatus>>([]),
+            }),
+            Effect.orElseSucceed((): ReadonlyArray<ClaudeMcpServerStatus> => []),
+          );
+          liveQuery.checkMcpSignIns = statuses.some((status) => status.status === "pending");
+          for (const status of statuses) {
+            const key = mcpSignInKey(liveQuery.nativeThreadId, status.name);
+            if (status.status === "connected") announcedMcpSignIns.delete(key);
+            if (status.status !== "needs-auth" || status.scope === "claudeai") continue;
+            if (announcedMcpSignIns.has(key)) continue;
+            announcedMcpSignIns.add(key);
+            const nativeItemId = `mcp-sign-in:${context.providerTurnId}:${status.name}`;
+            const now = yield* DateTime.now;
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CLAUDE_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CLAUDE_PROVIDER,
+                  nativeItemId,
+                }),
+                threadId: context.input.threadId,
+                runId: context.input.runId,
+                nodeId: context.input.rootNodeId,
+                providerThreadId: context.input.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: {
+                  driver: CLAUDE_PROVIDER,
+                  nativeId: nativeItemId,
+                  strength: "weak",
+                },
+                parentItemId: null,
+                ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+                type: "system_notice",
+                status: "completed",
+                title: `MCP server ${status.name} needs a sign-in`,
+                message: `The ${status.name} MCP server needs a sign-in before Claude can use it.`,
+                mcpSignIn: { server: status.name },
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }
+        });
 
         const openQuery = Effect.fnUntraced(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2TurnInput,
@@ -7797,6 +8013,8 @@ export function makeClaudeAdapterV2(
               ? {}
               : { allowedTools: queryPolicy.allowedTools }),
           });
+          const disabledSkills =
+            McpProviderSession.readMcpProviderSession(turnInput.threadId)?.disabledSkills ?? [];
           const queryPolicyKey = claudeEffectiveQueryPolicyKey(queryPolicy, mcpOverrides);
           const compiledSelection = compileClaudeModelSelection(turnInput.modelSelection);
           const resumeSessionAt = yield* getNativeConversationHeadId(turnInput.providerThread);
@@ -7880,6 +8098,15 @@ export function makeClaudeAdapterV2(
             cwd: turnInput.runtimePolicy.cwd,
             attachmentsDir,
             settings: adapterOptions.settings,
+            ...(disabledSkills.length === 0
+              ? {}
+              : {
+                  sdkSettings: {
+                    skillOverrides: Object.fromEntries(
+                      disabledSkills.map((name) => [name, "off" as const]),
+                    ),
+                  },
+                }),
             environment: { ...adapterOptions.environment, ...mcpOverrides.mcpEnvironment },
             tools: queryPolicy.tools ?? CLAUDE_CODE_PRESET_TOOLS,
             ...(mcpOverrides.allowedTools === undefined
@@ -7954,6 +8181,7 @@ export function makeClaudeAdapterV2(
             openedPermissionMode: queryOptions.permissionMode,
             permissionMode: queryOptions.permissionMode,
             stopping: false,
+            checkMcpSignIns: false,
             subagentsFromEarlierProcesses: new Set(
               [...(yield* Ref.get(sessionSubagentsByTaskId)).values()].filter(
                 (subagent) => subagent.task.status === "running",
@@ -7962,16 +8190,36 @@ export function makeClaudeAdapterV2(
           };
           yield* Ref.set(queryContext, context);
           yield* querySession.messages.pipe(
-            Stream.runForEach((message) => {
-              if (
-                message.type === "system" &&
-                (message.subtype === "init" || message.subtype === "status") &&
-                message.permissionMode !== undefined
-              ) {
-                context.permissionMode = message.permissionMode;
-              }
-              return handleSdkMessage({ query: querySession, message });
-            }),
+            Stream.runForEach((message) =>
+              Effect.gen(function* () {
+                if (message.type === "system" && message.subtype === "init") {
+                  for (const server of message.mcp_servers ?? []) {
+                    if (server.status === "connected") {
+                      announcedMcpSignIns.delete(mcpSignInKey(context.nativeThreadId, server.name));
+                    }
+                  }
+                  context.checkMcpSignIns = (message.mcp_servers ?? []).some(
+                    (server) =>
+                      (server.status === "pending" || server.status === "needs-auth") &&
+                      !server.name.startsWith("claude.ai "),
+                  );
+                }
+                if (
+                  message.type === "system" &&
+                  (message.subtype === "init" || message.subtype === "status") &&
+                  message.permissionMode !== undefined
+                ) {
+                  context.permissionMode = message.permissionMode;
+                }
+                if (message.type === "result") {
+                  const turn = yield* Ref.get(activeTurn);
+                  if (turn !== null && (yield* Ref.get(queryContext))?.query === querySession) {
+                    yield* announceMcpSignIns(context, turn);
+                  }
+                }
+                yield* handleSdkMessage({ query: querySession, message });
+              }),
+            ),
             Effect.exit,
             Effect.flatMap(
               Effect.fnUntraced(function* (exit: ClaudeQueryStreamExit) {
@@ -8109,7 +8357,10 @@ export function makeClaudeAdapterV2(
                     attachments: turnInput.message.attachments,
                     attachmentsDir,
                     fileSystem,
-                    skillNames: yield* userInvocableSkillNames(turnInput.runtimePolicy.cwd),
+                    skillNames: yield* userInvocableSkillNames(
+                      turnInput.runtimePolicy.cwd,
+                      turnInput.threadId,
+                    ),
                     uuid: promptUuid,
                   });
             const querySession = yield* openQuery(turnInput, nativeThreadId);
@@ -8337,7 +8588,10 @@ export function makeClaudeAdapterV2(
                 priority: "next",
                 attachmentsDir,
                 fileSystem,
-                skillNames: yield* userInvocableSkillNames(currentTurn.input.runtimePolicy.cwd),
+                skillNames: yield* userInvocableSkillNames(
+                  currentTurn.input.runtimePolicy.cwd,
+                  currentTurn.input.threadId,
+                ),
                 uuid,
               });
               if (currentTurn.finalizing) {
@@ -8639,6 +8893,70 @@ export function makeClaudeAdapterV2(
                 ),
               ),
           ),
+          mcpSignIn: {
+            start: Effect.fn("ClaudeAdapterV2.mcpSignIn.start")(function* ({
+              providerThread,
+              server,
+            }) {
+              const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
+              const liveQuery = yield* liveQueryForThread(providerThread);
+              if (liveQuery.query.mcpAuthenticate === undefined) {
+                return yield* fail(`Claude couldn't start the sign-in to ${server}.`);
+              }
+              const authorizationUrl = yield* liveQuery.query
+                .mcpAuthenticate(server)
+                .pipe(
+                  Effect.mapError(() => fail(`Claude couldn't start the sign-in to ${server}.`)),
+                );
+              return { authorizationUrl };
+            }),
+            complete: Effect.fn("ClaudeAdapterV2.mcpSignIn.complete")(function* ({
+              providerThread,
+              server,
+              callbackUrl,
+            }) {
+              const fail = (detail: string) => new ProviderMcpSignInError({ server, detail });
+              const liveQuery = yield* liveQueryForThread(providerThread);
+              if (liveQuery.query.mcpServerStatus === undefined) {
+                return yield* fail(`Claude couldn't finish the sign-in to ${server}.`);
+              }
+              const statuses = yield* liveQuery.query.mcpServerStatus.pipe(
+                Effect.mapError(() => fail(`Claude couldn't finish the sign-in to ${server}.`)),
+              );
+              if (statuses.find((status) => status.name === server)?.status === "connected") return;
+              const pasted = yield* Effect.try({
+                try: () => pastedUrl(callbackUrl).toString(),
+                catch: () =>
+                  fail("That isn't an address. Paste the whole address from your browser."),
+              });
+              if (liveQuery.query.mcpSubmitOAuthCallbackUrl === undefined) {
+                return yield* fail(`Claude couldn't finish the sign-in to ${server}.`);
+              }
+              yield* liveQuery.query
+                .mcpSubmitOAuthCallbackUrl({ server, callbackUrl: pasted })
+                .pipe(
+                  Effect.mapError(() =>
+                    fail(
+                      "Claude didn't accept that address. Paste the address your browser went to after you approved, or start again.",
+                    ),
+                  ),
+                );
+              if (liveQuery.query.reconnectMcpServer === undefined) {
+                return yield* fail(
+                  `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
+                );
+              }
+              yield* liveQuery.query
+                .reconnectMcpServer(server)
+                .pipe(
+                  Effect.mapError(() =>
+                    fail(
+                      `Signed in, but ${server} didn't reconnect. Restart the agent session to use it.`,
+                    ),
+                  ),
+                );
+            }),
+          },
           readThreadSnapshot: (snapshotInput) =>
             Effect.fail(
               new ProviderAdapter.ProviderAdapterReadThreadSnapshotError({

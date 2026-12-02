@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { OpencodeClient, ToolPart } from "@opencode-ai/sdk/v2";
 import {
   CheckpointId,
+  EnvironmentId,
   NodeId,
   OpenCodeSettings,
   ProjectId,
@@ -13,6 +14,7 @@ import {
   RunAttemptId,
   RunId,
   MessageId,
+  McpServerName,
   ThreadId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
@@ -33,6 +35,7 @@ import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
 import type { EventNdjsonLogger } from "../../provider/EventNdjsonLogger.ts";
+import * as McpProviderSession from "../../mcp/McpProviderSession.ts";
 import type { OpenCodeRuntimeShape } from "../../provider/opencodeRuntime.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 
@@ -146,6 +149,7 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
   suffix: string,
   nativeSessionId: string,
   client: object,
+  external = true,
 ) {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const instanceId = ProviderInstanceId.make(`opencode-${suffix}`);
@@ -161,7 +165,12 @@ const makeOpenCodeRuntimeHarness = Effect.fn("makeOpenCodeRuntimeHarness")(funct
     settings: OPEN_CODE_TEST_SETTINGS,
     environment: {},
     runtime: {
-      connectToOpenCodeServer: () => Effect.succeed({ url: "http://test.invalid", external: true }),
+      connectToOpenCodeServer: () =>
+        Effect.succeed({
+          url: "http://test.invalid",
+          external,
+          ...(external ? {} : { exitCode: Effect.never }),
+        }),
       createOpenCodeSdkClient: () => client,
     } as unknown as OpenCodeRuntimeShape,
     idAllocator,
@@ -974,6 +983,78 @@ describe("OpenCodeAdapterV2", () => {
         assert.ok(emptyWebSearch?.type === "web_search");
         assert.equal(emptyWebSearch.results, undefined);
       }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
+  );
+
+  it.effect("injects thread MCP servers into the per-thread OpenCode server", () =>
+    Effect.gen(function* () {
+      const suffix = "mcp-thread-config";
+      const threadId = ThreadId.make(`thread-opencode-${suffix}`);
+      const nativeSessionId = "native-opencode-mcp-thread";
+      const added: Array<{ readonly name: string; readonly config: unknown }> = [];
+      const nativeEvents = asyncEventStream();
+      McpProviderSession.setMcpProviderSession({
+        environmentId: EnvironmentId.make("environment-opencode-mcp"),
+        threadId,
+        providerSessionId: `session-opencode-${suffix}`,
+        providerInstanceId: ProviderInstanceId.make(`opencode-${suffix}`),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer test-token",
+        browserToolsAvailable: false,
+        mcpServers: [
+          {
+            name: McpServerName.make("linear"),
+            transport: {
+              type: "stdio",
+              command: "node",
+              args: ["linear-mcp.mjs"],
+              env: [{ name: "LINEAR_TOKEN", value: "linear-secret", sensitive: true }],
+            },
+          },
+        ],
+      });
+      try {
+        yield* makeOpenCodeRuntimeHarness(
+          suffix,
+          nativeSessionId,
+          {
+            event: {
+              subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+                options.signal?.addEventListener("abort", () => nativeEvents.close(), {
+                  once: true,
+                });
+                return { stream: nativeEvents.stream };
+              },
+            },
+            session: {
+              create: async () => ({
+                data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
+              }),
+            },
+            mcp: {
+              add: async (input: { readonly name: string; readonly config: unknown }) => {
+                added.push(input);
+                return { data: { [input.name]: { status: "connected" } } };
+              },
+            },
+          },
+          false,
+        );
+        assert.deepEqual(
+          added.map(({ name }) => name),
+          ["t3-code", "linear"],
+        );
+        assert.deepEqual(added[1], {
+          name: "linear",
+          config: {
+            type: "local",
+            command: ["node", "linear-mcp.mjs"],
+            environment: { LINEAR_TOKEN: "linear-secret" },
+          },
+        });
+      } finally {
+        McpProviderSession.clearMcpProviderSession(threadId);
+      }
+    }).pipe(Effect.provide(IdAllocator.layer), Effect.scoped),
   );
 
   it.effect("presents OpenCode MCP calls without treating remote tools as local edits", () =>
@@ -2645,6 +2726,11 @@ describe("OpenCodeAdapterV2", () => {
     const fullAccess = openCodePermissionRules(runtimePolicy("full-access"));
     assert.equal(permissionAction(fullAccess, "bash"), "allow");
     assert.equal(permissionAction(fullAccess, "edit"), "allow");
+    assert.deepInclude(openCodePermissionRules(runtimePolicy("full-access"), ["local-search"]), {
+      permission: "skill",
+      pattern: "local-search",
+      action: "deny",
+    });
 
     const granularApproval = openCodePermissionRules(
       runtimePolicy("full-access", {

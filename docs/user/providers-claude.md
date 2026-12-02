@@ -41,6 +41,11 @@ Claude Code's verbose mode can stay enabled when you use Claude for text generat
 thread titles, branch names, commit messages, and pull request descriptions. On a remote connection,
 T3 Code uses the Claude configuration on the connected server.
 
+## MCP server sign-in
+
+When Claude reports that an MCP server needs sign-in, use the action on its warning in the
+thread. See [MCP servers](./mcp-servers.md#oauth).
+
 ## Compact long conversations
 
 Set **Auto-compact after** in the Claude provider settings to an integer between

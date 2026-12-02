@@ -340,6 +340,10 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
     "thread-configuration",
   ),
   t3_thread_configure: tool(["Set", "Setting", "Set", "thread model"], "thread-configure"),
+  t3_thread_tools_configure: tool(
+    ["Configure", "Configuring", "Configured", "thread MCP servers and skills"],
+    "thread-configure",
+  ),
   t3_thread_fork: tool(["Fork", "Forking", "Requested a fork of", "this thread"], "thread-fork"),
   t3_thread_merge_back: tool(
     ["Merge", "Merging", "Requested a merge of", "thread context"],
@@ -358,6 +362,11 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   ),
   t3_environment_preferences_update: tool(
     ["Update", "Updating", "Updated", "environment preferences"],
+    "environment-update",
+  ),
+  t3_mcp_servers_read: tool(["Read", "Reading", "Read", "MCP servers"], "environment-read"),
+  t3_mcp_server_update: tool(
+    ["Update", "Updating", "Updated", "an MCP server"],
     "environment-update",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),

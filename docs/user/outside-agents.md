@@ -88,6 +88,30 @@ Any agent that supports remote MCP servers over HTTP with OAuth can connect. Giv
 it the MCP URL and choose OAuth, and the agent finds the sign-in settings itself.
 Agents without OAuth support cannot connect.
 
+## MCP Events
+
+Outside MCP clients can poll or stream milestone events from the environment.
+Use `projectIds` or `threadIds` to filter them; set
+`includeSubagentChildren` to include child threads. Available event types are:
+
+- `thread.run_settled`: an agent run completed, failed, was interrupted, or was
+  cancelled.
+- `thread.needs_input`: an agent is waiting for an answer or approval.
+- `thread.input_resolved`: a waiting question or approval was answered or
+  lapsed.
+- `pr.watch_wake`: a pull-request watch woke its thread, including the pull
+  request and whether the watch ended.
+
+Poll with the last event cursor to continue where you left off, or stream for
+live updates. The server keeps up to 1,000 recent milestones in memory; event
+history is not durable across server restarts.
+
+MCP event webhooks use the same OAuth sign-in as the outside client. Callback
+URLs must use HTTPS and resolve to a public address. For local development,
+`T3CODE_MCP_WEBHOOK_ALLOWED_HOSTS` can allow specific hosts such as
+`localhost,127.0.0.1`; explicitly allowed local hosts may use HTTP. Revoking
+the client's sign-in stops its streams and webhook delivery.
+
 ## Scripts on the host
 
 On the machine running KM Code, `t3 thread` uses the same tools without a

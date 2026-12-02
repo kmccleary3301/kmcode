@@ -41,6 +41,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../../../project/ProjectSetupScriptRunner.ts";
+import * as MilestoneHub from "../../../milestones/MilestoneHub.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
@@ -593,6 +594,7 @@ const layerChangingSettings = Layer.effect(
 ).pipe(Layer.provide(ServerSettings.layerTest(apertureSettings(false))));
 
 const layerStubServices = Layer.mergeAll(
+  MilestoneHub.layer,
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
   Layer.mock(DeviceService.DeviceService)({}),

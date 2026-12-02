@@ -55,9 +55,13 @@ describe("V2 preview upgrade", () => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
-        [83, "ProjectionProjectsTrackedFolders"],
-        [84, "TaskFolders"],
-        [93, "ForkHistoryMembership"],
+        [75, "ProjectionProjectsTrackedFolders"],
+        [76, "TaskFolders"],
+        [77, "PeerLinks"],
+        [78, "PeerLinkFence"],
+        [79, "WaitingLinkRequestIndex"],
+        [80, "PeerLinkReachabilityErrors"],
+        [81, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -155,9 +159,13 @@ describe("V2 preview upgrade", () => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
-        [83, "ProjectionProjectsTrackedFolders"],
-        [84, "TaskFolders"],
-        [93, "ForkHistoryMembership"],
+        [75, "ProjectionProjectsTrackedFolders"],
+        [76, "TaskFolders"],
+        [77, "PeerLinks"],
+        [78, "PeerLinkFence"],
+        [79, "WaitingLinkRequestIndex"],
+        [80, "PeerLinkReachabilityErrors"],
+        [81, "ForkHistoryMembership"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

@@ -42,6 +42,7 @@ import {
   Plus,
   Radio,
   TerminalSquare,
+  MessagesSquare,
 } from "lucide-react";
 import { Volume2, VolumeOff } from "lucide";
 import {
@@ -64,6 +65,7 @@ import {
 
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
+import { linkedThreadTitle } from "~/linkedThreadSurface";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
@@ -664,6 +666,8 @@ function surfaceTitle(
         terminalLabelsById.get(surface.activeTerminalId) ??
         getTerminalLabel(surface.activeTerminalId)
       );
+    case "linked-thread":
+      return linkedThreadTitle(surface, `Thread on ${surface.label}`);
     case "pull-request":
       return `#${surface.number}`;
     case "pull-requests":
@@ -755,6 +759,8 @@ function SurfaceIcon({
       );
     case "pull-requests":
       return <PullRequestGlyph.link className="size-3 shrink-0" />;
+    case "linked-thread":
+      return <MessagesSquare className="size-3 shrink-0" />;
     case "device":
       return surface.target?.platform === "ios" ? (
         <AppleIcon className="size-3 shrink-0" />

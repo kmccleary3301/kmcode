@@ -8,6 +8,7 @@ import {
   CheckpointScopeId,
   MessageId,
   type ModelSelection,
+  type OrchestrationV2AppThread,
   type OrchestrationV2ProviderThread,
   NodeId,
   PlanId,
@@ -2647,6 +2648,124 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (thread) => thread.id === threadId,
       );
       assert.deepEqual(shell?.providerInstanceHistory, [providerInstanceId, claudeInstanceId]);
+    }),
+  );
+  it.effect("projects handoff and linked-environment provenance into both shell reads", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread:linked-shell");
+      const environmentId = EnvironmentId.make("environment:linked-shell");
+      const parentThreadId = ThreadId.make("thread:linked-shell-parent");
+      const projectId = ProjectId.make("project:linked-shell");
+      const thread = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Linked shell",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        historyOrigin: "v1_import",
+        linkOrigin: { sessionId: "session:linked-shell", label: "Linked environment" },
+        delegatedFrom: {
+          environmentId,
+          threadId: parentThreadId,
+          title: "Parent thread",
+        },
+        handoff: {
+          state: "pending",
+          handoffId: "handoff:linked-shell",
+          environmentId,
+          label: "Linked environment",
+          projectId,
+          continuationPrompt: "Continue the thread",
+        },
+        lineage: {
+          parentThreadId: null,
+          relationshipToParent: null,
+          rootThreadId: threadId,
+        },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      } satisfies OrchestrationV2AppThread;
+
+      yield* store.apply({
+        id: EventId.make("event:linked-shell:created"),
+        type: "thread.created",
+        threadId,
+        occurredAt: now,
+        payload: thread,
+      });
+
+      const assertShellMetadata = (handoff: OrchestrationV2AppThread["handoff"]) =>
+        Effect.gen(function* () {
+          const projection = yield* store.getThreadProjection(threadId);
+          const sqlShell = (yield* store.getShellSnapshot()).threads.find(
+            (shell) => shell.id === threadId,
+          );
+          const shells = [ProjectionStore.threadShellFromProjection(projection), sqlShell];
+          for (const shell of shells) {
+            assert.isDefined(shell);
+            assert.deepEqual(shell.linkOrigin, thread.linkOrigin);
+            assert.deepEqual(shell.delegatedFrom, thread.delegatedFrom);
+            assert.equal(shell.historyOrigin, "v1_import");
+            assert.deepEqual(shell.handoff, handoff);
+          }
+        });
+
+      yield* assertShellMetadata(thread.handoff);
+      const activeEntry = (yield* store.listActiveShellIndex()).find(
+        (entry) => entry.id === threadId,
+      );
+      assert.deepEqual(activeEntry?.delegatedFrom, thread.delegatedFrom);
+
+      const handoffStates = [
+        {
+          state: "departing",
+          handoffId: "handoff:linked-shell",
+          environmentId,
+          label: "Linked environment",
+          projectId,
+          continuationPrompt: "Continue the thread",
+        },
+        {
+          state: "departed",
+          handoffId: "handoff:linked-shell",
+          environmentId,
+          label: "Linked environment",
+          threadId: ThreadId.make("thread:linked-shell-destination"),
+        },
+        {
+          state: "failed",
+          handoffId: "handoff:linked-shell",
+          environmentId,
+          label: "Linked environment",
+          lastError: "The destination did not accept the thread.",
+        },
+      ] satisfies ReadonlyArray<NonNullable<OrchestrationV2AppThread["handoff"]>>;
+      for (const [index, handoff] of handoffStates.entries()) {
+        const occurredAt = DateTime.add(now, { seconds: index + 1 });
+        yield* store.apply({
+          id: EventId.make(`event:linked-shell:handoff:${handoff.state}`),
+          type: "thread.metadata-updated",
+          threadId,
+          occurredAt,
+          payload: { ...thread, handoff, updatedAt: occurredAt },
+        });
+        yield* assertShellMetadata(handoff);
+      }
     }),
   );
 
@@ -5441,6 +5560,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       });
       assert.deepEqual(followingPage.items, targetAfterRollback.visibleTurnItems.slice(2));
       assert.isFalse(followingPage.hasMore);
+      const newestPage = yield* projectionStore.getTimelinePage(targetThreadId, {
+        view: "activity",
+        limit: 2,
+        beforePosition: Number.POSITIVE_INFINITY,
+      });
+      assert.deepEqual(newestPage.items, targetAfterRollback.visibleTurnItems.slice(-2));
+      assert.isFalse(newestPage.hasMore);
+      const earlierPage = yield* projectionStore.getTimelinePage(targetThreadId, {
+        view: "activity",
+        limit: 10,
+        beforePosition: newestPage.items[0]!.position,
+      });
+      assert.deepEqual(earlierPage.items, targetAfterRollback.visibleTurnItems.slice(0, -2));
+      assert.isTrue(earlierPage.hasMore);
 
       assert.deepEqual(
         targetAfterRollback.visibleTurnItems.map((row) => [

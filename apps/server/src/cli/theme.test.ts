@@ -4,6 +4,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as NetService from "@t3tools/shared/Net";
 import * as ThreadLiveOverlay from "../orchestration-v2/ThreadLiveOverlay.ts";
@@ -26,6 +28,8 @@ const runCli = (args: ReadonlyArray<string>) =>
     Effect.provide(
       Layer.mergeAll(
         NodeServices.layer,
+        NodeCrypto.layer,
+        FetchHttpClient.layer,
         NetService.layer,
         ThreadLiveOverlay.layer,
         TestConsole.layer,

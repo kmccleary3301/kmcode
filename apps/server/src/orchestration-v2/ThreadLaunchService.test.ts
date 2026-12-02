@@ -13,6 +13,7 @@ import {
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   ChatAttachmentId,
   ComposerContextId,
+  EnvironmentId,
   type ChatAttachment,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
@@ -2621,5 +2622,34 @@ it.effect("uses a task folder's repository selection for delegated worktrees", (
       .childWorktreeRepositories({ projectId, parentWorktreePath: emptyFolder.root })
       .pipe(Effect.flip);
     assert.include(error.detail, "no tracked repositories");
+  }).pipe(Effect.provide(harness.layer));
+});
+
+it.effect("persists linked-origin and delegated-parent launch metadata", () => {
+  const harness = makeHarness();
+  const linkOrigin = {
+    sessionId: "link-session:linked-launch",
+    label: "Build machine",
+    access: "full-access" as const,
+  };
+  const delegatedFrom = {
+    environmentId: EnvironmentId.make("environment:parent"),
+    threadId: ThreadId.make("thread:parent"),
+    title: "Parent thread",
+  };
+  return Effect.gen(function* () {
+    const launches = yield* ThreadLaunch.ThreadLaunchService;
+    const result = yield* launches.launch({
+      ...launchInput({ command: "command:linked-launch", thread: "thread:linked-launch" }),
+      createdBy: "agent",
+      creationSource: "mcp",
+      linkOrigin,
+      delegatedFrom,
+    });
+    const threads = yield* ThreadManagement.ThreadManagementService;
+    const projection = yield* threads.getThreadProjection(result.threadId);
+
+    assert.deepEqual(projection.thread.linkOrigin, linkOrigin);
+    assert.deepEqual(projection.thread.delegatedFrom, delegatedFrom);
   }).pipe(Effect.provide(harness.layer));
 });

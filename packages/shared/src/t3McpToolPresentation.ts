@@ -16,6 +16,7 @@ export type T3McpToolSummaryAction =
   | "schedule-update"
   | "schedule-delete"
   | "thread-create"
+  | "thread-import"
   | "thread-list"
   | "thread-read"
   | "thread-send"
@@ -52,6 +53,9 @@ export type T3McpToolSummaryAction =
   | "project-clone"
   | "environment-read"
   | "environment-update"
+  | "environment-links"
+  | "environment-link"
+  | "environment-unlink"
   | "attachment-prepare"
   | "attachment-discard"
   | "attachment-send"
@@ -189,6 +193,7 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   create_threads: tool(["Create", "Creating", "Created", "T3 threads"], "thread-create"),
   t3_thread_start: tool(["Start", "Starting", "Started", "a T3 thread"], "thread-create"),
   t3_thread_list: tool(["List", "Listing", "Listed", "T3 threads"], "thread-list"),
+  t3_thread_import: tool(["Import", "Importing", "Imported", "a T3 thread"], "thread-import"),
   t3_thread_read: tool(["Read", "Reading", "Read", "a T3 thread"], "thread-read"),
   t3_thread_send: tool(["Send", "Sending", "Sent", "to a T3 thread"], "thread-send"),
   t3_thread_broadcast: tool(
@@ -368,6 +373,18 @@ const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = {
   t3_mcp_server_update: tool(
     ["Update", "Updating", "Updated", "an MCP server"],
     "environment-update",
+  ),
+  t3_environment_links: tool(
+    ["List", "Listing", "Listed", "linked environments"],
+    "environment-links",
+  ),
+  t3_environment_link: tool(
+    ["Ask to link", "Asking to link", "Asked to link", "an environment"],
+    "environment-link",
+  ),
+  t3_environment_unlink: tool(
+    ["Forget", "Forgetting", "Forgot", "a linked environment"],
+    "environment-unlink",
   ),
   t3_thread_launch: tool(["Launch", "Launching", "Launched", "a project thread"], "thread-create"),
   t3_project_list: tool(["List", "Listing", "Listed", "projects"], "project-list"),

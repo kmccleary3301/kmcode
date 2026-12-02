@@ -5,6 +5,7 @@ import {
   type AuthMcpAuthorizationServerMetadata,
   type AuthMcpClientRegistration,
   type AuthMcpProtectedResourceMetadata,
+  type AuthMcpRevokeRequest,
   AuthMcpRegistrationError,
   AuthMcpTokenError,
   type AuthMcpTokenRequest,
@@ -13,7 +14,9 @@ import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  MCP_PEER_LINK_SOFTWARE_ID,
 } from "@t3tools/contracts";
+import * as ServerSettings from "../serverSettings.ts";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -153,6 +156,7 @@ const ClientIdPayload = Schema.Struct({
   v: Schema.Literal(1),
   n: Schema.String,
   r: Schema.Array(Schema.String),
+  p: Schema.optionalKey(Schema.Literal(1)),
 });
 const decodeClientIdPayload = Schema.decodeUnknownOption(Schema.fromJsonString(ClientIdPayload));
 
@@ -160,6 +164,7 @@ export interface McpOAuthClient {
   readonly clientId: string;
   readonly name: string;
   readonly redirectUris: ReadonlyArray<string>;
+  readonly peerLink?: true;
 }
 
 /** Problems the authorize page shows the user without redirecting anywhere. */
@@ -199,6 +204,7 @@ interface PendingCode {
   readonly codeChallenge: string;
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
+  readonly peerLink: boolean;
   readonly expiresAtMs: number;
 }
 
@@ -239,6 +245,9 @@ export class McpOAuth extends Context.Service<
       readonly urls: McpOAuthUrls;
       readonly token: AuthMcpTokenRequest;
     }) => Effect.Effect<AuthMcpTokenResult, AuthMcpTokenError>;
+    readonly revoke: (
+      request: AuthMcpRevokeRequest,
+    ) => Effect.Effect<void, EnvironmentAuth.ServerAuthInternalError>;
   }
 >()("t3/auth/McpOAuth") {}
 
@@ -267,6 +276,11 @@ export const redirectForError = (error: McpOAuthRedirectError, issuer: string) =
 const make = Effect.gen(function* () {
   const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const peerLinksEnabled = serverSettings.getSettings.pipe(
+    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
+    Effect.orElseSucceed(() => false),
+  );
   const crypto = yield* Crypto.Crypto;
   const signingKey = yield* secretStore
     .getOrCreateRandom(SIGNING_SECRET_NAME, 32)
@@ -275,8 +289,10 @@ const make = Effect.gen(function* () {
 
   const sign = (domain: string, payload: string) => signPayload(`${domain}.${payload}`, signingKey);
 
-  const signClientId = (name: string, redirectUris: ReadonlyArray<string>) => {
-    const body = base64UrlEncode(JSON.stringify({ v: 1, n: name, r: redirectUris }));
+  const signClientId = (name: string, redirectUris: ReadonlyArray<string>, peerLink: boolean) => {
+    const body = base64UrlEncode(
+      JSON.stringify({ v: 1, n: name, r: redirectUris, ...(peerLink ? { p: 1 } : {}) }),
+    );
     return `${body}.${sign("mcp-client-id", body)}`;
   };
 
@@ -292,7 +308,12 @@ const make = Effect.gen(function* () {
     }
     return Option.getOrUndefined(
       decodeClientIdPayload(json).pipe(
-        Option.map((payload) => ({ clientId, name: payload.n, redirectUris: payload.r })),
+        Option.map((payload) => ({
+          clientId,
+          name: payload.n,
+          redirectUris: payload.r,
+          ...(payload.p === 1 ? { peerLink: true as const } : {}),
+        })),
       ),
     );
   };
@@ -337,11 +358,24 @@ const make = Effect.gen(function* () {
             "Redirect URIs must be https, or http on localhost, 127.0.0.1 or [::1].",
         });
       }
+      const peerLink = metadata.software_id === MCP_PEER_LINK_SOFTWARE_ID;
+      if (peerLink && !(yield* peerLinksEnabled)) {
+        return yield* new AuthMcpRegistrationError({
+          error: "invalid_client_metadata",
+          error_description:
+            'Linked environments is off on that machine. Turn it on in Settings → Connections → Linked environments, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).',
+        });
+      }
       // Requested grant types, scopes and token endpoint auth methods are ignored rather
       // than rejected: RFC 7591 lets the server answer with what it supports. Claude Code
       // asks for refresh_token, and hosted agents may ask for a client secret; every client
       // is registered as public and proves itself with PKCE instead.
-      return { clientId: signClientId(name, redirectUris), name, redirectUris };
+      return {
+        clientId: signClientId(name, redirectUris, peerLink),
+        name,
+        redirectUris,
+        ...(peerLink ? { peerLink: true as const } : {}),
+      };
     });
 
   const validateAuthorization: McpOAuth["Service"]["validateAuthorization"] = ({ urls, request }) =>
@@ -428,6 +462,7 @@ const make = Effect.gen(function* () {
           codeChallenge: authorization.codeChallenge,
           resource: authorization.resource,
           access,
+          peerLink: authorization.client.peerLink === true,
           expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
         });
         return next;
@@ -439,19 +474,25 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const { decision } = input;
       if (decision._tag === "pairing-code") {
-        yield* environmentAuth.consumeMcpApprovalCode(decision.code, decision.access).pipe(
-          Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
-            Effect.logError("MCP approval code check failed.", { cause }).pipe(
-              Effect.andThen(
-                Effect.fail(
-                  new McpOAuthPageError({
-                    description: "The code could not be checked. Try again.",
-                  }),
+        yield* environmentAuth
+          .consumeMcpApprovalCode(
+            decision.code,
+            decision.access,
+            input.authorization.client.peerLink === true,
+          )
+          .pipe(
+            Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (cause) =>
+              Effect.logError("MCP approval code check failed.", { cause }).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new McpOAuthPageError({
+                      description: "The code could not be checked. Try again.",
+                    }),
+                  ),
                 ),
               ),
             ),
-          ),
-        );
+          );
       } else {
         const session = yield* approvingBrowserSession(input.request, input.authorization);
         if (
@@ -530,6 +571,7 @@ const make = Effect.gen(function* () {
           label: pending.clientName,
           access: pending.access,
           client: deriveAuthClientMetadata({ request }),
+          peerLink: pending.peerLink,
         })
         .pipe(
           Effect.catch((cause) =>
@@ -548,6 +590,11 @@ const make = Effect.gen(function* () {
       };
     });
 
+  const revoke: McpOAuth["Service"]["revoke"] = ({ token }) =>
+    environmentAuth.revokeMcpClientAccessToken(
+      token === undefined ? undefined : Redacted.value(token),
+    );
+
   return McpOAuth.of({
     register,
     validateAuthorization,
@@ -555,6 +602,7 @@ const make = Effect.gen(function* () {
     approve,
     deny,
     exchangeCode,
+    revoke,
   });
 });
 
@@ -584,7 +632,8 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   sessionId: client.sessionId,
                   label: client.label,
                   access: client.access,
-                  webOrigin: requestUrls(request).issuer,
+                  linked: client.peerLink,
+                  linkExpiresAt: client.linkExpiresAt,
                 },
                 capabilities: new Set<McpInvocationContext.McpCapability>([
                   "orchestration",

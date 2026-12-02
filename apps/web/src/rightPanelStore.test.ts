@@ -1,8 +1,9 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { type EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
+import { linkedThreadSurface } from "./linkedThreadSurface";
 import {
   migratePersistedRightPanelState,
   pullRequestSurface,
@@ -659,6 +660,32 @@ describe("rightPanelStore", () => {
     useRightPanelStore.getState().open(refA, "preview");
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refA)).toBe("preview");
     expect(selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, refB)).toBeNull();
+  });
+
+  it("rebuilds linked-thread surface IDs when restoring saved tabs", () => {
+    const target = {
+      viaEnvironmentId: EnvironmentId.make("env-1"),
+      environmentId: EnvironmentId.make("env-2"),
+      threadId: ThreadId.make("remote-thread"),
+      label: "Build machine",
+      title: null,
+    };
+    const expected = linkedThreadSurface(target);
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "stale-linked-thread",
+          surfaces: [{ ...expected, id: "stale-linked-thread" }],
+        },
+      },
+    });
+
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA)).toEqual({
+      isOpen: true,
+      activeSurfaceId: expected.id,
+      surfaces: [expected],
+    });
   });
 
   it("opening a different kind keeps both surfaces and activates the new one", () => {

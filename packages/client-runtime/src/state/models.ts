@@ -117,6 +117,8 @@ export interface EnvironmentThreadShell {
   readonly branch: string | null;
   readonly worktreePath: string | null;
   readonly lineage: OrchestrationV2ThreadShell["lineage"];
+  readonly linkOrigin: NonNullable<OrchestrationV2ThreadShell["linkOrigin"]> | null;
+  readonly handoff: NonNullable<OrchestrationV2ThreadShell["handoff"]> | null;
   readonly forkedFrom: OrchestrationV2ThreadShell["forkedFrom"];
   /** The durable workflow run this thread's agent step belongs to, if any. */
   readonly workflowRun?: OrchestrationV2ThreadShell["workflowRun"];
@@ -280,6 +282,8 @@ export function presentThreadShell(
     lineage: thread.lineage,
     forkedFrom: thread.forkedFrom,
     ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
+    linkOrigin: thread.linkOrigin ?? null,
+    handoff: thread.handoff ?? null,
     activeProviderThreadId: thread.activeProviderThreadId,
     latestRun,
     runtime: shellRuntime(thread),

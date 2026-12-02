@@ -31,6 +31,7 @@ import type {
   OrchestrationV2Subagent,
   OrchestrationV2ThreadShell,
   ThreadId,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { isOrchestrationV2WorkActive } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
@@ -62,6 +63,7 @@ import {
 import { threadEnvironment } from "../../state/threads";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useLinkedThreadOpener } from "../../state/linkedThreadView";
 import { AgentElapsed } from "./AgentElapsed";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 
@@ -217,6 +219,51 @@ function canStopNativeWorkflow(agent: OrchestrationV2Subagent): boolean {
     agent.status === "running"
   );
 }
+function RemoteSubagentRow(props: {
+  readonly parentRef: ScopedThreadRef;
+  readonly task: OrchestrationV2Subagent;
+}) {
+  const child = props.task.remoteChild;
+  const opener = useLinkedThreadOpener(
+    props.parentRef,
+    child
+      ? {
+          environmentId: child.environmentId,
+          threadId: child.threadId,
+          label: child.label,
+        }
+      : undefined,
+    child?.title ?? props.task.title,
+  );
+  if (child === undefined || opener === null) return null;
+  const title = relationshipThreadTitle({
+    title: child.title ?? props.task.title ?? "Delegated task",
+    isSubagent: true,
+  });
+  return (
+    <div role="listitem" className="group flex h-8 items-center rounded-lg">
+      <button
+        type="button"
+        aria-label={`Open delegated thread on ${child.label}`}
+        className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left hover:bg-muted/50"
+        onClick={() => opener.open("panel")}
+      >
+        <ThreadRelationshipIcon
+          driver={props.task.driver}
+          fallbackIcon={BotIcon}
+          status={props.task.status}
+        />
+        <span className="min-w-0 flex-1 truncate text-sm font-medium leading-4 text-foreground/85">
+          {title}
+        </span>
+        <span className="shrink-0 text-2xs text-muted-foreground">
+          {threadRelationshipStatusLabel(props.task.status)}
+        </span>
+        <ArrowRightIcon className="size-3 shrink-0 text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+      </button>
+    </div>
+  );
+}
 
 export function ThreadRelationshipsPanel(props: {
   readonly environmentId: EnvironmentId;
@@ -314,8 +361,10 @@ export function ThreadRelationshipsPanel(props: {
     projection?.subagents.filter(
       (agent) => agent.childThreadId === null && canStopNativeWorkflow(agent),
     ) ?? [];
+  const remoteSubagentTasks =
+    projection?.subagents.filter((agent) => agent.remoteChild !== undefined) ?? [];
 
-  if (relationshipRows.length === 0 && runningCount === 0) {
+  if (relationshipRows.length === 0 && runningCount === 0 && remoteSubagentTasks.length === 0) {
     return null;
   }
 
@@ -761,6 +810,13 @@ export function ThreadRelationshipsPanel(props: {
               </div>
             );
           })}
+        </div>
+      ) : null}
+      {remoteSubagentTasks.length > 0 ? (
+        <div role="list" aria-label="Delegated threads on linked machines">
+          {remoteSubagentTasks.map((task) => (
+            <RemoteSubagentRow key={task.id} parentRef={ref} task={task} />
+          ))}
         </div>
       ) : null}
     </ThreadDetailsSection>

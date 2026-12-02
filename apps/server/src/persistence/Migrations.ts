@@ -89,9 +89,13 @@ import Migration0071 from "./Migrations/071_WorkflowRunIndexes.ts";
 import Migration0072 from "./Migrations/072_WorkflowTagsAndQuestionAnswers.ts";
 import Migration0073 from "./Migrations/073_WorkflowPools.ts";
 import Migration0074 from "./Migrations/074_WorkflowSubjects.ts";
-import Migration0083 from "./Migrations/083_ProjectionProjectsTrackedFolders.ts";
-import Migration0084 from "./Migrations/084_TaskFolders.ts";
-import Migration0093 from "./Migrations/093_ForkHistoryMembership.ts";
+import Migration0075 from "./Migrations/075_ProjectionProjectsTrackedFolders.ts";
+import Migration0076 from "./Migrations/076_TaskFolders.ts";
+import Migration0077 from "./Migrations/077_PeerLinks.ts";
+import Migration0078 from "./Migrations/078_PeerLinkFence.ts";
+import Migration0079 from "./Migrations/079_WaitingLinkRequestIndex.ts";
+import Migration0080 from "./Migrations/080_PeerLinkReachabilityErrors.ts";
+import Migration0081 from "./Migrations/081_ForkHistoryMembership.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -180,9 +184,13 @@ export const migrationEntries = [
   [72, "WorkflowTagsAndQuestionAnswers", Migration0072],
   [73, "WorkflowPools", Migration0073],
   [74, "WorkflowSubjects", Migration0074],
-  [83, "ProjectionProjectsTrackedFolders", Migration0083],
-  [84, "TaskFolders", Migration0084],
-  [93, "ForkHistoryMembership", Migration0093],
+  [75, "ProjectionProjectsTrackedFolders", Migration0075],
+  [76, "TaskFolders", Migration0076],
+  [77, "PeerLinks", Migration0077],
+  [78, "PeerLinkFence", Migration0078],
+  [79, "WaitingLinkRequestIndex", Migration0079],
+  [80, "PeerLinkReachabilityErrors", Migration0080],
+  [81, "ForkHistoryMembership", Migration0081],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

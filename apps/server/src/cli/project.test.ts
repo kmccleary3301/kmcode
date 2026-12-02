@@ -6,6 +6,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -25,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as References from "effect/References";
 import * as Stream from "effect/Stream";
+import * as FetchHttpClientLayer from "effect/http/FetchHttpClient";
 import { FetchHttpClient } from "effect/http";
 import * as TestClock from "effect/testing/TestClock";
 import { Command } from "effect/cli";
@@ -54,6 +56,8 @@ import {
 
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
+  NodeCrypto.layer,
+  FetchHttpClientLayer.layer,
   NetService.layer,
   ThreadLiveOverlay.layer,
 );

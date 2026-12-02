@@ -55,6 +55,7 @@ import * as McpHttpServer from "../../McpHttpServer.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpSessionRegistry from "../../McpSessionRegistry.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
 import * as ApertureHandlers from "./handlers.ts";
@@ -597,6 +598,7 @@ const layerChangingSettings = Layer.effect(
 const layerStubServices = Layer.mergeAll(
   MilestoneHub.layer,
   Layer.mock(Orchestrator.OrchestratorV2)({}),
+  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
   Layer.mock(DeviceService.DeviceService)({}),
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),

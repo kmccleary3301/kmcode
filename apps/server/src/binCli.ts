@@ -5,6 +5,8 @@ import {
 } from "@t3tools/contracts";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { Argument, Command } from "effect/cli";
@@ -19,6 +21,7 @@ import { browserCommand } from "./cli/browser.ts";
 import { connectCommand } from "./cli/connect.ts";
 import { databaseCommand } from "./cli/database.ts";
 import { pairCommand } from "./cli/pair.ts";
+import { environmentCommand } from "./cli/environment.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import { resolveRuntimeProductProfile } from "./cloud/pinnedRuntime.ts";
 import { sharedServerCommandFlags } from "./cli/config.ts";
@@ -40,6 +43,8 @@ import { bannerCommand } from "./cli/banner.ts";
 import * as ThreadLiveOverlay from "./orchestration-v2/ThreadLiveOverlay.ts";
 const layerCliRuntime = Layer.mergeAll(
   NodeServices.layer,
+  NodeCrypto.layer,
+  FetchHttpClient.layer,
   NetService.layer,
   ThreadLiveOverlay.layer,
 );
@@ -100,6 +105,7 @@ export const makeCli = ({
       serveCommand,
       appCommand,
       pairCommand,
+      environmentCommand,
       authCommand,
       databaseCommand,
       browserCommand,

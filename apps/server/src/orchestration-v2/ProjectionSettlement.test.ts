@@ -458,8 +458,11 @@ it.effect(
         [threadId],
       );
       assert.isTrue(queries.every(([query]) => !query.includes("COUNT(")));
-      const pendingQuery = queries.find(([query]) =>
-        query.includes("FROM orchestration_v2_projection_turn_items"),
+      // The shell query also reads turn items (waiting link requests); pick the pending-items read.
+      const pendingQuery = queries.find(
+        ([query]) =>
+          query.includes("FROM orchestration_v2_projection_turn_items i") &&
+          query.includes("NOT IN ('completed', 'interrupted', 'failed', 'cancelled')"),
       );
       assert.isDefined(pendingQuery);
       const metadata = yield* store.getThread(threadId);

@@ -1,4 +1,5 @@
 import {
+  EnvironmentId,
   MessageId,
   RuntimeRequestId,
   CheckpointId,
@@ -441,6 +442,11 @@ describe("V2 session presentation", () => {
       attachments: [],
       createdBy: "user" as const,
       creationSource: "web" as const,
+      linkedSender: {
+        environmentId: EnvironmentId.make("environment-linked"),
+        threadId: ThreadId.make("thread-linked"),
+        title: "Linked thread",
+      },
     } satisfies OrchestrationV2TurnItem;
     const requestItem = {
       ...base("item-interrupt-request", 1),
@@ -519,6 +525,10 @@ describe("V2 session presentation", () => {
     const commandEntry = entries[2];
     const userEntry = entries[0];
     expect(userEntry?.kind).toBe("message");
+    if (userEntry?.kind === "message") {
+      expect(userEntry.message.threadId).toBe(threadId);
+      expect(userEntry.message.linkedSender).toEqual(userItem.linkedSender);
+    }
     expect(commandEntry?.kind).toBe("work");
     const errorEntry = entries[4];
     expect(errorEntry?.kind).toBe("work");

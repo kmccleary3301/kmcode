@@ -1,10 +1,15 @@
 import {
+  type EnvironmentId,
+  OrchestratorMcpEnvironmentTarget,
+  type OrchestrationV2LinkOrigin,
   OrchestratorMcpFailure,
   type ProviderInteractionMode,
   type RuntimeMode,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Struct from "effect/Struct";
 import type * as Layer from "effect/Layer";
@@ -15,10 +20,10 @@ import {
   DispatchModeLimit,
   type DispatchModeRefusal,
 } from "../orchestration-v2/DispatchModeLimit.ts";
+import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { resolveInteractionMode, resolveRuntimeMode } from "./OrchestratorMcpService.ts";
 import {
-  assertFullAccess,
   assertLiveCaller,
   assertTargetWithinLimits,
   type Caller,
@@ -26,6 +31,12 @@ import {
   readCaller,
   unavailable,
 } from "./threadAccess.ts";
+import {
+  assertFullAccessNamingLink,
+  assertNotLinked,
+  assertSameLink,
+  callerLinkOrigin,
+} from "./linkOrigin.ts";
 
 // Only the classes below assign these, from their static blocks, so nothing
 // outside this module can build a declaration or a handlers layer.
@@ -42,11 +53,27 @@ const refuseOutsideConstruction = (token: symbol) => {
   }
 };
 
+type RemoteCheck<P> = (
+  params: P,
+) => Effect.Effect<unknown, OrchestratorMcpFailure, Effect.Services<typeof writingCaller>>;
+type Forwarded<P, A, E, R> = (
+  params: P,
+  environmentId: EnvironmentId,
+  result: A,
+) => Effect.Effect<A, E, R>;
+
 /** Builds a declaration; only the declaration functions below call it. */
 let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
+  remote: RemoteCheck<P> | undefined,
+  forwarded?: Forwarded<P, A, E, R>,
+  threadOnly?: boolean,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
-
+let remoteCheckOf: <Handler>(declaration: Declaration<Handler>) => RemoteCheck<never> | undefined;
+let forwardedOf: <Handler>(
+  declaration: Declaration<Handler>,
+) => Forwarded<never, unknown, unknown, unknown> | undefined;
+let threadOnlyOf: <Handler>(declaration: Declaration<Handler>) => boolean;
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 /** Turns each declaration back into the handler it checks, keeping its type. */
@@ -82,18 +109,36 @@ let handlersLayer: <Tools extends Record<string, Tool.Any>, EX, RX>(
  * check what only they can see, such as a queued run belonging to its thread.
  */
 export class Declaration<out Handler> {
-  // A private field makes the class nominal, and only this module can build
-  // one: its constructor is private and the static block hands the only way
-  // in to module-scoped functions. Copying a declaration's fields onto
-  // anything else fails to typecheck and, at runtime, to run.
   readonly #handle: Handler;
-  private constructor(token: typeof builtHere, handle: Handler) {
+  readonly #remote: RemoteCheck<never> | undefined;
+  readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #threadOnly: boolean;
+  private constructor(
+    token: typeof builtHere,
+    handle: Handler,
+    remote: RemoteCheck<never> | undefined,
+    forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    threadOnly: boolean,
+  ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
+    this.#remote = remote;
+    this.#forwarded = forwarded;
+    this.#threadOnly = threadOnly;
   }
   static {
-    declare = (handle) => new Declaration(builtHere, handle);
+    declare = (handle, remote, forwarded, threadOnly = false) =>
+      new Declaration(
+        builtHere,
+        handle,
+        remote as RemoteCheck<never> | undefined,
+        forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        threadOnly,
+      );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
+    remoteCheckOf = (declaration) => declaration.#remote;
+    forwardedOf = (declaration) => declaration.#forwarded;
+    threadOnlyOf = (declaration) => declaration.#threadOnly;
   }
 }
 
@@ -134,11 +179,19 @@ const requireThreadCaller = McpInvocationContext.McpInvocationContext.pipe(
 
 /** Changes nothing, so every caller may call it. */
 export const reads = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => handle(params));
+  declare(
+    (params: P) => handle(params),
+    () => Effect.void,
+  );
 
 /** Reads what belongs to the calling T3 thread, such as its preview tabs or devices. */
 export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))));
+  declare(
+    (params: P) => requireThreadCaller.pipe(Effect.flatMap(() => handle(params))),
+    undefined,
+    undefined,
+    true,
+  );
 
 /**
  * Acts as the calling T3 thread (its subagents, preview tabs, devices,
@@ -146,17 +199,35 @@ export const readsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A
  * T3 thread has one.
  */
 export const actsAsCaller = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) =>
-    requireThreadCaller.pipe(
-      Effect.flatMap(() => writingCaller),
-      Effect.flatMap(() => handle(params)),
-    ),
+  declare(
+    (params: P) =>
+      requireThreadCaller.pipe(
+        Effect.flatMap(() => writingCaller),
+        Effect.flatMap(() => handle(params)),
+      ),
+    undefined,
+    undefined,
+    true,
   );
 
 /** Changes something that belongs to no thread, such as a pending upload or a scheduled task. */
-export const writes = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
-  declare((params: P) => orchestratingCaller.pipe(Effect.flatMap(() => handle(params))));
-
+export const writes = <P, A, E, R>(
+  handle: (params: P) => Effect.Effect<A, E, R>,
+  options: { readonly linkedCallers?: "allowed" } = {},
+) => {
+  const assertCaller = (caller: Caller) =>
+    options.linkedCallers === "allowed"
+      ? Effect.void
+      : assertNotLinked(caller, "change this environment");
+  return declare(
+    (params: P) =>
+      orchestratingCaller.pipe(
+        Effect.tap(assertCaller),
+        Effect.flatMap(() => handle(params)),
+      ),
+    () => orchestratingCaller.pipe(Effect.tap(assertCaller)),
+  );
+};
 /**
  * Changes the threads `threads` names. An omitted id is the caller's own
  * thread; any other thread must run within the caller's modes, checked here
@@ -167,33 +238,36 @@ export const writesThreads = <P, A, E, R>(
   threads: (params: P) => ReadonlyArray<ThreadId | undefined>,
   handle: (params: P) => Effect.Effect<A, E, R>,
 ) =>
-  declare((params: P) =>
-    Effect.gen(function* () {
-      const caller = yield* writingCaller;
-      for (const threadId of threads(params)) {
-        if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
-        const target = yield* caller.threads
-          .getThreadShell(threadId)
-          .pipe(Effect.mapError(unavailable));
-        if (target !== null && target.deletedAt === null) {
-          yield* assertTargetWithinLimits(caller.limits, target);
+  declare(
+    (params: P) =>
+      Effect.gen(function* () {
+        const caller = yield* writingCaller;
+        for (const threadId of threads(params)) {
+          if (threadId === undefined || threadId === caller.scope.thread?.threadId) continue;
+          const target = yield* caller.threads
+            .getThreadShell(threadId)
+            .pipe(Effect.mapError(unavailable));
+          if (target !== null && target.deletedAt === null) {
+            yield* assertSameLink(caller, target);
+            yield* assertTargetWithinLimits(caller.limits, target);
+          }
         }
-      }
-      // The target's user can raise its modes after the check above; the
-      // orchestrator checks again under the thread's lock and records its
-      // refusal here, since handlers wrap dispatch errors their own way.
-      const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
-      return yield* handle(params).pipe(
-        Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
-        Effect.catch((error) =>
-          Effect.flatMap(Ref.get(refused), (refusal) =>
-            Effect.fail<E | OrchestratorMcpFailure>(
-              refusal === undefined ? error : escalationDenied(refusal),
+        // The target's user can raise its modes after the check above; the
+        // orchestrator checks again under the thread's lock and records its
+        // refusal here, since handlers wrap dispatch errors their own way.
+        const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+        return yield* handle(params).pipe(
+          Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),
+          Effect.catch((error) =>
+            Effect.flatMap(Ref.get(refused), (refusal) =>
+              Effect.fail<E | OrchestratorMcpFailure>(
+                refusal === undefined ? error : escalationDenied(refusal),
+              ),
             ),
           ),
-        ),
-      );
-    }),
+        );
+      }),
+    () => writingCaller,
   );
 
 /** How an agent hears that a thread it targets was raised above its modes mid-call. */
@@ -206,33 +280,84 @@ const escalationDenied = (refusal: DispatchModeRefusal) =>
     message: `Thread ${refusal.threadId} now runs in ${refusal.runtimeMode}/${refusal.interactionMode} mode, above this caller's. Its user changed it while this call ran.`,
   });
 
-/** The modes a started thread runs with: those requested, else the caller's own. */
+/** The modes and origin a started thread carries. */
 export interface StartedModes {
   readonly runtimeMode: RuntimeMode;
   readonly interactionMode: ProviderInteractionMode;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin;
 }
 
-/** Starts threads with the modes `modes` requests, which may not be broader than the caller's. */
+/**
+ * Starts threads with the modes `modes` requests, which may not be broader than the caller's.
+ * `linked` stamps a new thread with its originating link, or refuses callers from a link when
+ * the tool cannot carry that origin.
+ */
 export const startsThreads = <P, A, E, R>(
   modes: (params: P) => {
     readonly runtimeMode?: RuntimeMode | undefined;
     readonly interactionMode?: ProviderInteractionMode | undefined;
   },
   handle: (params: P, modes: StartedModes) => Effect.Effect<A, E, R>,
+  linked: "stamped" | { readonly refused: string } = {
+    refused: "start work here that is not its link's",
+  },
+) => {
+  const started = Effect.fn("McpToolAccess.started")(function* (params: P) {
+    const caller = yield* writingCaller;
+    if (linked !== "stamped") yield* assertNotLinked(caller, linked.refused);
+    const requested = modes(params);
+    const linkOrigin = linked === "stamped" ? callerLinkOrigin(caller) : undefined;
+    return {
+      runtimeMode: yield* resolveRuntimeMode(caller.limits.runtimeMode, requested.runtimeMode),
+      interactionMode: yield* resolveInteractionMode(
+        caller.limits.interactionMode,
+        requested.interactionMode,
+      ),
+      ...(linkOrigin === undefined ? {} : { linkOrigin }),
+    } satisfies StartedModes;
+  });
+  return declare(
+    (params: P) => Effect.flatMap(started(params), (resolved) => handle(params, resolved)),
+    (params: P) => started(params),
+  );
+};
+/** Selects which of two declarations checks this call, using its parameters. */
+export const either = <P, A, E, R, A2, E2, R2>(
+  useFirst: (params: P) => boolean,
+  first: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  second: Declaration<(params: P) => Effect.Effect<A2, E2, R2>>,
+) => {
+  const remotes: ReadonlyArray<RemoteCheck<P> | undefined> = [
+    remoteCheckOf(first) as RemoteCheck<P> | undefined,
+    remoteCheckOf(second) as RemoteCheck<P> | undefined,
+  ];
+  return declare(
+    (params: P): Effect.Effect<A | A2, E | E2, R | R2> =>
+      useFirst(params) ? checkedHandler(first)(params) : checkedHandler(second)(params),
+    (params: P) =>
+      remotes[useFirst(params) ? 0 : 1]?.(params) ??
+      Effect.fail(
+        new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "This action acts as the calling thread, which is here. Omit environmentId.",
+        }),
+      ),
+    undefined,
+    threadOnlyOf(first) && threadOnlyOf(second),
+  );
+};
+
+/** Adds work this environment must do after the linked environment answers. */
+export const afterForwarding = <P, A, E, R, E2, R2>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  forwarded: Forwarded<P, A, E2, R2>,
 ) =>
-  declare((params: P) =>
-    Effect.gen(function* () {
-      const { limits } = yield* writingCaller;
-      const requested = modes(params);
-      const started: StartedModes = {
-        runtimeMode: yield* resolveRuntimeMode(limits.runtimeMode, requested.runtimeMode),
-        interactionMode: yield* resolveInteractionMode(
-          limits.interactionMode,
-          requested.interactionMode,
-        ),
-      };
-      return yield* handle(params, started);
-    }),
+  declare(
+    (params: P): Effect.Effect<A, E | E2, R | R2> =>
+      checkedHandler(declaration)(params).pipe(Effect.mapError((error): E | E2 => error)),
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    forwarded,
+    threadOnlyOf(declaration),
   );
 
 const fullAccessRequired =
@@ -250,13 +375,24 @@ export const writesEnvironment = <P, A, E, R>(
   ) => Effect.Effect<A, E, R>,
 ) => {
   const check = orchestratingCaller.pipe(
-    Effect.tap((caller) => assertFullAccess(caller, fullAccessRequired)),
+    Effect.tap((caller) => assertNotLinked(caller, "change projects or environment settings")),
+    Effect.tap((caller) =>
+      assertFullAccessNamingLink(caller, fullAccessRequired, "change projects or settings"),
+    ),
   );
-  return declare((params: P) => check.pipe(Effect.flatMap(() => handle(params, check))));
+  return declare(
+    (params: P) => check.pipe(Effect.flatMap(() => handle(params, check))),
+    () => check,
+  );
 };
 
 /** What a declaration's own check needs. */
 type CheckServices = Effect.Services<typeof orchestratingCaller>;
+
+const linksUnavailable = new OrchestratorMcpFailure({
+  code: "orchestration_error",
+  message: "This environment cannot reach linked environments.",
+});
 
 /**
  * Each handler of `Handlers`, built by one of the declarations above. A
@@ -301,16 +437,77 @@ export class HandlersLayer<Tools extends Record<string, Tool.Any>, EX = never, R
 
 const checkedHandlers = <Handlers>(declarations: Declarations<Handlers>): Handlers =>
   Struct.map(declarations, checkedHandler);
+/** Whether a tool's `environmentId` names the environment in which it should run. */
+const takesLinkedEnvironment = (
+  tool: Tool.Any,
+): tool is PeerForwarding.ForwardableTool<Tool.Any> => {
+  const parameters: unknown = tool.parametersSchema;
+  return (
+    Predicate.hasProperty(parameters, "fields") &&
+    Predicate.hasProperty(parameters.fields, "environmentId") &&
+    parameters.fields.environmentId === OrchestratorMcpEnvironmentTarget
+  );
+};
+
+/**
+ * Thread-only declarations do not run in a linked environment. Every other
+ * tool must supply a caller check before it can be registered.
+ */
+const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record<string, Tool.Any>>(
+  toolkit: Toolkit.Toolkit<Tools>,
+  declarations: Handlers<Tools>,
+  checked: Toolkit.HandlersFrom<Tools>,
+) {
+  const forwarding = yield* Effect.serviceOption(PeerForwarding.PeerForwarding);
+  const handlers: Record<string, unknown> = { ...checked };
+  for (const [name, declaration] of Object.entries<Declaration<unknown>>(declarations)) {
+    const tool = toolkit.tools[name];
+    if (tool === undefined) continue;
+    const remote = remoteCheckOf(declaration);
+    if (remote === undefined && !threadOnlyOf(declaration))
+      return yield* Effect.die(
+        `${name} acts as its calling thread, so outside clients must not be offered it.`,
+      );
+    if (!takesLinkedEnvironment(tool)) continue;
+    const forwarded = forwardedOf(declaration) as
+      | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
+      | undefined;
+    if (remote === undefined)
+      return yield* Effect.die(
+        `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
+      );
+    const here = handlers[name] as (
+      params: object,
+    ) => Effect.Effect<unknown, Tool.Failure<Tools[keyof Tools]>>;
+    handlers[name] = ({ environmentId, ...params }: { readonly environmentId?: EnvironmentId }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const target = PeerForwarding.remoteTarget(scope, environmentId);
+        if (target === undefined) return yield* here(params);
+        if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
+        yield* (remote as RemoteCheck<typeof params>)(params);
+        if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        const result = yield* forwarding.value.call(scope, tool, target, {
+          ...params,
+          environmentId,
+        });
+        return forwarded === undefined ? result : yield* forwarded(params, target, result);
+      });
+  }
+  return handlers as Toolkit.HandlersFrom<Tools>;
+});
 
 /** `Toolkit.toLayer` for handlers that all declare their access. */
 export const toLayer = <Tools extends Record<string, Tool.Any>, EX = never, RX = never>(
   toolkit: Toolkit.Toolkit<Tools>,
   build: Handlers<Tools> | Effect.Effect<Handlers<Tools>, EX, RX>,
-): HandlersLayer<Tools, EX, Exclude<RX, Scope.Scope>> =>
-  handlersLayer(
+): HandlersLayer<Tools, EX, Exclude<RX, Scope.Scope>> => {
+  // Checked as soon as they are given, so a forged declaration fails here.
+  const withDeclarations = (declarations: Handlers<Tools>) =>
+    routed(toolkit, declarations, checkedHandlers(declarations));
+  return handlersLayer(
     toolkit.toLayer(
-      Effect.isEffect(build)
-        ? Effect.map(build, checkedHandlers<Toolkit.HandlersFrom<Tools>>)
-        : checkedHandlers(build),
+      Effect.isEffect(build) ? Effect.flatMap(build, withDeclarations) : withDeclarations(build),
     ),
   );
+};

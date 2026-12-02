@@ -84,10 +84,7 @@ export const loadCaller = Effect.fn("mcp.loadCaller")(function* () {
       scope,
       threads,
       caller: undefined,
-      limits: {
-        runtimeMode: McpInvocationContext.clientRuntimeModeCeiling(scope.client),
-        interactionMode: "default",
-      },
+      limits: McpInvocationContext.clientModeCeiling(scope.client),
     } satisfies Caller;
   }
   const caller = yield* threads
@@ -122,23 +119,31 @@ export const assertTargetWithinLimits = (
     Effect.asVoid,
   );
 
-/**
- * A thread caller acts only while it owns a live run of a thread that is not
- * archived, so a provider token that outlived its session cannot act. An
- * OAuth client has no run; its session and ceiling are its authority.
- */
+/** Background subagents retain credentials after their root run settles. */
+const isLiveCallerShell = (
+  shell: Pick<
+    OrchestrationV2ThreadShell,
+    "archivedAt" | "activeRunId" | "providerInstanceId" | "pendingBackgroundTasks"
+  > | null,
+  providerInstanceId: OrchestrationV2ThreadShell["providerInstanceId"] | undefined,
+) =>
+  shell !== null &&
+  shell.archivedAt === null &&
+  shell.providerInstanceId === providerInstanceId &&
+  (shell.activeRunId !== null ||
+    shell.pendingBackgroundTasks?.some((task) => task.kind === "subagent") === true);
+
+/** A thread caller acts only while its thread is live and its provider owns a run or background subagent. */
 export function assertLiveCaller({ caller, scope }: Caller) {
   if (caller === undefined) return Effect.void;
-  return caller.archivedAt !== null ||
-    caller.activeRunId === null ||
-    caller.providerInstanceId !== scope.thread?.providerInstanceId
-    ? Effect.fail(
+  return isLiveCallerShell(caller, scope.thread?.providerInstanceId)
+    ? Effect.void
+    : Effect.fail(
         new OrchestratorMcpFailure({
           code: "parent_not_active",
           message: "The calling provider no longer owns an active thread run.",
         }),
-      )
-    : Effect.void;
+      );
 }
 
 /**

@@ -241,6 +241,33 @@ describe("buildThreadActionMenuItems", () => {
     );
     expect(archiveItem?.disabled).toBe(true);
   });
+  it("offers continuation only when a linked machine is available", () => {
+    expect(ids(baseState)).not.toContain("continue-elsewhere");
+
+    const action = buildThreadActionMenuItems({
+      ...baseState,
+      canContinueElsewhere: true,
+    }).find((item) => item.id === "continue-elsewhere");
+    expect(action).toMatchObject({
+      label: "Continue on another machine…",
+      icon: "monitor-up",
+      disabled: false,
+    });
+
+    const running = buildThreadActionMenuItems({
+      ...baseState,
+      canContinueElsewhere: true,
+      isRunning: true,
+    }).find((item) => item.id === "continue-elsewhere");
+    expect(running?.disabled).toBe(true);
+
+    const readOnly = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canContinueElsewhere: true,
+    }).find((item) => item.id === "continue-elsewhere");
+    expect(readOnly?.disabled).toBe(true);
+  });
 });
 
 describe("buildDraftActionMenuItems", () => {

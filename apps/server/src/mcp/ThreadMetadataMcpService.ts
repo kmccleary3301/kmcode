@@ -78,7 +78,7 @@ function metadataCommand(input: {
         type: "thread.metadata.update",
         commandId: input.commandId,
         threadId: input.threadId,
-        title: input.update.title!,
+        title: input.update.title!.split(/[\r\n\u2028\u2029]/u, 1)[0]!.trim(),
       };
     case "regenerate_title":
       return {

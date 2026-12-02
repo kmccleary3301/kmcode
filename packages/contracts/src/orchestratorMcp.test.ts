@@ -52,12 +52,45 @@ describe("orchestrator MCP contracts", () => {
       latestTerminalSummary: "Workspace inspected.",
       latestTerminalResultContextTransferId: "context-transfer-result-1",
       hasPendingQuestion: false,
+      pendingApproval: null,
       waitTimedOut: false,
     });
-
     expect(request.target?.providerInstanceId).toBe("claudeAgent");
     expect(result.status).toBe("completed");
     expect(result.summary).toBe("Workspace inspected.");
+  });
+
+  it("decodes a remote task result without a local child thread", () => {
+    const result = decodeDelegateTaskResult({
+      taskId: "node-remote-task-1",
+      childThreadId: null,
+      remoteChild: {
+        environmentId: "environment-box",
+        threadId: "thread-box-child",
+        label: "Box",
+      },
+      link: "[Box task](t3-thread://v2/environment-box/thread-box-child)",
+      childRunId: null,
+      childNodeId: "node-remote-task-1",
+      status: "starting",
+      workState: "working",
+      hasPendingChildRuns: false,
+      latestTerminalRunId: null,
+      latestTerminalStatus: null,
+      latestTerminalSummary: null,
+      latestTerminalResultContextTransferId: null,
+      providerInstanceId: "claudeAgent",
+      model: "claude-sonnet-4-6",
+      summary: null,
+      resultContextTransferId: null,
+      hasPendingQuestion: false,
+      pendingApproval: null,
+      waitTimedOut: false,
+    });
+
+    expect(result.childThreadId).toBeNull();
+    expect(result.remoteChild?.environmentId).toBe("environment-box");
+    expect(result.status).toBe("starting");
   });
 
   it("decodes target model options in canonical and shorthand shapes", () => {
@@ -142,6 +175,18 @@ describe("orchestrator MCP contracts", () => {
         afterPosition: 10,
       }).afterPosition,
     ).toBe(10);
+    expect(
+      decodeThreadReadInput({
+        threadId: "thread-loop-1",
+        beforePosition: Number.MAX_SAFE_INTEGER,
+      }).beforePosition,
+    ).toBe(Number.MAX_SAFE_INTEGER);
+    expect(
+      decodeThreadReadInput({
+        threadId: "thread-loop-1",
+        afterPosition: -1,
+      }).afterPosition,
+    ).toBe(-1);
     expect(
       decodeThreadSendInput({
         threadId: "thread-loop-1",

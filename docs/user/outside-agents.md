@@ -6,6 +6,8 @@ check which providers and models are available. This covers Claude Code or
 Codex in your own terminal, ChatGPT, and bots that support MCP. Each agent signs
 in once, and you choose what it may do.
 
+To let agents work on other machines, enable **Settings → Connections → Linked environments** on each machine and [link them](./remote-access.md#link-environments-for-agents).
+
 ## Get the MCP URL
 
 In **Settings → Connections**, open a saved environment's menu and choose

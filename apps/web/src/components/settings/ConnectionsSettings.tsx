@@ -7,7 +7,7 @@ import {
   RouteIcon,
   TerminalIcon,
 } from "lucide-react";
-import { useAtomValue } from "@effect/atom-react";
+import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
   type KeyboardEvent,
@@ -173,6 +173,7 @@ import {
   connectPairing as connectPairingAtom,
   connectSshEnvironment as connectSshEnvironmentAtom,
 } from "~/connection/onboarding";
+import { addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
 import {
@@ -188,6 +189,7 @@ import {
   useRelayEnvironmentDiscovery,
   usePrimaryEnvironmentId,
 } from "~/state/environments";
+import { usePeerLinkHosts } from "~/state/peerLinks";
 import { APP_VERSION } from "~/branding";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -201,6 +203,7 @@ import {
   type ServerUpdateTarget,
 } from "../ServerUpdateAction";
 import { CloudEnvironmentConnectRows } from "../cloud/CloudEnvironmentConnectList";
+import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
   resolveShortcutCommand,
@@ -2095,6 +2098,7 @@ export function ConnectionsSettings() {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const { environments } = useEnvironments();
   const primaryEnvironment = usePrimaryEnvironment();
+  const peerLinkHosts = usePeerLinkHosts();
   const connectPairing = useAtomCommand(connectPairingAtom, { reportFailure: false });
   const connectSshEnvironment = useAtomCommand(connectSshEnvironmentAtom, {
     reportFailure: false,
@@ -2228,6 +2232,7 @@ export function ConnectionsSettings() {
   >(null);
   const [isRevokingOtherDesktopClients, setIsRevokingOtherDesktopClients] = useState(false);
   const [addBackendDialogOpen, setAddBackendDialogOpen] = useState(false);
+  const [addPrefill, setAddPrefill] = useAtom(addEnvironmentPrefillAtom);
   // Set when the dialog adds a route to a saved machine instead of a new one.
   const [routeTarget, setRouteTarget] = useState<EnvironmentPresentation | null>(null);
   const [savedBackendMode, setSavedBackendMode] = useState<"remote" | "ssh">("remote");
@@ -2242,20 +2247,31 @@ export function ConnectionsSettings() {
   const [savedBackendError, setSavedBackendError] = useState<string | null>(null);
   const [isAddingSavedBackend, setIsAddingSavedBackend] = useState(false);
   const savedBackendSessionRef = useRef(0);
-  const handleAddBackendDialogOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      savedBackendSessionRef.current += 1;
-      setSavedBackendMode("remote");
-      setSavedBackendHost("");
-      setSavedBackendPairingCode("");
-      setSavedBackendSshHost("");
-      setSavedBackendSshUsername("");
-      setSavedBackendSshPort("");
-    }
-    setAddBackendDialogOpen(open);
-    if (open) setRouteTarget(null);
-    else setSavedBackendError(null);
-  }, []);
+  const handleAddBackendDialogOpenChange = useCallback(
+    (open: boolean) => {
+      if (!open) {
+        savedBackendSessionRef.current += 1;
+        setSavedBackendMode("remote");
+        setSavedBackendHost("");
+        setSavedBackendPairingCode("");
+        setSavedBackendSshHost("");
+        setSavedBackendSshUsername("");
+        setSavedBackendSshPort("");
+        setAddPrefill(null);
+      }
+      setAddBackendDialogOpen(open);
+      if (open) setRouteTarget(null);
+      else setSavedBackendError(null);
+    },
+    [setAddPrefill],
+  );
+  useEffect(() => {
+    if (addPrefill === null) return;
+    setSavedBackendMode("remote");
+    setSavedBackendHost(addPrefill.host ?? "");
+    setSavedBackendPairingCode("");
+    setSavedBackendError(null);
+  }, [addPrefill]);
   const [removingSavedEnvironmentId, setRemovingSavedEnvironmentId] =
     useState<EnvironmentId | null>(null);
   const [isUpdatingDesktopServerExposure, setIsUpdatingDesktopServerExposure] = useState(false);
@@ -2689,9 +2705,10 @@ export function ConnectionsSettings() {
       return;
     }
 
+    const expectedEnvironmentId = routeTarget?.environmentId ?? addPrefill?.environmentId;
     const result = await connectPairing({
       ...remotePairingInput,
-      ...(routeTarget ? { expectedEnvironmentId: routeTarget.environmentId } : {}),
+      ...(expectedEnvironmentId === undefined ? {} : { expectedEnvironmentId }),
     });
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
@@ -2718,14 +2735,21 @@ export function ConnectionsSettings() {
             title: "Route added",
             description: `${routeTarget.label} now has another way to connect.`,
           }
-        : {
-            type: "success",
-            title: "Backend added",
-            description: "The environment is saved and will reconnect on app startup.",
-          },
+        : addPrefill
+          ? {
+              type: "success",
+              title: `${addPrefill.label} added`,
+              description: "The environment is saved and will reconnect on app startup.",
+            }
+          : {
+              type: "success",
+              title: "Backend added",
+              description: "The environment is saved and will reconnect on app startup.",
+            },
     );
     setIsAddingSavedBackend(false);
   }, [
+    addPrefill,
     routeTarget,
     connectPairing,
     connectSavedBackendSshTarget,
@@ -4127,7 +4151,10 @@ export function ConnectionsSettings() {
             {savedServerUpdateTargets.length > 0 ? (
               <ServerUpdatesAction targets={savedServerUpdateTargets} variant="ghost-muted" />
             ) : null}
-            <Dialog open={addBackendDialogOpen} onOpenChange={handleAddBackendDialogOpenChange}>
+            <Dialog
+              open={addBackendDialogOpen || addPrefill !== null}
+              onOpenChange={handleAddBackendDialogOpenChange}
+            >
               <Tooltip>
                 <TooltipTrigger
                   render={
@@ -4146,12 +4173,18 @@ export function ConnectionsSettings() {
               <DialogPopup className="max-h-[80dvh] sm:max-w-3xl">
                 <DialogHeader>
                   <DialogTitle>
-                    {routeTarget ? `Add a route to ${routeTarget.label}` : "Add Environment"}
+                    {routeTarget
+                      ? `Add a route to ${routeTarget.label}`
+                      : addPrefill
+                        ? `Add ${addPrefill.label}`
+                        : "Add Environment"}
                   </DialogTitle>
                   <DialogDescription>
                     {routeTarget
                       ? "Pair this machine again over another address, such as its Tailscale name. It joins the existing routes instead of adding a second machine."
-                      : "Pair another environment to this client."}
+                      : addPrefill
+                        ? `Enter a pairing code for ${addPrefill.label} to add it to this client.`
+                        : "Pair another environment to this client."}
                   </DialogDescription>
                 </DialogHeader>
                 <DialogPanel>
@@ -4202,6 +4235,14 @@ export function ConnectionsSettings() {
           savedEnvironments={savedEnvironments}
         />
       </SettingsSection>
+      {peerLinkHosts.map((environment, index) => (
+        <LinkedEnvironmentsSettings
+          key={environment.environmentId}
+          environmentId={environment.environmentId}
+          environmentLabel={peerLinkHosts.length > 1 ? environment.label : null}
+          isSearchTarget={index === 0}
+        />
+      ))}
       {hasCloudPublicConfig() ? (
         <RemoveT3ConnectEnvironmentDialog
           environmentLabel={pendingT3ConnectRemoval?.label ?? null}

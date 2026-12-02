@@ -5,6 +5,7 @@ import {
   ThreadId,
   type OrchestrationV2ShellSnapshot,
 } from "@t3tools/contracts";
+import { threadKey } from "./entities.ts";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
@@ -12,7 +13,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
-import { createEnvironmentThreadShellAtoms } from "./threadShell.ts";
+import { createEnvironmentThreadShellAtoms, movedThreadCopyKeys } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
 const remoteEnvironmentId = EnvironmentId.make("remote-environment-v2");
@@ -255,5 +256,26 @@ describe("v2 thread shell lists", () => {
       disposeList();
       harness.registry.dispose();
     }
+  });
+  it("hides a departed source only when its continuation is listed", () => {
+    const sourceThreadId = ThreadId.make("thread-moved-source");
+    const destinationThreadId = ThreadId.make("thread-moved-destination");
+    const source = {
+      environmentId,
+      id: sourceThreadId,
+      handoff: {
+        state: "departed" as const,
+        handoffId: "handoff-1",
+        environmentId: remoteEnvironmentId,
+        label: "Remote",
+        threadId: destinationThreadId,
+      },
+    };
+    const destination = { environmentId: remoteEnvironmentId, id: destinationThreadId };
+
+    expect(movedThreadCopyKeys([source])).toEqual(new Set());
+    expect(movedThreadCopyKeys([source, destination])).toEqual(
+      new Set([threadKey({ environmentId, threadId: sourceThreadId })]),
+    );
   });
 });

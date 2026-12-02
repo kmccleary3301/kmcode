@@ -16,7 +16,7 @@ layer("083_ProjectionProjectsTrackedFolders", (it) => {
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
 
-        yield* runMigrations({ toMigrationInclusive: 82 });
+        yield* runMigrations({ toMigrationInclusive: 74 });
         yield* sql`
         INSERT INTO projection_projects (
           project_id, title, workspace_root, scripts_json, created_at, updated_at
@@ -24,7 +24,7 @@ layer("083_ProjectionProjectsTrackedFolders", (it) => {
           'project-1', 'Existing project', '/workspace', '[]', '2026-12-01', '2026-12-01'
         )
       `;
-        yield* runMigrations({ toMigrationInclusive: 83 });
+        yield* runMigrations({ toMigrationInclusive: 75 });
 
         const [project] = yield* sql<{
           readonly project_id: string;

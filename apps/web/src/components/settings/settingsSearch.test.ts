@@ -149,6 +149,17 @@ describe("searchSettings", () => {
     });
   });
 
+  it("finds linked environment management in Connections", () => {
+    expect(searchSettings("linked environments")[0]).toMatchObject({
+      id: "linked-environments",
+      to: "/settings/connections",
+    });
+    expect(searchSettings("enable linked environments")[0]).toMatchObject({
+      id: "linked-environments",
+      to: "/settings/connections",
+    });
+  });
+
   it("hides settings whose controls are unavailable", () => {
     const available = filterAvailableSettingsSearchItems({
       hasCloudPublicConfig: false,

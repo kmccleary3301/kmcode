@@ -7,6 +7,7 @@ import ChatView from "./ChatView";
 import { resolveDraftPromotionNavigationTarget, threadHasStarted } from "./ChatView.logic";
 import { waitForDraftHeroTransition } from "./chat/draftHeroTransition";
 import { SidebarInset } from "./ui/sidebar";
+import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
 import {
   finalizePromotedDraftThreadByRef,
   markPromotedDraftThreadByRef,
@@ -55,6 +56,7 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     : null;
   const serverThreadRef: ScopedThreadRef | null =
     target.kind === "server" ? target.threadRef : (draftSession?.promotedTo ?? inferredThreadRef);
+  const overlayThreadKey = serverThreadRef ? scopedThreadKey(serverThreadRef) : null;
   const serverThread = useThreadShell(serverThreadRef);
   const backgroundSubmissionPending = useBackgroundDraftSubmissionPending(
     target.kind === "draft" ? serverThreadRef : null,
@@ -113,6 +115,10 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   const serverThreadStarted = threadHasStarted(serverThreadShell);
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
+  useEffect(() => {
+    retainThreadOverlaysForThread(overlayThreadKey);
+    return () => retainThreadOverlaysForThread(null);
+  }, [overlayThreadKey]);
   useEffect(() => {
     if (!inferredThreadRef || draftSession?.promotedTo) {
       return;

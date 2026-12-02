@@ -82,6 +82,8 @@ export interface IssuedBearerSession {
  */
 const MCP_CLIENT_SUBJECT = "mcp-client";
 const MCP_CLIENT_SESSION_TTL = Duration.days(30);
+const PEER_LINK_RENEWAL_STEP = Duration.days(1);
+const MCP_PEER_LINK_APPROVAL_SUBJECT_PREFIX = "mcp-approval:peer-link:";
 
 export const mcpClientScopes = (
   access: AuthMcpClientAccess,
@@ -101,7 +103,12 @@ export interface McpClientSession {
   readonly sessionId: AuthSessionId;
   readonly label: string;
   readonly access: AuthMcpClientAccess;
+  readonly peerLink: boolean;
+  readonly linkExpiresAt?: DateTime.Utc;
 }
+
+export const clientSessionLabel = (client: AuthClientMetadata | undefined) =>
+  client?.label?.trim() || client?.browser || "T3 Code client";
 
 export interface AuthenticatedSession {
   readonly sessionId: AuthSessionId;
@@ -560,10 +567,14 @@ export class EnvironmentAuth extends Context.Service<
     readonly authenticateMcpClient: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<McpClientSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    readonly revokeMcpClientAccessToken: (
+      token: string | undefined,
+    ) => Effect.Effect<void, ServerAuthInternalError>;
     readonly issueMcpClientSession: (input: {
       readonly label: string;
       readonly access: AuthMcpClientAccess;
       readonly client: AuthClientMetadata;
+      readonly peerLink: boolean;
     }) => Effect.Effect<
       {
         readonly sessionId: AuthSessionId;
@@ -581,6 +592,7 @@ export class EnvironmentAuth extends Context.Service<
     readonly consumeMcpApprovalCode: (
       code: string,
       access: AuthMcpClientAccess,
+      peerLink?: boolean,
     ) => Effect.Effect<void, ServerAuthMcpApprovalCodeError | ServerAuthInternalError>;
     /** A browser cookie session only; a bearer header never counts as one. */
     readonly authenticateBrowserSession: (
@@ -881,6 +893,7 @@ export const make = Effect.gen(function* () {
       readonly proofKeyThumbprint?: string;
       readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
       readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
+      readonly allowedSubject?: string;
     },
   ): Effect.Effect<
     ResolvedBootstrapGrant,
@@ -899,6 +912,10 @@ export const make = Effect.gen(function* () {
     }
     return sessions.verify(credential).pipe(
       mapSessionVerificationErrors,
+      Effect.filterOrFail(
+        () => input?.allowedSubject === undefined,
+        () => new ServerAuthInvalidCredentialError({}),
+      ),
       Effect.filterOrFail(
         (session) =>
           input?.requiredScopes === undefined ||
@@ -1102,12 +1119,28 @@ export const make = Effect.gen(function* () {
       Effect.withSpan("EnvironmentAuth.revokeOtherSessionsExcept"),
     );
 
-  const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) =>
-    issuePairingCredentialForSubject({
-      scopes: input?.scopes ?? AuthStandardClientScopes,
-      subject: "one-time-token",
+  const issuePairingCredential: EnvironmentAuth["Service"]["issuePairingCredential"] = (input) => {
+    const access = input?.access;
+    const peerLink = input?.purpose === "peer-link" && access !== undefined;
+    return createPairingLink({
+      scopes:
+        access === undefined
+          ? (input?.scopes ?? AuthStandardClientScopes)
+          : mcpClientScopes(access),
+      subject: peerLink ? `${MCP_PEER_LINK_APPROVAL_SUBJECT_PREFIX}${access}` : "one-time-token",
       ...(input?.label ? { label: input.label } : {}),
-    }).pipe(Effect.withSpan("EnvironmentAuth.issuePairingCredential"));
+    }).pipe(
+      Effect.map((issued) => ({
+        id: issued.id,
+        credential: issued.credential,
+        ...(issued.label ? { label: issued.label } : {}),
+        expiresAt: issued.expiresAt,
+        ...(access === undefined ? {} : { access }),
+        ...(peerLink ? { purpose: "peer-link" as const } : {}),
+      })),
+      Effect.withSpan("EnvironmentAuth.issuePairingCredential"),
+    );
+  };
 
   const issueStartupPairingCredential: EnvironmentAuth["Service"]["issueStartupPairingCredential"] =
     () => {
@@ -1222,29 +1255,75 @@ export const make = Effect.gen(function* () {
       return yield* authenticateRequest(request);
     });
 
+  const renewPeerLinkSession = (
+    sessionId: AuthSessionId,
+    expiresAt: DateTime.Utc,
+  ): Effect.Effect<DateTime.Utc, ServerAuthInvalidCredentialError | ServerAuthInternalError> =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const renewedUntil = DateTime.add(now, {
+        milliseconds: Duration.toMillis(MCP_CLIENT_SESSION_TTL),
+      });
+      if (Duration.isLessThan(DateTime.distance(expiresAt, renewedUntil), PEER_LINK_RENEWAL_STEP)) {
+        return expiresAt;
+      }
+      const current = yield* sessions
+        .extend(sessionId, renewedUntil, PEER_LINK_RENEWAL_STEP)
+        .pipe(mapSessionVerificationErrors);
+      if (Option.isNone(current)) {
+        return yield* new ServerAuthInvalidCredentialError({
+          diagnostic: "The peer link session ended before it could be renewed.",
+        });
+      }
+      return current.value;
+    });
+
   const authenticateMcpClient: EnvironmentAuth["Service"]["authenticateMcpClient"] = (request) => {
     const token = parseBearerToken(request);
     if (token === null) return Effect.fail(new ServerAuthMissingCredentialError({}));
     return sessions.verify(token).pipe(
       mapSessionVerificationErrors,
       Effect.flatMap((session) =>
-        session.subject === MCP_CLIENT_SUBJECT && session.method === "bearer-access-token"
-          ? Effect.succeed({
-              sessionId: session.sessionId,
-              label: session.client.label ?? "MCP client",
-              access: session.scopes.includes(AuthOrchestrationOperateScope)
-                ? (session.runtimeModeCeiling ?? "approval-required")
-                : "read-only",
-            } satisfies McpClientSession)
-          : Effect.fail(
-              new ServerAuthInvalidCredentialError({
-                diagnostic: "Only MCP client sessions are accepted here.",
-              }),
-            ),
+        Effect.gen(function* () {
+          if (session.subject !== MCP_CLIENT_SUBJECT || session.method !== "bearer-access-token") {
+            return yield* new ServerAuthInvalidCredentialError({
+              diagnostic: "Only MCP client sessions are accepted here.",
+            });
+          }
+          const linkExpiresAt =
+            session.peerLink === true && session.expiresAt !== undefined
+              ? yield* renewPeerLinkSession(session.sessionId, DateTime.toUtc(session.expiresAt))
+              : undefined;
+          return {
+            sessionId: session.sessionId,
+            label: session.client.label ?? "MCP client",
+            access: session.scopes.includes(AuthOrchestrationOperateScope)
+              ? (session.runtimeModeCeiling ?? "approval-required")
+              : "read-only",
+            peerLink: session.peerLink === true,
+            ...(linkExpiresAt === undefined ? {} : { linkExpiresAt }),
+          } satisfies McpClientSession;
+        }),
       ),
       Effect.withSpan("EnvironmentAuth.authenticateMcpClient"),
     );
   };
+
+  const revokeMcpClientAccessToken: EnvironmentAuth["Service"]["revokeMcpClientAccessToken"] = (
+    token,
+  ) =>
+    token === undefined
+      ? Effect.void
+      : sessions.verify(token).pipe(
+          mapSessionVerificationErrors,
+          Effect.flatMap((session) =>
+            session.subject === MCP_CLIENT_SUBJECT && session.method === "bearer-access-token"
+              ? revokeSession(session.sessionId).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Effect.catchIf(isServerAuthCredentialError, () => Effect.void),
+          Effect.withSpan("EnvironmentAuth.revokeMcpClientAccessToken"),
+        );
 
   const issueMcpClientSession: EnvironmentAuth["Service"]["issueMcpClientSession"] = (input) =>
     sessions
@@ -1255,6 +1334,7 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         client: { ...input.client, label: input.label, deviceType: "bot" },
+        peerLink: input.peerLink,
       })
       .pipe(
         Effect.map((issued) => ({
@@ -1286,9 +1366,13 @@ export const make = Effect.gen(function* () {
   const consumeMcpApprovalCode: EnvironmentAuth["Service"]["consumeMcpApprovalCode"] = (
     code,
     access,
+    peerLink,
   ) =>
     // No proof key: a code bound to a T3 Connect client's key fails without being spent.
-    resolveBootstrapGrant(code.trim(), { requiredScopes: mcpClientScopes(access) }).pipe(
+    resolveBootstrapGrant(code.trim(), {
+      requiredScopes: mcpClientScopes(access),
+      ...(peerLink ? { allowedSubject: `${MCP_PEER_LINK_APPROVAL_SUBJECT_PREFIX}${access}` } : {}),
+    }).pipe(
       Effect.catchTags({
         ServerAuthInvalidCredentialError: () =>
           Effect.fail(new ServerAuthMcpApprovalCodeError({ reason: "unknown_or_used" })),
@@ -1326,6 +1410,7 @@ export const make = Effect.gen(function* () {
     issueWebSocketTicket,
     issueStartupPairingUrl,
     authenticateMcpClient,
+    revokeMcpClientAccessToken,
     issueMcpClientSession,
     consumeMcpApprovalCode,
     authenticateBrowserSession,

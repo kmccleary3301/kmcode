@@ -6,12 +6,19 @@ import type {
   OrchestrationV2StoredEvent,
   OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as Schema from "effect/Schema";
 
 import {
   archivedShellStreamItemFromThreadShell,
@@ -572,6 +579,54 @@ describe("skipUnchangedThreadShells", () => {
         updated(6, shell("a", { updatedAt: at(5_300), itemCount: 2, visibleItemCount: 2 })),
       ]);
       expect(sent).toEqual([1, 3, 5, 6]);
+    }),
+  );
+
+  it.effect("resends when linked-origin, delegated-parent, or handoff state changes", () =>
+    Effect.gen(function* () {
+      const linkedOriginSessionId =
+        yield* Schema.decodeUnknownEffect(TrimmedNonEmptyString)("session:shell-stream");
+      const environmentId = EnvironmentId.make("environment:shell-stream");
+      const linkedOrigin = {
+        sessionId: linkedOriginSessionId,
+        label: "Linked environment",
+      };
+      const delegatedFrom = {
+        environmentId,
+        threadId: ThreadId.make("thread:shell-parent"),
+        title: "Parent thread",
+      };
+      const handoffId =
+        yield* Schema.decodeUnknownEffect(TrimmedNonEmptyString)("handoff:shell-stream");
+      const sent = yield* run([
+        updated(
+          1,
+          shell("a", {
+            linkOrigin: linkedOrigin,
+            delegatedFrom,
+            handoff: {
+              state: "pending",
+              handoffId,
+              environmentId,
+              label: "Linked environment",
+            },
+          }),
+        ),
+        updated(
+          2,
+          shell("a", {
+            linkOrigin: { ...linkedOrigin, adopted: true },
+            delegatedFrom,
+            handoff: {
+              state: "departing",
+              handoffId,
+              environmentId,
+              label: "Linked environment",
+            },
+          }),
+        ),
+      ]);
+      expect(sent).toEqual([1, 2]);
     }),
   );
 

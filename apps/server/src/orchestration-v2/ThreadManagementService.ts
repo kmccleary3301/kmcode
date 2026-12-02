@@ -15,6 +15,7 @@ import {
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2LinkedSender,
   type OrchestrationV2Run,
   OrchestrationV2ForceStopThreadError,
   type OrchestrationV2ForceStopThreadInput,
@@ -30,6 +31,7 @@ import {
   ProviderInstanceId,
   resolveProjectProviderInstanceEnabled,
   RunId,
+  isOrchestrationV2WorkActive,
   type ScheduledTaskId,
   ThreadId,
   type TurnItemId,
@@ -52,6 +54,7 @@ import * as DispatchModeLimit from "./DispatchModeLimit.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import { delegatedTaskProgress } from "./SubagentProjection.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { projectTurnItemForDetail } from "./WireProjection.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
@@ -104,6 +107,9 @@ export function existingThreadIdsForCommand(
     case "delegated_task.wake-policy":
     case "delegated_task.completion-delivery.acknowledge":
     case "delegated_task.completion-delivery.dispose":
+    case "delegated_task.remote.request":
+    case "delegated_task.remote.complete":
+    case "delegated_task.remote.stop":
       return [command.parentThreadId];
     case "thread.created.record":
       return command.parentThreadId === command.targetThreadId
@@ -126,6 +132,7 @@ export interface ThreadManagementSendInput {
   readonly messageId: MessageId;
   readonly scheduledTaskId?: ScheduledTaskId;
   readonly senderThreadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly outputSchema?: Readonly<Record<string, Schema.Json>>;
@@ -154,12 +161,14 @@ export interface ThreadManagementWaitInput {
   readonly runId?: RunId;
   readonly timeoutMs: number;
   readonly untilOutput?: boolean;
+  readonly untilDelegatedWorkSettled?: boolean;
 }
 
 export interface ThreadManagementWaitResult {
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run | null;
   readonly timedOut: boolean;
+  readonly resultRun?: OrchestrationV2Run;
 }
 
 export interface ThreadManagementInterruptInput {
@@ -803,6 +812,7 @@ const make = Effect.gen(function* () {
         messageId: input.messageId,
         ...(input.scheduledTaskId === undefined ? {} : { scheduledTaskId: input.scheduledTaskId }),
         ...(input.senderThreadId === undefined ? {} : { senderThreadId: input.senderThreadId }),
+        ...(input.linkedSender === undefined ? {} : { linkedSender: input.linkedSender }),
         text: input.text,
         attachments: input.attachments,
         ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
@@ -945,8 +955,66 @@ const make = Effect.gen(function* () {
       if (selectedRun === undefined) {
         return { threadId: input.threadId, run: null, timedOut: false };
       }
+
+      const waitForDelegatedWork = (run: OrchestrationV2Run) =>
+        Effect.gen(function* () {
+          const fields = ["runs", "messages", "subagents", "providerThreads"] as const;
+          const readProgress = () =>
+            getProjectThreadRecords(input, fields).pipe(
+              Effect.map((projection) => ({
+                projection,
+                progress: delegatedTaskProgress(projection),
+              })),
+            );
+          const settled = (progress: { readonly resultRun: OrchestrationV2Run | undefined }) => ({
+            threadId: input.threadId,
+            run,
+            timedOut: false,
+            ...(progress.resultRun === undefined || progress.resultRun.id === run.id
+              ? {}
+              : { resultRun: progress.resultRun }),
+          });
+          const current = yield* readProgress();
+          const hasPendingDelegatedWork = current.projection.subagents.some(
+            (task) =>
+              isOrchestrationV2WorkActive(task.status) ||
+              task.completionDelivery?.state === "pending" ||
+              task.completionDelivery?.state === "claimed",
+          );
+          if (!hasPendingDelegatedWork || current.progress.state === "result_available") {
+            return settled(current.progress);
+          }
+
+          const waited = yield* Stream.merge(
+            orchestrator.streamStoredEventsFrom({
+              threadId: input.threadId,
+              afterSequence,
+              eventType: "subagent.updated",
+            }),
+            orchestrator.streamStoredEventsFrom({
+              threadId: input.threadId,
+              afterSequence,
+              eventType: "run.updated",
+            }),
+          ).pipe(
+            Stream.mapError(loadError),
+            Stream.mapEffect(readProgress),
+            Stream.filter(({ progress }) => progress.state === "result_available"),
+            Stream.runHead,
+            Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
+          );
+          const progress = Option.flatten(waited);
+          if (Option.isSome(progress)) return settled(progress.value.progress);
+          const latest = yield* readProgress();
+          return latest.progress.state === "result_available"
+            ? settled(latest.progress)
+            : { threadId: input.threadId, run, timedOut: true };
+        });
+
       if (isSatisfied(selectedRun)) {
-        return { threadId: input.threadId, run: selectedRun, timedOut: false };
+        return input.untilDelegatedWorkSettled === true
+          ? yield* waitForDelegatedWork(selectedRun)
+          : { threadId: input.threadId, run: selectedRun, timedOut: false };
       }
 
       // Re-read the run only when the thread records a run update or its
@@ -998,9 +1066,11 @@ const make = Effect.gen(function* () {
         Stream.runHead,
         Effect.timeoutOption(Duration.millis(Math.max(1, input.timeoutMs))),
       );
-      const waited = Option.flatten(yield* wait);
-      if (Option.isSome(waited)) {
-        return { threadId: input.threadId, run: waited.value, timedOut: false };
+      const waitedRun = Option.flatten(yield* wait);
+      if (Option.isSome(waitedRun)) {
+        return input.untilDelegatedWorkSettled === true
+          ? yield* waitForDelegatedWork(waitedRun.value)
+          : { threadId: input.threadId, run: waitedRun.value, timedOut: false };
       }
       const current = yield* getProjectThreadRecords(input, ["runs"], { runIds: [selectedRun.id] });
       const run = current.runs.find((candidate) => candidate.id === selectedRun.id);
@@ -1013,6 +1083,9 @@ const make = Effect.gen(function* () {
       // The run may have reached a terminal status while the timeout was
       // winning the race; the final projection read decides what actually
       // happened, so only a still-active run counts as timed out.
+      if (input.untilDelegatedWorkSettled === true && isSatisfied(run)) {
+        return yield* waitForDelegatedWork(run);
+      }
       return { threadId: input.threadId, run, timedOut: !isSatisfied(run) };
     });
 
@@ -1068,6 +1141,15 @@ const make = Effect.gen(function* () {
             readonly status: ThreadManagementTerminalRunStatus;
           },
         } as const;
+      }
+      if (explicitRun?.status === "queued") {
+        const dispatch = yield* orchestrator.dispatch({
+          type: "queued-run.cancel",
+          commandId: input.commandId,
+          threadId: input.threadId,
+          runId: explicitRun.id,
+        });
+        return { type: "interrupt_requested", run: explicitRun, dispatch };
       }
       const interruptibleRun = latestActiveRun(target);
       if (interruptibleRun === undefined) {
@@ -1342,6 +1424,38 @@ const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const { subagents } = yield* orchestrator.getThreadRecords(threadId, ["subagents"]);
           const tasksByChildThread = new Map<ThreadId, Array<(typeof subagents)[number]>>();
+          for (const task of subagents) {
+            if (
+              task.origin !== "app_owned" ||
+              task.childThreadId !== null ||
+              task.remoteChild === undefined ||
+              visitedTasks.has(task.id)
+            ) {
+              continue;
+            }
+            visitedTasks.add(task.id);
+            const commandId = CommandId.make(`${input.commandId}:stop:${task.id}`);
+            yield* dispatch(
+              task.result === null
+                ? {
+                    type: "delegated_task.remote.complete",
+                    commandId,
+                    parentThreadId: input.threadId,
+                    taskId: task.id,
+                    status: "interrupted",
+                    result:
+                      input.reason === undefined
+                        ? "Stopped with its parent."
+                        : `Stopped with its parent: ${input.reason}`,
+                  }
+                : {
+                    type: "delegated_task.remote.stop",
+                    commandId,
+                    parentThreadId: input.threadId,
+                    taskId: task.id,
+                  },
+            ).pipe(Effect.catch(recordFailure));
+          }
           for (const task of subagents) {
             if (
               task.origin !== "app_owned" ||

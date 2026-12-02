@@ -53,6 +53,7 @@ import {
   stopPortForward,
   useListeningPorts,
 } from "../../state/portForwarding";
+import { portForwardHostForDiscoveredServer } from "../../state/portForwards";
 import { listenerIdentityKey } from "../../state/portForwardingPolicy";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
@@ -92,10 +93,6 @@ export function parsePortNumber(value: string): number | null {
 
 export function formatLoopbackUrl(host: PortForwardHost, port: number): string {
   return `http://${host === "::1" ? "[::1]" : host}:${port}`;
-}
-
-function portForwardHostForDiscoveredServer(host: string): PortForwardHost {
-  return host === "127.0.0.1" || host === "::1" ? host : "localhost";
 }
 
 export function PortsView({ threadRef }: PortsViewProps) {

@@ -122,6 +122,11 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "./mcpApps/McpSignIn.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
@@ -576,6 +581,20 @@ const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.workflowsGetDefinition,
   WS_METHODS.workflowsSaveDefinition,
   WS_METHODS.workflowsDeleteDefinition,
+  WS_METHODS.peerLinksList,
+  WS_METHODS.peerLinksNames,
+  WS_METHODS.peerLinksLink,
+  WS_METHODS.peerLinksUnlink,
+  WS_METHODS.peerLinksSubscribeThread,
+  WS_METHODS.peerLinksThreadHistoryPage,
+  WS_METHODS.peerLinksThreadItem,
+  WS_METHODS.peerLinksPairClient,
+  WS_METHODS.peerLinksPairLink,
+  WS_METHODS.peerLinksAnswerRequest,
+  WS_METHODS.threadHandoffOptions,
+  WS_METHODS.threadHandoffStart,
+  WS_METHODS.threadHandoffAdopt,
+  WS_METHODS.threadHandoffCancel,
 );
 // When a resuming client's cursor is more than this many events behind the
 // current head, skip the per-event catch-up replay and send a fresh shell
@@ -3272,6 +3291,138 @@ const layerWsRpc = (
       return handlers;
     }),
   );
+const layerPeerLinksRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>
+  Layer.mergeAll(
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksList,
+      Effect.gen(function* () {
+        const peerLinks = yield* PeerLinks.PeerLinks;
+        return (_input: {}) => peerLinks.list.pipe(Effect.map((links) => ({ links })));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksNames,
+      Effect.gen(function* () {
+        const peerLinks = yield* PeerLinks.PeerLinks;
+        return (_input: {}) => peerLinks.names.pipe(Effect.map((links) => ({ links })));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksLink,
+      Effect.gen(function* () {
+        const peerLinks = yield* PeerLinks.PeerLinks;
+        return (input: Parameters<typeof peerLinks.link>[0]) => peerLinks.link(input);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksUnlink,
+      Effect.gen(function* () {
+        const peerLinks = yield* PeerLinks.PeerLinks;
+        return (input: { readonly environmentId: Parameters<typeof peerLinks.unlink>[0] }) =>
+          peerLinks.unlink(input.environmentId);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksSubscribeThread,
+      Effect.gen(function* () {
+        const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
+        return (input: Parameters<typeof peerThreadRelay.subscribe>[0]) =>
+          peerThreadRelay.subscribe(input);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksThreadHistoryPage,
+      Effect.gen(function* () {
+        const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
+        return (input: Parameters<typeof peerThreadRelay.historyPage>[0]) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(peerThreadRelay.historyPage(input)),
+          );
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksThreadItem,
+      Effect.gen(function* () {
+        const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
+        return (input: Parameters<typeof peerThreadRelay.item>[0]) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(peerThreadRelay.item(input)),
+          );
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksPairClient,
+      Effect.gen(function* () {
+        const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+        return (input: Parameters<typeof peerClientPairing.request>[0]) =>
+          peerClientPairing.request(input, currentSession);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksPairLink,
+      Effect.gen(function* () {
+        const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
+        return (input: Parameters<typeof peerClientPairing.requestForLink>[0]) =>
+          peerClientPairing.requestForLink(input, currentSession);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.peerLinksAnswerRequest,
+      Effect.gen(function* () {
+        const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
+        return (input: Parameters<typeof peerLinkRequests.answer>[0]) =>
+          Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+            Effect.andThen(peerLinkRequests.answer(input)),
+          );
+      }),
+    ),
+  );
+
+const layerThreadHandoffRpc = Layer.mergeAll(
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.threadHandoffOptions,
+    Effect.gen(function* () {
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      return (input: { readonly threadId: ThreadId }) =>
+        Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+          Effect.andThen(threadHandoff.options(input.threadId)),
+          Effect.map((options) => ({ options })),
+        );
+    }),
+  ),
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.threadHandoffStart,
+    Effect.gen(function* () {
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      return (input: Parameters<typeof threadHandoff.start>[0]) =>
+        Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+          Effect.andThen(threadHandoff.start(input)),
+        );
+    }),
+  ),
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.threadHandoffAdopt,
+    Effect.gen(function* () {
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      return (input: { readonly threadId: ThreadId }) =>
+        Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+          Effect.andThen(threadHandoff.adopt(input.threadId)),
+          Effect.as({}),
+        );
+    }),
+  ),
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.threadHandoffCancel,
+    Effect.gen(function* () {
+      const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
+      return (input: Parameters<typeof threadHandoff.cancel>[0]) =>
+        Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
+          Effect.andThen(threadHandoff.cancel(input)),
+          Effect.as({}),
+        );
+    }),
+  ),
+);
 
 // Aperture and workflow handlers are provided per handler to keep the remaining group below
 // effect-tsgo's requirements-inference limit for the WebSocket server layer.
@@ -3531,6 +3682,8 @@ export const layer = Layer.unwrap(
                 serverBrowser,
                 hostHealth,
               ),
+              layerPeerLinksRpc(session),
+              layerThreadHandoffRpc,
               layerApertureRpc,
               layerWorkflowRpc(session.sessionId),
             ).pipe(

@@ -210,6 +210,9 @@ export function summarizeT3ToolCalls(
           : phrase("Waited on", "wait on", targets);
       break;
     }
+    case "thread-import":
+      label = phrase("Imported", "import", quantity(selected.length, "thread"));
+      break;
     case "thread-list":
       label = phrase("Listed", "list", `threads ${times}`);
       break;
@@ -387,6 +390,15 @@ export function summarizeT3ToolCalls(
       break;
     case "environment-update":
       label = phrase("Updated", "update", `environment preferences ${times}`);
+      break;
+    case "environment-links":
+      label = phrase("Listed", "list", `linked environments ${times}`);
+      break;
+    case "environment-link":
+      label = phrase("Asked to link", "ask to link", quantity(selected.length, "environment"));
+      break;
+    case "environment-unlink":
+      label = phrase("Forgot", "forget", quantity(selected.length, "linked environment"));
       break;
     case "attachment-prepare":
       label = phrase(

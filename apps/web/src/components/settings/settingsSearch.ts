@@ -983,6 +983,14 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["add pair backend host code ssh config agent tunnel saved t3 connect"],
   },
   {
+    id: "linked-environments",
+    title: "Linked environments",
+    to: "/settings/connections",
+    searchTerms: [
+      "agents links pair another machine linked environment access revoke renew enable toggle on off",
+    ],
+  },
+  {
     id: "load-balancing",
     title: "Load balancing",
     to: "/settings/connections",

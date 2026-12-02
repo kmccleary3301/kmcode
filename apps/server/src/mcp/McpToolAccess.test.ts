@@ -23,6 +23,8 @@ const supervisedThreadId = ThreadId.make("thread:supervised");
 const planThreadId = ThreadId.make("thread:plan");
 const fullAccessThreadId = ThreadId.make("thread:full-access");
 const endedThreadId = ThreadId.make("thread:ended");
+const linkedThreadId = ThreadId.make("thread:linked");
+const linkedOrigin = { sessionId: "session", label: "Claude Code", access: "auto" } as const;
 
 const shells = new Map([
   [supervisedThreadId, liveThreadShell(supervisedThreadId, { runtimeMode: "approval-required" })],
@@ -32,6 +34,10 @@ const shells = new Map([
   ],
   [fullAccessThreadId, liveThreadShell(fullAccessThreadId)],
   [endedThreadId, liveThreadShell(endedThreadId, { activeRunId: null })],
+  [
+    linkedThreadId,
+    { ...liveThreadShell(linkedThreadId, { runtimeMode: "auto" }), linkOrigin: linkedOrigin },
+  ],
 ]);
 
 const threadCaller = (threadId: ThreadId): McpInvocationContext.McpInvocationScope => ({
@@ -112,7 +118,13 @@ const probeHandlers: McpToolAccess.Handlers<typeof ProbeToolkit.tools> = {
   ),
   starts_threads: McpToolAccess.startsThreads(
     (input) => input,
-    (_, modes) => Effect.succeed({ ran: `${modes.runtimeMode}/${modes.interactionMode}` }),
+    (_, modes) =>
+      Effect.succeed({
+        ran: `${modes.runtimeMode}/${modes.interactionMode}${
+          modes.linkOrigin === undefined ? "" : `/${modes.linkOrigin.sessionId}`
+        }`,
+      }),
+    "stamped",
   ),
   writes_environment: McpToolAccess.writesEnvironment(() => ran),
 };
@@ -194,6 +206,10 @@ const ended = threadCaller(endedThreadId);
 const supervisedClient = clientCaller("approval-required");
 const fullAccessClient = clientCaller("full-access");
 const readOnlyClient = clientCaller("read-only");
+const linkedClient: McpInvocationContext.McpInvocationScope = {
+  ...clientCaller("auto"),
+  client: { sessionId: "session", label: "Claude Code", access: "auto", linked: true },
+};
 // A live full-access thread whose credential may use its browser but not control threads.
 const previewOnly = { ...fullAccess, capabilities: new Set(["preview"] as const) };
 
@@ -220,6 +236,7 @@ it.effect.each([
   ["writes", supervised, {}, "ran"],
   ["writes", ended, {}, "parent_not_active"],
   ["writes", supervisedClient, {}, "ran"],
+  ["writes", linkedClient, {}, "capability_denied"],
   // Uploads, scheduled tasks, projects and settings need a credential that controls threads.
   ["writes", previewOnly, {}, "capability_denied"],
   ["writes_environment", previewOnly, {}, "capability_denied"],
@@ -245,6 +262,9 @@ it.effect.each([
   ],
   // A thread that does not exist is the tool's to report.
   ["writes_threads", supervised, { threadId: "thread:missing" }, "ran"],
+  ["writes_threads", linkedClient, { threadId: supervisedThreadId }, "capability_denied"],
+  ["writes_threads", linkedClient, { threadId: linkedThreadId }, "ran"],
+  ["writes_threads", linkedClient, { threadId: fullAccessThreadId }, "capability_denied"],
 
   // Starting a thread: the caller's own modes or narrower.
   ["starts_threads", supervised, {}, "approval-required/default"],
@@ -256,6 +276,7 @@ it.effect.each([
   ["starts_threads", supervisedClient, {}, "approval-required/default"],
   ["starts_threads", supervisedClient, { runtimeMode: "auto" }, "runtime_mode_escalation_denied"],
   ["starts_threads", fullAccessClient, { runtimeMode: "full-access" }, "full-access/default"],
+  ["starts_threads", linkedClient, {}, "auto/default/session"],
 
   // Projects and environment settings need full access.
   ["writes_environment", fullAccess, {}, "ran"],
@@ -263,6 +284,7 @@ it.effect.each([
   ["writes_environment", plan, {}, "capability_denied"],
   ["writes_environment", fullAccessClient, {}, "ran"],
   ["writes_environment", supervisedClient, {}, "capability_denied"],
+  ["writes_environment", linkedClient, {}, "capability_denied"],
 ] as const)("%s from %o with %o: %s", ([tool, scope, args, expected]) =>
   call(tool, scope, args).pipe(
     Effect.map((outcome) => expect(outcome).toBe(expected)),

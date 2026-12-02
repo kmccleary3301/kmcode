@@ -8,6 +8,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as Crypto from "effect/Crypto";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
@@ -15,8 +16,10 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { outputRequestProblem } from "../../../orchestration-v2/runOutput.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
-import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as ThreadImportService from "../../../orchestration-v2/ThreadImportService.ts";
+import * as HandoffImport from "../../../peer/handoff/HandoffImport.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
 import { mutateProjectWithClone } from "../../../project/ProjectMutation.ts";
@@ -27,6 +30,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as OrchestratorMcpService from "../../OrchestratorMcpService.ts";
+import * as DelegatedTaskModes from "../../delegatedTaskModes.ts";
 import { newCommandId, readCaller, resolveProjectId, unavailable } from "../../threadAccess.ts";
 import { ProjectToolkit } from "./tools.ts";
 
@@ -87,10 +91,24 @@ const buildHandlers = (
 ): McpToolAccess.Handlers<(typeof ProjectToolkit)["tools"]> => ({
   t3_thread_launch: McpToolAccess.startsThreads(
     (input) => input,
-    (input, { runtimeMode, interactionMode }) =>
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
       Effect.gen(function* () {
         const context = yield* readCaller();
         const { caller, scope } = context;
+        const sender = scope.client?.linked === true ? scope.client.linkedSender : undefined;
+        if (
+          sender !== undefined &&
+          input.delegatedFrom !== undefined &&
+          (input.delegatedFrom.environmentId !== sender.environmentId ||
+            input.delegatedFrom.threadId !== sender.threadId)
+        ) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "delegatedFrom must match the linked caller authenticated for this request.",
+          });
+        }
+        const delegatedFrom =
+          sender !== undefined && input.delegatedFrom !== undefined ? sender : undefined;
         const commandId =
           input.clientRequestId === undefined
             ? yield* newCommandId()
@@ -196,11 +214,21 @@ const buildHandlers = (
         let startedRuntimeMode = runtimeMode;
         if (!replaying) {
           const providers = yield* providerRegistry.getProviders;
+          const provider = providers.find(
+            (candidate) => candidate.instanceId === modelSelection.instanceId,
+          );
+          yield* DelegatedTaskModes.refuseAgentModePick({
+            callerRuntimeMode: runtimeMode,
+            picked: input.modelSelection?.options,
+            descriptors: DelegatedTaskModes.providerOptionDescriptors(provider),
+            held:
+              caller?.modelSelection.instanceId === modelSelection.instanceId
+                ? caller.modelSelection.options
+                : undefined,
+          });
           const target = {
             modelSelection,
-            supportedRuntimeModes: providers.find(
-              (provider) => provider.instanceId === modelSelection.instanceId,
-            )?.supportedRuntimeModes,
+            supportedRuntimeModes: provider?.supportedRuntimeModes,
           };
           const mode = OrchestratorMcpService.resolveRuntimeMode(
             runtimeMode,
@@ -234,6 +262,7 @@ const buildHandlers = (
           modelSelection,
           runtimeMode: startedRuntimeMode,
           interactionMode,
+          ...(linkOrigin === undefined ? {} : { linkOrigin }),
           workspaceStrategy: input.workspaceStrategy ?? { type: "root" },
           ...(caller?.toolOverrides === undefined ? {} : { toolOverrides: caller.toolOverrides }),
           // Some clients send empty strings for optional messages; that starts no provider turn.
@@ -250,6 +279,7 @@ const buildHandlers = (
               }),
           createdBy: "agent",
           creationSource: "mcp",
+          ...(delegatedFrom === undefined ? {} : { delegatedFrom }),
         }).pipe(
           Effect.mapError((error) =>
             error._tag === "AttachmentClaimError"
@@ -276,6 +306,103 @@ const buildHandlers = (
           status: run?.status ?? null,
         };
       }),
+    "stamped",
+  ),
+  t3_thread_import: McpToolAccess.startsThreads(
+    (input) => input,
+    (input, { runtimeMode, interactionMode, linkOrigin }) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const sender = scope.client?.linkedSender;
+        if (
+          scope.client?.linked !== true ||
+          sender === undefined ||
+          sender.environmentId !== input.source.environmentId ||
+          sender.threadId !== input.source.threadId ||
+          linkOrigin === undefined
+        )
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Only the authenticated linked thread can import its handoff.",
+          });
+        if (input.messages.some((message) => Option.isNone(DateTime.make(message.createdAt))))
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Every message needs a createdAt that is a date.",
+          });
+        const projects = yield* access;
+        const project = yield* projects
+          .getById(input.projectId)
+          .pipe(Effect.mapError(unavailable), Effect.map(Option.getOrUndefined));
+        if (project === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "The project was not found.",
+          });
+        if (input.worktreePath !== undefined && input.bundle !== undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "A bundle lands in a new worktree; omit worktreePath.",
+          });
+        if (input.worktreePath !== undefined)
+          yield* assertProjectWorktree(project.workspaceRoot, input.worktreePath);
+        const cwd = input.worktreePath ?? project.workspaceRoot;
+        const { instanceId, options } = input.modelSelection;
+        let providers = yield* providerRegistry.getProviders;
+        const workspaceSnapshot = providers
+          .find((provider) => provider.instanceId === instanceId)
+          ?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+        if (
+          runtimeMode !== "full-access" &&
+          (options?.length ?? 0) > 0 &&
+          workspaceSnapshot === undefined
+        )
+          providers = yield* providerRegistry.refreshWorkspaceSnapshot({ instanceId, cwd });
+        const provider = providers.find((candidate) => candidate.instanceId === instanceId);
+        yield* DelegatedTaskModes.refuseAgentModePick({
+          callerRuntimeMode: runtimeMode,
+          picked: options,
+          descriptors: DelegatedTaskModes.providerOptionDescriptors(provider),
+          held: undefined,
+        });
+        const offeredMode = yield* DelegatedTaskModes.resolveRuntimeMode(runtimeMode, undefined, {
+          modelSelection: input.modelSelection,
+          supportedRuntimeModes: provider?.supportedRuntimeModes,
+        });
+        const imports = yield* ThreadImportService.ThreadImportService;
+        const handoffs = yield* HandoffImport.HandoffImport;
+        const workspace =
+          input.bundle === undefined
+            ? undefined
+            : handoffs.applyBundle({
+                repoRoot: project.workspaceRoot,
+                handoffId: input.source.handoffId,
+                bundle: input.bundle,
+              });
+        return yield* imports
+          .importThread({
+            ...input,
+            runtimeMode: offeredMode,
+            interactionMode,
+            linkOrigin,
+            ...(workspace === undefined ? {} : { workspace }),
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              error._tag === "OrchestratorMcpFailure"
+                ? error
+                : new OrchestratorMcpFailure({
+                    code:
+                      error._tag === "ThreadImportProjectMismatchError" ||
+                      error._tag === "ThreadImportOtherLinkError"
+                        ? "invalid_request"
+                        : "orchestration_error",
+                    message: error.message,
+                  }),
+            ),
+          );
+      }),
+    "stamped",
   ),
   t3_project_list: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

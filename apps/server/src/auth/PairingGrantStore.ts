@@ -233,6 +233,8 @@ export class PairingGrantStore extends Context.Service<
         readonly requestedScopes?: ReadonlyArray<AuthEnvironmentScope>;
         /** All scopes must be granted; requestedScopes only requires an overlap for OAuth. */
         readonly requiredScopes?: ReadonlyArray<AuthEnvironmentScope>;
+        /** Rejects grants whose authenticated subject does not match this caller. */
+        readonly allowedSubject?: string;
       },
     ) => Effect.Effect<BootstrapGrant, BootstrapCredentialError>;
   }
@@ -462,6 +464,9 @@ export const make = Effect.gen(function* () {
     function* (credential, input) {
       const now = yield* DateTime.now;
       if (consumeRotatingDesktopToken(credential, now.epochMilliseconds)) {
+        if (input?.allowedSubject !== undefined) {
+          return yield* new UnknownBootstrapCredentialError({});
+        }
         return {
           method: "desktop-bootstrap",
           scopes: AuthAdministrativeScopes,
@@ -486,6 +491,16 @@ export const make = Effect.gen(function* () {
             ];
           }
 
+          if (input?.allowedSubject !== undefined && grant.subject !== input.allowedSubject) {
+            return [
+              {
+                _tag: "error",
+                reason: "not-found",
+                error: new UnknownBootstrapCredentialError({}),
+              },
+              current,
+            ];
+          }
           const next = new Map(current);
           if (DateTime.isGreaterThanOrEqualTo(now, grant.expiresAt)) {
             next.delete(credential);
@@ -567,6 +582,14 @@ export const make = Effect.gen(function* () {
       const pairingCredential = PAIRING_TOKEN_PATTERN.test(credential)
         ? credential.toUpperCase()
         : credential;
+      if (input?.allowedSubject !== undefined) {
+        const matching = yield* pairingLinks
+          .getByCredential({ credential: pairingCredential })
+          .pipe(Effect.mapError((cause) => new BootstrapCredentialLookupError({ cause })));
+        if (Option.isSome(matching) && matching.value.subject !== input.allowedSubject) {
+          return yield* new UnknownBootstrapCredentialError({});
+        }
+      }
 
       // The scope check is part of the UPDATE's WHERE clause so a rejected
       // request cannot consume a one-time link. The re-check below only

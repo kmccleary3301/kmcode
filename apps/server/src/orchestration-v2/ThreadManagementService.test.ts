@@ -1,6 +1,7 @@
 import { expect, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   NodeId,
   type OrchestrationV2Command,
@@ -305,6 +306,70 @@ it.effect.each(sendModeScenarios)(
           : { deliveryIntent: scenario.expectedDeliveryIntent }),
       });
     }),
+);
+
+it.effect("passes a linked environment sender into the dispatched message command", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management-linked-sender");
+    const threadId = ThreadId.make("thread:thread-management-linked-sender");
+    const messageId = MessageId.make("message:thread-management-linked-sender");
+    const runId = RunId.make("run:thread-management-linked-sender");
+    const linkedSender = {
+      environmentId: EnvironmentId.make("environment:linked-sender"),
+      threadId: ThreadId.make("thread:linked-sender"),
+      title: "Linked sender",
+    };
+    const initialProjection = {
+      thread: { id: threadId, projectId, archivedAt: null, deletedAt: null },
+      runs: [],
+      providerTurns: [],
+      providerThreads: [],
+      messages: [],
+      turnItems: [],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const sentProjection = {
+      ...initialProjection,
+      runs: [{ id: runId, ordinal: 1, status: "queued" }],
+      messages: [{ id: messageId, runId }],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const didDispatch = yield* Ref.make(false);
+    const dispatchedCommand = yield* Ref.make<OrchestrationV2ServerCommand | undefined>(undefined);
+    const dependencies = Layer.mergeAll(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () =>
+          Ref.get(didDispatch).pipe(
+            Effect.map((sent) => (sent ? sentProjection : initialProjection)),
+          ),
+        dispatch: (command) =>
+          Ref.set(dispatchedCommand, command).pipe(
+            Effect.andThen(Ref.set(didDispatch, true)),
+            Effect.as({ sequence: 1, storedEvents: [] }),
+          ),
+      }),
+      layerManagementDependencies(),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(ThreadManagementService.layer.pipe(Layer.provide(dependencies))),
+    );
+
+    yield* service.sendToThread({
+      projectId,
+      commandId: CommandId.make("command:thread-management-linked-sender"),
+      threadId,
+      messageId,
+      linkedSender,
+      text: "Continue from the linked environment.",
+      attachments: [],
+      mode: "auto",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+
+    expect(yield* Ref.get(dispatchedCommand)).toMatchObject({
+      type: "message.dispatch",
+      linkedSender,
+    });
+  }),
 );
 
 it("stamps authoritative provenance on commands that create threads or messages", () => {

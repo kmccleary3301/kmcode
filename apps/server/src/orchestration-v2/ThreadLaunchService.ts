@@ -9,6 +9,8 @@ import {
   type ModelSelection,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2DelegatedFrom,
+  type OrchestrationV2LinkOrigin,
   type OrchestrationV2ProviderThreadNativeMetadata,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2WorkflowOrigin,
@@ -103,6 +105,8 @@ export interface ThreadLaunchInput {
     readonly metadata?: OrchestrationV2ProviderThreadNativeMetadata;
   };
   readonly workflowRun?: OrchestrationV2WorkflowOrigin;
+  readonly linkOrigin?: OrchestrationV2LinkOrigin | undefined;
+  readonly delegatedFrom?: OrchestrationV2DelegatedFrom | undefined;
   readonly createdBy: OrchestrationV2Actor;
   readonly creationSource: OrchestrationV2CreationSource;
 }
@@ -922,6 +926,10 @@ const make = Effect.gen(function* () {
                 ...(input.toolOverrides === undefined
                   ? {}
                   : { toolOverrides: input.toolOverrides }),
+                ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
+                ...(input.delegatedFrom === undefined
+                  ? {}
+                  : { delegatedFrom: input.delegatedFrom }),
                 ...(input.importedNativeThread === undefined
                   ? {}
                   : { importedNativeThread: input.importedNativeThread }),

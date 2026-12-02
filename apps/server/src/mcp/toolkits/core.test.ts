@@ -41,6 +41,7 @@ import * as GitManager from "../../git/GitManager.ts";
 import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
+import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as McpToolAccessTestkit from "../McpToolAccess.testkit.ts";
 import { dispatchFailure } from "../threadAccess.ts";
 import { OrchestratorToolkit } from "./orchestrator/tools.ts";
@@ -60,6 +61,7 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
     Layer.mergeAll(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
     ),
   ),
 );

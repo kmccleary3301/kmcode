@@ -172,6 +172,9 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { ThreadHandoffDialogHost } from "./chat/ThreadHandoffDialog";
+import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { AsciiLoader } from "./ui/ascii-loader";
 import { ShimmerLayers } from "./ui/shimmer";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
@@ -4789,6 +4792,9 @@ export default function Sidebar() {
                 titleRegeneration: supportsTitleRegeneration,
               },
               snoozePresets,
+              canContinueElsewhere:
+                threadCanStartHandoff(thread.handoff) &&
+                readCanMoveThreads(threadRef.environmentId),
             }),
             position,
           ),
@@ -4897,6 +4903,9 @@ export default function Sidebar() {
           }
           case "mark-unread":
             markThreadUnread(threadRef);
+            return;
+          case "continue-elsewhere":
+            openThreadHandoffDialog(threadRef);
             return;
           case "copy-path":
             if (!threadWorkspacePath) {
@@ -5726,6 +5735,7 @@ export default function Sidebar() {
           ) : null}
         </SidebarGroup>
       </SidebarContent>
+      <ThreadHandoffDialogHost />
       <SidebarChromeFooter />
     </>
   );

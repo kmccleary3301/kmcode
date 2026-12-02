@@ -26,6 +26,7 @@ import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as AuthHttp from "./http.ts";
 
+import * as ServerSettings from "../serverSettings.ts";
 class AuthTestApi extends HttpApi.make("environment")
   .add(EnvironmentHttpApi.groups.auth)
   .add(EnvironmentHttpApi.groups.mcpOAuth) {}
@@ -56,6 +57,11 @@ const makeLayerRoutes = (capture: (auth: EnvironmentAuth.EnvironmentAuth["Servic
         Layer.provideMerge(NodeServices.layer),
         Layer.provideMerge(Etag.layerWeak),
       ),
+    ),
+    Layer.provideMerge(
+      ServerSettings.layerTest({
+        linkedEnvironmentsEnabled: true,
+      }),
     ),
     Layer.provide(NodeServices.layer),
   );

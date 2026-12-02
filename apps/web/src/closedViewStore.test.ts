@@ -68,6 +68,12 @@ describe("closedViewStore", () => {
       id: "bad",
       kind: "panel-tab",
       threadRef: refA,
+      surface: { kind: "linked-thread", id: "linked-thread:x", viaEnvironmentId: "env-1" },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
       surface: { kind: "pull-request", id: "pull-request:x", repository: "owner/repo", number: 1 },
     },
   ])("discards incomplete saved views %j while retaining valid history", async (entry) => {

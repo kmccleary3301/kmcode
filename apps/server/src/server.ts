@@ -60,6 +60,18 @@ import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
 import * as McpHttpServer from "./mcp/McpHttpServer.ts";
+import * as PeerForwarding from "./peer/PeerForwarding.ts";
+import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
+import * as PeerLinks from "./peer/PeerLinks.ts";
+import * as PeerMcpClient from "./peer/PeerMcpClient.ts";
+import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
+import * as PeerClientPairingHttp from "./peer/http.ts";
+import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
+import * as PeerThreadRelay from "./peer/PeerThreadRelay.ts";
+import * as LinkThreadHttp from "./peer/linkThreadHttp.ts";
+import * as HandoffGit from "./peer/handoff/HandoffGit.ts";
+import * as HandoffImport from "./peer/handoff/HandoffImport.ts";
+import * as ThreadHandoff from "./peer/handoff/ThreadHandoff.ts";
 import * as McpSessionRegistry from "./mcp/McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
@@ -687,11 +699,34 @@ const layerCommandReadiness = HttpRouter.middleware(
   { global: true },
 );
 
+const layerPeerFoundation = PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer));
+
+const layerPeerCore = Layer.mergeAll(
+  PeerForwarding.layer,
+  PeerThreadRelay.layer,
+  PeerLinkRequests.layer,
+  PeerClientPairing.layer,
+).pipe(Layer.provideMerge(layerPeerFoundation));
+
+const layerPeerServices = RemoteDelegation.layer.pipe(
+  Layer.provideMerge(layerPeerCore),
+  Layer.provideMerge(ProjectionStoreV2.layer),
+);
+
+const layerPeerAndHandoffServices = Layer.merge(ThreadHandoff.layer, HandoffImport.layer).pipe(
+  Layer.provideMerge(HandoffGit.layer),
+  Layer.provideMerge(layerPeerServices),
+);
+const layerRuntimeWithPeerServices = layerPeerAndHandoffServices.pipe(
+  Layer.provideMerge(layerRuntimeDependencies),
+);
+
 const layerMakeRoutes = Layer.mergeAll(
   Layer.mergeAll(
     HttpApiBuilder.layer(EnvironmentHttpApi).pipe(
       Layer.provide(AuthHttp.layer),
       Layer.provide(McpOAuthHttp.layer.pipe(Layer.provide(McpOAuth.layer))),
+      Layer.provide(PeerClientPairingHttp.layer.pipe(Layer.provide(PeerClientPairing.layerIssuer))),
       Layer.provide(CloudHttp.layer),
       Layer.provide(OrchestrationHttp.layer),
       Layer.provide(ProjectionStoreV2.layer),
@@ -705,12 +740,15 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     PortRoutes.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
-    Ws.layer,
   ),
+  // Outside the route merge above: merging every route's requirements in one call is too large
+  // for the Effect language service, which then reports `any` in the requirements channel.
+  Ws.layer,
   // The MCP session registry is provided globally (shared with V2 provider
   // sessions) rather than inline here. The orchestrator toolkit resolves
   // delegation targets through the same live adapter facade the V2
@@ -719,6 +757,12 @@ const layerMakeRoutes = Layer.mergeAll(
   McpHttpServer.layer.pipe(
     Layer.provide(ProviderAdapterRegistry.layerFromProviderInstanceRegistry),
     Layer.provide(McpOAuth.layerMcpClientAuthenticator),
+  ),
+  Layer.effectDiscard(
+    ThreadHandoff.ThreadHandoff.pipe(Effect.flatMap((handoff) => handoff.start_())),
+  ),
+  Layer.effectDiscard(
+    RemoteDelegation.RemoteDelegation.pipe(Effect.flatMap((delegation) => delegation.start())),
   ),
 ).pipe(
   // Both transports consume the same service instance, so caches single-flight across clients
@@ -1072,7 +1116,7 @@ const layerMakeServer = Layer.unwrap(
         ],
         { concurrency: "unbounded" },
       ).pipe(Effect.asVoid),
-    }).pipe(Layer.provideMerge(layerRuntimeDependencies), Layer.provide(layerLauncher));
+    }).pipe(Layer.provideMerge(layerRuntimeWithPeerServices), Layer.provide(layerLauncher));
 
     const layerRoutes = HttpRouter.serve(layerMakeRoutes.pipe(Layer.provide(layerLauncher)), {
       disableLogger: !config.logWebSocketEvents,

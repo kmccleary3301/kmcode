@@ -220,6 +220,20 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   serverBrowser: Schema.optionalKey(Schema.Boolean),
   /** Server can stop an owned local server on non-Windows hosts. */
   localServerStop: Schema.optionalKey(Schema.Boolean),
+  /** Server can link to other KM environments through direct URLs and use their MCP tools. */
+  peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** MCP sessions from linked environments carry caller mode ceilings. */
+  mcpModeLimitHeader: Schema.optionalKey(Schema.Boolean),
+  /** Server fences work started by a linked MCP session to that session's access. */
+  linkFence: Schema.optionalKey(Schema.Boolean),
+  /** Server lets link sessions read authorized thread streams and history. */
+  linkThreadStream: Schema.optionalKey(Schema.Boolean),
+  /** Server can mint one-time credentials for clients connecting through a link. */
+  linkClientPairing: Schema.optionalKey(Schema.Boolean),
+  /** Server can mint a pairing code to create another environment link. */
+  linkPairingForLink: Schema.optionalKey(Schema.Boolean),
+  /** Server can import a thread from a linked environment. */
+  threadImport: Schema.optionalKey(Schema.Boolean),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

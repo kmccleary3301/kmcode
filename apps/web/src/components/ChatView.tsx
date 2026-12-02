@@ -306,6 +306,7 @@ import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel";
 import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavailableState";
 import { RightPanelTabs, type RightPanelTabsHandle } from "./RightPanelTabs";
+import { LinkedThreadPane } from "./chat/LinkedThreadPane";
 import { PortsView } from "./ports/PortsView";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
@@ -527,6 +528,11 @@ import {
 import { PullRequestChecksDock } from "./chat/PullRequestChecksDock";
 import { useLinkedThreadPullRequest } from "./ThreadStatusIndicators";
 import type { ComposerBannerStackItem } from "./chat/ComposerBannerStack";
+import {
+  ThreadHandoffFollower,
+  threadHandoffSendBlockReason,
+  useThreadHandoffBannerItem,
+} from "./chat/ThreadHandoffBanner";
 import type { ComposerBackgroundWorkStatus, ComposerGoalStatus } from "./chat/ComposerStatusBumps";
 import { readNativeTodoPlan } from "./chat/todoPlan";
 import { ThreadStatusLine } from "./chat/ThreadStatusLine";
@@ -8253,15 +8259,18 @@ export default function ChatView(props: ChatViewProps) {
           },
         })
       : null;
+  const threadHandoffBannerItem = useThreadHandoffBannerItem(activeThreadShell);
   // The stack renders items[0] front-most and tucks the rest behind hover, so
   // ordering is priority: system banners, then the branch-mismatch notice.
   const composerBannerItems = useMemo<ComposerBannerStackItem[]>(() => {
+    const threadHandoffItems = threadHandoffBannerItem === null ? [] : [threadHandoffBannerItem];
     const limitRecoveryItems = limitRecoveryBanner === null ? [] : [limitRecoveryBanner];
     // The user asked for this one, so it leads the notice tier instead of trailing it.
     const usageLimitsItems = usageLimitsBanner === null ? [] : [usageLimitsBanner];
     const projectCloneItems = projectCloneBannerItem === null ? [] : [projectCloneBannerItem];
     if (!localCheckoutBranchMismatch || !showBranchMismatchBanner || !activeBranchMismatchKey) {
       return [
+        ...threadHandoffItems,
         ...feedbackBannerItems,
         ...limitRecoveryItems,
         ...usageLimitsItems,
@@ -8270,6 +8279,7 @@ export default function ChatView(props: ChatViewProps) {
       ];
     }
     return [
+      ...threadHandoffItems,
       ...feedbackBannerItems,
       ...limitRecoveryItems,
       ...usageLimitsItems,
@@ -8315,6 +8325,7 @@ export default function ChatView(props: ChatViewProps) {
       },
     ];
   }, [
+    threadHandoffBannerItem,
     activeBranchMismatchKey,
     activeThreadShell,
     serverRuntime?.usageLimitResetAt,
@@ -9290,6 +9301,7 @@ export default function ChatView(props: ChatViewProps) {
   ) => {
     e?.preventDefault();
     const promptAtSend = promptRef.current;
+    if (threadHandoffSendBlockReason(activeThreadShell) !== null) return;
     // Typed out in full rather than picked from the menu. Attachments or contexts
     // mean the user is sending a prompt, so those go through as usual.
     if (
@@ -11635,7 +11647,13 @@ export default function ChatView(props: ChatViewProps) {
   }
 
   const rightPanelContent = activeThreadRef ? (
-    renderedRightPanelSurface?.kind === "preview" ? (
+    renderedRightPanelSurface?.kind === "linked-thread" ? (
+      <LinkedThreadPane
+        panelRef={activeThreadRef}
+        surface={renderedRightPanelSurface}
+        visible={rightPanelOpen}
+      />
+    ) : renderedRightPanelSurface?.kind === "preview" ? (
       <Suspense fallback={null}>
         <PreviewPanel
           mode="embedded"
@@ -12378,7 +12396,8 @@ export default function ChatView(props: ChatViewProps) {
                                           ? "Messages loading"
                                           : worktreeSetupBlocksSend
                                             ? "Preparing worktree"
-                                            : projectCloneSendBlockReason
+                                            : (projectCloneSendBlockReason ??
+                                              threadHandoffSendBlockReason(activeThreadShell))
                               }
                               isPreparingWorktree={isPreparingWorktree}
                               queuedRunsControl={
@@ -12651,6 +12670,7 @@ export default function ChatView(props: ChatViewProps) {
               </AlertDialogPopup>
             </AlertDialog>
 
+            {activeThreadShell ? <ThreadHandoffFollower shell={activeThreadShell} /> : null}
             <ThreadDetailsPanel {...threadDetailsPanelProps} />
 
             {pullRequestDialogState ? (

@@ -32,6 +32,7 @@ import {
 import type { ProviderAdapterV2Shape } from "../orchestration-v2/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -52,6 +53,7 @@ const layerService = OrchestratorMcpService.layer.pipe(
       Layer.mock(GitVcsDriver.GitVcsDriver)({
         resolveCommit: () => Effect.succeed({ commitSha: "parent-commit" } as never),
       }),
+      Layer.mock(RemoteDelegation.RemoteDelegation)({}),
     ),
   ),
 );

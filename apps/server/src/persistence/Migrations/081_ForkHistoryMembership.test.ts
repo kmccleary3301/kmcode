@@ -9,7 +9,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("093_ForkHistoryMembe
   it.effect("leaves existing forks unset for the timestamp fallback", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 92 });
+      yield* runMigrations({ toMigrationInclusive: 80 });
       yield* sql`
         INSERT INTO orchestration_v2_projection_threads (
           thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,

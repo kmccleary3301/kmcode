@@ -160,6 +160,12 @@ export const layer = HttpApiBuilder.group(
             return yield* oauth.exchangeCode({ request, urls: yield* requestUrls, token: payload });
           }),
         )
+        .handle("revoke", ({ payload }) =>
+          Effect.gen(function* () {
+            yield* noStore;
+            yield* oauth.revoke(payload).pipe(Effect.orDie);
+          }),
+        )
     );
   }),
 );

@@ -97,6 +97,32 @@ or remove it. On mobile, open the machine under **Settings → Environments** an
 choose **Edit**. Signing out of T3 Connect removes only that route; a machine
 you can still reach another way stays saved.
 
+### Link environments for agents
+
+Linked environments let agents on one machine launch, message, wait on, and stop threads on another. The link is one-way; create a second link if agents on the other machine also need to work back.
+
+Linked environments are off by default on each server. In **Settings → Connections → Linked environments**, enable them on both machines before linking. On a headless server, set `"linkedEnvironmentsEnabled": true` in `<T3 home>/userdata/settings.json`.
+
+In **Settings → Connections**, open the source machine's **Linked environments** section and choose **Link**. Select a saved machine or enter another address, then choose the access agents here may have there. If this app is connected to the target with a session that can manage access, it creates the link pairing code for you. Otherwise, create a link pairing code in the target's **Settings → Connections** and paste it. Ordinary client pairing codes from `t3 pair` cannot create an environment link.
+
+If the target is not saved on this app but another connected machine links to it with full access, select it to ask that machine for a pairing code. The new link is directly between the source and target; links do not chain.
+
+Agents can also ask to link an environment in a conversation. The request appears in the thread; choose the machine and access level, or decline it. The agent receives the result after you answer.
+
+You can manage links from the CLI too:
+
+```bash
+t3 environment link https://machine.example --pairing-code PAIRING_CODE --access read-only
+t3 environment list
+t3 environment unlink ENVIRONMENT_ID
+```
+
+Use `t3 environment link --from FILE` to link several environments from a file with one `<address> <pairing-code>` per line.
+
+**Link several…** appears once the app has two other machines saved. Select several reachable machines and one access level; each link reports its own result, and only the ones that failed stay selected for a retry. Existing links are left unchanged.
+
+The source's **Linked environments** section shows each link's access, reachability, and expiry. Choose **Link** again to renew it or **Forget** to stop agents here from using it. The target can revoke its client session in **Settings → Connections**.
+
 ### Diagnose a connection
 
 Hover the reconnecting banner or an environment's connection status dot to see
@@ -108,7 +134,6 @@ main-thread stall's wait channel. After recovery, the diagnosis can identify a
 host reboot, server restart, or recent stall. High I/O pressure or event-loop
 delay is also reported while connected. Host samples are kept in memory and
 aren't available on other server operating systems.
-
 
 ### Balance new threads across machines
 
@@ -127,6 +152,12 @@ a specific machine to override it. Choosing a branch or worktree also keeps the 
 on that machine. Existing threads stay where they started. If resource checks are
 unavailable or all eligible machines are full, choose a machine manually to continue.
 Mobile keeps its manual environment selection.
+
+### Follow and move threads
+
+In a thread's **Related threads** section, select a delegated thread on a linked machine to read it in the right panel. Linked threads are read-only here; choose **Connect to interact** to pair this device with that machine and open the normal thread view.
+
+From an idle thread, choose **Continue on another machine…** in the sidebar actions or command palette to move it. The agent can also request a move, which you confirm or decline on its request card. For project selection, transfer details, and restrictions, see [Moving threads between machines](./moving-threads.md).
 
 ### Tailscale HTTPS
 

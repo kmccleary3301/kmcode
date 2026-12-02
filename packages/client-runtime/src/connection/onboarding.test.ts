@@ -316,6 +316,31 @@ describe("connection onboarding", () => {
     }),
   );
 
+  it.effect("checks whether an address reaches a saved environment without pairing", () =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      const results = yield* Effect.gen(function* () {
+        const onboarding = yield* Onboarding.ConnectionOnboarding;
+        return [
+          yield* onboarding.reaches({
+            host: "remote.example.test",
+            environmentId: PAIRED_ENVIRONMENT_ID,
+          }),
+          yield* onboarding.reaches({
+            host: "remote.example.test",
+            environmentId: EnvironmentId.make("another-environment"),
+          }),
+        ] as const;
+      }).pipe(Effect.provide(layerPairingOnboarding(undefined, calls)));
+
+      expect(results).toEqual([true, false]);
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://remote.example.test/.well-known/t3/environment",
+        "https://remote.example.test/.well-known/t3/environment",
+      ]);
+    }),
+  );
+
   it.effect("rejects an incompatible server without consuming the pairing credential", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];

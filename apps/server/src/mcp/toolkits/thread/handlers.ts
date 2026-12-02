@@ -26,6 +26,8 @@ import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
 import { withThreadToolOverride } from "@t3tools/shared/agentTools";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Settings from "../../../serverSettings.ts";
+import * as DelegatedTaskModes from "../../delegatedTaskModes.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import { ThreadToolkit } from "./tools.ts";
 
 function queueEntry(
@@ -194,23 +196,58 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
-  t3_thread_configure: writesThread((input) =>
-    Effect.gen(function* () {
-      const {
-        threads,
-        projection: { thread },
-      } = yield* readThread(input.threadId);
-      const type = modelSelectionCommandType(thread.providerInstanceId, input.modelSelection);
-      const result = yield* threads
-        .dispatch({
-          type,
+  t3_thread_configure: McpToolAccess.either(
+    (input) => input.modelSelection === undefined,
+    McpToolAccess.reads((input) =>
+      Effect.gen(function* () {
+        const {
+          projection: { thread },
+        } = yield* readThread(input.threadId);
+        return {
           threadId: thread.id,
-          commandId: yield* newCommandId(),
-          modelSelection: input.modelSelection,
-        })
-        .pipe(Effect.mapError(dispatchFailure));
-      return { sequence: result.sequence };
-    }),
+          modelSelection: thread.modelSelection,
+          runtimeMode: thread.runtimeMode,
+          interactionMode: thread.interactionMode,
+        };
+      }),
+    ),
+    writesThread((input) =>
+      Effect.gen(function* () {
+        const modelSelection = input.modelSelection;
+        if (modelSelection === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Pass modelSelection to change a thread's provider, model, or options.",
+          });
+        const { threads, projection } = yield* readThread(input.threadId);
+        const providers = yield* (yield* ProviderRegistry.ProviderRegistry).getProviders;
+        const { limits } = yield* readCaller();
+        yield* DelegatedTaskModes.refuseAgentModePick({
+          callerRuntimeMode: limits.runtimeMode,
+          picked: modelSelection.options,
+          descriptors: DelegatedTaskModes.providerOptionDescriptors(
+            providers.find((provider) => provider.instanceId === modelSelection.instanceId),
+          ),
+          held:
+            projection.thread.modelSelection.instanceId === modelSelection.instanceId
+              ? projection.thread.modelSelection.options
+              : undefined,
+        });
+        const type = modelSelectionCommandType(
+          projection.thread.providerInstanceId,
+          modelSelection,
+        );
+        const result = yield* threads
+          .dispatch({
+            type,
+            threadId: projection.thread.id,
+            commandId: yield* newCommandId(),
+            modelSelection,
+          })
+          .pipe(Effect.mapError(dispatchFailure));
+        return { sequence: result.sequence };
+      }),
+    ),
   ),
   t3_thread_tools_configure: writesThread((input) =>
     Effect.gen(function* () {

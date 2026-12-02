@@ -2,11 +2,14 @@ import * as NodeV8 from "node:v8";
 
 import {
   CommandId,
+  EnvironmentId,
   EventId,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  MessageId,
   TurnItemId,
+  TrimmedNonEmptyString,
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
@@ -230,6 +233,14 @@ layer("OrchestrationEventStore", (it) => {
       const occurredAt = DateTime.makeUnsafe("2026-01-02T00:00:00.000Z");
       const now = DateTime.formatIso(occurredAt);
       const baselineSequence = yield* eventStore.latestApplicationSequence;
+      const remoteEnvironmentId = EnvironmentId.make("environment:event-store-linked");
+      const remoteThreadId = ThreadId.make("thread:event-store-linked-parent");
+      const linkedSessionId = yield* Schema.decodeUnknownEffect(TrimmedNonEmptyString)(
+        "session:event-store-linked",
+      );
+      const handoffId = yield* Schema.decodeUnknownEffect(TrimmedNonEmptyString)(
+        "handoff:event-store-linked",
+      );
 
       const projectEvent = yield* eventStore.appendProjectEvent({
         type: "project.created",
@@ -271,6 +282,23 @@ layer("OrchestrationEventStore", (it) => {
               branch: null,
               worktreePath: null,
               activeProviderThreadId: null,
+              historyOrigin: "v1_import",
+              linkOrigin: {
+                sessionId: linkedSessionId,
+                label: "Linked environment",
+              },
+              delegatedFrom: {
+                environmentId: remoteEnvironmentId,
+                threadId: remoteThreadId,
+                title: "Parent thread",
+              },
+              handoff: {
+                state: "pending",
+                handoffId,
+                environmentId: remoteEnvironmentId,
+                label: "Linked environment",
+                projectId,
+              },
               lineage: {
                 rootThreadId: threadId,
                 parentThreadId: null,
@@ -318,6 +346,80 @@ layer("OrchestrationEventStore", (it) => {
         finiteReplay.map((event) => event.sequence),
         [projectEvent.sequence, threadEvent!.sequence],
       );
+      const storedThreadEvents = yield* eventStore
+        .readAgentEvents({ threadId, eventType: "thread.created" })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)),
+        );
+      const storedThread = storedThreadEvents.find(
+        (stored) => stored.event.type === "thread.created",
+      );
+      assert.isDefined(storedThread);
+      if (storedThread?.event.type === "thread.created") {
+        assert.equal(storedThread.event.payload.historyOrigin, "v1_import");
+        assert.deepEqual(storedThread.event.payload.linkOrigin, {
+          sessionId: linkedSessionId,
+          label: "Linked environment",
+        });
+        assert.deepEqual(storedThread.event.payload.delegatedFrom, {
+          environmentId: remoteEnvironmentId,
+          threadId: remoteThreadId,
+          title: "Parent thread",
+        });
+        assert.deepEqual(storedThread.event.payload.handoff, {
+          state: "pending",
+          handoffId,
+          environmentId: remoteEnvironmentId,
+          label: "Linked environment",
+          projectId,
+        });
+      }
+
+      const linkedSender = {
+        environmentId: remoteEnvironmentId,
+        threadId: remoteThreadId,
+        title: "Parent thread",
+      };
+      yield* eventStore.appendAgentEvents({
+        commandId: CommandId.make("command-message-linked-sender"),
+        events: [
+          {
+            id: EventId.make("event-message-linked-sender"),
+            type: "message.updated",
+            threadId,
+            occurredAt,
+            payload: {
+              createdBy: "agent",
+              creationSource: "mcp",
+              id: MessageId.make("message:linked-sender"),
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "user",
+              text: "Continue from the linked environment.",
+              attachments: [],
+              streaming: false,
+              createdAt: occurredAt,
+              updatedAt: occurredAt,
+              linkedSender,
+            },
+          },
+        ],
+      });
+      const storedMessages = yield* eventStore
+        .readAgentEvents({ threadId, eventType: "message.updated" })
+        .pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)),
+        );
+      const storedMessage = storedMessages.find(
+        (stored) => stored.event.type === "message.updated",
+      );
+      assert.isDefined(storedMessage);
+      if (storedMessage?.event.type === "message.updated") {
+        assert.deepEqual(storedMessage.event.payload.linkedSender, linkedSender);
+      }
     }),
   );
   it.effect("measures only a bounded thread replay before decoding its payloads", () =>

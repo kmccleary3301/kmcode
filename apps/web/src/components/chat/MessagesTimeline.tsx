@@ -25,6 +25,7 @@ import {
   COMPOSER_CONTEXT_KINDS,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   isOrchestrationV2WorkActive,
+  isThreadMoveMessage,
   type AssistantCitation,
   type EnvironmentId,
   type MessageId,
@@ -153,6 +154,7 @@ import {
   type LucideIcon,
   ListTodoIcon,
   MessageCircleIcon,
+  MonitorUpIcon,
   MessagesSquareIcon,
   MousePointerClickIcon,
   PaintbrushIcon,
@@ -342,6 +344,7 @@ import { NativeTodoPane } from "./NativeTodoPane";
 import { readNativeTodoPlan, type TodoPlanChange } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import { SecretRequestCard } from "./SecretRequestCard";
+import { HandoffRequestCard } from "./HandoffRequestCard";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 
@@ -2632,7 +2635,14 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       {row.kind === "activity-page-boundary" ? <ActivityPageBoundaryTimelineRow row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
-      {row.kind === "message" && row.message.role === "user" ? <UserTimelineRow row={row} /> : null}
+      {row.kind === "message" && row.message.role === "user" ? (
+        row.message.threadId !== undefined &&
+        isThreadMoveMessage({ id: row.message.id, threadId: row.message.threadId }) ? (
+          <ThreadMovedTimelineRow row={row} />
+        ) : (
+          <UserTimelineRow row={row} />
+        )
+      ) : null}
       {row.kind === "message" && row.message.role === "assistant" ? (
         <AssistantTimelineRow row={row} />
       ) : null}
@@ -2647,6 +2657,21 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
     </div>
   );
 });
+function ThreadMovedTimelineRow({
+  row,
+}: {
+  readonly row: Extract<TimelineRow, { kind: "message" }>;
+}) {
+  const sender = row.message.linkedSender;
+  return (
+    <TimelineSystemDivider
+      icon={MonitorUpIcon}
+      label="Thread moved"
+      showDetailSeparator={false}
+      detail={sender?.title ?? "From another machine"}
+    />
+  );
+}
 
 function WorktreeSetupTimelineRow({
   row,
@@ -4080,6 +4105,15 @@ function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event"
   if (item.type === "secret_request") {
     return (
       <SecretRequestCard
+        environmentId={ctx.activeThreadEnvironmentId}
+        item={item}
+        visibility={visibility}
+      />
+    );
+  }
+  if (item.type === "handoff_request") {
+    return (
+      <HandoffRequestCard
         environmentId={ctx.activeThreadEnvironmentId}
         item={item}
         visibility={visibility}

@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        [...Array.from({ length: 74 }, (_, index) => index + 1), 83, 84, 93],
+        Array.from({ length: 81 }, (_, index) => index + 1),
       );
     }),
   );
@@ -46,9 +46,13 @@ layer("055_OrchestrationV2", (it) => {
         [72, "WorkflowTagsAndQuestionAnswers"],
         [73, "WorkflowPools"],
         [74, "WorkflowSubjects"],
-        [83, "ProjectionProjectsTrackedFolders"],
-        [84, "TaskFolders"],
-        [93, "ForkHistoryMembership"],
+        [75, "ProjectionProjectsTrackedFolders"],
+        [76, "TaskFolders"],
+        [77, "PeerLinks"],
+        [78, "PeerLinkFence"],
+        [79, "WaitingLinkRequestIndex"],
+        [80, "PeerLinkReachabilityErrors"],
+        [81, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -89,9 +93,13 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 72, name: "WorkflowTagsAndQuestionAnswers" },
         { migration_id: 73, name: "WorkflowPools" },
         { migration_id: 74, name: "WorkflowSubjects" },
-        { migration_id: 83, name: "ProjectionProjectsTrackedFolders" },
-        { migration_id: 84, name: "TaskFolders" },
-        { migration_id: 93, name: "ForkHistoryMembership" },
+        { migration_id: 75, name: "ProjectionProjectsTrackedFolders" },
+        { migration_id: 76, name: "TaskFolders" },
+        { migration_id: 77, name: "PeerLinks" },
+        { migration_id: 78, name: "PeerLinkFence" },
+        { migration_id: 79, name: "WaitingLinkRequestIndex" },
+        { migration_id: 80, name: "PeerLinkReachabilityErrors" },
+        { migration_id: 81, name: "ForkHistoryMembership" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

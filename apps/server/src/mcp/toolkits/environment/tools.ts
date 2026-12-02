@@ -4,6 +4,12 @@ import {
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
+  OrchestratorMcpEnvironmentLinkInput,
+  OrchestratorMcpEnvironmentLinkResult,
+  OrchestratorMcpEnvironmentLinksResult,
+  OrchestratorMcpEnvironmentUnlinkInput,
+  OrchestratorMcpEnvironmentUnlinkResult,
+  OrchestratorMcpEnvironmentTarget,
   OrchestratorMcpFailure,
   ProjectId,
   SecretRef,
@@ -16,6 +22,9 @@ import { Tool, Toolkit } from "effect/ai";
 import * as ServerEnvironment from "../../../environment/ServerEnvironment.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
+import * as PeerLinkRequests from "../../../peer/PeerLinkRequests.ts";
+import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
+import * as PeerLinks from "../../../peer/PeerLinks.ts";
 import * as Settings from "../../../serverSettings.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as Project from "../../../project/ProjectService.ts";
@@ -62,7 +71,8 @@ const Machine = Schema.Struct({
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences, and current machine load. To choose the least loaded machine, compare `machine` across linked environments. Providers and models: `orchestrator_capabilities`.",
+    "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
+  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
@@ -134,9 +144,42 @@ const McpServerUpdateTool = Tool.make("t3_mcp_server_update", {
     servers: Schema.Record(McpServerName, mcpServerFields(McpValueRead)),
   }),
 }).annotate(Tool.Destructive, true);
+const EnvironmentLinkTool = Tool.make("t3_environment_link", {
+  ...shared,
+  description:
+    "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+  dependencies: [...shared.dependencies, PeerLinkRequests.PeerLinkRequests],
+  parameters: OrchestratorMcpEnvironmentLinkInput,
+  success: OrchestratorMcpEnvironmentLinkResult,
+})
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.OpenWorld, true);
+const EnvironmentLinksTool = Tool.make("t3_environment_links", {
+  ...shared,
+  description:
+    "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+  success: OrchestratorMcpEnvironmentLinksResult,
+  dependencies: [...shared.dependencies, PeerForwarding.PeerForwarding],
+})
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true);
+const EnvironmentUnlinkTool = Tool.make("t3_environment_unlink", {
+  ...shared,
+  description:
+    "Forget a linked environment. Its session on that machine ends too when the machine answers.",
+  dependencies: [...shared.dependencies, PeerLinks.PeerLinks],
+  parameters: OrchestratorMcpEnvironmentUnlinkInput,
+  success: OrchestratorMcpEnvironmentUnlinkResult,
+})
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true);
 export const EnvironmentToolkit = Toolkit.make(
   EnvironmentReadTool,
   EnvironmentPreferencesTool,
   McpServersReadTool,
   McpServerUpdateTool,
+  EnvironmentLinkTool,
+  EnvironmentLinksTool,
+  EnvironmentUnlinkTool,
 );

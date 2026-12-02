@@ -35,8 +35,10 @@ import * as PreviewBrowser from "../../../preview/PreviewBrowser.ts";
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
 import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
+import * as RemoteDelegation from "../../../peer/RemoteDelegation.ts";
 
 const layerStubServices = Layer.mergeAll(
+  Layer.mock(RemoteDelegation.RemoteDelegation)({}),
   Layer.mock(Orchestrator.OrchestratorV2)({}),
   Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
   Layer.mock(DeviceService.DeviceService)({}),

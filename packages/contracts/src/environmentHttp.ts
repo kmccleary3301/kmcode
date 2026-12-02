@@ -26,6 +26,7 @@ import {
   AuthMcpProtectedResourceMetadata,
   AuthMcpRegisteredClient,
   AuthMcpRegistrationError,
+  AuthMcpRevokeRequest,
   AuthMcpTokenError,
   AuthMcpTokenRequest,
   AuthMcpTokenResult,
@@ -39,6 +40,7 @@ import {
   AuthWebSocketTicketResult,
   ServerAuthSessionMethod,
 } from "./auth.ts";
+import { PeerLinkClientPairingCredential, PeerLinkClientPairingRequest } from "./peerLink.ts";
 import { ListeningPorts } from "./ports.ts";
 import {
   ExecutionEnvironmentDescriptor,
@@ -586,6 +588,12 @@ class EnvironmentMcpOAuthHttpApi extends HttpApiGroup.make("mcpOAuth")
       success: AuthMcpTokenResult,
       error: AuthMcpTokenError,
     }),
+  )
+  .add(
+    HttpApiEndpoint.post("revoke", "/oauth/mcp/revoke", {
+      payload: AuthMcpRevokeRequest,
+      success: HttpApiSchema.Empty(200),
+    }),
   ) {}
 
 const EnvironmentOrchestrationThreadSnapshotParams = Schema.Struct({
@@ -825,6 +833,22 @@ class EnvironmentPortsHttpApi extends HttpApiGroup.make("ports").add(
     error: EnvironmentScopedOperationErrors,
   }).middleware(EnvironmentAuthenticatedAuth),
 ) {}
+/**
+ * Accepts client pairing requests only from an authenticated linked environment.
+ * This endpoint is outside MCP tools so credentials cannot be exposed to an agent.
+ */
+class EnvironmentPeerLinkHttpApi extends HttpApiGroup.make("peerLink").add(
+  HttpApiEndpoint.post("clientPairing", "/api/peer-link/client-pairing", {
+    headers: OptionalBearerHeaders,
+    payload: PeerLinkClientPairingRequest,
+    success: PeerLinkClientPairingCredential,
+    error: [
+      EnvironmentHttpUnauthorizedError,
+      EnvironmentHttpForbiddenError,
+      EnvironmentHttpInternalServerError,
+    ],
+  }),
+) {}
 
 export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentMetadataHttpApi)
@@ -835,4 +859,5 @@ export class EnvironmentHttpApi extends HttpApi.make("environment")
   .add(EnvironmentProjectsHttpApi)
   .add(EnvironmentWebhooksHttpApi)
   .add(EnvironmentConnectHttpApi)
-  .add(EnvironmentPortsHttpApi) {}
+  .add(EnvironmentPortsHttpApi)
+  .add(EnvironmentPeerLinkHttpApi) {}

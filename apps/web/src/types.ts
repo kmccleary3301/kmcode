@@ -5,6 +5,7 @@ import type {
   ChatUnknownAttachment as ContractChatUnknownAttachment,
   MessageId,
   OrchestrationV2Actor,
+  OrchestrationV2LinkedSender,
   OrchestrationV2CreationSource,
   OrchestrationV2PlanArtifact,
   OrchestrationV2UserMessageInputIntent,
@@ -93,6 +94,8 @@ export function isBrowserPreviewAttachment(attachment: ChatFileAttachment): bool
 export interface ChatMessage {
   readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
   readonly id: MessageId;
+  readonly threadId?: ThreadId;
+  readonly linkedSender?: OrchestrationV2LinkedSender;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;

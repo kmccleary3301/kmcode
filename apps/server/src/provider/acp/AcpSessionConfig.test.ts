@@ -147,6 +147,40 @@ describe("acpProviderOptionDescriptors", () => {
           { id: "yolo", label: "YOLO", description: "No approvals" },
         ],
         currentValue: "safe",
+        role: "mode",
+      },
+    ]);
+  });
+
+  it("marks configured session modes so delegation can protect them", () => {
+    const descriptors = acpProviderOptionDescriptors({
+      modeState: undefined,
+      configOptions: [
+        {
+          id: "session-mode",
+          name: "Session mode",
+          category: "mode",
+          type: "select",
+          currentValue: "safe",
+          options: [
+            { value: "safe", name: "Safe" },
+            { value: "yolo", name: "YOLO" },
+          ],
+        },
+      ],
+    });
+
+    expect(descriptors).toEqual([
+      {
+        id: "session-mode",
+        label: "Session mode",
+        type: "select",
+        options: [
+          { id: "safe", label: "Safe" },
+          { id: "yolo", label: "YOLO" },
+        ],
+        currentValue: "safe",
+        role: "mode",
       },
     ]);
   });

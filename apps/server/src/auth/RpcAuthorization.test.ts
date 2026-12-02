@@ -1,4 +1,6 @@
 import {
+  AuthAccessReadScope,
+  AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthDiagnosticsReadScope,
   AuthFilesystemReadScope,
@@ -6,6 +8,7 @@ import {
   AuthSettingsWriteScope,
   CommandId,
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProviderInstanceId,
   ProjectId,
   ThreadId,
@@ -20,6 +23,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
   WsRpcGroup,
+  clientRpcRequiredScopes,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -32,6 +36,33 @@ import {
   requiredScopeForDeviceList,
 } from "./RpcAuthorization.ts";
 import * as RpcAuthorization from "./RpcAuthorization.ts";
+
+it("authorizes linked-environment operations and bounds link-issued client credentials", () => {
+  expect(requiredScopeForRpcMethod(WS_METHODS.peerLinksList)).toBe(AuthAccessReadScope);
+  expect(requiredScopeForRpcMethod(WS_METHODS.peerLinksNames)).toBe(AuthOrchestrationReadScope);
+  for (const method of [
+    WS_METHODS.peerLinksLink,
+    WS_METHODS.peerLinksUnlink,
+    WS_METHODS.peerLinksAnswerRequest,
+    WS_METHODS.peerLinksPairClient,
+    WS_METHODS.peerLinksPairLink,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthAccessWriteScope);
+  }
+  for (const method of [
+    WS_METHODS.peerLinksSubscribeThread,
+    WS_METHODS.peerLinksThreadHistoryPage,
+    WS_METHODS.peerLinksThreadItem,
+  ]) {
+    expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+  }
+  expect(
+    clientRpcRequiredScopes(WS_METHODS.peerLinksPairLink, {
+      environmentId: EnvironmentId.make("environment-box"),
+      access: "read-only",
+    }),
+  ).toEqual([AuthAccessWriteScope, AuthOrchestrationReadScope]);
+});
 
 describe("RPC authorization scopes", () => {
   it("declares exactly one scope for every RPC in the server group", () => {

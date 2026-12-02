@@ -2,6 +2,7 @@ import { assert, describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProjectId,
   EventId,
   ProviderInstanceId,
@@ -105,6 +106,18 @@ function shell(overrides: Partial<SettlementShell> = {}): SettlementShell {
 describe("isAutoSettlementCandidate", () => {
   it("excludes overridden, pinned, blocked, and working threads", () => {
     expect(ThreadSettlementService.isAutoSettlementCandidate(shell(), NOW_MS)).toBe(true);
+    expect(
+      ThreadSettlementService.isAutoSettlementCandidate(
+        shell({
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("environment:settlement-parent"),
+            threadId: ThreadId.make("thread:settlement-parent"),
+            title: "Parent thread",
+          },
+        }),
+        NOW_MS,
+      ),
+    ).toBe(false);
     expect(
       ThreadSettlementService.isAutoSettlementCandidate(shell({ archivedAt: at(-1) }), NOW_MS),
     ).toBe(false);

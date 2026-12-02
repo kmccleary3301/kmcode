@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { McpProtocol, McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
@@ -22,6 +23,7 @@ import { HttpBody, HttpClient, HttpRouter, HttpServerResponse } from "effect/htt
 
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolAccessTestkit from "./McpToolAccess.testkit.ts";
@@ -963,6 +965,15 @@ it.effect("admits provider and OAuth client credentials and points only clients 
   Effect.scoped(
     Effect.gen(function* () {
       const providerToken = "providerTokenWithoutDots";
+      const linkExpiresAt = yield* DateTime.now;
+      const sender = {
+        environmentId: EnvironmentId.make("environment:sender"),
+        threadId: ThreadId.make("thread:sender"),
+        title: "Laptop / development",
+      };
+      const senderHeader = [sender.environmentId, sender.threadId, sender.title]
+        .map(encodeURIComponent)
+        .join("/");
       const clientToken = "client-payload.client-signature";
       const providerScope: McpInvocationContext.McpInvocationScope = {
         environmentId,
@@ -980,7 +991,13 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         environmentId,
         requestNamespace: "client:session-1",
         thread: undefined,
-        client: { sessionId: "session-1", label: "Claude Code", access: "auto" },
+        client: {
+          sessionId: "session-1",
+          label: "Claude Code",
+          access: "auto",
+          linked: true,
+          linkExpiresAt,
+        },
         capabilities: new Set(["orchestration"]),
         issuedAt: 1,
       };
@@ -1029,11 +1046,12 @@ it.effect("admits provider and OAuth client credentials and points only clients 
         Layer.build,
       );
       const httpClient = yield* HttpClient.HttpClient;
-      const call = (token: string | undefined) =>
+      const call = (token: string | undefined, withSender = false) =>
         Effect.gen(function* () {
           const headers = {
             accept: "application/json, text/event-stream",
             ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+            ...(withSender ? { [McpInvocationContext.SENDER_THREAD_HEADER]: senderHeader } : {}),
           };
           const initialize = yield* httpClient.post("/mcp", {
             headers,
@@ -1056,8 +1074,15 @@ it.effect("admits provider and OAuth client credentials and points only clients 
           });
         });
 
-      expect((yield* call(providerToken)).status).toBe(200);
-      expect((yield* call(clientToken)).status).toBe(200);
+      const providerResponse = yield* call(providerToken, true);
+      const clientResponse = yield* call(clientToken, true);
+      expect(providerResponse.status).toBe(200);
+      expect(clientResponse.status).toBe(200);
+      expect(clientResponse.headers[McpInvocationContext.LINK_EXPIRES_AT_HEADER]).toBe(
+        DateTime.formatIso(linkExpiresAt),
+      );
+      expect(seen[0]?.client?.linkedSender).toBeUndefined();
+      expect(seen[1]?.client?.linkedSender).toEqual(sender);
       expect(seen.map((scope) => scope.requestNamespace)).toEqual([
         "provider-session",
         "client:session-1",
@@ -1077,7 +1102,14 @@ it.effect("admits provider and OAuth client credentials and points only clients 
       expect(deadProvider.status).toBe(401);
       expect(deadProvider.headers["www-authenticate"]).toBe('Bearer error="invalid_token"');
     }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  ).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeHttpServer.layerTest,
+        ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+      ),
+    ),
+  ),
 );
 it.effect("lists pull request watch tools only to non-child callers", () =>
   Effect.scoped(
@@ -1162,5 +1194,12 @@ it.effect("lists pull request watch tools only to non-child callers", () =>
       expect(childTools).not.toContain("watch_pull_request");
       expect(childTools).not.toContain("unwatch_pull_request");
     }),
-  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+  ).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        NodeHttpServer.layerTest,
+        ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+      ),
+    ),
+  ),
 );

@@ -5080,12 +5080,12 @@ export function makePiAdapterV2(
           }),
         startTurn: (turnInput) =>
           Effect.gen(function* () {
-            const state = threadState;
-            if (state === null) {
+            const registeredState = threadState;
+            if (registeredState === null) {
               return yield* protocolError("Pi session has no registered thread");
             }
-            if (state.activeTurn !== null) {
-              const activeTurn = state.activeTurn;
+            if (registeredState.activeTurn !== null) {
+              const activeTurn = registeredState.activeTurn;
               const stillActive =
                 turnInput.isRunAttemptActive === undefined
                   ? true
@@ -5098,7 +5098,14 @@ export function makePiAdapterV2(
                   `Pi provider thread ${turnInput.providerThread.id} already has an active turn`,
                 );
               }
-              yield* recoverOrphanedTurn(state, activeTurn);
+              yield* recoverOrphanedTurn(registeredState, activeTurn);
+            }
+            // Orphan recovery re-registers the thread on a fresh process, which
+            // replaces `threadState`. Installing the turn on the retired state
+            // would leave the new process's agent_start without an owner.
+            const state = threadState;
+            if (state === null) {
+              return yield* protocolError("Pi session has no registered thread");
             }
             if (
               state.providerThread.nativeThreadRef?.nativeId !==

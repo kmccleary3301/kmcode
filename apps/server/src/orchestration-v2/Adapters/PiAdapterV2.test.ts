@@ -646,6 +646,21 @@ describe("PiAdapterV2", () => {
       assert.isTrue(
         orphanTerminal.type === "turn.terminal" && orphanTerminal.status === "interrupted",
       );
+
+      // The replacement process must own the new turn: its agent activity is
+      // the follow-up's, not unsolicited work that stops the session.
+      yield* replacementFake.emit({ type: "agent_start" });
+      yield* replacementFake.emit({ type: "agent_end", messages: [], willRetry: false });
+      yield* replacementFake.emit({ type: "agent_settled" });
+      const followUpOutcome = yield* takeEvent(
+        (event) =>
+          (event.type === "provider_session.updated" && event.providerSession.status === "error") ||
+          (event.type === "turn.terminal" && event.runOrdinal === 2),
+      );
+      assert.isTrue(
+        followUpOutcome.type === "turn.terminal" && followUpOutcome.status === "completed",
+        `follow-up after orphan recovery must complete, got ${JSON.stringify(followUpOutcome)}`,
+      );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 

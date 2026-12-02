@@ -2587,7 +2587,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       data-work-log={isWorkLogRow ? (row.continuesWorkLog ? "continues" : "end") : undefined}
       data-subagent-group={isSubagentGroup ? "true" : undefined}
       data-row-gap={
-        row.kind === "turn-fold" || row.kind === "working"
+        row.kind === "turn-fold" || row.kind === "background-runs-fold" || row.kind === "working"
           ? "tight"
           : (row.kind === "message" &&
                 row.message.role === "assistant" &&
@@ -2632,6 +2632,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         </WorkLogBlock>
       ) : null}
       {row.kind === "turn-fold" ? <TurnFoldTimelineRow row={row} /> : null}
+      {row.kind === "background-runs-fold" ? <BackgroundRunsFoldTimelineRow row={row} /> : null}
       {row.kind === "activity-page-boundary" ? <ActivityPageBoundaryTimelineRow row={row} /> : null}
       {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
       {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
@@ -3629,6 +3630,53 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
             Retry
           </button>
         </p>
+      )}
+    </div>
+  );
+}
+function BackgroundRunsFoldTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "background-runs-fold" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+
+  return (
+    <div
+      className="group/timeline-row relative flex flex-col gap-1 border-b border-border/60 pb-2 pe-0.5 pt-1"
+      data-t3-part="timeline-background-updates"
+    >
+      <div className="flex items-center gap-1">
+        <button
+          type="button"
+          aria-expanded={row.expanded}
+          data-scroll-anchor-ignore
+          onClick={() => ctx.onToggleWorkGroup(row.groupId, row.id, row.expanded)}
+          className="flex cursor-pointer select-none items-center gap-1 rounded-md px-1 text-sm leading-relaxed text-muted-foreground tabular-nums transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+        >
+          <span>
+            {row.count} earlier {row.count === 1 ? "update" : "updates"}
+          </span>
+          <MorphIcon className="size-3.5" icon={row.expanded ? ChevronDown : ChevronRight} />
+        </button>
+        <TimelineRowTimestamp
+          createdAt={row.createdAt}
+          timestampFormat={ctx.timestampFormat}
+          className="ms-auto"
+        />
+      </div>
+      {row.expanded ? null : (
+        <div className="flex min-w-0 flex-col gap-0.5 ps-6">
+          {row.previews.map((preview) => (
+            <p
+              key={preview.runId}
+              className="truncate text-xs text-muted-foreground/70"
+              title={preview.text}
+            >
+              {preview.text}
+            </p>
+          ))}
+        </div>
       )}
     </div>
   );

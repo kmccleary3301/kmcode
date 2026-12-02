@@ -1875,6 +1875,207 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rows.map((row) => row.id)).toEqual(["turn-fold:turn-reply", "tail-entry"]);
     });
   });
+  describe("notification-woken runs", () => {
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const notification = (runId: RunId, id: string, second: number): TimelineEntry => ({
+      id: `notification-${id}`,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(`notification-${id}`),
+        role: "user",
+        text: `Pull request updated: ${id}`,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "server",
+      },
+    });
+    const assistant = (
+      runId: RunId,
+      id: string,
+      second: number,
+      text: string,
+      streaming = false,
+    ): TimelineEntry => ({
+      id: `assistant-${id}`,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(`assistant-${id}`),
+        role: "assistant",
+        text,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming,
+      },
+    });
+    const userPrompt = (runId: RunId, id: string, second: number): TimelineEntry => ({
+      id: `user-${id}`,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(`user-${id}`),
+        role: "user",
+        text: `Please review ${id}`,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+        createdBy: "user",
+      },
+    });
+    const todoUpdate = (runId: RunId, id: string, second: number): TimelineEntry => ({
+      id: `todo-${id}`,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id: `todo-${id}`,
+        createdAt: at(second),
+        runId,
+        label: "todo",
+        tone: "tool",
+        itemType: "dynamic_tool",
+        projectedItem: {
+          item: {
+            id: TurnItemId.make(`todo-${id}`),
+            type: "dynamic_tool",
+            toolName: "todo",
+            runId,
+            status: "completed",
+            details: {
+              phases: [{ name: "Work", tasks: [{ content: "Reply", status: "completed" }] }],
+            },
+          },
+        } as unknown as OrchestrationV2ProjectedTurnItem,
+      },
+    });
+
+    const rowsFor = (
+      timelineEntries: ReadonlyArray<TimelineEntry>,
+      latestRun?: {
+        readonly runId: RunId;
+        readonly status: "running" | "completed";
+        readonly startedAt: string;
+        readonly completedAt: string | null;
+      },
+    ) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        ...(latestRun === undefined ? {} : { latestRun }),
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+
+    it("collapses all but the newest run in a notification-woken streak", () => {
+      const runIds = [RunId.make("watch-1"), RunId.make("watch-2"), RunId.make("watch-3")];
+      const timelineEntries = runIds.flatMap((runId, index) => [
+        notification(runId, `watch-${index + 1}`, index * 10),
+        assistant(runId, `watch-${index + 1}`, index * 10 + 1, `Update ${index + 1}`),
+      ]);
+      const rows = rowsFor(timelineEntries, {
+        runId: runIds[2]!,
+        status: "completed",
+        startedAt: at(20),
+        completedAt: at(22),
+      });
+
+      expect(rows).toHaveLength(3);
+      expect(rows[0]).toMatchObject({
+        kind: "background-runs-fold",
+        count: 2,
+        expanded: false,
+        previews: [
+          { runId: runIds[0], text: "Update 1" },
+          { runId: runIds[1], text: "Update 2" },
+        ],
+      });
+      expect(rows[1]).toMatchObject({
+        kind: "message",
+        id: "notification-watch-3",
+        message: { role: "user", createdBy: "agent" },
+      });
+      expect(rows[2]).toMatchObject({
+        kind: "message",
+        message: { id: MessageId.make("assistant-watch-3"), text: "Update 3" },
+      });
+    });
+    it("ends the streak at a user-authored prompt", () => {
+      const runIds = [
+        RunId.make("watch-before"),
+        RunId.make("user-run"),
+        RunId.make("watch-after"),
+      ];
+      const rows = rowsFor([
+        notification(runIds[0]!, "before", 0),
+        assistant(runIds[0]!, "before", 1, "Earlier update"),
+        userPrompt(runIds[1]!, "prompt", 10),
+        assistant(runIds[1]!, "user-run", 11, "Requested review"),
+        notification(runIds[2]!, "after", 20),
+        assistant(runIds[2]!, "after", 21, "Latest update"),
+      ]);
+
+      expect(rows.some((row) => row.kind === "background-runs-fold")).toBe(false);
+      expect(
+        rows.flatMap((row) =>
+          row.kind === "message" && row.message.role === "assistant" ? [row.message.text] : [],
+        ),
+      ).toEqual(["Earlier update", "Requested review", "Latest update"]);
+    });
+
+    it("uses a buried full reply as the collapsed run preview", () => {
+      const firstRun = RunId.make("watch-full");
+      const lastRun = RunId.make("watch-latest");
+      const fullReply = `The review found a regression. ${"The long explanation stays visible. ".repeat(30)}`;
+      const rows = rowsFor([
+        notification(firstRun, "full", 0),
+        assistant(firstRun, "full-reply", 1, fullReply),
+        todoUpdate(firstRun, "checkoff", 2),
+        assistant(firstRun, "tail", 3, "Todo checked off."),
+        notification(lastRun, "latest", 10),
+        assistant(lastRun, "latest", 11, "One more update."),
+      ]);
+
+      expect(rows[0]).toMatchObject({
+        kind: "background-runs-fold",
+        previews: [{ runId: firstRun, text: fullReply.trim() }],
+      });
+    });
+
+    it("never collapses an active run", () => {
+      const activeRun = RunId.make("watch-active");
+      const olderRun = RunId.make("watch-older");
+      const latestRun = RunId.make("watch-latest");
+      const rows = rowsFor(
+        [
+          notification(activeRun, "active", 0),
+          assistant(activeRun, "active", 1, "Still working."),
+          notification(olderRun, "older", 10),
+          assistant(olderRun, "older", 11, "Earlier completed update."),
+          notification(latestRun, "latest", 20),
+          assistant(latestRun, "latest", 21, "Newest update."),
+        ],
+        {
+          runId: activeRun,
+          status: "running",
+          startedAt: at(0),
+          completedAt: null,
+        },
+      );
+
+      expect(
+        rows.some((row) => row.kind === "message" && row.message.text === "Still working."),
+      ).toBe(true);
+      expect(rows.find((row) => row.kind === "background-runs-fold")).toMatchObject({
+        previews: [{ runId: olderRun, text: "Earlier completed update." }],
+      });
+    });
+  });
 
   it("derives a sane duration for a steer-superseded turn with one instant commentary message", () => {
     // A steer ends the previous turn early: its only message completes the

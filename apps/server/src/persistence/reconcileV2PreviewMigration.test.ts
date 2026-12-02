@@ -50,6 +50,11 @@ describe("V2 preview upgrade", () => {
         [67, "TurnItemConversationIndex"],
         [68, "CommandReadIndexes"],
         [69, "NodesLiveIndex"],
+        [70, "DurableWorkflows"],
+        [71, "WorkflowRunIndexes"],
+        [72, "WorkflowTagsAndQuestionAnswers"],
+        [73, "WorkflowPools"],
+        [74, "WorkflowSubjects"],
         [93, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -143,6 +148,11 @@ describe("V2 preview upgrade", () => {
         [67, "TurnItemConversationIndex"],
         [68, "CommandReadIndexes"],
         [69, "NodesLiveIndex"],
+        [70, "DurableWorkflows"],
+        [71, "WorkflowRunIndexes"],
+        [72, "WorkflowTagsAndQuestionAnswers"],
+        [73, "WorkflowPools"],
+        [74, "WorkflowSubjects"],
         [93, "ForkHistoryMembership"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),

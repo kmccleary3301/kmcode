@@ -601,6 +601,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["project thread tree old flat list"],
   },
   {
+    id: "workflows-beta",
+    title: "Workflows",
+    to: "/settings/general",
+    scope: "environment",
+    searchTerms: ["beta durable workflow runs automation steps schedules webhooks"],
+  },
+  {
     id: "keybindings",
     title: "Keybindings",
     to: "/settings/keybindings",

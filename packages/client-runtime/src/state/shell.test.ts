@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import { Atom, AtomRegistry } from "effect/reactivity";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
+import { presentThreadShell } from "./models.ts";
 import type { EnvironmentShellState } from "./shell.ts";
 import { createEnvironmentServerConfigsAtom, createEnvironmentShellSummaryAtom } from "./shell.ts";
 import { v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
@@ -120,6 +121,19 @@ describe("environment shell projections", () => {
     );
 
     expect(harness.registry.get(harness.summaryAtom)).toBe(summary);
+  });
+
+  it("carries workflow run origin metadata into a thread shell", () => {
+    const workflowRun = {
+      environmentId: ENVIRONMENT_ID,
+      runId: "workflow-run-1",
+      workflow: "release",
+      step: "review",
+    };
+
+    expect(
+      presentThreadShell(ENVIRONMENT_ID, { ...v2ThreadShell, workflowRun }).workflowRun,
+    ).toEqual(workflowRun);
   });
 
   it("does not notify summary subscribers when thread timestamps advance", () => {

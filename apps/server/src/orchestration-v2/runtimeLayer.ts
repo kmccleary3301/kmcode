@@ -1,6 +1,7 @@
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
@@ -56,6 +57,13 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ThreadLiveOverlay from "./ThreadLiveOverlay.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as WorkflowAgentThreads from "../workflows/WorkflowAgentThreads.ts";
+import * as WorkflowEngine from "../workflows/WorkflowEngine.ts";
+import * as WorkflowRuntime from "../workflows/WorkflowRuntime.ts";
+import * as WorkflowStore from "../workflows/WorkflowStore.ts";
+import * as Workflows from "../workflows/Workflows.ts";
+import * as Stream from "effect/Stream";
 
 /** The shared application event log and its command receipts. */
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -309,6 +317,66 @@ const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
     ),
   ),
 );
+const layerWorkflowAgentThreads = WorkflowAgentThreads.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerThreadLaunchProvided, layerThreadManagementProvided, layerProjectService),
+  ),
+);
+
+const layerWorkflowRuntime = Layer.effectContext(
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const scheduler = yield* Scheduler.Scheduler;
+    const definitions = WorkflowRuntime.layer(config.workflowsDir).pipe(
+      Layer.provide(WorkflowStore.layer),
+    );
+    const engine = Layer.unwrap(
+      Effect.gen(function* () {
+        const loaded = yield* WorkflowRuntime.WorkflowDefinitions;
+        return WorkflowEngine.layer(yield* loaded.current).pipe(
+          Layer.provide(Layer.mergeAll(WorkflowStore.layer, layerWorkflowAgentThreads)),
+        );
+      }),
+    ).pipe(Layer.provideMerge(definitions));
+    const runtime = Layer.effectDiscard(
+      Effect.gen(function* () {
+        const loaded = yield* WorkflowRuntime.WorkflowDefinitions;
+        const control = yield* WorkflowEngine.WorkflowEngineControl;
+        yield* Stream.runForEach(loaded.changes, (next) => control.replaceDefinitions(next)).pipe(
+          Effect.forkScoped,
+        );
+      }),
+    ).pipe(Layer.provideMerge(Layer.mergeAll(definitions, engine)));
+    const gated = yield* WorkflowRuntime.gate(
+      Layer.build(runtime).pipe(
+        Effect.map((context) =>
+          Context.make(Workflows.Workflows, Context.get(context, Workflows.Workflows)).pipe(
+            Context.add(
+              WorkflowRuntime.WorkflowDefinitions,
+              Context.get(context, WorkflowRuntime.WorkflowDefinitions),
+            ),
+          ),
+        ),
+      ),
+      config.workflowsDir,
+    );
+
+    const changes = yield* settings.subscribeChanges;
+    const enabled = yield* settings.getSettings.pipe(
+      Effect.map((current) => current.workflowsEnabled),
+      Effect.orElseSucceed(() => false),
+    );
+    yield* gated.turn(enabled);
+    yield* changes.pipe(
+      Stream.map((current) => current.workflowsEnabled),
+      Stream.runForEach(gated.turn),
+      Effect.forkScoped,
+    );
+    yield* scheduler.register("workflows", Context.get(gated.context, Workflows.Workflows).sweep);
+    return gated.context;
+  }),
+);
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -410,4 +478,5 @@ export const layerProduction = Layer.mergeAll(
   layerAgentSessionImporterProvided,
   layerNativeSessionCoordinatorProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),
+  layerWorkflowRuntime,
 ).pipe(Layer.provide(Scheduler.layer), Layer.provideMerge(layerEventInfrastructure));

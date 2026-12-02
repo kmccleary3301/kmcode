@@ -70,6 +70,18 @@ Persisted events must remain decodable on replay. Changing a schema affects old 
 startup as well as live RPC traffic. Compatibility work must account for stored history, not just
 what the newest client sends.
 
+## Durable workflows
+
+Workflows keep a separate SQLite journal and server-local definition files; they are not
+orchestration-v2 commands or events. RPC and MCP use the same `Workflows` service. The
+`workflowsEnabled` setting is live: turning it off closes the engine scope without deleting runs,
+and turning it back on reloads definitions and resumes unfinished runs.
+
+`workflows.about` matches an explicitly declared subject key or URL and can also resolve a pull
+request through KM's pull-request summary URL. KM has no issue-tracker integration, so it does not
+normalize issue identifiers, look up issue records, or start runs from issue events. A workflow may
+still use a generic subject key or URL when its caller supplies one.
+
 ## Turn completion and checkpoints
 
 A provider turn ending and its follow-up work settling are separate milestones. Orchestration

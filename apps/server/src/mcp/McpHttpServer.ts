@@ -68,6 +68,8 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
 import { apertureToolkitsWhen, type ApertureToolkitSet } from "./toolkits/aperture/tools.ts";
 import * as ApertureHandlers from "./toolkits/aperture/handlers.ts";
+import * as WorkflowHandlers from "./toolkits/workflow/handlers.ts";
+import { WorkflowToolkit } from "./toolkits/workflow/tools.ts";
 
 /** Where an MCP client discovers how to sign in (RFC 9728), at this request's own origin. */
 const mcpResourceMetadataUrl = (request: HttpServerRequest.HttpServerRequest) =>
@@ -932,6 +934,11 @@ export const layerPullRequestAgentsToolkit = toolkitRegistration(
   PullRequestAgentsHandlers.agentLayer,
 );
 
+const layerWorkflowToolkitRegistration = toolkitRegistration(
+  WorkflowToolkit,
+  WorkflowHandlers.layer,
+);
+
 const layerDeviceStandardToolkitRegistration = toolkitRegistration(
   DeviceStandardToolkit,
   DeviceHandlers.layerStandard,
@@ -965,6 +972,7 @@ export const layer = Layer.mergeAll(
   layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerPullRequestAgentsToolkit,
+  layerWorkflowToolkitRegistration,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerApertureToolkit,

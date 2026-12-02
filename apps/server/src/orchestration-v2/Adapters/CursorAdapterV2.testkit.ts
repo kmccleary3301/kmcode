@@ -534,6 +534,7 @@ function makeReplayServerConfig(
     const attachmentsDir = path.join(stateDir, "attachments");
     const environmentThemesDir = path.join(stateDir, "themes");
     const worktreesDir = path.join(baseDir, "worktrees");
+    const workflowsDir = path.join(baseDir, "workflows");
     const providerStatusCacheDir = path.join(baseDir, "caches");
     for (const directory of [
       stateDir,
@@ -543,6 +544,7 @@ function makeReplayServerConfig(
       attachmentsDir,
       environmentThemesDir,
       worktreesDir,
+      workflowsDir,
       providerStatusCacheDir,
     ]) {
       yield* fs.makeDirectory(directory, { recursive: true });
@@ -582,6 +584,7 @@ function makeReplayServerConfig(
       settingsPath: path.join(stateDir, "settings.json"),
       providerStatusCacheDir,
       worktreesDir,
+      workflowsDir,
       attachmentsDir,
       browserArtifactsDir: path.join(stateDir, "browser-artifacts"),
       environmentThemesDir,

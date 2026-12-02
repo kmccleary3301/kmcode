@@ -100,6 +100,7 @@ import {
   type ProviderDriverKind,
   type ProviderInstanceId,
   ThreadId,
+  WorkflowRequestError,
   type TerminalMetadataStreamEvent,
   type PullRequestRef,
   WS_METHODS,
@@ -208,6 +209,8 @@ import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
+import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
+import * as Workflows from "./workflows/Workflows.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -560,6 +563,17 @@ const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation);
 const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.apertureTestConnection,
   WS_METHODS.apertureFetch,
+  WS_METHODS.workflowsSubscribe,
+  WS_METHODS.workflowsCounts,
+  WS_METHODS.workflowsGet,
+  WS_METHODS.workflowsAbout,
+  WS_METHODS.workflowsAnswer,
+  WS_METHODS.workflowsResume,
+  WS_METHODS.workflowsCancel,
+  WS_METHODS.workflowsWithdraw,
+  WS_METHODS.workflowsGetDefinition,
+  WS_METHODS.workflowsSaveDefinition,
+  WS_METHODS.workflowsDeleteDefinition,
 );
 // When a resuming client's cursor is more than this many events behind the
 // current head, skip the per-event catch-up replay and send a fresh shell
@@ -3251,8 +3265,138 @@ const layerWsRpc = (
     }),
   );
 
-// The Aperture handlers are provided per handler. Adding them to the group-wide handler object
-// crosses the effect-tsgo requirements-inference limit for the WebSocket server layer.
+// Aperture and workflow handlers are provided per handler to keep the remaining group below
+// effect-tsgo's requirements-inference limit for the WebSocket server layer.
+
+const layerWorkflowRpc = (currentSessionId: AuthSessionId) => {
+  const toWorkflowRequestError = (error: { readonly message: string }) =>
+    new WorkflowRequestError({ message: error.message });
+  return Layer.mergeAll(
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsSubscribe,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (input) =>
+          input.changes === true ? workflows.watch : Workflows.wholeLists(workflows.watch);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsCounts,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (_input) => workflows.counts;
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsGet,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (input) => workflows.get(input.runId).pipe(Effect.mapError(toWorkflowRequestError));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsAbout,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (input) => workflows.about(input).pipe(Effect.mapError(toWorkflowRequestError));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsAnswer,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const attribution = Effect.gen(function* () {
+          const sessions = yield* serverAuth.listClientSessions(currentSessionId);
+          const current = sessions.find((session) => session.current);
+          return {
+            label: current?.subject ?? String(currentSessionId),
+            sessionId: currentSessionId,
+          };
+        }).pipe(Effect.mapError(toWorkflowRequestError));
+        return (input) =>
+          attribution.pipe(
+            Effect.flatMap((actor) =>
+              workflows
+                .answer(
+                  input.runId,
+                  input.name,
+                  {
+                    choice: input.choice,
+                    ...(input.reason === undefined ? {} : { reason: input.reason }),
+                  },
+                  actor,
+                )
+                .pipe(Effect.mapError(toWorkflowRequestError)),
+            ),
+          );
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsResume,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (input) =>
+          workflows.resume(input.runId).pipe(Effect.mapError(toWorkflowRequestError));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsCancel,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        return (input) =>
+          workflows.cancel(input.runId, input.reason).pipe(Effect.mapError(toWorkflowRequestError));
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsWithdraw,
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+        const attribution = Effect.gen(function* () {
+          const sessions = yield* serverAuth.listClientSessions(currentSessionId);
+          const current = sessions.find((session) => session.current);
+          return current?.subject ?? String(currentSessionId);
+        }).pipe(Effect.mapError(toWorkflowRequestError));
+        return (input) =>
+          attribution.pipe(
+            Effect.flatMap((actor) =>
+              workflows
+                .withdraw(input.runId, input.name, {
+                  by: actor,
+                  ...(input.reason === undefined ? {} : { reason: input.reason }),
+                })
+                .pipe(
+                  Effect.map((result) => ({ result })),
+                  Effect.mapError(toWorkflowRequestError),
+                ),
+            ),
+          );
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsGetDefinition,
+      Effect.gen(function* () {
+        const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        return (_input) => workflowDefinitions.read;
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsSaveDefinition,
+      Effect.gen(function* () {
+        const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        return (input) => workflowDefinitions.save(input.name, input.source);
+      }),
+    ),
+    ServerWsRpcGroup.toLayerHandler(
+      WS_METHODS.workflowsDeleteDefinition,
+      Effect.gen(function* () {
+        const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
+        return (input) => workflowDefinitions.remove(input.name);
+      }),
+    ),
+  );
+};
 const layerApertureRpc = Layer.mergeAll(
   ServerWsRpcGroup.toLayerHandler(
     WS_METHODS.apertureTestConnection,
@@ -3370,7 +3514,7 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            Layer.merge(
+            Layer.mergeAll(
               layerWsRpc(
                 session,
                 clientOrigin,
@@ -3380,6 +3524,7 @@ export const layer = Layer.unwrap(
                 hostHealth,
               ),
               layerApertureRpc,
+              layerWorkflowRpc(session.sessionId),
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Request fibers run in the handlers' context, so this reporter sees

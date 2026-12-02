@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        [...Array.from({ length: 69 }, (_, index) => index + 1), 93],
+        [...Array.from({ length: 74 }, (_, index) => index + 1), 93],
       );
     }),
   );
@@ -41,6 +41,11 @@ layer("055_OrchestrationV2", (it) => {
         [67, "TurnItemConversationIndex"],
         [68, "CommandReadIndexes"],
         [69, "NodesLiveIndex"],
+        [70, "DurableWorkflows"],
+        [71, "WorkflowRunIndexes"],
+        [72, "WorkflowTagsAndQuestionAnswers"],
+        [73, "WorkflowPools"],
+        [74, "WorkflowSubjects"],
         [93, "ForkHistoryMembership"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
@@ -77,6 +82,11 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 67, name: "TurnItemConversationIndex" },
         { migration_id: 68, name: "CommandReadIndexes" },
         { migration_id: 69, name: "NodesLiveIndex" },
+        { migration_id: 70, name: "DurableWorkflows" },
+        { migration_id: 71, name: "WorkflowRunIndexes" },
+        { migration_id: 72, name: "WorkflowTagsAndQuestionAnswers" },
+        { migration_id: 73, name: "WorkflowPools" },
+        { migration_id: 74, name: "WorkflowSubjects" },
         { migration_id: 93, name: "ForkHistoryMembership" },
       ]);
 
@@ -93,7 +103,19 @@ layer("055_OrchestrationV2", (it) => {
             'orchestration_v2_projection_provider_session_bindings',
             'orchestration_v2_thread_launch_workflows',
             'orchestration_v2_legacy_imports',
-            'scheduled_tasks'
+            'scheduled_tasks',
+            'workflow_hooks',
+            'workflow_mail',
+            'workflow_marks',
+            'workflow_opened_run_receipts',
+            'workflow_pool_places',
+            'workflow_run_references',
+            'workflow_runs',
+            'workflow_signals',
+            'workflow_steps',
+            'workflow_store',
+            'workflow_triggers',
+            'workflow_waits'
           )
         ORDER BY name
       `;
@@ -109,6 +131,18 @@ layer("055_OrchestrationV2", (it) => {
           "orchestration_v2_thread_launch_workflows",
           "orchestration_v2_turn_item_positions",
           "scheduled_tasks",
+          "workflow_hooks",
+          "workflow_mail",
+          "workflow_marks",
+          "workflow_opened_run_receipts",
+          "workflow_pool_places",
+          "workflow_run_references",
+          "workflow_runs",
+          "workflow_signals",
+          "workflow_steps",
+          "workflow_store",
+          "workflow_triggers",
+          "workflow_waits",
         ],
       );
 

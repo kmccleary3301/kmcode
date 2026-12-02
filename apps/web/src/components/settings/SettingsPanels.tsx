@@ -2511,6 +2511,22 @@ export function GeneralSettingsPanel() {
   return (
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="general" />
+      <SettingsSection id="labs" title="Labs">
+        <SettingsRow
+          serverScoped
+          {...searchableSetting("workflows-beta")}
+          settingKeys={["workflowsEnabled"]}
+          description="Run multi-step workflows from files in this server's workflows folder. While off, existing runs wait and new runs do not start."
+          control={
+            <ScopedSwitch
+              settingKeys={["workflowsEnabled"]}
+              checked={settings.workflowsEnabled}
+              onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
+              aria-label="Workflows"
+            />
+          }
+        />
+      </SettingsSection>
       <SettingsSection id="organization" title="Organization">
         <SettingsRow
           {...searchableSetting("project-grouping")}

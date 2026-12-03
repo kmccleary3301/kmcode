@@ -53,6 +53,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
+  type ProviderApprovalOption,
   type ProviderInstanceId,
   type OrchestrationV2ProviderTurnTokenUsage,
 } from "@t3tools/contracts";
@@ -696,10 +697,18 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  /** False when the asker scopes its approval to one turn (OMP's reserve confirm). */
+  readonly allowSessionApproval: boolean;
   runtimeRequest: OrchestrationV2RuntimeRequest;
   readonly node: OrchestrationV2ExecutionNode;
   readonly turnItem: OrchestrationV2TurnItem;
 }
+
+/** Choices for a confirm whose approval must not outlive the turn. */
+const PI_TURN_SCOPED_APPROVAL_OPTIONS = [
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Approve for this turn" },
+] satisfies ReadonlyArray<ProviderApprovalOption>;
 
 /**
  * The T3 bridge confirms tool calls as `Allow <tool>?`. Edits surface as
@@ -2917,7 +2926,9 @@ export function makePiAdapterV2(
         if (nativeRequestId === undefined) return;
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
+        // A confirm may forbid session-wide approval; its answer is never cached.
+        const allowSessionApproval = event["allowSessionApproval"] !== false;
+        if (method === "confirm" && allowSessionApproval && sessionApprovals.has(approvalKey)) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -2993,6 +3004,7 @@ export function makePiAdapterV2(
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
+                ...(allowSessionApproval ? {} : { options: PI_TURN_SCOPED_APPROVAL_OPTIONS }),
               }
             : {
                 ...itemBase,
@@ -3005,6 +3017,7 @@ export function makePiAdapterV2(
           method,
           questionId: nativeRequestId,
           approvalKey,
+          allowSessionApproval,
           runtimeRequest,
           node,
           turnItem,
@@ -5418,7 +5431,11 @@ export function makePiAdapterV2(
             // Dropped only once Pi has the answer, so a failed send leaves the
             // request retryable and still cancellable during teardown.
             pendingPrompts.delete(String(requestInput.requestId));
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              pending.method === "confirm" &&
+              pending.allowSessionApproval &&
+              requestInput.decision === "acceptForSession"
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;

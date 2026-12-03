@@ -4507,6 +4507,52 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("keeps a turn-scoped confirm out of session approvals", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      const reserveConfirm = {
+        type: "extension_ui_request",
+        method: "confirm",
+        title: "Coding-plan reserve reached",
+        message: "anthropic/claude-opus-5-5:high has 6.0% remaining, inside the 10% reserve.",
+        allowSessionApproval: false,
+      };
+      yield* fake.emit({ ...reserveConfirm, id: "ui-reserve" });
+      const item = yield* takeEvent(
+        (event) => event.type === "turn_item.updated" && event.turnItem.type === "approval_request",
+      );
+      assert.isTrue(
+        item.type === "turn_item.updated" &&
+          item.turnItem.type === "approval_request" &&
+          item.turnItem.options?.every((option) => option.decision !== "acceptForSession") === true,
+      );
+      const requestId =
+        item.type === "turn_item.updated" && item.turnItem.type === "approval_request"
+          ? item.turnItem.requestId
+          : undefined;
+      assert.isDefined(requestId);
+      // A stale client may still send the session-wide decision.
+      yield* runtime.respondToRuntimeRequest({ requestId, decision: "acceptForSession" });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["confirmed"], true);
+
+      // The next turn's identical confirm must ask again.
+      yield* fake.emit({ ...reserveConfirm, id: "ui-reserve-next" });
+      const next = yield* takeEvent(
+        (event) =>
+          event.type === "runtime_request.updated" &&
+          event.runtimeRequest.status === "pending" &&
+          event.runtimeRequest.nativeRequestRef?.nativeId === "ui-reserve-next",
+      );
+      assert.isTrue(next.type === "runtime_request.updated");
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("offers an explicit empty value for extension input dialogs", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;

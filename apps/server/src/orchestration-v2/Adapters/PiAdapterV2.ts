@@ -939,12 +939,30 @@ export function makePiAdapterV2(
       let contextWindow: number | null = null;
       const modelContextWindows = new Map<string, number>();
       let modelsDiscovered = false;
-      // Prompt responses carry no id. Keep their session-wide send order and
-      // owner so a late ack from a settled turn cannot affect the next turn.
-      const pendingPromptResponses: Array<{
-        readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
-        readonly kind: "turn_start" | "steer";
-      }> = [];
+      // Prompts are fire-and-forget: Pi acks only after slash-command
+      // expansion, and OMP can still reject an acked prompt (a failed usage
+      // preflight) with a late same-id error. Each prompt carries its own id
+      // so a late answer reaches its owner and never another turn's prompt.
+      const promptOwners = new Map<
+        string,
+        {
+          readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+          readonly kind: "turn_start" | "steer";
+        }
+      >();
+      let nextPromptId = 0;
+      const sendPrompt = (
+        record: PiRpcRecord,
+        owner: {
+          readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
+          readonly kind: "turn_start" | "steer";
+        },
+      ) =>
+        Effect.gen(function* () {
+          const id = `t3-prompt-${nextPromptId++}`;
+          yield* connection.send({ ...record, id });
+          promptOwners.set(id, owner);
+        });
       const pendingCompactResponses: Array<{
         readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
         readonly kind: "turn_start" | "steer";
@@ -3120,6 +3138,11 @@ export function makePiAdapterV2(
         yield* clearOmpBackgroundWait(state, turn);
         state.lastFinalizedTurn = turn;
         state.activeTurn = null;
+        // A settled turn's late prompt answers are stale; dropping them here
+        // also bounds the map to the prompts of live turns.
+        for (const [promptId, owner] of promptOwners) {
+          if (owner.providerTurnId === turn.providerTurn.id) promptOwners.delete(promptId);
+        }
         yield* cancelSettleReprobe(turn);
         const hasActiveChildren = Object.values(turn.subagentItems).some((item) =>
           isOrchestrationV2WorkActive(item.status),
@@ -3614,14 +3637,13 @@ export function makePiAdapterV2(
       ) {
         yield* sessionEventPermit.withPermits(1)(
           Effect.gen(function* () {
-            yield* connection.send({
-              type: "prompt",
-              message: `Your goal is set (/goal ${op}). Work on it now, continuing from where you left off.`,
-            });
-            pendingPromptResponses.push({
-              providerTurnId: turn.providerTurn.id,
-              kind: "turn_start",
-            });
+            yield* sendPrompt(
+              {
+                type: "prompt",
+                message: `Your goal is set (/goal ${op}). Work on it now, continuing from where you left off.`,
+              },
+              { providerTurnId: turn.providerTurn.id, kind: "turn_start" },
+            );
           }),
         );
       });
@@ -4320,8 +4342,8 @@ export function makePiAdapterV2(
             return;
           }
           case "response": {
-            // Correlated responses never reach the pump; an id-less response
-            // is the deferred ack of a fire-and-forget prompt/steer/compact.
+            // Correlated requests never reach the pump; prompts and compacts
+            // are fire-and-forget and answered here.
             const command = recordString(event, "command");
             if (command === "compact") {
               const pendingCompact = pendingCompactResponses.shift();
@@ -4364,7 +4386,8 @@ export function makePiAdapterV2(
               }
               return;
             }
-            const pendingPrompt = command === "prompt" ? pendingPromptResponses.shift() : undefined;
+            const promptId = command === "prompt" ? recordString(event, "id") : undefined;
+            const pendingPrompt = promptId === undefined ? undefined : promptOwners.get(promptId);
             const responseTurn =
               pendingPrompt?.providerTurnId === turn?.providerTurn.id ? turn : null;
             if (event["success"] === true) {
@@ -4384,6 +4407,7 @@ export function makePiAdapterV2(
               return;
             }
             if (event["success"] !== false) return;
+            if (promptId !== undefined) promptOwners.delete(promptId);
             if (command === "steer" || pendingPrompt?.kind === "steer") {
               // A rejected steer only means that one message was refused. The
               // turn it was aimed at is still running on Pi, so terminalizing
@@ -5213,15 +5237,14 @@ export function makePiAdapterV2(
                   kind: "turn_start",
                 });
               } else if (payload !== null) {
-                yield* connection.send({
-                  type: "prompt",
-                  message: payload.message,
-                  ...(payload.images.length === 0 ? {} : { images: payload.images }),
-                });
-                pendingPromptResponses.push({
-                  providerTurnId: providerTurn.id,
-                  kind: "turn_start",
-                });
+                yield* sendPrompt(
+                  {
+                    type: "prompt",
+                    message: payload.message,
+                    ...(payload.images.length === 0 ? {} : { images: payload.images }),
+                  },
+                  { providerTurnId: providerTurn.id, kind: "turn_start" },
+                );
               }
               yield* emit({
                 type: "provider_turn.updated",
@@ -5299,16 +5322,15 @@ export function makePiAdapterV2(
                     kind: "steer",
                   });
                 } else if (payload !== null) {
-                  yield* connection.send({
-                    type: "prompt",
-                    message: payload.message,
-                    streamingBehavior: "steer",
-                    ...(payload.images.length === 0 ? {} : { images: payload.images }),
-                  });
-                  pendingPromptResponses.push({
-                    providerTurnId: turn.providerTurn.id,
-                    kind: "steer",
-                  });
+                  yield* sendPrompt(
+                    {
+                      type: "prompt",
+                      message: payload.message,
+                      streamingBehavior: "steer",
+                      ...(payload.images.length === 0 ? {} : { images: payload.images }),
+                    },
+                    { providerTurnId: turn.providerTurn.id, kind: "steer" },
+                  );
                 }
                 yield* invalidateSettleProbe(turn);
               }),

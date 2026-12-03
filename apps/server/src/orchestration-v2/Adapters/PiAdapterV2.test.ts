@@ -228,6 +228,10 @@ const makeFakePi: Effect.Effect<FakePi> = Effect.gen(function* () {
           return { ...base, success: false, error: "Goal mode is disabled (goal.enabled)." };
         }
         return base;
+      case "prompt":
+        // Pi acks a prompt only after slash-command expansion; tests send
+        // that deferred ack themselves.
+        return null;
       default:
         return base;
     }
@@ -4214,7 +4218,7 @@ describe("PiAdapterV2", () => {
         runtimePolicy,
       });
       yield* startTurn(runtime, providerThread, "default", [], "/command-only");
-      yield* fake.takeRequest("prompt");
+      const prompt = yield* fake.takeRequest("prompt");
       // A pure extension command: dialog + notify, then the deferred ack —
       // pi emits no agent_start/agent_settled at all.
       yield* fake.emit({
@@ -4224,7 +4228,7 @@ describe("PiAdapterV2", () => {
         message: "done",
         notifyType: "info",
       });
-      yield* fake.emit({ type: "response", command: "prompt", success: true });
+      yield* fake.emit({ type: "response", id: prompt["id"], command: "prompt", success: true });
       // The adapter probes get_state (auto-acked idle by the fake), then
       // settles the turn as completed.
       const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
@@ -4664,7 +4668,7 @@ describe("PiAdapterV2", () => {
       });
       // An extension command can hold its prompt ack open past settlement.
       yield* startTurn(runtime, providerThread, "default", [], "/my-command");
-      yield* fake.takeRequest("prompt");
+      const firstPrompt = yield* fake.takeRequest("prompt");
       yield* fake.emit({ type: "agent_start" });
       yield* fake.emit({ type: "agent_settled" });
       const firstTerminal = yield* takeEvent((event) => event.type === "turn.terminal");
@@ -4676,6 +4680,7 @@ describe("PiAdapterV2", () => {
       // fail the second turn's prompt acknowledgement.
       yield* fake.emit({
         type: "response",
+        id: firstPrompt["id"],
         command: "prompt",
         success: false,
         error: "late command rejection",
@@ -4685,6 +4690,36 @@ describe("PiAdapterV2", () => {
       const secondTerminal = yield* takeEvent((event) => event.type === "turn.terminal");
       assert.isTrue(
         secondTerminal.type === "turn.terminal" && secondTerminal.status === "completed",
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
+  it.effect("fails a turn when OMP rejects a prompt after acknowledging it", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      const { runtime, takeEvent } = yield* openRuntime(fake);
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread, "default", [], "Any remaining concerns?");
+      const prompt = yield* fake.takeRequest("prompt");
+      // OMP 19.4 acks admission, then fails the usage preflight under the same
+      // id without ever starting the agent.
+      yield* fake.emit({ type: "response", id: prompt["id"], command: "prompt", success: true });
+      yield* fake.emit({
+        type: "response",
+        id: prompt["id"],
+        command: "prompt",
+        success: false,
+        error: "Usage preflight blocked: reserve reached; reserve policy is fail-closed.",
+      });
+      const terminal = yield* takeEvent((event) => event.type === "turn.terminal");
+      assert.isTrue(
+        terminal.type === "turn.terminal" &&
+          terminal.status === "failed" &&
+          terminal.failure.message.startsWith("Usage preflight blocked"),
       );
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );

@@ -4424,37 +4424,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   AND type IN ('command_execution', 'dynamic_tool', 'subagent')
                   AND status IN ('pending', 'running', 'waiting')
                 UNION
-                SELECT item.thread_id FROM orchestration_v2_projection_turn_items AS item
-                WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
-                  AND item.status IN ('completed', 'failed', 'interrupted', 'cancelled')
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_runs AS run
-                    WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
-                  )
-                  AND (
-                    EXISTS (
-                      SELECT 1 FROM orchestration_v2_projection_nodes AS node
-                      WHERE node.thread_id = item.thread_id
-                        AND node.node_id = item.node_id
-                        AND node.status IN ('pending', 'starting', 'running', 'waiting')
-                    )
-                    OR (
-                      item.type = 'subagent'
-                      AND json_extract(item.payload_json, '$.subagentId') IN (
-                        SELECT subagent_id FROM orchestration_v2_projection_subagents AS subagent
-                        WHERE subagent.thread_id = item.thread_id
-                          AND subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                -- Settled tool items still owned by live work. Drive from the few
+                -- live nodes and subagents: scanning every settled tool item took
+                -- 25-50 s on km-dev's 55 GB database.
+                SELECT node.thread_id FROM orchestration_v2_projection_nodes AS node
+                  ${LIVE_NODES_INDEX}
+                WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+                    WHERE item.node_id = node.node_id
+                      AND item.thread_id = node.thread_id
+                      AND item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                      AND item.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_runs AS run
+                        WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
                       )
-                    )
-                    OR (
-                      item.type = 'subagent'
-                      AND json_extract(item.payload_json, '$.subagentId') IN (
-                        SELECT node_id FROM orchestration_v2_projection_nodes AS node
-                        WHERE node.thread_id = item.thread_id
-                          AND node.status IN ('pending', 'starting', 'running', 'waiting')
-                      )
-                    )
                   )
+                UNION
+                SELECT live.thread_id FROM (
+                  SELECT subagent.thread_id, subagent.subagent_id AS live_id
+                  FROM orchestration_v2_projection_subagents AS subagent
+                  WHERE subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                  UNION ALL
+                  SELECT node.thread_id, node.node_id AS live_id
+                  FROM orchestration_v2_projection_nodes AS node
+                    ${LIVE_NODES_INDEX}
+                  WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+                ) AS live
+                WHERE EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+                    INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                  WHERE item.thread_id = live.thread_id
+                    AND item.type = 'subagent'
+                    AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                    AND item.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                    AND json_extract(item.payload_json, '$.subagentId') = live.live_id
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs AS run
+                      WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                    )
+                )
                 UNION
                 SELECT provider_turn.thread_id
                 FROM orchestration_v2_projection_provider_turns AS provider_turn

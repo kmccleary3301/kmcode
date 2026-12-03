@@ -195,6 +195,138 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         delivery: { generation: 1, messageId: MessageId.make("message:delivery"), taskIds: [] },
       },
     });
+    // Settled tool items count only while their owner is still live: the item's
+    // node, or the live subagent or node its subagent item points at.
+    const liveNode = Effect.fn(function* (threadId: ThreadId, nodeId: NodeId) {
+      const runId = yield* createRun(threadId, "completed");
+      yield* projections.apply({
+        id: EventId.make(`event:${nodeId}`),
+        type: "node.updated",
+        threadId,
+        runId,
+        nodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          id: nodeId,
+          threadId,
+          runId,
+          parentNodeId: null,
+          rootNodeId: nodeId,
+          kind: "tool_call",
+          status: "running",
+          countsForRun: false,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: now,
+          completedAt: null,
+        },
+      });
+    });
+    const settledSubagentItem = Effect.fn(function* (threadId: ThreadId, subagentId: NodeId) {
+      const id = TurnItemId.make(`item:${threadId}:subagent`);
+      yield* projections.apply({
+        id: EventId.make(`event:${id}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: now,
+        payload: {
+          id,
+          type: "subagent",
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          subagentId,
+          origin: "app_owned",
+          driver,
+          providerInstanceId,
+          childThreadId: null,
+          prompt: "Do the work",
+          result: null,
+        },
+      });
+    });
+    const liveNodeTool = yield* createThread("live-node-tool");
+    const liveToolNode = NodeId.make("node:recovery:live-node-tool");
+    yield* liveNode(liveNodeTool, liveToolNode);
+    yield* projections.apply({
+      id: EventId.make("event:recovery:live-node-tool:item"),
+      type: "turn-item.updated",
+      threadId: liveNodeTool,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:live-node-tool"),
+        threadId: liveNodeTool,
+        runId: null,
+        nodeId: liveToolNode,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        type: "dynamic_tool",
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        toolName: "settled",
+        input: null,
+        output: null,
+      },
+    });
+    const liveNodeSubagent = yield* createThread("live-node-subagent");
+    const liveSubagentNode = NodeId.make("node:recovery:live-node-subagent");
+    yield* liveNode(liveNodeSubagent, liveSubagentNode);
+    yield* settledSubagentItem(liveNodeSubagent, liveSubagentNode);
+    const liveSubagent = yield* createThread("live-subagent");
+    const liveSubagentId = NodeId.make("node:recovery:live-subagent");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:live-subagent"),
+      type: "subagent.updated",
+      threadId: liveSubagent,
+      nodeId: liveSubagentId,
+      driver,
+      providerInstanceId,
+      occurredAt: now,
+      payload: {
+        id: liveSubagentId,
+        threadId: liveSubagent,
+        runId: null,
+        parentNodeId: NodeId.make("node:recovery:live-subagent-parent"),
+        origin: "app_owned",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Do the work",
+        title: "live",
+        model: null,
+        completionWake: "settled_only",
+        status: "running",
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    });
+    yield* settledSubagentItem(liveSubagent, liveSubagentId);
 
     // This historical payload cannot be decoded. Candidate discovery must not
     // materialize it while deciding which threads have work to reconcile.
@@ -219,7 +351,17 @@ it.effect("selects unfinished recovery work without reading settled thread histo
           .getRecoveryThreadIds("runtime")
           .pipe(Effect.provideService(Statement.CurrentTransformer, observeRuntimeQuery)),
       ),
-      new Set([queued, archived, blocked, background, outboxOnly, requestOnly]),
+      new Set([
+        queued,
+        archived,
+        blocked,
+        background,
+        outboxOnly,
+        requestOnly,
+        liveNodeTool,
+        liveNodeSubagent,
+        liveSubagent,
+      ]),
     );
     assert.lengthOf(runtimeStatements, 1);
     const runtimeQuery = runtimeStatements[0]!;
@@ -233,8 +375,12 @@ it.effect("selects unfinished recovery work without reading settled thread histo
       ),
       JSON.stringify(runtimePlan),
     );
+    // Nodes and turn items grow with every thread's history; only their small
+    // partial live/recovery indexes may be scanned.
+    const unboundedScan =
+      /^SCAN (node|item)\b(?! USING (COVERING )?INDEX orchestration_v2_projection_(nodes_live_idx|turn_items_recovery_idx)\b)/;
     assert.isFalse(
-      runtimePlan.some(({ detail }) => detail.includes("SCAN node")),
+      runtimePlan.some(({ detail }) => unboundedScan.test(detail)),
       JSON.stringify(runtimePlan),
     );
     assert.deepEqual(yield* projections.getRecoveryThreadIds("delegated-completions"), [delivery]);

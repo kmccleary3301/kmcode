@@ -41,6 +41,7 @@ import {
   makeAntigravityAcpRuntime,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
+import { removeOrphanedAntigravityCheckpoints } from "../acp/AntigravityCheckpointRepair.ts";
 import { watchAntigravityPromptOutcome } from "../acp/AntigravityTurnOutcome.ts";
 import type { AcpSessionRuntime, AcpSessionRuntimeStartResult } from "../acp/AcpSessionRuntime.ts";
 import type { ServerProviderDraft } from "../providerSnapshot.ts";
@@ -209,6 +210,9 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
               : cause,
           ),
         );
+        if (input.resumeSessionId !== undefined) {
+          yield* removeOrphanedAntigravityCheckpoints(profileDirectory, input.resumeSessionId);
+        }
         // Each process unpacks into its own directory that dies with the
         // runtime scope, after the child is killed. A shared directory would
         // let one session's teardown delete files a sibling still reads.

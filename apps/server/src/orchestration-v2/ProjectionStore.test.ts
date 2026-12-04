@@ -9,6 +9,7 @@ import {
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
   type OrchestrationV2ProviderThread,
   NodeId,
   PlanId,
@@ -2393,6 +2394,32 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           capturedAt: now,
         },
       });
+      // Baseline materialization used to overwrite a run's root-scope row and
+      // drop its run binding. The window must still load the visible run's row
+      // and its rewind anchor by ordinal, and nothing older.
+      const unboundCheckpoint = (ordinal: number): OrchestrationV2Checkpoint => ({
+        id: CheckpointId.make(`checkpoint:cold-long-turn:unbound:${ordinal}`),
+        threadId,
+        scopeId,
+        runId: null,
+        nodeId: NodeId.make(`node:cold-long-turn:baseline:${ordinal}`),
+        parentCheckpointId: null,
+        ordinalWithinScope: ordinal,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make(`refs/t3/cold-long-turn/baseline/${ordinal}`),
+        status: "missing",
+        files: [],
+        capturedAt: now,
+      });
+      for (const ordinal of [0, 2]) {
+        yield* projectionStore.apply({
+          id: EventId.make(`event:cold-long-turn:unbound-checkpoint:${ordinal}`),
+          type: "checkpoint.captured",
+          threadId,
+          occurredAt: now,
+          payload: unboundCheckpoint(ordinal),
+        });
+      }
       yield* projectionStore.apply({
         id: EventId.make("event:cold-long-turn:user-message"),
         type: "message.updated",
@@ -2552,7 +2579,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isEmpty(snapshot.projection.plans);
       assert.deepEqual(
         snapshot.projection.checkpoints.map((checkpoint) => checkpoint.id),
-        [checkpointId],
+        [checkpointId, unboundCheckpoint(2).id],
       );
       assert.deepEqual(
         snapshot.projection.messages.map((message) => String(message.id)).toSorted(),

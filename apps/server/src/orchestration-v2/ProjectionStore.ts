@@ -3851,7 +3851,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
             WHERE thread_id = ${threadId}
               AND (run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+                OR advances_app_run_count = 1)
             ORDER BY ordinal_within_parent ASC, scope_id ASC
           `,
           fields !== undefined && !fields.includes("checkpoints")
@@ -3875,7 +3876,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 )
                 OR checkpoint_id IN (SELECT value FROM json_each(${cohortCheckpointIds}))
                 OR run_id IN (SELECT value FROM json_each(${cohortRunIds}))
-                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds})))
+                OR node_id IN (SELECT value FROM json_each(${cohortNodeIds}))
+                -- A root scope's ordinal is the app run ordinal. Visible runs and their
+                -- rewind anchors stay loaded even when an overwrite dropped the binding.
+                OR (scope_id IN (
+                    SELECT scope_id FROM orchestration_v2_projection_checkpoint_scopes
+                    WHERE thread_id = ${threadId} AND advances_app_run_count = 1
+                  )
+                  AND (ordinal_within_scope IN (
+                      SELECT ordinal FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${threadId}
+                        AND run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                    )
+                    OR ordinal_within_scope + 1 IN (
+                      SELECT ordinal FROM orchestration_v2_projection_runs
+                      WHERE thread_id = ${threadId}
+                        AND run_id IN (SELECT value FROM json_each(${cohortRunIds}))
+                    ))))
             ORDER BY scope_id ASC, ordinal_within_scope ASC
           `,
           fields !== undefined && !fields.includes("contextHandoffs")

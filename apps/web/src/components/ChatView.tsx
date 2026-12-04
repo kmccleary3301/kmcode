@@ -8900,6 +8900,7 @@ export default function ChatView(props: ChatViewProps) {
     turnCount: number;
     messageId: MessageId;
     routeThreadKey: string;
+    restoreFilesAvailable: boolean;
   } | null>(null);
 
   if (pendingRevert && pendingRevert.routeThreadKey !== routeThreadKey) {
@@ -8951,7 +8952,19 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
       if (restoreFiles === undefined) {
-        setPendingRevert({ turnCount, messageId, routeThreadKey });
+        const targetCheckpoint = serverProjection?.checkpoints.findLast(
+          (checkpoint) =>
+            checkpoint.ordinalWithinScope === turnCount &&
+            serverProjection?.checkpointScopes.some(
+              (scope) => scope.id === checkpoint.scopeId && scope.advancesAppRunCount,
+            ) === true,
+        );
+        setPendingRevert({
+          turnCount,
+          messageId,
+          routeThreadKey,
+          restoreFilesAvailable: targetCheckpoint?.status === "ready",
+        });
         return;
       }
 
@@ -12849,20 +12862,25 @@ export default function ChatView(props: ChatViewProps) {
             <AlertDialogDescription>
               Rewind chat to before this message. Your prompt and attachments return to the
               composer.
+              {pendingRevert !== null && !pendingRevert.restoreFilesAvailable
+                ? " Files are not checkpointed in this workspace."
+                : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogClose render={<Button variant="outline" />}>Cancel</AlertDialogClose>
-            <Button
-              variant="destructive"
-              onClick={() => {
-                if (!pendingRevert || pendingRevert.routeThreadKey !== routeThreadKey) return;
-                setPendingRevert(null);
-                void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.messageId, true);
-              }}
-            >
-              Revert files too
-            </Button>
+            {pendingRevert?.restoreFilesAvailable ? (
+              <Button
+                variant="destructive"
+                onClick={() => {
+                  if (!pendingRevert || pendingRevert.routeThreadKey !== routeThreadKey) return;
+                  setPendingRevert(null);
+                  void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.messageId, true);
+                }}
+              >
+                Revert files too
+              </Button>
+            ) : null}
             <Button
               onClick={() => {
                 if (!pendingRevert || pendingRevert.routeThreadKey !== routeThreadKey) return;

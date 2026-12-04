@@ -10,6 +10,7 @@ import {
   PlanId,
   ProjectId,
   ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ThreadId,
@@ -246,6 +247,21 @@ describe("V2 environment commands", () => {
       const checkpointId = CheckpointId.make("checkpoint-thread-start");
       const projection: OrchestrationV2ThreadProjection = {
         ...v2Projection,
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId: v2ThreadId,
+            runId: RunId.make("run-root"),
+            nodeId: NodeId.make("node-run-1"),
+            parentScopeId: null,
+            providerThreadId: ProviderThreadId.make("provider-thread-root"),
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/workspace",
+            createdAt: v2Now,
+          },
+        ],
         checkpoints: [
           {
             id: checkpointId,
@@ -279,6 +295,66 @@ describe("V2 environment commands", () => {
           threadId: v2ThreadId,
           scopeId,
           checkpointId,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestCrypto)),
+  );
+  it.effect("resolves an overwritten non-ready ordinal for conversation-only rollback", () =>
+    Effect.gen(function* () {
+      const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
+      const checkpointId = CheckpointId.make("checkpoint-overwritten-run");
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId: v2ThreadId,
+            runId: RunId.make("run-root-overwritten"),
+            nodeId: NodeId.make("node-run-2"),
+            parentScopeId: null,
+            providerThreadId: ProviderThreadId.make("provider-thread-root-overwritten"),
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/workspace",
+            createdAt: v2Now,
+          },
+        ],
+        checkpoints: [
+          {
+            id: checkpointId,
+            threadId: v2ThreadId,
+            scopeId,
+            runId: null,
+            nodeId: NodeId.make("node-run-2"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/t3/overwritten-run"),
+            status: "missing",
+            files: [],
+            capturedAt: v2Now,
+          },
+        ],
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      yield* revertThreadCheckpoint({
+        commandId: CommandId.make("rollback-overwritten-run"),
+        threadId: v2ThreadId,
+        turnCount: 1,
+        restoreFiles: false,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        {
+          type: "checkpoint.rollback",
+          commandId: "rollback-overwritten-run",
+          threadId: v2ThreadId,
+          scopeId,
+          checkpointId,
+          restoreFiles: false,
         },
       ]);
     }).pipe(Effect.provide(layerTestCrypto)),
@@ -927,8 +1003,30 @@ describe("V2 environment commands", () => {
           const error = yield* rollback.pipe(Effect.flip);
           expect(error._tag).toBe("OrchestrationV2CheckpointUnavailableError");
           expect(commands).toEqual([]);
+          if (status !== null) {
+            const conversationCommandId = CommandId.make(`legacy-conversation-rollback-${status}`);
+            yield* revertThreadCheckpoint({
+              commandId: conversationCommandId,
+              threadId: v2ThreadId,
+              checkpointId,
+              scopeId,
+              restoreFiles: false,
+            }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+            expect(commands).toEqual([
+              {
+                type: "checkpoint.rollback",
+                commandId: conversationCommandId,
+                threadId: v2ThreadId,
+                checkpointId,
+                scopeId,
+                restoreFiles: false,
+              },
+            ]);
+          }
         }
-        expect(projectionRequests).toEqual([v2ThreadId]);
+        expect(projectionRequests).toEqual(
+          status !== "ready" && status !== null ? [v2ThreadId, v2ThreadId] : [v2ThreadId],
+        );
       }
     }).pipe(Effect.provide(layerTestCrypto)),
   );

@@ -4,6 +4,8 @@ import {
   CheckpointScopeId,
   MessageId,
   NodeId,
+  ProviderInstanceId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   type OrchestrationV2Checkpoint,
@@ -107,6 +109,63 @@ describe("deriveThreadCheckpointSummaries", () => {
       })),
     );
     for (const summary of summaries) expect(summary.files).toBe(files);
+  });
+  it("recovers an overwritten root checkpoint's run association from its ordinal", () => {
+    const runId = RunId.make("run-two");
+    const scopeId = CheckpointScopeId.make("root-scope");
+    const providerThreadId = ProviderThreadId.make("provider-thread");
+    const run = {
+      id: runId,
+      threadId: ThreadId.make("thread"),
+      ordinal: 2,
+      providerInstanceId: ProviderInstanceId.make("provider"),
+      modelSelection: { instanceId: ProviderInstanceId.make("provider"), model: "test" },
+      providerThreadId,
+      userMessageId: MessageId.make("user-run-two"),
+      rootNodeId: NodeId.make("root-run-two"),
+      activeAttemptId: null,
+      status: "completed",
+      requestedAt: DateTime.makeUnsafe("2026-10-26T00:00:00.000Z"),
+      startedAt: DateTime.makeUnsafe("2026-10-26T00:00:00.000Z"),
+      completedAt: DateTime.makeUnsafe("2026-10-26T00:01:00.000Z"),
+      checkpointId: CheckpointId.make("checkpoint-run-two"),
+      contextHandoffId: null,
+    } satisfies OrchestrationV2ThreadProjection["runs"][number];
+    const rootScope = {
+      id: scopeId,
+      threadId: run.threadId,
+      runId,
+      nodeId: run.rootNodeId,
+      parentScopeId: null,
+      providerThreadId,
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/workspace",
+      createdAt: run.requestedAt,
+    } satisfies OrchestrationV2ThreadProjection["checkpointScopes"][number];
+    const overwrittenCheckpoint = checkpoint("overwritten", {
+      scopeId,
+      runId: null,
+      ordinalWithinScope: 2,
+      appRunOrdinal: null,
+      status: "missing",
+    });
+    const projection = {
+      ...threadProjection([overwrittenCheckpoint], [message("run-two", "assistant-run-two")]),
+      runs: [run],
+      checkpointScopes: [rootScope],
+    };
+
+    expect(deriveThreadCheckpointSummaries(projection)).toMatchObject([
+      {
+        runId,
+        checkpointTurnCount: 2,
+        status: "missing",
+        runStatus: "completed",
+        assistantMessageId: "assistant-run-two",
+      },
+    ]);
   });
 
   it("selects the last assistant in array order across interleaved runs and duplicate checkpoints", () => {

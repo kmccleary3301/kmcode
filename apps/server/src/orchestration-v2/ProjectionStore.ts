@@ -324,7 +324,8 @@ export interface ProjectionCheckpointCaptureContext {
   readonly rootNode: OrchestrationV2ExecutionNode | undefined;
   readonly scope: OrchestrationV2CheckpointScope | undefined;
   readonly providerThread: OrchestrationV2ProviderThread | undefined;
-  readonly readyCheckpointOrdinals: ReadonlyArray<number>;
+  readonly hasThreadStartCheckpoint: boolean;
+  readonly hasBaselineCheckpoint: boolean;
 }
 
 /** Exact durable targets used by interrupt, restart, and steering effects. */
@@ -5657,7 +5658,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               runRows[0] === undefined
                 ? undefined
                 : yield* decodeRunPayload(runRows[0].payload_json);
-            const [nodeRows, scopeRows, providerRows, readyRows] = yield* Effect.all([
+            const baselineOrdinal = Math.max(0, (run?.ordinal ?? 1) - 1);
+            const [nodeRows, scopeRows, providerRows, checkpointRows] = yield* Effect.all([
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_nodes
             WHERE thread_id = ${threadId} AND node_id = ${run?.rootNodeId ?? null}`,
               sql<PayloadRow>`SELECT payload_json FROM orchestration_v2_projection_checkpoint_scopes
@@ -5670,7 +5672,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id = ${threadId}))`,
               sql<{ readonly ordinal: number }>`SELECT ordinal_within_scope AS ordinal
             FROM orchestration_v2_projection_checkpoints
-            WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId} AND status = 'ready'`,
+            WHERE thread_id = ${threadId} AND scope_id = ${target.scopeId}
+              AND ordinal_within_scope IN (0, ${baselineOrdinal})`,
             ]);
             return {
               run,
@@ -5686,7 +5689,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 providerRows[0] === undefined
                   ? undefined
                   : yield* decodeProviderThreadPayload(providerRows[0].payload_json),
-              readyCheckpointOrdinals: readyRows.map(({ ordinal }) => ordinal),
+              hasThreadStartCheckpoint: checkpointRows.some(({ ordinal }) => ordinal === 0),
+              hasBaselineCheckpoint: checkpointRows.some(
+                ({ ordinal }) => ordinal === baselineOrdinal,
+              ),
             };
           }),
         )
@@ -8556,11 +8562,15 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             providerThread: projection.providerThreads.find(
               (candidate) => candidate.id === run?.providerThreadId,
             ),
-            readyCheckpointOrdinals: projection.checkpoints
-              .filter(
-                (candidate) => candidate.scopeId === target.scopeId && candidate.status === "ready",
-              )
-              .map((candidate) => candidate.ordinalWithinScope),
+            hasThreadStartCheckpoint: projection.checkpoints.some(
+              (candidate) =>
+                candidate.scopeId === target.scopeId && candidate.ordinalWithinScope === 0,
+            ),
+            hasBaselineCheckpoint: projection.checkpoints.some(
+              (candidate) =>
+                candidate.scopeId === target.scopeId &&
+                candidate.ordinalWithinScope === Math.max(0, (run?.ordinal ?? 1) - 1),
+            ),
           };
         }),
       getRunMessage: (threadId, runId) =>

@@ -94,7 +94,7 @@ const modelSelection = {
 
 it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
   it.effect.each([false, true])(
-    "captures without decoding history or losing newer delegated completion, ref lookup fails=%s",
+    "keeps the prior run binding during next-run capture, ref lookup fails=%s",
     (refLookupFails) =>
       Effect.gen(function* () {
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
@@ -118,7 +118,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const staleRun: OrchestrationV2Run = {
           id: runId,
           threadId,
-          ordinal: 1,
+          ordinal: 2,
           providerInstanceId,
           modelSelection,
           providerThreadId,
@@ -175,7 +175,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           nativeConversationHeadRef: null,
           status: "idle" as const,
           firstRunOrdinal: 1,
-          lastRunOrdinal: 1,
+          lastRunOrdinal: 2,
           handoffIds: [],
           forkedFrom: null,
           createdAt: now,
@@ -195,16 +195,44 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           files: [],
           capturedAt: now,
         };
-        const captured = {
-          id: CheckpointId.make("checkpoint:captured-1"),
+        const previousRunId = RunId.make("run:checkpoint-capture-previous");
+        const previousCheckpointId = CheckpointId.make(
+          `checkpoint:scope:${encodeURIComponent(scopeId)}:name:1`,
+        );
+        const previousRun = {
+          ...staleRun,
+          id: previousRunId,
+          ordinal: 1,
+          userMessageId: MessageId.make("message:checkpoint-capture-previous"),
+          status: "completed" as const,
+          completedAt: now,
+          checkpointId: previousCheckpointId,
+        };
+        const previousCheckpoint = {
+          id: previousCheckpointId,
           threadId,
           scopeId,
-          runId,
+          runId: previousRunId,
           nodeId: rootNodeId,
           parentCheckpointId: readyBaseline.id,
           ordinalWithinScope: 1,
           appRunOrdinal: 1,
           ref: CheckpointRef.make("checkpoint-ref:captured-1"),
+          status: "missing" as const,
+          files: [],
+          capturedAt: now,
+        } satisfies OrchestrationV2Checkpoint;
+        const captured = {
+          // Real capture allocates this id; the cases share one projection database.
+          id: CheckpointId.make(`checkpoint:scope:${encodeURIComponent(scopeId)}:name:2`),
+          threadId,
+          scopeId,
+          runId,
+          nodeId: rootNodeId,
+          parentCheckpointId: previousCheckpoint.id,
+          ordinalWithinScope: 2,
+          appRunOrdinal: 2,
+          ref: CheckpointRef.make("checkpoint-ref:completion-sweep"),
           status: "ready" as const,
           files: [],
           capturedAt: now,
@@ -242,6 +270,16 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
             lastVisitedAt: null,
             deletedAt: null,
           },
+        });
+        yield* projectionStore.apply({
+          id: EventId.make("event:checkpoint-capture:run-previous"),
+          type: "run.updated",
+          threadId,
+          runId: previousRunId,
+          nodeId: rootNodeId,
+          providerInstanceId,
+          occurredAt: now,
+          payload: previousRun,
         });
         yield* projectionStore.apply({
           id: EventId.make("event:checkpoint-capture:run-stale"),
@@ -292,6 +330,17 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
           occurredAt: now,
           payload: readyBaseline,
         });
+        yield* projectionStore.apply({
+          id: EventId.make("event:checkpoint-capture:previous-checkpoint"),
+          type: "checkpoint.captured",
+          threadId,
+          runId: previousRunId,
+          nodeId: rootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: previousCheckpoint,
+        });
         const sql = yield* SqlClient.SqlClient;
         yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_turn_items
           (turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
@@ -336,7 +385,7 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
                 : Layer.mock(CheckpointService.CheckpointServiceV2)({
                     materializeBaselineCheckpoint: () =>
                       Effect.die(
-                        "baseline materialization must be skipped when ordinal 0 is ready",
+                        "existing checkpoint ordinals must prevent baseline materialization",
                       ),
                     capture: () => Effect.succeed(captured),
                   }),
@@ -404,6 +453,17 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
 
           // Apply the real capture-emitted run.updated through ProjectionStore.
           yield* projectionStore.apply(runUpdated);
+          for (const event of events) {
+            if (event.type === "checkpoint.captured") {
+              yield* projectionStore.apply(event);
+            }
+          }
+          const checkpointContext = yield* projectionStore.getCheckpointContext(threadId);
+          const retainedRunCheckpoint = checkpointContext.checkpoints.find(
+            (checkpoint) => checkpoint.scopeId === scopeId && checkpoint.ordinalWithinScope === 1,
+          );
+          assert.equal(retainedRunCheckpoint?.runId, previousRunId);
+          assert.equal(retainedRunCheckpoint?.appRunOrdinal, 1);
 
           const projectedRun = (yield* projectionStore.getCheckpointCaptureContext(threadId, {
             runId,
@@ -1040,7 +1100,8 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         DateTime.formatIso(cancelledAt),
       );
       assert.equal(projected.rootNode?.status, "cancelled");
-      assert.deepEqual([...projected.readyCheckpointOrdinals].toSorted(), [0, 1]);
+      assert.isTrue(projected.hasThreadStartCheckpoint);
+      assert.isTrue(projected.hasBaselineCheckpoint);
     }),
   );
 });

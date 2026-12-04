@@ -134,7 +134,7 @@ export const layer: Layer.Layer<
         checkpoint === undefined ||
         scope === undefined ||
         checkpoint.scopeId !== scope.id ||
-        checkpoint.status !== "ready"
+        (checkpoint.status !== "ready" && input.restoreFiles !== false)
       ) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
@@ -196,7 +196,9 @@ export const layer: Layer.Layer<
             }),
       });
 
-      const targetOrdinal = checkpoint.appRunOrdinal ?? 0;
+      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
+      const targetOrdinal =
+        checkpoint.appRunOrdinal ?? (scope.advancesAppRunCount ? checkpoint.ordinalWithinScope : 0);
       // Stopped and failed runs after the target leave the provider
       // conversation too, so they must not stay visible.
       const runsToRollback = projection.runs.filter(

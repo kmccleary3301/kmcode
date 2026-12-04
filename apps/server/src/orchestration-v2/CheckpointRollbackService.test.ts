@@ -91,6 +91,7 @@ it.effect("rejects a non-ready checkpoint before opening a session or restoring 
         providerThreadId,
         checkpointId,
         scopeId,
+        restoreFiles: true,
       })
       .pipe(Effect.flip);
 
@@ -337,14 +338,16 @@ it.effect("reports a missing provider turn as a structured rollback failure", ()
 });
 
 it.effect.each([
-  { restoreFiles: true, shared: "none" },
-  { restoreFiles: false, shared: "root" },
-  { restoreFiles: true, shared: "root" },
-  { restoreFiles: true, shared: "worktree" },
-  { restoreFiles: false, shared: "worktree" },
-  { restoreFiles: true, shared: "historical" },
-  { restoreFiles: false, shared: "none", targetOrdinal: 1 },
-])("rewinds safely with %s", ({ restoreFiles, shared, targetOrdinal = 0 }) => {
+  { restoreFiles: true, shared: "none", checkpointStatus: "ready" },
+  { restoreFiles: false, shared: "root", checkpointStatus: "ready" },
+  { restoreFiles: true, shared: "root", checkpointStatus: "ready" },
+  { restoreFiles: true, shared: "worktree", checkpointStatus: "ready" },
+  { restoreFiles: false, shared: "worktree", checkpointStatus: "ready" },
+  { restoreFiles: true, shared: "historical", checkpointStatus: "ready" },
+  { restoreFiles: false, shared: "none", targetOrdinal: 1, checkpointStatus: "ready" },
+  { restoreFiles: false, shared: "none", targetOrdinal: 1, checkpointStatus: "missing" },
+  { restoreFiles: true, shared: "none", targetOrdinal: 1, checkpointStatus: "missing" },
+])("rewinds safely with %s", ({ restoreFiles, shared, targetOrdinal = 0, checkpointStatus }) => {
   const threadId = ThreadId.make("rewind-files");
   const providerThreadId = ProviderThreadId.make("rewind-provider");
   const providerSessionId = ProviderSessionId.make("rewind-session");
@@ -376,9 +379,15 @@ it.effect.each([
     nodes: [],
     attempts: [1, 2, 3].map((ordinal) => ({ id: `attempt-${ordinal}`, runId: `run-${ordinal}` })),
     checkpoints: [
-      { id: checkpointId, scopeId, status: "ready", appRunOrdinal: targetOrdinal || null },
+      {
+        id: checkpointId,
+        scopeId,
+        status: checkpointStatus,
+        ordinalWithinScope: targetOrdinal,
+        appRunOrdinal: checkpointStatus === "ready" ? targetOrdinal || null : null,
+      },
     ],
-    checkpointScopes: [{ id: scopeId, cwd: process.cwd() }],
+    checkpointScopes: [{ id: scopeId, cwd: process.cwd(), advancesAppRunCount: true }],
     runs: [1, 2, 3].map((ordinal) => ({
       id: `run-${ordinal}`,
       ordinal,
@@ -453,6 +462,14 @@ it.effect.each([
   );
   return Effect.gen(function* () {
     const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
+    if (checkpointStatus !== "ready" && restoreFiles) {
+      const error = yield* Effect.flip(
+        service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles }),
+      );
+      assert.equal(error.reason, "rollback-target-invalid");
+      assert.deepEqual(calls, []);
+      return;
+    }
     if (restoreFiles && shared !== "none") {
       const error = yield* Effect.flip(
         service.execute({ threadId, providerThreadId, checkpointId, scopeId, restoreFiles }),

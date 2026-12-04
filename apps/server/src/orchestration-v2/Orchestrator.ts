@@ -11666,7 +11666,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} was not found.`,
         });
       }
-      if (targetCheckpoint.status !== "ready") {
+      if (targetCheckpoint.status !== "ready" && command.restoreFiles !== false) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
@@ -11714,7 +11714,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
       }
 
-      const targetOrdinal = targetCheckpoint.appRunOrdinal ?? 0;
+      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
+      const targetOrdinal =
+        targetCheckpoint.appRunOrdinal ??
+        (targetScope.advancesAppRunCount ? targetCheckpoint.ordinalWithinScope : 0);
       if (targetOrdinal > 0) {
         const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
         const targetProviderTurn =

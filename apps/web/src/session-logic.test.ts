@@ -351,7 +351,7 @@ describe("V2 session presentation", () => {
     expect(plan?.planMarkdown).toBe("Plan");
   });
 
-  it("assigns run rollback to the turn-start message instead of a later steer", () => {
+  it("assigns run rollback to its turn-start message without a ready checkpoint", () => {
     const runId = RunId.make("run-steered");
     const turnStartMessageId = MessageId.make("message-turn-start");
     const steerMessageId = MessageId.make("message-steer");
@@ -401,7 +401,8 @@ describe("V2 session presentation", () => {
           runId,
           checkpointTurnCount: 1,
           checkpointRef: "checkpoint-run-1" as never,
-          status: "ready",
+          status: "missing",
+          runStatus: "completed",
           files: [],
           assistantMessageId,
           completedAt: "2026-06-20T00:00:03.000Z",

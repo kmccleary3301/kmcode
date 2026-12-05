@@ -67,6 +67,7 @@ import {
   derivePendingBackgroundWork,
   pendingBackgroundTurnItems,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -121,7 +122,7 @@ import {
 import type { ProviderAdapterV2Shape } from "./ProviderAdapter.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { ProviderContinuationRequests } from "./ProviderContinuationRequests.ts";
-import { makeProviderFailure } from "./ProviderFailure.ts";
+import { makeProviderFailure, UNSETTLED_RUN_FAILURE_CODE } from "./ProviderFailure.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
@@ -1099,9 +1100,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // Command decisions need control records, not historical assistant/tool output.
   // Handoff preparation explicitly reads its history after choosing a strategy.
+  const dispatchProviderThreadFilter = { dispatchProviderThreadsOnly: true } as const;
   const readCommandProjection = (
     threadId: ThreadId,
     recent?: ProjectionRecordFilter["sinceLastCompaction"],
+    dispatchFilter?: Pick<ProjectionRecordFilter, "dispatchProviderThreadsOnly">,
   ) =>
     projectionStore
       .getThreadRecords(
@@ -1128,6 +1131,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           omitSettledSubagentRecords: true,
           contextTransferStatuses: ["pending"],
           ...(recent === undefined ? {} : { sinceLastCompaction: recent }),
+          ...(dispatchFilter?.dispatchProviderThreadsOnly === true
+            ? { dispatchProviderThreadsOnly: true }
+            : {}),
         },
       )
       .pipe(
@@ -1195,10 +1201,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     threadId: ThreadId,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     recent?: ProjectionRecordFilter["sinceLastCompaction"],
+    dispatchFilter?: Pick<ProjectionRecordFilter, "dispatchProviderThreadsOnly">,
   ) =>
     Effect.gen(function* () {
       const pending = (yield* Ref.get(events)).filter((event) => event.threadId === threadId);
-      const stored = yield* Effect.option(readCommandProjection(threadId, recent));
+      const stored = yield* Effect.option(readCommandProjection(threadId, recent, dispatchFilter));
       let projection: OrchestrationV2ThreadProjection;
       if (Option.isSome(stored)) {
         projection = stored.value;
@@ -1528,15 +1535,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // A provider that just failed will likely fail the next message too.
       // Hold the queue so the user decides when to resume it. Validation
       // failures (setup, unsupported handoff) belong to that message alone,
-      // and a message queued for another provider is how users recover.
+      // a run the server settled itself says nothing about the provider, and a
+      // message queued for another provider is how users recover.
       const failedRun = latestExecutedRun(projection.runs);
-      const failureClass =
+      const failure =
         failedRun?.id === options?.failedRunId
-          ? latestRootProviderFailure(failedRun, projection.turnItems)?.class
+          ? latestRootProviderFailure(failedRun, projection.turnItems)
           : undefined;
       if (
-        failureClass !== undefined &&
-        failureClass !== "validation_error" &&
+        failure !== undefined &&
+        failure !== null &&
+        failure.class !== "validation_error" &&
+        failure.code !== UNSETTLED_RUN_FAILURE_CODE &&
         failedRun?.providerInstanceId === queuedRun.providerInstanceId
       ) {
         const now = yield* DateTime.now;
@@ -2233,7 +2243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           Effect.catch((cause) =>
             Effect.logWarning("Failed to resume queued V2 run after recovery", {
               threadId,
-              cause,
+              cause: Cause.pretty(Cause.fail(cause)),
             }).pipe(Effect.as(false)),
           ),
         );
@@ -5217,6 +5227,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.threadId,
         events,
         projectionFilter,
+        dispatchProviderThreadFilter,
       );
       const activeProviderThreadForRead = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
@@ -5226,7 +5237,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         activeProviderThreadForRead.providerInstanceId !==
           (command.modelSelection ?? projection.thread.modelSelection).instanceId
       ) {
-        projection = yield* getProjectionWithPendingEvents(command.threadId, events);
+        projection = yield* getProjectionWithPendingEvents(
+          command.threadId,
+          events,
+          undefined,
+          dispatchProviderThreadFilter,
+        );
         projectionFilter = undefined;
       }
       if (command.manualContinuationOfRunId !== undefined) {
@@ -5381,6 +5397,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           events,
           projectionFilter,
+          dispatchProviderThreadFilter,
         );
       }
       if (projection.thread.snoozedUntil != null) {
@@ -5405,6 +5422,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           events,
           projectionFilter,
+          dispatchProviderThreadFilter,
         );
       }
       const userMessages = projection.messages.filter((message) => message.role === "user");
@@ -5458,6 +5476,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.threadId,
           events,
           projectionFilter,
+          dispatchProviderThreadFilter,
         );
       }
       const modelSelection = command.modelSelection ?? projection.thread.modelSelection;
@@ -5579,7 +5598,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const sourcePlanProjection =
         command.sourcePlanRef === undefined
           ? null
-          : yield* getProjectionWithPendingEvents(command.sourcePlanRef.threadId, events);
+          : yield* getProjectionWithPendingEvents(
+              command.sourcePlanRef.threadId,
+              events,
+              undefined,
+              dispatchProviderThreadFilter,
+            );
       // Command projections leave plans out, so read the source plan directly.
       const sourcePlanArtifact =
         command.sourcePlanRef === undefined
@@ -13428,7 +13452,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               Effect.logWarning("Failed to schedule a restart continuation retry", {
                 threadId,
                 runId: stored.event.type === "run.updated" ? stored.event.payload.id : undefined,
-                cause,
+                cause: Cause.pretty(cause),
               }),
             ),
           );
@@ -13465,7 +13489,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.logWarning("Failed to react to terminal V2 run", {
           threadId: stored.event.threadId,
           sequence: stored.sequence,
-          cause,
+          cause: Cause.pretty(cause),
         }),
       ),
     );

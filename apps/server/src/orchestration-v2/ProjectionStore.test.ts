@@ -2770,6 +2770,19 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         { suffix: "claude", instanceId: claudeInstanceId, ownerNodeId: null, seconds: 2 },
         // A second Codex conversation after handing back: no duplicate entry.
         { suffix: "codex-again", instanceId: providerInstanceId, ownerNodeId: null, seconds: 3 },
+        // A previous idle subagent is not part of the current dispatch projection.
+        {
+          suffix: "claude-idle-subagent-old",
+          instanceId: claudeInstanceId,
+          ownerNodeId: NodeId.make("node:provider-history:idle-old"),
+          seconds: 3,
+        },
+        {
+          suffix: "claude-idle-subagent",
+          instanceId: claudeInstanceId,
+          ownerNodeId: NodeId.make("node:provider-history:idle"),
+          seconds: 4,
+        },
       ] as const;
       for (const providerThread of providerThreads) {
         const createdAt = DateTime.add(now, { seconds: providerThread.seconds });
@@ -2803,6 +2816,70 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (thread) => thread.id === threadId,
       );
       assert.deepEqual(shell?.providerInstanceHistory, [providerInstanceId, claudeInstanceId]);
+      const activeRunId = RunId.make("run:provider-history:active");
+      const activeRootNodeId = NodeId.make("node:provider-history:active");
+      const activeProviderThreadId = ProviderThreadId.make(
+        "provider-thread:provider-history:claude-subagent",
+      );
+      yield* projectionStore.apply({
+        id: EventId.make("event:provider-history:active-run"),
+        type: "run.created",
+        threadId,
+        runId: activeRunId,
+        nodeId: activeRootNodeId,
+        driver: claudeDriver,
+        providerInstanceId: claudeInstanceId,
+        occurredAt: now,
+        payload: {
+          id: activeRunId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: claudeInstanceId,
+          modelSelection: { ...modelSelection, instanceId: claudeInstanceId },
+          providerThreadId: activeProviderThreadId,
+          userMessageId: MessageId.make("message:provider-history:active"),
+          rootNodeId: activeRootNodeId,
+          activeAttemptId: null,
+          status: "running",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+      const dispatchRecords = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["providerThreads"],
+        { dispatchProviderThreadsOnly: true },
+      );
+      assert.deepEqual(
+        dispatchRecords.providerThreads
+          .map(({ id, ownerNodeId }) => ({ id, ownerNodeId }))
+          .toSorted((left, right) => left.id.localeCompare(right.id)),
+        [
+          {
+            id: ProviderThreadId.make("provider-thread:provider-history:claude"),
+            ownerNodeId: null,
+          },
+          {
+            id: activeProviderThreadId,
+            ownerNodeId: NodeId.make("node:provider-history"),
+          },
+          {
+            id: ProviderThreadId.make("provider-thread:provider-history:claude-idle-subagent"),
+            ownerNodeId: NodeId.make("node:provider-history:idle"),
+          },
+          {
+            id: ProviderThreadId.make("provider-thread:provider-history:codex"),
+            ownerNodeId: null,
+          },
+          {
+            id: ProviderThreadId.make("provider-thread:provider-history:codex-again"),
+            ownerNodeId: null,
+          },
+        ].toSorted((left, right) => left.id.localeCompare(right.id)),
+      );
     }),
   );
   it.effect("projects handoff and linked-environment provenance into both shell reads", () =>
@@ -6979,6 +7056,47 @@ it.effect(
         orderedTrace.statements.some(([statement]) => statement.includes("MIN(ordinal)")),
       );
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("runtime recovery candidate selection scans only indexed unfinished rows", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const trace = traceProjectionSql();
+    yield* store
+      .getRecoveryThreadIds("runtime")
+      .pipe(Effect.provideService(Statement.CurrentTransformer, trace.transformer));
+
+    const statement = trace.statements.find(([query]) =>
+      query.includes("WITH pending_provider_threads AS MATERIALIZED"),
+    );
+    assert.isDefined(statement);
+    if (statement === undefined) return;
+    const plan = yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${statement[0]}`,
+      statement[1],
+    );
+    const details = plan.map((row) => row.detail).join("\n");
+    for (const index of [
+      "orchestration_v2_projection_runs_runtime_recovery_idx",
+      "orchestration_v2_projection_runs_unheld_queue_recovery_idx",
+      "orchestration_v2_projection_provider_sessions_recovery_idx",
+      "orchestration_v2_projection_provider_threads_recovery_idx",
+      "orchestration_v2_projection_subagents_recovery_idx",
+      "orchestration_v2_projection_subagents_child_recovery_idx",
+    ]) {
+      assert.include(details, index);
+    }
+    for (const table of [
+      "orchestration_v2_projection_runs",
+      "orchestration_v2_projection_provider_sessions",
+      "orchestration_v2_projection_provider_threads",
+    ]) {
+      assert.notMatch(details, new RegExp(`SCAN ${table}(?:$|\\n)`));
+    }
+    assert.notMatch(details, /SCAN sessions(?:$|\n)/);
+    assert.notMatch(details, /SCAN subagent(?:$|\n)/);
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("compaction reads keep queued, held, live, and explicit runs plus every turn item", () =>

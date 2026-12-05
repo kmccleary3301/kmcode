@@ -61,6 +61,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { ROLLBACK_FAILED_MESSAGE } from "./CheckpointRollbackService.ts";
+import { UNSETTLED_RUN_FAILURE_CODE } from "./ProviderFailure.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
@@ -4604,13 +4605,14 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
     }),
   );
 
-  it.effect.each(["usage_limit", "provider_error"] as const)(
+  it.effect.each(["usage_limit", "provider_error", "unsettled"] as const)(
     "handles a queued message after a %s failure",
-    (failureClass) =>
+    (failureCase) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const eventSink = yield* EventSink.EventSinkV2;
-        const threadId = ThreadId.make(`runtime-layer-failed-queue-${failureClass}`);
+        const threadId = ThreadId.make(`runtime-layer-failed-queue-${failureCase}`);
+        const failureClass = failureCase === "usage_limit" ? "usage_limit" : "provider_error";
 
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -4695,7 +4697,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                 failure: {
                   class: failureClass,
                   message: "Provider failed.",
-                  code: "provider_failed",
+                  code:
+                    failureCase === "unsettled" ? UNSETTLED_RUN_FAILURE_CODE : "provider_failed",
                   retryable: null,
                   ...(failureClass === "usage_limit"
                     ? { resetAt: DateTime.formatIso(DateTime.add(now, { hours: 1 })) }
@@ -4716,7 +4719,17 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           ],
         });
 
-        if (failureClass === "provider_error") {
+        if (failureCase === "unsettled") {
+          // The server settled a run it lost track of; that says nothing about the
+          // provider, so the next message starts on its own.
+          assert.equal(yield* Queue.take(promotedRunIds), queuedRun.id);
+          const started = yield* orchestrator.getThreadProjection(threadId);
+          const nextRun = started.runs.find((run) => run.id === queuedRun.id);
+          assert.equal(nextRun?.status, "starting");
+          assert.isFalse(nextRun?.queueHeld === true);
+          return;
+        }
+        if (failureCase === "provider_error") {
           assert.equal(yield* Queue.take(heldRunIds), queuedRun.id);
           const held = yield* orchestrator.getThreadProjection(threadId);
           assert.equal(held.runs.find((run) => run.id === queuedRun.id)?.status, "queued");

@@ -19,11 +19,15 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import { isSqlError } from "effect/sql/SqlError";
 
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
@@ -249,6 +253,36 @@ function compactUndefined<T extends Record<string, unknown>>(record: T): T {
 }
 
 const decodeDomainEvent = Schema.decodeUnknownEffect(OrchestrationV2DomainEvent);
+
+const PROVIDER_EVENT_PERSISTENCE_RETRIES = 3;
+const PROVIDER_EVENT_PERSISTENCE_RETRY_SCHEDULE = Schedule.exponential("250 millis").pipe(
+  Schedule.modifyDelay(({ duration }) =>
+    Effect.succeed(Duration.min(duration, Duration.seconds(2))),
+  ),
+);
+
+function isSqliteLockTimeout(error: unknown): boolean {
+  let cause = error;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (isSqlError(cause)) {
+      return cause.reason._tag === "LockTimeoutError";
+    }
+    if (typeof cause !== "object" || cause === null || !("cause" in cause)) {
+      return false;
+    }
+    cause = cause.cause;
+  }
+  return false;
+}
+
+const retryTransientPersistence = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+  effect.pipe(
+    Effect.retry({
+      times: PROVIDER_EVENT_PERSISTENCE_RETRIES,
+      schedule: PROVIDER_EVENT_PERSISTENCE_RETRY_SCHEDULE,
+      while: isSqliteLockTimeout,
+    }),
+  );
 
 export const layer: Layer.Layer<
   ProviderEventIngestorV2,
@@ -563,7 +597,19 @@ export const layer: Layer.Layer<
       normalize,
       ingestNormalized: (input) =>
         Effect.gen(function* () {
-          const events = yield* normalize(input);
+          const events = yield* retryTransientPersistence(normalize(input)).pipe(
+            Effect.catchTags({
+              ProviderEventNormalizeError: (error) =>
+                Schema.isSchemaError(error.cause)
+                  ? Effect.logWarning("orchestration V2 skipped an invalid provider event", {
+                      providerSessionId: input.providerSessionId,
+                      threadId: input.threadId,
+                      providerEventType: input.event.type,
+                      cause: Cause.pretty(Cause.fail(error.cause)),
+                    }).pipe(Effect.as([]))
+                  : Effect.fail(error),
+            }),
+          );
           if (events.length === 0) {
             return [];
           }
@@ -574,51 +620,68 @@ export const layer: Layer.Layer<
               cause,
             });
           if (input.writeIfProviderThreadOwner !== undefined) {
-            const ownerResult = yield* eventSink
-              .writeIfProviderThreadOwner({
+            const ownerResult = yield* retryTransientPersistence(
+              eventSink.writeIfProviderThreadOwner({
                 guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 ...input.writeIfProviderThreadOwner,
                 events,
-              })
-              .pipe(Effect.mapError(mapWriteError));
+              }),
+            ).pipe(Effect.mapError(mapWriteError));
             return ownerResult.storedEvents;
           }
           if (input.writeIfRunCurrent === undefined) {
-            return yield* eventSink
-              .write({
+            return yield* retryTransientPersistence(
+              eventSink.write({
                 guardPendingUserInputCancellations: true,
                 ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
                 events,
-              })
-              .pipe(Effect.mapError(mapWriteError));
+              }),
+            ).pipe(Effect.mapError(mapWriteError));
           }
-          const result = yield* eventSink
-            .writeIfRunCurrent({
+          const result = yield* retryTransientPersistence(
+            eventSink.writeIfRunCurrent({
               guardPendingUserInputCancellations: true,
               ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
               threadId: input.threadId,
               ...input.writeIfRunCurrent,
               events,
-            })
-            .pipe(Effect.mapError(mapWriteError));
+            }),
+          ).pipe(Effect.mapError(mapWriteError));
           return result.storedEvents;
         }).pipe(
-          Effect.flatMap((storedEvents) =>
-            storedEvents.length === 0 || input.event.type !== "subagent.updated"
-              ? Effect.succeed(storedEvents)
-              : syncSubagentThreadModel(input, input.event.subagent).pipe(
-                  Effect.map((synced) => [...storedEvents, ...synced]),
-                  Effect.mapError(
-                    (cause) =>
-                      new ProviderEventPublishError({
-                        providerSessionId: input.providerSessionId,
-                        eventCount: 1,
-                        cause,
-                      }),
-                  ),
-                ),
-          ),
+          Effect.flatMap((storedEvents) => {
+            const event = input.event;
+            if (storedEvents.length === 0 || event.type !== "subagent.updated") {
+              return Effect.succeed(storedEvents);
+            }
+            const subagent = event.subagent;
+            return retryTransientPersistence(syncSubagentThreadModel(input, subagent)).pipe(
+              Effect.map((synced) => [...storedEvents, ...synced]),
+              Effect.mapError(
+                (cause) =>
+                  new ProviderEventPublishError({
+                    providerSessionId: input.providerSessionId,
+                    eventCount: 1,
+                    cause,
+                  }),
+              ),
+              // The subagent's own events are already stored; a failed model sync
+              // must not fail the parent run.
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning(
+                    "orchestration V2 subagent thread model sync failed; continuing ingestion",
+                    {
+                      threadId: input.threadId,
+                      subagentId: subagent.id,
+                      cause: Cause.pretty(cause),
+                    },
+                  ).pipe(Effect.as(storedEvents)),
+              ),
+            );
+          }),
           Effect.tap((storedEvents) =>
             Effect.gen(function* () {
               if (storedEvents.length === 0) return;
@@ -662,7 +725,20 @@ export const layer: Layer.Layer<
                     : { context: input.analyticsContext }),
                 }),
               );
-            }),
+            }).pipe(
+              Effect.catchCauseIf(
+                (cause) => !Cause.hasInterruptsOnly(cause),
+                (cause) =>
+                  Effect.logWarning(
+                    "orchestration V2 provider-event side effect failed; continuing ingestion",
+                    {
+                      providerSessionId: input.providerSessionId,
+                      providerEventType: input.event.type,
+                      cause: Cause.pretty(cause),
+                    },
+                  ),
+              ),
+            ),
           ),
         ),
     });

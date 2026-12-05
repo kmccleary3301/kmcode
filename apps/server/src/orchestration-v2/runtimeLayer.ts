@@ -3,7 +3,6 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Effect from "effect/Effect";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";
-import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ServerConfig from "../config.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -104,26 +103,7 @@ const layerEventSinkProvided = layerEventSink;
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
 );
-const layerProjectionMaintenanceCompactionWorker = Layer.unwrap(
-  Effect.gen(function* () {
-    const { dbPath } = yield* ServerConfig.ServerConfig;
-    const layerCompactionDatabase = NodeSqliteClient.layer({
-      filename: dbPath,
-      workerConnection: true,
-    });
-    const layerCompactionDependencies = Layer.mergeAll(
-      layerCompactionDatabase,
-      EventStore.layer.pipe(Layer.provide(layerCompactionDatabase)),
-      ProjectionStore.layer.pipe(Layer.provide(layerCompactionDatabase)),
-    );
-    const layerCompactionMaintenance = Layer.fresh(
-      ProjectionMaintenance.layer.pipe(Layer.provide(layerCompactionDependencies)),
-    );
-    return ProjectionMaintenance.layerCompactionWorker.pipe(
-      Layer.provide(layerCompactionMaintenance),
-    );
-  }),
-);
+// Event-log compaction stays operator-invoked; automatic passes reread the active log from newest.
 
 const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
   Layer.provide(layerEventSinkProvided),
@@ -482,7 +462,6 @@ export const layerProduction = Layer.mergeAll(
   layerThreadImportProvided,
   layerThreadLifecycleProvided,
   layerScheduledTaskProvided,
-  layerProjectionMaintenanceCompactionWorker,
   layerSecretRequestsProvided,
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(

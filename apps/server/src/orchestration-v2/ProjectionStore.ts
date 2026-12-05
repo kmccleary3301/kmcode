@@ -404,6 +404,11 @@ export interface ProjectionRecordFilter {
    */
   readonly omitSettledSubagentRecords?: boolean;
   /**
+   * For command dispatch, loads root provider history and threads referenced by active or queued
+   * runs, without scanning node-owned provider threads across every thread.
+   */
+  readonly dispatchProviderThreadsOnly?: boolean;
+  /**
    * For a compacted thread, narrows attempts, nodes, messages and provider turns to runs since its
    * latest completed compaction and the named exceptions. Runs and turn items remain unbounded.
    */
@@ -3676,13 +3681,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           fields !== undefined && !fields.includes("providerThreads")
             ? Effect.succeed([])
             : window === undefined
-              ? sql<PayloadRow>`
+              ? filter?.dispatchProviderThreadsOnly === true
+                ? sql<PayloadRow>`
+            SELECT payload_json
+            FROM orchestration_v2_projection_provider_threads
+            WHERE (thread_id = ${threadId} AND owner_node_id IS NULL)
+              OR provider_thread_id = (
+                SELECT json_extract(payload_json, '$.activeProviderThreadId')
+                FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${threadId}
+              )
+              OR provider_thread_id IN (
+                SELECT json_extract(payload_json, '$.providerThreadId')
+                FROM orchestration_v2_projection_runs
+                WHERE thread_id = ${threadId}
+                  AND status IN ('preparing', 'queued', 'starting', 'running', 'waiting')
+              )
+            ORDER BY COALESCE(first_run_ordinal, 0), provider_thread_id ASC
+          `
+                : sql<PayloadRow>`
             SELECT payload_json
             FROM orchestration_v2_projection_provider_threads
             WHERE (thread_id = ${threadId}
                -- Start from the few node-owned provider threads, not from every node
                -- in the thread: a long thread has 100k+ nodes, and listing them read
-               -- ~50k pages per call inside the dispatch write transaction.
+               -- ~50k pages per call in a long dispatch projection read.
                OR owner_node_id IN (
                  SELECT owned.owner_node_id
                  FROM orchestration_v2_projection_provider_threads AS owned
@@ -4388,17 +4411,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 WITH pending_provider_threads AS MATERIALIZED (
                   SELECT provider_thread_id, thread_id, owner_node_id
                   FROM orchestration_v2_projection_provider_threads
+                    INDEXED BY orchestration_v2_projection_provider_threads_recovery_idx
                   WHERE status = 'active'
                     OR CASE WHEN json_valid(payload_json)
                       THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
                       ELSE 0 END
                 )
                 SELECT thread_id FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_runtime_recovery_idx
                 WHERE status IN ('preparing', 'starting', 'running', 'waiting')
                 UNION
                 -- A held queue already went through recovery; rereading it on
                 -- every boot costs a projection read per held thread.
                 SELECT thread_id FROM orchestration_v2_projection_runs
+                  INDEXED BY orchestration_v2_projection_runs_unheld_queue_recovery_idx
                 WHERE status = 'queued'
                   AND CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
@@ -4409,6 +4435,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 UNION
                 SELECT bindings.thread_id
                 FROM orchestration_v2_projection_provider_sessions AS sessions
+                  INDEXED BY orchestration_v2_projection_provider_sessions_recovery_idx
                 CROSS JOIN orchestration_v2_projection_provider_session_bindings AS bindings
                   ON bindings.provider_session_id = sessions.provider_session_id
                 WHERE sessions.status NOT IN ('stopped', 'error')
@@ -4423,7 +4450,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 CROSS JOIN orchestration_v2_projection_subagents AS subagents
                   ON subagents.provider_thread_id = pending_provider_threads.provider_thread_id
                 UNION
-                SELECT subagents.child_thread_id FROM orchestration_v2_projection_subagents AS subagents
+                SELECT subagents.child_thread_id
+                FROM orchestration_v2_projection_subagents AS subagents
+                  INDEXED BY orchestration_v2_projection_subagents_child_recovery_idx
                 WHERE subagents.child_thread_id IS NOT NULL
                   AND EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_nodes AS node
@@ -4460,9 +4489,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       )
                   )
                 UNION
-                SELECT live.thread_id FROM (
+                  SELECT live.thread_id
+                  FROM (
                   SELECT subagent.thread_id, subagent.subagent_id AS live_id
                   FROM orchestration_v2_projection_subagents AS subagent
+                    INDEXED BY orchestration_v2_projection_subagents_recovery_idx
                   WHERE subagent.status IN ('pending', 'starting', 'running', 'waiting')
                   UNION ALL
                   SELECT node.thread_id, node.node_id AS live_id
@@ -8366,6 +8397,23 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           );
           const selected = {
             ...projection,
+            providerThreads:
+              filter?.dispatchProviderThreadsOnly !== true
+                ? projection.providerThreads
+                : projection.providerThreads.filter(
+                    (providerThread) =>
+                      providerThread.ownerNodeId === null ||
+                      providerThread.id === projection.thread.activeProviderThreadId ||
+                      projection.runs.some(
+                        (run) =>
+                          run.providerThreadId === providerThread.id &&
+                          (run.status === "preparing" ||
+                            run.status === "queued" ||
+                            run.status === "starting" ||
+                            run.status === "running" ||
+                            run.status === "waiting"),
+                      ),
+                  ),
             messages:
               filter?.recentMessageLimit === undefined
                 ? filteredMessages

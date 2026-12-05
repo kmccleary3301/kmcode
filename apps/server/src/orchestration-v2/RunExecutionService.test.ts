@@ -3591,6 +3591,7 @@ it.effect("surfaces SQLite errors from provider event ingestion", () =>
 it.effect("stops the provider turn when ingestion fails so it cannot keep working unseen", () =>
   Effect.gen(function* () {
     const interrupted = yield* Ref.make<ReadonlyArray<string>>([]);
+    const order = yield* Ref.make<ReadonlyArray<string>>([]);
     const { observed } = yield* captureRootRunTermination({
       key: "ingestion:interrupt-provider",
       shouldFinalizeRun: () => Effect.succeed(true),
@@ -3604,13 +3605,56 @@ it.effect("stops the provider turn when ingestion fails so it cannot keep workin
           }),
         ),
       interruptTurn: (turn) =>
-        Ref.update(interrupted, (current) => [...current, turn.providerTurnId]),
+        Effect.gen(function* () {
+          yield* Ref.update(interrupted, (current) => [...current, turn.providerTurnId]);
+          yield* Ref.update(order, (current) => [...current, "interrupted"]);
+        }),
+      refreshAfterTurn: Ref.update(order, (current) => [...current, "run-finalized"]),
     });
     assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
     assert.deepEqual(yield* Ref.get(interrupted), [
       backgroundScenarioIds("ingestion:interrupt-provider").rootProviderTurnId,
     ]);
+    assert.deepEqual(yield* Ref.get(order), ["interrupted", "run-finalized"]);
   }),
+);
+
+it.effect(
+  "does not interrupt a finalized provider turn for late background ingestion failure",
+  () =>
+    Effect.gen(function* () {
+      const interrupted = yield* Ref.make<ReadonlyArray<string>>([]);
+      const lateEventFailures = yield* Ref.make(0);
+      const { observed } = yield* captureRootRunTermination({
+        key: "ingestion:late-background-failure",
+        shouldFinalizeRun: () => Effect.succeed(true),
+        events: (ids) =>
+          Stream.fromIterable([
+            backgroundTurnItemEvent(ids, "dynamic_tool", "running", 1),
+            rootTerminalEvent(ids, "completed"),
+            backgroundTurnItemEvent(ids, "dynamic_tool", "completed", 2),
+          ]),
+        ingestNormalized: (input) =>
+          input.event.type === "turn_item.updated" && input.event.turnItem.status === "completed"
+            ? Effect.gen(function* () {
+                yield* Ref.update(lateEventFailures, (count) => count + 1);
+                return yield* Effect.fail(
+                  new ProviderEventIngestor.ProviderEventPublishError({
+                    providerSessionId: ProviderSessionId.make("session:late-background-failure"),
+                    eventCount: 1,
+                    cause: "database busy",
+                  }),
+                );
+              })
+            : Effect.succeed([]),
+        interruptTurn: (turn) =>
+          Ref.update(interrupted, (current) => [...current, turn.providerTurnId]),
+      });
+
+      assert.deepEqual(observed, ["run:waiting", "pull-requests-refreshed"]);
+      assert.equal(yield* Ref.get(lateEventFailures), 1);
+      assert.isEmpty(yield* Ref.get(interrupted));
+    }),
 );
 
 it.effect("fails a run whose provider session ends before the turn reports a terminal", () =>

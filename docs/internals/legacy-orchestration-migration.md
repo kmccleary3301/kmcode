@@ -6,6 +6,11 @@ Subsequent launches reuse the copy without refreshing it from v1. It creates v2 
 the complete user and assistant transcript lazily when a client reads or continues the thread. The
 v1 projection tables remain the import source and provide a read-only recovery source if an import
 needs investigation.
+The legacy-named `orchestration_events` table is not retired: the runtime writes and reads V2
+application events in that same table, tagged with `application_event_version = 2`. Do not archive
+or drop it as unused. It is distinct from `orchestration_v2_events`, which is not the V2 application
+event source.
+
 
 ## Imported data
 

@@ -19,6 +19,13 @@ import { ContextHandoffBudgetError } from "./ContextHandoffDelivery.ts";
 export const MAX_PROVIDER_FAILURE_MESSAGE_LENGTH = 4_096;
 export const MAX_PROVIDER_FAILURE_CODE_LENGTH = 128;
 
+/**
+ * Code for a run the server failed itself because its provider stream ended or
+ * could not be recorded before a terminal arrived. The provider did not report
+ * a failure, so this must not hold the queue the way a provider failure does.
+ */
+export const UNSETTLED_RUN_FAILURE_CODE = "run_unsettled";
+
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 
 /** Translate known categories without exposing arbitrary provider defect text. */

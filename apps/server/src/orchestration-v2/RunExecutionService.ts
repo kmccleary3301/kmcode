@@ -55,7 +55,11 @@ import type {
 import { ProviderAdapterTurnStartError } from "./ProviderAdapter.ts";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import type { ProjectionStoreV2Error } from "./ProjectionStore.ts";
-import { makeProviderFailure, makeProviderFailureTurnItem } from "./ProviderFailure.ts";
+import {
+  makeProviderFailure,
+  makeProviderFailureTurnItem,
+  UNSETTLED_RUN_FAILURE_CODE,
+} from "./ProviderFailure.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
@@ -927,7 +931,7 @@ export const layer: Layer.Layer<
                 Effect.logWarning("failed to refresh pull requests after run termination", {
                   threadId: input.run.threadId,
                   runId: input.run.id,
-                  cause,
+                  cause: Cause.pretty(cause),
                 }),
               ),
             ),
@@ -971,7 +975,7 @@ export const layer: Layer.Layer<
                     ? Effect.failCause(cause)
                     : Effect.logWarning(
                         "orchestration V2 checkpoint baseline capture failed; starting provider without a baseline",
-                        { runId: input.run.id },
+                        { runId: input.run.id, cause: Cause.pretty(cause) },
                       ),
                 ),
               );
@@ -990,7 +994,7 @@ export const layer: Layer.Layer<
                 }
                 yield* Effect.logError("orchestration V2 run preparation failed", {
                   runId: input.run.id,
-                  cause,
+                  cause: Cause.pretty(cause),
                 });
                 yield* writeFinalRunEvents({
                   run: input.run,
@@ -1390,7 +1394,7 @@ export const layer: Layer.Layer<
               }
               yield* Effect.logWarning("orchestration V2 could not fail an unsettled run", {
                 runId: input.run.id,
-                cause: exit.cause,
+                cause: Cause.pretty(exit.cause),
               });
               // SQL commit failures are defects; fail so retry sees them.
               return yield* Effect.fail(exit.cause);
@@ -1405,6 +1409,7 @@ export const layer: Layer.Layer<
               }),
             );
           const interruptRootProviderTurn = Effect.gen(function* () {
+            if (yield* Ref.get(rootRunFinalized)) return;
             const providerTurnId = (yield* Ref.get(eventRouting)).rootProviderTurnId;
             if (providerTurnId === null) return;
             const providerThread = yield* Ref.get(latestProviderThread);
@@ -1415,7 +1420,7 @@ export const layer: Layer.Layer<
               (cause) =>
                 Effect.logWarning(
                   "orchestration V2 failed to interrupt a provider turn after ingestion failed",
-                  { runId: input.run.id, cause },
+                  { runId: input.run.id, cause: Cause.pretty(cause) },
                 ),
             ),
           );
@@ -1515,7 +1520,7 @@ export const layer: Layer.Layer<
                           (cause) =>
                             Effect.logWarning(
                               "orchestration V2 failed to interrupt a provider turn that started after Stop",
-                              { runId: input.run.id, cause },
+                              { runId: input.run.id, cause: Cause.pretty(cause) },
                             ),
                         ),
                       );
@@ -1571,6 +1576,7 @@ export const layer: Layer.Layer<
                   makeProviderFailure({
                     message: "The provider session ended before this turn finished.",
                     class: "provider_error",
+                    code: UNSETTLED_RUN_FAILURE_CODE,
                   }),
                 ).pipe(
                   Effect.mapError(
@@ -1586,23 +1592,24 @@ export const layer: Layer.Layer<
             Effect.catchCause((cause) =>
               Effect.logWarning("orchestration V2 provider event ingestion failed", {
                 runId: input.run.id,
-                cause,
+                cause: Cause.pretty(cause),
               }).pipe(
                 Effect.andThen(
                   Effect.suspend(() => {
                     const squashed = Cause.squash(cause);
-                    return failUnfinishedRun(
-                      makeProviderFailure({
-                        cause: squashed,
-                        message: userFacingDatabaseErrorMessage(squashed),
-                        class: "unknown",
-                      }),
+                    const failure = makeProviderFailure({
+                      cause: squashed,
+                      message: userFacingDatabaseErrorMessage(squashed),
+                      class: "unknown",
+                      code: UNSETTLED_RUN_FAILURE_CODE,
+                    });
+                    // Interrupt while the provider session still owns the turn;
+                    // terminalizing can make the session idle or release it.
+                    return interruptRootProviderTurn.pipe(
+                      Effect.andThen(failUnfinishedRun(failure)),
                     );
                   }),
                 ),
-                // Nothing ingests this turn's events anymore, so stop the provider
-                // turn instead of letting it keep working where no one can see it.
-                Effect.andThen(interruptRootProviderTurn),
                 Effect.mapError(
                   (writeCause) =>
                     new RunExecutionIngestError({
@@ -1633,15 +1640,13 @@ export const layer: Layer.Layer<
           yield* McpSessionRegistry.touchActiveMcpThread(input.run.threadId);
           // A context read that fails costs the agent the apps' notes for
           // this turn, not the turn itself.
-          const appContext = (yield* mcpAppModelContext
-            .forThread(input.run.threadId)
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.logWarning("Failed to read MCP app model context.", { cause }).pipe(
-                  Effect.as([]),
-                ),
-              ),
-            )).map((entry) => ({
+          const appContext = (yield* mcpAppModelContext.forThread(input.run.threadId).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Failed to read MCP app model context.", {
+                cause: Cause.pretty(Cause.fail(cause)),
+              }).pipe(Effect.as([])),
+            ),
+          )).map((entry) => ({
             // The item id alone is unique and needs no escaping; server and
             // tool names are free text that would break the tag Codex wraps
             // the context in.
@@ -1692,7 +1697,7 @@ export const layer: Layer.Layer<
             Effect.catchCause((cause) =>
               Effect.logError("orchestration V2 provider turn start failed", {
                 runId: input.run.id,
-                cause,
+                cause: Cause.pretty(cause),
               }).pipe(
                 Effect.andThen(Fiber.interrupt(providerEventFiber)),
                 Effect.andThen(Ref.get(latestProviderThread)),

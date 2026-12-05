@@ -13,6 +13,9 @@ import {
   type OrchestrationV2TurnItem,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ThreadId,
   PlanId,
   RunAttemptId,
   RunId,
@@ -26,6 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import { SqlError, classifySqliteError } from "effect/sql/SqlError";
 
 import { toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -157,6 +161,81 @@ function threadCreatedEvent(
 }
 
 const layer = it.layer(layerTest);
+it.effect("retries a transient SQLite lock while publishing a provider event", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:provider-event-ingest-lock");
+    const providerSessionId = ProviderSessionId.make("session:provider-event-ingest-lock");
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make("provider-thread:provider-event-ingest-lock"),
+      driver: CODEX_DRIVER,
+      providerInstanceId: modelSelection.instanceId,
+      providerSessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: {
+        driver: CODEX_DRIVER,
+        nativeId: "native-thread",
+        strength: "strong",
+      },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: null,
+      lastRunOrdinal: null,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const busyError = new SqlError({
+      reason: classifySqliteError(
+        Object.assign(new Error("database is locked"), { code: "SQLITE_BUSY" }),
+      ),
+    });
+    let attempts = 0;
+    const eventSink = Layer.mock(EventSink.EventSinkV2)({
+      write: ({ events }) =>
+        Effect.suspend(() => {
+          attempts += 1;
+          return attempts === 1
+            ? Effect.fail(
+                new EventSink.EventSinkWriteError({
+                  eventCount: events.length,
+                  cause: busyError,
+                }),
+              )
+            : Effect.succeed([]);
+        }),
+    });
+    const retryLayer = ProviderEventIngestor.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerTestStores,
+          eventSink,
+          IdAllocator.layer,
+          ThreadCommandExecutor.layer,
+          layerTestProviderInstanceRegistry,
+        ),
+      ),
+    );
+    const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2.pipe(
+      Effect.provide(retryLayer),
+    );
+    const ingest = yield* ingestor
+      .ingestNormalized({
+        providerSessionId,
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+        event: { type: "provider_thread.updated", driver: CODEX_DRIVER, providerThread },
+      })
+      .pipe(Effect.forkScoped);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust("2 seconds");
+
+    assert.isEmpty(yield* Fiber.join(ingest));
+    assert.equal(attempts, 2);
+  }),
+);
 
 it.effect("refreshes managed usage only for a stored usage-limit terminal", () =>
   Effect.scoped(
@@ -431,6 +510,29 @@ layer("ProviderEventIngestorV2", (it) => {
         ["provider-thread.updated"],
       );
       assert.equal(latestThreadSequence, 2);
+    }),
+  );
+
+  it.effect("skips a provider event that fails domain schema decoding", () =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const threadEvent = yield* threadCreatedEvent(now);
+      if (threadEvent.type !== "thread.created") {
+        throw new Error("threadCreatedEvent did not create a thread");
+      }
+      const storedEvents = yield* ingestor.ingestNormalized({
+        providerSessionId: ProviderSessionId.make("session:bad-domain-event"),
+        providerInstanceId: "" as ProviderInstanceId,
+        threadId: threadEvent.threadId,
+        event: {
+          type: "app_thread.created",
+          driver: CODEX_DRIVER,
+          appThread: threadEvent.payload,
+        },
+      });
+
+      assert.isEmpty(storedEvents);
     }),
   );
 

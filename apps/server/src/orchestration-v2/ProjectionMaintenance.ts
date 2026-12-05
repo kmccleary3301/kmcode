@@ -1,17 +1,12 @@
 import { ThreadId } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
-
-import { forkParked } from "../serverActivation.ts";
 
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -264,9 +259,9 @@ export const layer: Layer.Layer<
     const COMPACTION_CHECKPOINT_SCHEMA_VERSION = 1;
 
     /**
-     * Scan bounded sequence ranges newest-first. The checkpoint skips an event scan
-     * only when the log is unchanged; a changed log rescans retained history to
-     * rebuild per-entity first/latest state before advancing the settled checkpoint.
+     * Full-history maintenance pass. The checkpoint skips a scan only when the
+     * event log is unchanged; it does not persist page progress while the live
+     * V2 event source continues to grow, so this remains an explicit operation.
      */
     const compactEventStore = (options?: CompactionOptions) =>
       Effect.gen(function* () {
@@ -292,8 +287,8 @@ export const layer: Layer.Layer<
           COALESCE((SELECT MAX(rowid) FROM orchestration_command_receipts), 0) AS receipt_row_id
       `;
         const latestEventSequence = bounds[0]?.latest_event_sequence ?? 0;
-        const scanEventLog = latestEventSequence > compactedThroughSequence;
-        let scanThroughSequence = latestEventSequence;
+        let scanThroughSequence =
+          latestEventSequence > compactedThroughSequence ? latestEventSequence : 0;
         let throughReceiptRowId = bounds[0]?.receipt_row_id ?? 0;
         const retainedThreadIds = new Set<string>();
         const retainedEntityKeys = new Set<string>();
@@ -306,7 +301,7 @@ export const layer: Layer.Layer<
         let deletedEventCount = 0;
         let deletedReceiptCount = 0;
 
-        while (scanEventLog && scanThroughSequence > 0) {
+        while (scanThroughSequence > 0) {
           const rows = yield* sql<{
             readonly sequence: number;
             readonly application_event_version: number;
@@ -532,42 +527,5 @@ export const layer: Layer.Layer<
       rebuild: mapError("rebuild")(rebuild),
       compactEventStore: (options) => mapError("compact event store")(compactEventStore(options)),
     });
-  }),
-);
-const COMPACTION_FIRST_PASS_DELAY = Duration.minutes(30);
-const COMPACTION_INTERVAL = Duration.hours(6);
-
-export const layerCompactionWorker = Layer.effectDiscard(
-  Effect.gen(function* () {
-    const maintenance = yield* ProjectionMaintenanceV2;
-    const compactOnce = Effect.gen(function* () {
-      const exit = yield* Effect.exit(maintenance.compactEventStore());
-      if (Exit.isFailure(exit)) {
-        if (Cause.hasInterrupts(exit.cause)) return yield* Effect.failCause(exit.cause);
-        yield* Effect.logWarning(
-          "Orchestration event compaction failed; retrying on next interval",
-          {
-            cause: Cause.pretty(exit.cause),
-          },
-        );
-        return;
-      }
-
-      yield* Effect.logInfo("Orchestration event compaction completed", {
-        rowsScanned: exit.value.scannedEventCount,
-        rowsDeleted: exit.value.deletedEventCount,
-        receiptsDeleted: exit.value.deletedReceiptCount,
-        reclaimableBytes: exit.value.reclaimableBytes,
-      });
-    });
-
-    // A pass rescans the whole event log whenever it changed, which on a live server is
-    // always: on km-dev that is 3.2M rows to delete about 0.2%, and back-to-back passes
-    // kept the disk busy enough to stall the server. Superseded events only cost space.
-    yield* forkParked(
-      Effect.sleep(COMPACTION_FIRST_PASS_DELAY).pipe(
-        Effect.andThen(compactOnce.pipe(Effect.repeat(Schedule.spaced(COMPACTION_INTERVAL)))),
-      ),
-    );
   }),
 );

@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 81 }, (_, index) => index + 1),
+        Array.from({ length: 82 }, (_, index) => index + 1),
       );
     }),
   );
@@ -53,6 +53,7 @@ layer("055_OrchestrationV2", (it) => {
         [79, "WaitingLinkRequestIndex"],
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
+        [82, "RuntimeRecoveryCandidateIndexes"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -100,6 +101,7 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 79, name: "WaitingLinkRequestIndex" },
         { migration_id: 80, name: "PeerLinkReachabilityErrors" },
         { migration_id: 81, name: "ForkHistoryMembership" },
+        { migration_id: 82, name: "RuntimeRecoveryCandidateIndexes" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`
@@ -190,10 +192,16 @@ layer("055_OrchestrationV2", (it) => {
             'orchestration_v2_projection_context_transfers_source_thread_status_idx',
             'orchestration_v2_projection_nodes_live_idx',
             'orchestration_v2_projection_nodes_settled_leaf_idx',
+            'orchestration_v2_projection_provider_sessions_recovery_idx',
+            'orchestration_v2_projection_provider_threads_recovery_idx',
+            'orchestration_v2_projection_runs_runtime_recovery_idx',
+            'orchestration_v2_projection_runs_unheld_queue_recovery_idx',
+            'orchestration_v2_projection_subagents_child_recovery_idx',
+            'orchestration_v2_projection_subagents_recovery_idx',
             'orchestration_v2_projection_subagents_settled_idx',
             'orchestration_v2_projection_turn_items_conversation_idx',
             'orchestration_v2_projection_turn_items_shell_pending_idx'
-          )
+            )
         ORDER BY name
       `;
       assert.deepStrictEqual(
@@ -204,6 +212,12 @@ layer("055_OrchestrationV2", (it) => {
           "orchestration_v2_projection_context_transfers_source_thread_status_idx",
           "orchestration_v2_projection_nodes_live_idx",
           "orchestration_v2_projection_nodes_settled_leaf_idx",
+          "orchestration_v2_projection_provider_sessions_recovery_idx",
+          "orchestration_v2_projection_provider_threads_recovery_idx",
+          "orchestration_v2_projection_runs_runtime_recovery_idx",
+          "orchestration_v2_projection_runs_unheld_queue_recovery_idx",
+          "orchestration_v2_projection_subagents_child_recovery_idx",
+          "orchestration_v2_projection_subagents_recovery_idx",
           "orchestration_v2_projection_subagents_settled_idx",
           "orchestration_v2_projection_turn_items_conversation_idx",
           "orchestration_v2_projection_turn_items_shell_pending_idx",

@@ -3508,9 +3508,9 @@ it.effect("records a finished run as failed when its ownership check cannot be r
   }),
 );
 
-it.effect("does not refresh pull requests for auxiliary or stale provider terminals", () =>
+it.effect("does not settle the root run on auxiliary or stale provider terminals", () =>
   Effect.gen(function* () {
-    const { observed } = yield* captureRootRunTermination({
+    const { observed, written } = yield* captureRootRunTermination({
       key: "pull-request-refresh:auxiliary",
       shouldFinalizeRun: () => Effect.succeed(true),
       events: (ids) =>
@@ -3525,7 +3525,13 @@ it.effect("does not refresh pull requests for auxiliary or stale provider termin
           ),
         ]),
     });
-    assert.deepEqual(observed, []);
+    // Only the stream ending without a root terminal settles the run.
+    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    const error = written.find((item) => item.type === "error");
+    assert.include(
+      error?.failure.message ?? "",
+      "provider session ended before this turn finished",
+    );
   }),
 );
 
@@ -3579,6 +3585,47 @@ it.effect("surfaces SQLite errors from provider event ingestion", () =>
     const error = written.find((item) => item.type === "error");
     assert.include(error?.failure.message ?? "", "(SQLITE_CANTOPEN)");
     assert.include(error?.failure.message ?? "", "KM Code server");
+  }),
+);
+
+it.effect("stops the provider turn when ingestion fails so it cannot keep working unseen", () =>
+  Effect.gen(function* () {
+    const interrupted = yield* Ref.make<ReadonlyArray<string>>([]);
+    const { observed } = yield* captureRootRunTermination({
+      key: "ingestion:interrupt-provider",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: (ids) => Stream.make(rootTerminalEvent(ids, "completed")),
+      ingestNormalized: () =>
+        Effect.fail(
+          new ProviderEventIngestor.ProviderEventPublishError({
+            providerSessionId: ProviderSessionId.make("session:interrupt-provider"),
+            eventCount: 1,
+            cause: "database busy",
+          }),
+        ),
+      interruptTurn: (turn) =>
+        Ref.update(interrupted, (current) => [...current, turn.providerTurnId]),
+    });
+    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    assert.deepEqual(yield* Ref.get(interrupted), [
+      backgroundScenarioIds("ingestion:interrupt-provider").rootProviderTurnId,
+    ]);
+  }),
+);
+
+it.effect("fails a run whose provider session ends before the turn reports a terminal", () =>
+  Effect.gen(function* () {
+    const { written, observed } = yield* captureRootRunTermination({
+      key: "session-ended:no-terminal",
+      shouldFinalizeRun: () => Effect.succeed(true),
+      events: () => Stream.empty,
+    });
+    assert.deepEqual(observed, ["run:failed", "pull-requests-refreshed"]);
+    const error = written.find((item) => item.type === "error");
+    assert.include(
+      error?.failure.message ?? "",
+      "provider session ended before this turn finished",
+    );
   }),
 );
 

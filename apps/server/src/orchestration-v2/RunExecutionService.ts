@@ -29,11 +29,13 @@ import {
 import * as Context from "effect/Context";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -57,6 +59,9 @@ import { makeProviderFailure, makeProviderFailureTurnItem } from "./ProviderFail
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { userFacingDatabaseErrorMessage } from "./UserFacingErrors.ts";
+
+/** About eight minutes of capped backoff: long enough to outlast a busy database. */
+const UNSETTLED_RUN_FAILURE_WRITE_RETRIES = 20;
 
 export interface ProviderEventRoutingState {
   readonly ownedThreadIds: ReadonlySet<ThreadId>;
@@ -1350,6 +1355,70 @@ export const layer: Layer.Layer<
             }
             return true;
           });
+          // Fails this run when its event stream ends without settling it. The
+          // write is gated on the run still being this attempt and running, so a
+          // Stop, steer, or restart reconciliation that already moved it wins.
+          // Ingestion usually dies from a busy database, which can also fail
+          // this write, so retry: a failed write strands the run as "running".
+          const failUnfinishedRun = (failure: OrchestrationV2ProviderFailure) =>
+            Effect.gen(function* () {
+              if (yield* Ref.get(rootRunFinalized)) return;
+              const providerThread = yield* Ref.get(latestProviderThread);
+              const latestItemOrdinal = yield* Ref.get(latestTurnItemOrdinal);
+              const openSubagents = yield* Ref.get(openRunOwnedSubagents);
+              const workCompletedAt = yield* Ref.get(rootWorkCompletedAt);
+              const exit = yield* Effect.exit(
+                writeFinalRunEvents({
+                  run: input.run,
+                  rootNode: input.rootNode,
+                  checkpointScope: input.checkpointScope,
+                  providerThread,
+                  attempt: input.attempt,
+                  writeIfRunCurrent: {
+                    activeAttemptId: input.attempt.id,
+                    expectedStatus: "running",
+                  },
+                  openRunOwnedSubagents: openSubagents,
+                  terminal: makeFailedTerminalEvent(failure, latestItemOrdinal + 1),
+                  failureItemPersisted: false,
+                  refreshAfterTurn,
+                  ...(workCompletedAt === null ? {} : { workCompletedAt }),
+                }),
+              );
+              if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
+                return yield* exit;
+              }
+              yield* Effect.logWarning("orchestration V2 could not fail an unsettled run", {
+                runId: input.run.id,
+                cause: exit.cause,
+              });
+              // SQL commit failures are defects; fail so retry sees them.
+              return yield* Effect.fail(exit.cause);
+            }).pipe(
+              Effect.retry({
+                times: UNSETTLED_RUN_FAILURE_WRITE_RETRIES,
+                schedule: Schedule.exponential("1 second").pipe(
+                  Schedule.modifyDelay(({ duration }) =>
+                    Effect.succeed(Duration.min(duration, Duration.seconds(30))),
+                  ),
+                ),
+              }),
+            );
+          const interruptRootProviderTurn = Effect.gen(function* () {
+            const providerTurnId = (yield* Ref.get(eventRouting)).rootProviderTurnId;
+            if (providerTurnId === null) return;
+            const providerThread = yield* Ref.get(latestProviderThread);
+            yield* input.session.interruptTurn({ providerThread, providerTurnId });
+          }).pipe(
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterruptsOnly(cause),
+              (cause) =>
+                Effect.logWarning(
+                  "orchestration V2 failed to interrupt a provider turn after ingestion failed",
+                  { runId: input.run.id, cause },
+                ),
+            ),
+          );
           const filterAssistantEvent = makeAssistantStreamingFilter(responseStreamingMode);
           const providerEventFiber = yield* eventSubscription.events.pipe(
             Stream.filterEffect((event) =>
@@ -1490,75 +1559,56 @@ export const layer: Layer.Layer<
             Effect.flatMap(() =>
               Effect.gen(function* () {
                 const terminal = yield* Ref.get(terminalEvent);
-                if (terminal === null) {
+                if (terminal !== null) {
+                  yield* finalizeRootRun(terminal);
                   return;
                 }
-                yield* finalizeRootRun(terminal);
+                // The session ended this subscription (the provider stopped itself,
+                // or the session was released) before the turn reported a terminal.
+                // Nothing else settles this run, so it would stay "running" with no
+                // provider behind it and reject every steer.
+                yield* failUnfinishedRun(
+                  makeProviderFailure({
+                    message: "The provider session ended before this turn finished.",
+                    class: "provider_error",
+                  }),
+                ).pipe(
+                  Effect.mapError(
+                    (writeCause) =>
+                      new RunExecutionIngestError({
+                        runId: input.run.id,
+                        cause: { write: writeCause },
+                      }),
+                  ),
+                );
               }),
             ),
             Effect.catchCause((cause) =>
-              Ref.get(rootRunFinalized).pipe(
-                Effect.flatMap((finalized) =>
-                  Effect.logWarning("orchestration V2 provider event ingestion failed", {
-                    runId: input.run.id,
-                    cause,
-                  }).pipe(
-                    Effect.andThen(
-                      finalized
-                        ? Effect.void
-                        : Ref.get(latestProviderThread).pipe(
-                            Effect.flatMap((providerThread) =>
-                              Ref.get(latestTurnItemOrdinal).pipe(
-                                Effect.flatMap((latestItemOrdinal) =>
-                                  Ref.get(openRunOwnedSubagents).pipe(
-                                    Effect.flatMap((openSubagents) =>
-                                      Ref.get(rootWorkCompletedAt).pipe(
-                                        Effect.flatMap((workCompletedAt) => {
-                                          const squashed = Cause.squash(cause);
-                                          return writeFinalRunEvents({
-                                            run: input.run,
-                                            rootNode: input.rootNode,
-                                            checkpointScope: input.checkpointScope,
-                                            providerThread,
-                                            attempt: input.attempt,
-                                            // The failure may be the ownership
-                                            // read itself, so check in the write.
-                                            writeIfRunCurrent: {
-                                              activeAttemptId: input.attempt.id,
-                                              expectedStatus: "running",
-                                            },
-                                            openRunOwnedSubagents: openSubagents,
-                                            terminal: makeFailedTerminalEvent(
-                                              makeProviderFailure({
-                                                cause: squashed,
-                                                message: userFacingDatabaseErrorMessage(squashed),
-                                                class: "unknown",
-                                              }),
-                                              latestItemOrdinal + 1,
-                                            ),
-                                            failureItemPersisted: false,
-                                            refreshAfterTurn,
-                                            ...(workCompletedAt === null
-                                              ? {}
-                                              : { workCompletedAt }),
-                                          });
-                                        }),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                    ),
-                    Effect.mapError(
-                      (writeCause) =>
-                        new RunExecutionIngestError({
-                          runId: input.run.id,
-                          cause: { ingest: cause, write: writeCause },
-                        }),
-                    ),
-                  ),
+              Effect.logWarning("orchestration V2 provider event ingestion failed", {
+                runId: input.run.id,
+                cause,
+              }).pipe(
+                Effect.andThen(
+                  Effect.suspend(() => {
+                    const squashed = Cause.squash(cause);
+                    return failUnfinishedRun(
+                      makeProviderFailure({
+                        cause: squashed,
+                        message: userFacingDatabaseErrorMessage(squashed),
+                        class: "unknown",
+                      }),
+                    );
+                  }),
+                ),
+                // Nothing ingests this turn's events anymore, so stop the provider
+                // turn instead of letting it keep working where no one can see it.
+                Effect.andThen(interruptRootProviderTurn),
+                Effect.mapError(
+                  (writeCause) =>
+                    new RunExecutionIngestError({
+                      runId: input.run.id,
+                      cause: { ingest: cause, write: writeCause },
+                    }),
                 ),
               ),
             ),

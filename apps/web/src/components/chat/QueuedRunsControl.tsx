@@ -17,6 +17,7 @@ import {
   GripVerticalIcon,
   ListOrderedIcon,
   PencilIcon,
+  SendHorizontalIcon,
 } from "lucide-react";
 import { useId, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 
@@ -74,6 +75,7 @@ export function QueuedRunsControl({
   const reorder = useAtomCommand(threadEnvironment.reorderQueuedRun);
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun);
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun);
+  const resumeQueue = useAtomCommand(threadEnvironment.resumeThreadQueue);
   const [expanded, setExpanded] = useState(true);
   const queueListId = useId();
   const [busyRunId, setBusyRunId] = useState<RunId | null>(null);
@@ -204,6 +206,30 @@ export function QueuedRunsControl({
       });
     } finally {
       steerInFlightRef.current = false;
+      setBusyRunId(null);
+    }
+  };
+
+  // With no active run there is nothing to steer: Stop holds the queue, so
+  // sending means moving this message to the front and releasing the queue.
+  const sendNow = async (queuedRunId: RunId) => {
+    if (activeRun !== null || busyRunId !== null) return;
+    const first = queued[0];
+    if (first === undefined) return;
+    setBusyRunId(queuedRunId);
+    try {
+      if (first.run.id !== queuedRunId && canReorder) {
+        const moved = await reorder({
+          environmentId: props.environmentId,
+          input: { threadId: props.threadId, runId: queuedRunId, beforeRunId: first.run.id },
+        });
+        if (moved._tag === "Failure") return;
+      }
+      await resumeQueue({
+        environmentId: props.environmentId,
+        input: { threadId: props.threadId },
+      });
+    } finally {
       setBusyRunId(null);
     }
   };
@@ -459,34 +485,59 @@ export function QueuedRunsControl({
                               `Edit in the composer${item.serverIndex === queued.length - 1 && props.editShortcutLabel ? ` (${props.editShortcutLabel})` : ""}`}
                           </TooltipPopup>
                         </Tooltip>
-                        <Tooltip>
-                          <TooltipTrigger render={<span className="flex shrink-0" />}>
-                            <Button
-                              size="xs"
-                              variant="ghost-muted"
-                              disabled={
-                                item.runId === null ||
-                                busyRunId !== null ||
-                                !workflow?.canPromoteToSteer
-                              }
-                              onClick={() => {
-                                if (item.runId !== null) {
-                                  void steer(item.runId);
+                        {activeRun === null ? (
+                          <Tooltip>
+                            <TooltipTrigger render={<span className="flex shrink-0" />}>
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                disabled={item.runId === null || busyRunId !== null}
+                                onClick={() => {
+                                  if (item.runId !== null) {
+                                    void sendNow(item.runId);
+                                  }
+                                }}
+                              >
+                                <SendHorizontalIcon />
+                                Send now
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipPopup>
+                              {queued.length > 1
+                                ? "Send this message now; the rest of the queue follows"
+                                : "Send this message now"}
+                            </TooltipPopup>
+                          </Tooltip>
+                        ) : (
+                          <Tooltip>
+                            <TooltipTrigger render={<span className="flex shrink-0" />}>
+                              <Button
+                                size="xs"
+                                variant="ghost-muted"
+                                disabled={
+                                  item.runId === null ||
+                                  busyRunId !== null ||
+                                  !workflow?.canPromoteToSteer
                                 }
-                              }}
-                            >
-                              <CornerUpRightIcon />
-                              Steer
-                            </Button>
-                          </TooltipTrigger>
-                          <TooltipPopup>
-                            {activeRun === null
-                              ? "There is no active run to steer"
-                              : workflow?.promoteSkipsCompaction
-                                ? "Cancel compaction and send this message"
-                                : `Send as a steer instead${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
-                          </TooltipPopup>
-                        </Tooltip>
+                                onClick={() => {
+                                  if (item.runId !== null) {
+                                    void steer(item.runId);
+                                  }
+                                }}
+                              >
+                                <CornerUpRightIcon />
+                                Steer
+                              </Button>
+                            </TooltipTrigger>
+                            <TooltipPopup>
+                              {!workflow?.canPromoteToSteer
+                                ? "The active run cannot take a steer right now"
+                                : workflow.promoteSkipsCompaction
+                                  ? "Cancel compaction and send this message"
+                                  : `Send as a steer instead${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                            </TooltipPopup>
+                          </Tooltip>
+                        )}
                         <Tooltip>
                           <TooltipTrigger
                             render={

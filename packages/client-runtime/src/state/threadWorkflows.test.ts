@@ -138,6 +138,37 @@ describe("thread workflows", () => {
     expect(state.canPromoteToSteer).toBe(true);
   });
 
+  it("does not offer a steer into a run whose provider session has stopped", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      runs: [
+        {
+          id: "stranded",
+          status: "running",
+          providerThreadId: "provider-thread",
+          activeAttemptId: "attempt-stranded",
+          ordinal: 1,
+        },
+        { id: "queued", status: "queued", userMessageId: "message-queued", ordinal: 2 },
+      ],
+      messages: [{ id: "message-queued", text: "How's work going?" }],
+      providerTurns: [{ id: "provider-turn", runAttemptId: "attempt-stranded", status: "running" }],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "provider-session" },
+      ],
+      providerSessions: [
+        {
+          id: "provider-session",
+          status: "stopped",
+          capabilities: capabilities({ queued: true, steer: true }),
+        },
+      ],
+    } as never);
+
+    expect(state.activeRun?.id).toBe("stranded");
+    expect(state.canPromoteToSteer).toBe(false);
+  });
+
   it("offers to skip a running compaction even when the provider cannot steer", () => {
     const state = deriveThreadQueueWorkflowState({
       thread: { id: "thread", activeProviderThreadId: null },
@@ -163,7 +194,6 @@ describe("thread workflows", () => {
     expect(state.promoteSkipsCompaction).toBe(true);
     expect(state.canPromoteToSteer).toBe(true);
   });
-
 
   it("keeps held messages visible and clears the hold when they leave the queue", () => {
     for (const status of ["queued", "cancelled", "starting"] as const) {

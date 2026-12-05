@@ -136,9 +136,14 @@ export function deriveThreadQueueWorkflowState(projection: Projection): ThreadQu
   const promoteSkipsCompaction =
     activeMessage?.text.trim().toLowerCase() === "/compact" &&
     activeMessage.attachments.length === 0;
+  // The server steers into the live provider process, so a stopped or failed
+  // session cannot take a steer even while its run still reads as running.
   const hasSteerableProviderTurn =
     activeRun?.status === "running" &&
     activeRun.activeAttemptId !== null &&
+    session !== null &&
+    session.status !== "stopped" &&
+    session.status !== "error" &&
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );

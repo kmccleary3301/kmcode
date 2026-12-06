@@ -1662,6 +1662,79 @@ describe("retained v2 feed presentation", () => {
     },
   );
 
+  it("ignores a leading handoff before a user message when computing turn fold duration", () => {
+    const run1 = RunId.make("run:1");
+    const run2 = RunId.make("run:2");
+    const handoff = projected(
+      {
+        ...base("handoff-2", "2026-06-20T00:10:00.000Z", 10),
+        runId: run2,
+        type: "handoff",
+        status: "completed",
+        contextHandoffId: ContextHandoffId.make("handoff-2"),
+        fromProviderThreadIds: [],
+        toProviderThreadId: ProviderThreadId.make("target-2"),
+        fromProviderInstanceIds: [ProviderInstanceId.make("omp")],
+        toProviderInstanceId: ProviderInstanceId.make("antigravity"),
+        strategy: "full_thread_summary",
+        summary: "Switched to Antigravity",
+      },
+      2,
+    );
+    const feed = buildThreadFeed([
+      projected(
+        {
+          ...userMessage("2026-06-20T00:00:00.000Z"),
+          id: TurnItemId.make("u1"),
+          runId: run1,
+          ordinal: 1,
+        },
+        0,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:05.000Z"),
+          id: TurnItemId.make("a1"),
+          runId: run1,
+          ordinal: 2,
+        },
+        1,
+      ),
+      handoff,
+      projected(
+        {
+          ...userMessage("2026-06-20T00:10:01.000Z"),
+          id: TurnItemId.make("u2"),
+          runId: run2,
+          ordinal: 11,
+        },
+        3,
+      ),
+      projected(
+        {
+          ...command("2026-06-20T00:10:02.000Z"),
+          id: TurnItemId.make("c2"),
+          runId: run2,
+          ordinal: 12,
+        },
+        4,
+      ),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:10:06.000Z"),
+          id: TurnItemId.make("a2"),
+          runId: run2,
+          ordinal: 13,
+        },
+        5,
+      ),
+    ]);
+    const rows = deriveThreadFeedPresentation(feed, null, new Set());
+    const folds = rows.filter((entry) => entry.type === "run-fold");
+    expect(folds).toHaveLength(1);
+    expect(folds[0]).toMatchObject({ runId: run2, label: "Worked for 5s" });
+  });
+
   it("keeps a standalone compaction visible and folds it with other completed work", () => {
     const compact = projected(
       {

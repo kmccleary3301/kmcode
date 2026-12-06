@@ -225,6 +225,7 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
               visible
               followSize={false}
               controlPosition="bottom"
+              agentOwned={snapshot?.automationOwner !== undefined}
               onViewport={setStreamViewport}
               className="size-full"
             />

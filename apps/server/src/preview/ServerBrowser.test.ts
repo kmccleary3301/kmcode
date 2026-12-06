@@ -545,6 +545,82 @@ it.live("applies any client's viewport, appearance, and zoom to a headless tab",
   ).pipe(Effect.provide(layer)),
 );
 
+it.live(
+  "sizes fill tabs on attach, captures lossless stills, preserves zoom on resize, and reports hover cursors",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const manager = yield* Manager.PreviewManager;
+        const browser = yield* ServerBrowser.ServerBrowser;
+        yield* Effect.yieldNow;
+        const opened = yield* manager.open({
+          threadId: scope.thread.threadId,
+          url: "http://example.test",
+          runtime: "server",
+        });
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(opened.tabId, true),
+          width: 540,
+          height: 900,
+        });
+        const page = contexts[0]!.page;
+        const tabSession = contexts[0]!.sessions[0]!;
+        const viewerSession = contexts[0]!.sessions.at(-1)!;
+        expect(page.setViewportSize).toHaveBeenCalledWith({ width: 540, height: 900 });
+        expect(viewerSession.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+          format: "png",
+        });
+        const initialOutputs = yield* Queue.takeAll(viewer.output);
+        expect(initialOutputs).toContainEqual({ _tag: "viewport", width: 540, height: 900 });
+
+        // Preserves zoom when the viewer resizes the panel.
+        const zoomed = Promise.withResolvers<void>();
+        const origTabSend = tabSession.send.getMockImplementation()!;
+        tabSession.send.mockImplementation(async (method, input) => {
+          if (method === "Page.reload") zoomed.resolve();
+          return origTabSend(method, input);
+        });
+        yield* manager.adjust({
+          threadId: scope.thread.threadId,
+          tabId: opened.tabId,
+          zoomFactor: 1.25,
+          hardReload: true,
+        });
+        yield* Effect.promise(() => zoomed.promise);
+        tabSession.send.mockClear();
+        yield* viewer.input({ type: "resize", width: 600, height: 800 });
+        expect(page.setViewportSize).toHaveBeenCalledWith({ width: 600, height: 800 });
+        expect(tabSession.send).toHaveBeenCalledWith("Emulation.setDeviceMetricsOverride", {
+          width: 480,
+          height: 640,
+          deviceScaleFactor: 2.5,
+          mobile: false,
+        });
+
+        // Emits CSS cursor changes on pointer hover.
+        const origViewerSend = viewerSession.send.getMockImplementation()!;
+        viewerSession.send.mockImplementation(async (method, input) => {
+          if (method === "Runtime.evaluate") {
+            return { result: { value: "pointer" } };
+          }
+          return origViewerSend(method, input);
+        });
+        yield* viewer.input({
+          type: "mouse",
+          action: "move",
+          x: 42,
+          y: 24,
+          button: "none",
+          buttons: 0,
+          clickCount: 0,
+          modifiers: 0,
+        });
+        const hoverOutputs = yield* Queue.takeAll(viewer.output);
+        expect(hoverOutputs).toContainEqual({ _tag: "cursor", cursor: "pointer" });
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
 it.live("preview diagnostics redact data URL payloads in network and console entries", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -1645,4 +1721,61 @@ it.live("a restarted server removes the previous run's downloads and keeps its p
       expect(yield* fs.readFileString(path.join(profile, "Preferences"))).toBe("{}");
     }),
   ).pipe(Effect.provide(dependencies)),
+);
+
+it.live("ignores duplicate screencast echoes after a crisp still while forwarding new frames", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      const session = contexts[0]!.sessions.at(-1)!;
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+
+      const settledJpeg = Buffer.from("settled-jpeg").toString("base64");
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 1 });
+      // Wait past SCREENCAST_SETTLE_MS for pushStill() to emit the crisp PNG.
+      yield* Effect.sleep("260 millis");
+      const firstBatch = (yield* Queue.clear(viewer.output)).filter(
+        (item) => item._tag === "frame",
+      );
+      expect(firstBatch).toHaveLength(2);
+      const stillCallsAfterSettle = session.send.mock.calls.filter(
+        ([method]) => method === "Page.captureScreenshot",
+      ).length;
+      expect(stillCallsAfterSettle).toBe(1);
+
+      // Chromium's Page.captureScreenshot triggers identical echo screencast frames.
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 2 });
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 3 });
+      yield* Effect.sleep("260 millis");
+      const echoFrames = (yield* Queue.clear(viewer.output)).filter(
+        (item) => item._tag === "frame",
+      );
+      expect(echoFrames).toEqual([]);
+      expect(
+        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot"),
+      ).toHaveLength(1);
+      expect(
+        session.send.mock.calls.filter(
+          ([method, payload]) =>
+            method === "Page.screencastFrameAck" &&
+            ((payload as { sessionId?: number })?.sessionId === 2 ||
+              (payload as { sessionId?: number })?.sessionId === 3),
+        ),
+      ).toHaveLength(2);
+
+      // A genuinely different frame resumes streaming and upgrades to a fresh crisp still.
+      const nextJpeg = Buffer.from("updated-jpeg").toString("base64");
+      session.emit("Page.screencastFrame", { data: nextJpeg, sessionId: 4 });
+      yield* Effect.sleep("260 millis");
+      const nextFrames = (yield* Queue.clear(viewer.output)).filter(
+        (item) => item._tag === "frame",
+      );
+      expect(nextFrames).toHaveLength(2);
+      expect(
+        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot"),
+      ).toHaveLength(2);
+    }),
+  ).pipe(Effect.provide(layer)),
 );

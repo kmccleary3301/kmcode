@@ -154,6 +154,8 @@ export function ServerBrowserSurface(props: {
   readonly followSize?: boolean;
   /** Floating previews reserve the top edge for their existing hover controls. */
   readonly controlPosition?: "top" | "bottom";
+  /** Shows the release-control bar while you hold control of an agent-owned tab. */
+  readonly agentOwned?: boolean;
   readonly onFirstFrame?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
   readonly onControl?: (control: PreviewStreamControl | null) => void;
@@ -167,6 +169,7 @@ export function ServerBrowserSurface(props: {
     visible,
     followSize = true,
     controlPosition = "top",
+    agentOwned = false,
     onFirstFrame,
     onViewport,
     onControl,
@@ -174,6 +177,7 @@ export function ServerBrowserSurface(props: {
     ref,
   } = props;
   const access = usePreviewStreamAccess(environmentId);
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -183,6 +187,9 @@ export function ServerBrowserSurface(props: {
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [sawAgentControl, setSawAgentControl] = useState(false);
+  const [cursor, setCursor] = useState<string>("default");
   const [promptText, setPromptText] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
@@ -343,8 +350,11 @@ export function ServerBrowserSurface(props: {
       sizeRef.current = size;
       if (followSize) clientRef.current?.send({ type: "resize", ...size });
       const ratio = window.devicePixelRatio || 1;
-      const width = Math.round(size.width * ratio);
-      const height = Math.round(size.height * ratio);
+      // Cap against the outer surface so showing/hiding the control bar never
+      // grows `cap` and triggers a WebSocket reconnect.
+      const capRect = (surfaceRef.current ?? element).getBoundingClientRect();
+      const width = Math.round(Math.max(size.width, capRect.width) * ratio);
+      const height = Math.round(Math.max(size.height, capRect.height) * ratio);
       setCap((current) =>
         current !== null && current.width >= width && current.height >= height
           ? current
@@ -375,13 +385,22 @@ export function ServerBrowserSurface(props: {
       hasFrameRef.current = true;
       firstFrame();
     });
+    const initialSize = followSize ? sizeRef.current : null;
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
       {
-        onFrame: (jpeg) => {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        ...(initialSize ? { width: initialSize.width, height: initialSize.height } : {}),
+      },
+      {
+        onFrame: (frame) => {
           unauthorizedRef.current = 0;
-          painter.paint(jpeg);
+          painter.paint(frame);
         },
+        onCursor: setCursor,
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };
@@ -410,6 +429,7 @@ export function ServerBrowserSurface(props: {
           const previous = controlRef.current;
           controlRef.current = next;
           setControl(next);
+          if (next.controller === "agent") setSawAgentControl(true);
           controlChanged(next);
           if (
             next.dialog?.message !== previous?.dialog?.message ||
@@ -417,6 +437,7 @@ export function ServerBrowserSurface(props: {
           )
             setPromptText(next.dialog?.defaultValue ?? "");
           if (next.controller !== "you") {
+            setCursor("default");
             clearInput();
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
@@ -424,8 +445,13 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
-          if (connected) return;
+          if (connected) {
+            setReconnecting(false);
+            return;
+          }
+          setReconnecting(true);
           setFileChooser(null);
+          setCursor("default");
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -455,6 +481,9 @@ export function ServerBrowserSurface(props: {
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;
       setControl(null);
+      setReconnecting(false);
+      setSawAgentControl(false);
+      setCursor("default");
       controlChanged(null);
       clearInput();
     };
@@ -733,42 +762,56 @@ export function ServerBrowserSurface(props: {
     resetInput(textarea);
   };
 
+  const showControlBar =
+    reconnecting ||
+    (control !== null &&
+      (!control.canOperate ||
+        control.controller !== "you" ||
+        control.dialog !== null ||
+        agentOwned ||
+        sawAgentControl));
+
   return (
     <div
+      ref={surfaceRef}
       className={cn("relative flex flex-col overflow-hidden", className)}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
-      <div
-        className={cn(
-          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
-          controlPosition === "bottom" ? "order-last border-t" : "border-b",
-        )}
-      >
-        <span role="status" className="text-xs text-muted-foreground">
-          {previewStreamControlLabel(control)}
-        </span>
-        {control?.canOperate ? (
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={control.controller === "another-viewer"}
-            onClick={() =>
-              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
-            }
-          >
-            {control.controller === "you" ? "Release control" : "Take control"}
-          </Button>
-        ) : null}
-      </div>
+      {showControlBar ? (
+        <div
+          className={cn(
+            "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+            controlPosition === "bottom" ? "order-last border-t" : "border-b",
+          )}
+        >
+          <span role="status" className="text-xs text-muted-foreground">
+            {previewStreamControlLabel(control)}
+          </span>
+          {control?.canOperate ? (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={control.controller === "another-viewer"}
+              onClick={() =>
+                send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
+              }
+            >
+              {control.controller === "you" ? "Release control" : "Take control"}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         <canvas
           ref={canvasRef}
           className="block size-full touch-none object-contain"
+          style={{ cursor: control?.controller === "you" ? cursor : "default" }}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}
           onPointerCancel={handlePointer}
+          onPointerLeave={() => setCursor("default")}
           // Keeps focus in the page input below and stops native text selection.
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}

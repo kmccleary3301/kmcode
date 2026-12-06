@@ -29,7 +29,7 @@ const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 /** Matches `PREVIEW_STREAM_TAB_GONE_CODE` in the client. */
 const TAB_GONE_CODE = 4404;
 
-const DEFAULT_QUALITY = 70;
+const DEFAULT_QUALITY = 90;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_UNACKNOWLEDGED_FRAMES = 64;
 const textDecoder = new TextDecoder();
@@ -37,6 +37,13 @@ const textDecoder = new TextDecoder();
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) => {
   const value = Number(params.get(name));
   return Number.isFinite(value) && value > 0 ? Math.min(Math.round(value), max) : fallback;
+};
+
+const optionalIntParam = (params: URLSearchParams, name: string, min: number, max: number) => {
+  const raw = params.get(name);
+  if (raw === null) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min ? Math.min(Math.round(value), max) : undefined;
 };
 
 const isAck = (message: unknown) =>
@@ -72,13 +79,14 @@ const makeHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
     const session = yield* authenticateMediaRequest(AuthOrchestrationReadScope);
     const params = url.value.searchParams;
     const canOperate =
-      session.scopes.includes(AuthPreviewOperateScope) &&
-      params.get("interactive") !== "false";
+      session.scopes.includes(AuthPreviewOperateScope) && params.get("interactive") !== "false";
     const threadId = params.get("threadId") ?? "";
     const tabId = params.get("tabId") ?? "";
     if (threadId.length === 0 || tabId.length === 0) {
       return HttpServerResponse.text("Not Found", { status: 404 });
     }
+    const initialWidth = optionalIntParam(params, "width", 100, 3840);
+    const initialHeight = optionalIntParam(params, "height", 100, 2160);
     return yield* Effect.scoped(
       Effect.gen(function* () {
         const attached = yield* browser
@@ -89,6 +97,9 @@ const makeHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
             maxWidth: intParam(params, "maxWidth", 1280, 7680),
             maxHeight: intParam(params, "maxHeight", 800, 4320),
             quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
+            ...(initialWidth !== undefined && initialHeight !== undefined
+              ? { width: initialWidth, height: initialHeight }
+              : {}),
           })
           .pipe(
             Effect.map((viewer) => ({ _tag: "attached" as const, viewer })),
@@ -103,7 +114,7 @@ const makeHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
             }),
           );
         const incoming = NodeHttpServerRequest.toIncomingMessage(request);
-        // JPEGs are already compressed. Disabling deflate also keeps all
+        // JPEGs/PNGs are already compressed. Disabling deflate also keeps all
         // pending writes in the socket buffer we bound below, not a zlib queue.
         delete incoming.headers["sec-websocket-extensions"];
         const transport = incoming.socket;
@@ -153,6 +164,7 @@ const makeHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
               case "viewport":
               case "control":
               case "clipboard":
+              case "cursor":
               case "download":
               case "fileChooser":
               case "fileChooserClosed":

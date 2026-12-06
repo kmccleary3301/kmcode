@@ -450,7 +450,7 @@ export function PortsView({ threadRef }: PortsViewProps) {
     setPreviewingPort(row.remotePort);
     try {
       const rawUrl = formatLoopbackUrl(row.remoteHost, row.remotePort);
-      const runtime = previewRuntimeFor(environmentId);
+      const runtime = previewRuntimeFor(environmentId, rawUrl);
       const resolvedUrl =
         runtime === "server" ? rawUrl : resolveDiscoveredServerUrl(environmentId, rawUrl);
 

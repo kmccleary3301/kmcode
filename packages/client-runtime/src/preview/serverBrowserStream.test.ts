@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  previewFrameMimeType,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -66,9 +70,11 @@ describe("preview stream control", () => {
   it("marks passive viewers without changing active viewer URLs", () => {
     const { client, socket } = connect();
     expect(new URL(socket.url).searchParams.has("interactive")).toBe(false);
+    expect(new URL(socket.url).searchParams.has("width")).toBe(false);
+    expect(new URL(socket.url).searchParams.has("height")).toBe(false);
     client.stop();
     const passive = createPreviewStreamClient(
-      { ...target, interactive: false },
+      { ...target, interactive: false, width: 640, height: 920 },
       {
         onFrame: vi.fn(),
         onViewport: vi.fn(),
@@ -76,7 +82,10 @@ describe("preview stream control", () => {
         onUnauthorized: vi.fn(),
       },
     );
-    expect(new URL(FakeSocket.current.url).searchParams.get("interactive")).toBe("false");
+    const params = new URL(FakeSocket.current.url).searchParams;
+    expect(params.get("interactive")).toBe("false");
+    expect(params.get("width")).toBe("640");
+    expect(params.get("height")).toBe("920");
     passive.stop();
   });
 
@@ -172,7 +181,7 @@ describe("preview stream downloads", () => {
   });
 });
 
-describe("preview stream agent pointer", () => {
+describe("preview stream agent pointer and cursor", () => {
   beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
   afterEach(() => vi.unstubAllGlobals());
 
@@ -197,5 +206,31 @@ describe("preview stream agent pointer", () => {
       y: 50,
       sequence: 2,
     });
+  });
+
+  it("forwards valid CSS cursor keywords and drops unsafe values", () => {
+    const onCursor = vi.fn();
+    createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onCursor,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    FakeSocket.current.message(
+      JSON.stringify({ type: "cursor", cursor: "url(https://evil.test/c.cur), auto" }),
+    );
+    FakeSocket.current.message(JSON.stringify({ type: "cursor", cursor: "pointer" }));
+    FakeSocket.current.message(JSON.stringify({ type: "cursor", cursor: "text" }));
+    expect(onCursor.mock.calls).toEqual([["pointer"], ["text"]]);
+  });
+});
+
+describe("previewFrameMimeType", () => {
+  it("detects PNG stills and defaults to JPEG frames", () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]).buffer;
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer;
+    expect(previewFrameMimeType(png)).toBe("image/png");
+    expect(previewFrameMimeType(jpeg)).toBe("image/jpeg");
   });
 });

@@ -309,7 +309,12 @@ const carrySavedAntigravityAccount = (
   // keep their own status; only a passed health check reads as ready.
   const status =
     nextProvider.installed && nextProvider.status === "warning" ? "ready" : nextProvider.status;
-  return { auth: previousProvider.auth, status };
+  const auth = {
+    ...previousProvider.auth,
+    ...(nextProvider.auth.email !== undefined ? { email: nextProvider.auth.email } : {}),
+    ...(nextProvider.auth.label !== undefined ? { label: nextProvider.auth.label } : {}),
+  };
+  return { auth, status };
 };
 
 export const mergeProviderSnapshot = (

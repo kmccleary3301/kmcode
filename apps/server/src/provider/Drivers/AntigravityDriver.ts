@@ -15,6 +15,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import type { AcpError } from "effect-acp/errors";
 
@@ -37,6 +38,7 @@ import {
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
+import { makeAntigravityAccountCache, readAntigravityAccount } from "../antigravityUsageLimits.ts";
 import {
   makeAntigravityAcpRuntime,
   type AntigravityAcpRuntimeInput,
@@ -48,6 +50,8 @@ import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import {
   removeAntigravityRuntimeTempDirs,
   removeAntigravitySessionFiles,
+  repairAllAntigravityConversationDbs,
+  repairAntigravitySessionDb,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
 import * as ProviderContinuationRequests from "../../orchestration-v2/ProviderContinuationRequests.ts";
@@ -76,6 +80,7 @@ export type AntigravityDriverEnv =
   | ChildProcessSpawner.ChildProcessSpawner
   | Crypto.Crypto
   | FileSystem.FileSystem
+  | HttpClient.HttpClient
   | IdAllocator.IdAllocatorV2
   | ModelManifest.ModelManifest
   | Path.Path
@@ -93,6 +98,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
     Effect.gen(function* () {
       const crypto = yield* Crypto.Crypto;
       const fileSystem = yield* FileSystem.FileSystem;
+      const httpClient = yield* HttpClient.HttpClient;
       const path = yield* Path.Path;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -130,6 +136,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         ),
       );
       const profileDirectory = directories.profile;
+      const accountCache = yield* makeAntigravityAccountCache();
       // No process of this instance exists yet, so every runtime temp
       // directory it owns is an orphan from a killed server. Older builds
       // unpacked inside the profile.
@@ -141,6 +148,12 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         );
       }
+      // Likewise, any in-flight step left persisted in a conversation database
+      // belongs to a dead process and would cause future turns to hang forever.
+      yield* repairAllAntigravityConversationDbs(profileDirectory).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER,
         instanceId,
@@ -160,6 +173,12 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           Effect.map((manifest) =>
             stampIdentity(ModelManifest.applyModelManifest(draft, manifest, DRIVER)),
           ),
+        );
+
+      const repairSessionBeforeAttach = (sessionId: string | undefined) =>
+        repairAntigravitySessionDb({ profileDirectory, sessionId }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
         );
 
       const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
@@ -239,6 +258,9 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ),
               ),
         );
+        if (input.resumeSessionId !== undefined) {
+          yield* repairSessionBeforeAttach(input.resumeSessionId);
+        }
         const runtime = yield* makeAntigravityAcpRuntime({
           ...input,
           runtimeVersion: executable.version,
@@ -265,6 +287,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                     : Effect.void,
                 ),
               ),
+          loadSession: (sessionId, activationOptions) =>
+            repairSessionBeforeAttach(sessionId).pipe(
+              Effect.andThen(runtime.loadSession(sessionId, activationOptions)),
+            ),
+          resumeSession: (sessionId, activationOptions) =>
+            repairSessionBeforeAttach(sessionId).pipe(
+              Effect.andThen(runtime.resumeSession(sessionId, activationOptions)),
+            ),
         };
       });
 
@@ -391,6 +421,17 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         stampIdentity: classifyModels,
         probe,
         auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
+        readUsageLimits: readAntigravityAccount({
+          profileDirectory,
+          authMethod: auth.authMethod,
+          cache: accountCache,
+        }).pipe(
+          Effect.provideService(Crypto.Crypto, crypto),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(HttpClient.HttpClient, httpClient),
+          Effect.provideService(Path.Path, path),
+        ),
+        invalidateUsageCache: accountCache.clear,
         supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),

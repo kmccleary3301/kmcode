@@ -1118,6 +1118,13 @@ const T3_MCP_TITLE_SUFFIX_CALL =
 const T3_MCP_BARE_TITLE_CALL = /^(?<tool>[A-Za-z0-9_]+)(?::\s|$)/;
 
 /**
+ * Antigravity titles MCP tool calls as "Running <tool>" or "Run <tool>?"
+ * without populating `rawInput.server`/`rawInput.tool`. Safe because the match
+ * is gated on the known T3 tool inventory.
+ */
+const T3_MCP_ANTIGRAVITY_TITLE_CALL = /^(?:Running|Run)\s+(?<tool>[A-Za-z0-9_]+)\??(?::\s|$)/i;
+
+/**
  * Best-effort recovery of MCP identity from a generic ACP tool call.
  *
  * ACP has no typed MCP tool-call item, so agents surface MCP calls in
@@ -1200,6 +1207,7 @@ export function extractMcpToolCallIdentity(
     const match =
       T3_MCP_TITLE_CALL.exec(trimmed) ??
       T3_MCP_TITLE_SUFFIX_CALL.exec(trimmed) ??
+      T3_MCP_ANTIGRAVITY_TITLE_CALL.exec(trimmed) ??
       T3_MCP_BARE_TITLE_CALL.exec(trimmed);
     const candidateTool = match?.groups?.tool;
     if (candidateTool !== undefined && T3_MCP_TOOL_NAMES.has(candidateTool)) {

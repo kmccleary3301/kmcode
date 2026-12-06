@@ -80,15 +80,24 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
+    lastEnrichedUsageLimitsRef: Ref.Ref<ServerProvider["usageLimits"]>,
     nextSnapshot: ServerProvider,
   ): Effect.fn.Return<void> {
+    const previousEnrichedUsageLimits = yield* Ref.getAndSet(
+      lastEnrichedUsageLimitsRef,
+      nextSnapshot.usageLimits,
+    );
     const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
       if (state.enrichmentGeneration !== generation) {
         return [null, state] as const;
       }
       // Enrichment derives from the snapshot it was handed; a runtime usage
-      // update that landed since must not be reverted by it.
-      const merged = withUsageLimits(nextSnapshot, state.snapshot.usageLimits);
+      // update that landed since must not be reverted by it. When enrichment
+      // itself explicitly changes `usageLimits` (e.g. a provider loading
+      // limits after sign-in or clearing them on sign-out), keep the change.
+      const merged = Equal.equals(nextSnapshot.usageLimits, previousEnrichedUsageLimits)
+        ? withUsageLimits(nextSnapshot, state.snapshot.usageLimits)
+        : nextSnapshot;
       if (Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
       }
@@ -114,12 +123,16 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       return;
     }
 
+    const lastEnrichedUsageLimitsRef = yield* Ref.make<ServerProvider["usageLimits"]>(
+      snapshot.usageLimits,
+    );
     const fiber = yield* input
       .enrichSnapshot({
         settings,
         snapshot,
         getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-        publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
+        publishSnapshot: (nextSnapshot) =>
+          publishEnrichedSnapshot(generation, lastEnrichedUsageLimitsRef, nextSnapshot),
       })
       .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
 

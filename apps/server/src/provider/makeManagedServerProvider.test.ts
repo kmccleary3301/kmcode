@@ -822,4 +822,59 @@ describe("makeManagedServerProvider", () => {
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect("publishes explicit usage limit changes and clears emitted by enrichment", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const publishReady =
+          yield* Deferred.make<(snapshot: ServerProvider) => Effect.Effect<void>>();
+        const initialLimits = {
+          checkedAt: "2026-04-10T00:00:01.000Z",
+          windows: [
+            {
+              id: "gemini_5h",
+              kind: "session" as const,
+              label: "Session · Gemini",
+              usedPercent: 10,
+            },
+          ],
+        };
+        const updatedLimits = {
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows: [
+            {
+              id: "gemini_5h",
+              kind: "session" as const,
+              label: "Session · Gemini",
+              usedPercent: 45,
+            },
+          ],
+        };
+        const probed = { ...refreshedSnapshot, usageLimits: initialLimits };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.succeed(probed),
+          enrichSnapshot: ({ publishSnapshot }) =>
+            Deferred.succeed(publishReady, publishSnapshot).pipe(Effect.asVoid),
+          refreshInterval: "1 hour",
+        });
+
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        const publishSnapshot = yield* Deferred.await(publishReady);
+
+        // Enrichment explicitly clears usageLimits (e.g. sign-out).
+        const { usageLimits: _dropped, ...withoutLimits } = probed;
+        yield* publishSnapshot(withoutLimits);
+        assert.strictEqual((yield* provider.getSnapshot).usageLimits, undefined);
+
+        // Enrichment explicitly populates new usageLimits (e.g. sign-in).
+        yield* publishSnapshot({ ...withoutLimits, usageLimits: updatedLimits });
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits, updatedLimits);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

@@ -477,7 +477,8 @@ function resolveT3McpToolName(value: string): string | null {
   }
 
   const prefixed = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
-  const candidate = prefixed?.groups?.tool ?? label;
+  const antigravityWrapped = /^(?:Running|Run)\s+(?<tool>[A-Za-z0-9_]+)\??$/i.exec(label);
+  const candidate = prefixed?.groups?.tool ?? antigravityWrapped?.groups?.tool ?? label;
   if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
   // OpenCode 2 registers one server per thread, `t3-code-<thread>`, and joins
   // it to the tool with `_`. Thread ids can hold `_` too, so take the longest

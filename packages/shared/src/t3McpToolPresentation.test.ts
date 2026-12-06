@@ -94,6 +94,18 @@ describe("resolveT3McpToolPresentation", () => {
     expect(resolveT3McpToolPresentation("t3-code-thread_opencode2-adapter_not_a_tool")).toBeNull();
   });
 
+  it("matches Antigravity Running/Run MCP tool titles", () => {
+    expect(resolveT3McpToolPresentation("Running t3_thread_read")).toEqual({
+      displayName: "Read a T3 thread",
+      logo: "t3-code",
+    });
+    expect(resolveT3McpToolPresentation("Run update_scheduled_task?")).toEqual({
+      displayName: "Update a scheduled task",
+      logo: "t3-code",
+    });
+    expect(resolveT3McpToolPresentation("Running not_a_real_tool")).toBeNull();
+  });
+
   it("keeps unknown MCP tools on the generic renderer path", () => {
     expect(resolveT3McpToolPresentation("mcp__github__search_issues")).toBeNull();
     expect(resolveT3McpToolPresentation("t3-code.not_a_real_tool")).toBeNull();

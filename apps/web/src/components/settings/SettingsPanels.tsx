@@ -658,6 +658,10 @@ export function useSettingsRestore(onRestored?: () => void) {
       ...(settings.followUpBehavior !== DEFAULT_UNIFIED_SETTINGS.followUpBehavior
         ? ["Follow-up behavior"]
         : []),
+      ...(settings.trackpadSwipeNavigationEnabled !==
+      DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled
+        ? ["Trackpad swipe navigation"]
+        : []),
       ...(settings.contextWindowMeterEnabled !== DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled
         ? ["Context window indicator"]
         : []),
@@ -726,6 +730,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.composerRichTextEnabled,
       settings.sendShortcut,
       settings.followUpBehavior,
+      settings.trackpadSwipeNavigationEnabled,
       settings.addProjectBaseDirectory,
       settings.defaultThreadEnvMode,
       settings.newWorktreesStartFromOrigin,
@@ -855,6 +860,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       composerRichTextEnabled: DEFAULT_UNIFIED_SETTINGS.composerRichTextEnabled,
       sendShortcut: DEFAULT_UNIFIED_SETTINGS.sendShortcut,
       followUpBehavior: DEFAULT_UNIFIED_SETTINGS.followUpBehavior,
+      trackpadSwipeNavigationEnabled: DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled,
       contextWindowMeterEnabled: DEFAULT_UNIFIED_SETTINGS.contextWindowMeterEnabled,
       environmentIdentificationMode: DEFAULT_UNIFIED_SETTINGS.environmentIdentificationMode,
       glassOpacity: DEFAULT_UNIFIED_SETTINGS.glassOpacity,
@@ -3185,6 +3191,36 @@ export function GeneralSettingsPanel() {
             </Select>
           }
         />
+
+        {isElectron ? (
+          <SettingsRow
+            {...searchableSetting("trackpad-swipe-navigation")}
+            description="Navigate back and forward between chats by swiping left or right on a trackpad."
+            resetAction={
+              settings.trackpadSwipeNavigationEnabled !==
+              DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled ? (
+                <SettingResetButton
+                  label="trackpad swipe navigation"
+                  onClick={() =>
+                    updateSettings({
+                      trackpadSwipeNavigationEnabled:
+                        DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.trackpadSwipeNavigationEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ trackpadSwipeNavigationEnabled: Boolean(checked) })
+                }
+                aria-label="Trackpad swipe navigation"
+              />
+            }
+          />
+        ) : null}
 
         <SettingsRow
           serverScoped

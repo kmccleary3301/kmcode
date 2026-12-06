@@ -7,7 +7,11 @@ import {
   HostProcessPlatform,
 } from "@t3tools/shared/hostProcess";
 import * as Deferred from "effect/Deferred";
-import { DesktopSnapShotId } from "@t3tools/contracts";
+import {
+  DEFAULT_CLIENT_SETTINGS,
+  DesktopSnapShotId,
+  type ClientSettings,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -100,6 +104,12 @@ function makeFakeBrowserWindow(
       zoomLevel = level;
     }),
     isLoadingMainFrame: vi.fn(() => false),
+    navigationHistory: {
+      canGoBack: vi.fn(() => true),
+      canGoForward: vi.fn(() => true),
+      goBack: vi.fn(),
+      goForward: vi.fn(),
+    },
     on: vi.fn((eventName: string, listener: (...args: readonly unknown[]) => void) => {
       webContentsListeners.set(eventName, listener);
     }),
@@ -153,6 +163,7 @@ function makeFakeBrowserWindow(
     loadURL: window.loadURL,
     maximize: window.maximize,
     openDevTools: webContents.openDevTools,
+    navigationHistory: webContents.navigationHistory,
     reload: webContents.reload,
     send: webContents.send,
     setZoomLevel: webContents.setZoomLevel,
@@ -233,6 +244,7 @@ function layerTest(input: {
   readonly mainWindow: Ref.Ref<Option.Option<Electron.BrowserWindow>>;
   readonly createdWindowOptions?: Electron.BrowserWindowConstructorOptions[];
   readonly desktopSettings?: DesktopAppSettings.DesktopSettings;
+  readonly clientSettings?: Option.Option<ClientSettings>;
   readonly mainWindowBoundsUpdates?: DesktopAppSettings.DesktopWindowBounds[];
   readonly mainWindowMaximizedUpdates?: boolean[];
   readonly beforeMainWindowBoundsUpdate?: (
@@ -336,7 +348,9 @@ function layerTest(input: {
         }),
         layerDesktopEnvironment,
         layerDesktopAppSettings,
-        layerDesktopClientSettings,
+        input.clientSettings === undefined
+          ? layerDesktopClientSettings
+          : DesktopClientSettings.layerTest(input.clientSettings),
         layerDesktopServerExposure,
         DesktopState.layer,
         layerElectronApp,
@@ -889,6 +903,69 @@ describe("DesktopWindow", () => {
         beforeInput(event, { ...input, meta: false });
         assert.isFalse(prevented);
       }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("ignores macOS horizontal swipes by default and navigates when enabled", () =>
+    Effect.gen(function* () {
+      const disabledWindow = makeFakeBrowserWindow();
+      const disabledLayer = layerTest({
+        window: disabledWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "darwin",
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const swipe = disabledWindow.windowListeners.get("swipe");
+        assert.isDefined(swipe);
+        if (!swipe) return;
+
+        swipe({}, "left");
+        swipe({}, "right");
+        yield* Effect.yieldNow;
+        assert.equal(disabledWindow.navigationHistory.goBack.mock.calls.length, 0);
+        assert.equal(disabledWindow.navigationHistory.goForward.mock.calls.length, 0);
+      }).pipe(Effect.provide(disabledLayer));
+
+      const enabledWindow = makeFakeBrowserWindow();
+      const enabledLayer = layerTest({
+        window: enabledWindow.window,
+        createCount: yield* Ref.make(0),
+        mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
+        platform: "darwin",
+        clientSettings: Option.some({
+          ...DEFAULT_CLIENT_SETTINGS,
+          trackpadSwipeNavigationEnabled: true,
+        }),
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const swipe = enabledWindow.windowListeners.get("swipe");
+        assert.isDefined(swipe);
+        if (!swipe) return;
+        const history = enabledWindow.navigationHistory;
+
+        swipe({}, "left");
+        swipe({}, "right");
+        swipe({}, "up");
+        swipe({}, "down");
+        yield* Effect.yieldNow;
+        assert.equal(history.goBack.mock.calls.length, 1);
+        assert.equal(history.goForward.mock.calls.length, 1);
+
+        history.canGoBack.mockReturnValue(false);
+        history.canGoForward.mockReturnValue(false);
+        swipe({}, "left");
+        swipe({}, "right");
+        yield* Effect.yieldNow;
+        assert.equal(history.goBack.mock.calls.length, 1);
+        assert.equal(history.goForward.mock.calls.length, 1);
+      }).pipe(Effect.provide(enabledLayer));
     }),
   );
 

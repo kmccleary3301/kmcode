@@ -1,6 +1,7 @@
 import { ArrowLeftIcon, ArrowRightIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import { useClientSettings } from "../hooks/useSettings";
 import { cn } from "../lib/utils";
 import { canNavigateHistory, navigateHistory, type HistoryDirection } from "../navigationHistory";
 
@@ -91,9 +92,13 @@ export function isMomentumTail(deltas: readonly number[]): boolean {
 
 /** Two-finger horizontal trackpad swipes go back and forward, like a browser. */
 export function HistorySwipeNavigation() {
+  const enabled = useClientSettings((settings) => settings.trackpadSwipeNavigationEnabled);
+  return enabled ? <HistorySwipeNavigationListener /> : null;
+}
+
+function HistorySwipeNavigationListener() {
   const [swipe, setSwipe] = useState<SwipeIndicatorState | null>(null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window wheel and desktop gesture listeners track trackpad swipes
   useEffect(() => {
     let gesture: SwipeGesture | null = null;
     // The fingers lifted: navigate if the swipe went far enough, then ignore its momentum.

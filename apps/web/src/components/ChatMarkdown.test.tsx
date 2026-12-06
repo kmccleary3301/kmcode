@@ -1514,13 +1514,21 @@ describe("shouldUseMarkdownFileBrowserPrimaryAction", () => {
     ).toBe(false);
   });
 
-  it("continues to open PDF files in the browser by default", () => {
+  it("opens PDF files in the file preview panel by default when available", () => {
     expect(
       shouldUseMarkdownFileBrowserPrimaryAction({
         iconPath: "/tmp/report.pdf",
         canOpenInEditor: true,
         canOpenInBrowser: true,
         canOpenInPanel: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldUseMarkdownFileBrowserPrimaryAction({
+        iconPath: "/tmp/report.pdf",
+        canOpenInEditor: false,
+        canOpenInBrowser: true,
+        canOpenInPanel: false,
       }),
     ).toBe(true);
   });

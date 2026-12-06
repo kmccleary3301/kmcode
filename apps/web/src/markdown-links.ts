@@ -45,8 +45,8 @@ export function shouldOpenMarkdownFileLinkInEditor(
   return isTerminalLinkActivation(event, platform);
 }
 
-export function shouldOpenMarkdownFileLinkInBrowserByDefault(path: string): boolean {
-  return /\.pdf$/i.test(path.split(/[?#]/, 1)[0] ?? "");
+export function shouldOpenMarkdownFileLinkInBrowserByDefault(_path: string): boolean {
+  return false;
 }
 
 export function isWindowsDrivePathHref(href: string): boolean {

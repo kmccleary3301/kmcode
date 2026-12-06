@@ -6,11 +6,17 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 
-import { HtmlRenderDocument } from "./BrowserDocumentFrame";
+import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 
 vi.mock("~/hooks/useHtmlRenderTheme", () => ({
   useHtmlRenderTheme: () =>
     htmlRenderTheme(T3_CODE_DARK_THEME_COLORS, "dark", HTML_RENDER_DEFAULT_FONTS),
+}));
+
+vi.mock("./PdfDocumentViewer", () => ({
+  default: (props: { readonly src: string; readonly title: string }) => (
+    <div data-mock-pdf-viewer="true" data-src={props.src} data-title={props.title} />
+  ),
 }));
 
 let root: Root;
@@ -57,4 +63,17 @@ it("reports content height only from the rendered page's own window", async () =
     window.dispatchEvent(new MessageEvent("message", { source: window, data: message })),
   );
   expect(onContentHeight).toHaveBeenCalledOnce();
+});
+
+it("renders PDFs through the custom themed PDF viewer instead of a browser iframe", async () => {
+  await act(async () => {
+    root.render(
+      <BrowserDocumentFrame src="https://environment.test/paper.pdf" title="paper.pdf" pdf />,
+    );
+  });
+
+  expect(container.querySelector("iframe")).toBeNull();
+  const viewer = container.querySelector("[data-mock-pdf-viewer='true']");
+  expect(viewer?.getAttribute("data-src")).toBe("https://environment.test/paper.pdf");
+  expect(viewer?.getAttribute("data-title")).toBe("paper.pdf");
 });

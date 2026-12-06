@@ -5,18 +5,14 @@ import {
   readHtmlRenderContentHeight,
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { cn } from "~/lib/utils";
 
-/**
- * Chromium's viewer opens with its own toolbar, a thumbnail rail and a small
- * zoom. The panel header is the only chrome we want, so ask for the page
- * alone, fitted to the panel width. Pinch and keyboard zoom, scrolling, text
- * selection and find still work inside the frame.
- */
-const PDF_VIEWER_FRAGMENT = "#toolbar=0&view=FitH";
+import { FileSurfaceLoading } from "./fileSurfaceChrome";
+
+const PdfDocumentViewer = lazy(() => import("./PdfDocumentViewer"));
 
 export const isPdfPreviewFile = (path: string): boolean =>
   /\.pdf$/i.test(path.split(/[?#]/, 1)[0] ?? "");
@@ -24,7 +20,8 @@ export const isPdfPreviewFile = (path: string): boolean =>
 /**
  * Renders an HTML or PDF document from its URL. HTML runs in a sandboxed frame
  * with an opaque origin, so a page cannot reach the app's session or storage.
- * The built-in PDF viewer needs an unsandboxed frame; a PDF runs no scripts.
+ * PDFs render in the themed PDF.js viewer with dark-ink support, selectable
+ * text, search, outline/thumbnails, and live recompile preservation.
  * An agent's HTML render also wears the app theme.
  */
 export function BrowserDocumentFrame(props: {
@@ -35,13 +32,9 @@ export function BrowserDocumentFrame(props: {
 }) {
   const className = "min-h-0 flex-1 border-0 bg-white";
   return props.pdf ? (
-    // oxlint-disable-next-line react/iframe-missing-sandbox -- the built-in PDF viewer needs an unsandboxed frame.
-    <iframe
-      key={props.src}
-      src={`${props.src}${PDF_VIEWER_FRAGMENT}`}
-      title={props.title}
-      className={className}
-    />
+    <Suspense fallback={<FileSurfaceLoading />}>
+      <PdfDocumentViewer src={props.src} title={props.title} />
+    </Suspense>
   ) : props.htmlRender ? (
     <HtmlRenderDocument
       key={props.src}

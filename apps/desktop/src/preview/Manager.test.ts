@@ -4367,6 +4367,78 @@ describe("PreviewManager", () => {
   );
 });
 
+describe("PDF preview helpers and fetchPdfDocument", () => {
+  it("recognizes PDF content types and magic bytes", () => {
+    expect(PreviewManager.isPdfContentType("application/pdf")).toBe(true);
+    expect(PreviewManager.isPdfContentType("application/pdf; charset=utf-8")).toBe(true);
+    expect(PreviewManager.isPdfContentType("application/x-pdf")).toBe(true);
+    expect(PreviewManager.isPdfContentType("text/html; charset=utf-8")).toBe(false);
+    expect(PreviewManager.isPdfContentType(null)).toBe(false);
+
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("%PDF-1.7\n"))).toBe(true);
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("   %PDF-2.0"))).toBe(true);
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("<!doctype html>"))).toBe(
+      false,
+    );
+  });
+
+  effectIt.effect(
+    "fetches PDF bytes through the preview session and falls back cleanly on HTML responses",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const pdfBytes = new TextEncoder().encode("%PDF-1.7 mock body");
+          const sessionFetch = vi
+            .fn<(url: string, init?: RequestInit) => Promise<Response>>()
+            .mockResolvedValueOnce(
+              new Response(pdfBytes, {
+                status: 200,
+                headers: { "content-type": "application/pdf" },
+              }),
+            )
+            .mockResolvedValueOnce(
+              new Response("<html><body>Sign in</body></html>", {
+                status: 200,
+                headers: { "content-type": "text/html; charset=utf-8" },
+              }),
+            );
+          const fallbackSession = {
+            fetch: sessionFetch,
+          } as unknown as Electron.Session;
+
+          const pdfResult = yield* manager.fetchPdfDocument({
+            tabId: "tab_pdf",
+            url: "https://preview.example.com/docs/report.pdf",
+            fallbackSession,
+          });
+          expect(pdfResult.kind).toBe("pdf");
+          if (pdfResult.kind === "pdf") {
+            expect(Array.from(pdfResult.data)).toEqual(Array.from(pdfBytes));
+          }
+
+          const htmlResult = yield* manager.fetchPdfDocument({
+            tabId: "tab_pdf",
+            url: "https://protected.example.com/paper.pdf",
+            fallbackSession,
+          });
+          expect(htmlResult).toEqual({
+            kind: "not-pdf",
+            contentType: "text/html; charset=utf-8",
+          });
+
+          const invalidProtocolExit = yield* Effect.exit(
+            manager.fetchPdfDocument({
+              tabId: "tab_pdf",
+              url: "file:///etc/passwd",
+              fallbackSession,
+            }),
+          );
+          expect(Exit.isFailure(invalidProtocolExit)).toBe(true);
+        }),
+      ),
+  );
+});
+
 describe("PreviewOperationError", () => {
   it("keeps timeline detail separate from its structured message", () => {
     const cause = new Error("CDP command failed with an invalid node id");

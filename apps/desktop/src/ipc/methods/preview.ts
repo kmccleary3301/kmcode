@@ -4,6 +4,8 @@ import {
   DesktopPreviewArtifactInputSchema,
   DesktopPreviewReadArtifactInputSchema,
   DesktopPreviewConfigInputSchema,
+  DesktopPreviewFetchPdfInputSchema,
+  DesktopPreviewFetchPdfResultSchema,
   DesktopPreviewNavigateInputSchema,
   DesktopPreviewRecordingArtifactSchema,
   DesktopPreviewRecordingSaveInputSchema,
@@ -392,6 +394,30 @@ export const setAnnotationSendEnabled = DesktopIpc.makeIpcMethod({
   }),
 });
 
+export const fetchPdfDocument = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_FETCH_PDF_CHANNEL,
+  payload: DesktopPreviewFetchPdfInputSchema,
+  result: DesktopPreviewFetchPdfResultSchema,
+  handler: Effect.fn("desktop.ipc.preview.fetchPdfDocument")(function* ({
+    tabId,
+    url,
+    environmentId,
+    profileId,
+  }) {
+    const manager = yield* PreviewManager.PreviewManager;
+    let fallbackSession: Electron.Session | undefined;
+    if (environmentId !== undefined) {
+      const { scope, persistent, namespace } = resolvePartitionScope(environmentId, profileId);
+      fallbackSession = yield* manager.getBrowserSession(scope, persistent, namespace);
+    }
+    return yield* manager.fetchPdfDocument({
+      tabId,
+      url,
+      ...(fallbackSession ? { fallbackSession } : {}),
+    });
+  }),
+});
+
 export const captureScreenshot = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_CAPTURE_SCREENSHOT_CHANNEL,
   payload: DesktopPreviewTabInputSchema,
@@ -466,6 +492,7 @@ export const methods = [
   setAnnotationSendEnabled,
   pickElement,
   cancelPickElement,
+  fetchPdfDocument,
   captureScreenshot,
   revealArtifact,
   copyArtifactToClipboard,

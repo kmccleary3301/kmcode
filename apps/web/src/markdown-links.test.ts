@@ -69,9 +69,9 @@ describe("shouldOpenMarkdownFileLinkInEditor", () => {
 });
 
 describe("shouldOpenMarkdownFileLinkInBrowserByDefault", () => {
-  it("keeps PDFs browser-first while source files open in the file viewer", () => {
-    expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.pdf")).toBe(true);
-    expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.PDF?download=1")).toBe(true);
+  it("opens PDFs and source files in the file viewer panel by default", () => {
+    expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.pdf")).toBe(false);
+    expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.PDF?download=1")).toBe(false);
     expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.html")).toBe(false);
     expect(shouldOpenMarkdownFileLinkInBrowserByDefault("report.xml")).toBe(false);
   });
@@ -211,7 +211,9 @@ describe("resolveMarkdownFileLinkTarget", () => {
   it.each(["md", "html", "xml"])(
     "resolves a bare spaced .%s filename from the markdown renderer",
     async (extension) => {
-      const href = await renderMarkdownLinkHref(`[checklist](<Updated cutover checklist.${extension}>)`);
+      const href = await renderMarkdownLinkHref(
+        `[checklist](<Updated cutover checklist.${extension}>)`,
+      );
 
       expect(href).toBe(`Updated%20cutover%20checklist.${extension}`);
       expect(resolveMarkdownFileLinkMeta(href, "/repo/project")).toMatchObject({

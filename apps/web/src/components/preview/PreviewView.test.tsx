@@ -43,6 +43,10 @@ const mocks = vi.hoisted(() => ({
   captureScreenshot: vi.fn(),
   readArtifact: vi.fn(async (_artifactId: string, _maxBytes: number) => new Uint8Array([1, 2, 3])),
   recordVisitForThread: vi.fn(),
+  fetchPdfDocument: vi.fn(),
+  tabUrl: "http://example.com/",
+  desktopIsPdf: false,
+  browserSlotVisible: null as boolean | null,
 }));
 
 const EMPTY_HISTORY: never[] = [];
@@ -129,6 +133,7 @@ vi.mock("~/previewStateStore", () => ({
         audioMuted: false,
         audible: false,
         controller: "none",
+        isPdf: mocks.desktopIsPdf,
       },
     },
     recentlySeenUrls: [],
@@ -140,7 +145,7 @@ vi.mock("~/previewStateStore", () => ({
             tabId: "tab-1",
             navStatus: {
               _tag: "Success",
-              url: "http://example.com/",
+              url: mocks.tabUrl,
               title: "Example",
             },
             canGoBack: false,
@@ -221,6 +226,7 @@ vi.mock("~/components/ui/toast", () => ({
 vi.mock("./previewBridge", () => ({
   previewBridge: {
     navigate: mocks.navigate,
+    fetchPdfDocument: mocks.fetchPdfDocument,
     pickElement: mocks.pickElement,
     captureScreenshot: mocks.captureScreenshot,
     readArtifact: mocks.readArtifact,
@@ -273,10 +279,15 @@ vi.mock("./ZoomIndicator", () => ({ ZoomIndicator: () => null }));
 vi.mock("./AgentBrowserCursor", () => ({
   AgentBrowserCursor: () => createElement("agent-cursor"),
 }));
-vi.mock("~/browser/BrowserSurfaceSlot", () => ({ BrowserSurfaceSlot: () => null }));
+vi.mock("~/browser/BrowserSurfaceSlot", () => ({
+  BrowserSurfaceSlot: (props: { visible: boolean }) => {
+    mocks.browserSlotVisible = props.visible;
+    return null;
+  },
+}));
 vi.mock("./usePreviewSession", () => ({ usePreviewSession: vi.fn() }));
 
-import { PreviewView } from "./PreviewView";
+import { isPdfPreviewUrl, PreviewView } from "./PreviewView";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import type { ChatComposerHandle } from "../chat/ChatComposer";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -359,6 +370,10 @@ function installTestDom() {
 describe("PreviewView navigation", () => {
   beforeEach(() => {
     mocks.navigate.mockClear();
+    mocks.fetchPdfDocument.mockClear();
+    mocks.tabUrl = "http://example.com/";
+    mocks.desktopIsPdf = false;
+    mocks.browserSlotVisible = null;
     mocks.rememberPreviewUrl.mockClear();
     mocks.readPreparedConnection.mockClear();
     mocks.readEnvironmentScope.mockReset().mockReturnValue(true);
@@ -826,5 +841,44 @@ describe("PreviewView navigation", () => {
     await vi.waitFor(() => expect(onSendAnnotation).toHaveBeenCalledWith(sent, null));
     expect(mocks.addPreviewAnnotation).toHaveBeenCalledWith(TEST_THREAD_REF, sent);
     expect(mocks.addImage).not.toHaveBeenCalled();
+  });
+
+  it("recognizes HTTP(S) PDF URLs for themed preview rendering", () => {
+    expect(
+      isPdfPreviewUrl(
+        "https://preview.example.com/docs/report.pdf",
+      ),
+    ).toBe(true);
+    expect(isPdfPreviewUrl("https://example.com/paper.PDF?v=2#page=3")).toBe(true);
+    expect(isPdfPreviewUrl("https://example.com/index.html")).toBe(false);
+    expect(isPdfPreviewUrl("file:///tmp/context_ablation.pdf")).toBe(false);
+  });
+
+  it("mounts the themed PDF viewer and hides the webview slot for PDF browser tabs", () => {
+    mocks.tabUrl =
+      "https://preview.example.com/docs/report.pdf";
+    const pdfHtml = renderToStaticMarkup(
+      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
+    );
+    expect(pdfHtml).toContain('data-t3-surface="preview-pdf"');
+    expect(mocks.browserSlotVisible).toBe(false);
+
+    // Extensionless PDF URLs detected via HTTP Content-Type also use the themed PDF viewer.
+    mocks.tabUrl = "https://arxiv.org/pdf/2401.12345";
+    mocks.desktopIsPdf = true;
+    const arxivHtml = renderToStaticMarkup(
+      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
+    );
+    expect(arxivHtml).toContain('data-t3-surface="preview-pdf"');
+    expect(mocks.browserSlotVisible).toBe(false);
+
+    // Non-PDF web pages keep the regular browser webview visible.
+    mocks.tabUrl = "https://example.com/app";
+    mocks.desktopIsPdf = false;
+    const webHtml = renderToStaticMarkup(
+      <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
+    );
+    expect(webHtml).not.toContain('data-t3-surface="preview-pdf"');
+    expect(mocks.browserSlotVisible).toBe(true);
   });
 });

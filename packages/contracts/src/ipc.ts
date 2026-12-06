@@ -651,6 +651,8 @@ export interface DesktopPreviewTabState {
   audible: boolean;
   controller: "human" | "agent" | "none";
   favicon?: DesktopPreviewFavicon;
+  /** True when the tab's main-frame HTTP response declared a PDF content type. */
+  isPdf?: boolean;
   updatedAt: string;
 }
 
@@ -1109,6 +1111,27 @@ export const DesktopPreviewRecordingSaveInputSchema = Schema.Struct({
   data: Schema.Uint8Array,
 });
 
+export const DesktopPreviewFetchPdfInputSchema = Schema.Struct({
+  tabId: DesktopPreviewTabIdSchema,
+  url: Schema.String.check(Schema.isTrimmed()).check(Schema.isNonEmpty()),
+  environmentId: Schema.optional(EnvironmentId),
+  profileId: Schema.optional(Schema.String),
+});
+export type DesktopPreviewFetchPdfInput = typeof DesktopPreviewFetchPdfInputSchema.Type;
+
+export const DesktopPreviewFetchPdfResultSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("pdf"),
+    data: Schema.Uint8Array,
+    finalUrl: Schema.String,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("not-pdf"),
+    contentType: Schema.NullOr(Schema.String),
+  }),
+]);
+export type DesktopPreviewFetchPdfResult = typeof DesktopPreviewFetchPdfResultSchema.Type;
+
 export const DesktopAppearancePackageIdSchema = Schema.String.check(
   Schema.isPattern(/^[a-z0-9](?:[a-z0-9.-]{0,63})(?![\s\S])/u),
 );
@@ -1471,6 +1494,12 @@ export interface DesktopPreviewBridge {
   pickElement: (tabId: string) => Promise<PreviewAnnotationSubmissionResult | null>;
   /** Cancel an in-flight preview annotation session. */
   cancelPickElement: (tabId: string) => Promise<void>;
+  /**
+   * Fetch PDF bytes for a preview tab through the tab's browser session so
+   * the themed PDF viewer can render HTTP(S) PDFs without renderer CORS
+   * restrictions while honoring the tab's profile cookies and auth state.
+   */
+  fetchPdfDocument?: (input: DesktopPreviewFetchPdfInput) => Promise<DesktopPreviewFetchPdfResult>;
   captureScreenshot: (tabId: string) => Promise<DesktopPreviewScreenshotArtifact>;
   revealArtifact: (path: string) => Promise<void>;
   copyArtifactToClipboard: (path: string) => Promise<void>;

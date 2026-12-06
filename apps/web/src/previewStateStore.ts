@@ -32,6 +32,7 @@ export interface DesktopPreviewOverlay {
   audible: boolean;
   controller: "human" | "agent" | "none";
   favicon: DesktopPreviewFavicon | null;
+  isPdf?: boolean;
 }
 
 export interface ThreadPreviewState {

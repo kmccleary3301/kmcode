@@ -1,26 +1,107 @@
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import {
+  MAX_THREAD_PINNED_LINKS,
+  MAX_THREAD_PINNED_LINK_URL_LENGTH,
+  normalizePinnedThreadLinkTitle,
+  normalizePinnedThreadUrl,
+  type ScopedThreadRef,
+  type ThreadPinnedLink,
+} from "@t3tools/contracts";
 import { useMemo, useSyncExternalStore } from "react";
 
-const MAX_LINKS = 32;
-const MAX_URL_LENGTH = 2048;
+export { normalizePinnedThreadLinkTitle, normalizePinnedThreadUrl };
+
+const MAX_LINKS = MAX_THREAD_PINNED_LINKS;
+const MAX_URL_LENGTH = MAX_THREAD_PINNED_LINK_URL_LENGTH;
 const EMPTY: readonly string[] = [];
 
-/** Don't turn relative paths into links or save passwords from URL userinfo. */
-export function normalizePinnedThreadUrl(raw: unknown): string | null {
-  if (
-    typeof raw !== "string" ||
-    raw.length > MAX_URL_LENGTH ||
-    !/^https?:\/\/[^/?#\\]/iu.test(raw)
-  ) {
-    return null;
+export interface ResolvedPinnedThreadLink {
+  readonly url: string;
+  readonly title: string | null;
+  readonly source: "user" | "agent" | "local";
+  readonly pinnedAt: string | null;
+  readonly storage: "server" | "local";
+}
+
+export interface PinnedLinkDisplay {
+  readonly primary: string;
+  readonly secondary: string;
+  readonly host: string;
+  readonly hasExplicitTitle: boolean;
+}
+
+/** Merge server-persisted thread links with legacy/read-only browser-local links. */
+export function mergePinnedThreadLinks(
+  serverLinks: readonly ThreadPinnedLink[] | undefined,
+  localUrls: readonly string[],
+): readonly ResolvedPinnedThreadLink[] {
+  const seen = new Set<string>();
+  const merged: ResolvedPinnedThreadLink[] = [];
+  for (const entry of serverLinks ?? []) {
+    const url = normalizePinnedThreadUrl(entry.url);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    merged.push({
+      url,
+      title: normalizePinnedThreadLinkTitle(entry.title),
+      source: entry.source,
+      pinnedAt: entry.pinnedAt,
+      storage: "server",
+    });
   }
-  if (/[\p{Cc}\\]/u.test(raw)) return null;
+  for (const raw of localUrls) {
+    const url = normalizePinnedThreadUrl(raw);
+    if (!url || seen.has(url)) continue;
+    seen.add(url);
+    merged.push({
+      url,
+      title: null,
+      source: "local",
+      pinnedAt: null,
+      storage: "local",
+    });
+  }
+  return merged;
+}
+
+/** Format a pinned link into a clean primary title and compact secondary URL line. */
+export function formatPinnedLinkDisplay(
+  url: string,
+  explicitTitle: string | null | undefined,
+): PinnedLinkDisplay {
+  const cleanTitle = normalizePinnedThreadLinkTitle(explicitTitle);
   try {
-    const url = new URL(raw);
-    if (url.username || url.password || url.href.length > MAX_URL_LENGTH) return null;
-    return url.href;
+    const parsed = new URL(url);
+    const host = parsed.host || url;
+    const trimmedPath = parsed.pathname === "/" ? "" : parsed.pathname.replace(/\/+$/, "");
+    const pathAndQuery = `${trimmedPath}${parsed.search}${parsed.hash}`;
+    const compactUrl =
+      parsed.protocol === "http:" ? `http://${host}${pathAndQuery}` : `${host}${pathAndQuery}`;
+    const titleDiffers =
+      cleanTitle !== null &&
+      cleanTitle !== url &&
+      cleanTitle !== compactUrl &&
+      cleanTitle !== url.replace(/\/+$/, "");
+    if (titleDiffers) {
+      return {
+        primary: cleanTitle,
+        secondary: compactUrl,
+        host,
+        hasExplicitTitle: true,
+      };
+    }
+    return {
+      primary: compactUrl,
+      secondary: host,
+      host,
+      hasExplicitTitle: false,
+    };
   } catch {
-    return null;
+    return {
+      primary: cleanTitle ?? url,
+      secondary: url,
+      host: url,
+      hasExplicitTitle: cleanTitle !== null && cleanTitle !== url,
+    };
   }
 }
 
@@ -62,10 +143,14 @@ function decode(raw: string | null): readonly string[] {
 const listeners = new Set<() => void>();
 function subscribe(notify: () => void) {
   listeners.add(notify);
-  if (typeof window !== "undefined") window.addEventListener("storage", notify);
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", notify);
+  }
   return () => {
     listeners.delete(notify);
-    if (typeof window !== "undefined") window.removeEventListener("storage", notify);
+    if (typeof window !== "undefined" && typeof window.removeEventListener === "function") {
+      window.removeEventListener("storage", notify);
+    }
   };
 }
 

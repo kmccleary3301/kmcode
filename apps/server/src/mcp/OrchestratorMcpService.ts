@@ -783,6 +783,9 @@ function threadDetail(
     interactionMode: projection.thread.interactionMode,
     linkedPullRequest: projection.thread.linkedPullRequest ?? null,
     pullRequests: threadPullRequests(projection.thread),
+    ...(projection.thread.pinnedLinks?.length
+      ? { pinnedLinks: projection.thread.pinnedLinks }
+      : {}),
     titleRegeneration:
       projection.thread.titleRegeneration === undefined ||
       projection.thread.titleRegeneration === null

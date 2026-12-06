@@ -289,6 +289,15 @@ export function summarizeT3ToolCalls(
     case "thread-organize":
       label = phrase("Organized", "organize", `threads ${times}`);
       break;
+    case "thread-pin-link":
+      label = phrase("Pinned", "pin", quantity(selected.length, "thread link"));
+      break;
+    case "thread-unpin-link":
+      label = phrase("Unpinned", "unpin", quantity(selected.length, "thread link"));
+      break;
+    case "thread-list-links":
+      label = phrase("Listed", "list", `pinned thread links ${times}`);
+      break;
     case "thread-update":
       label = phrase("Updated", "update", quantity(countEntities(threadIds), "thread"));
       break;

@@ -20,6 +20,8 @@ import {
   NonNegativeInt,
   ProjectId,
   ThreadToolOverrides,
+
+  ThreadPinnedLink,
 } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
 import * as Schema from "effect/Schema";
@@ -307,7 +309,79 @@ const SubmitOutputTool = Tool.make("t3_submit_output", {
   .annotate(Tool.Destructive, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
+const ThreadPinLinkTool = Tool.make("t3_thread_pin_link", {
+  ...commandTool,
+  description:
+    "Pin an HTTP(S) web link to a thread's Links panel so the user can reopen dashboards, docs, or previews. Omit `threadId` for this thread. Optional `title` sets the display label.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    url: TrimmedNonEmptyString.annotate({
+      description: "HTTP(S) URL to pin (no embedded credentials).",
+    }),
+    title: Schema.optional(
+      TrimmedNonEmptyString.annotate({
+        description: "Optional display label shown in the thread Links panel.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    url: Schema.String,
+    title: Schema.NullOr(Schema.String),
+    alreadyPinned: Schema.Boolean,
+    pinnedLinks: Schema.Array(ThreadPinnedLink),
+  }),
+})
+  .annotate(Tool.Title, "Pin link to thread")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+const ThreadUnpinLinkTool = Tool.make("t3_thread_unpin_link", {
+  ...commandTool,
+  description:
+    "Remove a pinned link from a thread's Links panel. Omit `threadId` for this thread. Succeeds with `wasPinned=false` when the URL was not pinned.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+    url: TrimmedNonEmptyString.annotate({
+      description: "HTTP(S) URL to unpin.",
+    }),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    url: Schema.String,
+    wasPinned: Schema.Boolean,
+    pinnedLinks: Schema.Array(ThreadPinnedLink),
+  }),
+})
+  .annotate(Tool.Title, "Unpin link from thread")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+const ThreadListLinksTool = Tool.make("t3_thread_list_links", {
+  ...commandTool,
+  description: "List web links pinned to a thread's Links panel. Omit `threadId` for this thread.",
+  parameters: Schema.Struct({
+    threadId: Schema.optional(ThreadId),
+  }),
+  success: Schema.Struct({
+    threadId: ThreadId,
+    pinnedLinks: Schema.Array(ThreadPinnedLink),
+  }),
+})
+  .annotate(Tool.Title, "List pinned thread links")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
 export const ThreadToolkit = Toolkit.make(
+  ThreadPinLinkTool,
+  ThreadUnpinLinkTool,
+  ThreadListLinksTool,
   ScheduledTaskRunTool,
   ThreadSearchTool,
   ThreadForkTool,

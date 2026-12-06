@@ -5,6 +5,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type RunId,
   OrchestratorMcpFailure,
+  normalizePinnedThreadLinkTitle,
+  normalizePinnedThreadUrl,
   type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -83,6 +85,95 @@ const writesThread = <P extends { readonly threadId?: ThreadId | undefined }, A,
 ) => McpToolAccess.writesThreads((params: P) => [params.threadId], handle);
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  t3_thread_pin_link: writesThread((input) =>
+    Effect.gen(function* () {
+      const canonicalUrl = normalizePinnedThreadUrl(input.url);
+      if (canonicalUrl === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Only http and https URLs without credentials can be pinned.",
+        });
+      }
+      const normalizedTitle = normalizePinnedThreadLinkTitle(input.title);
+      const { threads, projection } = yield* readThread(input.threadId);
+      const existingLinks = projection.thread.pinnedLinks ?? [];
+      const existing = existingLinks.find((entry) => entry.url === canonicalUrl);
+      if (existing && (normalizedTitle === null || normalizedTitle === (existing.title ?? null))) {
+        return {
+          threadId: projection.thread.id,
+          url: canonicalUrl,
+          title: existing.title ?? null,
+          alreadyPinned: true,
+          pinnedLinks: existingLinks,
+        };
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.link.pin",
+          commandId: yield* newCommandId(),
+          threadId: projection.thread.id,
+          url: canonicalUrl,
+          ...(normalizedTitle === null ? {} : { title: normalizedTitle }),
+          source: "agent",
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      const { projection: updated } = yield* readThread(projection.thread.id);
+      const updatedLinks = updated.thread.pinnedLinks ?? [];
+      const entry = updatedLinks.find((item) => item.url === canonicalUrl);
+      return {
+        threadId: projection.thread.id,
+        url: canonicalUrl,
+        title: entry?.title ?? null,
+        alreadyPinned: existing !== undefined,
+        pinnedLinks: updatedLinks,
+      };
+    }),
+  ),
+  t3_thread_unpin_link: writesThread((input) =>
+    Effect.gen(function* () {
+      const canonicalUrl = normalizePinnedThreadUrl(input.url);
+      if (canonicalUrl === null) {
+        return yield* new OrchestratorMcpFailure({
+          code: "invalid_request",
+          message: "Only http and https URLs without credentials can be unpinned.",
+        });
+      }
+      const { threads, projection } = yield* readThread(input.threadId);
+      const existingLinks = projection.thread.pinnedLinks ?? [];
+      if (!existingLinks.some((entry) => entry.url === canonicalUrl)) {
+        return {
+          threadId: projection.thread.id,
+          url: canonicalUrl,
+          wasPinned: false,
+          pinnedLinks: existingLinks,
+        };
+      }
+      yield* threads
+        .dispatch({
+          type: "thread.link.unpin",
+          commandId: yield* newCommandId(),
+          threadId: projection.thread.id,
+          url: canonicalUrl,
+        })
+        .pipe(Effect.mapError(dispatchFailure));
+      const { projection: updated } = yield* readThread(projection.thread.id);
+      return {
+        threadId: projection.thread.id,
+        url: canonicalUrl,
+        wasPinned: true,
+        pinnedLinks: updated.thread.pinnedLinks ?? [],
+      };
+    }),
+  ),
+  t3_thread_list_links: McpToolAccess.reads((input) =>
+    Effect.gen(function* () {
+      const { projection } = yield* readThread(input.threadId);
+      return {
+        threadId: projection.thread.id,
+        pinnedLinks: projection.thread.pinnedLinks ?? [],
+      };
+    }),
+  ),
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;

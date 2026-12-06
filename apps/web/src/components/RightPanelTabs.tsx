@@ -165,6 +165,7 @@ interface RightPanelTabsProps {
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddLinks?: (() => void) | undefined;
+  pinnedLinkCount?: number | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -234,9 +235,22 @@ const SURFACE_UNAVAILABLE_HINTS = {
 } as const;
 
 // Links belong to a thread, so the shared pull-request workspace omits this action.
-function linksAction(onClick: RightPanelTabsProps["onAddLinks"]) {
+function linksAction(
+  onClick: RightPanelTabsProps["onAddLinks"],
+  pinnedLinkCount?: number | undefined,
+) {
   return onClick
-    ? [{ label: "Links", icon: Link2, shortcut: "K", available: true, disabledReason: "", onClick }]
+    ? [
+        {
+          label: "Links",
+          icon: Link2,
+          shortcut: "K",
+          available: true,
+          disabledReason: "",
+          onClick,
+          badgeCount: pinnedLinkCount,
+        },
+      ]
     : [];
 }
 
@@ -380,6 +394,7 @@ function RightPanelEmptyState(props: {
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddLinks?: (() => void) | undefined;
+  pinnedLinkCount?: number | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -430,7 +445,7 @@ function RightPanelEmptyState(props: {
       disabledReason: SURFACE_UNAVAILABLE_HINTS.files,
       onClick: props.onAddFiles,
     },
-    ...linksAction(props.onAddLinks),
+    ...linksAction(props.onAddLinks, props.pinnedLinkCount),
     {
       label: "Diff",
       icon: FileDiff,
@@ -600,6 +615,13 @@ function RightPanelEmptyState(props: {
                   >
                     {action.label}
                   </span>
+                  {"badgeCount" in action &&
+                  typeof action.badgeCount === "number" &&
+                  action.badgeCount > 0 ? (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {action.badgeCount}
+                    </span>
+                  ) : null}
                   <Kbd>{action.shortcut}</Kbd>
                 </button>
                 {/*
@@ -1570,6 +1592,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                               onClick={(event) => onActivateTab(surface, event.shiftKey)}
                             >
                               <span className="truncate">{title}</span>
+                              {surface.kind === "links" &&
+                              typeof props.pinnedLinkCount === "number" &&
+                              props.pinnedLinkCount > 0 ? (
+                                <span className="ml-1 shrink-0 text-2xs tabular-nums text-muted-foreground">
+                                  {props.pinnedLinkCount}
+                                </span>
+                              ) : null}
                             </button>
                           }
                         />
@@ -1754,6 +1783,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
             onAddLinks={props.onAddLinks}
+            pinnedLinkCount={props.pinnedLinkCount}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

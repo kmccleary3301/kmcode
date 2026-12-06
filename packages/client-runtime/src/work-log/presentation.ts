@@ -991,6 +991,8 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "thread-fork":
     case "thread-merge":
     case "thread-organize":
+    case "thread-pin-link":
+    case "thread-unpin-link":
     case "thread-update":
     case "queue-edit":
     case "queue-cancel":

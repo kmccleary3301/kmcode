@@ -308,6 +308,7 @@ import { PullRequestsUnavailableState } from "./pullRequest/PullRequestsUnavaila
 import { RightPanelTabs, type RightPanelTabsHandle } from "./RightPanelTabs";
 import { LinkedThreadPane } from "./chat/LinkedThreadPane";
 import { ThreadLinksPanel } from "./ThreadLinksPanel";
+import { mergePinnedThreadLinks, usePinnedThreadLinks } from "~/pinnedThreadLinks";
 import { PortsView } from "./ports/PortsView";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
@@ -2428,6 +2429,11 @@ export default function ChatView(props: ChatViewProps) {
     return labels;
   }, [activeThreadKnownSessions]);
   const activeThreadRef = useActiveThreadRef(activeThread);
+  const localPinnedLinks = usePinnedThreadLinks(activeThreadRef);
+  const pinnedLinkCount = useMemo(
+    () => mergePinnedThreadLinks(serverProjection?.thread.pinnedLinks, localPinnedLinks).length,
+    [serverProjection?.thread.pinnedLinks, localPinnedLinks],
+  );
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
     activeThreadRef?.environmentId ?? null,
@@ -12775,6 +12781,7 @@ export default function ChatView(props: ChatViewProps) {
           onAddDiff={addDiffSurface}
           onAddFiles={addFilesSurface}
           onAddLinks={addLinksSurface}
+          pinnedLinkCount={pinnedLinkCount}
           onAddPullRequest={addPullRequestSurface}
           onAddPullRequests={addPullRequestsSurface}
           onAddDevice={addDeviceSurface}
@@ -12843,6 +12850,7 @@ export default function ChatView(props: ChatViewProps) {
             onAddDiff={addDiffSurface}
             onAddFiles={addFilesSurface}
             onAddLinks={addLinksSurface}
+            pinnedLinkCount={pinnedLinkCount}
             onAddPullRequest={addPullRequestSurface}
             onAddPullRequests={addPullRequestsSurface}
             onAddDevice={addDeviceSurface}

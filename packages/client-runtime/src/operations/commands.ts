@@ -1082,6 +1082,35 @@ export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(func
   });
 });
 
+export type PinThreadLinkInput = Omit<
+  Extract<OrchestrationV2Command, { type: "thread.link.pin" }>,
+  "type" | "commandId"
+> &
+  CommandMetadata;
+export type UnpinThreadLinkInput = Omit<
+  Extract<OrchestrationV2Command, { type: "thread.link.unpin" }>,
+  "type" | "commandId"
+> &
+  CommandMetadata;
+export const pinThreadLinkCommand = Effect.fn("EnvironmentCommands.pinThreadLink")(function* (
+  input: PinThreadLinkInput,
+) {
+  return yield* dispatch({
+    ...input,
+    type: "thread.link.pin",
+    commandId: yield* allocateCommandId(input),
+  });
+});
+export const unpinThreadLinkCommand = Effect.fn("EnvironmentCommands.unpinThreadLink")(function* (
+  input: UnpinThreadLinkInput,
+) {
+  return yield* dispatch({
+    ...input,
+    type: "thread.link.unpin",
+    commandId: yield* allocateCommandId(input),
+  });
+});
+
 export type LinkThreadPullRequestInput = Omit<
   Extract<OrchestrationV2Command, { type: "thread.pull-request.link" }>,
   "type" | "commandId"

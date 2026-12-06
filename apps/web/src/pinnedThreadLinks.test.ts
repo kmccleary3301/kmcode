@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { createMemoryStorage, type StateStorage } from "./lib/storage";
 import {
+  formatPinnedLinkDisplay,
   getPinnedThreadLinks,
+  mergePinnedThreadLinks,
   normalizePinnedThreadUrl,
   pinThreadLink,
   unpinThreadLink,
@@ -91,5 +93,58 @@ describe("pinned thread links", () => {
     });
     expect(() => pinThreadLink(thread, "https://example.com/more")).toThrow(/Local storage/);
     expect(getPinnedThreadLinks(thread)).toEqual(["https://example.com/original"]);
+  });
+
+  it("merges server and local links with server entries taking precedence", () => {
+    const merged = mergePinnedThreadLinks(
+      [
+        {
+          url: "https://wandb.ai/team/qwen",
+          title: "Qwen Eval Dashboard",
+          source: "agent",
+          pinnedAt: "2026-11-27T05:00:00.000Z",
+        },
+      ],
+      ["HTTPS://WANDB.AI/team/qwen", "https://example.test/local-only"],
+    );
+    expect(merged).toEqual([
+      {
+        url: "https://wandb.ai/team/qwen",
+        title: "Qwen Eval Dashboard",
+        source: "agent",
+        pinnedAt: "2026-11-27T05:00:00.000Z",
+        storage: "server",
+      },
+      {
+        url: "https://example.test/local-only",
+        title: null,
+        source: "local",
+        pinnedAt: null,
+        storage: "local",
+      },
+    ]);
+  });
+
+  it("formats display primary/secondary lines cleanly for titled and untitled URLs", () => {
+    expect(formatPinnedLinkDisplay("https://wandb.ai/team/qwen?run=1", "Qwen Metrics")).toEqual({
+      primary: "Qwen Metrics",
+      secondary: "wandb.ai/team/qwen?run=1",
+      host: "wandb.ai",
+      hasExplicitTitle: true,
+    });
+    expect(formatPinnedLinkDisplay("https://example.test/docs/", null)).toEqual({
+      primary: "example.test/docs",
+      secondary: "example.test",
+      host: "example.test",
+      hasExplicitTitle: false,
+    });
+    expect(
+      formatPinnedLinkDisplay("http://localhost:3000/app", "http://localhost:3000/app"),
+    ).toEqual({
+      primary: "http://localhost:3000/app",
+      secondary: "localhost:3000",
+      host: "localhost:3000",
+      hasExplicitTitle: false,
+    });
   });
 });

@@ -80,6 +80,10 @@ interface ShowExternalLinkContextMenuOptions {
   /** Absent means yes, which is what every caller before the browser could be missing meant. */
   readonly canOpenInPreview?: boolean;
   readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+  /** Override whether to offer pin/unpin (e.g. when server-persisted links are in use). */
+  readonly pinAction?: "pin-link" | "unpin-link" | null | undefined;
+  /** Optional display label captured from the anchor text when pinning. */
+  readonly pinTitle?: string | null | undefined;
   readonly showContextMenu: (
     items: readonly ContextMenuItem<ExternalLinkContextMenuAction>[],
     position: { readonly x: number; readonly y: number },
@@ -87,6 +91,11 @@ interface ShowExternalLinkContextMenuOptions {
   readonly openInPreview?: (href: string) => Promise<void>;
   readonly openExternal: (href: string) => Promise<void>;
   readonly copyLink: (href: string) => Promise<unknown>;
+  readonly updatePinnedLink?: (
+    url: string,
+    pinned: boolean,
+    title?: string | null,
+  ) => Promise<void>;
   readonly updateThreadLink?: (href: string, linked: boolean) => Promise<void>;
   readonly reportFailure: (
     operation: ExternalLinkContextMenuFailureOperation,
@@ -119,21 +128,26 @@ export async function showExternalLinkContextMenu({
   position,
   canOpenInPreview = true,
   threadLinkAction,
+  pinAction: pinActionOverride,
+  pinTitle,
   showContextMenu,
   openInPreview,
   openExternal,
   copyLink,
+  updatePinnedLink,
   updateThreadLink,
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
   let action: ExternalLinkContextMenuAction | null;
   const pinUrl = threadRef ? normalizePinnedThreadUrl(href) : null;
   const pinAction =
-    threadRef && pinUrl
-      ? getPinnedThreadLinks(threadRef).includes(pinUrl)
-        ? "unpin-link"
-        : "pin-link"
-      : null;
+    pinActionOverride !== undefined
+      ? pinActionOverride
+      : threadRef && pinUrl
+        ? getPinnedThreadLinks(threadRef).includes(pinUrl)
+          ? "unpin-link"
+          : "pin-link"
+        : null;
   try {
     action = await showContextMenu(
       externalLinkContextMenuItems({
@@ -156,8 +170,13 @@ export async function showExternalLinkContextMenu({
     } else if (action === "copy-link") {
       await copyLink(href);
     } else if (threadRef && pinUrl && action === pinAction && action !== null) {
-      if (action === "pin-link") pinThreadLink(threadRef, pinUrl);
-      else unpinThreadLink(threadRef, pinUrl);
+      if (updatePinnedLink) {
+        await updatePinnedLink(pinUrl, action === "pin-link", pinTitle);
+      } else if (action === "pin-link") {
+        pinThreadLink(threadRef, pinUrl);
+      } else {
+        unpinThreadLink(threadRef, pinUrl);
+      }
     } else if (action === "link-to-thread" || action === "unlink-from-thread") {
       await updateThreadLink?.(href, action === "link-to-thread");
     }

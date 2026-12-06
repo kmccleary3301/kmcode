@@ -21,6 +21,7 @@ const threadRef = {
 };
 const first = "https://example.test/one";
 const second = "https://example.test/two";
+const added = "https://docs.example.test/metrics";
 const openPreview = vi.fn<OpenPreviewMutation>();
 let root: Root;
 let container: HTMLDivElement;
@@ -49,12 +50,27 @@ async function click(label: string) {
   await act(async () => button.click());
 }
 
+async function clickByText(text: string) {
+  const button = Array.from(container.querySelectorAll("button")).find(
+    (item) => item.textContent?.trim() === text,
+  );
+  if (!button) throw new Error(`Button with text not found: ${text}`);
+  await act(async () => button.click());
+}
+
+function setInputValue(input: HTMLInputElement, value: string) {
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+  setter?.call(input, value);
+  input.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, browserLinkTarget: "system" });
   resetPreviewStateForTests();
   useRightPanelStore.setState({ byThreadKey: {} });
   container = document.createElement("div");
+  document.body.append(container);
   root = createRoot(container);
   openPreview.mockReset().mockImplementation(async ({ input }) =>
     AsyncResult.success({
@@ -70,8 +86,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(() => root.unmount());
+  container.remove();
   unpinThreadLink(threadRef, first);
   unpinThreadLink(threadRef, second);
+  unpinThreadLink(threadRef, added);
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
@@ -103,9 +121,9 @@ describe("thread Links panel", () => {
     await act(() => root.render(null));
     store.open(threadRef, "links");
     await render();
-    expect(container.textContent).toContain(first);
+    expect(container.textContent).toContain("example.test/one");
     await click(`Unpin ${first}`);
-    expect(container.textContent).not.toContain(first);
+    expect(container.textContent).not.toContain("example.test/one");
     await click(`Unpin ${second}`);
     expect(container.textContent).toContain("No pinned links yet");
     expect(panel().surfaces.map((tab) => tab.id)).toContain("browser:two");
@@ -126,4 +144,43 @@ describe("thread Links panel", () => {
       expect(panel().surfaces).toEqual([]);
     },
   );
+
+  it("supports inline pinning with validation, copying, and popping out externally", async () => {
+    const openExternal = vi.spyOn(window, "open").mockReturnValue(null);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    await render(true);
+    expect(container.textContent).toContain("No pinned links yet");
+
+    // Open the inline pin form from the empty state.
+    await clickByText("Pin link");
+    const urlInput = container.querySelector<HTMLInputElement>('input[aria-label="Link URL"]');
+    expect(urlInput).not.toBeNull();
+
+    // Invalid scheme shows inline alert and refuses to pin.
+    await act(async () => {
+      setInputValue(urlInput!, "javascript:alert(1)");
+    });
+    await clickByText("Pin");
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("http or https");
+
+    // Bare domain coerces cleanly to https:// and pins the link.
+    await act(async () => {
+      setInputValue(urlInput!, "docs.example.test/metrics");
+    });
+    await clickByText("Pin");
+    expect(container.textContent).toContain("docs.example.test/metrics");
+
+    // Copy quick action copies the canonical URL.
+    await click(`Copy ${added}`);
+    expect(writeText).toHaveBeenCalledWith(added);
+
+    // Pop-out quick action opens externally even when preview is available.
+    await click(`Pop out ${added}`);
+    expect(openExternal).toHaveBeenCalledWith(added, "_blank", "noopener,noreferrer");
+  });
 });

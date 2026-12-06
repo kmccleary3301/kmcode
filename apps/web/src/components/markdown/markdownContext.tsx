@@ -6,6 +6,7 @@ import {
   AuthPreviewOperateScope,
   type BrowserLinkTarget,
   type EnvironmentId,
+  type ProjectMathMacrosResult,
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ThreadPullRequestKey,
@@ -23,7 +24,8 @@ import {
 import type { CodexArtifactTemplate } from "@t3tools/client-runtime/codex-artifact-templates";
 import { renderCodexFileCitationsAsMarkdown } from "@t3tools/client-runtime/codex-markdown-directives";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import React, {
   useCallback,
   useEffect,
@@ -87,7 +89,7 @@ import {
 import { previewEnvironment } from "../../state/preview";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
-import { projectEnvironment } from "../../state/projects";
+import { projectEnvironment, projectMathMacros } from "../../state/projects";
 import {
   claimWorkspaceBasenameLookup,
   needsWorkspaceBasenameLookup,
@@ -135,6 +137,7 @@ export interface ChatMarkdownComponentState {
   readonly inlineCodeFileLinkMetaByText: Map<string, MarkdownFileLinkMeta>;
   readonly isStreaming: boolean;
   readonly previewMarkdownFences: boolean;
+  readonly mathMacros: Readonly<Record<string, string>>;
   readonly linkTargetPreference: BrowserLinkTarget;
   readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
   readonly onTaskListChange:
@@ -197,6 +200,10 @@ interface ChatMarkdownState {
 }
 
 const EMPTY_MARKDOWN_SKILLS: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">> = [];
+const EMPTY_MATH_MACROS: Readonly<Record<string, string>> = Object.freeze({});
+const EMPTY_MATH_MACROS_ATOM = Atom.make(
+  AsyncResult.initial<ProjectMathMacrosResult, never>(false),
+).pipe(Atom.withLabel("web:chat-markdown:math-macros:empty"));
 const SAFE_MARKDOWN_URL_PROTOCOL = /^(?:https?|ircs?|mailto|xmpp)$/iu;
 export interface ChatMarkdownProps {
   text: string;
@@ -235,6 +242,8 @@ export interface ChatMarkdownProps {
       text nests under the heading that introduces it, such as a chat message's
       author. Rendered tags and their styling are unchanged. */
   headingLevelOffset?: number | undefined;
+  /** Optional explicit KaTeX macros map; when omitted, macros are loaded from the environment. */
+  mathMacros?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface ChatMarkdownContextReference {
@@ -281,6 +290,7 @@ export function useChatMarkdownState({
   onImageExpand,
   renderContextReference,
   headingLevelOffset = 0,
+  mathMacros: explicitMathMacros,
   githubMedia = false,
   previewMarkdownFences = false,
 }: ChatMarkdownProps): ChatMarkdownState {
@@ -309,6 +319,25 @@ export function useChatMarkdownState({
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const downloadFile = useFileDownload(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const canReadFilesystem = useEnvironmentScope(environmentId, AuthFilesystemReadScope);
+  const textMayContainMath = text.includes("$") || text.includes("\\(") || text.includes("\\[");
+  const mathMacrosAtom =
+    explicitMathMacros === undefined &&
+    textMayContainMath &&
+    environmentId !== null &&
+    canReadFilesystem
+      ? projectMathMacros({
+          environmentId,
+          input: cwd !== undefined && cwd.trim().length > 0 ? { cwd } : {},
+        })
+      : EMPTY_MATH_MACROS_ATOM;
+  const mathMacrosResult = useAtomValue(mathMacrosAtom);
+  const mathMacros = useMemo<Readonly<Record<string, string>>>(() => {
+    if (explicitMathMacros !== undefined) return explicitMathMacros;
+    if (!AsyncResult.isAsyncResult(mathMacrosResult)) return EMPTY_MATH_MACROS;
+    const value = Option.getOrNull(AsyncResult.value(mathMacrosResult));
+    return value?.macros ?? EMPTY_MATH_MACROS;
+  }, [explicitMathMacros, mathMacrosResult]);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const canUseShellActions =
@@ -719,6 +748,7 @@ export function useChatMarkdownState({
       isStreaming,
       linkTargetPreference,
       previewMarkdownFences,
+      mathMacros,
       markdownFileLinkMetaByHref,
       onTaskListChange,
       onUseArtifactTemplate,
@@ -754,6 +784,7 @@ export function useChatMarkdownState({
       isStreaming,
       previewMarkdownFences,
       linkTargetPreference,
+      mathMacros,
       markdownFileLinkMetaByHref,
       onTaskListChange,
       onUseArtifactTemplate,

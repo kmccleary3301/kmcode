@@ -1712,4 +1712,89 @@ describe("ChatMarkdown math and graphics safety", () => {
     expect(markdown?.querySelector("#hostile-model-svg")).toBeNull();
     expect(markdown?.querySelector("script")).toBeNull();
   });
+
+  it.each([false, true])(
+    "renders custom LaTeX macros including paired delimiters and overrides (streaming=%s)",
+    async (isStreaming) => {
+      const mathMacros = {
+        "\\E": "\\mathbb{E}",
+        "\\VV": "\\mathcal{V}",
+        "\\Sfar": "S_{\\mathrm{far}}",
+        "\\FG": "\\mathrm{FG}",
+        "\\notiff": "\\not\\iff",
+        "\\vec": "\\operatorname{vec}",
+        "\\norm": "\\@ifstar{\\pdstar@norm}{\\pdplain@norm}",
+        "\\pdstar@norm": "\\left\\lVert #1 \\right\\rVert",
+        "\\pdplain@norm": "\\lVert #1 \\rVert",
+      };
+      const text = [
+        "Distribution over $\\VV$ with $\\FG(B)$, $\\Sfar$, $A \\notiff B$, $\\vec(X)$, and $\\norm*{\\frac{1}{2}}_2$.",
+        "",
+        "$$",
+        "I_t = \\E\\bigl[ g_t \\mid \\bm{X} \\bigr] = \\sum_{y \\in \\VV} \\pi(y)",
+        "$$",
+      ].join("\n");
+      const document = await renderChatMarkdownDocument(
+        <ChatMarkdown
+          cwd="/tmp/project"
+          isStreaming={isStreaming}
+          mathMacros={mathMacros}
+          text={text}
+        />,
+        "Distribution over",
+      );
+      const markdown = document.querySelector('[data-t3-part="markdown"]');
+      expect(markdown?.querySelectorAll(".chat-markdown-math-source")).toHaveLength(0);
+      expect(markdown?.querySelectorAll(".katex-error")).toHaveLength(0);
+      expect(markdown?.querySelectorAll("math").length).toBeGreaterThanOrEqual(7);
+      expect(markdown?.querySelector('math[display="block"]')).not.toBeNull();
+    },
+  );
+
+  it.each([false, true])(
+    "re-renders custom macros including non-letter macros when mathMacros arrives asynchronously (streaming=%s)",
+    async (isStreaming) => {
+      const text = "Far set $\\Sfar$ and indicator $\\1_{A}$.";
+      const container = document.createElement("div");
+      const root = createRoot(container);
+      try {
+        await act(async () =>
+          root.render(
+            <ChatMarkdown
+              cwd="/tmp/project"
+              isStreaming={isStreaming}
+              mathMacros={{}}
+              text={text}
+            />,
+          ),
+        );
+        await vi.waitFor(() => {
+          expect(container.querySelectorAll("math").length).toBeGreaterThanOrEqual(2);
+        });
+
+        await act(async () =>
+          root.render(
+            <ChatMarkdown
+              cwd="/tmp/project"
+              isStreaming={isStreaming}
+              mathMacros={{
+                "\\Sfar": "S_{\\mathrm{far}}",
+                "\\1": "\\mathbb{1}",
+              }}
+              text={text}
+            />,
+          ),
+        );
+
+        await vi.waitFor(() => {
+          expect(container.querySelectorAll(".chat-markdown-math-source")).toHaveLength(0);
+          expect(container.querySelectorAll(".katex-error")).toHaveLength(0);
+          expect(container.innerHTML).not.toContain("#cc0000");
+          expect(container.textContent).toContain("far");
+        });
+      } finally {
+        await act(async () => root.unmount());
+      }
+    },
+  );
 });

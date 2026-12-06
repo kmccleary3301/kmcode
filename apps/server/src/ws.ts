@@ -221,6 +221,7 @@ import * as Workflows from "./workflows/Workflows.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
+import { resolveProjectLatexMacros } from "./project/LatexMacroResolver.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
 import { mutateProjectWithClone } from "./project/ProjectMutation.ts";
@@ -2800,6 +2801,10 @@ const layerWsRpc = (
                   cause,
                 }),
             ),
+          ),
+        [WS_METHODS.projectsMathMacros]: (input) =>
+          resolveProjectLatexMacros(input.cwd).pipe(
+            Effect.map((macros) => ({ macros: { ...macros } })),
           ),
         [WS_METHODS.projectsReadFile]: (input) =>
           workspaceFileSystem.readFile(input).pipe(

@@ -25,3 +25,14 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
   staleTimeMs: 5_000,
   idleTtlMs: 60_000,
 });
+
+/**
+ * Web-only: resolves LaTeX math macros from local texmf packages (e.g. math.sty)
+ * and `.tex`/`.sty` preambles in `cwd` for KaTeX rendering in ChatMarkdown.
+ */
+export const projectMathMacros = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:projects:math-macros",
+  tag: WS_METHODS.projectsMathMacros,
+  staleTimeMs: 30_000,
+  idleTtlMs: 300_000,
+});

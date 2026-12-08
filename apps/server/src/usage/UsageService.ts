@@ -1,3 +1,5 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure usage summary builder.
+import * as NodeCrypto from "node:crypto";
 /**
  * UsageService - scans provider transcripts and returns priced usage buckets.
  *
@@ -1152,7 +1154,13 @@ export const make = Effect.gen(function* () {
         summaryCacheKey(input, settings, ratesVersion, fileCacheVersion),
       );
       if (cachedSummary !== undefined && startedAtMs - cachedSummary.scannedAtMs <= maxStaleMs) {
-        return { ...cachedSummary.summary, scanDurationMs: 0 };
+        return {
+          ...cachedSummary.summary,
+          scanDurationMs: 0,
+          revision:
+            cachedSummary.summary.revision ??
+            computeUsageSummaryRevision(input, cachedSummary.summary.buckets),
+        };
       }
     }
 
@@ -1411,6 +1419,7 @@ export const make = Effect.gen(function* () {
       sources,
       pricing: scanPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
+      revision: computeUsageSummaryRevision(input, aggregated.buckets),
     } satisfies UsageSummary;
 
     const isSettledSummary = !sources.some(
@@ -1448,7 +1457,10 @@ export const make = Effect.gen(function* () {
       settings.cursorKeychainUsageEnabled,
     ]);
 
-  const readSummary = Effect.fn("UsageService.readSummary")(function* (input: UsageSummaryInput) {
+  const readSummary = Effect.fn("UsageService.readSummary")(function* (
+    requested: UsageSummaryInput,
+  ) {
+    const { ifRevision, ...input } = requested;
     const settings = yield* readSettings;
     const key = scanKey(input, settings);
     const deferred = yield* Effect.uninterruptible(
@@ -1475,10 +1487,37 @@ export const make = Effect.gen(function* () {
     );
     // Waiting stays interruptible. The detached scan continues for other
     // callers and still warms the cache if this caller leaves.
-    return yield* Deferred.await(deferred);
+    const summary = yield* Deferred.await(deferred);
+    if (
+      ifRevision !== undefined &&
+      summary.revision !== undefined &&
+      ifRevision === summary.revision
+    ) {
+      return { ...summary, buckets: [], notModified: true } satisfies UsageSummary;
+    }
+    return summary;
   });
 
   return { readSummary, refreshRates } as const;
 });
+
+const encodeRevisionPayload = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+function computeUsageSummaryRevision(input: UsageSummaryInput, buckets: unknown): string {
+  return NodeCrypto.createHash("sha256")
+    .update(
+      encodeRevisionPayload([
+        USAGE_CONTRACT_VERSION,
+        input.timeZone,
+        input.sinceDay,
+        input.untilDay,
+        input.resolution ?? "day",
+        input.sinceTime ?? null,
+        input.untilTime ?? null,
+        buckets,
+      ]),
+    )
+    .digest("base64url");
+}
 
 export const layer = Layer.effect(UsageService, make);

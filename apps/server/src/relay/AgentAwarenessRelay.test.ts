@@ -270,6 +270,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
       snapshot: Effect.succeed({ projects: [] } as never),
       getShell: unused,
       listShells: unused,
+      topologyRevision: Effect.succeed(0),
       getById: () =>
         Effect.succeed(
           Option.some({

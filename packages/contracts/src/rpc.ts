@@ -230,6 +230,8 @@ import {
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
+  PullRequestRefreshSignal,
+  PullRequestSubscribeRefreshesInput,
   PullRequestListInput,
   PullRequestListResult,
   PullRequestListStatsInput,
@@ -1379,8 +1381,8 @@ const WsPullRequestsInvalidateRpc = Rpc.make(WS_METHODS.pullRequestsInvalidate, 
 });
 
 const WsPullRequestsSubscribeRefreshesRpc = Rpc.make(WS_METHODS.pullRequestsSubscribeRefreshes, {
-  payload: Schema.Struct({}),
-  success: NonNegativeInt,
+  payload: PullRequestSubscribeRefreshesInput,
+  success: PullRequestRefreshSignal,
   error: EnvironmentAuthorizationError,
   stream: true,
 });

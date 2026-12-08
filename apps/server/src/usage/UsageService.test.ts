@@ -1561,4 +1561,49 @@ describe("UsageService", () => {
       yield* Deferred.succeed(rateGate, undefined);
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
+
+  it.effect("omits buckets and sets notModified when ifRevision matches", () =>
+    Effect.gen(function* () {
+      const { home, layer } = yield* makeUsageFixture();
+      const claudeDir = path.join(home, ".claude", "projects", "demo");
+      yield* writeLines(path.join(claudeDir, "session.jsonl"), [
+        claudeLine({
+          timestamp: "2026-04-10T10:00:00Z",
+          sessionId: "s1",
+          messageId: "m1",
+          requestId: "r1",
+          model: "claude-sonnet-4-5",
+          input_tokens: 100,
+          output_tokens: 20,
+        }),
+      ]);
+
+      const service = yield* UsageService.make.pipe(Effect.provide(layer));
+      const first = yield* service.readSummary(WINDOW);
+      assert.isDefined(first.revision);
+      assert.isUndefined(first.notModified);
+      assert.isAbove(first.buckets.length, 0);
+
+      const unchanged = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
+      assert.strictEqual(unchanged.revision, first.revision);
+      assert.strictEqual(unchanged.notModified, true);
+      assert.deepStrictEqual(unchanged.buckets, []);
+
+      yield* writeLines(path.join(claudeDir, "session-2.jsonl"), [
+        claudeLine({
+          timestamp: "2026-04-10T11:00:00Z",
+          sessionId: "s2",
+          messageId: "m2",
+          requestId: "r2",
+          model: "claude-sonnet-4-5",
+          input_tokens: 200,
+          output_tokens: 40,
+        }),
+      ]);
+      const changed = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
+      assert.isUndefined(changed.notModified);
+      assert.notStrictEqual(changed.revision, first.revision);
+      assert.isAbove(changed.buckets.length, 0);
+    }).pipe(Effect.scoped),
+  );
 });

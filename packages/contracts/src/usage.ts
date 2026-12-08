@@ -219,6 +219,8 @@ export const UsageSummaryInput = Schema.Struct({
   untilTime: Schema.optional(TrimmedNonEmptyString),
   /** Reuse a completed scan covering this window when it finished within this many milliseconds. */
   maxStaleMs: Schema.optional(NonNegativeInt),
+  /** Revision from a previous summary; when matched, the server omits `buckets` and sets `notModified`. */
+  ifRevision: Schema.optional(TrimmedNonEmptyString),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 
@@ -233,6 +235,10 @@ export const UsageSummary = Schema.Struct({
   pricing: UsagePricing,
   /** Wall-clock cost of the scan, surfaced in diagnostics. */
   scanDurationMs: NonNegativeInt,
+  /** Content digest of this summary's bucket payload for conditional `ifRevision` re-reads. */
+  revision: Schema.optional(TrimmedNonEmptyString),
+  /** True when `ifRevision` matched `revision`; `buckets` is empty and the caller reuses cached buckets. */
+  notModified: Schema.optional(Schema.Literal(true)),
 });
 export type UsageSummary = typeof UsageSummary.Type;
 

@@ -3081,7 +3081,10 @@ const layerWsRpc = (
                   ),
             ),
           ),
-        [WS_METHODS.pullRequestsSubscribeRefreshes]: () => pullRequests.subscribeRefreshes,
+        [WS_METHODS.pullRequestsSubscribeRefreshes]: (input) =>
+          input.scoped === true
+            ? pullRequests.subscribeRefreshEvents
+            : pullRequests.subscribeRefreshes,
         [WS_METHODS.pullRequestsReviewerCandidates]: (input) =>
           withPullRequestViewer(input, pullRequests.reviewerCandidates(input)),
         [WS_METHODS.pullRequestsRequestReviewers]: (input) =>

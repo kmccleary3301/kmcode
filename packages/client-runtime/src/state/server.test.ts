@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -33,6 +34,11 @@ import {
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as Persistence from "../platform/persistence.ts";
+import {
+  diagnosticsHistorySinceTimestamp,
+  hydrateUsageSummary,
+  mergeIncrementalDiagnosticsBuckets,
+} from "./server.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
@@ -1086,4 +1092,88 @@ describe("server state projection", () => {
       expect(yield* Queue.poll(savedConfigs)).toEqual(Option.none());
     }),
   );
+});
+
+describe("incremental diagnostics and conditional usage helpers", () => {
+  it("computes sinceTimestamp from the last retained bucket and skips empty histories", () => {
+    const empty = diagnosticsHistorySinceTimestamp(
+      Option.some({
+        windowMs: 60_000,
+        bucketMs: 10_000,
+        retainedSampleCount: 0,
+        buckets: [{ startedAt: DateTime.makeUnsafe(50_000) }],
+      }),
+      {},
+    );
+    expect(empty).toBeUndefined();
+
+    const ts = diagnosticsHistorySinceTimestamp(
+      Option.some({
+        windowMs: 60_000,
+        bucketMs: 10_000,
+        retainedSampleCount: 4,
+        buckets: [
+          { startedAt: DateTime.makeUnsafe(40_000) },
+          { startedAt: DateTime.makeUnsafe(50_000) },
+        ],
+      }),
+      {},
+    );
+    expect(ts).toBe(50_000);
+  });
+
+  it("merges contiguous incremental buckets and rejects gaps", () => {
+    const bucket = (start: number, end: number, tag: string) => ({
+      startedAt: DateTime.makeUnsafe(start),
+      endedAt: DateTime.makeUnsafe(end),
+      tag,
+    });
+    const prev = Option.some({
+      windowMs: 30_000,
+      bucketMs: 10_000,
+      buckets: [
+        bucket(0, 10_000, "old-0"),
+        bucket(10_000, 20_000, "old-1"),
+        bucket(20_000, 30_000, "old-2"),
+      ],
+    });
+    const merged = mergeIncrementalDiagnosticsBuckets(prev, {
+      readAt: DateTime.makeUnsafe(40_000),
+      windowMs: 30_000,
+      bucketMs: 10_000,
+      incremental: true,
+      buckets: [bucket(30_000, 40_000, "new-3")],
+    });
+    expect(merged?.map((b) => b.tag)).toEqual(["old-1", "old-2", "new-3"]);
+
+    const gapped = mergeIncrementalDiagnosticsBuckets(prev, {
+      readAt: DateTime.makeUnsafe(50_000),
+      windowMs: 30_000,
+      bucketMs: 10_000,
+      incremental: true,
+      buckets: [bucket(40_000, 50_000, "new-4")],
+    });
+    expect(gapped).toBeNull();
+  });
+
+  it("hydrates notModified usage replies from the matching base revision", () => {
+    const base = {
+      contractVersion: 6,
+      readAt: "2026-04-10T10:00:00.000Z",
+      timeZone: "UTC",
+      sinceDay: "2026-04-01" as never,
+      untilDay: "2026-04-10" as never,
+      buckets: [{ day: "2026-04-10" } as never],
+      sources: [],
+      pricing: { status: "fresh" as const, source: "test", fetchedAt: null, knownModels: 1 },
+      scanDurationMs: 10,
+      revision: "rev-1",
+    };
+    const hydrated = hydrateUsageSummary(
+      { ...base, buckets: [], notModified: true, scanDurationMs: 1 },
+      base,
+    );
+    expect(hydrated.buckets).toBe(base.buckets);
+    expect(hydrated.notModified).toBeUndefined();
+  });
 });

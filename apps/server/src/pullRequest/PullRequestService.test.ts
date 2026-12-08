@@ -509,6 +509,7 @@ function makeService(input: {
               input.onProjectRead?.();
               return Option.fromNullishOr(input.projects.find((p) => p.id === projectId));
             }),
+          topologyRevision: Effect.succeed(0),
         }),
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
           resolve: input.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
@@ -7989,5 +7990,42 @@ it.effect("builds a one-level trace from checks on hosts without workflow timing
         },
       ],
     });
+  }),
+);
+
+it.effect("emits scoped refresh events for mutations, turns, and pushed turns", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        project({ id: "p2", title: "docs", workspaceRoot: "/b", repository: "acme/docs" }),
+      ],
+      providers: [
+        fakeProvider("github", {
+          listChangeRequests: () => Effect.succeed({ items: [], nextCursor: null }),
+          getChangeRequest: () => Effect.succeed(hostedChangeRequest("body")),
+          addComment: () => Effect.void,
+        }),
+      ],
+    });
+    // Warm the full workspace repo index so scoped refreshes know workspace membership.
+    yield* service.list({ state: "open", involvement: "all" });
+
+    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 7 };
+    yield* service.comment({ ...ref, body: "ship it" });
+    const mutationEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
+    assert.strictEqual(mutationEvent.reason, "mutation");
+    assert.strictEqual(mutationEvent.scope?.reference?.number, 7);
+    assert.deepStrictEqual(mutationEvent.scope?.projectIds, ["p1"]);
+
+    yield* service.refreshAfterTurn("p1" as ProjectId);
+    const turnEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
+    assert.strictEqual(turnEvent.reason, "turn");
+    assert.deepStrictEqual(turnEvent.scope?.projectIds, ["p1"]);
+
+    yield* service.refreshAfterTurn("p1" as ProjectId, { pushed: true });
+    const pushedEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
+    assert.strictEqual(pushedEvent.reason, "turn-pushed");
+    assert.strictEqual(pushedEvent.scope, undefined);
   }),
 );

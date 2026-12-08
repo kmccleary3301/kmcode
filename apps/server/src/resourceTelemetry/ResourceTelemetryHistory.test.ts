@@ -354,4 +354,45 @@ describe("buildResourceTelemetryHistory", () => {
       "electron-main",
     );
   });
+
+  it("returns only incremental tail and boundary buckets when sinceTimestamp is provided", () => {
+    const readAtMs = 60_000;
+    const snapshots = [
+      snapshot({ sequence: 1, sampledAtUnixMs: 0, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 0 })] }),
+      snapshot({ sequence: 2, sampledAtUnixMs: 10_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 100 })] }),
+      snapshot({ sequence: 3, sampledAtUnixMs: 20_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 200 })] }),
+      snapshot({ sequence: 4, sampledAtUnixMs: 30_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 300 })] }),
+      snapshot({ sequence: 5, sampledAtUnixMs: 40_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 400 })] }),
+      snapshot({ sequence: 6, sampledAtUnixMs: 50_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 500 })] }),
+      snapshot({ sequence: 7, sampledAtUnixMs: 60_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 600 })] }),
+    ];
+    const full = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sampleIntervalMs: 10_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health: HEALTH,
+    });
+    const inc = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sinceTimestamp: 50_000,
+      sampleIntervalMs: 10_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health: HEALTH,
+    });
+    expect(full.incremental).toBeUndefined();
+    expect(inc.incremental).toBe(true);
+    expect(inc.buckets.length).toBeLessThan(full.buckets.length);
+    const incStarts = inc.buckets.map((bucket) => DateTime.toEpochMillis(bucket.startedAt));
+    expect(incStarts).toContain(50_000);
+  });
 });

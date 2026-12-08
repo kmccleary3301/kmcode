@@ -1,9 +1,9 @@
 import { useAtomCommand } from "~/state/use-atom-command";
-import type {
+import {
   EnvironmentId,
-  WorkflowDefinitionFiles,
-  WorkflowQuestion,
-  WorkflowRunDetail as WorkflowRunDetailData,
+  type WorkflowDefinitionFiles,
+  type WorkflowQuestion,
+  type WorkflowRunDetail as WorkflowRunDetailData,
 } from "@t3tools/contracts";
 import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { useEffect, useState, type ChangeEvent } from "react";
@@ -27,7 +27,11 @@ import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/quer
 import { serverEnvironment } from "../../state/server";
 import { Button } from "../ui/button";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
-import { useWorkflowEnvironmentIds, useWorkflowSnapshots } from "./useWorkflowEnvironmentIds";
+import {
+  useWorkflowEnvironmentIds,
+  useWorkflowSnapshots,
+  useWorkflowsStarting,
+} from "./useWorkflowEnvironmentIds";
 import { workflowDefinitionDiskChange } from "./workflowDefinitionDraft.logic";
 
 export interface WorkflowsSearch {
@@ -38,6 +42,14 @@ export interface WorkflowsSearch {
   readonly definitions?: boolean;
   readonly file?: string | undefined;
 }
+
+interface QuestionDraft {
+  readonly choice?: string;
+  readonly reason: string;
+}
+
+const questionDraftKey = (environmentId: EnvironmentId, question: WorkflowQuestion) =>
+  `${environmentId}:${question.runId}:${question.name}`;
 
 function containsWorkflowRun(nodes: ReadonlyArray<WorkflowRunNode>, runId: string): boolean {
   return nodes.some(
@@ -58,6 +70,11 @@ export function WorkflowsPage() {
   const primaryId = usePrimaryEnvironmentId();
   const enabledIds = useWorkflowEnvironmentIds();
   const snapshots = useWorkflowSnapshots();
+  const askedEnvironmentId = search.env !== undefined ? EnvironmentId.make(search.env) : null;
+  const starting = useWorkflowsStarting(askedEnvironmentId);
+  const [questionDrafts, setQuestionDrafts] = useState<Readonly<Record<string, QuestionDraft>>>(
+    () => ({}),
+  );
   const environmentId =
     enabledIds.find((id) => id === search.env) ??
     (search.env === undefined
@@ -135,6 +152,17 @@ export function WorkflowsPage() {
   const environmentLabel =
     environments.find((entry) => entry.environmentId === environmentId)?.label ?? environmentId;
 
+  const updateQuestionDraft = (key: string, next: QuestionDraft | null) => {
+    setQuestionDrafts((previous) => {
+      if (next === null) {
+        if (!(key in previous)) return previous;
+        const { [key]: _removed, ...rest } = previous;
+        return rest;
+      }
+      return { ...previous, [key]: next };
+    });
+  };
+
   return (
     <div className="flex h-dvh min-h-0 flex-col overflow-hidden">
       <WorkspacePageHeader className="border-b">
@@ -172,6 +200,7 @@ export function WorkflowsPage() {
       {search.definitions ? (
         <WorkflowDefinitions
           environmentId={environmentId}
+          starting={starting}
           query={definitionQuery}
           selectedFile={search.file ?? null}
           onSelect={(file) =>
@@ -183,15 +212,23 @@ export function WorkflowsPage() {
           }
         />
       ) : environmentId === null ? (
-        <div className="m-auto max-w-lg p-8 text-center">
-          <h2 className="text-lg font-semibold">Workflows are unavailable</h2>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Connect to a server with workflows enabled in Settings → Labs.
-          </p>
-          <Link className="mt-4 inline-block text-sm text-primary underline" to="/settings">
-            Open settings
-          </Link>
-        </div>
+        starting ? (
+          <div className="m-auto max-w-lg p-8 text-center">
+            <p className="text-sm text-muted-foreground" role="status">
+              Loading workflow runs…
+            </p>
+          </div>
+        ) : (
+          <div className="m-auto max-w-lg p-8 text-center">
+            <h2 className="text-lg font-semibold">Workflows are unavailable</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Connect to a server with workflows enabled in Settings → Labs.
+            </p>
+            <Link className="mt-4 inline-block text-sm text-primary underline" to="/settings">
+              Open settings
+            </Link>
+          </div>
+        )
       ) : (
         <div className="flex min-h-0 flex-1">
           <section className="flex min-h-0 w-full max-w-md flex-col border-r md:w-[min(42vw,30rem)]">
@@ -201,7 +238,13 @@ export function WorkflowsPage() {
                   key={item.value}
                   size="sm"
                   variant={tab === item.value ? "secondary" : "ghost"}
-                  onClick={() => move({ env: environmentId, tab: item.value })}
+                  onClick={() =>
+                    move({
+                      env: environmentId,
+                      tab: item.value,
+                      ...(selectedRunId === null ? {} : { run: selectedRunId }),
+                    })
+                  }
                 >
                   {item.label}
                 </Button>
@@ -257,6 +300,15 @@ export function WorkflowsPage() {
             node={selectedNode}
             detail={runQuery.data}
             error={runQuery.error}
+            questionDrafts={questionDrafts}
+            onUpdateQuestionDraft={updateQuestionDraft}
+            onAnswered={(runId) =>
+              move({
+                env: environmentId,
+                tab: tab === "needs-you" ? "all" : tab,
+                run: runId,
+              })
+            }
           />
         </div>
       )}
@@ -313,15 +365,22 @@ function WorkflowRunDetail({
   node,
   detail,
   error,
+  questionDrafts,
+  onUpdateQuestionDraft,
+  onAnswered,
 }: {
   readonly environmentId: EnvironmentId;
   readonly node: WorkflowRunNode | null;
   readonly detail: WorkflowRunDetailData | null;
   readonly error: string | null;
+  readonly questionDrafts: Readonly<Record<string, QuestionDraft>>;
+  readonly onUpdateQuestionDraft: (key: string, next: QuestionDraft | null) => void;
+  readonly onAnswered: (runId: string) => void;
 }) {
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun);
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun);
   const runId = detail?.run.runId ?? node?.run.runId ?? null;
+  const questions = node?.questions ?? [];
   if (runId === null)
     return (
       <section className="hidden min-w-0 flex-1 p-8 text-sm text-muted-foreground md:block">
@@ -361,13 +420,19 @@ function WorkflowRunDetail({
           ) : null}
         </div>
       </header>
-      {node?.questions.map((question) => (
-        <WorkflowQuestionCard
-          key={`${question.runId}:${question.name}`}
-          environmentId={environmentId}
-          question={question}
-        />
-      ))}
+      {questions.map((question) => {
+        const draftKey = questionDraftKey(environmentId, question);
+        return (
+          <WorkflowQuestionCard
+            key={draftKey}
+            environmentId={environmentId}
+            question={question}
+            draft={questionDrafts[draftKey]}
+            onDraftChange={(next) => onUpdateQuestionDraft(draftKey, next)}
+            onAnswered={() => onAnswered(question.runId)}
+          />
+        );
+      })}
       <ol className="mt-5 space-y-3">
         {detail?.steps.map((step) => (
           <li key={`${step.name}:${step.startedAt}`} className="rounded-lg border p-3">
@@ -432,15 +497,21 @@ function WorkflowRunDetail({
 function WorkflowQuestionCard({
   environmentId,
   question,
+  draft,
+  onDraftChange,
+  onAnswered,
 }: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
+  readonly draft: QuestionDraft | undefined;
+  readonly onDraftChange: (next: QuestionDraft | null) => void;
+  readonly onAnswered: () => void;
 }) {
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion);
   const withdraw = useAtomCommand(serverEnvironment.withdrawWorkflowQuestion);
   const view = readWorkflowQuestion(question);
-  const [choice, setChoice] = useState(view.choices[0]?.value ?? "");
-  const [reason, setReason] = useState("");
+  const choice = draft?.choice ?? view.choices[0]?.value ?? "";
+  const reason = draft?.reason ?? "";
   const choiceInfo = view.choices.find((entry) => entry.value === choice);
   return (
     <form
@@ -456,6 +527,11 @@ function WorkflowQuestionCard({
             choice,
             ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
           },
+        }).then((result) => {
+          if (result._tag === "Success") {
+            onDraftChange(null);
+            onAnswered();
+          }
         });
       }}
     >
@@ -477,7 +553,7 @@ function WorkflowQuestionCard({
         <select
           className="mt-1 block w-full rounded-md border bg-background px-2 py-1.5 text-sm"
           value={choice}
-          onChange={(event) => setChoice(event.currentTarget.value)}
+          onChange={(event) => onDraftChange({ choice: event.currentTarget.value, reason })}
         >
           <option value="">Choose an answer</option>
           {view.choices.map((item) => (
@@ -495,7 +571,7 @@ function WorkflowQuestionCard({
         <textarea
           className="mt-1 block min-h-16 w-full rounded-md border bg-background p-2 text-sm"
           value={reason}
-          onChange={(event) => setReason(event.currentTarget.value)}
+          onChange={(event) => onDraftChange({ choice, reason: event.currentTarget.value })}
         />
       </label>
       <div className="mt-3 flex gap-2">
@@ -511,7 +587,12 @@ function WorkflowQuestionCard({
           type="button"
           variant="outline"
           onClick={() =>
-            void withdraw({ environmentId, input: { runId: question.runId, name: question.name } })
+            void withdraw({
+              environmentId,
+              input: { runId: question.runId, name: question.name },
+            }).then((result) => {
+              if (result._tag === "Success") onDraftChange(null);
+            })
           }
         >
           Withdraw question
@@ -523,11 +604,13 @@ function WorkflowQuestionCard({
 
 function WorkflowDefinitions({
   environmentId,
+  starting,
   query,
   selectedFile,
   onSelect,
 }: {
   readonly environmentId: EnvironmentId | null;
+  readonly starting: boolean;
   readonly query: EnvironmentQueryView<WorkflowDefinitionFiles>;
   readonly selectedFile: string | null;
   readonly onSelect: (file: string | null) => void;
@@ -569,7 +652,9 @@ function WorkflowDefinitions({
   }, [baseline, file?.source, loadedFile, selectedFile, source]);
   if (environmentId === null)
     return (
-      <p className="m-auto p-8 text-sm text-muted-foreground">No connected workflow environment.</p>
+      <p className="m-auto p-8 text-sm text-muted-foreground" role={starting ? "status" : undefined}>
+        {starting ? "Loading the workflow files…" : "No connected workflow environment."}
+      </p>
     );
   return (
     <div className="flex min-h-0 flex-1">

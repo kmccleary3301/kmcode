@@ -145,7 +145,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
-import { onOpenCommandPalette } from "../commandPaletteBus";
+import { onOpenCommandPalette, useCommandPalettePopupMount } from "../commandPaletteBus";
 import { findForMessageMatch, requestThreadFindQuery } from "./chat/threadFindActionBus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import {
@@ -554,13 +554,19 @@ export function CommandPalette({ children }: { children: ReactNode }) {
       // Resolve with the complete shortcut context so customized bindings
       // using any documented `when` condition (e.g. previewFocus) work.
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) =>
+          candidate === "appearance.cycle" ||
+          candidate === "theme.select" ||
+          candidate === "themeEditor.toggle" ||
+          candidate === "usage.open" ||
+          overlayModeForCommand(candidate) !== null,
+        readContext: () => ({
           terminalFocus: isTerminalFocused(),
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
           modelPickerOpen: composerHandleRef.current?.isModelPickerOpen() ?? false,
-        },
+        }),
       });
       if (command === "appearance.cycle") {
         event.preventDefault();
@@ -676,6 +682,11 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   );
 }
 
+function CommandPalettePopupMountMarker() {
+  useCommandPalettePopupMount();
+  return null;
+}
+
 function CommandPaletteDialog(props: {
   readonly mode: SearchOverlayMode;
   readonly openIntent: CommandPaletteOpenIntent | null;
@@ -706,6 +717,7 @@ function CommandPaletteDialog(props: {
         props.setOpen(false);
       }}
     >
+      <CommandPalettePopupMountMarker />
       {props.mode === "files" ? (
         <ProjectFilePicker setOpen={props.setOpen} />
       ) : props.mode === "content" ? (

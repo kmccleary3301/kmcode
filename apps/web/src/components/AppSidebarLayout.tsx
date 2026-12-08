@@ -98,6 +98,13 @@ function SidebarControl() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
+        resolveShortcutCommand(event, keybindings, {
+          matchCommand: (candidate) => candidate === "sidebar.toggle",
+          readContext: () => ({ usagePageOpen }),
+        }) !== "sidebar.toggle"
+      )
+        return;
+      if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
       ) {
@@ -112,11 +119,6 @@ function SidebarControl() {
         // available everywhere else, including the plain-text composer.
         return;
       }
-      if (
-        resolveShortcutCommand(event, keybindings, { context: { usagePageOpen } }) !==
-        "sidebar.toggle"
-      )
-        return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -171,14 +173,10 @@ function NavigationHistoryShortcuts() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-keybinding-capture]")
-      ) {
-        return;
-      }
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) =>
+          candidate === "navigation.back" || candidate === "navigation.forward",
+        readContext: () => ({
           terminalFocus: isTerminalFocused(),
           terminalOpen: routeThreadRef
             ? selectThreadTerminalUiState(
@@ -193,9 +191,15 @@ function NavigationHistoryShortcuts() {
             : false,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
-        },
+        }),
       });
       if (command !== "navigation.back" && command !== "navigation.forward") return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("[data-keybinding-capture]")
+      ) {
+        return;
+      }
 
       event.preventDefault();
       event.stopPropagation();

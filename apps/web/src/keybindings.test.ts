@@ -1764,4 +1764,47 @@ describe("Usage shortcuts", () => {
       }),
     );
   });
+
+  it("defers readContext until a matching handled command exists", () => {
+    let reads = 0;
+    const readContext = () => {
+      reads += 1;
+      return { composerFocus: true, editableFocus: true, turnRunning: true };
+    };
+    const options = { platform: "MacIntel", readContext };
+
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+    );
+    assert.isNull(
+      resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        ...options,
+        matchCommand: (candidate) => candidate === "chat.find",
+      }),
+    );
+    assert.isFalse(
+      isDiffToggleShortcut(event({ key: "k", metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+    );
+    assert.strictEqual(reads, 0);
+
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "Enter", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
+      "composer.sendAlternate",
+    );
+    assert.isAbove(reads, 0);
+  });
+
+  it("does not trigger letter shortcuts from named navigation-layer keys on letter physical codes", () => {
+    assert.isNull(
+      resolveShortcutCommand(
+        event({ key: "ArrowRight", code: "KeyF", ctrlKey: true, shiftKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "Linux" },
+      ),
+    );
+  });
 });

@@ -807,12 +807,53 @@ type EnvironmentUnavailableState = {
   readonly connection: EnvironmentConnectionPresentation;
 };
 
+const CHAT_VIEW_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set([
+  "chat.find",
+  "thread.copyReference",
+  "thread.settle",
+  "thread.pin",
+  "terminal.toggle",
+  "rightPanel.toggleMaximized",
+  "rightPanel.toggle",
+  "threadPanel.toggle",
+  "rightPanel.close",
+  "terminal.split",
+  "terminal.splitVertical",
+  "terminal.close",
+  "terminal.new",
+  "terminal.previous",
+  "terminal.next",
+  "diff.toggle",
+  "modelPicker.toggle",
+  "composer.increaseEffort",
+  "composer.decreaseEffort",
+  "composer.host",
+  "composer.effort",
+  "composer.mode",
+  "composer.workspace",
+  "composer.cycleHost",
+  "composer.branch",
+  "composer.previousWorktree",
+  "thread.steerQueuedMessage",
+  "thread.editQueuedMessage",
+  "thread.stop",
+]);
+
 function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
-  if (path.length === 0 && event.target) {
-    path.push(event.target);
+  if (path.length === 0) {
+    return event.target instanceof Element && event.target.closest(selector) !== null;
   }
-  return path.some((target) => target instanceof Element && target.closest(selector));
+  let lastElement: Element | null = null;
+  for (const target of path) {
+    if (!(target instanceof Element)) continue;
+    if (target.matches(selector)) return true;
+    lastElement = target;
+  }
+  // Real browser paths end at the root element (`parentElement === null`); truncated mocks fall back to `closest`.
+  return lastElement !== null && lastElement.parentElement !== null
+    ? lastElement.closest(selector) !== null
+    : false;
 }
 
 const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
@@ -824,10 +865,11 @@ const SECRET_REQUEST_SELECTOR = '[data-v2-item-type="secret_request"]';
  */
 function shouldRedirectInputToComposer(event: Event): boolean {
   if (event.defaultPrevented) return false;
+  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
   // Near a pending secret request, input is meant for its private field: it
   // must never land in the composer draft, which is persisted and sent.
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
-  if (eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR)) return false;
+  if (eventPathContainsSelector(event, '[role="alertdialog"]')) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
   if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
   return true;
@@ -8462,24 +8504,21 @@ export default function ChatView(props: ChatViewProps) {
       if (event.defaultPrevented && terminalFocusOwner === null) {
         return;
       }
-      const shortcutContext = getShortcutContext(event.target);
+      let cachedShortcutContext: ReturnType<typeof getShortcutContext> | undefined;
+      const readShortcutContext = () => {
+        if (cachedShortcutContext === undefined) {
+          cachedShortcutContext = getShortcutContext(event.target);
+        }
+        return cachedShortcutContext;
+      };
 
-      if (
-        event.target instanceof Element &&
-        event.target.closest('[role="alertdialog"]') !== null
-      ) {
-        resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
-          context: shortcutContext,
-        });
-        return;
-      }
-
-      if (
-        !shortcutContext.terminalFocus &&
-        !shortcutContext.modelPickerOpen &&
-        shouldTypeToFocusComposer(event)
-      ) {
-        if (composerRef.current?.insertTextAtEnd(event.key)) {
+      if (shouldTypeToFocusComposer(event)) {
+        const shortcutContext = readShortcutContext();
+        if (
+          !shortcutContext.terminalFocus &&
+          !shortcutContext.modelPickerOpen &&
+          composerRef.current?.insertTextAtEnd(event.key)
+        ) {
           event.preventDefault();
           event.stopPropagation();
           return;
@@ -8487,7 +8526,13 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       const command = resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
-        context: shortcutContext,
+        matchCommand:
+          scriptKeybindings.length === 0
+            ? (candidate) => CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate)
+            : (candidate) =>
+                CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate) ||
+                projectScriptIdFromCommand(candidate) !== null,
+        readContext: readShortcutContext,
       });
       if (!command) return;
       const isRightPanelShortcut =

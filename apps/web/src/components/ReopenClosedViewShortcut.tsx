@@ -143,21 +143,27 @@ export function ReopenClosedViewShortcut() {
       if (
         event.defaultPrevented ||
         isCommandPaletteOpen() ||
-        useClosedViewStore.getState().entries.length === 0 ||
-        (event.target instanceof HTMLElement && event.target.closest("[data-keybinding-capture]"))
+        useClosedViewStore.getState().entries.length === 0
       )
         return;
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) => candidate === "view.reopenClosed",
+        readContext: () => ({
           terminalFocus: isTerminalFocused(),
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
-        },
+        }),
       });
       if (command !== "view.reopenClosed") return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("[data-keybinding-capture]")
+      ) {
+        return;
+      }
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();

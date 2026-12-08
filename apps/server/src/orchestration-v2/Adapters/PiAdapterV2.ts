@@ -5063,6 +5063,8 @@ export function makePiAdapterV2(
         get providerSession() {
           return sessionEntity;
         },
+        canResumeAfterRestart: true,
+        backgroundTasksEndWithProcess: true,
         events: Stream.fromQueue(events),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;

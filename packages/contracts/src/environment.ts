@@ -234,6 +234,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   linkPairingForLink: Schema.optionalKey(Schema.Boolean),
   /** Server can import a thread from a linked environment. */
   threadImport: Schema.optionalKey(Schema.Boolean),
+  /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
+  wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
 export type ExecutionEnvironmentCapabilities = typeof ExecutionEnvironmentCapabilities.Type;
 

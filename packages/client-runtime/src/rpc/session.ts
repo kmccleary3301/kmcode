@@ -4,12 +4,23 @@ import {
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  DEFAULT_SOCKET_ACK_WINDOW,
+  joinSocketFrameParts,
+  SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_BYTE_WINDOWED_STREAMS,
+  SOCKET_FRAME_PARTS_QUERY_PARAM,
+} from "@t3tools/shared/socketFrameParts";
+import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
+import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -43,6 +54,143 @@ import {
 import { environmentMismatchError } from "../connection/errors.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
+const DEFAULT_PING_INTERVAL = Duration.seconds(5);
+const PING_TIMEOUT_DURATION = Duration.seconds(15);
+const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
+const SYNTHETIC_PONG_FRAME = '{"_tag":"Pong"}';
+
+const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
+const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
+
+function resolveAckWindow(advertised: number | undefined): number {
+  if (advertised === undefined) return 1;
+  return Math.max(1, Math.min(Math.floor(advertised), DEFAULT_SOCKET_ACK_WINDOW));
+}
+
+function withIdleOnlyClientPings(
+  socket: Socket.Socket,
+  clock: Clock.Clock,
+  options: {
+    readonly pingInterval: Duration.Duration;
+    readonly pingTimeout: Duration.Duration;
+    readonly onPingTimeout: () => void;
+  },
+): Socket.Socket {
+  const intervalMillis = Duration.toMillis(options.pingInterval);
+  const timeoutMillis = Duration.toMillis(options.pingTimeout);
+  if (!Number.isFinite(intervalMillis) || intervalMillis <= 0 || !Number.isFinite(timeoutMillis)) {
+    return socket;
+  }
+  const intervalNanos = Duration.toNanosUnsafe(options.pingInterval);
+  const timeoutNanos = Duration.toNanosUnsafe(options.pingTimeout);
+  const probeReplyWindowNanos = minBigInt(intervalNanos, timeoutNanos);
+  // Effect 4.0.1's RpcClient.makeProtocolSocket runs an internal 5s pinger that
+  // cannot be disabled; intercept its Ping frames on the writer and satisfy it
+  // locally with a synthetic Pong so real wire pings and timeout are owned here.
+  const pendingInternalPong = Latch.makeUnsafe();
+
+  return Socket.make({
+    reader: Effect.gen(function* () {
+      const reader = yield* socket.reader;
+      const writer = yield* socket.writer;
+      const timedOut = yield* Deferred.make<never, Socket.SocketError>();
+      let lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+      let firstPingSentNanos: bigint | undefined;
+      let lastPingSentNanos: bigint | undefined;
+
+      // Only arm ping timeout once a Ping frame is actually sent, so suppressed
+      // ticks or background-tab timer throttling never time out an unprobed socket.
+      const pingLoop = Effect.gen(function* () {
+        for (;;) {
+          const now = clock.monotonicTimeNanosUnsafe();
+          if (firstPingSentNanos !== undefined) {
+            const timeoutAt = maxBigInt(
+              lastInboundNanos + timeoutNanos,
+              firstPingSentNanos + probeReplyWindowNanos,
+            );
+            if (now >= timeoutAt) {
+              yield* Deferred.fail(
+                timedOut,
+                new Socket.SocketError({
+                  reason: new Socket.SocketReadError({
+                    cause: new Error("ping timeout"),
+                  }),
+                }),
+              );
+              return;
+            }
+            const nextPingAt = (lastPingSentNanos ?? firstPingSentNanos) + intervalNanos;
+            if (now >= nextPingAt) {
+              lastPingSentNanos = now;
+              yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+              continue;
+            }
+            yield* Effect.sleep(Duration.nanos(minBigInt(timeoutAt, nextPingAt) - now));
+            continue;
+          }
+
+          const nextPingAt = lastInboundNanos + intervalNanos;
+          if (now < nextPingAt) {
+            yield* Effect.sleep(Duration.nanos(nextPingAt - now));
+            continue;
+          }
+          firstPingSentNanos = now;
+          lastPingSentNanos = now;
+          yield* writer.write(CLIENT_PING_FRAME).pipe(Effect.ignore);
+        }
+      });
+
+      yield* Effect.forkScoped(pingLoop);
+
+      const consumeSyntheticPong = pendingInternalPong.await.pipe(
+        Effect.map((): Arr.NonEmptyReadonlyArray<string | Uint8Array> => {
+          pendingInternalPong.closeUnsafe();
+          return [SYNTHETIC_PONG_FRAME];
+        }),
+      );
+      const awaitTimeout = Deferred.await(timedOut).pipe(
+        Effect.tapError(() => Effect.sync(options.onPingTimeout)),
+      );
+
+      return {
+        upgrade: reader.upgrade,
+        pull: Effect.suspend(() => {
+          if (Deferred.isDoneUnsafe(timedOut)) {
+            return awaitTimeout;
+          }
+          return Effect.raceFirst(
+            Effect.raceFirst(
+              Effect.tap(reader.pull, () =>
+                Effect.sync(() => {
+                  lastInboundNanos = clock.monotonicTimeNanosUnsafe();
+                  firstPingSentNanos = undefined;
+                  lastPingSentNanos = undefined;
+                }),
+              ),
+              consumeSyntheticPong,
+            ),
+            awaitTimeout,
+          );
+        }),
+      };
+    }),
+    writer: Effect.map(socket.writer, (writer) => ({
+      write: (chunk) =>
+        chunk === CLIENT_PING_FRAME
+          ? Effect.sync(() => {
+              pendingInternalPong.openUnsafe();
+            })
+          : writer.write(chunk),
+      writeAll: (chunks) => {
+        const filtered = chunks.filter((chunk) => chunk !== CLIENT_PING_FRAME);
+        if (filtered.length !== chunks.length) {
+          pendingInternalPong.openUnsafe();
+        }
+        return filtered.length === 0 ? Effect.void : writer.writeAll(filtered);
+      },
+    })),
+  });
+}
 
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
@@ -61,6 +209,7 @@ export interface RpcSessionOptions {
   readonly hostPressure?: boolean;
   /** This client answers /usage-limits itself, so the server may advertise it. */
   readonly usageLimitsCommand?: boolean;
+  readonly pingInterval?: Duration.Input;
 }
 
 export class RpcSessionFactory extends Context.Service<
@@ -166,6 +315,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ...(options.hostPressure === true ? { hostPressure: true } : {}),
     ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
   };
+  const pingInterval =
+    options.pingInterval === undefined
+      ? DEFAULT_PING_INTERVAL
+      : Duration.fromInputUnsafe(options.pingInterval);
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const networkHint =
@@ -180,38 +333,134 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     const disconnected = yield* Deferred.make<never, ConnectionTransientError>();
     // Set when the socket closes because pongs stopped, so the failure says so
     // instead of looking like the server closed the connection.
-    const pingTimedOut = yield* Ref.make(false);
+    let pingTimedOut = false;
+    let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
+    const byteWindowedRequests = new Set<string>();
+    const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
-      onPingTimeout: Ref.set(pingTimedOut, true),
-      onDisconnect: Effect.all([Deferred.isDone(connected), Ref.get(pingTimedOut)]).pipe(
-        Effect.flatMap(([wasConnected, timedOut]) =>
-          Deferred.fail(
-            disconnected,
-            new ConnectionTransientErrorClass({
-              reason: "transport",
-              detail: `${
-                !wasConnected
-                  ? `${connection.label} could not establish a WebSocket connection.`
-                  : timedOut
-                    ? `${connection.label} stopped responding.`
-                    : `${connection.label} disconnected.`
-              }${networkHint}`,
-            }),
-          ),
-        ),
-        Effect.asVoid,
-      ),
+      onPingTimeout: Effect.sync(() => {
+        pingTimedOut = true;
+      }),
+      onDisconnect: Effect.suspend(() => {
+        byteWindowedRequests.clear();
+        ackedChunksByRequest.clear();
+        const wasConnected = Deferred.isDoneUnsafe(connected);
+        return Deferred.fail(
+          disconnected,
+          new ConnectionTransientErrorClass({
+            reason: "transport",
+            detail: `${
+              !wasConnected
+                ? `${connection.label} could not establish a WebSocket connection.`
+                : pingTimedOut
+                  ? `${connection.label} stopped responding.`
+                  : `${connection.label} disconnected.`
+            }${networkHint}`,
+          }),
+        );
+      }).pipe(Effect.asVoid),
     });
-    const layerSocket = Socket.layerWebSocket(connection.socketUrl, {
-      openTimeout: SOCKET_OPEN_TIMEOUT,
-    }).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)));
+    const socketUrl = new URL(connection.socketUrl);
+    socketUrl.searchParams.set(SOCKET_FRAME_PARTS_QUERY_PARAM, "1");
+    socketUrl.searchParams.set(SOCKET_ACK_WINDOW_QUERY_PARAM, String(DEFAULT_SOCKET_ACK_WINDOW));
+    const layerSocket = Layer.effect(
+      Socket.Socket,
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const socket = joinSocketFrameParts(yield* Effect.service(Socket.Socket));
+        return withIdleOnlyClientPings(socket, clock, {
+          pingInterval,
+          pingTimeout: PING_TIMEOUT_DURATION,
+          onPingTimeout: () => {
+            pingTimedOut = true;
+          },
+        });
+      }),
+    ).pipe(
+      Layer.provide(
+        Socket.layerWebSocket(socketUrl.toString(), {
+          openTimeout: SOCKET_OPEN_TIMEOUT,
+        }).pipe(Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor))),
+      ),
+    );
     const layerProtocol = Layer.effect(
       RpcClient.Protocol,
       RpcClient.makeProtocolSocket({
         retryTransientErrors: false,
         retryPolicy: Schedule.recurs(0),
-      }),
+      }).pipe(
+        Effect.map((protocol) => ({
+          ...protocol,
+          run: (clientId, handle) =>
+            protocol.run(clientId, (message) =>
+              Effect.suspend(() => {
+                if (message._tag === "Chunk") {
+                  const id = String(message.requestId);
+                  if (!byteWindowedRequests.has(id) && !ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
+                  }
+                } else if (message._tag === "Exit") {
+                  const id = String(message.requestId);
+                  byteWindowedRequests.delete(id);
+                  ackedChunksByRequest.delete(id);
+                } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
+                  byteWindowedRequests.clear();
+                  ackedChunksByRequest.clear();
+                }
+                return handle(message);
+              }),
+            ),
+          send: (clientId, request, transferables) =>
+            Effect.suspend(() => {
+              if (request._tag === "Request") {
+                const id = String(request.id);
+                if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
+                  byteWindowedRequests.add(id);
+                }
+                return protocol.send(clientId, request, transferables).pipe(
+                  Effect.onError(() =>
+                    Effect.sync(() => {
+                      byteWindowedRequests.delete(id);
+                      ackedChunksByRequest.delete(id);
+                    }),
+                  ),
+                );
+              }
+              if (request._tag === "Interrupt") {
+                const id = String(request.requestId);
+                byteWindowedRequests.delete(id);
+                ackedChunksByRequest.delete(id);
+              }
+              if (Deferred.isDoneUnsafe(disconnected)) {
+                return Effect.void;
+              }
+              if (request._tag === "Ack") {
+                const id = String(request.requestId);
+                if (byteWindowedRequests.has(id)) {
+                  return protocol.send(clientId, request, transferables);
+                }
+                if (effectiveAckWindow <= 1) {
+                  if (ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
+                  }
+                  return protocol.send(clientId, request, transferables);
+                }
+                const ackedChunks = ackedChunksByRequest.get(id);
+                if (ackedChunks === undefined) {
+                  return Effect.void;
+                }
+                const nextAckedChunks = ackedChunks + 1;
+                if (nextAckedChunks < effectiveAckWindow) {
+                  ackedChunksByRequest.set(id, nextAckedChunks);
+                  return Effect.void;
+                }
+                ackedChunksByRequest.set(id, 0);
+              }
+              return protocol.send(clientId, request, transferables);
+            }),
+        })),
+      ),
     ).pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -239,6 +488,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
+          const isInitialConfig =
+            event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (isInitialConfig) {
+            effectiveAckWindow = resolveAckWindow(
+              event.config.environment.capabilities.wsAckWindow,
+            );
+          }
           const buffered = yield* Ref.modify(serverConfigState, (current) => {
             const projection = applyServerConfigProjection(
               Option.map(current, (state) => state.projection),

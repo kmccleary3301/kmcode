@@ -401,7 +401,9 @@ const readOtlpTracesBodyJson = Effect.fnUntraced(function* (
 ) {
   const encoding = request.headers["content-encoding"]?.trim().toLowerCase();
   if (encoding !== undefined && encoding !== "" && encoding !== "identity" && encoding !== "gzip") {
-    return yield* new OtlpTracesInvalidBodyError({ cause: `Unsupported content-encoding: ${encoding}` });
+    return yield* new OtlpTracesInvalidBodyError({
+      cause: `Unsupported content-encoding: ${encoding}`,
+    });
   }
   const raw = new Uint8Array(yield* request.arrayBuffer);
   let jsonBytes: Uint8Array;

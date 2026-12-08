@@ -100,26 +100,26 @@ describe("browser trace export", () => {
     const layerApp = ServerHttp.layerOtlpTracesProxyRoute.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
-        ServerConfig.layerTest(process.cwd(), { prefix: "http-trace-gzip-test-" }),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-          authenticateHttpRequest: () =>
-            Effect.succeed({
-              sessionId: AuthSessionId.make("otlp-test"),
-              subject: "otlp-test",
-              method: "bearer-access-token" as const,
-              scopes: [AuthOrchestrationOperateScope],
-            }),
-        }),
-        Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({
-          record: (records) =>
-            Effect.sync(() => {
-              names.push(...records.map((record) => record.name));
-            }),
-        }),
-        Layer.succeed(
-          HttpClient.HttpClient,
-          HttpClient.make(() => Effect.die("unexpected forward")),
-        ),
+          ServerConfig.layerTest(process.cwd(), { prefix: "http-trace-gzip-test-" }),
+          Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+            authenticateHttpRequest: () =>
+              Effect.succeed({
+                sessionId: AuthSessionId.make("otlp-test"),
+                subject: "otlp-test",
+                method: "bearer-access-token" as const,
+                scopes: [AuthOrchestrationOperateScope],
+              }),
+          }),
+          Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({
+            record: (records) =>
+              Effect.sync(() => {
+                names.push(...records.map((record) => record.name));
+              }),
+          }),
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make(() => Effect.die("unexpected forward")),
+          ),
           OtlpSerialization.layerJson,
         ),
       ),

@@ -48,7 +48,7 @@ export function splitSocketFrame(
   const parts: Array<string> = [];
   let start = 0;
   let bytes = PART_PREFIX.length;
-  for (let index = 0; index < frame.length; ) {
+  for (let index = 0; index < frame.length;) {
     const code = frame.charCodeAt(index);
     const pair = isSurrogatePairAt(frame, index, code);
     const size = pair ? 4 : code < 0x80 ? 1 : code < 0x800 ? 2 : 3;

@@ -489,7 +489,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const subscribe = lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
-      Stream.filter((reported): reported is ReadonlyArray<ReportedEndpoint> => reported !== undefined),
+      Stream.filter(
+        (reported): reported is ReadonlyArray<ReportedEndpoint> => reported !== undefined,
+      ),
       Stream.runForEach((reported) =>
         applyReport(reported, { requestUpgrade: true, requestHttpOriginCheck: false }),
       ),
@@ -807,9 +809,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const scope = yield* Scope.make();
     // Progress is not published, so the live session stays the one on screen.
     const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
-      progress.stage === "synchronizing"
-        ? Ref.set(replacementSocketOpened, true)
-        : Effect.void,
+      progress.stage === "synchronizing" ? Ref.set(replacementSocketOpened, true) : Effect.void,
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
       Scope.provide(scope),

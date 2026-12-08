@@ -114,7 +114,9 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
   );
   const client = HttpClient.makeWith(
     (requestEffect) =>
-      uploadLock.withPermits(1)(Effect.flatMap(requestEffect, (request) => baseClient.execute(request))),
+      uploadLock.withPermits(1)(
+        Effect.flatMap(requestEffect, (request) => baseClient.execute(request)),
+      ),
     Effect.succeed,
   );
   const otlp = yield* OtlpTracer.make({

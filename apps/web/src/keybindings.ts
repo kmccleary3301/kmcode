@@ -213,7 +213,9 @@ export function resolveShortcutCommand(
     matchCommand &&
     !candidates.some((index) => {
       const binding = keybindings[index];
-      return binding !== undefined && matchCommand(binding.command) && matchesEvent(binding.shortcut);
+      return (
+        binding !== undefined && matchCommand(binding.command) && matchesEvent(binding.shortcut)
+      );
     })
   ) {
     return null;
@@ -413,8 +415,7 @@ export function isTerminalCycleShortcut(
 ): boolean {
   const command = resolveShortcutCommand(event, keybindings, {
     ...options,
-    matchCommand: (candidate) =>
-      candidate === "terminal.previous" || candidate === "terminal.next",
+    matchCommand: (candidate) => candidate === "terminal.previous" || candidate === "terminal.next",
   });
   return command === "terminal.previous" || command === "terminal.next";
 }

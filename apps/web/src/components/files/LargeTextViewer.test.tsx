@@ -164,7 +164,11 @@ describe("LargeTextViewer", () => {
 
     await act(async () => {
       renderer = create(
-        <LargeTextViewer src="https://environment.test/huge.log" name="huge.log" delimiter={null} />,
+        <LargeTextViewer
+          src="https://environment.test/huge.log"
+          name="huge.log"
+          delimiter={null}
+        />,
       );
     });
 

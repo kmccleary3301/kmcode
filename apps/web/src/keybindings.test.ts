@@ -1783,7 +1783,11 @@ describe("Usage shortcuts", () => {
       }),
     );
     assert.isFalse(
-      isDiffToggleShortcut(event({ key: "k", metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, options),
+      isDiffToggleShortcut(
+        event({ key: "k", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        options,
+      ),
     );
     assert.strictEqual(reads, 0);
 

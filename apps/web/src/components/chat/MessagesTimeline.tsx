@@ -5920,21 +5920,21 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
           >
             <Suspense fallback={null}>
               <UserMessageReviewCommentCard
-              comment={{
-                id: record.contextId,
-                sectionId: record.sectionId,
-                sectionTitle: record.sectionTitle,
-                filePath: record.filePath,
-                startIndex: record.startIndex,
-                endIndex: record.endIndex,
-                rangeLabel: record.rangeLabel,
-                text: record.text,
-                diff: record.diff,
-                ...(record.fenceLanguage !== undefined
-                  ? { fenceLanguage: record.fenceLanguage }
-                  : {}),
-                ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
-              }}
+                comment={{
+                  id: record.contextId,
+                  sectionId: record.sectionId,
+                  sectionTitle: record.sectionTitle,
+                  filePath: record.filePath,
+                  startIndex: record.startIndex,
+                  endIndex: record.endIndex,
+                  rangeLabel: record.rangeLabel,
+                  text: record.text,
+                  diff: record.diff,
+                  ...(record.fenceLanguage !== undefined
+                    ? { fenceLanguage: record.fenceLanguage }
+                    : {}),
+                  ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
+                }}
               />
             </Suspense>
           </UserMessageContextPopover>

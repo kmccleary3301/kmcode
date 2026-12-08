@@ -9,6 +9,16 @@ import {
   trackRequiredChunkLoad,
 } from "./chunkReloadGuard";
 
+function createDeferredVoid() {
+  let resolve: () => void = () => {};
+  let reject: (reason?: unknown) => void = () => {};
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function createStorageStub(): Storage {
   const store = new Map<string, string>();
   return {
@@ -87,7 +97,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
-      const deferred = Promise.withResolvers<void>();
+      const deferred = createDeferredVoid();
       preloadChunk(() => deferred.promise);
 
       const error = new TypeError("Failed to fetch dynamically imported module: hover.js");
@@ -117,7 +127,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
-      const speculative = Promise.withResolvers<void>();
+      const speculative = createDeferredVoid();
       preloadChunk(() => speculative.promise);
 
       const unrelatedError = new TypeError("Failed to fetch dynamically imported module: diff.js");
@@ -139,7 +149,7 @@ describe("preloadChunk and trackRequiredChunkLoad", () => {
     vi.useFakeTimers();
     const { page, reload } = stubWindowWithGuard();
     try {
-      const shared = Promise.withResolvers<void>();
+      const shared = createDeferredVoid();
       preloadChunk(() => shared.promise);
       const requiredPromise = trackRequiredChunkLoad(() => shared.promise).catch(() => {});
 

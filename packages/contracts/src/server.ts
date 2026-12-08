@@ -23,7 +23,11 @@ import {
   ResolvedKeybindingsConfig,
 } from "./keybindings.ts";
 import { EditorId, FileManagerRevealKind, RemoteOpenTarget } from "./editor.ts";
-import { ModelCapabilities } from "./model.ts";
+import {
+  ModelCapabilities,
+  ModelCapabilityProfiles,
+  type ProviderOptionDescriptor,
+} from "./model.ts";
 import { RuntimeMode } from "./providerPolicy.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 import { ServerProviderUsageLimits, UsageLimitSourceSnapshots } from "./providerUsageLimits.ts";
@@ -314,6 +318,209 @@ export const ServerProvider = Schema.Struct({
   updateState: Schema.optionalKey(ServerProviderUpdateState),
 });
 export type ServerProvider = typeof ServerProvider.Type;
+
+/** A provider without the lists that equal the ones its reader already holds. */
+export const ServerProviderDelta = ServerProvider.mapFields((fields) => ({
+  ...fields,
+  models: Schema.optionalKey(fields.models),
+  // Declared again without the decoding default, which would read as a change to an empty list.
+  slashCommands: Schema.optionalKey(Schema.Array(ServerProviderSlashCommand)),
+  skills: Schema.optionalKey(Schema.Array(ServerProviderSkill)),
+}));
+export type ServerProviderDelta = typeof ServerProviderDelta.Type;
+
+const sameJson = (left: unknown, right: unknown) =>
+  left === right || JSON.stringify(left) === JSON.stringify(right);
+
+/** Leaves each provider's models, slash commands, and skills out when `previous` has the same. */
+export function serverProviderDeltas(
+  previous: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+): ServerProviderDelta[] {
+  const held = new Map(previous.map((provider) => [provider.instanceId, provider]));
+  return next.map((provider) => {
+    const base = held.get(provider.instanceId);
+    if (base === undefined) return provider;
+    const { models, slashCommands, skills, ...rest } = provider;
+    return {
+      ...rest,
+      ...(sameJson(base.models, models) ? {} : { models }),
+      ...(sameJson(base.slashCommands, slashCommands) ? {} : { slashCommands }),
+      ...(sameJson(base.skills, skills) ? {} : { skills }),
+    };
+  });
+}
+
+/** Rebuilds the provider list `serverProviderDeltas` was made from. */
+export function applyServerProviderDeltas(
+  previous: ReadonlyArray<ServerProvider>,
+  deltas: ReadonlyArray<ServerProviderDelta>,
+): ServerProvider[] {
+  const held = new Map(previous.map((provider) => [provider.instanceId, provider]));
+  return deltas.flatMap((delta) => {
+    const base = held.get(delta.instanceId);
+    const models = delta.models ?? base?.models;
+    const slashCommands = delta.slashCommands ?? base?.slashCommands;
+    const skills = delta.skills ?? base?.skills;
+    // A list this reader never held cannot be rebuilt; drop the provider like an unreadable one.
+    return models && slashCommands && skills ? [{ ...delta, models, slashCommands, skills }] : [];
+  });
+}
+
+type ProviderWithModelCatalog = {
+  readonly models?: ReadonlyArray<ServerProviderModel>;
+  readonly workspaceSnapshots?: ReadonlyArray<{
+    readonly models?: ReadonlyArray<ServerProviderModel>;
+  }>;
+};
+
+/**
+ * Pulls repeated `capabilities.optionDescriptors` lists into a `modelCapabilityProfiles` table and
+ * replaces each repeated inline array with an `optionProfileId` pointer. One-off descriptor lists
+ * stay inline so small payloads do not pay for a lookup table.
+ */
+export function compactProviderModelCapabilities<T extends ProviderWithModelCatalog>(
+  providers: ReadonlyArray<T>,
+): {
+  readonly providers: ReadonlyArray<T>;
+  readonly modelCapabilityProfiles?: ModelCapabilityProfiles;
+} {
+  const counts = new Map<string, number>();
+  const descriptorsByKey = new Map<string, ReadonlyArray<ProviderOptionDescriptor>>();
+  const visitModels = (models: ReadonlyArray<ServerProviderModel> | undefined) => {
+    if (models === undefined) return;
+    for (const model of models) {
+      const descriptors = model.capabilities?.optionDescriptors;
+      if (descriptors === undefined || descriptors.length === 0) continue;
+      const key = JSON.stringify(descriptors);
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (!descriptorsByKey.has(key)) descriptorsByKey.set(key, descriptors);
+    }
+  };
+  for (const provider of providers) {
+    visitModels(provider.models);
+    if (provider.workspaceSnapshots !== undefined) {
+      for (const snapshot of provider.workspaceSnapshots) {
+        visitModels(snapshot.models);
+      }
+    }
+  }
+  const profileIdByKey = new Map<string, string>();
+  const profiles: Record<string, ReadonlyArray<ProviderOptionDescriptor>> = {};
+  let nextProfileIndex = 0;
+  for (const [key, count] of counts) {
+    if (count < 2) continue;
+    const descriptors = descriptorsByKey.get(key);
+    if (descriptors === undefined) continue;
+    const profileId = `p${nextProfileIndex}`;
+    nextProfileIndex += 1;
+    profileIdByKey.set(key, profileId);
+    profiles[profileId] = descriptors;
+  }
+  if (nextProfileIndex === 0) {
+    return { providers };
+  }
+  const compactModels = (
+    models: ReadonlyArray<ServerProviderModel>,
+  ): ReadonlyArray<ServerProviderModel> => {
+    let changed = false;
+    const next = models.map((model) => {
+      const capabilities = model.capabilities;
+      const descriptors = capabilities?.optionDescriptors;
+      if (capabilities === null || capabilities === undefined || descriptors === undefined || descriptors.length === 0) {
+        return model;
+      }
+      const profileId = profileIdByKey.get(JSON.stringify(descriptors));
+      if (profileId === undefined) return model;
+      changed = true;
+      const { optionDescriptors: _omitted, ...restCapabilities } = capabilities;
+      return {
+        ...model,
+        capabilities: {
+          ...restCapabilities,
+          optionProfileId: profileId,
+        },
+      };
+    });
+    return changed ? next : models;
+  };
+  const compactedProviders = providers.map((provider) => {
+    const nextModels = provider.models === undefined ? undefined : compactModels(provider.models);
+    let snapshotsChanged = false;
+    const nextSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
+      if (snapshot.models === undefined) return snapshot;
+      const compactedSnapshotModels = compactModels(snapshot.models);
+      if (compactedSnapshotModels === snapshot.models) return snapshot;
+      snapshotsChanged = true;
+      return { ...snapshot, models: compactedSnapshotModels };
+    });
+    if (nextModels === provider.models && !snapshotsChanged) return provider;
+    return {
+      ...provider,
+      ...(nextModels !== undefined ? { models: nextModels } : {}),
+      ...(snapshotsChanged && nextSnapshots !== undefined
+        ? { workspaceSnapshots: nextSnapshots }
+        : {}),
+    };
+  });
+  return {
+    providers: compactedProviders,
+    modelCapabilityProfiles: profiles,
+  };
+}
+
+/** Restores inline `capabilities.optionDescriptors` from a `modelCapabilityProfiles` table. */
+export function expandProviderModelCapabilities<T extends ProviderWithModelCatalog>(
+  providers: ReadonlyArray<T>,
+  profiles: ModelCapabilityProfiles | undefined,
+): ReadonlyArray<T> {
+  if (profiles === undefined) return providers;
+  const expandModels = (
+    models: ReadonlyArray<ServerProviderModel>,
+  ): ReadonlyArray<ServerProviderModel> => {
+    let changed = false;
+    const next = models.map((model) => {
+      const capabilities = model.capabilities;
+      const profileId = capabilities?.optionProfileId;
+      if (capabilities === null || capabilities === undefined || profileId === undefined) {
+        return model;
+      }
+      changed = true;
+      const { optionProfileId: _profileId, ...restCapabilities } = capabilities;
+      const descriptors = Object.hasOwn(profiles, profileId) ? profiles[profileId] : undefined;
+      return {
+        ...model,
+        capabilities:
+          descriptors !== undefined
+            ? { ...restCapabilities, optionDescriptors: descriptors }
+            : restCapabilities,
+      };
+    });
+    return changed ? next : models;
+  };
+  let anyProviderChanged = false;
+  const expanded = providers.map((provider) => {
+    const nextModels = provider.models === undefined ? undefined : expandModels(provider.models);
+    let snapshotsChanged = false;
+    const nextSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
+      if (snapshot.models === undefined) return snapshot;
+      const expandedSnapshotModels = expandModels(snapshot.models);
+      if (expandedSnapshotModels === snapshot.models) return snapshot;
+      snapshotsChanged = true;
+      return { ...snapshot, models: expandedSnapshotModels };
+    });
+    if (nextModels === provider.models && !snapshotsChanged) return provider;
+    anyProviderChanged = true;
+    return {
+      ...provider,
+      ...(nextModels !== undefined ? { models: nextModels } : {}),
+      ...(snapshotsChanged && nextSnapshots !== undefined
+        ? { workspaceSnapshots: nextSnapshots }
+        : {}),
+    };
+  });
+  return anyProviderChanged ? expanded : providers;
+}
 
 // Provider status kinds grow over time (ServerProviderState,
 // ServerProviderAuthStatus, ServerProviderVersionAdvisoryStatus,
@@ -720,6 +927,21 @@ export const ServerConfig = Schema.Struct({
 });
 export type ServerConfig = typeof ServerConfig.Type;
 
+/** The snapshot a client that asked for a compact encoding gets, as a `compactSnapshot` event. */
+export const CompactServerConfig = ServerConfig.mapFields((fields) => ({
+  ...fields,
+  modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
+}));
+export type CompactServerConfig = typeof CompactServerConfig.Type;
+
+export function expandCompactServerConfig(config: CompactServerConfig): ServerConfig {
+  const { modelCapabilityProfiles, providers, ...rest } = config;
+  return {
+    ...rest,
+    providers: expandProviderModelCapabilities(providers, modelCapabilityProfiles),
+  };
+}
+
 /**
  * The machine an environment should be drawn as: the user's pick, else what
  * the server detected, else a generic server. Settings only exist once
@@ -779,8 +1001,17 @@ export type ServerConfigKeybindingsUpdatedPayload =
 
 export const ServerConfigProviderStatusesPayload = Schema.Struct({
   providers: ServerProviders,
+  modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
 });
 export type ServerConfigProviderStatusesPayload = typeof ServerConfigProviderStatusesPayload.Type;
+
+export const ServerConfigProviderStatusDeltasPayload = Schema.Struct({
+  /** Every provider in order, as `serverProviderDeltas` from the list this client last received. */
+  providers: ForwardCompatibleArray(ServerProviderDelta),
+  modelCapabilityProfiles: Schema.optionalKey(ModelCapabilityProfiles),
+});
+export type ServerConfigProviderStatusDeltasPayload =
+  typeof ServerConfigProviderStatusDeltasPayload.Type;
 
 export const ServerConfigSettingsUpdatedPayload = Schema.Struct({
   settings: ServerSettings,
@@ -793,6 +1024,14 @@ export const ServerConfigStreamSnapshotEvent = Schema.Struct({
   config: ServerConfig,
 });
 export type ServerConfigStreamSnapshotEvent = typeof ServerConfigStreamSnapshotEvent.Type;
+
+export const ServerConfigStreamCompactSnapshotEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("compactSnapshot"),
+  config: CompactServerConfig,
+});
+export type ServerConfigStreamCompactSnapshotEvent =
+  typeof ServerConfigStreamCompactSnapshotEvent.Type;
 
 export const ServerConfigStreamKeybindingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
@@ -809,6 +1048,14 @@ export const ServerConfigStreamProviderStatusesEvent = Schema.Struct({
 });
 export type ServerConfigStreamProviderStatusesEvent =
   typeof ServerConfigStreamProviderStatusesEvent.Type;
+
+export const ServerConfigStreamProviderStatusDeltasEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("providerStatusDeltas"),
+  payload: ServerConfigProviderStatusDeltasPayload,
+});
+export type ServerConfigStreamProviderStatusDeltasEvent =
+  typeof ServerConfigStreamProviderStatusDeltasEvent.Type;
 
 export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
   version: Schema.Literal(1),
@@ -858,8 +1105,10 @@ export type ServerConfigStreamHostPressureUpdatedEvent =
 
 export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamSnapshotEvent,
+  ServerConfigStreamCompactSnapshotEvent,
   ServerConfigStreamKeybindingsUpdatedEvent,
   ServerConfigStreamProviderStatusesEvent,
+  ServerConfigStreamProviderStatusDeltasEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,

@@ -56,6 +56,7 @@ import { followStreamInEnvironment } from "./runtime.ts";
 import type { EnvironmentHostHealthObservation } from "../connection/presentation.ts";
 import {
   applyServerConfigProjection,
+  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
@@ -374,6 +375,8 @@ export interface ServerConfigSubscriptionOptions {
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
+  readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
 }
 
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
@@ -450,10 +453,15 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+      ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
-          const next = applyServerConfigProjection(yield* SubscriptionRef.get(state), event);
+          const next = applyServerConfigProjection(
+            yield* SubscriptionRef.get(state),
+            expandServerConfigStreamEvent(event),
+          );
           if (Option.isNone(next)) {
             return;
           }
@@ -640,6 +648,8 @@ export function createServerEnvironmentAtoms<R, E>(
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
     readonly usageLimitsCommand?: boolean;
+    readonly providerStatusDeltas?: boolean;
+    readonly modelCapabilityProfiles?: boolean;
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
@@ -658,6 +668,8 @@ export function createServerEnvironmentAtoms<R, E>(
           ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
           ...(options.hostPressure === true ? { hostPressure: true } : {}),
           ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+          ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+          ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
         }),
       )
       .pipe(

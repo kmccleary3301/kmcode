@@ -48,6 +48,18 @@ class TestElement {
   getBoundingClientRect = () => rect(0, this.clientHeight);
   ownerDocument = {
     getSelection: () => null as TestSelection | null,
+    documentElement: {
+      attributes: new Map<string, string>(),
+      setAttribute(name: string, value: string) {
+        this.attributes.set(name, value);
+      },
+      removeAttribute(name: string) {
+        this.attributes.delete(name);
+      },
+      hasAttribute(name: string) {
+        return this.attributes.has(name);
+      },
+    },
   };
 
   contains(node: TestElement | null): boolean {
@@ -696,15 +708,24 @@ describe("assistant citation comment source lifecycle", () => {
     const first = source.mountComment();
     const second = source.mountComment();
     expect(source.commentHighlight()?.size).toBe(2);
+    expect(
+      source.root.ownerDocument.documentElement.hasAttribute("data-citation-comment-highlights"),
+    ).toBe(true);
 
     first.cleanup();
     first.cleanup();
 
     expect(source.commentHighlight()?.size).toBe(1);
     expect(source.commentHighlight()?.has(second.range)).toBe(true);
+    expect(
+      source.root.ownerDocument.documentElement.hasAttribute("data-citation-comment-highlights"),
+    ).toBe(true);
     expect(second.onUnavailable).not.toHaveBeenCalled();
     second.cleanup();
     expect(source.commentHighlight()).toBeUndefined();
+    expect(
+      source.root.ownerDocument.documentElement.hasAttribute("data-citation-comment-highlights"),
+    ).toBe(false);
   });
 
   it("does not delete a replacement highlight when an older editor closes", () => {

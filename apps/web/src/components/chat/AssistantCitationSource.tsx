@@ -17,6 +17,8 @@ const CITATION_HIGHLIGHT_OPACITY = "--assistant-citation-highlight-opacity";
 // Matches the comment-editing highlight strength in index.css.
 const CITATION_HIGHLIGHT_PEAK = 0.45;
 const COMMENT_HIGHLIGHT_NAME = "t3-assistant-citation-comment";
+/** On the root while a comment quote is painted; its `::highlight` rule matches only under it. */
+const COMMENT_HIGHLIGHT_MARKER = "data-citation-comment-highlights";
 
 /** Keep source text marked while its comment editor is open, without changing native selection. */
 export function observeAssistantCitationCommentSource({
@@ -30,6 +32,9 @@ export function observeAssistantCitationCommentSource({
 }): () => void {
   const { source, range, viewport } = anchor;
   const registry = typeof CSS !== "undefined" ? CSS.highlights : undefined;
+  const documentRoot =
+    source.ownerDocument?.documentElement ??
+    (typeof document !== "undefined" ? document.documentElement : null);
   let highlight: Highlight | null = null;
   let stopped = false;
   const observer = new MutationObserver((records) => {
@@ -45,6 +50,7 @@ export function observeAssistantCitationCommentSource({
     highlight.delete(range);
     if (highlight.size === 0 && registry?.get(COMMENT_HIGHLIGHT_NAME) === highlight) {
       registry.delete(COMMENT_HIGHLIGHT_NAME);
+      documentRoot?.removeAttribute(COMMENT_HIGHLIGHT_MARKER);
     }
   };
   const unavailable = () => {
@@ -79,7 +85,10 @@ export function observeAssistantCitationCommentSource({
     const existing = registry.get(COMMENT_HIGHLIGHT_NAME);
     highlight = existing ?? new Highlight();
     highlight.add(range);
-    if (!existing) registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+    if (!existing) {
+      registry.set(COMMENT_HIGHLIGHT_NAME, highlight);
+      documentRoot?.setAttribute(COMMENT_HIGHLIGHT_MARKER, "");
+    }
   }
   observer.observe(viewport, { childList: true, subtree: true, characterData: true });
   return dispose;

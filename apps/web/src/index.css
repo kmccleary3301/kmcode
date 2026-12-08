@@ -764,24 +764,31 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 }
 
 @layer base {
-  ::highlight(t3-assistant-citation) {
+  /* A bare ::highlight rule makes every element compute a highlight style each time it restyles,
+     such as a reply under the pointer during a scroll. Each rule here sits under a marker that its
+     feature sets only while it paints. */
+  /* The cited reply carries the marker and the animated opacity. */
+  [data-citation-highlighted]::highlight(t3-assistant-citation),
+  [data-citation-highlighted] ::highlight(t3-assistant-citation) {
     background-color: color-mix(
       in oklab,
       var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
       transparent
     );
   }
-  ::highlight(t3-assistant-citation-comment) {
+  :root[data-citation-comment-highlights] ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
-  ::highlight(t3-thread-find) {
+  [data-thread-find-highlights]::highlight(t3-thread-find),
+  [data-thread-find-highlights] ::highlight(t3-thread-find) {
     color: var(--app-theme-search-match-foreground, var(--color-foreground));
     background-color: var(
       --app-theme-search-match-background,
       oklch(0.826487 0.157967 78.604 / 0.3)
     );
   }
-  ::highlight(t3-thread-find-active) {
+  [data-thread-find-highlights]::highlight(t3-thread-find-active),
+  [data-thread-find-highlights] ::highlight(t3-thread-find-active) {
     color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
     background-color: var(
       --app-theme-search-match-active-background,

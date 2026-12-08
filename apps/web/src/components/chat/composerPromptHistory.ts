@@ -29,6 +29,14 @@ export interface ComposerPromptHistoryEntry {
   readonly prompt: string;
 }
 
+export interface ComposerPromptHistory {
+  readonly entries: ReadonlyArray<ComposerPromptHistoryEntry>;
+  readonly earlier: {
+    readonly cursor: string;
+    readonly load: () => Promise<void>;
+  } | null;
+}
+
 /**
  * Active recall. `entryId` is resolved against the current entries on every
  * step, so a server ack replacing an optimistic message or an older page
@@ -212,4 +220,102 @@ export function stepComposerPromptHistory(input: {
   const entry = entries[activeIndex + 1];
   if (!entry) return { position: null, prompt: "" };
   return { position: { entryId: entry.id, recalled: entry.prompt }, prompt: entry.prompt };
+}
+
+export interface ComposerPromptHistoryTargetPosition {
+  readonly targetKey: string;
+  readonly position: ComposerPromptHistoryPosition;
+}
+
+/**
+ * Handles ArrowUp / ArrowDown prompt history recall across paginated thread
+ * history. When ArrowUp reaches the oldest loaded prompt and earlier history
+ * exists, loads at most one earlier page per keypress and recalls once that
+ * page arrives — provided the user is still focused on the same composer
+ * target with an unchanged draft.
+ */
+export function navigateComposerPromptHistory(input: {
+  readonly direction: "backward" | "forward";
+  readonly event: Pick<
+    KeyboardEvent,
+    "shiftKey" | "altKey" | "metaKey" | "ctrlKey" | "isComposing" | "target"
+  >;
+  readonly targetKey: string;
+  readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
+  readonly readPromptHistory: () => ComposerPromptHistory;
+  readonly promptRef: { readonly current: string };
+  readonly promptHistoryPositionRef: { current: ComposerPromptHistoryTargetPosition | null };
+  readonly pendingPromptHistoryRef: { current: { readonly targetKey: string } | null };
+  readonly replacePromptFromHistory: (prompt: string) => void;
+}): boolean {
+  const {
+    direction,
+    event,
+    targetKey,
+    canRecallPromptHistory,
+    readPromptHistory,
+    promptRef,
+    promptHistoryPositionRef,
+    pendingPromptHistoryRef,
+    replacePromptFromHistory,
+  } = input;
+
+  if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
+    return false;
+  }
+  const edge = direction === "backward" ? "start" : "end";
+  if (!canRecallPromptHistory(targetKey, edge)) return false;
+  const currentPrompt = promptRef.current;
+  const recalled = promptHistoryPositionRef.current;
+  const position =
+    recalled?.targetKey === targetKey && recalled.position.recalled === currentPrompt
+      ? recalled.position
+      : null;
+  if (position === null && currentPrompt.length > 0) return false;
+
+  if (direction === "forward") {
+    pendingPromptHistoryRef.current = null;
+  } else if (pendingPromptHistoryRef.current?.targetKey === targetKey) {
+    return true;
+  }
+
+  const recallStep = (history: ComposerPromptHistory) => {
+    const step = stepComposerPromptHistory({
+      direction,
+      entries: history.entries,
+      position,
+      currentPrompt,
+    });
+    if (!step) return false;
+    promptHistoryPositionRef.current = step.position
+      ? { targetKey, position: step.position }
+      : null;
+    replacePromptFromHistory(step.prompt);
+    return true;
+  };
+
+  const history = readPromptHistory();
+  if (recallStep(history)) return true;
+  if (direction === "forward" || history.earlier === null) return false;
+
+  const target = event.target;
+  const request = { targetKey };
+  pendingPromptHistoryRef.current = request;
+  const earlier = history.earlier;
+  void (async () => {
+    // One page per press: a page with no typed prompt leaves the next press to load the one before it.
+    await earlier.load();
+    if (
+      pendingPromptHistoryRef.current === request &&
+      promptHistoryPositionRef.current === recalled &&
+      promptRef.current === currentPrompt &&
+      target instanceof HTMLElement &&
+      target.ownerDocument.activeElement === target &&
+      canRecallPromptHistory(targetKey, edge)
+    ) {
+      recallStep(readPromptHistory());
+    }
+    if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
+  })();
+  return true;
 }

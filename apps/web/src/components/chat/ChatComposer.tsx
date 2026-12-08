@@ -1128,9 +1128,9 @@ import {
   videoMimeType,
 } from "../../types";
 import {
-  buildComposerPromptHistoryEntries,
-  stepComposerPromptHistory,
-  type ComposerPromptHistoryPosition,
+  navigateComposerPromptHistory,
+  type ComposerPromptHistory,
+  type ComposerPromptHistoryTargetPosition,
 } from "./composerPromptHistory";
 import type { PendingUserInputDraftAnswer } from "../../pendingUserInput";
 import type {
@@ -1582,7 +1582,7 @@ export interface ChatComposerProps {
   /** The routed server thread's shell, present before its detail loads. */
   activeThreadShell: ThreadShell | null;
   /** Timeline messages including optimistic sends, for ArrowUp prompt recall. */
-  promptHistoryMessages: ReadonlyArray<ChatMessage>;
+  readPromptHistory: () => ComposerPromptHistory;
   isServerThread: boolean;
   isLocalDraftThread: boolean;
   forceExpandedOnMobile: boolean;
@@ -1777,7 +1777,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     activeThreadId,
     activeThreadEnvironmentId: _activeThreadEnvironmentId,
     activeThread,
-    promptHistoryMessages,
+    readPromptHistory,
     isServerThread: _isServerThread,
     isLocalDraftThread: _isLocalDraftThread,
     forceExpandedOnMobile,
@@ -2544,7 +2544,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSuggestionId = useId();
   const composerSuggestionListId = `${composerSuggestionId}-${encodeURIComponent(draftId ?? activeThreadId ?? "new")}-suggestions`;
   // Active ArrowUp recall. Cleared on edit and on thread switch.
-  const promptHistoryPositionRef = useRef<ComposerPromptHistoryPosition | null>(null);
+  const promptHistoryPositionRef = useRef<ComposerPromptHistoryTargetPosition | null>(null);
+  const pendingPromptHistoryRef = useRef<{ readonly targetKey: string } | null>(null);
   const [composerHighlightedSearchKey, setComposerHighlightedSearchKey] = useState<string | null>(
     null,
   );
@@ -3877,9 +3878,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // Any edit ends browsing, even one later undone by hand: typing a
       // character and deleting it leaves the text equal to the recall, and
       // ArrowDown must move the caret then, not clear the composer.
-      if (promptHistoryPositionRef.current?.recalled !== nextPrompt) {
+      if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
         promptHistoryPositionRef.current = null;
       }
+      pendingPromptHistoryRef.current = null;
       const referenced = new Set(contextIds);
       const retained = removedContextPayloadsRef.current;
 
@@ -4627,8 +4629,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Entries are built on the keypress, not per render: the timeline changes
   // on every streamed delta and ArrowUp is rare.
-  const promptHistoryMessagesRef = useRef(promptHistoryMessages);
-  promptHistoryMessagesRef.current = promptHistoryMessages;
+  const readPromptHistoryRef = useRef(readPromptHistory);
+  readPromptHistoryRef.current = readPromptHistory;
 
   // The composer persists across threads. A recall from thread A must not
   // be treated as active in thread B, where the text-match fallback could
@@ -4636,6 +4638,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const promptHistoryTargetKey = composerTargetKey(composerDraftTarget);
   useEffect(() => {
     promptHistoryPositionRef.current = null;
+    pendingPromptHistoryRef.current = null;
   }, [promptHistoryTargetKey]);
 
   const replacePromptFromHistory = useCallback(
@@ -4649,55 +4652,48 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     [composerDraftTarget, promptRef, setComposerDraftPrompt, setComposerTrigger],
   );
 
-  const navigatePromptHistory = useCallback(
-    (direction: "backward" | "forward", event: KeyboardEvent): boolean => {
-      if (event.shiftKey || event.altKey || event.metaKey || event.ctrlKey || event.isComposing) {
-        return false;
-      }
-      if (pendingUserInputs.length > 0) return false;
+  const canRecallPromptHistory = useCallback(
+    (targetKey: string, edge: "start" | "end") =>
+      promptHistoryTargetKey === targetKey &&
+      pendingUserInputs.length === 0 &&
       // A composer holding an image, file, picked element, preview
       // annotation, or review comment is not empty. Recalling text into it
       // would send the old prompt with the new context, which is never what
       // ArrowUp meant.
-      if (
-        composerImagesRef.current.length > 0 ||
-        composerFilesRef.current.length > 0 ||
-        composerTerminalContextsRef.current.length > 0 ||
-        composerPreviewAnnotations.length > 0 ||
-        composerReviewComments.length > 0
-      ) {
-        return false;
-      }
-      // A typed draft with no active recall can never step, so skip the
-      // layout read and the entry build for that common case.
-      if (promptHistoryPositionRef.current === null && promptRef.current.length > 0) {
-        return false;
-      }
-      const editor = composerEditorRef.current;
-      if (!editor?.isCaretOnVisualEdge(direction === "backward" ? "start" : "end")) {
-        return false;
-      }
-      const step = stepComposerPromptHistory({
-        direction,
-        entries: buildComposerPromptHistoryEntries(promptHistoryMessagesRef.current),
-        position: promptHistoryPositionRef.current,
-        currentPrompt: promptRef.current,
-      });
-      if (!step) return false;
-      promptHistoryPositionRef.current = step.position;
-      replacePromptFromHistory(step.prompt);
-      return true;
-    },
+      composerImagesRef.current.length === 0 &&
+      composerFilesRef.current.length === 0 &&
+      composerTerminalContextsRef.current.length === 0 &&
+      composerPreviewAnnotations.length === 0 &&
+      composerReviewComments.length === 0 &&
+      composerEditorRef.current?.isCaretOnVisualEdge(edge) === true,
     [
-      composerTerminalContextsRef,
       composerFilesRef,
       composerImagesRef,
       composerPreviewAnnotations.length,
       composerReviewComments.length,
+      composerTerminalContextsRef,
       pendingUserInputs.length,
-      promptRef,
-      replacePromptFromHistory,
+      promptHistoryTargetKey,
     ],
+  );
+  const canRecallPromptHistoryRef = useRef(canRecallPromptHistory);
+  canRecallPromptHistoryRef.current = canRecallPromptHistory;
+
+  const navigatePromptHistory = useCallback(
+    (direction: "backward" | "forward", event: KeyboardEvent): boolean =>
+      navigateComposerPromptHistory({
+        direction,
+        event,
+        targetKey: promptHistoryTargetKey,
+        canRecallPromptHistory: (targetKey, edge) =>
+          canRecallPromptHistoryRef.current(targetKey, edge),
+        readPromptHistory: () => readPromptHistoryRef.current(),
+        promptRef,
+        promptHistoryPositionRef,
+        pendingPromptHistoryRef,
+        replacePromptFromHistory,
+      }),
+    [promptHistoryTargetKey, promptRef, replacePromptFromHistory],
   );
 
   // ------------------------------------------------------------------
@@ -6990,7 +6986,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
         setIsComposerFocused(true);
       }}
-      onBlurCapture={() => {
+      onBlurCapture={(event) => {
+        if (
+          event.target instanceof Element &&
+          event.target.closest('[data-testid="composer-editor"]')
+        ) {
+          pendingPromptHistoryRef.current = null;
+        }
         scheduleComposerCollapseCheck();
       }}
       onDragEnterCapture={(event) => {

@@ -96,7 +96,10 @@ import {
   compactProviderModelCapabilities,
   diffServerSettingsWire,
   encodeSparseServerSettings,
+  serverProviderCheckStamps,
   serverProviderDeltas,
+  type UsageLimitSourceSnapshot,
+  usageLimitSourceCheckStamps,
   type FilesystemBrowseFailure,
   FilesystemBrowseError,
   AssetWorkspaceContextNotFoundError,
@@ -344,7 +347,9 @@ export const withLateEditorConfig = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
+  options?: { readonly discoveryDeltas?: boolean },
 ) => {
+  const discoveryDeltas = options?.discoveryDeltas === true;
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
       (editors) =>
@@ -377,7 +382,14 @@ export const withLateEditorConfig = <E, R>(
               ...rest
             } = current;
             const next = { ...rest, ...event.editorConfig };
-            return [next, [{ version: 1, type: "snapshot", config: next }]];
+            return [
+              next,
+              [
+                discoveryDeltas
+                  ? { version: 1, type: "discoveryUpdated", payload: event.editorConfig }
+                  : { version: 1, type: "snapshot", config: next },
+              ],
+            ];
           }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
@@ -417,28 +429,89 @@ const onlyCheckedAtChanged = (
     );
   });
 
-// Deltas are taken from the list this client last received, which a late snapshot replaces.
-const withProviderStatusDeltas = (sent: ReadonlyArray<ServerProvider>) =>
+// Deltas are taken from the state this client last received, which a late snapshot replaces for providers.
+export const withConfigDeltas = (
+  sentProviders: ReadonlyArray<ServerProvider>,
+  options: {
+    readonly providerStatusDeltas: boolean;
+    readonly checkStampDeltas: boolean;
+  },
+) =>
   Stream.mapAccum(
-    () => sent,
+    () => ({
+      providers: sentProviders,
+      usageLimitSources: undefined as ReadonlyArray<UsageLimitSourceSnapshot> | undefined,
+    }),
     (
-      previous,
+      state,
       event: ServerConfigStreamEvent,
-    ): readonly [ReadonlyArray<ServerProvider>, ReadonlyArray<ServerConfigStreamEvent>] => {
-      if (event.type === "snapshot") return [event.config.providers, [event]];
-      if (event.type !== "providerStatuses") return [previous, [event]];
-      const { providers } = event.payload;
-      if (onlyCheckedAtChanged(previous, providers)) return [previous, []];
-      return [
-        providers,
-        [
-          {
-            version: 1,
-            type: "providerStatusDeltas",
-            payload: { providers: serverProviderDeltas(previous, providers) },
-          },
-        ],
-      ];
+    ): readonly [
+      {
+        readonly providers: ReadonlyArray<ServerProvider>;
+        readonly usageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
+      },
+      ReadonlyArray<ServerConfigStreamEvent>,
+    ] => {
+      switch (event.type) {
+        case "snapshot":
+          return [{ ...state, providers: event.config.providers }, [event]];
+        case "providerStatuses": {
+          const { providers } = event.payload;
+          if (
+            options.checkStampDeltas &&
+            sameProvidersIgnoringCheckedAt(state.providers, providers)
+          ) {
+            const stamps = serverProviderCheckStamps(state.providers, providers);
+            return [
+              { ...state, providers },
+              stamps.length === 0
+                ? []
+                : [{ version: 1, type: "checkStampsUpdated", payload: { providers: stamps } }],
+            ];
+          }
+          if (options.providerStatusDeltas) {
+            if (!options.checkStampDeltas && onlyCheckedAtChanged(state.providers, providers)) {
+              return [state, []];
+            }
+            return [
+              { ...state, providers },
+              [
+                {
+                  version: 1,
+                  type: "providerStatusDeltas",
+                  payload: { providers: serverProviderDeltas(state.providers, providers) },
+                },
+              ],
+            ];
+          }
+          return [{ ...state, providers }, [event]];
+        }
+        case "usageLimitSourcesUpdated": {
+          const { sources } = event.payload;
+          if (
+            options.checkStampDeltas &&
+            state.usageLimitSources !== undefined &&
+            sameUsageLimitSourcesIgnoringCheckedAt(state.usageLimitSources, sources)
+          ) {
+            const stamps = usageLimitSourceCheckStamps(state.usageLimitSources, sources);
+            return [
+              { ...state, usageLimitSources: sources },
+              stamps.length === 0
+                ? []
+                : [
+                    {
+                      version: 1,
+                      type: "checkStampsUpdated",
+                      payload: { usageLimitSources: stamps },
+                    },
+                  ],
+            ];
+          }
+          return [{ ...state, usageLimitSources: sources }, [event]];
+        }
+        default:
+          return [state, [event]];
+      }
     },
   );
 
@@ -586,6 +659,109 @@ export const withCompactServerConfigStream = (options: {
       }
     },
   );
+
+function sameJsonValue(left: unknown, right: unknown, ignoreCheckedAt = false): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || left === null || right === null) {
+    return false;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!sameJsonValue(left[index], right[index], ignoreCheckedAt)) return false;
+    }
+    return true;
+  }
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  for (const key of Object.keys(before)) {
+    if (ignoreCheckedAt && key === "checkedAt") continue;
+    if (
+      !sameJsonValue(
+        before[key],
+        Object.hasOwn(after, key) ? after[key] : undefined,
+        ignoreCheckedAt,
+      )
+    ) {
+      return false;
+    }
+  }
+  for (const key of Object.keys(after)) {
+    if (ignoreCheckedAt && key === "checkedAt") continue;
+    if (!Object.hasOwn(before, key) && after[key] !== undefined) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameUsageLimitSourcesIgnoringCheckedAt(
+  previous: ReadonlyArray<UsageLimitSourceSnapshot>,
+  next: ReadonlyArray<UsageLimitSourceSnapshot>,
+): boolean {
+  return sameJsonValue(previous, next, true);
+}
+
+const PROVIDER_CHECKED_AT_ONLY_KEYS = new Set(["usageLimits", "versionAdvisory"]);
+
+// Keep workspaceSnapshots[].checkedAt sensitive so legacy non-on-demand clients still observe rescans.
+function sameProviderObjectIgnoringCheckedAt(
+  left: object,
+  right: object,
+  nested: boolean,
+): boolean {
+  if (Object.is(left, right)) return true;
+  const before = left as Record<string, unknown>;
+  const after = right as Record<string, unknown>;
+  const compareKey = (key: string): boolean => {
+    if (key === "checkedAt") return true;
+    const prevValue = Object.hasOwn(before, key) ? before[key] : undefined;
+    const nextValue = Object.hasOwn(after, key) ? after[key] : undefined;
+    if (Object.is(prevValue, nextValue)) return true;
+    if (
+      !nested &&
+      PROVIDER_CHECKED_AT_ONLY_KEYS.has(key) &&
+      typeof prevValue === "object" &&
+      typeof nextValue === "object" &&
+      prevValue !== null &&
+      nextValue !== null &&
+      !Array.isArray(prevValue) &&
+      !Array.isArray(nextValue)
+    ) {
+      return sameProviderObjectIgnoringCheckedAt(prevValue, nextValue, true);
+    }
+    return sameJsonValue(prevValue, nextValue);
+  };
+  for (const key of Object.keys(before)) {
+    if (!compareKey(key)) return false;
+  }
+  for (const key of Object.keys(after)) {
+    if (!Object.hasOwn(before, key) && !compareKey(key)) return false;
+  }
+  return true;
+}
+
+export function sameProvidersIgnoringCheckedAt(
+  previous: ReadonlyArray<ServerProvider>,
+  next: ReadonlyArray<ServerProvider>,
+): boolean {
+  if (previous === next) return true;
+  if (previous.length !== next.length) return false;
+  for (let index = 0; index < previous.length; index += 1) {
+    const before = previous[index];
+    const after = next[index];
+    if (
+      before === undefined ||
+      after === undefined ||
+      !sameProviderObjectIgnoringCheckedAt(before, after, false)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 function unexpectedCompatibilityError(error: never): never {
   throw new Error(`Unhandled compatibility error: ${String(error)}`);
@@ -3354,9 +3530,7 @@ const layerWsRpc = (
                 // snapshot rather than dropping blindly: a refresh that landed between
                 // the snapshot and the subscription still goes out.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),
-                Stream.changesWith(
-                  (previous, next) => JSON.stringify(previous) === JSON.stringify(next),
-                ),
+                Stream.changesWith((previous, next) => sameJsonValue(previous, next)),
                 Stream.drop(1),
                 Stream.map((providers) => ({
                   version: 1 as const,
@@ -3425,11 +3599,18 @@ const layerWsRpc = (
                 ),
               );
 
-              const updates = withLateEditorConfig(config, liveUpdates, externalLauncher);
+              const updates = withLateEditorConfig(config, liveUpdates, externalLauncher, {
+                discoveryDeltas: input.discoveryDeltas === true,
+              });
               const events = Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
-                input.providerStatusDeltas === true
-                  ? updates.pipe(withProviderStatusDeltas(config.providers))
+                input.providerStatusDeltas === true || input.checkStampDeltas === true
+                  ? updates.pipe(
+                      withConfigDeltas(config.providers, {
+                        providerStatusDeltas: input.providerStatusDeltas === true,
+                        checkStampDeltas: input.checkStampDeltas === true,
+                      }),
+                    )
                   : updates,
               );
               const keybindingsOverridesOnly =

@@ -6,10 +6,11 @@ import {
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { expandServerConfigStreamEvent, reuseUnchanged } from "./serverConfigProjection.ts";
+import { applyServerConfigProjection, expandServerConfigStreamEvent, reuseUnchanged } from "./serverConfigProjection.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeSync(ServerSettings);
@@ -94,5 +95,48 @@ describe("expandServerConfigStreamEvent compact keybindings and sparse settings"
       type: "settingsUpdated",
       payload: { settings: DEFAULT_SERVER_SETTINGS },
     });
+  });
+});
+
+describe("applyServerConfigProjection discoveryUpdated and checkStampsUpdated", () => {
+  it("patches editors and provider check stamps in place without replacing unchanged fields", () => {
+    const initial = applyServerConfigProjection(Option.none(), {
+      version: 1,
+      type: "snapshot",
+      config: {
+        environment: { capabilities: {} },
+        availableEditors: [],
+        providers: [
+          { instanceId: "codex", checkedAt: "2026-04-10T00:00:00.000Z", models: [] },
+          { instanceId: "claudeAgent", checkedAt: "2026-04-10T00:00:00.000Z", models: [] },
+        ],
+        settings: DEFAULT_SERVER_SETTINGS,
+      },
+    } as unknown as ServerConfigStreamEvent);
+    expect(Option.isSome(initial)).toBe(true);
+
+    const afterDiscovery = applyServerConfigProjection(initial, {
+      version: 1,
+      type: "discoveryUpdated",
+      payload: {
+        availableEditors: ["vscode"],
+        shellRevealInFileManager: true,
+      },
+    } as unknown as ServerConfigStreamEvent);
+    expect(Option.getOrThrow(afterDiscovery).config.availableEditors).toEqual(["vscode"]);
+    expect(Option.getOrThrow(afterDiscovery).config.providers).toBe(
+      Option.getOrThrow(initial).config.providers,
+    );
+
+    const afterStamps = applyServerConfigProjection(afterDiscovery, {
+      version: 1,
+      type: "checkStampsUpdated",
+      payload: {
+        providers: [{ instanceId: "codex", checkedAt: "2026-04-10T00:10:00.000Z" }],
+      },
+    } as unknown as ServerConfigStreamEvent);
+    const providers = Option.getOrThrow(afterStamps).config.providers;
+    expect(providers[0]?.checkedAt).toBe("2026-04-10T00:10:00.000Z");
+    expect(providers[1]).toBe(Option.getOrThrow(initial).config.providers[1]);
   });
 });

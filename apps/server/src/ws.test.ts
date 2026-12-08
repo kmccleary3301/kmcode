@@ -31,6 +31,7 @@ import {
   hasCompatibleOrchestrationProtocol,
   resolveAvailableEditorsForConfig,
   shouldUseBoundedThreadSnapshot,
+  withConfigDeltas,
   withLateEditorConfig,
   subscribeOrchestrationV2Thread,
   subscribeOrchestrationV2ThreadLive,
@@ -351,4 +352,69 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
       ],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect("emits discoveryUpdated instead of a full snapshot when discoveryDeltas is enabled", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({}),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed(["file-manager"]),
+        resolveFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
+      },
+      { discoveryDeltas: true },
+    ).pipe(Stream.runCollect);
+
+    assert.equal(events.length, 1);
+    const first = events[0];
+    assert.equal(first?.type, "discoveryUpdated");
+    if (first?.type === "discoveryUpdated") {
+      assert.deepEqual(first.payload.availableEditors, ["file-manager"]);
+      assert.equal(first.payload.shellRevealInFileManagerKind, "file-explorer");
+    }
+  }),
+);
+
+it.effect("emits checkStampsUpdated for checkedAt-only provider polls", () =>
+  Effect.gen(function* () {
+    const initialProvider = {
+      instanceId: "codex",
+      driver: "codex",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-04-10T00:00:00.000Z",
+      models: [],
+      slashCommands: [],
+      skills: [],
+    } as unknown as ServerConfig["providers"][number];
+    const polledProvider = {
+      ...initialProvider,
+      checkedAt: "2026-04-10T00:05:00.000Z",
+    };
+
+    const events = yield* Stream.make<ServerConfigStreamEvent>({
+      version: 1,
+      type: "providerStatuses",
+      payload: { providers: [polledProvider] },
+    }).pipe(
+      withConfigDeltas([initialProvider], {
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+      }),
+      Stream.runCollect,
+    );
+
+    assert.equal(events.length, 1);
+    assert.deepEqual(events[0], {
+      version: 1,
+      type: "checkStampsUpdated",
+      payload: {
+        providers: [{ instanceId: "codex", checkedAt: "2026-04-10T00:05:00.000Z" }],
+      },
+    });
+  }),
 );

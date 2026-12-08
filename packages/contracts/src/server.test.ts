@@ -3,7 +3,9 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
+  applyServerProviderCheckStamps,
   applyServerProviderDeltas,
+  serverProviderCheckStamps,
   compactProviderModelCapabilities,
   expandProviderModelCapabilities,
   resolveEnvironmentMachineKind,
@@ -392,5 +394,30 @@ describe("sparse server settings", () => {
       settings: sparse,
     });
     expect(decodeUpdate(wire)).toEqual(updated);
+  });
+});
+
+describe("serverProviderCheckStamps", () => {
+  it("extracts and reapplies checkedAt-only changes while keeping unchanged providers by reference", () => {
+    const initial = decodeServerProviders([
+      baseProviderSnapshot,
+      { ...baseProviderSnapshot, instanceId: "claudeAgent" },
+    ]);
+    const first = initial[0];
+    const second = initial[1];
+    if (first === undefined || second === undefined) {
+      throw new Error("Expected test providers");
+    }
+    const polled = [
+      { ...first, checkedAt: "2026-04-10T00:05:00.000Z" },
+      second,
+    ];
+    const stamps = serverProviderCheckStamps(initial, polled);
+    expect(stamps).toEqual([
+      { instanceId: first.instanceId, checkedAt: "2026-04-10T00:05:00.000Z" },
+    ]);
+    const applied = applyServerProviderCheckStamps(initial, stamps);
+    expect(applied[0]?.checkedAt).toBe("2026-04-10T00:05:00.000Z");
+    expect(applied[1]).toBe(second);
   });
 });

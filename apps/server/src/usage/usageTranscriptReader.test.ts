@@ -12,7 +12,7 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest";
 import { listTranscriptFiles, readTranscriptRecords } from "./usageTranscriptReader.ts";
 import { readOpenCodeUsage } from "./opencodeUsageReader.ts";
 import { readCursorAccountUsage } from "./cursorUsageReader.ts";
-import { readAntigravityUsage } from "./antigravityUsageReader.ts";
+import { antigravityRateModel, readAntigravityUsage } from "./antigravityUsageReader.ts";
 
 let dir: string;
 
@@ -860,5 +860,38 @@ describe("SQLite usage readers", () => {
       result.files.flatMap((file) => file.records)[0]?.totals.uncachedInputTokens,
       10,
     );
+  });
+
+  it("maps Antigravity Orchestrator (Argon) model ID 1681 and variants to base rate models", async () => {
+    const db = new NodeSqlite.DatabaseSync(NodePath.join(dir, "orchestrator-argon.db"));
+    try {
+      db.exec("CREATE TABLE steps (idx INTEGER, metadata BLOB)");
+      const entries: ReadonlyArray<readonly [number, number]> = [
+        [0, 1537],
+        [1, 1681],
+        [2, 1667],
+        [3, 1669],
+      ];
+      for (const [idx, modelId] of entries) {
+        const usage = [...protoNumber(1, modelId), ...protoNumber(2, 30 + idx)];
+        db.prepare("INSERT INTO steps VALUES (?, ?)").run(idx, new Uint8Array(protoBytes(9, usage)));
+      }
+    } finally {
+      db.close();
+    }
+    const result = await readAntigravityUsage(dir, 0);
+    assert.deepStrictEqual(result.errors, []);
+    const records = result.files.flatMap((file) => file.records);
+    assert.deepStrictEqual(
+      records.map((record) => [record.model, record.rateModel]),
+      [
+        ["gemini-pro-orchestrator-neon", "gemini-4-neon"],
+        ["gemini-pro-orchestrator-argon", "gemini-4-argon"],
+        ["gemini-pro-orchestrator", "gemini-4-carbon"],
+        ["gemini-4-hydrogen-orchestrator", "gemini-4-hydrogen"],
+      ],
+    );
+    assert.strictEqual(antigravityRateModel("gemini-pro-orchestrator-argon"), "gemini-4-argon");
+    assert.strictEqual(antigravityRateModel("gemini-pro-orchestrator-g1-pro"), "gemini-4-argon");
   });
 });

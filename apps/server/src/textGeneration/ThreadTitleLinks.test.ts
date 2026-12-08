@@ -28,13 +28,15 @@ it.effect(
         Effect.provide(
           layerRegistry({
             resolveLink: ({ url, cwd }) =>
-              url.host === "forge.test"
-                ? Effect.sync(() => {
-                    expect(cwd).toBe("/tmp/project");
-                    calls.push(url.href);
-                    return { title: "t".repeat(400), body: "b".repeat(2_000) };
-                  })
-                : undefined,
+              Effect.succeed(
+                url.host === "forge.test"
+                  ? Effect.sync(() => {
+                      expect(cwd).toBe("/tmp/project");
+                      calls.push(url.href);
+                      return { title: "t".repeat(400), body: "b".repeat(2_000) };
+                    })
+                  : undefined,
+              ),
           }),
         ),
       );
@@ -60,9 +62,11 @@ it.effect("returns unavailable when a lookup times out while retaining successfu
       Effect.provide(
         layerRegistry({
           resolveLink: ({ url }) =>
-            url.pathname.endsWith("1")
-              ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
-              : Effect.succeed(success),
+            Effect.succeed(
+              url.pathname.endsWith("1")
+                ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+                : Effect.succeed(success),
+            ),
         }),
       ),
       Effect.forkChild,
@@ -75,24 +79,39 @@ it.effect("returns unavailable when a lookup times out while retaining successfu
   }),
 );
 
-it.effect("keeps lookup failure out of generation and skips unlinked messages", () =>
+it.effect("keeps lookup and driver failures out of generation and skips unlinked messages", () =>
   Effect.gen(function* () {
     expect(yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "Fix pairing" })).toBeUndefined();
+    expect(
+      yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://broken.test/change/1" }),
+    ).toBeUndefined();
+    const slow = yield* resolveThreadTitleLinks({
+      cwd: "/tmp",
+      message: "https://slow.test/change/1",
+    }).pipe(Effect.forkChild);
+    yield* TestClock.adjust("3 seconds");
+    expect(yield* Fiber.join(slow)).toBeUndefined();
     expect(
       yield* resolveThreadTitleLinks({ cwd: "/tmp", message: "https://forge.test/change/1" }),
     ).toContain("unavailable");
   }).pipe(
     Effect.provide(
       layerRegistry({
-        resolveLink: () =>
-          Effect.fail(
-            new SourceControlProviderError({
-              provider: "unknown",
-              operation: "resolveLink",
-              cwd: "/tmp",
-              detail: "Unavailable",
-            }),
-          ),
+        resolveLink: ({ url }) =>
+          url.host === "broken.test"
+            ? Effect.die(new Error("driver failed to load"))
+            : url.host === "slow.test"
+              ? Effect.never
+              : Effect.succeed(
+                  Effect.fail(
+                    new SourceControlProviderError({
+                      provider: "unknown",
+                      operation: "resolveLink",
+                      cwd: "/tmp",
+                      detail: "Unavailable",
+                    }),
+                  ),
+                ),
       }),
     ),
   ),

@@ -1,4 +1,5 @@
 import {
+  WorkflowReferenceKind,
   WorkflowRunSubject,
   type WorkflowCounts,
   type WorkflowQuestion,
@@ -142,6 +143,7 @@ export class WorkflowStore extends Context.Service<
       readonly subject?: string;
       readonly limit?: number;
     }) => Effect.Effect<ReadonlyArray<RunRow>>;
+    readonly children: (parentRunId: string) => Effect.Effect<ReadonlyArray<RunRow>>;
     readonly unfinished: Effect.Effect<ReadonlyArray<RunRow>>;
     readonly step: (runId: string, name: string) => Effect.Effect<StepRow | undefined>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
@@ -207,7 +209,9 @@ export class WorkflowStore extends Context.Service<
       readonly sender?: SignalSender;
       readonly expiresAt: string;
     }) => Effect.Effect<void>;
-    readonly mailNext: (address: SignalAddress) => Effect.Effect<
+    readonly mailNext: (
+      address: SignalAddress | ReadonlyArray<SignalAddress>,
+    ) => Effect.Effect<
       | {
           readonly signalId: string;
           readonly value: Schema.Json;
@@ -285,7 +289,16 @@ export const make = Effect.gen(function* () {
             AND (${filter?.tag ?? null} IS NULL OR EXISTS (
               SELECT 1 FROM json_each(workflow_runs.tags_json) WHERE value = ${filter?.tag ?? null}
             ))
-            AND (${filter?.subject ?? null} IS NULL OR subject_key = ${filter?.subject ?? null} OR subject_url = ${filter?.subject ?? null})
+            AND (
+              ${filter?.subject ?? null} IS NULL
+              OR subject_key = ${filter?.subject ?? null}
+              OR subject_url = ${filter?.subject ?? null}
+              OR run_id IN (
+                SELECT run_id FROM workflow_run_references
+                WHERE ${sql.in("kind", [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest])}
+                  AND (key = ${filter?.subject ?? null} OR url = ${filter?.subject ?? null})
+              )
+            )
             AND NOT (status = 'skipped' AND parent_run_id IS NULL)
         `;
         const rows = yield* sql<RunRow>`
@@ -294,6 +307,12 @@ export const make = Effect.gen(function* () {
         `.pipe(Effect.orDie);
         return rows;
       }),
+    children: (parentRunId) =>
+      sql<RunRow>`
+        SELECT * FROM workflow_runs
+        WHERE parent_run_id = ${parentRunId}
+        ORDER BY started_at DESC
+      `.pipe(Effect.orDie),
     unfinished:
       sql<RunRow>`SELECT * FROM workflow_runs WHERE ended_at IS NULL ORDER BY started_at`.pipe(
         Effect.orDie,
@@ -537,13 +556,19 @@ export const make = Effect.gen(function* () {
       }),
     mailNext: (address) =>
       Effect.gen(function* () {
+        const addresses: ReadonlyArray<SignalAddress> = Array.isArray(address) ? address : [address];
+        if (addresses.length === 0) return undefined;
         const at = yield* now;
         const [row] = yield* sql<{
           readonly signal_id: string;
           readonly value_json: string;
           readonly sender_json: string | null;
         }>`
-          SELECT signal_id, value_json, sender_json FROM workflow_mail WHERE address = ${addressText(address)} AND expires_at > ${at} ORDER BY rowid LIMIT 1
+          SELECT signal_id, value_json, sender_json
+          FROM workflow_mail
+          WHERE ${sql.in("address", addresses.map(addressText))} AND expires_at > ${at}
+          ORDER BY rowid
+          LIMIT 1
         `.pipe(Effect.orDie);
         if (row === undefined) return undefined;
         const sender =

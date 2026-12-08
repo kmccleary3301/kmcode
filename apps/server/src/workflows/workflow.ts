@@ -203,15 +203,12 @@ const waitAs = <A, I>(
       );
     }
     yield* run.store.stepStarted(run.runId, name, kind);
+    const timeout =
+      options.timeout === undefined ? undefined : durationOf(`wait '${name}'`, options.timeout);
     const deadline =
-      options.timeout === undefined
+      timeout === undefined || !Duration.isFinite(timeout)
         ? undefined
-        : DateTime.formatIso(
-            DateTime.addDuration(
-              yield* DateTime.now,
-              durationOf(`wait '${name}'`, options.timeout),
-            ),
-          );
+        : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
     yield* run.store.waitOpened({
       runId: run.runId,
       name,
@@ -225,12 +222,14 @@ const waitAs = <A, I>(
       ...(deadline === undefined ? {} : { deadline }),
     });
     yield* run.store.runStatus(run.runId, "waiting", name);
-    const direct = yield* run.store.mailNext({ runId: run.runId, wait: name });
-    const mail =
-      direct ??
-      (options.channel === undefined
-        ? undefined
-        : yield* run.store.mailNext({ workflow: run.workflow, channel: options.channel }));
+    const mail = yield* run.store.mailNext(
+      options.channel === undefined
+        ? [{ runId: run.runId, wait: name }]
+        : [
+            { runId: run.runId, wait: name },
+            { workflow: run.workflow, channel: options.channel },
+          ],
+    );
     if (mail !== undefined) {
       let value = mail.value;
       if (
@@ -383,7 +382,13 @@ export const sleep = Effect.fn("workflow.sleep")(function* (
   name: string,
   duration: Duration.Input,
 ) {
-  yield* waitAs("sleep", name, { returns: Schema.Null, timeout: duration });
+  const length = durationOf(`sleep("${name}")`, duration);
+  if (!Duration.isFinite(length)) {
+    throw new Error(
+      `sleep("${name}") needs a finite duration. Use wait(...) to wait without a timeout.`,
+    );
+  }
+  yield* waitAs("sleep", name, { returns: Schema.Null, timeout: length });
 });
 
 export const title = (value: string): Effect.Effect<void, never, InRun> =>

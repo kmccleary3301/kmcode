@@ -289,6 +289,8 @@ export type WorkflowRunReference = typeof WorkflowRunReference.Type;
  * The kinds of reference runs record today. `address` is `{ threadId }` or `{ url }`; unknown kinds can carry another JSON address.
  */
 export const WorkflowReferenceKind = {
+  issue: "issue",
+  pullRequest: "pullRequest",
   thread: "thread",
   url: "url",
 } as const;
@@ -298,6 +300,8 @@ export const WorkflowRunDetail = Schema.Struct({
   run: WorkflowRun,
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
+  /** Runs this one invoked, newest first. Absent when none. */
+  children: Schema.optional(Schema.Array(WorkflowRun)),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 

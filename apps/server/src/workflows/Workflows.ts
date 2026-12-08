@@ -103,7 +103,7 @@ export class Workflows extends Context.Service<
         readonly answeredBy?: string;
         readonly answeredBySession?: string;
       },
-    ) => Effect.Effect<"delivered" | "buffered", WorkflowInputError>;
+    ) => Effect.Effect<"delivered" | "already_delivered" | "buffered", WorkflowInputError>;
     readonly answer: (
       runId: string,
       name: string,

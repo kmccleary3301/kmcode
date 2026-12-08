@@ -60,6 +60,7 @@ import {
 import * as AcpRegistrySupport from "../acp/AcpRegistrySupport.ts";
 import * as AcpRegistryRuntimeCoordinator from "../acp/AcpRegistryRuntimeCoordinator.ts";
 import * as AcpRegistryAuth from "../acp/AcpRegistryAuth.ts";
+import { makeAcpRegistrySessionPages } from "../acp/AcpRegistrySessionPages.ts";
 import * as AcpRegistryAuthenticationState from "../acp/AcpRegistryAuthenticationState.ts";
 
 const DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
@@ -763,6 +764,9 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
           : provided;
       };
 
+      const sessionPages = yield* makeAcpRegistrySessionPages.pipe(
+        Effect.provideService(Crypto.Crypto, crypto),
+      );
       const clearLiveState = Option.isSome(runtimeCoordinator)
         ? runtimeCoordinator.value
             .clearLiveConfiguration(instanceId)
@@ -815,15 +819,17 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
         orchestrationAdapter,
         textGeneration: makeUnsupportedTextGeneration(),
         acpSessionManagement: {
-          listSessions: ({ cwd, cursor }) =>
+          listSessions: (input) =>
             provideAcpManagementServices(
-              listAcpRegistrySessions({
-                instanceId,
-                settings: effectiveConfig,
-                cwd,
-                environment: processEnvironment,
-                ...(cursor === undefined ? {} : { cursor }),
-              }),
+              sessionPages.list(input, (cursor) =>
+                listAcpRegistrySessions({
+                  instanceId,
+                  settings: effectiveConfig,
+                  cwd: input.cwd,
+                  environment: processEnvironment,
+                  ...(cursor === undefined ? {} : { cursor }),
+                }),
+              ),
             ),
           deleteSession: ({ cwd, sessionId }) =>
             provideAcpManagementServices(
@@ -834,7 +840,7 @@ export const AcpRegistryDriver: ProviderDriver<AcpRegistrySettings, AcpRegistryD
                 environment: processEnvironment,
                 sessionId,
               }),
-            ),
+            ).pipe(Effect.tap(() => sessionPages.forgetSession(sessionId))),
           listProviders: (cwd) =>
             provideAcpManagementServices(
               listAcpRegistryProviders({

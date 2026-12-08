@@ -24,6 +24,7 @@ const isNonBlank = Schema.makeFilter((value: string) => value.trim().length > 0,
   toJsonSchema: () => [{ minLength: 1 }, true],
   arbitraryConstraint: { minLength: 1 },
 });
+export const NonBlankString = Schema.String.check(isNonBlank);
 export const TrimmedNonEmptyString = TrimmedString.check(isNonBlank);
 export const AbsolutePath = TrimmedNonEmptyString.check(
   Schema.isPattern(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/u),

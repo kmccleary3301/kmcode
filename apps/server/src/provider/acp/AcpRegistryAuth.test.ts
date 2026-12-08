@@ -365,3 +365,66 @@ it.effect("refreshes advertised methods after a registry version change without 
     assert.deepEqual(h.closed, [1, 2]);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("keeps the tail of long terminal login errors intact (#47326)", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(terminalMethod);
+    yield* h.controller.start("owner", Effect.void, "terminal");
+    yield* h.state((value) => value.interaction?.type === "terminal");
+    h.data("x".repeat(600) + " FINAL_TAIL_TOKEN");
+    h.exit(1);
+    const failed = yield* h.phase("failed");
+    assert.isTrue(failed.message?.includes("FINAL_TAIL_TOKEN") ?? false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("includes error.data details in failed sign-in state (#50575)", () =>
+  Effect.gen(function* () {
+    const controller = yield* makeAcpRegistryAuth({
+      instanceId,
+      settings: decodeSettings({ agentId: "test-agent" }),
+      cwd: "/workspace",
+      environment: {},
+      onChanged: () => Effect.void,
+      makeRuntime: () =>
+        Effect.succeed({
+          initialize: () =>
+            Effect.succeed({
+              protocolVersion: 2,
+              agentCapabilities: {},
+              authMethods: [browserMethod],
+            }),
+          handleElicitation: () => Effect.void,
+          authenticate: () =>
+            Effect.fail(
+              new AcpRequestError({
+                code: -32603,
+                errorMessage: "Authentication failed",
+                data: { details: "Account license expired on provider side." },
+              }),
+            ),
+          start: () => Effect.die("unused"),
+          logout: Effect.void,
+        }),
+    }).pipe(
+      Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),
+      Effect.provideService(
+        PtyAdapter.PtyAdapter,
+        PtyAdapter.PtyAdapter.of({ spawn: () => Effect.die("unused") }),
+      ),
+    );
+    yield* controller.subscribe("owner").pipe(
+      Stream.filter((value) => (value.methods?.length ?? 0) > 0),
+      Stream.runHead,
+    );
+    yield* controller.start("owner", Effect.void, "browser");
+    const failed = yield* controller.subscribe("owner").pipe(
+      Stream.filter((value) => value.phase === "failed"),
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    assert.isTrue(
+      failed.message?.includes("Account license expired on provider side.") ?? false,
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

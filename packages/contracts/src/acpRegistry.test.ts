@@ -9,6 +9,7 @@ import {
   AcpRegistryPrepareResult,
   AcpRegistryProbeResult,
   AcpRegistrySearchAgent,
+  AcpRegistrySession,
   AcpRegistrySearchInput,
   officialAcpRegistryIconUrlForAgentId,
   resolveOfficialAcpRegistryIconUrl,
@@ -22,6 +23,7 @@ const decodeUninstallInput = Schema.decodeUnknownSync(AcpRegistryManagedBinaryUn
 const decodeUninstallResult = Schema.decodeUnknownSync(AcpRegistryManagedBinaryUninstallResult);
 const decodeProbeResult = Schema.decodeUnknownSync(AcpRegistryProbeResult);
 const decodeOperationError = Schema.decodeUnknownSync(AcpRegistryOperationError);
+const decodeSession = Schema.decodeUnknownSync(AcpRegistrySession);
 
 describe("ACP Registry contracts", () => {
   it("accepts only official Registry icon URLs and safe agent IDs", () => {
@@ -112,6 +114,29 @@ describe("ACP Registry contracts", () => {
         projectId: "project-1",
         sessionId: "native-session-1",
         title: "x".repeat(1_025),
+      }),
+    ).toThrow();
+  });
+
+  it("preserves literal edge whitespace in session directory paths", () => {
+    const decoded = decodeSession({
+      sessionId: "native-session-1",
+      cwd: " /tmp/project-space ",
+      additionalDirectories: [" /tmp/extra-space "],
+      title: "Mock",
+      updatedAt: null,
+      importedThreadId: null,
+    });
+    expect(decoded.cwd).toBe(" /tmp/project-space ");
+    expect(decoded.additionalDirectories).toEqual([" /tmp/extra-space "]);
+    expect(() =>
+      decodeSession({
+        sessionId: "native-session-1",
+        cwd: "   ",
+        additionalDirectories: [],
+        title: null,
+        updatedAt: null,
+        importedThreadId: null,
       }),
     ).toThrow();
   });

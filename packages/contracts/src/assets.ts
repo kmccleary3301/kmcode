@@ -40,6 +40,8 @@ export const AssetResource = Schema.Union([
     /** Generic attachments download by default. Document viewers opt into an
         inline response after deciding the file type is safe to preview. */
     disposition: Schema.optionalKey(Schema.Literals(["inline", "attachment"])),
+    renderIntent: Schema.optionalKey(Schema.Literal("mcp-app")),
+    mcpAppDocumentId: Schema.optionalKey(Schema.String.check(Schema.isUUID())),
   }),
   // An image a tool returned inline, such as a device screenshot, by its order
   // in the stored output. The timeline never carries these bytes.
@@ -95,6 +97,7 @@ export const AssetCreateUrlResult = Schema.Struct({
   ),
   /** Pixel size read from the image header, so a client can reserve the exact box before the bytes arrive. */
   imageDimensions: Schema.optional(AssetImageDimensions),
+  mcpAppDocumentProof: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type AssetCreateUrlResult = typeof AssetCreateUrlResult.Type;
 

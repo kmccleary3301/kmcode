@@ -16,6 +16,7 @@ export const MCP_APP_EXTENSION_ID = "io.modelcontextprotocol/ui";
 export const MCP_APP_RESOURCE_SCHEME = "ui://";
 /** Where T3 records the app reference inside a tool item's output object. */
 export const MCP_APP_OUTPUT_KEY = "t3McpApp";
+export const MCP_APP_COLOR_SCHEME_PARAM = "t3ColorScheme";
 
 const MCP_APP_MIN_HEIGHT = 80;
 export const MCP_APP_DEFAULT_HEIGHT = 320;
@@ -213,6 +214,100 @@ export function injectMcpAppCsp(html: string, csp: McpAppCsp | undefined): strin
   return doctype
     ? `${doctype[0]}${meta}${html.slice(doctype[0].length)}`
     : `<!doctype html>${meta}${html}`;
+}
+
+/** Opaque origins require authenticating bridge messages by parent window. */
+export function injectMcpAppThemeBootstrap(html: string): string {
+  const script = `<script>
+(() => {
+  try {
+    const initial = new URLSearchParams(location.search).get(${JSON.stringify(MCP_APP_COLOR_SCHEME_PARAM)});
+    if (initial === "light" || initial === "dark") {
+      // A meta tag, unlike an inline style, survives the app's own <html style> attribute.
+      const meta = document.createElement("meta");
+      meta.name = "color-scheme";
+      meta.content = initial;
+      document.head.append(meta);
+    }
+  } catch {}
+  window.addEventListener("message", (event) => {
+    if (event.source !== window.parent) return;
+    const message = event.data;
+    if (!message || message.jsonrpc !== "2.0") return;
+    const theme = message.method === "ui/notifications/host-context-changed"
+      ? message.params?.theme
+      : message.id !== undefined && message.method === undefined
+        ? message.result?.hostContext?.theme
+        : undefined;
+    if (theme === "light" || theme === "dark") {
+      document.documentElement.style.colorScheme = theme;
+    }
+  });
+})();
+</script>`;
+  const prefix =
+    /^\uFEFF?\s*<!doctype[^>]*>\s*(?:<meta\s+http-equiv="Content-Security-Policy"[^>]*>)?/i.exec(
+      html,
+    );
+  return prefix
+    ? `${prefix[0]}${script}${html.slice(prefix[0].length)}`
+    : `<!doctype html>${script}${html}`;
+}
+
+/** Opaque documents throw on cookie reads; analytics startup often expects an empty string instead. */
+export function injectMcpAppCookieBootstrap(html: string): string {
+  const bootstrap = `<script>(function(){try{void document.cookie;}catch(error){if(error&&error.name==="SecurityError"){Object.defineProperty(document,"cookie",{configurable:true,get:function(){return "";},set:function(){}});}}})();</script>`;
+  // Preserve captured CSP ahead of executable code, including this bootstrap.
+  const prefix =
+    /^(?:\uFEFF?\s*<!doctype[^>]*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
+      html,
+    )![0];
+  return `${prefix}${bootstrap}${html.slice(prefix.length)}`;
+}
+
+export const MCP_APP_DOCUMENT_MESSAGE = "t3-mcp-app-document";
+export const MCP_APP_DOCUMENT_TIMEOUT_MS = 5_000;
+
+/**
+ * Binds the host bridge to this document rather than to the frame's window, which outlives it.
+ * The document's first script hands the host a private port: the host answers only over it, and
+ * acts on a message only once this document confirms it is alive.
+ */
+export function injectMcpAppDocumentBootstrap(html: string, proof?: string): string {
+  const bootstrap = `<script>(function(){
+var host=window.parent,channel=new MessageChannel(),port=channel.port1,live=true;
+var post=port.postMessage.bind(port),close=port.close.bind(port);
+// document.open() clears document listeners even when the Document object survives.
+var check=new Event("t3-mcp-app-document-check"),confirmed=false;
+var checkDocument=document.dispatchEvent.bind(document);
+document.addEventListener(check.type,function(event){if(event===check)confirmed=true;},true);
+document.currentScript.remove();
+function stop(){
+  if(!live)return;
+  live=false;
+  post({closed:true});
+  close();
+}
+window.addEventListener("pagehide",function(event){
+  if(event.isTrusted)stop();
+},true);
+port.onmessage=function(event){
+  var data=event.data;
+  if(!live||!data)return;
+  confirmed=false;
+  checkDocument(check);
+  if(!confirmed){stop();return;}
+  if("alive" in data)post({alive:data.alive});
+  else window.dispatchEvent(new MessageEvent("message",{data:data.message,origin:data.origin,source:host}));
+};
+host.postMessage({t3:${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)},proof:${JSON.stringify(proof ?? null).replace(/</g, "\\u003c")}},"*",[channel.port2]);
+})();</script>`;
+  // Preserve captured CSP ahead of executable code, including this bootstrap.
+  const prefix =
+    /^(?:\uFEFF?\s*<!doctype\s+html\s*>\s*)?(?:<meta http-equiv="Content-Security-Policy" content="[^"]*">)?/i.exec(
+      html,
+    )![0];
+  return `${prefix || "<!doctype html>"}${bootstrap}${html.slice(prefix.length)}`;
 }
 
 /** The iframe `allow` attribute for the permissions an app declared. */

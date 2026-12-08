@@ -19,6 +19,12 @@ import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
 import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  injectMcpAppCookieBootstrap,
+  injectMcpAppCsp,
+  injectMcpAppDocumentBootstrap,
+  injectMcpAppThemeBootstrap,
+} from "@t3tools/shared/mcpApp";
 
 import * as ServerConfig from "./config.ts";
 
@@ -783,4 +789,47 @@ describe("downloadContentDisposition", () => {
       `attachment; filename="bad_name.pdf"; filename*=UTF-8''bad%EF%BF%BDname.pdf`,
     );
   });
+});
+
+describe("MCP app asset responses", () => {
+  it.effect("injects the document proof bootstrap only on frame navigations", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const file = path.join(dir, "app.html");
+      const html = injectMcpAppCsp("<!doctype html><html><body>App</body></html>", undefined);
+      yield* fs.writeFileString(file, html);
+      const proof = "document-proof";
+      const asset = {
+        path: file,
+        mimeType: "text/html",
+        renderIntent: "mcp-app" as const,
+        mcpAppDocumentProof: proof,
+      };
+      for (const method of ["GET", "HEAD"] as const) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(asset, "bytes=0-1", undefined, method, true),
+        );
+        const expected = injectMcpAppDocumentBootstrap(
+          injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(html)),
+          proof,
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("content-length")).toBe(
+          String(new TextEncoder().encode(expected).byteLength),
+        );
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+        expect(yield* Effect.promise(() => response.text())).toBe(
+          method === "HEAD" ? "" : expected,
+        );
+      }
+      const fetched = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+      expect(yield* Effect.promise(() => fetched.text())).not.toContain(proof);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(Layer.merge(NodeServices.layer, NodeHttpPlatform.layer)),
+    ),
+  );
 });

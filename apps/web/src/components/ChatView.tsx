@@ -310,7 +310,7 @@ import { LinkedThreadPane } from "./chat/LinkedThreadPane";
 import { PortsView } from "./ports/PortsView";
 import { LinkPullRequestDialogHost } from "./pullRequest/LinkPullRequestDialog";
 import { ThreadPullRequestsPanel } from "./pullRequest/ThreadPullRequestsPanel";
-import { useDeviceState } from "~/state/device";
+import { needsDeviceSetup, readLoadedDeviceState, useDeviceState } from "~/state/device";
 import { DeviceSetup } from "./device/DeviceSetup";
 import { Dialog } from "./ui/dialog";
 import { WizardPopup } from "./ui/wizard";
@@ -1673,6 +1673,20 @@ function releaseChatTimelineAnchor<T extends { readonly messageId: MessageId | n
 
 /** Runs with a workspace preparation retry in flight, across ChatView instances. */
 const retryingWorkspacePreparationRunIds = new Set<RunId>();
+
+function DeviceSetupDialogContent(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onComplete: () => void;
+}) {
+  const { state } = useDeviceState(props.threadRef.environmentId);
+  return (
+    <DeviceSetup
+      environmentId={props.threadRef.environmentId}
+      state={state}
+      onComplete={props.onComplete}
+    />
+  );
+}
 
 export default function ChatView(props: ChatViewProps) {
   const {
@@ -5937,18 +5951,28 @@ export default function ChatView(props: ChatViewProps) {
     if (!activeThreadRef || !pullRequestsSurfaceAvailable) return;
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   }, [activeThreadRef, pullRequestsSurfaceAvailable]);
+  const shouldWatchDeviceState =
+    activeThreadRef !== null &&
+    (activePreviewMiniPlayer?.source.kind === "device" ||
+      (serverConfig?.settings.enableDeviceSupport === true &&
+        serverConfig.settings.enableAgentDeviceAccess === true));
   const { state: deviceState, loaded: deviceStateLoaded } = useDeviceState(
-    activeThreadRef?.environmentId ?? null,
+    shouldWatchDeviceState ? activeThreadRef.environmentId : null,
   );
   const [deviceSetupThread, setDeviceSetupThread] = useState<ScopedThreadRef | null>(null);
   const addDeviceSurface = useCallback(() => {
     if (!activeThreadRef) return;
-    if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
+    if (
+      needsDeviceSetup(
+        readLoadedDeviceState(activeThreadRef.environmentId),
+        serverConfig?.settings ?? null,
+      )
+    ) {
       setDeviceSetupThread(activeThreadRef);
       return;
     }
     useRightPanelStore.getState().open(activeThreadRef, "device");
-  }, [activeThreadRef, deviceState.onboardingCompleted, deviceState.hostStatus]);
+  }, [activeThreadRef, serverConfig?.settings]);
   // A device the agent opens floats over chat like an agent-driven browser,
   // or becomes a panel tab when floating previews are off. Sessions opened by
   // another client arrive the same way; sheet layouts get neither. The first
@@ -5958,6 +5982,10 @@ export default function ChatView(props: ChatViewProps) {
   const autoShowFloatingPreview = useClientSettings(selectAutoShowFloatingPreview);
   const previousDeviceSessions = useRef(new Map<string, Set<string>>());
   useEffect(() => {
+    if (!shouldWatchDeviceState) {
+      previousDeviceSessions.current.clear();
+      return;
+    }
     if (!activeThreadRef || !deviceStateLoaded) return;
     const threadKey = `${activeThreadRef.environmentId}:${activeThreadRef.threadId}`;
     const sessions = deviceState.sessions.filter(
@@ -6004,6 +6032,7 @@ export default function ChatView(props: ChatViewProps) {
     autoShowFloatingPreview,
     deviceStateLoaded,
     shouldUsePlanSidebarSheet,
+    shouldWatchDeviceState,
     deviceState.sessions,
     deviceState.devices,
   ]);
@@ -12026,10 +12055,12 @@ export default function ChatView(props: ChatViewProps) {
         }}
       >
         <WizardPopup>
-          {activeThreadRef ? (
-            <DeviceSetup
-              environmentId={activeThreadRef.environmentId}
-              state={deviceState}
+          {deviceSetupThread !== null &&
+          activeThreadRef !== null &&
+          deviceSetupThread.environmentId === activeThreadRef.environmentId &&
+          deviceSetupThread.threadId === activeThreadRef.threadId ? (
+            <DeviceSetupDialogContent
+              threadRef={activeThreadRef}
               onComplete={() => {
                 useRightPanelStore.getState().open(activeThreadRef, "device");
                 setDeviceSetupThread(null);

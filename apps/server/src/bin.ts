@@ -4,7 +4,8 @@
  * Every ACP agent spawns `t3 acp-mcp-bridge` while opening its session, and
  * terminal-fallback agents run `t3 acp-mcp-call` per tool call, so their
  * startup sits on first-message latency. Both dispatch here before the full
- * CLI module graph (seconds of evaluation) loads; everything else defers to
+ * CLI module graph (seconds of evaluation) loads; bare `--version`/`-v` also
+ * short-circuits without loading Effect or the CLI. Everything else defers to
  * the real CLI in ./binCli.ts.
  */
 import { isEntrypoint } from "./entrypoint.ts";
@@ -17,12 +18,16 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
-  attachConsoleStdin();
   const command = process.argv[2];
-  if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
+  if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
+    const { printCliVersion } = await import("./cliVersion.ts");
+    printCliVersion();
+  } else if (command === "acp-mcp-bridge" || command === "acp-mcp-call") {
+    attachConsoleStdin();
     const { runAcpMcpCliFastPath } = await import("./mcp/AcpMcpStdioBridge.ts");
     await runAcpMcpCliFastPath(command, process.argv.slice(3));
   } else {
+    attachConsoleStdin();
     const { runCli } = await import("./binCli.ts");
     runCli();
   }

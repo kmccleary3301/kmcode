@@ -4150,6 +4150,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   /** Requests bounded semantic summaries alongside the initial timeline window. */
   activityMode: Schema.optionalKey(OrchestrationV2ActivityMode),
+  /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
+  acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 
@@ -4285,6 +4287,45 @@ export const OrchestrationV2ThreadLiveItem = Schema.Union([
 ]);
 export type OrchestrationV2ThreadLiveItem = typeof OrchestrationV2ThreadLiveItem.Type;
 
+const OrchestrationV2ThreadTextDelta = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("message"),
+    id: MessageId,
+    mirrorItemId: Schema.optionalKey(TurnItemId),
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    done: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("turn-item"),
+    id: TurnItemId,
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    updatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+    done: Schema.optionalKey(Schema.Literal(true)),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("text-delta"),
+    sequence: NonNegativeInt,
+    target: Schema.Literal("plan"),
+    id: PlanId,
+    mirrorItemId: Schema.optionalKey(TurnItemId),
+    offset: NonNegativeInt,
+    chunk: Schema.String,
+    occurredAt: Schema.DateTimeUtc,
+    mirrorUpdatedAt: Schema.optionalKey(Schema.DateTimeUtc),
+  }),
+]);
+export type OrchestrationV2ThreadTextDelta = typeof OrchestrationV2ThreadTextDelta.Type;
+
 export const OrchestrationV2ThreadStreamItem = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("synchronized"),
@@ -4309,6 +4350,7 @@ export const OrchestrationV2ThreadStreamItem = Schema.Union([
     sequence: NonNegativeInt,
     event: OrchestrationV2DomainEvent,
   }),
+  ...OrchestrationV2ThreadTextDelta.members,
   OrchestrationV2UnknownThreadStreamEvent,
 ]);
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;

@@ -122,6 +122,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
   const lastSubscribeAfterSequence = yield* Ref.make<number | undefined>(undefined);
   const lastRequestCompletionMarker = yield* Ref.make(false);
   const lastAcceptBoundedSnapshot = yield* Ref.make<true | undefined>(undefined);
+  const lastAcceptTextDeltas = yield* Ref.make<true | undefined>(undefined);
   const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
   const savedThreads = yield* Ref.make<ReadonlyArray<OrchestrationV2ThreadDetailSnapshot>>([]);
   const removedThreads = yield* Ref.make<ReadonlyArray<ThreadId>>([]);
@@ -139,6 +140,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
       readonly afterSequence?: number;
       readonly requestCompletionMarker?: true;
       readonly acceptBoundedSnapshot?: true;
+      readonly acceptTextDeltas?: true;
     }) =>
       Stream.unwrap(
         Ref.updateAndGet(subscriptionCount, (count) => count + 1).pipe(
@@ -147,6 +149,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
             Ref.set(lastRequestCompletionMarker, input.requestCompletionMarker === true),
           ),
           Effect.andThen(Ref.set(lastAcceptBoundedSnapshot, input.acceptBoundedSnapshot)),
+          Effect.andThen(Ref.set(lastAcceptTextDeltas, input.acceptTextDeltas)),
           Effect.as(streamFrom(inputs)),
         ),
       ),
@@ -261,6 +264,7 @@ const makeHarness = Effect.fn("TestEnvironmentThreads.makeHarness")(function* (o
     lastSubscribeAfterSequence,
     lastRequestCompletionMarker,
     lastAcceptBoundedSnapshot,
+    lastAcceptTextDeltas,
     supervisorState,
     supervisorSession,
     savedThreads,
@@ -1933,5 +1937,73 @@ describe("EnvironmentThreads", () => {
       }
       expect(yield* Ref.get(harness.subscriptionCount)).toBe(3);
     }),
+  );
+
+  it.effect(
+    "requests acceptTextDeltas, forces snapshot resync on mismatch, and falls back to full events after repeated mismatches",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          cached: BASE_PROJECTION,
+          completionMarker: true,
+        });
+
+        yield* awaitThreadState(harness.observed, (value) => value.status === "synchronizing");
+        expect(yield* Ref.get(harness.lastAcceptTextDeltas)).toBe(true);
+
+        // First mismatch triggers a forced full snapshot resubscription (no afterSequence)
+        yield* Queue.offer(harness.inputs, {
+          kind: "text-delta",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 1,
+          target: "turn-item",
+          id: TurnItemId.make("missing-item-1"),
+          offset: 0,
+          chunk: "oops",
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+        });
+
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if ((yield* Ref.get(harness.subscriptionCount)) >= 2) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(harness.subscriptionCount)).toBe(2);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(yield* Ref.get(harness.lastAcceptTextDeltas)).toBe(true);
+
+        // Snapshot repairs state
+        yield* Queue.offer(
+          harness.inputs,
+          snapshot(
+            { ...BASE_PROJECTION, thread: { ...BASE_PROJECTION.thread, title: "Repaired 1" } },
+            CACHED_SNAPSHOT_SEQUENCE + 2,
+          ),
+        );
+        yield* Queue.offer(harness.inputs, synchronized());
+        yield* awaitThreadState(
+          harness.observed,
+          (value) =>
+            value.status === "live" &&
+            Option.getOrNull(value.data)?.thread.title === "Repaired 1",
+        );
+
+        // Second mismatch hits MAX_TEXT_DELTA_RESYNCS and disables acceptTextDeltas
+        yield* Queue.offer(harness.inputs, {
+          kind: "text-delta",
+          sequence: CACHED_SNAPSHOT_SEQUENCE + 3,
+          target: "turn-item",
+          id: TurnItemId.make("missing-item-2"),
+          offset: 0,
+          chunk: "oops-again",
+          occurredAt: DateTime.makeUnsafe("2026-06-20T00:00:02.000Z"),
+        });
+
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if ((yield* Ref.get(harness.subscriptionCount)) >= 3) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(harness.subscriptionCount)).toBe(3);
+        expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+        expect(yield* Ref.get(harness.lastAcceptTextDeltas)).toBeUndefined();
+      }),
   );
 });

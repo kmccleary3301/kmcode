@@ -166,6 +166,7 @@ import {
   isThreadReplayRawPayloadSafe,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
@@ -807,8 +808,14 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly requestCompletionMarker?: boolean;
     readonly acceptBoundedSnapshot?: boolean;
     readonly activityMode?: "summary-v1";
+    readonly acceptTextDeltas?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const textDeltas = input.acceptTextDeltas === true;
+    // Replay, snapshot, and live tail share one encoder: it must see every delivered record.
+    const withThreadWireOptions = <E, R>(
+      stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+    ) => (textDeltas ? withLiveTextDeltas(stream) : stream);
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     yield* Effect.annotateCurrentSpan({
@@ -930,7 +937,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       );
       const { snapshotSequence, snapshotItem } = snapshotResult;
       const snapshotPrelude = Stream.concat(rpcInitialItems([snapshotItem]), completionMarker);
-      return Stream.concat(snapshotPrelude, eventStreamFrom(snapshotSequence));
+      return withThreadWireOptions(
+        Stream.concat(snapshotPrelude, eventStreamFrom(snapshotSequence)),
+      );
     });
 
     // When the client already holds the projection (cached, or loaded over
@@ -1006,9 +1015,11 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (plan.mode === "snapshot") {
         return yield* snapshotThenLive();
       }
-      return Stream.concat(
-        Stream.concat(rpcInitialItems(replay), completionMarker),
-        eventStreamFrom(highWater),
+      return withThreadWireOptions(
+        Stream.concat(
+          Stream.concat(rpcInitialItems(replay), completionMarker),
+          eventStreamFrom(highWater),
+        ),
       );
     }
 

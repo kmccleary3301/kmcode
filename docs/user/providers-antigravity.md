@@ -167,6 +167,10 @@ To check access and reload models, use **Refresh provider status** in web or des
 provider settings, or **Refresh models** in mobile thread settings. If asked to
 sign in again, use provider settings on web or desktop, or **Provider accounts** on mobile.
 
+With a Google sign-in and Antigravity 1.5.22+, **Usage → Limits** shows your
+Gemini and Claude/GPT allowances, read with `agy usage`. **Usage** shows tokens
+and cost from Antigravity's local history.
+
 If Google reports `SUBSCRIPTION_REQUIRED`, an account restriction, or a usage limit,
 follow the provider's message and any retry time. See [Google's account plans][plans]
 for eligibility.

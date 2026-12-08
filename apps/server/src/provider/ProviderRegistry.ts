@@ -105,6 +105,15 @@ export class ProviderRegistry extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ServerProvider>>;
 
     /**
+     * Refresh usage limits for one or all live instances. `fresh` marks an explicit
+     * user refresh, which skips per-provider quota polling intervals such as Antigravity's.
+     */
+    readonly refreshUsageLimits?: (
+      instanceId?: ProviderInstanceId,
+      options?: { readonly fresh?: boolean },
+    ) => Effect.Effect<void>;
+
+    /**
      * Fill the skills and slash commands snapshot for one cwd. A cwd that
      * already has a snapshot is left alone unless `fresh` is set. A fresh scan
      * also refreshes the instance's machine snapshot and drops other
@@ -778,6 +787,29 @@ export const layer = Layer.effect(
       return yield* refreshOneSource(providerSource);
     });
 
+    const refreshUsageLimits = Effect.fn("ProviderRegistry.refreshUsageLimits")(function* (
+      instanceId?: ProviderInstanceId,
+      options?: { readonly fresh?: boolean },
+    ) {
+      const fresh = options?.fresh === true;
+      const live = yield* Ref.get(liveSubsRef);
+      const targets =
+        instanceId === undefined
+          ? [...live.values()]
+          : (() => {
+              const found = live.get(instanceId);
+              return found ? [found] : [];
+            })();
+      yield* Effect.forEach(
+        targets,
+        (instance) =>
+          !instance.enabled || !instance.snapshot.refreshUsage
+            ? Effect.void
+            : instance.snapshot.refreshUsage({ fresh }).pipe(Effect.ignoreCause({ log: true })),
+        { concurrency: "unbounded", discard: true },
+      );
+    });
+
     const getProviderMaintenanceCapabilitiesForInstance = Effect.fn(
       "getProviderMaintenanceCapabilitiesForInstance",
     )(function* (
@@ -1126,6 +1158,11 @@ export const layer = Layer.effect(
         refresh(provider).pipe(Effect.catchCause(recoverRefreshFailure)),
       refreshInstance: (instanceId: ProviderInstanceId) =>
         refreshInstance(instanceId).pipe(Effect.catchCause(recoverRefreshFailure)),
+      refreshUsageLimits: (instanceId, options) =>
+        refreshUsageLimits(instanceId, options).pipe(
+          Effect.catchCause(recoverRefreshFailure),
+          Effect.asVoid,
+        ),
       refreshWorkspaceSnapshot: (input) =>
         refreshWorkspaceSnapshot(input).pipe(Effect.catchCause(recoverRefreshFailure)),
       getProviderMaintenanceCapabilitiesForInstance,

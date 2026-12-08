@@ -266,7 +266,7 @@ it.effect("refreshes managed usage only for a stored usage-limit terminal", () =
           generateThreadTitle: () => Effect.die("unused"),
         },
         snapshot: {
-          refreshUsage: Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
+          refreshUsage: () => Deferred.succeed(refreshed, undefined).pipe(Effect.asVoid),
           getSnapshot: Effect.die("unused"),
           refresh: Effect.die("unused"),
           resolveMaintenance: () => Effect.die("unused"),

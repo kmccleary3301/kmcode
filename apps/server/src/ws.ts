@@ -2359,6 +2359,9 @@ const layerWsRpc = (
             if (input.instanceId === undefined) {
               yield* usageLimitSources.refresh;
             }
+            if (input.cwd === undefined && input.fresh === true && providerRegistry.refreshUsageLimits) {
+              yield* providerRegistry.refreshUsageLimits(input.instanceId, { fresh: true });
+            }
             let providers = yield* input.cwd !== undefined && input.instanceId !== undefined
               ? providerRegistry.refreshWorkspaceSnapshot({
                   instanceId: input.instanceId,

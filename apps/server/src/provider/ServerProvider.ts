@@ -17,8 +17,13 @@ export interface ServerProviderShape {
     readonly fresh?: boolean;
   }) => Effect.Effect<ProviderMaintenanceCapabilities>;
   readonly getSnapshot: Effect.Effect<ServerProvider>;
-  /** Refresh account usage without resolving or refreshing maintenance data. */
-  readonly refreshUsage?: Effect.Effect<void, ServerSettingsError>;
+  /**
+   * Refresh account usage without resolving or refreshing maintenance data.
+   * `fresh` marks a user's refresh, which skips a provider's own limit on how often it reads.
+   */
+  readonly refreshUsage?: (options?: {
+    readonly fresh?: boolean;
+  }) => Effect.Effect<void, ServerSettingsError>;
   readonly refresh: Effect.Effect<ServerProvider>;
   readonly streamChanges: Stream.Stream<ServerProvider>;
   /**

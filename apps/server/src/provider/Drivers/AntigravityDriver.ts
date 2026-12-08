@@ -67,6 +67,7 @@ import {
   AntigravityProbeIncompatibility,
   makeAntigravityProvider,
 } from "../AntigravityProvider.ts";
+import { makeAntigravityUsageProbe } from "../antigravityUsageLimits.ts";
 import { isLauncherExecutable } from "../localBinaryProbe.ts";
 import * as ProviderEventLoggers from "../ProviderEventLoggers.ts";
 import * as ModelManifest from "../ModelManifest.ts";
@@ -716,7 +717,11 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       const authFlow: AntigravityAuth = yield* makeAntigravityAuth({
         instanceId,
         makeRuntime: makeDisposableRuntime,
-        onAuthenticated: publishCatalog,
+        // A new sign-in may be another account; drop any in-flight quota read first.
+        onAuthenticated: (started, runtime) =>
+          Effect.suspend(() => provider.onSignedIn).pipe(
+            Effect.andThen(publishCatalog(started, runtime)),
+          ),
         onSignedOut: Effect.suspend(() => provider.onSignedOut),
         usesBrowser: antigravityAuthUsesBrowser(auth.authMethod),
       });
@@ -818,6 +823,16 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         };
       });
 
+      const usage = yield* makeAntigravityUsageProbe({
+        profileDirectory,
+        authMethod: auth.authMethod,
+        environment: processEnvironment,
+        executable: installation.acquire(settings.binaryPath, processEnvironment),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      );
       const provider = yield* makeAntigravityProvider(settings, {
         stampIdentity: classifyModels,
         resolveMaintenance,
@@ -852,6 +867,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           ),
         ),
         probe,
+        probeUsage: usage.probe,
+        clearUsage: usage.clear,
         auth: { type: auth.authMethod, label: antigravityAuthLabel(auth.authMethod) },
         supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),

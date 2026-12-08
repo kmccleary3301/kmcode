@@ -131,6 +131,7 @@ export interface PackageManagedProviderMaintenanceDefinition {
 export interface ProviderVersionCacheEntry {
   readonly expiresAt: number;
   readonly version: string | null;
+  readonly lastKnownVersion?: string | null;
   readonly inFlight?: Deferred.Deferred<Option.Option<string | null>>;
 }
 type ProviderVersionLookupServices =
@@ -844,6 +845,9 @@ const fetchConfiguredNpmLatestVersion = Effect.fn("fetchConfiguredNpmLatestVersi
 
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
+  options?: {
+    readonly fallbackToStale?: boolean | undefined;
+  },
 ): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
   if (maintenanceCapabilities.latestVersion !== undefined) {
     return maintenanceCapabilities.latestVersion;
@@ -857,14 +861,26 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cached = latestVersionCache.get(packageName);
   if (cached && cached.expiresAt > now && !cached.inFlight) {
-    return cached.version;
+    if (cached.version !== null || options?.fallbackToStale !== true) {
+      return cached.version;
+    }
+    return cached.lastKnownVersion ?? null;
   }
   const inFlight = yield* Deferred.make<Option.Option<string | null>>();
-  const pending: ProviderVersionCacheEntry = { version: null, expiresAt: 0, inFlight };
-  return yield* Effect.acquireUseRelease(
+  let pending: ProviderVersionCacheEntry = { version: null, expiresAt: 0, inFlight };
+  const resolved = yield* Effect.acquireUseRelease(
     Effect.sync(() => {
       const entry = latestVersionCache.get(packageName);
       if (entry && (entry.expiresAt > now || entry.inFlight)) return entry;
+      // Retain the last non-null version across expirations and transient null lookups so
+      // advisory refreshes do not flicker known updates out on a timeout or network blip.
+      const lastKnownVersion = entry?.lastKnownVersion ?? entry?.version ?? null;
+      pending = {
+        version: null,
+        expiresAt: 0,
+        ...(lastKnownVersion !== null ? { lastKnownVersion } : {}),
+        inFlight,
+      };
       latestVersionCache.set(packageName, pending);
       return undefined;
     }),
@@ -875,7 +891,7 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
       return Deferred.await(existing.inFlight).pipe(
         Effect.flatMap((shared) =>
           Option.match(shared, {
-            onNone: () => resolveLatestProviderVersion(maintenanceCapabilities),
+            onNone: () => resolveLatestProviderVersion(maintenanceCapabilities, options),
             onSome: Effect.succeed,
           }),
         ),
@@ -885,22 +901,37 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
       if (existing !== undefined) return Effect.void;
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
       if (latestVersionCache.get(packageName) === pending) {
+        const previousLastKnown = pending.lastKnownVersion ?? null;
         if (Option.isNone(version)) {
-          latestVersionCache.delete(packageName);
+          if (previousLastKnown !== null) {
+            latestVersionCache.set(packageName, {
+              version: null,
+              expiresAt: 0,
+              lastKnownVersion: previousLastKnown,
+            });
+          } else {
+            latestVersionCache.delete(packageName);
+          }
         } else {
           const ttl =
             version.value === null
               ? Duration.minutes(1)
               : Duration.millis(LATEST_VERSION_CACHE_TTL_MS);
+          const nextLastKnown = version.value ?? previousLastKnown;
           latestVersionCache.set(packageName, {
             version: version.value,
             expiresAt: now + Duration.toMillis(ttl),
+            ...(nextLastKnown !== null ? { lastKnownVersion: nextLastKnown } : {}),
           });
         }
       }
       return Deferred.succeed(inFlight, version).pipe(Effect.asVoid);
     },
   );
+  if (resolved !== null || options?.fallbackToStale !== true) {
+    return resolved;
+  }
+  return latestVersionCache.get(packageName)?.lastKnownVersion ?? null;
 });
 
 export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
@@ -909,7 +940,8 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   snapshot: ServerProvider,
   maintenanceCapabilities?: ProviderMaintenanceCapabilities,
   options?: {
-    readonly enableProviderUpdateChecks: boolean | undefined;
+    readonly enableProviderUpdateChecks?: boolean | undefined;
+    readonly fallbackToStale?: boolean | undefined;
   },
 ): Effect.fn.Return<ServerProvider, never, ProviderVersionLookupServices> {
   const capabilities =
@@ -931,7 +963,9 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     };
   }
 
-  const latestVersion = yield* resolveLatestProviderVersion(capabilities);
+  const latestVersion = yield* resolveLatestProviderVersion(capabilities, {
+    fallbackToStale: options?.fallbackToStale !== false,
+  });
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({

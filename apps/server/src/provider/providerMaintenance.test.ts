@@ -29,6 +29,7 @@ import {
   npmGlobalPrefixFromCommandPath,
   parseHomebrewLatestVersion,
   ProviderVersionCache,
+  type ProviderVersionCacheEntry,
   resolveLatestProviderVersion,
   resolvePackageManagedProviderMaintenance,
   resolveProviderMaintenanceCapabilitiesEffect,
@@ -297,6 +298,45 @@ it.layer(NodeServices.layer.pipe(Layer.merge(Layer.succeed(HostProcessEnvironmen
         yield* TestClock.adjust("4 seconds");
         expect(lookup.pollUnsafe()).toBeDefined();
         expect(yield* Fiber.join(lookup)).toBeNull();
+      }),
+    );
+
+    it.effect("falls back to last known latest version on a transient lookup failure when enabled", () =>
+      Effect.gen(function* () {
+        const cache = new Map<string, ProviderVersionCacheEntry>();
+        let failLookup = false;
+        const client = HttpClient.make((request) =>
+          failLookup
+            ? Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 })))
+            : Effect.succeed(
+                HttpClientResponse.fromWeb(request, Response.json({ version: "2.5.0" })),
+              ),
+        );
+        const first = yield* resolveLatestProviderVersion(manualPackageTool).pipe(
+          Effect.provideService(ProviderVersionCache, cache),
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
+        expect(first).toBe("2.5.0");
+
+        // Expire cache entry and fail the next lookup.
+        failLookup = true;
+        yield* TestClock.adjust("61 minutes");
+
+        const advisoryFallback = yield* resolveLatestProviderVersion(manualPackageTool, {
+          fallbackToStale: true,
+        }).pipe(
+          Effect.provideService(ProviderVersionCache, cache),
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
+        expect(advisoryFallback).toBe("2.5.0");
+
+        const strictLive = yield* resolveLatestProviderVersion(manualPackageTool, {
+          fallbackToStale: false,
+        }).pipe(
+          Effect.provideService(ProviderVersionCache, cache),
+          Effect.provideService(HttpClient.HttpClient, client),
+        );
+        expect(strictLive).toBeNull();
       }),
     );
 

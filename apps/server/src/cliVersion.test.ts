@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import packageJson from "../package.json" with { type: "json" };
 import { formatCliVersion, resolveCliVersionBinaryName } from "./cliVersion.ts";

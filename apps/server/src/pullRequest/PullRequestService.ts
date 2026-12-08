@@ -915,7 +915,8 @@ export const make = Effect.gen(function* () {
           Effect.map((refinedProviders) => ({ refinedProviders, projects })),
         ),
       ),
-      Effect.map(({ refinedProviders, projects }) => {
+      Effect.flatMap(({ refinedProviders, projects }) =>
+        Effect.gen(function* () {
         const supported: SupportedProject[] = [];
         const unimplemented = new Map<
           string,
@@ -983,7 +984,8 @@ export const make = Effect.gen(function* () {
           });
         }
         return { supported, unimplemented, viewerRoots };
-      }),
+        }),
+      ),
     );
 
   /**

@@ -100,7 +100,10 @@ export const layer = HttpApiBuilder.group(
         ),
     );
 
-    const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(function* () {
+    const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(function* (options: {
+      readonly compactShell: boolean;
+      readonly compactIds: boolean;
+    }) {
       const base = yield* sql.withTransaction(
         Effect.gen(function* () {
           const threads = yield* threadManagement.getShellSnapshot({ location: "active" });
@@ -112,7 +115,12 @@ export const layer = HttpApiBuilder.group(
         }),
       );
       const projects = yield* enrichProjectShells(base.projects);
-      return { ...base, projects };
+      return {
+        ...base,
+        projects,
+        ...(options.compactShell ? { compactShell: true as const } : {}),
+        ...(options.compactIds ? { idTable: true as const } : {}),
+      };
     });
 
     const loadThreadSnapshot = Effect.fn("http.orchestration.loadThreadSnapshot")(function* (
@@ -194,7 +202,10 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.shellSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
-          return yield* loadShellSnapshot().pipe(
+          return yield* loadShellSnapshot({
+            compactShell: args.query.compactShell === "1",
+            compactIds: args.query.compactIds === "1",
+          }).pipe(
             traceLocalHandlerWork,
             Effect.catch((cause) =>
               failEnvironmentInternal("orchestration_snapshot_failed", cause),

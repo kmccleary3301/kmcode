@@ -56,7 +56,7 @@ import {
 } from "./baseSchemas.ts";
 import {
   OrchestrationV2ActivityMode,
-  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellHttpSnapshot,
   OrchestrationV2ThreadActivityPage,
   OrchestrationV2ThreadBoundedSnapshot,
   OrchestrationV2ThreadDetailSnapshot,
@@ -654,6 +654,11 @@ export const EnvironmentOrchestrationThreadActivityPageQuery = Schema.Struct({
 export type EnvironmentOrchestrationThreadActivityPageQuery =
   typeof EnvironmentOrchestrationThreadActivityPageQuery.Type;
 
+const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
+  compactShell: Schema.optionalKey(Schema.String),
+  compactIds: Schema.optionalKey(Schema.String),
+});
+
 const EnvironmentOrchestrationThreadBoundedQuery = Schema.Struct({
   activityMode: Schema.optionalKey(OrchestrationV2ActivityMode),
 });
@@ -669,7 +674,8 @@ class EnvironmentOrchestrationHttpApi extends HttpApiGroup.make("orchestration")
   .add(
     HttpApiEndpoint.get("shellSnapshot", "/api/orchestration/shell", {
       headers: OrchestrationProtocolHeaders,
-      success: OrchestrationV2ShellSnapshot,
+      query: EnvironmentOrchestrationShellSnapshotQuery,
+      success: OrchestrationV2ShellHttpSnapshot,
       error: EnvironmentOrchestrationSnapshotErrors,
     }).middleware(EnvironmentAuthenticatedAuth),
   )

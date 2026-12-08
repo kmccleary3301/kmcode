@@ -1,8 +1,10 @@
 import {
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  ThreadId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
+  type OrchestrationV2SubscribeShellInput,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -959,7 +961,7 @@ describe("environment shell synchronization", () => {
     () =>
       Effect.gen(function* () {
         const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
-        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeupReason>();
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeup>();
         const capturedAfterSequences = yield* Ref.make<ReadonlyArray<number | undefined>>([]);
         const savedSnapshots = yield* Ref.make<ReadonlyArray<OrchestrationV2ShellSnapshot>>([]);
         const client = {
@@ -1056,6 +1058,122 @@ describe("environment shell synchronization", () => {
           Stream.runHead,
         );
         expect(Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence).toBe(600);
+      }),
+  );
+
+  it.effect(
+    "reloads a full HTTP snapshot after a missing active thread.patched while ignoring stale patches",
+    () =>
+      Effect.gen(function* () {
+        const receivedInputs = yield* Ref.make<Array<OrchestrationV2SubscribeShellInput>>([]);
+        const httpLoads = yield* Ref.make(0);
+        const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (
+            input: OrchestrationV2SubscribeShellInput,
+          ) =>
+            Stream.unwrap(
+              Ref.update(receivedInputs, (inputs) => [...inputs, input]).pipe(
+                Effect.as(Stream.fromQueue(events)),
+              ),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
+        const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.some(session(client)),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: supervisorState,
+          session: activeSession,
+          prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: () => Effect.void,
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+          load: () =>
+            Ref.updateAndGet(httpLoads, (count) => count + 1).pipe(
+              Effect.map((count) =>
+                Option.some({
+                  ...LIVE_SHELL_SNAPSHOT,
+                  snapshotSequence: count === 1 ? 10 : 20,
+                }),
+              ),
+            ),
+        });
+        const shellState = yield* makeEnvironmentShellState().pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+        );
+
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if ((yield* Ref.get(receivedInputs)).length >= 1) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(receivedInputs)).toEqual([
+          {
+            afterSequence: 10,
+            compactShell: true,
+            compactIds: true,
+            acceptShellDeltas: true,
+            requestCompletionMarker: true,
+          },
+        ]);
+        yield* Queue.offer(events, { kind: "synchronized" });
+        yield* SubscriptionRef.changes(shellState).pipe(
+          Stream.filter((value) => value.status === "live"),
+          Stream.runHead,
+        );
+        expect(yield* Ref.get(httpLoads)).toBe(1);
+
+        // Stale patch for an absent thread must not trigger a reload.
+        const missingId = ThreadId.make("thread-missing");
+        yield* Queue.offer(events, {
+          kind: "thread.patched",
+          sequence: 10,
+          location: "active",
+          threadId: missingId,
+          patch: { title: "Stale" },
+        });
+        for (let attempt = 0; attempt < 10; attempt += 1) yield* Effect.yieldNow;
+        expect(yield* Ref.get(httpLoads)).toBe(1);
+
+        // Fresh patch for an absent thread triggers a full HTTP reload and resubscribe.
+        yield* Queue.offer(events, {
+          kind: "thread.patched",
+          sequence: 11,
+          location: "active",
+          threadId: missingId,
+          patch: { title: "Missing" },
+        });
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          if ((yield* Ref.get(receivedInputs)).length >= 2) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(httpLoads)).toBe(2);
+        expect((yield* Ref.get(receivedInputs))[1]).toEqual({
+          afterSequence: 20,
+          compactShell: true,
+          compactIds: true,
+          acceptShellDeltas: true,
+          requestCompletionMarker: true,
+        });
       }),
   );
 });

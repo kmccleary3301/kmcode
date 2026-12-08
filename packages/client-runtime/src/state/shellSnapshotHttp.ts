@@ -38,7 +38,13 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
     RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]
   >;
   readonly timeoutMs?: number;
+  readonly compactShell?: boolean;
+  readonly compactIds?: boolean;
 }) {
+  const query = {
+    ...(input.compactShell === false ? {} : { compactShell: "1" }),
+    ...(input.compactIds === false ? {} : { compactIds: "1" }),
+  };
   return yield* executeAuthenticatedEnvironmentHttpRequest({
     ...input,
     group: "orchestration",
@@ -46,7 +52,10 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
     url: (httpBaseUrl) => environmentEndpointUrl(httpBaseUrl, "/api/orchestration/shell"),
     timeoutMs: input.timeoutMs ?? DEFAULT_SHELL_SNAPSHOT_TIMEOUT_MS,
     request: ({ client, headers }) =>
-      client.shellSnapshot({ headers: withOrchestrationProtocolHeader(headers) }),
+      client.shellSnapshot({
+        headers: withOrchestrationProtocolHeader(headers),
+        query,
+      }),
   });
 });
 

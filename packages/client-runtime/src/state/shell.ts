@@ -25,7 +25,11 @@ import { runCachePersistence } from "./cachePersistence.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
-import { applyShellStreamEvent, mergeShellSnapshotProjects } from "./shellReducer.ts";
+import {
+  applyShellStreamEventsWithStatus,
+  mergeShellSnapshotProjects,
+  type ShellStreamEvent,
+} from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
@@ -82,6 +86,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     Option.none(),
   );
   const persistence = yield* Queue.sliding<OrchestrationV2ShellSnapshot>(1);
+  const reloadRequests = yield* Queue.sliding<void>(1);
 
   const persistenceLock = yield* Semaphore.make(1);
   let lastPersisted: OrchestrationV2ShellSnapshot | undefined;
@@ -174,7 +179,33 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     let sawAuthoritativeSnapshot = yield* Ref.get(attemptReceivedAuthoritativeSnapshot);
     let next = initial;
     let receivedSnapshot = false;
+    let snapshotRequired = false;
+    let deltas: Array<ShellStreamEvent> = [];
+    const flushDeltas = () => {
+      if (deltas.length > 0 && Option.isSome(next.snapshot)) {
+        const applied = applyShellStreamEventsWithStatus(next.snapshot.value, deltas);
+        if (applied.missingPatchTarget) {
+          snapshotRequired = true;
+          deltas = [];
+          return;
+        }
+        next = {
+          snapshot: Option.some(applied.snapshot),
+          status: waiting ? "synchronizing" : "live",
+          error: Option.none(),
+        };
+      }
+      deltas = [];
+    };
     for (const item of items) {
+      if (item.kind !== "snapshot" && item.kind !== "synchronized") {
+        deltas.push(item);
+        continue;
+      }
+      flushDeltas();
+      if (snapshotRequired) {
+        break;
+      }
       if (item.kind === "synchronized") {
         const wasWaiting = waiting;
         waiting = false;
@@ -197,31 +228,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }
         continue;
       }
-      const nextSnapshot =
-        item.kind === "snapshot"
-          ? mergeShellSnapshotProjects(
-              Option.getOrNull(next.snapshot),
-              item.snapshot,
-              item.resolvedRepositoryIdentityRoots === undefined
-                ? undefined
-                : {
-                    resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots,
-                  },
-            )
-          : Option.match(next.snapshot, {
-              onNone: () => null,
-              onSome: (snapshot) =>
-                item.sequence > snapshot.snapshotSequence
-                  ? applyShellStreamEvent(snapshot, item)
-                  : snapshot,
-            });
-      if (nextSnapshot === null) continue;
-      receivedSnapshot ||= item.kind === "snapshot";
-      if (
-        item.kind === "snapshot" &&
-        item.resolvedRepositoryIdentityRoots === undefined &&
-        options?.fromHttp !== true
-      ) {
+      const nextSnapshot = mergeShellSnapshotProjects(
+        Option.getOrNull(next.snapshot),
+        item.snapshot,
+        item.resolvedRepositoryIdentityRoots === undefined
+          ? undefined
+          : {
+              resolvedRepositoryIdentityRoots: item.resolvedRepositoryIdentityRoots,
+            },
+      );
+      receivedSnapshot = true;
+      if (item.resolvedRepositoryIdentityRoots === undefined && options?.fromHttp !== true) {
         sawAuthoritativeSnapshot = true;
       }
       next = {
@@ -229,6 +246,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         status: waiting ? "synchronizing" : "live",
         error: Option.none(),
       };
+    }
+    if (!snapshotRequired) {
+      flushDeltas();
+    }
+    if (snapshotRequired) {
+      yield* Ref.set(lastAuthoritativeSession, null);
+      yield* Queue.offer(reloadRequests, undefined);
+      return;
     }
     yield* Ref.set(awaitingCompletion, waiting);
     if (options?.fromHttp !== true) {
@@ -255,6 +280,10 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     onSome: (service) =>
       service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
   });
+  const resubscriptions = Stream.merge(
+    foregroundResubscriptions,
+    Stream.fromQueue(reloadRequests),
+  );
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
@@ -298,12 +327,20 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           }
         }
 
+        const wireOptions = {
+          compactShell: true as const,
+          compactIds: true as const,
+          acceptShellDeltas: true as const,
+        };
         // If the authoritative refresh failed, omit the cached cursor so the
         // socket fallback sends a complete snapshot for this new session.
         if (!canResume || Option.isNone(current.snapshot)) {
           yield* Ref.set(allowThroughSequence, false);
           yield* Ref.set(attemptReceivedAuthoritativeSnapshot, false);
-          return supportsCompletionMarker ? { requestCompletionMarker: true as const } : {};
+          return {
+            ...wireOptions,
+            ...(supportsCompletionMarker ? { requestCompletionMarker: true as const } : {}),
+          };
         }
         if (!supportsCompletionMarker) {
           // Without a completion marker there is no synchronized signal for a
@@ -318,13 +355,14 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         yield* Ref.set(attemptReceivedAuthoritativeSnapshot, false);
         return {
           afterSequence: current.snapshot.value.snapshotSequence,
+          ...wireOptions,
           ...(supportsCompletionMarker ? { requestCompletionMarker: true as const } : {}),
         };
       }),
       {
         onExpectedFailure: (cause) => setStreamError(Cause.squash(cause)),
         retryExpectedFailureAfter: "250 millis",
-        resubscribe: foregroundResubscriptions,
+        resubscribe: resubscriptions,
       },
     ).pipe(Stream.runForEachArray(applyItems)),
   );

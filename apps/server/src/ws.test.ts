@@ -456,3 +456,62 @@ it.effect(
       assert.deepEqual(fullSync, { kind: "synchronized" });
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
+
+it.effect(
+  "subscribeOrchestrationV2Shell marks compactShell and idTable on initial snapshot when requested",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const highWater = yield* store.latestApplicationSequence;
+      const shellDeps = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: highWater,
+                threads: [],
+                archivedThreads: [],
+              }),
+            getThreadShell: () => Effect.succeed(null),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+          Effect.provideService(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Effect.provideService(ProjectService.ProjectService, {
+            getShell: () => Effect.succeed(Option.none()),
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, {
+            subscribeChanges: PubSub.unbounded<never>().pipe(Effect.flatMap(PubSub.subscribe)),
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: null,
+                repositoryIdentityResolved: true,
+              }),
+          } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
+        );
+
+      const items = yield* shellDeps(
+        subscribeOrchestrationV2Shell({
+          requestCompletionMarker: true,
+          compactShell: true,
+          compactIds: true,
+          acceptShellDeltas: true,
+        }).pipe(
+          Effect.flatMap((stream) =>
+            stream.pipe(
+              Stream.takeUntil((item) => item.kind === "synchronized"),
+              Stream.runCollect,
+            ),
+          ),
+        ),
+      );
+      const snapshotItem = items.find((item) => item.kind === "snapshot");
+      assert.isDefined(snapshotItem);
+      assert.strictEqual(snapshotItem?.kind, "snapshot");
+      if (snapshotItem?.kind === "snapshot") {
+        assert.strictEqual(snapshotItem.compactShell, true);
+        assert.strictEqual(snapshotItem.idTable, true);
+      }
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);

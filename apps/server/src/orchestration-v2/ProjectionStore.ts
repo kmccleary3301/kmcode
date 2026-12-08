@@ -90,10 +90,12 @@ import { threadHtmlRenderAttachmentIds } from "../attachmentStore.ts";
 import {
   decodeThreadActivityCursor,
   encodeThreadActivityCursor,
+  isThreadHistoryHumanUserMessage,
   isThreadHistoryUserTurn,
   isThreadHistoryTurnStart,
   THREAD_ACTIVITY_PAGE_LIMIT,
   THREAD_HISTORY_MAX_RAW_TURNS,
+  type ThreadHistoryPrefix,
 } from "./threadHistoryPaging.ts";
 import {
   getSemanticActivityPage,
@@ -458,6 +460,7 @@ export type ProjectionThreadSnapshotWindow = {
    * cannot infer older history from the loaded rows alone.
    */
   readonly hasOlderTimelineRows?: boolean | undefined;
+  readonly olderTimelinePrefix?: ThreadHistoryPrefix | undefined;
 } & (
   | {
       readonly activityMode: "summary-v1";
@@ -666,6 +669,7 @@ export interface ProjectionStoreV2Shape {
       readonly rowLimit: number;
       /** User-turn window, with extra anchors for the inclusive cursor and has-more check. */
       readonly userTurnLimit?: number | undefined;
+      readonly maxRawTurns?: number | undefined;
       readonly anchorItemId?: TurnItemId | undefined;
       readonly anchorThreadId?: ThreadId | undefined;
       readonly requiredRunId?: RunId | undefined;
@@ -3132,6 +3136,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       window?: {
         readonly rowLimit: number;
         readonly userTurnLimit?: number | undefined;
+        readonly maxRawTurns?: number | undefined;
         readonly anchorItemId?: TurnItemId | undefined;
         readonly requiredRunId?: RunId | undefined;
         readonly forkRunIdsJson?: string | undefined;
@@ -3365,7 +3370,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                       )
                     )
                   ORDER BY item.ordinal DESC
-                  LIMIT ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
+                  LIMIT ${(window.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS) + 2}
                 ),
                 user_anchors AS (
                   SELECT ordinal
@@ -3376,7 +3381,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                 ), boundary AS (
                   SELECT CASE
                     WHEN COUNT(*) >= ${(window.userTurnLimit ?? 0) + 2} THEN MIN(ordinal)
-                    WHEN (SELECT COUNT(*) FROM turn_anchors) >= ${THREAD_HISTORY_MAX_RAW_TURNS + 2}
+                    WHEN (SELECT COUNT(*) FROM turn_anchors) >= ${(window.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS) + 2}
                       THEN (SELECT MIN(ordinal) FROM turn_anchors)
                     ELSE 0
                   END AS ordinal
@@ -4071,6 +4076,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       window?: {
         readonly rowLimit: number;
         readonly userTurnLimit?: number | undefined;
+        readonly maxRawTurns?: number | undefined;
         readonly anchorItemId?: TurnItemId | undefined;
         readonly requiredRunId?: RunId | undefined;
         readonly forkRunIdsJson?: string | undefined;
@@ -4184,6 +4190,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   rowLimit: window.rowLimit,
                   compact: window.compact,
                   userTurnLimit: window.userTurnLimit,
+                  maxRawTurns: window.maxRawTurns,
                   requiredRunId: forkedFrom.runId,
                   forkRunIdsJson,
                   suppressLocal: anchor === undefined || anchorIsInDescendant,
@@ -6596,6 +6603,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               rowLimit: options.rowLimit,
               compact: options.activityMode === "summary-v1" || options.compactTimeline === true,
               userTurnLimit: options.userTurnLimit,
+              maxRawTurns: options.maxRawTurns,
               ...(historyAnchor?.threadId === threadId
                 ? { anchorItemId: historyAnchor.itemId }
                 : {}),
@@ -6640,12 +6648,62 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                         AND (run.status IS NULL OR run.status <> 'rolled_back')
                     ) AS has_older
                   `)[0]?.has_older === 1;
+            const olderTimelinePrefix =
+              !hasOlderTimelineRows || oldestVisible === undefined
+                ? undefined
+                : yield* sql<{
+                    readonly has_older_user_turn: number;
+                    readonly has_older_human_message: number;
+                  }>`
+                    SELECT
+                      EXISTS (
+                        SELECT 1
+                        FROM orchestration_v2_projection_turn_items AS item
+                          INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                        LEFT JOIN orchestration_v2_projection_runs AS run
+                          ON run.run_id = item.run_id
+                        WHERE item.thread_id = ${oldestVisible.sourceThreadId}
+                          AND item.ordinal < ${oldestVisible.item.ordinal}
+                          AND item.type = 'user_message'
+                          AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+                          AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+                          AND (run.status IS NULL OR run.status <> 'rolled_back')
+                          AND NOT (
+                            json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                            AND run.status IS 'cancelled'
+                          )
+                      ) AS has_older_user_turn,
+                      EXISTS (
+                        SELECT 1
+                        FROM orchestration_v2_projection_turn_items AS item
+                          INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                        LEFT JOIN orchestration_v2_projection_runs AS run
+                          ON run.run_id = item.run_id
+                        WHERE item.thread_id = ${oldestVisible.sourceThreadId}
+                          AND item.ordinal < ${oldestVisible.item.ordinal}
+                          AND item.type = 'user_message'
+                          AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                          AND json_extract(item.payload_json, '$.createdBy') = 'user'
+                          AND (run.status IS NULL OR run.status <> 'rolled_back')
+                          AND NOT (
+                            json_extract(item.payload_json, '$.inputIntent') = 'queued_turn'
+                            AND run.status IS 'cancelled'
+                          )
+                      ) AS has_older_human_message
+                  `.pipe(
+                    Effect.map((prefixRows) => ({
+                      hasUserTurn: prefixRows[0]?.has_older_user_turn === 1,
+                      hasHumanUserMessage: prefixRows[0]?.has_older_human_message === 1,
+                    })),
+                  );
             if (options.activityMode !== "summary-v1") {
               return {
                 schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
                 snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
                 projection,
                 hasOlderTimelineRows,
+                ...(olderTimelinePrefix === undefined ? {} : { olderTimelinePrefix }),
               };
             }
             const sources = yield* resolveActivitySources(threadId);
@@ -6674,6 +6732,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection,
               hasOlderTimelineRows,
+              ...(olderTimelinePrefix === undefined ? {} : { olderTimelinePrefix }),
               activityMode: "summary-v1" as const,
               activitySummaries,
             };
@@ -8805,7 +8864,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 : candidates.flatMap((row, index) =>
                     isThreadHistoryTurnStart(row.item) ? [index] : [],
                   );
-            const rawStart = turnAnchors.at(-(THREAD_HISTORY_MAX_RAW_TURNS + 2)) ?? 0;
+            const maxRawTurns = options.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS;
+            const rawStart = turnAnchors.at(-(maxRawTurns + 2)) ?? 0;
             const anchors = turnAnchors.filter(
               (index) => index >= rawStart && isThreadHistoryUserTurn(candidates[index]!.item),
             );
@@ -8826,16 +8886,29 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 })
               : candidates.slice(start);
             const oldestVisible = visibleTurnItems[0];
+            const oldestVisibleIndex =
+              oldestVisible === undefined
+                ? -1
+                : candidates.findIndex(
+                    (row) =>
+                      row.sourceThreadId === oldestVisible.sourceThreadId &&
+                      row.sourceItemId === oldestVisible.sourceItemId,
+                  );
+            const hasOlderTimelineRows = oldestVisibleIndex > 0;
+            const beforeVisible = hasOlderTimelineRows ? candidates.slice(0, oldestVisibleIndex) : [];
+            const olderTimelinePrefix: ThreadHistoryPrefix | undefined = hasOlderTimelineRows
+              ? {
+                  hasUserTurn: beforeVisible.some((row) => isThreadHistoryUserTurn(row.item)),
+                  hasHumanUserMessage: beforeVisible.some((row) =>
+                    isThreadHistoryHumanUserMessage(row.item),
+                  ),
+                }
+              : undefined;
             return {
               ...snapshot,
               projection: { ...snapshot.projection, visibleTurnItems },
-              hasOlderTimelineRows:
-                oldestVisible !== undefined &&
-                candidates.findIndex(
-                  (row) =>
-                    row.sourceThreadId === oldestVisible.sourceThreadId &&
-                    row.sourceItemId === oldestVisible.sourceItemId,
-                ) > 0,
+              hasOlderTimelineRows,
+              ...(olderTimelinePrefix === undefined ? {} : { olderTimelinePrefix }),
               ...(summaryMode
                 ? {
                     activityMode: "summary-v1" as const,

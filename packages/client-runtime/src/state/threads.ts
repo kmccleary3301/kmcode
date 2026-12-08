@@ -60,10 +60,12 @@ import {
 import {
   applyHistoryPageMeta,
   clearHistoryRequestLoading,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   isActiveHistoryRequest,
   isActiveHistoryRequestCursor,
   mergeHistoryIntoProjection,
+  nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -763,120 +765,113 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     );
 
     const runLoad = Effect.gen(function* () {
-      const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
-      if (Option.isNone(preparedOption) || Option.isNone(httpClient)) {
-        const message = "Environment is not connected.";
-        const stillCurrent = yield* SubscriptionRef.modify(
-          state,
-          (latest): readonly [boolean, EnvironmentThreadState] => {
-            const active =
-              isActiveHistoryRequest(requestId, latest.history) &&
-              (directTarget ||
-                (requestCursor !== null &&
-                  isActiveHistoryRequestCursor(requestCursor, latest.history)));
-            if (!active) return [false, latest];
-            const history = clearHistoryRequestLoading(requestId, latest.history);
-            return [
-              true,
-              {
-                ...latest,
-                history: { ...history, error: message },
-              },
-            ];
-          },
-        );
-        if (!stillCurrent) {
-          return { _tag: "noop" } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
-        }
-        return {
-          _tag: "error",
-          message,
-        } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
-      }
-
-      const pageResult = yield* fetchEnvironmentThreadHistoryPage({
-        prepared: preparedOption.value,
-        threadId,
-        ...(requestCursor === null ? {} : { cursor: requestCursor }),
-        ...(directTarget ? { throughEntryId, view: "conversation" as const } : {}),
-        signer: dpopSigner,
-        remoteAuthorization,
-      }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
-
-      if (Result.isFailure(pageResult)) {
-        const message = formatHistoryError(pageResult.failure);
-        const stillCurrent = yield* SubscriptionRef.modify(
-          state,
-          (latest): readonly [boolean, EnvironmentThreadState] => {
-            const active =
-              isActiveHistoryRequest(requestId, latest.history) &&
-              (directTarget ||
-                (requestCursor !== null &&
-                  isActiveHistoryRequestCursor(requestCursor, latest.history)));
-            if (!active) return [false, latest];
-            const history = clearHistoryRequestLoading(requestId, latest.history);
-            return [
-              true,
-              {
-                ...latest,
-                history: { ...history, error: message },
-              },
-            ];
-          },
-        );
-        if (!stillCurrent) {
-          return { _tag: "noop" } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
-        }
-        return {
-          _tag: "error",
-          message,
-        } satisfies ThreadHistoryController.ThreadHistoryLoadEarlierResult;
-      }
-
-      const page = pageResult.success;
-      const waiting = yield* Ref.get(awaitingCompletion);
-      return yield* applyLock.withPermits(1)(
+      let fetchCursor = requestCursor;
+      let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
+      const failLoad = (message: string) =>
         SubscriptionRef.modify(
           state,
-          (
-            latest,
-          ): readonly [
-            ThreadHistoryController.ThreadHistoryLoadEarlierResult,
-            EnvironmentThreadState,
-          ] => {
-            if (
-              latest.status === "deleted" ||
-              Option.isNone(latest.data) ||
-              !isActiveHistoryRequest(requestId, latest.history) ||
-              (!directTarget &&
-                (requestCursor === null ||
-                  !isActiveHistoryRequestCursor(requestCursor, latest.history)))
-            ) {
-              return [{ _tag: "noop" }, latest];
-            }
-            const merged = mergeHistoryIntoProjection(latest.data.value, page.items);
+          (latest): readonly [boolean, EnvironmentThreadState] => {
+            const active =
+              isActiveHistoryRequest(requestId, latest.history) &&
+              (directTarget ||
+                (fetchCursor !== null &&
+                  isActiveHistoryRequestCursor(fetchCursor, latest.history)));
+            if (!active) return [false, latest];
+            const history = clearHistoryRequestLoading(requestId, latest.history);
             return [
-              { _tag: "loaded" },
+              true,
               {
                 ...latest,
-                data: Option.some(merged),
-                status: waiting
-                  ? ("synchronizing" as const)
-                  : latest.status === "live"
-                    ? ("live" as const)
-                    : latest.status,
-                history: directTarget
-                  ? {
-                      ...clearHistoryRequestLoading(requestId, latest.history),
-                      error: null,
-                      expanded: true,
-                    }
-                  : applyHistoryPageMeta(latest.history, page),
+                history: { ...history, error: message },
               },
             ];
           },
-        ).pipe(Effect.tap(() => remember)),
-      );
+        ).pipe(
+          Effect.map(
+            (stillCurrent): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
+              stillCurrent ? { _tag: "error", message } : { _tag: "noop" },
+          ),
+        );
+
+      while (true) {
+        const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
+        if (Option.isNone(preparedOption) || Option.isNone(httpClient)) {
+          return yield* failLoad("Environment is not connected.");
+        }
+
+        const pageResult = yield* fetchEnvironmentThreadHistoryPage({
+          prepared: preparedOption.value,
+          threadId,
+          ...(fetchCursor === null ? {} : { cursor: fetchCursor }),
+          ...(directTarget ? { throughEntryId, view: "conversation" as const } : {}),
+          signer: dpopSigner,
+          remoteAuthorization,
+        }).pipe(Effect.provideService(HttpClient.HttpClient, httpClient.value), Effect.result);
+
+        if (Result.isFailure(pageResult)) {
+          return yield* failLoad(formatHistoryError(pageResult.failure));
+        }
+
+        const page = pageResult.success;
+        const nextBudget = directTarget
+          ? null
+          : nextEarlierHistoryContinuationBudget(page, continuationBudget);
+        const keepPaging = !directTarget && nextBudget !== null;
+        if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor)) {
+          return yield* failLoad("Could not load earlier activity.");
+        }
+
+        const waiting = yield* Ref.get(awaitingCompletion);
+        const result = yield* applyLock.withPermits(1)(
+          SubscriptionRef.modify(
+            state,
+            (
+              latest,
+            ): readonly [
+              ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+              EnvironmentThreadState,
+            ] => {
+              if (
+                latest.status === "deleted" ||
+                Option.isNone(latest.data) ||
+                !isActiveHistoryRequest(requestId, latest.history) ||
+                (!directTarget &&
+                  (fetchCursor === null ||
+                    !isActiveHistoryRequestCursor(fetchCursor, latest.history)))
+              ) {
+                return [{ _tag: "noop" }, latest];
+              }
+              const merged = mergeHistoryIntoProjection(latest.data.value, page.items);
+              return [
+                { _tag: "loaded" },
+                {
+                  ...latest,
+                  data: Option.some(merged),
+                  status: waiting
+                    ? ("synchronizing" as const)
+                    : latest.status === "live"
+                      ? ("live" as const)
+                      : latest.status,
+                  history: directTarget
+                    ? {
+                        ...clearHistoryRequestLoading(requestId, latest.history),
+                        error: null,
+                        expanded: true,
+                      }
+                    : {
+                        ...applyHistoryPageMeta(latest.history, page),
+                        ...(keepPaging ? { loading: true, activeRequestId: requestId } : {}),
+                      },
+                },
+              ];
+            },
+          ).pipe(Effect.tap(() => remember)),
+        );
+        if (result._tag !== "loaded") return result;
+        if (!keepPaging || page.nextCursor === null) return result;
+        if (nextBudget !== null) continuationBudget = nextBudget;
+        fetchCursor = page.nextCursor;
+      }
     });
 
     return yield* runLoad.pipe(

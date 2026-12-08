@@ -25,12 +25,15 @@ import {
   buildBoundedThreadProjection,
   decodeThreadHistoryCursor,
   InvalidThreadHistoryCursorError,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  OLDER_THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+  OLDER_THREAD_USER_TURN_LIMIT,
   selectHistoryPageFromCursor,
   type SelectTimelinePageResult,
   type ThreadHistoryCursorPayload,
-  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+  type ThreadHistoryPrefix,
   THREAD_HISTORY_PAGE_POLICY,
-  OLDER_THREAD_USER_TURN_LIMIT,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -50,6 +53,8 @@ function selectHistoryPageFromCursorOrError<Row extends OrchestrationV2Projected
   readonly items: ReadonlyArray<Row>;
   readonly cursor: string;
   readonly snapshotSequence: number;
+  readonly olderRowsBeforeItems?: boolean | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }):
   | { readonly _tag: "ok"; readonly page: SelectTimelinePageResult<Row> }
   | { readonly _tag: "invalid_cursor" }
@@ -156,13 +161,18 @@ export const layer = HttpApiBuilder.group(
       ) {
         const anchorItemId = options?.anchorItemId;
         const throughEntryId = options?.throughEntryId;
+        const olderPage = anchorItemId !== undefined || throughEntryId !== undefined;
         return yield* threadManagement
           .getThreadSnapshotWindow(threadId, {
-            rowLimit: options?.rowLimit ?? THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
-            userTurnLimit:
-              anchorItemId === undefined && throughEntryId === undefined
-                ? THREAD_HISTORY_PAGE_POLICY.maxUserTurns
-                : OLDER_THREAD_USER_TURN_LIMIT,
+            rowLimit:
+              options?.rowLimit ??
+              (olderPage
+                ? OLDER_THREAD_HISTORY_SNAPSHOT_ROW_LIMIT
+                : THREAD_HISTORY_SNAPSHOT_ROW_LIMIT),
+            userTurnLimit: olderPage
+              ? OLDER_THREAD_USER_TURN_LIMIT
+              : THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+            ...(olderPage ? { maxRawTurns: OLDER_THREAD_HISTORY_PAGE_POLICY.maxRawTurns } : {}),
             ...(anchorItemId === undefined ? {} : { anchorItemId }),
             ...(options?.anchorThreadId === undefined
               ? {}
@@ -347,6 +357,8 @@ export const layer = HttpApiBuilder.group(
             items: snapshot.projection.visibleTurnItems,
             cursor,
             snapshotSequence: snapshot.snapshotSequence,
+            olderRowsBeforeItems: snapshot.hasOlderTimelineRows,
+            prefix: snapshot.olderTimelinePrefix,
           });
           if (pageOrError._tag === "invalid_cursor") {
             return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
@@ -369,6 +381,9 @@ export const layer = HttpApiBuilder.group(
             })),
             nextCursor: pageOrError.page.nextCursor,
             hasMoreHistory: pageOrError.page.hasMoreHistory,
+            ...(pageOrError.page.hasEarlierUserMessage === true
+              ? { hasEarlierUserMessage: true as const }
+              : {}),
           };
         }),
       );

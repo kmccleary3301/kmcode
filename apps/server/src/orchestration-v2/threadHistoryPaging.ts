@@ -16,11 +16,20 @@ export const THREAD_HISTORY_PAGE_POLICY = {
   maxEncodedBytes: 1_048_576,
 } as const;
 
-export const OLDER_THREAD_USER_TURN_LIMIT = 20;
+export const OLDER_THREAD_USER_TURN_LIMIT = 40;
 export const THREAD_HISTORY_MAX_RAW_TURNS = 150;
+
+export const OLDER_THREAD_HISTORY_PAGE_POLICY = {
+  maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
+  maxItems: 150,
+  maxRawTurns: 300,
+  maxEncodedBytes: 2 * 1_048_576,
+} as const;
 
 /** Extra rows let the projection query retain an inclusive cursor and prove another page exists. */
 export const THREAD_HISTORY_SNAPSHOT_ROW_LIMIT = THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
+export const OLDER_THREAD_HISTORY_SNAPSHOT_ROW_LIMIT =
+  OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems + 2;
 
 /** Reject absurd cursors before base64 work or JSON parse. */
 export const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
@@ -28,7 +37,16 @@ export const THREAD_HISTORY_CURSOR_MAX_LENGTH = 4_096;
 export type ThreadHistoryPagePolicy = {
   readonly maxUserTurns?: number | undefined;
   readonly maxItems: number;
+  /** Defaults to `THREAD_HISTORY_MAX_RAW_TURNS`. */
+  readonly maxRawTurns?: number | undefined;
   readonly maxEncodedBytes: number;
+};
+
+/** What a caller that passes only a suffix of history knows about rows left out before it. */
+export type ThreadHistoryPrefix = {
+  readonly hasUserTurn: boolean;
+  /** True when any human user message (including a steer) lies among the rows left out. */
+  readonly hasHumanUserMessage?: boolean | undefined;
 };
 
 export type ThreadHistoryCursorPayload = {
@@ -138,10 +156,7 @@ export function selectHistoryPageThroughEntry<Row extends HistoryRow>(input: {
     items: input.items,
     exclusiveEndIndex: targetIndex + 1,
     snapshotSequence: input.snapshotSequence,
-    policy: input.policy ?? {
-      ...THREAD_HISTORY_PAGE_POLICY,
-      maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
-    },
+    policy: input.policy ?? OLDER_THREAD_HISTORY_PAGE_POLICY,
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
   });
 }
@@ -161,6 +176,7 @@ export type SelectTimelinePageResult<Row extends HistoryRow = OrchestrationV2Pro
   readonly items: ReadonlyArray<Row>;
   readonly nextCursor: string | null;
   readonly hasMoreHistory: boolean;
+  readonly hasEarlierUserMessage?: true;
 };
 
 export type BoundedProjectionResult = {
@@ -279,6 +295,10 @@ export function isThreadHistoryUserTurn(item: HistoryRow["item"]): boolean {
   );
 }
 
+export function isThreadHistoryHumanUserMessage(item: HistoryRow["item"]): boolean {
+  return item.type === "user_message" && item.createdBy === "user";
+}
+
 /** Conversation paging omits the tool and reasoning activity folded under each turn. */
 export function isConversationHistoryItem(item: Pick<OrchestrationV2TurnItem, "type">): boolean {
   return !["command_execution", "reasoning", "file_change", "dynamic_tool"].includes(item.type);
@@ -297,8 +317,10 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   /** Rows exist before `items[0]` that the caller did not load. */
   readonly olderRowsBeforeItems?: boolean | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
+  const maxRawTurns = policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
   const end = Math.min(Math.max(input.exclusiveEndIndex, 0), input.items.length);
   if (end <= 0) {
@@ -309,9 +331,11 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   let encodedBytes = 0;
   let userTurns = 0;
   let rawTurns = 0;
-  const turnLimit = input.items.slice(0, end).some((row) => isThreadHistoryUserTurn(row.item))
-    ? policy.maxUserTurns
-    : undefined;
+  const turnLimit =
+    input.prefix?.hasUserTurn === true ||
+    input.items.slice(0, end).some((row) => isThreadHistoryUserTurn(row.item))
+      ? policy.maxUserTurns
+      : undefined;
   for (let index = end - 1; index >= 0; index -= 1) {
     const row = input.items[index]!;
     const rowBytes = turnLimit === undefined ? rowCost(row) : 0;
@@ -319,7 +343,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
       selected.length > 0 &&
       (turnLimit === undefined
         ? selected.length >= policy.maxItems || encodedBytes + rowBytes > policy.maxEncodedBytes
-        : userTurns >= turnLimit || rawTurns >= THREAD_HISTORY_MAX_RAW_TURNS)
+        : userTurns >= turnLimit || rawTurns >= maxRawTurns)
     ) {
       break;
     }
@@ -339,6 +363,19 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     : -1;
   const hasMoreHistory =
     oldestIndex > 0 || (oldestIndex === 0 && input.olderRowsBeforeItems === true);
+  const hasHumanSteer =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    selected.some((row) => isThreadHistoryHumanUserMessage(row.item));
+  const hasEarlierUserMessage =
+    hasMoreHistory &&
+    userTurns === 0 &&
+    (hasHumanSteer
+      ? input.prefix?.hasUserTurn === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryUserTurn(row.item))
+      : input.prefix?.hasUserTurn === true ||
+        input.prefix?.hasHumanUserMessage === true ||
+        input.items.slice(0, oldestIndex).some((row) => isThreadHistoryHumanUserMessage(row.item)));
   const nextCursor =
     hasMoreHistory && oldest
       ? encodeThreadHistoryCursor({
@@ -353,6 +390,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
     items: renumberPositions(selected),
     nextCursor,
     hasMoreHistory,
+    ...(hasEarlierUserMessage ? { hasEarlierUserMessage: true as const } : {}),
   };
 }
 
@@ -362,6 +400,7 @@ export function selectRecentTimelineWindow(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: OrchestrationV2ProjectedTurnItem) => number) | undefined;
   readonly olderRowsBeforeItems?: boolean | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -372,6 +411,7 @@ export function selectRecentTimelineWindow(input: {
     ...(input.olderRowsBeforeItems === undefined
       ? {}
       : { olderRowsBeforeItems: input.olderRowsBeforeItems }),
+    ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
   });
 }
 
@@ -400,6 +440,8 @@ export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
   readonly throughEntryId?: string | undefined;
+  readonly olderRowsBeforeItems?: boolean | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
   if (input.cursor === undefined) {
     if (input.throughEntryId === undefined) {
@@ -415,10 +457,7 @@ export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
   }
   const decoded = decodeThreadHistoryCursor(input.cursor);
   const anchorIndex = findCursorIndex(input.items, decoded);
-  let policy = input.policy ?? {
-    ...THREAD_HISTORY_PAGE_POLICY,
-    maxUserTurns: OLDER_THREAD_USER_TURN_LIMIT,
-  };
+  let policy: ThreadHistoryPagePolicy = input.policy ?? OLDER_THREAD_HISTORY_PAGE_POLICY;
   if (input.throughEntryId !== undefined) {
     const targetIndex = input.items.findIndex(
       (row) => (row.item.messageId ?? row.item.id) === input.throughEntryId,
@@ -447,6 +486,10 @@ export function selectHistoryPageFromCursor<Row extends HistoryRow>(input: {
     exclusiveEndIndex: anchorIndex,
     snapshotSequence: input.snapshotSequence,
     ...(input.rowEncodedBytes === undefined ? {} : { rowEncodedBytes: input.rowEncodedBytes }),
+    ...(input.olderRowsBeforeItems === undefined
+      ? {}
+      : { olderRowsBeforeItems: input.olderRowsBeforeItems }),
+    ...(input.prefix === undefined ? {} : { prefix: input.prefix }),
     policy,
   });
 }

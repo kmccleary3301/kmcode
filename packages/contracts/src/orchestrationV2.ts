@@ -4052,6 +4052,8 @@ export const OrchestrationV2ThreadHistoryPage = Schema.Struct({
   hasMoreHistory: Schema.Boolean,
   /** Records of the page's subagent items, which a bounded snapshot can omit. */
   subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
+  /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
+  hasEarlierUserMessage: Schema.optionalKey(Schema.Literal(true)),
 });
 export const OrchestrationV2ThreadActivityPage = Schema.Struct({
   snapshotSequence: NonNegativeInt,

@@ -6,8 +6,11 @@ import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyHistoryPageMeta,
   clearHistoryRequestLoading,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   isActiveHistoryRequestCursor,
+  MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeHistoryIntoProjection,
+  nextEarlierHistoryContinuationBudget,
   shouldShowLoadEarlierControl,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
@@ -465,5 +468,94 @@ describe("threadHistoryMerge", () => {
       ordinal: 2,
       itemId: "item-1",
     });
+  });
+
+  it("continues earlier history paging until a human message or boundary and stops at a lone human steer", () => {
+    const userMessageRow = (
+      index: number,
+      createdBy: "user" | "agent",
+      inputIntent: "turn_start" | "steer",
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: index,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: `msg-${index}` as never,
+      item: {
+        id: `msg-${index}` as never,
+        type: "user_message",
+        threadId: v2ThreadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: index + 1,
+        messageId: `message-${index}` as never,
+        text: `Msg ${index}`,
+        attachments: [],
+        createdBy,
+        creationSource: "user",
+        inputIntent,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+    });
+
+    // Work-only page continues.
+    const afterWork = nextEarlierHistoryContinuationBudget(
+      { items: [row(1)], hasMoreHistory: true },
+      EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+    );
+    expect(afterWork).not.toBeNull();
+    expect(afterWork?.pages).toBe(1);
+
+    // Agent turn stops when no earlier human user message exists.
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        { items: [userMessageRow(2, "agent", "turn_start")], hasMoreHistory: true },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+
+    // Agent turn continues when server reports hasEarlierUserMessage: true.
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [userMessageRow(2, "agent", "turn_start")],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).not.toBeNull();
+
+    // Lone human steer (#48720) stops when hasEarlierUserMessage is absent.
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        { items: [userMessageRow(3, "user", "steer")], hasMoreHistory: true },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+
+    // Human steer continues when hasEarlierUserMessage: true (an earlier human turn exists).
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [userMessageRow(3, "user", "steer")],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).not.toBeNull();
+
+    // Respects max page cap.
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        { items: [row(4)], hasMoreHistory: true, hasEarlierUserMessage: true },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 1, items: 10, bytes: 100 },
+      ),
+    ).toBeNull();
   });
 });

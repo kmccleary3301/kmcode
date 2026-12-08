@@ -486,9 +486,13 @@ const refreshOnSignalWhileRead =
       self,
       (get) => {
         const current = get(signal);
+        const cacheAtom = self.initialValueTarget ?? self;
+        const wasLive = get.registry.getNodes().has(cacheAtom);
         get.subscribe(self, (value) => get.setSelf(value));
         const changed =
-          readUnder.has(get.registry) && !Object.is(readUnder.get(get.registry), current);
+          wasLive &&
+          readUnder.has(get.registry) &&
+          !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
         if (changed) get.refresh(self);
         return get.once(self);
@@ -653,23 +657,25 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
             );
         }
       })
-      .pipe(
-        Atom.swr({
-          staleTime: options.staleTimeMs ?? 30_000,
-          revalidateOnMount: true,
-        }),
-        Atom.setIdleTTL(idleTtlMs),
-      );
+      .pipe(Atom.setIdleTTL(idleTtlMs));
+    // Interval, trigger, and SWR wrappers stay outside the cache TTL so unmounted queries stop
+    // polling and drop their subscription to `queryAtom` immediately while `queryAtom` stays warm.
     const intervalQuery =
       options.refreshIntervalMs === undefined
         ? queryAtom
         : queryAtom.pipe(Atom.withRefresh(options.refreshIntervalMs));
     const refreshTrigger = options.refreshTrigger?.(target);
-    return (
+    const active =
       refreshTrigger === undefined
         ? intervalQuery
-        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger))
-    ).pipe(Atom.setIdleTTL(idleTtlMs), Atom.withLabel(`${options.label}:${key}`));
+        : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger));
+    return active.pipe(
+      Atom.swr({
+        staleTime: options.staleTimeMs ?? 30_000,
+        revalidateOnMount: true,
+      }),
+      Atom.withLabel(`${options.label}:${key}`),
+    );
   });
   return (target) => family(environmentRpcKey(target));
 }
@@ -680,7 +686,7 @@ export function createEnvironmentSubscriptionAtomFamily<R, ER, Input, A, E>(
     Input,
     A,
     E,
-    EnvironmentSupervisor.EnvironmentSupervisor | R
+    EnvironmentSupervisor.EnvironmentSupervisor | AtomRegistry.AtomRegistry | R
   >,
 ) {
   const family = Atom.family((key: string) => {

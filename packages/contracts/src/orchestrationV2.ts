@@ -379,11 +379,14 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
 );
 export type OrchestrationV2LimitRecoveryUpdate = typeof OrchestrationV2LimitRecoveryUpdate.Type;
 /**
- * Decayed open history used to rank command-palette search results.
- * Times are epoch milliseconds so the scorer can compare them directly.
+ * `openedAt` is the latest open time for recency sorting.
+ * `score` is an open count that halves every two weeks, as of `scoredAt ?? openedAt`.
+ * `picks` stores lowercase palette queries, newest first.
+ * Times are epoch milliseconds for ranking arithmetic.
  */
 export const OrchestrationV2ThreadOpens = Schema.Struct({
   openedAt: Schema.Finite,
+  scoredAt: Schema.optional(Schema.Finite),
   score: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   picks: Schema.Array(
     Schema.Struct({ query: Schema.String.check(Schema.isMaxLength(32)), at: Schema.Finite }),

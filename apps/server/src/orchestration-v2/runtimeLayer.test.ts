@@ -5315,6 +5315,36 @@ it.layer(layerSharedApplicationDataPlaneTest)("visited projection", (it) => {
         })
         .pipe(Effect.flip);
       assert.instanceOf(invalidVisit, Orchestrator.OrchestratorDispatchError);
+
+      // Quick reopen advances openedAt for recency while preserving scoredAt and deduped score.
+      const firstOpenTime = DateTime.toEpochMillis(yield* DateTime.now);
+      yield* orchestrator.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("runtime-layer-visited-open-1"),
+        threadId,
+        visitedAt: nextVisitedAt,
+        opened: true,
+        searchQuery: "  Upl ",
+      });
+      yield* TestClock.adjust("1 minute");
+      yield* orchestrator.dispatch({
+        type: "thread.visit",
+        commandId: CommandId.make("runtime-layer-visited-open-2"),
+        threadId,
+        visitedAt: nextVisitedAt,
+        opened: true,
+        searchQuery: "Uploadthing docs",
+      });
+      const reopened = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(reopened.thread.opens, {
+        openedAt: firstOpenTime + 60_000,
+        scoredAt: firstOpenTime,
+        score: 1,
+        picks: [
+          { query: "uploadthing docs", at: firstOpenTime + 60_000 },
+          { query: "upl", at: firstOpenTime },
+        ],
+      });
     }),
   );
 });

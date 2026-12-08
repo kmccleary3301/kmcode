@@ -60,7 +60,7 @@ export interface AntigravityAcpRuntimeInput extends Omit<
 }
 
 function parseAntigravityVersion(version: string | null | undefined) {
-  const match = /^(\d+)\.(\d+)\.(\d+)$/u.exec(version?.trim() ?? "");
+  const match = /^(?:v|agy_acp_server_)?(\d+)\.(\d+)\.(\d+)/u.exec(version?.trim() ?? "");
   return match === null ? undefined : [Number(match[1]), Number(match[2]), Number(match[3])];
 }
 
@@ -91,7 +91,14 @@ export function isQualifiedAntigravityRelease(version: string | null | undefined
   return version?.trim() === "1.4.5";
 }
 
-const OPEN_MODEL_ACCESS_RELEASE: ReadonlyArray<number> = [1, 5, 1];
+// `agy acp` 1.5.1 offers every model to every ACP client; older runtimes allowlist editors.
+export const OPEN_MODEL_ACCESS_RELEASE = [1, 5, 1] as const;
+
+/** Whether a runtime that reported its version serves KM Code, not only allowlisted editors. */
+export const antigravityServesT3Code = (version: string) => {
+  const parsed = parseAntigravityVersion(version);
+  return parsed === undefined || compareVersions(parsed, OPEN_MODEL_ACCESS_RELEASE) >= 0;
+};
 
 export const antigravityAppendsSystemPrompt = (
   initializeResult: EffectAcpSchema.InitializeResponse,

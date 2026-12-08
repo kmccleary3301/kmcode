@@ -32,6 +32,7 @@ export const makeProviderInstallation = Effect.fn("makeProviderInstallation")(fu
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const scope = yield* Effect.scope;
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
     instanceId: ProviderInstanceId,
@@ -105,6 +106,33 @@ export const makeProviderInstallation = Effect.fn("makeProviderInstallation")(fu
         | CodexInstallation.CodexInstallationError,
     ) =>
       new ProviderSetupError({ instanceId, operation: error.operation, detail: error.detail });
+
+  // Refresh every enabled Antigravity instance without a custom binary path: an install or update
+  // replaces the runtime behind all of their model lists, not only the instance that asked.
+  const checkManagedRuntimeInstances = Effect.fn(
+    "ProviderInstallation.checkManagedRuntimeInstances",
+  )(function* () {
+    const entries = deriveProviderInstanceConfigMap(yield* settings.getSettings);
+    for (const instance of yield* instances.listInstances) {
+      if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
+        continue;
+      }
+      const config = entries[instance.instanceId]?.config;
+      if (hasBinaryPath(config) && config.binaryPath.trim().length > 0) {
+        continue;
+      }
+      yield* instance.refreshModels().pipe(Effect.ignore({ log: true }));
+    }
+  });
+
+  // Watched for the server's lifetime: the provider update flow starts installs too, and one
+  // can finish while every client is disconnected. An operation is checked once.
+  yield* antigravityInstallation.changes.pipe(
+    Stream.filter((state) => state.operationId !== null && state.phase === "succeeded"),
+    Stream.changesWith((previous, next) => previous.operationId === next.operationId),
+    Stream.runForEach(() => checkManagedRuntimeInstances().pipe(Effect.ignore({ log: true }))),
+    Effect.forkIn(scope),
+  );
 
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
     const { installation } = yield* requireInstance(input.instanceId, "install", true);

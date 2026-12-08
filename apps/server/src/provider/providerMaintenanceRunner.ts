@@ -32,6 +32,7 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { makeProviderMaintenanceCommandCoordinator } from "./providerMaintenanceCommandCoordinator.ts";
 import {
   enrichProviderSnapshotWithVersionAdvisory,
+  invalidateLatestProviderVersion,
   makeTargetedProviderUpdateAction,
   resolveLatestProviderVersion,
   type ProviderMaintenanceCommandAction,
@@ -234,6 +235,19 @@ export function toProgressLine(line: string): string | null {
     : `${text.slice(0, UPDATE_PROGRESS_MAX_LENGTH - 1)}…`;
 }
 
+function updateLockKey(capabilities: ProviderMaintenanceCapabilities): string | null {
+  return capabilities.update?.lockKey ?? capabilities.managedUpdate?.lockKey ?? null;
+}
+
+const MANAGED_UPDATE_SUCCEEDED: ProviderMaintenanceCommandResult = {
+  stdout: "",
+  stderr: "",
+  exitCode: 0,
+  timedOut: false,
+  stdoutTruncated: false,
+  stderrTruncated: false,
+};
+
 /** `claude update` reads better in a status line than the full executable path. */
 function describeCommand(command: ProviderMaintenanceCommandAction): string {
   const executable = command.executable.split(/[\\/]/).pop() || command.executable;
@@ -391,8 +405,8 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
       instanceId,
       provider,
     );
-    const update = capabilities.update;
-    if (!update) {
+    const lockKey = updateLockKey(capabilities);
+    if (lockKey === null) {
       return yield* new ServerProviderUpdateError({
         provider,
         reason: "This provider does not support one-click updates.",
@@ -443,7 +457,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               provider,
               { fresh: true },
             );
-            if (!fresh.update || fresh.update.lockKey !== update.lockKey) {
+            if (updateLockKey(fresh) !== lockKey) {
               return yield* finish(
                 makeUpdateState({
                   status: "failed",
@@ -454,34 +468,55 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               );
             }
 
-            const manifest = yield* manifestService.current;
-            const candidateVersion =
-              targetVersion ??
-              (yield* resolveLatestProviderVersion(fresh).pipe(
-                Effect.provideService(HttpClient.HttpClient, httpClient),
-                Effect.provideService(ProviderVersionCache, versionCache),
-                Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-                Effect.provideService(FileSystem.FileSystem, fileSystem),
-                Effect.provideService(Path.Path, path),
-              ));
-            const advisory =
-              resolveProviderCompatibility(manifest.compatibility, provider, candidateVersion) ??
-              resolveProviderCompatibility(
-                ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
-                provider,
-                candidateVersion,
-              );
+            const resolveCandidate = Effect.gen(function* () {
+              // Check compatibility against what an unpinned command would install now.
+              const shouldInvalidate =
+                fresh.lookupLatestVersion !== undefined ||
+                fresh.requireVerifiedLatestVersion === true;
+              const candidateVersion =
+                targetVersion ??
+                (yield* (shouldInvalidate
+                  ? invalidateLatestProviderVersion(fresh).pipe(
+                      Effect.andThen(resolveLatestProviderVersion(fresh)),
+                    )
+                  : resolveLatestProviderVersion(fresh)
+                ).pipe(
+                  Effect.provideService(HttpClient.HttpClient, httpClient),
+                  Effect.provideService(ProviderVersionCache, versionCache),
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                ));
+              const manifest = yield* manifestService.current;
+              const advisory =
+                resolveProviderCompatibility(manifest.compatibility, provider, candidateVersion) ??
+                resolveProviderCompatibility(
+                  ModelManifest.BUNDLED_MODEL_MANIFEST.compatibility,
+                  provider,
+                  candidateVersion,
+                );
+              const unverifiedLatest =
+                targetVersion === undefined &&
+                fresh.requireVerifiedLatestVersion === true &&
+                candidateVersion === null;
+              return { candidateVersion, advisory, unverifiedLatest };
+            });
+
+            const { advisory, unverifiedLatest } = yield* resolveCandidate;
             const command =
               targetVersion !== undefined
                 ? makeTargetedProviderUpdateAction(fresh, targetVersion)
                 : fresh.update;
+            const managedUpdate = targetVersion === undefined ? fresh.managedUpdate : undefined;
             const rejected =
               targetVersion !== undefined
                 ? !command ||
                   advisory?.recommendedVersion !== targetVersion ||
                   advisory.status !== "supported"
-                : advisory?.status === "broken" || advisory?.status === "unsupported";
-            if (rejected || !command) {
+                : unverifiedLatest ||
+                  advisory?.status === "broken" ||
+                  advisory?.status === "unsupported";
+            if (rejected || (!command && !managedUpdate)) {
               return yield* finish(
                 makeUpdateState({
                   status: "failed",
@@ -490,7 +525,9 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                   message:
                     targetVersion !== undefined
                       ? "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings."
-                      : "The latest provider version is incompatible with this KM Code release. Review provider settings.",
+                      : unverifiedLatest
+                        ? "Could not verify the latest provider version. Check the network connection and try again."
+                        : "The latest provider version is incompatible with this KM Code release. Review provider settings.",
                 }),
               );
             }
@@ -528,9 +565,60 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
               }
             }
 
-            yield* setRunningMessage(`Running ${describeCommand(command)}`);
-            const result = yield* runMaintenanceCommand(command, setRunningMessage);
+            let preRunFailure: string | null = null;
+            const result = yield* command
+              ? Effect.gen(function* () {
+                  if (targetVersion === undefined && fresh.requireVerifiedLatestVersion === true) {
+                    const current =
+                      yield* providerRegistry.getProviderMaintenanceCapabilitiesForInstance(
+                        instanceId,
+                        provider,
+                        { fresh: true },
+                      );
+                    if (
+                      updateLockKey(current) !== lockKey ||
+                      current.update?.executable !== command.executable
+                    ) {
+                      preRunFailure = "Provider installation changed. Refresh and try again.";
+                      return MANAGED_UPDATE_SUCCEEDED;
+                    }
+                    yield* setRunningMessage("Checking for the latest version");
+                    const rechecked = yield* resolveCandidate;
+                    if (rechecked.unverifiedLatest) {
+                      preRunFailure =
+                        "Could not verify the latest provider version. Check the network connection and try again.";
+                      return MANAGED_UPDATE_SUCCEEDED;
+                    }
+                    if (
+                      rechecked.advisory?.status === "broken" ||
+                      rechecked.advisory?.status === "unsupported"
+                    ) {
+                      preRunFailure =
+                        "The latest provider version is incompatible with this KM Code release. Review provider settings.";
+                      return MANAGED_UPDATE_SUCCEEDED;
+                    }
+                  }
+                  yield* setRunningMessage(`Running ${describeCommand(command)}`);
+                  return yield* runMaintenanceCommand(command, setRunningMessage);
+                })
+              : managedUpdate
+                ? // A managed install lands beside the runtime that open sessions hold, so nothing drains.
+                  setRunningMessage("Installing the latest version").pipe(
+                    Effect.andThen(managedUpdate.run(setRunningMessage)),
+                    Effect.as(MANAGED_UPDATE_SUCCEEDED),
+                  )
+                : Effect.succeed(MANAGED_UPDATE_SUCCEEDED);
             const finishedAt = yield* nowIso;
+            if (preRunFailure !== null) {
+              return yield* finish(
+                makeUpdateState({
+                  status: "failed",
+                  startedAt,
+                  finishedAt,
+                  message: preRunFailure,
+                }),
+              );
+            }
             if (result.timedOut || result.exitCode !== 0) {
               return yield* finish(
                 makeUpdateState({
@@ -611,7 +699,7 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
     return yield* commandCoordinator
       .withCommandLock({
         targetKey,
-        lockKey: update.lockKey,
+        lockKey,
         onQueued: setQueuedState,
         run: runProviderUpdate(),
       })

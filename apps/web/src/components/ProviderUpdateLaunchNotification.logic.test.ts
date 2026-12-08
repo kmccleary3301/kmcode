@@ -1145,4 +1145,18 @@ describe("getProviderUpdateRunToastView", () => {
       ]),
     ).toBeNull();
   });
+
+  it("treats managed runtimes with canUpdate=true and null updateCommand as one-click candidates (#43423)", () => {
+    const candidate = updateCandidate({
+      driver: driver("antigravity"),
+      instanceId: instanceId("antigravity"),
+      version: "1.5.12",
+      latestVersion: "1.5.22",
+      canUpdate: true,
+      updateCommand: null,
+    });
+    expect(isProviderSettingsUpdateCandidate(candidate)).toBe(true);
+    expect(hasOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(true);
+    expect(canOneClickUpdateProviderCandidate(candidate, [candidate])).toBe(true);
+  });
 });

@@ -59,6 +59,14 @@ const CommandLookupEnvConfig = Config.all({
 
 const readCommandLookupEnv = CommandLookupEnvConfig.pipe(Effect.orElseSucceed(() => ({})));
 
+export interface ProviderMaintenanceManagedAction {
+  readonly lockKey: string;
+  /** Completes once the new runtime is installed. `onProgress` takes each step's status line. */
+  readonly run: (
+    onProgress: (message: string) => Effect.Effect<void>,
+  ) => Effect.Effect<void, Error>;
+}
+
 export interface ProviderMaintenanceCapabilities {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
@@ -70,6 +78,19 @@ export interface ProviderMaintenanceCapabilities {
    * installer was asked and did not know.
    */
   readonly latestVersion?: string | null;
+  /** Live latest-version lookup for the installer's channel, cached separately from npm. */
+  readonly lookupLatestVersion?: Effect.Effect<string | null>;
+  /** Separates installer release channels that share an update command. */
+  readonly latestVersionCacheKey?: string;
+  /** Fail closed when the live version lookup cannot verify what an unpinned updater would install. */
+  readonly requireVerifiedLatestVersion?: boolean;
+  readonly compareVersions?: (current: string, latest: string) => number;
+  /** Resolved executable path for advisories when no update command is proven. */
+  readonly installPath?: string;
+  /** Displayed for manual updates; never executed by KM Code. */
+  readonly manualCommand?: string;
+  /** Updates a runtime KM Code installed itself, used when there is no `update` command. */
+  readonly managedUpdate?: ProviderMaintenanceManagedAction;
 }
 
 export interface ProviderMaintenanceCommandAction {
@@ -185,6 +206,9 @@ export function makeProviderMaintenanceCapabilities(input: {
   readonly platform?: NodeJS.Platform;
   readonly env?: NodeJS.ProcessEnv;
   readonly latestVersion?: string | null;
+  readonly lookupLatestVersion?: Effect.Effect<string | null>;
+  readonly installPath?: string;
+  readonly manualCommand?: string;
 }): ProviderMaintenanceCapabilities {
   const platform = input.platform ?? HostProcessPlatform.defaultValue();
   const update =
@@ -207,6 +231,11 @@ export function makeProviderMaintenanceCapabilities(input: {
     packageName: input.packageName,
     update,
     ...("latestVersion" in input ? { latestVersion: input.latestVersion } : {}),
+    ...(input.lookupLatestVersion !== undefined
+      ? { lookupLatestVersion: input.lookupLatestVersion }
+      : {}),
+    ...(input.installPath !== undefined ? { installPath: input.installPath } : {}),
+    ...(input.manualCommand !== undefined ? { manualCommand: input.manualCommand } : {}),
   };
 }
 
@@ -244,6 +273,8 @@ export function makeTargetedProviderUpdateAction(
 export function makeManualOnlyProviderMaintenanceCapabilities(input: {
   readonly provider: ProviderDriverKind;
   readonly packageName: string | null;
+  readonly installPath?: string;
+  readonly manualCommand?: string;
 }): ProviderMaintenanceCapabilities {
   return makeProviderMaintenanceCapabilities({
     provider: input.provider,
@@ -251,11 +282,18 @@ export function makeManualOnlyProviderMaintenanceCapabilities(input: {
     updateExecutable: null,
     updateArgs: [],
     updateLockKey: null,
+    ...(input.installPath !== undefined ? { installPath: input.installPath } : {}),
+    ...(input.manualCommand !== undefined ? { manualCommand: input.manualCommand } : {}),
   });
 }
 
 export function normalizeCommandPath(commandPath: string): string {
   return commandPath.replaceAll("\\", "/").toLowerCase();
+}
+
+/** The Nix store is read-only, so no updater can replace a CLI that lives there. */
+export function isNixStoreCommandPath(commandPath: string): boolean {
+  return normalizeCommandPath(commandPath).startsWith("/nix/store/");
 }
 
 function isVitePlusGlobalCommandPath(commandPath: string): boolean {
@@ -411,7 +449,7 @@ const runHomebrew = Effect.fn("runHomebrew")(function* (
 /**
  * Derive update capabilities from where the executable actually lives. Every
  * package-manager branch has evidence that the named tool owns that path, so
- * T3 Code never runs a package manager against an install it did not create.
+ * KM Code never runs a package manager against an install it did not create.
  * An unproven install falls back to the provider's own updater, which detects
  * its installer itself, and stays manual-only without one.
  */
@@ -738,9 +776,16 @@ export const makeCachedProviderMaintenanceResolution = Effect.fn(
     options?.fresh ? Cache.invalidate(cache, undefined).pipe(Effect.andThen(cached)) : cached;
 });
 
+function manualUpdateMessage(latestVersion: string, installPath: string | undefined): string {
+  return installPath
+    ? `Version ${latestVersion} is out. KM Code runs ${installPath}; update it with the app or tool that installed it.`
+    : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE;
+}
+
 function deriveVersionAdvisory(input: {
   readonly currentVersion: string | null;
   readonly latestVersion: string | null;
+  readonly capabilities: ProviderMaintenanceCapabilities;
 }): Pick<ServerProviderVersionAdvisory, "status" | "message"> {
   if (!input.currentVersion) {
     return { status: "unknown", message: null };
@@ -748,10 +793,18 @@ function deriveVersionAdvisory(input: {
   if (!input.latestVersion) {
     return { status: "unknown", message: null };
   }
-  if (compareSemverVersions(input.currentVersion, input.latestVersion) < 0) {
+  if (
+    (input.capabilities.compareVersions ?? compareSemverVersions)(
+      input.currentVersion,
+      input.latestVersion,
+    ) < 0
+  ) {
     return {
       status: "behind_latest",
-      message: PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
+      message:
+        input.capabilities.update === null && !input.capabilities.managedUpdate
+          ? manualUpdateMessage(input.latestVersion, input.capabilities.installPath)
+          : PROVIDER_UPDATE_ACTION_TOAST_MESSAGE,
     };
   }
   return { status: "current", message: null };
@@ -770,14 +823,15 @@ export function createProviderVersionAdvisory(input: {
   const advisory = deriveVersionAdvisory({
     currentVersion: input.currentVersion,
     latestVersion,
+    capabilities,
   });
 
   return {
     status: advisory.status,
     currentVersion: input.currentVersion,
     latestVersion,
-    updateCommand: capabilities.update?.command ?? null,
-    canUpdate: capabilities.update !== null,
+    updateCommand: capabilities.update?.command ?? capabilities.manualCommand ?? null,
+    canUpdate: capabilities.update !== null || capabilities.managedUpdate !== undefined,
     canInstallVersion: makeTargetedProviderUpdateAction(capabilities, "0.0.0") !== null,
     checkedAt: input.checkedAt ?? null,
     message: advisory.message,
@@ -842,20 +896,31 @@ const fetchConfiguredNpmLatestVersion = Effect.fn("fetchConfiguredNpmLatestVersi
   );
 });
 
-export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
-  maintenanceCapabilities: ProviderMaintenanceCapabilities,
-): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
-  if (maintenanceCapabilities.latestVersion !== undefined) {
-    return maintenanceCapabilities.latestVersion;
-  }
-  const packageName = maintenanceCapabilities.packageName;
-  if (!packageName) {
-    return null;
-  }
+function installerLatestVersionKey(capabilities: ProviderMaintenanceCapabilities): string | null {
+  if (!capabilities.lookupLatestVersion) return null;
+  if (capabilities.latestVersionCacheKey) return capabilities.latestVersionCacheKey;
+  const update = capabilities.update;
+  if (update) return [update.lockKey, update.executable, ...update.args].join("\0");
+  return capabilities.installPath
+    ? ["manual", capabilities.installPath].join("\0")
+    : capabilities.packageName && `npm-registry\0${capabilities.packageName}`;
+}
 
+export function latestProviderVersionCacheKeys(
+  capabilities: ProviderMaintenanceCapabilities,
+): ReadonlyArray<string> {
+  return [capabilities.packageName, installerLatestVersionKey(capabilities)].filter(
+    (key): key is string => key !== null,
+  );
+}
+
+const cachedLatestVersionLookup = Effect.fn("cachedLatestVersionLookup")(function* (
+  cacheKey: string,
+  lookup: Effect.Effect<string | null, never, ProviderVersionLookupServices>,
+): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
   const latestVersionCache = yield* ProviderVersionCache;
   const now = DateTime.toEpochMillis(yield* DateTime.now);
-  const cached = latestVersionCache.get(packageName);
+  const cached = latestVersionCache.get(cacheKey);
   if (cached && cached.expiresAt > now && !cached.inFlight) {
     return cached.version;
   }
@@ -863,19 +928,18 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   const pending: ProviderVersionCacheEntry = { version: null, expiresAt: 0, inFlight };
   return yield* Effect.acquireUseRelease(
     Effect.sync(() => {
-      const entry = latestVersionCache.get(packageName);
+      const entry = latestVersionCache.get(cacheKey);
       if (entry && (entry.expiresAt > now || entry.inFlight)) return entry;
-      latestVersionCache.set(packageName, pending);
+      latestVersionCache.set(cacheKey, pending);
       return undefined;
     }),
     (existing) => {
-      if (existing === undefined)
-        return fetchConfiguredNpmLatestVersion(packageName, maintenanceCapabilities);
+      if (existing === undefined) return lookup;
       if (existing.inFlight === undefined) return Effect.succeed(existing.version);
       return Deferred.await(existing.inFlight).pipe(
         Effect.flatMap((shared) =>
           Option.match(shared, {
-            onNone: () => resolveLatestProviderVersion(maintenanceCapabilities),
+            onNone: () => cachedLatestVersionLookup(cacheKey, lookup),
             onSome: Effect.succeed,
           }),
         ),
@@ -884,15 +948,15 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
     (existing, exit) => {
       if (existing !== undefined) return Effect.void;
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
-      if (latestVersionCache.get(packageName) === pending) {
+      if (latestVersionCache.get(cacheKey) === pending) {
         if (Option.isNone(version)) {
-          latestVersionCache.delete(packageName);
+          latestVersionCache.delete(cacheKey);
         } else {
           const ttl =
             version.value === null
               ? Duration.minutes(1)
               : Duration.millis(LATEST_VERSION_CACHE_TTL_MS);
-          latestVersionCache.set(packageName, {
+          latestVersionCache.set(cacheKey, {
             version: version.value,
             expiresAt: now + Duration.toMillis(ttl),
           });
@@ -900,6 +964,39 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
       }
       return Deferred.succeed(inFlight, version).pipe(Effect.asVoid);
     },
+  );
+});
+
+export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
+  function* (maintenanceCapabilities: ProviderMaintenanceCapabilities) {
+    const latestVersionCache = yield* ProviderVersionCache;
+    for (const key of latestProviderVersionCacheKeys(maintenanceCapabilities)) {
+      latestVersionCache.delete(key);
+    }
+  },
+);
+
+export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
+  maintenanceCapabilities: ProviderMaintenanceCapabilities,
+): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
+  const installerKey = installerLatestVersionKey(maintenanceCapabilities);
+  if (installerKey && maintenanceCapabilities.lookupLatestVersion) {
+    const installable = yield* cachedLatestVersionLookup(
+      installerKey,
+      maintenanceCapabilities.lookupLatestVersion,
+    );
+    if (installable !== null) return installable;
+  }
+  if (maintenanceCapabilities.latestVersion !== undefined) {
+    return maintenanceCapabilities.latestVersion;
+  }
+  const packageName = maintenanceCapabilities.packageName;
+  if (!packageName) {
+    return null;
+  }
+  return yield* cachedLatestVersionLookup(
+    packageName,
+    fetchConfiguredNpmLatestVersion(packageName, maintenanceCapabilities),
   );
 });
 

@@ -34,6 +34,7 @@ import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import { dynamicToolTitle } from "@t3tools/shared/toolActivity";
+import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { getModelSelectionStringOptionValue, modelSelectionsEqual } from "@t3tools/shared/model";
 import { appendGeneratedImageEmbeds } from "@t3tools/shared/generatedImageMarkdown";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -75,6 +76,7 @@ import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -172,6 +174,41 @@ import {
   makeSubagentConversationArtifacts,
   subagentThreadTitle,
 } from "../SubagentProjection.ts";
+
+// Always quoted, so whitespace in a path stays inside its token.
+function quotedPatchPath(path: string): string {
+  const quoted = quoteGitPatchPath(path);
+  return quoted.startsWith('"') ? quoted : `"${quoted}"`;
+}
+
+// Diff parsers split at Git headers once one exists, so each file of a multi-file patch needs its own.
+function codexFileChangePatch(
+  changes: ReadonlyArray<CodexSchema.V2ItemCompletedNotification__FileUpdateChange>,
+): string {
+  return changes
+    .map(({ path, kind, diff }) => {
+      const oldPath = path;
+      const newPath = (kind.type === "update" && kind.move_path) || path;
+      const git = `diff --git ${quotedPatchPath(`a/${oldPath}`)} ${quotedPatchPath(`b/${newPath}`)}\n`;
+      if (kind.type === "update" && diff.startsWith("diff --git ")) return diff;
+      if (kind.type === "update" && diff.startsWith("--- ")) return `${git}${diff}`;
+      let hunks = diff;
+      // Codex records added and deleted files as their raw contents; Git gives an empty one no hunk.
+      if (kind.type !== "update" && diff.length > 0) {
+        const lines = diff.split("\n");
+        const hasFinalNewline = diff.endsWith("\n");
+        if (hasFinalNewline) lines.pop();
+        const added = kind.type === "add";
+        const range = `1,${lines.length}`;
+        hunks = `@@ -${added ? "0,0" : range} +${added ? range : "0,0"} @@\n${lines.map((line) => `${added ? "+" : "-"}${line}`).join("\n")}\n${hasFinalNewline ? "" : "\\ No newline at end of file\n"}`;
+      }
+      const before = kind.type === "add" ? "/dev/null" : quotedPatchPath(`a/${oldPath}`);
+      const after = kind.type === "delete" ? "/dev/null" : quotedPatchPath(`b/${newPath}`);
+      return `${git}--- ${before}\n+++ ${after}\n${hunks}`;
+    })
+    .map((section) => (section.endsWith("\n") ? section : `${section}\n`))
+    .join("");
+}
 
 const CODEX_PROVIDER = ProviderDriverKind.make("codex");
 export const CODEX_DRIVER_KIND = CODEX_PROVIDER;
@@ -1354,8 +1391,9 @@ export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": true } as cons
 
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
-  readonly modelSelection?: { readonly model: string };
+  readonly modelSelection?: { readonly model: string; readonly options?: ModelSelection["options"] };
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
+  readonly reasoningEffort?: string | undefined;
 }): {
   readonly cwd?: string;
   readonly model?: string;
@@ -1363,11 +1401,24 @@ export function codexThreadRuntimeParams(input: {
 } {
   const mcpSession =
     input.threadId === null ? undefined : McpProviderSession.readMcpProviderSession(input.threadId);
+  const reasoningEffort =
+    input.reasoningEffort ??
+    (input.modelSelection?.options !== undefined
+      ? getModelSelectionStringOptionValue(
+          {
+            instanceId: CODEX_DEFAULT_INSTANCE_ID,
+            model: input.modelSelection.model,
+            options: input.modelSelection.options,
+          },
+          "reasoningEffort",
+        )
+      : undefined);
   return {
     ...(input.runtimePolicy?.cwd == null ? {} : { cwd: input.runtimePolicy.cwd }),
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      ...(reasoningEffort === undefined ? {} : { model_reasoning_effort: reasoningEffort }),
       ...(mcpSession === undefined
         ? {}
         : {
@@ -1927,7 +1978,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             context.nativeTurnId,
           ).hasSubagents = true;
         };
-        const pendingRootTurns = yield* Ref.make(new Map<string, ProviderAdapterV2TurnInput>());
+        const pendingRootTurns = yield* Ref.make(new Map<string, { readonly turnInput: ProviderAdapterV2TurnInput; startSent?: boolean }>());
         const turnWaiters = yield* Ref.make(new Map<string, Deferred.Deferred<void, never>>());
         const subagentThreads = yield* Ref.make(new Map<string, CodexSubagentThreadContext>());
         const subagentModels = new Map<string, string>();
@@ -2139,6 +2190,15 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               updated.set(input.nativeTurnId, context);
               return updated;
             });
+            const nativeThreadId = input.turnInput.providerThread.nativeThreadRef?.nativeId;
+            if (nativeThreadId != null) {
+              yield* Ref.update(pendingRootTurns, (current) => {
+                if (current.get(nativeThreadId)?.turnInput !== input.turnInput) return current;
+                const updated = new Map(current);
+                updated.delete(nativeThreadId);
+                return updated;
+              });
+            }
             yield* emitProviderEvent({
               type: "provider_turn.updated",
               driver: CODEX_PROVIDER,
@@ -3717,7 +3777,12 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               updatedAt,
               type: "file_change",
               fileName: firstChange.path,
-              diffStr: firstChange.diff,
+              // A lone added or deleted file's contents can themselves look like a patch.
+              diffStr:
+                item.changes.length > 1 ||
+                (firstChange.kind.type !== "update" && firstChange.diff.length > 0)
+                  ? codexFileChangePatch(item.changes)
+                  : firstChange.diff,
             };
             return { node, turnItem };
           });
@@ -4557,6 +4622,50 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
           }),
         );
 
+        yield* client.handleServerNotification("hook/completed", (payload) =>
+          Effect.gen(function* () {
+            if (payload.turnId == null) return;
+            const context = (yield* Ref.get(activeTurns)).get(payload.turnId);
+            if (context?.providerThread.nativeThreadRef?.nativeId !== payload.threadId) return;
+            const warning = payload.run.entries
+              .filter((entry) => entry.kind === "warning")
+              .map((entry) => entry.text.trim())
+              .filter(Boolean)
+              .join("\n");
+            if (!warning) return;
+            const source = payload.run.source === undefined ? "" : ` (${payload.run.source})`;
+            const hookLabel = `${payload.run.eventName} hook${source}`;
+            // run.id names the handler, not the run, so a hook firing twice in a turn needs its own item.
+            const nativeItemId = `hook-warning:${context.providerTurnId}:${payload.run.id}:${context.itemPositions.size}`;
+            const { ordinal, startedAt } = yield* resolveItemPosition(context, nativeItemId);
+            yield* emitProviderEvent({
+              type: "turn_item.updated",
+              driver: CODEX_PROVIDER,
+              turnItem: {
+                id: idAllocator.derive.turnItemFromProviderItem({
+                  driver: CODEX_PROVIDER,
+                  nativeItemId,
+                }),
+                threadId: context.projectionThreadId,
+                runId: context.projectionRunId,
+                nodeId: context.providerNodeId,
+                providerThreadId: context.providerThread.id,
+                providerTurnId: context.providerTurnId,
+                nativeItemRef: { ...codexNativeItemRef(nativeItemId), strength: "weak" },
+                parentItemId: null,
+                ordinal,
+                type: "system_notice",
+                status: "completed",
+                title: hookLabel,
+                message: warning,
+                startedAt,
+                completedAt: startedAt,
+                updatedAt: startedAt,
+              },
+            });
+          }),
+        );
+
         yield* client.handleServerNotification("turn/started", (payload) =>
           Effect.gen(function* () {
             const context = (yield* Ref.get(activeTurns)).get(payload.turn.id);
@@ -4570,16 +4679,11 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             const pendingRootTurn = (yield* Ref.get(pendingRootTurns)).get(payload.threadId);
             if (pendingRootTurn !== undefined) {
               const context = yield* registerRootTurn({
-                turnInput: pendingRootTurn,
+                turnInput: pendingRootTurn.turnInput,
                 nativeTurnId: payload.turn.id,
                 startedAt: codexTimestamp(payload.turn.startedAt),
               });
               yield* emitMcpStartupFailures(context);
-              yield* Ref.update(pendingRootTurns, (current) => {
-                const updated = new Map(current);
-                updated.delete(payload.threadId);
-                return updated;
-              });
               return;
             }
             // Codex continues an active goal on its own. The next turn joins the
@@ -6456,9 +6560,10 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               omitServiceTier: adapterOptions.resolveRuntime !== undefined,
               ...(turnInput.appContext === undefined ? {} : { appContext: turnInput.appContext }),
             });
+            const pendingTurn = { turnInput, startSent: false };
             yield* Ref.update(pendingRootTurns, (current) => {
               const updated = new Map(current);
-              updated.set(threadId, turnInput);
+              updated.set(threadId, pendingTurn);
               return updated;
             });
             yield* Ref.update(additionalContextByThread, (current) => {
@@ -6472,6 +6577,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               ...(yield* Ref.get(settledTurns)),
               ...(yield* Ref.get(activeTurns)),
             ]);
+            pendingTurn.startSent = true;
             const started = yield* client.request("turn/start", turnStartParams);
             const previousTurn =
               previousTurns.get(started.turn.id) ??
@@ -6490,9 +6596,14 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
               waitForNativeStart: started.turn.startedAt === null,
             });
           }).pipe(
-            Effect.ensuring(
+            Effect.onExit((exit) =>
               Effect.flatMap(getNativeThreadId(turnInput.providerThread), (threadId) =>
                 Ref.update(pendingRootTurns, (current) => {
+                  const pending = current.get(threadId);
+                  if (pending?.turnInput !== turnInput) return current;
+                  // Codex may have accepted an interrupted turn/start; its late turn/started
+                  // must still register as this root turn so Stop can reach it.
+                  if (pending.startSent === true && Exit.hasInterrupts(exit)) return current;
                   const updated = new Map(current);
                   updated.delete(threadId);
                   return updated;
@@ -6831,7 +6942,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             Effect.gen(function* () {
               const threadId = yield* getNativeThreadId(turnInput.providerThread);
               yield* Ref.update(pendingRootTurns, (current) =>
-                new Map(current).set(threadId, turnInput),
+                new Map(current).set(threadId, { turnInput }),
               );
               // Cleared on interrupt too, as startTurn does: an interrupted start
               // must not adopt the native turn that a late turn/started reports.
@@ -6932,6 +7043,7 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
 
               const codexInput = yield* toCodexInput(turnInput);
               yield* client.request("turn/steer", {
+                clientUserMessageId: turnInput.message.messageId,
                 expectedTurnId: activeTurn.nativeTurnId,
                 input: codexInput,
                 threadId,

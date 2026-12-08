@@ -1,5 +1,7 @@
 import * as NodeAssert from "node:assert/strict";
 
+import { CodexSettings } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, it } from "vite-plus/test";
 
 import {
@@ -7,6 +9,8 @@ import {
   codexExecLaunchArgs,
   resolveCodexLaunchArgs,
 } from "./codexLaunchArgs.ts";
+
+const decodeCodexSettings = Schema.decodeUnknownSync(CodexSettings);
 
 describe("resolveCodexLaunchArgs", () => {
   it("uses T3CODE_CODEX_LAUNCH_ARGS before configured settings", () => {
@@ -39,6 +43,38 @@ describe("codexAppServerArgs", () => {
       "--strict-config",
       "--enable",
       "foo",
+    ]);
+  });
+
+  it("preserves an escaped trailing space in saved launch arguments", () => {
+    const settings = decodeCodexSettings({
+      launchArgs: "--cloud-skills-snapshot /tmp/skills.json\\ ",
+    });
+    const launchArgs = resolveCodexLaunchArgs(settings.launchArgs, {});
+    NodeAssert.deepStrictEqual(codexAppServerArgs(launchArgs), [
+      "app-server",
+      "--cloud-skills-snapshot",
+      "/tmp/skills.json ",
+    ]);
+  });
+
+  it("drops unescaped Unicode padding around saved launch arguments", () => {
+    const settings = decodeCodexSettings({
+      launchArgs: "\u00a0--strict-config\u00a0",
+    });
+    const launchArgs = resolveCodexLaunchArgs(settings.launchArgs, {});
+    NodeAssert.deepStrictEqual(codexAppServerArgs(launchArgs), ["app-server", "--strict-config"]);
+  });
+
+  it("preserves an escaped trailing space in the environment override", () => {
+    const settings = decodeCodexSettings({ launchArgs: "--strict-config" });
+    const launchArgs = resolveCodexLaunchArgs(settings.launchArgs, {
+      T3CODE_CODEX_LAUNCH_ARGS: "--cloud-skills-snapshot /tmp/skills.json\\ ",
+    });
+    NodeAssert.deepStrictEqual(codexAppServerArgs(launchArgs), [
+      "app-server",
+      "--cloud-skills-snapshot",
+      "/tmp/skills.json ",
     ]);
   });
 });

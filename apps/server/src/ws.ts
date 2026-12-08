@@ -1183,9 +1183,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     // metadata-only frame for roots that already resolved successfully
     // (including cached null). Cold/failed roots stay unmarked and use
     // the PubSub enrichment path when they complete later.
-    const completionMarker =
+    const completionMarker = (throughSequence?: number) =>
       input.requestCompletionMarker === true
-        ? Stream.make({ kind: "synchronized" as const })
+        ? Stream.make({
+            kind: "synchronized" as const,
+            ...(throughSequence === undefined ? {} : { throughSequence }),
+          })
         : Stream.empty;
     const initialSnapshotItems = (loaded: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
@@ -1210,8 +1213,8 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     // Initial unmarked (+ optional same-load marked) always drains first.
     // Enrichment merges only with the post-prefix tail so a ready marked
     // refresh cannot interleave before the authoritative initial frame.
-    const completionThenLive = (afterSequence: number) =>
-      Stream.concat(completionMarker, liveFrom(afterSequence));
+    const completionThenLive = (afterSequence: number, throughSequence?: number) =>
+      Stream.concat(completionMarker(throughSequence), liveFrom(afterSequence));
 
     const stream = yield* Effect.gen(function* () {
       if (input.afterSequence === undefined) {
@@ -1240,9 +1243,11 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           throughSequence: highWater,
         }),
       );
+      // Only certify highWater after every replayed item has been emitted without pruning.
+      const replayDone = completionThenLive(highWater, highWater);
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems(loaded),
-        tail: Stream.concat(Stream.concat(replay, completionMarker), liveFrom(highWater)),
+        tail: Stream.concat(replay, replayDone),
         enrichment: enrichmentRefreshes,
       });
     }).pipe(

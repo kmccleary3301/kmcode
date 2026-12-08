@@ -74,6 +74,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     error: Option.none(),
   });
   const awaitingCompletion = yield* Ref.make(false);
+  const allowThroughSequence = yield* Ref.make(false);
+  const attemptReceivedAuthoritativeSnapshot = yield* Ref.make(false);
   const lastAuthoritativeSession = yield* Ref.make<RpcSession | null>(null);
   const activeSubscriptionSession = yield* Ref.make<RpcSession | null>(null);
   const latestLiveSnapshot = yield* Ref.make<Option.Option<OrchestrationV2ShellSnapshot>>(
@@ -116,6 +118,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
   const setDisconnected = Ref.set(awaitingCompletion, false).pipe(
+    Effect.andThen(Ref.set(allowThroughSequence, false)),
+    Effect.andThen(Ref.set(attemptReceivedAuthoritativeSnapshot, false)),
     Effect.andThen(
       SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -141,6 +145,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   );
   const setStreamError = (error: unknown) =>
     Ref.set(awaitingCompletion, false).pipe(
+      Effect.andThen(Ref.set(allowThroughSequence, false)),
+      Effect.andThen(Ref.set(attemptReceivedAuthoritativeSnapshot, false)),
       Effect.andThen(Effect.logWarning("Could not synchronize the environment shell.")),
       Effect.annotateLogs({
         environmentId,
@@ -160,16 +166,34 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   // writes, but each write includes every event in that batch.
   const applyItems = Effect.fn("EnvironmentShellState.applyItems")(function* (
     items: ReadonlyArray<OrchestrationV2ShellStreamItem>,
+    options?: { readonly fromHttp?: boolean },
   ) {
     const initial = yield* SubscriptionRef.get(state);
     let waiting = yield* Ref.get(awaitingCompletion);
+    const canUseThroughSequence = yield* Ref.get(allowThroughSequence);
+    let sawAuthoritativeSnapshot = yield* Ref.get(attemptReceivedAuthoritativeSnapshot);
     let next = initial;
     let receivedSnapshot = false;
     for (const item of items) {
       if (item.kind === "synchronized") {
+        const wasWaiting = waiting;
         waiting = false;
         if (Option.isSome(next.snapshot)) {
-          next = { ...next, status: "live", error: Option.none() };
+          const currentSnapshot = next.snapshot.value;
+          const snapshot =
+            wasWaiting &&
+            canUseThroughSequence &&
+            !sawAuthoritativeSnapshot &&
+            item.throughSequence !== undefined &&
+            item.throughSequence > currentSnapshot.snapshotSequence
+              ? { ...currentSnapshot, snapshotSequence: item.throughSequence }
+              : currentSnapshot;
+          next = {
+            ...next,
+            snapshot: snapshot === currentSnapshot ? next.snapshot : Option.some(snapshot),
+            status: "live",
+            error: Option.none(),
+          };
         }
         continue;
       }
@@ -193,6 +217,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             });
       if (nextSnapshot === null) continue;
       receivedSnapshot ||= item.kind === "snapshot";
+      if (
+        item.kind === "snapshot" &&
+        item.resolvedRepositoryIdentityRoots === undefined &&
+        options?.fromHttp !== true
+      ) {
+        sawAuthoritativeSnapshot = true;
+      }
       next = {
         snapshot: Option.some(nextSnapshot),
         status: waiting ? "synchronizing" : "live",
@@ -200,6 +231,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       };
     }
     yield* Ref.set(awaitingCompletion, waiting);
+    if (options?.fromHttp !== true) {
+      yield* Ref.set(attemptReceivedAuthoritativeSnapshot, sawAuthoritativeSnapshot);
+    }
     if (next === initial) return;
     if (Option.isSome(next.snapshot)) {
       yield* Ref.set(latestLiveSnapshot, next.snapshot);
@@ -258,7 +292,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           );
           const httpSnapshot = yield* snapshotLoader.load(prepared);
           if (Option.isSome(httpSnapshot)) {
-            yield* applyItems([{ kind: "snapshot", snapshot: httpSnapshot.value }]);
+            yield* applyItems([{ kind: "snapshot", snapshot: httpSnapshot.value }], { fromHttp: true });
             canResume = true;
             current = yield* SubscriptionRef.get(state);
           }
@@ -267,6 +301,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         // If the authoritative refresh failed, omit the cached cursor so the
         // socket fallback sends a complete snapshot for this new session.
         if (!canResume || Option.isNone(current.snapshot)) {
+          yield* Ref.set(allowThroughSequence, false);
+          yield* Ref.set(attemptReceivedAuthoritativeSnapshot, false);
           return supportsCompletionMarker ? { requestCompletionMarker: true as const } : {};
         }
         if (!supportsCompletionMarker) {
@@ -278,6 +314,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
             error: Option.none(),
           }));
         }
+        yield* Ref.set(allowThroughSequence, true);
+        yield* Ref.set(attemptReceivedAuthoritativeSnapshot, false);
         return {
           afterSequence: current.snapshot.value.snapshotSequence,
           ...(supportsCompletionMarker ? { requestCompletionMarker: true as const } : {}),

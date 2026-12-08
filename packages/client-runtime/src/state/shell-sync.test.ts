@@ -953,4 +953,109 @@ describe("environment shell synchronization", () => {
       expect(Option.getOrThrow(state.snapshot).projects[0]?.title).toBe("Server reset");
     }),
   );
+
+  it.effect(
+    "advances the shell cursor from synchronized.throughSequence after filtered replay and persists it",
+    () =>
+      Effect.gen(function* () {
+        const events = yield* Queue.unbounded<OrchestrationV2ShellStreamItem>();
+        const wakeups = yield* Queue.unbounded<ConnectionWakeups.ConnectionWakeupReason>();
+        const capturedAfterSequences = yield* Ref.make<ReadonlyArray<number | undefined>>([]);
+        const savedSnapshots = yield* Ref.make<ReadonlyArray<OrchestrationV2ShellSnapshot>>([]);
+        const client = {
+          [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input: {
+            readonly afterSequence?: number;
+          }) =>
+            Stream.unwrap(
+              Ref.update(capturedAfterSequences, (captured) => [
+                ...captured,
+                input.afterSequence,
+              ]).pipe(Effect.as(Stream.fromQueue(events))),
+            ),
+        } as unknown as WsRpcProtocolClient;
+        const supervisorState = yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE);
+        const activeSession = yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(
+          Option.some(session(client)),
+        );
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: TARGET,
+          state: supervisorState,
+          session: activeSession,
+          prepared: yield* SubscriptionRef.make(Option.some(PREPARED)),
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+        } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+        const cache = Persistence.EnvironmentCacheStore.of({
+          loadShell: () => Effect.succeedNone,
+          saveShell: (_environmentId, snapshot) =>
+            Ref.update(savedSnapshots, (saved) => [...saved, snapshot]),
+          loadThread: () => Effect.succeedNone,
+          saveThread: () => Effect.void,
+          removeThread: () => Effect.void,
+          loadServerConfig: () => Effect.succeedNone,
+          saveServerConfig: () => Effect.void,
+          loadVcsRefs: () => Effect.succeedNone,
+          saveVcsRefs: () => Effect.void,
+          removeVcsRefs: () => Effect.void,
+          clearVcsRefs: () => Effect.void,
+          clear: () => Effect.void,
+        });
+        const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+          load: () => Effect.succeedSome({ ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 10 }),
+        });
+        const shellState = yield* makeEnvironmentShellState().pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.provideService(Persistence.EnvironmentCacheStore, cache),
+          Effect.provideService(ShellSnapshotLoader.ShellSnapshotLoader, snapshotLoader),
+          Effect.provideService(
+            ConnectionWakeups.ConnectionWakeups,
+            ConnectionWakeups.ConnectionWakeups.of({ changes: Stream.fromQueue(wakeups) }),
+          ),
+        );
+
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if ((yield* Ref.get(capturedAfterSequences)).length >= 1) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(capturedAfterSequences)).toEqual([10]);
+
+        // Server sends filtered replay completion advancing high-water from 10 to 500.
+        yield* Queue.offer(events, { kind: "synchronized", throughSequence: 500 });
+        yield* SubscriptionRef.changes(shellState).pipe(
+          Stream.filter(
+            (value) =>
+              value.status === "live" &&
+              Option.isSome(value.snapshot) &&
+              value.snapshot.value.snapshotSequence === 500,
+          ),
+          Stream.runHead,
+        );
+
+        // Duplicate synchronized markers while already live must not advance the cursor.
+        yield* Queue.offer(events, { kind: "synchronized", throughSequence: 999 });
+        for (let attempt = 0; attempt < 10; attempt += 1) yield* Effect.yieldNow;
+        expect(Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence).toBe(500);
+
+        // Next foreground wakeup resumes from 500, not 10.
+        yield* Queue.offer(wakeups, "application-active");
+        for (let attempt = 0; attempt < 100; attempt += 1) {
+          if ((yield* Ref.get(capturedAfterSequences)).length >= 2) break;
+          yield* Effect.yieldNow;
+        }
+        expect(yield* Ref.get(capturedAfterSequences)).toEqual([10, 500]);
+
+        // If the server falls back to an authoritative WS snapshot at 600, throughSequence must not move it.
+        yield* Queue.offer(events, {
+          kind: "snapshot",
+          snapshot: { ...LIVE_SHELL_SNAPSHOT, snapshotSequence: 600 },
+        });
+        yield* Queue.offer(events, { kind: "synchronized", throughSequence: 700 });
+        yield* SubscriptionRef.changes(shellState).pipe(
+          Stream.filter((value) => value.status === "live"),
+          Stream.runHead,
+        );
+        expect(Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence).toBe(600);
+      }),
+  );
 });

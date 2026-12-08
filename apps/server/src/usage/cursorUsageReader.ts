@@ -142,8 +142,9 @@ export async function readCursorAccountUsage(
         body: JSON.stringify({
           page,
           pageSize,
-          startDate: String(sinceMs),
-          endDate: String(endDate),
+          // Cursor decodes both dates as BigInt and rejects fractional milliseconds.
+          startDate: String(Math.floor(sinceMs)),
+          endDate: String(Math.ceil(endDate)),
         }),
       });
       if (response.status === 401 || response.status === 403) {

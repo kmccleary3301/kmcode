@@ -352,3 +352,55 @@ it.effect("coalesces streaming replay before synchronization and the live tail",
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
+
+it.effect("batches thread replay items and synchronized marker into one initial chunk", () =>
+  Effect.gen(function* () {
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = ThreadId.make("thread:single-chunk-replay");
+    const now = "2026-10-27T00:00:00.000Z";
+    const insert = (version: number, text: string) => sql<{
+      sequence: number;
+    }>`
+      INSERT INTO orchestration_events (
+        event_id, aggregate_kind, stream_id, stream_version, event_type,
+        occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+      ) VALUES (
+        ${`single-chunk-replay:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
+        ${now}, 'server', ${JSON.stringify({
+          createdBy: "agent",
+          creationSource: "web",
+          id: `message:single-chunk-${version}`,
+          threadId,
+          runId: null,
+          nodeId: null,
+          role: "assistant",
+          text,
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        })}, '{}', 2
+      ) RETURNING sequence
+    `;
+    const [first] = yield* insert(0, "One");
+    const [second] = yield* insert(1, "Two");
+    const chunks = yield* subscribeOrchestrationV2Thread({
+      threadId,
+      afterSequence: 0,
+      requestCompletionMarker: true,
+    }).pipe(
+      Effect.flatMap((stream) => stream.pipe(Stream.chunks, Stream.runCollect)),
+      Effect.provideService(ThreadManagement.ThreadManagementService, {
+        ensureLegacyTranscript: () => Effect.void,
+        streamStoredEventsFrom: () =>
+          store.readAgentEvents({ threadId, afterSequence: second!.sequence }),
+      } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+    );
+    assert.equal(chunks.length, 1);
+    assert.deepEqual(
+      chunks[0]?.map((item) => (item.kind === "event" ? item.sequence : item.kind)),
+      [first!.sequence, second!.sequence, "synchronized"],
+    );
+  }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);

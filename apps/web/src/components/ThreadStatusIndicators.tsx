@@ -85,14 +85,14 @@ export interface LinkedThreadPullRequestStatus {
 }
 
 /** Linked badges use persisted snapshots; only branch and legacy fallbacks lease summary reads. */
-export function useLinkedThreadPullRequest(
+export function useLinkedThreadPullRequestWithSupport(
   environmentId: EnvironmentId | null,
   linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
-  enabled = true,
-  pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
-  branchPullRequest?: ThreadLinkedPullRequest | null,
+  enabled: boolean,
+  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  branchPullRequest: ThreadLinkedPullRequest | null | undefined,
+  supportsLinks: boolean,
 ): LinkedThreadPullRequestStatus | null {
-  const supportsLinks = useSupportsMultiplePullRequests(environmentId);
   const current = useMemo(
     () => (supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null),
     [pullRequests, supportsLinks],
@@ -127,6 +127,24 @@ export function useLinkedThreadPullRequest(
           sourceControlProvider: { kind: detail.provider, name: detail.provider, baseUrl: "" },
         };
   }, [current, detail]);
+}
+
+export function useLinkedThreadPullRequest(
+  environmentId: EnvironmentId | null,
+  linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
+  enabled = true,
+  pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
+  branchPullRequest?: ThreadLinkedPullRequest | null,
+): LinkedThreadPullRequestStatus | null {
+  const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+  return useLinkedThreadPullRequestWithSupport(
+    environmentId,
+    linkedPullRequest,
+    enabled,
+    pullRequests,
+    branchPullRequest,
+    supportsLinks,
+  );
 }
 
 export function linkedPullRequestSnapshotStatus(

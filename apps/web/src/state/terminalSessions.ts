@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import {
   combineTerminalSessionState,
   EMPTY_TERMINAL_BUFFER_STATE,
@@ -14,6 +15,8 @@ import {
   type TerminalAttachInput,
   type TerminalSummary,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useMemo } from "react";
 
 import { useEnvironmentQuery } from "./query";
@@ -21,6 +24,10 @@ import { terminalEnvironment } from "./terminal";
 import { useEnvironmentScope } from "./session";
 
 const EMPTY_KNOWN_TERMINAL_SESSIONS = Object.freeze<ReadonlyArray<KnownTerminalSession>>([]);
+const EMPTY_RUNNING_TERMINAL_IDS: ReadonlyArray<string> = Object.freeze([]);
+const EMPTY_TERMINAL_METADATA_ATOM = Atom.make(
+  AsyncResult.initial<ReadonlyArray<TerminalSummary>, never>(false),
+).pipe(Atom.withLabel("web-terminal-metadata:empty"));
 
 interface TerminalMetadataIndex {
   readonly all: ReadonlyArray<TerminalSummary>;
@@ -195,6 +202,25 @@ export function useThreadRunningTerminalIds(input: {
   readonly environmentId: EnvironmentId | null;
   readonly threadId: ThreadId | null;
 }): ReadonlyArray<string> {
-  const sessions = useKnownTerminalSessions(input);
-  return useMemo(() => selectRunningSubprocessTerminalIds(sessions ?? []), [sessions]);
+  const canRead = useEnvironmentScope(input.environmentId, AuthTerminalReadScope);
+  const metadataAtom =
+    input.environmentId === null || !canRead
+      ? EMPTY_TERMINAL_METADATA_ATOM
+      : terminalEnvironment.metadata({
+          environmentId: input.environmentId,
+          input: null,
+        });
+  const encoded = useAtomValue(metadataAtom, (result) => {
+    if (result._tag === "Failure") return "";
+    const metadata = Option.getOrNull(AsyncResult.value(result));
+    if (metadata === null) return "";
+    const sessions = selectKnownTerminalSessions(metadata, input.environmentId, input.threadId);
+    const ids = selectRunningSubprocessTerminalIds(sessions);
+    return ids.length === 0 ? "" : JSON.stringify(ids);
+  });
+  return useMemo(
+    () =>
+      encoded === "" ? EMPTY_RUNNING_TERMINAL_IDS : (JSON.parse(encoded) as ReadonlyArray<string>),
+    [encoded],
+  );
 }

@@ -7,7 +7,7 @@ import {
   type ComponentProps,
   type CSSProperties,
 } from "react";
-import { ChatCanvasContext } from "./ChatCanvasContext";
+import { ChatCanvasContext, ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout, type ChatCanvasPreview } from "./chatCanvasLayout";
 import type { PreviewMiniPlayerObstacles } from "../preview/previewMiniPlayerLayout";
 
@@ -104,10 +104,10 @@ export function ChatCanvas({
       previewKey: preview?.key ?? null,
       reportPreview,
       clearPreview,
-      registerTimeline,
       reportDetailsCard,
     };
   }, [measurements, preview, detailsCard, reportPreview, clearPreview, reportDetailsCard]);
+  const timelineContext = useMemo(() => ({ registerTimeline }), [registerTimeline]);
   const { layout } = context;
   return (
     <ChatCanvasContext value={context}>
@@ -130,7 +130,7 @@ export function ChatCanvas({
           aria-hidden
           className="pointer-events-none invisible absolute h-0 w-(--chat-content-max-width) min-w-[40rem] box-content ps-3 sm:ps-5"
         />
-        {children}
+        <ChatCanvasTimelineContext value={timelineContext}>{children}</ChatCanvasTimelineContext>
       </div>
     </ChatCanvasContext>
   );

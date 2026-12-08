@@ -15,6 +15,7 @@ import type { ScopedProjectRef, ScopedThreadRef, ServerConfig } from "@t3tools/c
 import type { EnvironmentId, OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { appAtomRegistry } from "../rpc/atomRegistry";
+import { presentationServerConfigsAtom } from "./presentation";
 import { environmentProjects } from "./projects";
 import { environmentServerConfigsAtom } from "./server";
 import {
@@ -86,8 +87,12 @@ export function useProjects(): ReadonlyArray<EnvironmentProject> {
   return useAtomValue(environmentProjects.projectsAtom);
 }
 
+/**
+ * Host pressure telemetry is left out so consumers do not re-render on every sample;
+ * read it with `environmentHostPressureAtom`.
+ */
 export function useServerConfigs(): ReadonlyMap<EnvironmentId, ServerConfig> {
-  return useAtomValue(environmentServerConfigsAtom);
+  return useAtomValue(presentationServerConfigsAtom);
 }
 
 /** Every thread shell. Pass `enabled: false` to read a stable empty list and

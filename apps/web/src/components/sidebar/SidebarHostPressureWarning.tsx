@@ -13,7 +13,7 @@ import {
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useServerConfigs } from "../../state/entities";
-import { environmentPresentations } from "../../state/presentation";
+import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 
 const DISMISSALS_KEY = "t3code:host-pressure-dismissals:v1";
 
@@ -26,6 +26,7 @@ const KIND_LABEL: Record<HostPressureKind, string> = {
 
 export function SidebarHostPressureWarning() {
   const configs = useServerConfigs();
+  const pressures = useAtomValue(environmentHostPressureAtom);
   const connected = useAtomValue(
     environmentPresentations.presentationsAtom,
     (presentations) =>
@@ -42,9 +43,9 @@ export function SidebarHostPressureWarning() {
   );
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
-  const targets: ReadonlyArray<ShownHostPressure> = Array.from(configs.entries()).flatMap(
-    ([environmentId, config]) => {
-      const pressure = config.hostPressure;
+  const targets: ReadonlyArray<ShownHostPressure> = Array.from(configs.keys()).flatMap(
+    (environmentId) => {
+      const pressure = pressures.get(environmentId);
       if (
         !connected.has(environmentId) ||
         pressure === undefined ||

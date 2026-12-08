@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 
 export function measureComposerMultilinePrompt(body: HTMLElement): boolean | null {
   const editor = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
@@ -22,6 +22,7 @@ export function measureComposerMultilinePrompt(body: HTMLElement): boolean | nul
 
 export function useComposerMultilinePrompt(body: HTMLElement | null): boolean {
   const [isMultiline, setIsMultiline] = useState(false);
+  const measuredMultiline = useRef(false);
 
   useLayoutEffect(() => {
     if (!body) return;
@@ -32,7 +33,9 @@ export function useComposerMultilinePrompt(body: HTMLElement | null): boolean {
       frame = window.requestAnimationFrame(() => {
         frame = null;
         const next = measureComposerMultilinePrompt(body);
-        if (next !== null) setIsMultiline(next);
+        if (next === null || next === measuredMultiline.current) return;
+        measuredMultiline.current = next;
+        setIsMultiline(next);
       });
     };
     measure();

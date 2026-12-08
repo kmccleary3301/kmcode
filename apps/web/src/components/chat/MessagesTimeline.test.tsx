@@ -8,7 +8,9 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  CheckpointRef,
 } from "@t3tools/contracts";
+import type { ChatMessage } from "../../types";
 import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import type { TimelineActivityGroup } from "./timelineActivity";
 import { RegistryContext } from "@effect/atom-react";
@@ -571,6 +573,54 @@ describe("MessagesTimeline", () => {
     expect(markup).toContain('data-item-type="message:user:0"');
     expect(markup).toContain('data-item-type="message:user:1"');
     expect(markup).toContain('data-item-type="message:assistant:1"');
+  });
+  it("passes the paged-in user message to the edit-from-here action", async () => {
+    const runId = RunId.make("run-from-history");
+    const baseEntry = buildUserTimelineEntry(
+      "The prompt from an earlier history page.",
+      "entry-from-history",
+      "message-from-history",
+    );
+    const message = {
+      ...baseEntry.message,
+      runId,
+      inputIntent: "turn_start",
+    } satisfies ChatMessage;
+    const entry = { ...baseEntry, message } satisfies TimelineEntry;
+    const onRevertToTurnCount = vi.fn();
+    const mounted = await mountTimeline(
+      <MessagesTimeline
+        {...buildProps()}
+        timelineEntries={[entry]}
+        supportsConversationRollback={true}
+        turnDiffSummaries={[
+          {
+            runId,
+            checkpointTurnCount: 2,
+            checkpointRef: CheckpointRef.make("refs/t3/checkpoints/history"),
+            status: "missing",
+            files: [],
+            assistantMessageId: null,
+            completedAt: MESSAGE_CREATED_AT,
+          },
+        ]}
+        onRevertToTurnCount={onRevertToTurnCount}
+      />,
+    );
+
+    try {
+      const button = mounted.container.querySelector<HTMLButtonElement>(
+        'button[aria-label="Edit from here"]',
+      );
+      expect(button).not.toBeNull();
+      if (button === null) throw new Error("Missing edit-from-here button");
+
+      await act(async () => button.click());
+
+      expect(onRevertToTurnCount).toHaveBeenCalledWith(1, message);
+    } finally {
+      await unmountTimeline(mounted);
+    }
   });
 
   it("shows dynamic tool input without cached output when the row is expanded", async () => {

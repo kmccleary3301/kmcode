@@ -525,6 +525,9 @@ export interface ProjectionStoreV2Shape {
   readonly getThreadShell: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadShell | null, ProjectionStoreV2Error>;
+  readonly findAppOwnedTaskThreadId: (
+    taskId: NodeId,
+  ) => Effect.Effect<ThreadId | null, ProjectionStoreV2Error>;
   readonly getThread: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
@@ -7707,12 +7710,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         }),
       ).pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    const findAppOwnedTaskThreadId: ProjectionStoreV2Shape["findAppOwnedTaskThreadId"] = (taskId) =>
+      sql<{ readonly thread_id: string }>`
+        SELECT thread_id
+        FROM orchestration_v2_projection_subagents
+        WHERE subagent_id = ${taskId} AND origin = 'app_owned'
+      `.pipe(
+        Effect.map((rows) => (rows[0] === undefined ? null : ThreadId.make(rows[0].thread_id))),
+        Effect.mapError(
+          (cause) =>
+            new ProjectionStoreReadError({
+              threadId: ThreadId.make("thread:shell"),
+              cause,
+            }),
+        ),
+      );
+
     return {
       apply,
       getShellSnapshot,
       countThreads,
       listActiveShellIndex,
       getThreadShell,
+      findAppOwnedTaskThreadId,
       getThread,
       getSettlementCandidates,
       getThreadsWithPullRequests,
@@ -8174,6 +8194,17 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             .getThreadProjection(threadId)
             .pipe(Effect.map(threadShellFromProjection));
           return shell.deletedAt === null ? shell : null;
+        }),
+      findAppOwnedTaskThreadId: (taskId) =>
+        Effect.gen(function* () {
+          const projections = (yield* Ref.get(replayState)).projections;
+          for (const projection of projections.values()) {
+            const match = projection.subagents.find(
+              (subagent) => subagent.id === taskId && subagent.origin === "app_owned",
+            );
+            if (match !== undefined) return projection.thread.id;
+          }
+          return null;
         }),
       getThread: (threadId) =>
         Effect.gen(function* () {

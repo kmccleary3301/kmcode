@@ -218,6 +218,7 @@ it.effect(
           countThreads: () => Effect.die("unused countThreads"),
           listActiveShellIndex: () => Effect.die("unused listActiveShellIndex"),
           getThreadShell: () => Effect.die("unused getThreadShell"),
+          findAppOwnedTaskThreadId: () => Effect.succeed(null),
           getForkSourceRunIds: () => Effect.die("unused getForkSourceRunIds"),
           getThread: () => Ref.get(projection).pipe(Effect.map((state) => state.thread)),
           getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),

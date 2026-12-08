@@ -12912,7 +12912,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
             ),
           );
-        return yield* mapDispatchError(command)(
+        const plan = yield* mapDispatchError(command)(
           planThreadDeletion({
             command,
             projection,
@@ -12923,6 +12923,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             idAllocator,
           }),
         );
+        return {
+          ...plan,
+          // A continuation would hold off the purge, a late title would bring text back,
+          // and a start still opening its session would attach it after the detach above ran.
+          cancelUnsettledEffects: {
+            effectTypes: [
+              "provider-runtime.continue",
+              "thread-title.generate",
+              "provider-turn.start",
+              "provider-turn.restart",
+            ],
+            reason: "Thread deleted.",
+          },
+        };
       }
       case "thread.archive":
       case "thread.unarchive":

@@ -786,6 +786,7 @@ const make = Effect.gen(function* () {
     input: PreparationInput,
     threadId: ThreadId,
     runId: RunId | null,
+    reservation: CommandId = input.commandId,
   ) {
     yield* prepareInBackground(input, threadId, runId).pipe(
       Effect.onError((cause) =>
@@ -797,7 +798,7 @@ const make = Effect.gen(function* () {
         ),
       ),
       Effect.ignoreCause,
-      Effect.ensuring(releasePreparation(input.commandId)),
+      Effect.ensuring(releasePreparation(reservation)),
       Effect.forkIn(preparationScope),
     );
   });
@@ -1007,7 +1008,15 @@ const make = Effect.gen(function* () {
         const runIsPreparing =
           runId !== null &&
           projection.runs.some((run) => run.id === runId && run.status === "preparing");
-        const shouldSchedule = runId === null ? Option.isNone(launchReceipt) : runIsPreparing;
+        // An empty launch has no run to resume: its retry prepares the worktree again
+        // while the thread has none, as an interrupted or cancelled setup leaves it.
+        const resumesEmptyWorktree =
+          runId === null &&
+          Option.isSome(launchReceipt) &&
+          workspaceStrategy.type === "worktree" &&
+          projection.thread.worktreePath === null;
+        const shouldSchedule =
+          runId === null ? Option.isNone(launchReceipt) || resumesEmptyWorktree : runIsPreparing;
         // A retried root launch prepares the folder its first attempt bound, so
         // a Scratch thread keeps its own. Other root launches bind no folder.
         const boundWorktreePath = projection.thread.worktreePath;
@@ -1025,6 +1034,16 @@ const make = Effect.gen(function* () {
           const ownsPreparation = yield* reservePreparation(input.commandId);
           if (ownsPreparation) {
             yield* Effect.gen(function* () {
+              // An overlapping retry may have bound a worktree and released the reservation
+              // since `projection` was read; only a read under the reservation is current.
+              if (resumesEmptyWorktree) {
+                const latest = yield* threads
+                  .getThreadShell(threadId)
+                  .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
+                if (latest?.worktreePath !== null) {
+                  return yield* releasePreparation(input.commandId);
+                }
+              }
               const preparationStillRequired =
                 runId === null
                   ? true
@@ -1035,10 +1054,16 @@ const make = Effect.gen(function* () {
                       Effect.mapError(mapError(input, "update-thread", threadId)),
                     );
               if (preparationStillRequired) {
+                // The earlier attempt's workspace commands are already recorded, so a resumed
+                // setup needs its own ids to bind the new worktree.
+                const commandId = resumesEmptyWorktree
+                  ? CommandId.make(`${input.commandId}:resume:${yield* randomUuidV4}`)
+                  : input.commandId;
                 yield* schedulePreparation(
-                  { ...input, workspaceStrategy: preparationStrategy },
+                  { ...input, commandId, workspaceStrategy: preparationStrategy },
                   threadId,
                   runId,
+                  input.commandId,
                 );
               } else {
                 yield* releasePreparation(input.commandId);

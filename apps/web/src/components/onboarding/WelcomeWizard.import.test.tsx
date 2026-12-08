@@ -132,6 +132,10 @@ vi.mock("../settings/CodexSetupSection", () => ({
   CodexSetupSection: () => null,
   AddManagedCodexAccountDialog: () => null,
 }));
+vi.mock("../settings/ProviderSetupSection", () => ({
+  ProviderSetupSection: () => null,
+  readAntigravityAuthMethod: () => "oauth-personal",
+}));
 vi.mock("../settings/providerDriverMeta", () => ({ getDriverOption: () => ({ label: "Agent" }) }));
 vi.mock("../settings/providerStatus", () => ({
   getProviderSummary: () => ({ headline: "Checking", detail: null }),

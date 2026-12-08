@@ -36,7 +36,7 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     body?: Stream.Stream<Uint8Array, HttpClientError.HttpClientError>;
     downloadStatus?: number;
     baseDir?: string;
-    local?: { version: string; appServerFails?: boolean; versionFails?: boolean };
+    local?: { version: string; appServerFails?: boolean; versionFails?: boolean; script?: string };
     responses?: Readonly<Record<string, () => Response>>;
   } = {},
 ) {
@@ -50,7 +50,8 @@ const makeHarness = Effect.fn("test.makeCodexInstallation")(function* (
     yield* fs.makeDirectory(localDirectory, { recursive: true });
     yield* fs.writeFileString(
       localBinaryPath,
-      `#!/bin/sh\nprintf '%s\\n' "$*" >> '${probeLog}'\ncase "$1" in\n--version) ${input.local.versionFails ? "exit 1" : `printf '%s\\n' 'codex-cli ${input.local.version}'`};;\napp-server) exit ${input.local.appServerFails ? "1" : "0"};;\nesac\n`,
+      input.local.script ??
+        `#!/bin/sh\nprintf '%s\\n' "$*" >> '${probeLog}'\ncase "$1" in\n--version) ${input.local.versionFails ? "exit 1" : `printf '%s\\n' 'codex-cli ${input.local.version}'`};;\napp-server) exit ${input.local.appServerFails ? "1" : "0"};;\nesac\n`,
       { mode: 0o755 },
     );
   }
@@ -225,6 +226,31 @@ it.effect("uses bundled Codex compatibility when the remote manifest omits its p
     });
     expect((yield* h.installation.start).source).toBe("local");
     expect(h.downloads()).toBe(0);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("recognizes an installed Codex after a temporary local probe failure clears", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-probe-retry-" });
+    const unavailable = `${baseDir}/unavailable`;
+    yield* fs.writeFileString(unavailable, "");
+    const h = yield* makeHarness({
+      baseDir,
+      local: {
+        version: "0.156.1",
+        script: `#!/bin/sh\n[ -f '${unavailable}' ] && exit 1\ncase "$1" in --version) printf 'codex-cli 0.156.1\\n';; app-server) exit 0;; esac\n`,
+      },
+    });
+    expect((yield* h.installation.state).installedVersion).toBeNull();
+
+    yield* h.fs.remove(unavailable);
+    const recovered = yield* h.installation.resolve().pipe(Effect.option);
+    expect(Option.getOrNull(recovered)).toMatchObject({
+      source: "local",
+      executablePath: h.localBinaryPath,
+      version: "0.156.1",
+    });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 

@@ -434,8 +434,9 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
       const info = yield* fs.stat(executablePath);
       const fingerprint = `${realExecutablePath}:${info.size}:${Option.getOrUndefined(info.mtime)?.getTime()}:${Option.getOrUndefined(info.ino)}`;
       const cached = localCache.get(executablePath);
+      // A failed or timed-out check can be temporary, so it is retried instead of cached until restart.
       const executable =
-        cached?.fingerprint === fingerprint
+        cached?.fingerprint === fingerprint && cached.executable !== null
           ? cached.executable
           : yield* Effect.gen(function* () {
               const output = yield* runCommand(executablePath, ["--version"]);
@@ -452,7 +453,11 @@ export const makeCodexInstallation = Effect.fn("makeCodexInstallation")(function
               Effect.timeout("5 seconds"),
               Effect.orElseSucceed(() => null),
             );
-      localCache.set(executablePath, { fingerprint, executable });
+      if (executable !== null) {
+        localCache.set(executablePath, { fingerprint, executable });
+      } else {
+        localCache.delete(executablePath);
+      }
       if (!executable) return null;
       // Cache executable probes, but reclassify against the current manifest on every resolve.
       const advisory = yield* compatibility(executable.version);

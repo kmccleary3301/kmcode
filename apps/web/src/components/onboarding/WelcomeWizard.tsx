@@ -20,6 +20,7 @@ import {
   CommandId,
   defaultInstanceIdForDriver,
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   ProviderDriverKind,
   ThreadId,
 } from "@t3tools/contracts";
@@ -78,6 +79,7 @@ import { getProviderSummary } from "../settings/providerStatus";
 import { getDriverOption } from "../settings/providerDriverMeta";
 import { ChatGptWelcomeCoordinator } from "../settings/ChatGptWelcomeCoordinator";
 import { AddManagedCodexAccountDialog, CodexSetupSection } from "../settings/CodexSetupSection";
+import { ProviderSetupSection, readAntigravityAuthMethod } from "../settings/ProviderSetupSection";
 import { readCodexSetupMode } from "../settings/CodexSetupSection.logic";
 import { buildProviderInstanceUpdatePatch } from "../settings/SettingsPanels.logic";
 import { TerminalViewport } from "../ThreadTerminalDrawer";
@@ -653,13 +655,14 @@ function PairingForm({
 
 // ── Step 3: agents ───────────────────────────────────────────
 
-const PRIMARY_AGENT_DRIVERS = ["codex", "claudeAgent"] as const;
+const PRIMARY_AGENT_DRIVERS = ["codex", "claudeAgent", "antigravity"] as const;
 type OnboardingAgentDriver = (typeof PRIMARY_AGENT_DRIVERS)[number];
+type OnboardingTerminalDriver = "codex" | "claudeAgent";
 
 /** Setup values stay fixed while provider probes refresh the surrounding cards. */
 interface AgentTerminalSession {
   readonly environmentId: EnvironmentId;
-  readonly driver: OnboardingAgentDriver;
+  readonly driver: OnboardingTerminalDriver;
   readonly providerInstanceId: ServerProvider["instanceId"];
   readonly cwd: string;
   readonly command: string;
@@ -800,15 +803,26 @@ function ConnectedAgentsStep({
                 });
               }}
             />
+          ) : driver === "antigravity" && serverConfig !== null ? (
+            <OnboardingAntigravitySetup
+              key={instanceId ?? driver}
+              environmentId={environmentId}
+              machineLabel={machineLabel}
+              provider={provider}
+              serverConfig={serverConfig}
+            />
           ) : (
             <AgentCard
               key={driver}
               driver={driver}
               provider={provider}
               terminalOpen={terminalSession?.driver === driver}
-              terminalAvailable={serverConfig !== null && canOperateTerminal}
+              terminalAvailable={
+                driver !== "antigravity" && serverConfig !== null && canOperateTerminal
+              }
               onOpenTerminal={() => {
                 if (
+                  driver === "antigravity" ||
                   provider === undefined ||
                   serverConfig === null ||
                   !readEnvironmentScope(environmentId, AuthTerminalOperateScope)
@@ -954,6 +968,124 @@ function OnboardingCodexSetup({
       enabled={provider?.enabled ?? true}
       onModeChange={changeMode}
     />
+  );
+}
+
+function OnboardingAntigravitySetup({
+  environmentId,
+  machineLabel,
+  provider,
+  serverConfig,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly machineLabel: string;
+  readonly provider: ServerProvider | undefined;
+  readonly serverConfig: ServerConfig;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const update = useAtomCommand(serverEnvironment.updateSettings, "Antigravity setup settings");
+  const driverKind = ProviderDriverKind.make("antigravity");
+  const instanceId = provider?.instanceId ?? defaultInstanceIdForDriver(driverKind);
+  const settings = serverConfig.settings;
+  const instance = settings.providerInstances[instanceId] ?? {
+    driver: driverKind,
+    enabled: settings.providers.antigravity.enabled,
+    config: settings.providers.antigravity,
+  };
+  const enabled = provider?.enabled ?? instance.enabled;
+  const binaryPath =
+    instance.config !== null &&
+    typeof instance.config === "object" &&
+    "binaryPath" in instance.config &&
+    typeof instance.config.binaryPath === "string"
+      ? instance.config.binaryPath
+      : undefined;
+  const displayName = provider?.displayName || "Antigravity";
+  const summary = getProviderSummary(provider);
+  const providerState = getOnboardingProviderState(provider);
+
+  const handleEnable = () => {
+    void update({
+      environmentId,
+      input: {
+        patch: buildProviderInstanceUpdatePatch({
+          settings,
+          instanceId,
+          driver: driverKind,
+          isDefault: instanceId === defaultInstanceIdForDriver(driverKind),
+          instance: {
+            ...instance,
+            enabled: true,
+            config: {
+              ...(instance.config !== null && typeof instance.config === "object"
+                ? instance.config
+                : {}),
+              enabled: true,
+            },
+          },
+        }),
+      },
+    });
+  };
+
+  return (
+    <div className="rounded-lg border border-border bg-background">
+      <div className="flex items-center gap-3 px-4 py-4">
+        <ProviderInstanceIcon
+          driverKind={driverKind}
+          displayName={displayName}
+          iconClassName="size-5"
+        />
+        <div className="min-w-0 flex-1">
+          <span className="block text-sm font-medium text-foreground">{displayName}</span>
+          <p className="mt-0.5 text-xs leading-relaxed break-words whitespace-pre-wrap text-muted-foreground">
+            {providerState === "ready" ? "Ready to code." : summary.headline}
+            {providerState !== "ready" && summary.detail ? ` · ${summary.detail}` : ""}
+          </p>
+        </div>
+        <div className="shrink-0">
+          {providerState === "ready" ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success-foreground">
+              <CheckIcon className="size-3.5" />
+              Ready
+            </span>
+          ) : providerState === "checking" ? (
+            <span className="text-xs text-muted-foreground">Checking...</span>
+          ) : (
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => setExpanded((value) => !value)}
+              aria-expanded={expanded}
+            >
+              {expanded
+                ? "Hide setup"
+                : providerState === "signIn"
+                  ? "Sign in"
+                  : providerState === "disabled"
+                    ? "Set up"
+                    : "Install"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {expanded ? (
+        <div className="border-t border-border/60 px-4 py-3">
+          <ProviderSetupSection
+            environmentId={environmentId}
+            environmentLabel={machineLabel}
+            instanceId={instanceId}
+            provider={provider}
+            binaryPath={binaryPath}
+            authMethod={readAntigravityAuthMethod(instance.config)}
+            enabled={enabled}
+            readOnly={!canManageProviders}
+            onEnable={handleEnable}
+          />
+        </div>
+      ) : null}
+    </div>
   );
 }
 

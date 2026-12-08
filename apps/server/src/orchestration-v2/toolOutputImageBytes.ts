@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   readToolOutputImage,
@@ -130,6 +131,7 @@ export function stripUnservedToolOutputImageBytes(
   if (item.type !== "dynamic_tool" || typeof item.output !== "object" || item.output === null) {
     return item;
   }
-  const output = strip(item.output, undefined, { output: item.output, served: undefined }, 0);
+  const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
+  const output = strip(item.output, undefined, { output: item.output, served }, 0);
   return output === item.output ? item : { ...item, output };
 }

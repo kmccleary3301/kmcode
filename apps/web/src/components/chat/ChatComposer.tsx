@@ -6938,6 +6938,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ],
   );
 
+  // Resolved outside the footer's JSX so typing does not recompute it on every keystroke.
+  const alternateSendShortcutLabel = useMemo(
+    () =>
+      shortcutLabelForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+        },
+      }),
+    [keybindings, routeKind],
+  );
+
   // Render
   // ------------------------------------------------------------------
   return (
@@ -7990,17 +8003,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     forceStopAvailable={props.forceStopAvailable === true}
                     forceStopping={props.forceStopping === true}
                     followUpBehavior={followUpBehavior}
-                    alternateShortcutLabel={shortcutLabelForCommand(
-                      keybindings,
-                      "composer.sendAlternate",
-                      {
-                        context: {
-                          composerFocus: true,
-                          draftThreadRoute: routeKind === "draft",
-                          turnRunning: true,
-                        },
-                      },
-                    )}
+                    alternateShortcutLabel={alternateSendShortcutLabel}
                     showPlanFollowUpPrompt={
                       pendingUserInputs.length === 0 && showPlanFollowUpPrompt
                     }

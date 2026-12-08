@@ -100,28 +100,27 @@ export const layer = HttpApiBuilder.group(
         ),
     );
 
-    const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(function* (options: {
-      readonly compactShell: boolean;
-      readonly compactIds: boolean;
-    }) {
-      const base = yield* sql.withTransaction(
-        Effect.gen(function* () {
-          const threads = yield* threadManagement.getShellSnapshot({ location: "active" });
-          return buildActiveShellSnapshot({
-            projects: yield* projectStore.listShells(),
-            threads,
-            snapshotSequence: yield* applicationEvents.latestApplicationSequence,
-          });
-        }),
-      );
-      const projects = yield* enrichProjectShells(base.projects);
-      return {
-        ...base,
-        projects,
-        ...(options.compactShell ? { compactShell: true as const } : {}),
-        ...(options.compactIds ? { idTable: true as const } : {}),
-      };
-    });
+    const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(
+      function* (options: { readonly compactShell: boolean; readonly compactIds: boolean }) {
+        const base = yield* sql.withTransaction(
+          Effect.gen(function* () {
+            const threads = yield* threadManagement.getShellSnapshot({ location: "active" });
+            return buildActiveShellSnapshot({
+              projects: yield* projectStore.listShells(),
+              threads,
+              snapshotSequence: yield* applicationEvents.latestApplicationSequence,
+            });
+          }),
+        );
+        const projects = yield* enrichProjectShells(base.projects);
+        return {
+          ...base,
+          projects,
+          ...(options.compactShell ? { compactShell: true as const } : {}),
+          ...(options.compactIds ? { idTable: true as const } : {}),
+        };
+      },
+    );
 
     const loadThreadSnapshot = Effect.fn("http.orchestration.loadThreadSnapshot")(function* (
       threadId: Parameters<typeof threadManagement.getThreadSnapshot>[0],
@@ -159,6 +158,7 @@ export const layer = HttpApiBuilder.group(
           readonly rowLimit?: number;
           readonly activityMode?: "summary-v1";
           readonly compactTimeline?: boolean;
+          readonly compactItemBodies?: boolean;
           readonly throughEntryId?: string;
         },
       ) {
@@ -182,7 +182,9 @@ export const layer = HttpApiBuilder.group(
           .pipe(
             Effect.map((snapshot) => ({
               ...snapshot,
-              projection: projectThreadProjectionForWire(snapshot.projection),
+              projection: projectThreadProjectionForWire(snapshot.projection, {
+                compactItemBodies: options?.compactItemBodies === true,
+              }),
             })),
             Effect.catch(
               Effect.fnUntraced(function* (error) {
@@ -233,10 +235,16 @@ export const layer = HttpApiBuilder.group(
         Effect.fn("environment.orchestration.threadBoundedSnapshot")(function* (args) {
           yield* annotateEnvironmentRequest(args.endpoint.name);
           yield* requireEnvironmentScope(AuthOrchestrationReadScope);
+          const compactItemBodies = args.query.compactItemBodies === "1";
           const snapshot = yield* loadThreadSnapshotWindow(
             args.params.threadId,
-            args.query.activityMode === "summary-v1"
-              ? { activityMode: args.query.activityMode }
+            args.query.activityMode === "summary-v1" || compactItemBodies
+              ? {
+                  ...(args.query.activityMode === "summary-v1"
+                    ? { activityMode: args.query.activityMode }
+                    : {}),
+                  ...(compactItemBodies ? { compactItemBodies: true } : {}),
+                }
               : undefined,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
@@ -321,11 +329,13 @@ export const layer = HttpApiBuilder.group(
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
 
+          const compactItemBodies = args.query.compactItemBodies === "1";
           if (args.query.throughEntryId !== undefined) {
             const snapshot = yield* loadThreadSnapshotWindow(args.params.threadId, {
               throughEntryId: args.query.throughEntryId,
               rowLimit: THREAD_HISTORY_PAGE_POLICY.maxItems,
               compactTimeline: true,
+              ...(compactItemBodies ? { compactItemBodies: true } : {}),
             }).pipe(traceLocalHandlerWork);
             const bounded = buildBoundedThreadProjection({
               projection: snapshot.projection,
@@ -353,6 +363,7 @@ export const layer = HttpApiBuilder.group(
           const snapshot = yield* loadThreadSnapshotWindow(args.params.threadId, {
             anchorItemId: TurnItemId.make(decodedCursor.si),
             anchorThreadId: ThreadId.make(decodedCursor.st),
+            ...(compactItemBodies ? { compactItemBodies: true } : {}),
           }).pipe(traceLocalHandlerWork);
           const pageOrError = selectHistoryPageFromCursorOrError({
             items: snapshot.projection.visibleTurnItems,

@@ -324,6 +324,38 @@ describe("work entry labels", () => {
     expect(workEntryIsVisibleInGroup(thought)).toBe(true);
     expect(workEntryIsVisibleInGroup({ ...thought, toolLifecycleStatus: "completed" })).toBe(true);
     expect(workEntryIsVisibleInGroup({ ...thought, detail: "  " })).toBe(false);
+    expect(
+      workEntryIsVisibleInGroup({
+        ...thought,
+        detail: "",
+        projectedItem: {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: ThreadId.make("thread-1"),
+          sourceItemId: TurnItemId.make("item-reasoning-omitted"),
+          item: {
+            id: TurnItemId.make("item-reasoning-omitted"),
+            type: "reasoning",
+            threadId: ThreadId.make("thread-1"),
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            text: "",
+            textOmitted: true,
+            streaming: false,
+            startedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+            completedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+            updatedAt: DateTime.makeUnsafe("2026-06-20T00:00:01.000Z"),
+          },
+        },
+      }),
+    ).toBe(true);
   });
 
   it.each([

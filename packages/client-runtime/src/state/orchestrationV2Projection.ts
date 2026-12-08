@@ -28,6 +28,15 @@ function replaceProjectionArrayItem<T>(
   return next;
 }
 
+// The server's reasoning preview is the settled text with whitespace collapsed, cut with `…`.
+// A mismatch means the provider corrected the text, so prior streamed text is stale.
+function reasoningPreviewMatches(preview: string, text: string): boolean {
+  const collapse = (value: string) => value.replace(/\s+/gu, " ").trim();
+  return collapse(text).startsWith(
+    collapse(preview.endsWith("…") ? preview.slice(0, -1) : preview),
+  );
+}
+
 function upsertEntity<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
   item: T,
@@ -276,26 +285,38 @@ export function applyOrchestrationV2ProjectionEvent(
     case "plan.updated":
       return { ...base, plans: upsertEntity(base.plans, event.payload) };
     case "turn-item.updated": {
+      let payload = event.payload;
+      const previous = projection.turnItems.find((item) => item.id === payload.id);
+      if (
+        payload.type === "reasoning" &&
+        payload.textOmitted === true &&
+        previous?.type === "reasoning" &&
+        previous.textOmitted !== true &&
+        previous.text.length > payload.text.length &&
+        reasoningPreviewMatches(payload.text, previous.text)
+      ) {
+        // Keep already-streamed text on screen while `textOmitted` triggers the final detail fetch.
+        payload = { ...payload, text: previous.text };
+      }
       if (
         partialTimeline &&
-        !projection.turnItems.some((candidate) => candidate.id === event.payload.id) &&
-        shouldDropMissingPartialTurnItem(projection, event.payload, latestLocalTurnOrdinal)
+        previous === undefined &&
+        shouldDropMissingPartialTurnItem(projection, payload, latestLocalTurnOrdinal)
       ) {
         return projection;
       }
-      const next = { ...base, turnItems: upsertEntity(base.turnItems, event.payload) };
+      const next = { ...base, turnItems: upsertEntity(base.turnItems, payload) };
       // Only interrupt requests can change another item's visibility. Streaming
       // text/tool updates must not recheck every row against every run.
-      const previous = projection.turnItems.find((item) => item.id === event.payload.id);
       const visible =
-        event.payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
+        payload.type === "run_interrupt_request" || previous?.type === "run_interrupt_request"
           ? { ...next, visibleTurnItems: activeVisibleTurnItems(next) }
           : next;
       return {
         ...next,
-        visibleTurnItems: shouldShowLocalTurnItem(next, event.payload)
-          ? upsertVisibleTurnItem(visible, event.payload, partialTimeline, latestLocalTurnOrdinal)
-          : removeVisibleItem(visible.visibleTurnItems, event.payload.id),
+        visibleTurnItems: shouldShowLocalTurnItem(next, payload)
+          ? upsertVisibleTurnItem(visible, payload, partialTimeline, latestLocalTurnOrdinal)
+          : removeVisibleItem(visible.visibleTurnItems, payload.id),
       };
     }
     case "checkpoint-scope.created":

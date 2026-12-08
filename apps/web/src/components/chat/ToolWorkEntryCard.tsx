@@ -62,10 +62,7 @@ import {
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { RollingText } from "./RollingText";
 import { ToolIntentTag } from "./ToolIntentTag";
-import {
-  LiveViewPausedNote,
-  useSubagentLiveContent,
-} from "../../hooks/useSubagentLiveContent";
+import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
 
 type ActivityDetailCacheKey = "all" | "input" | "result";
 const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
@@ -344,7 +341,7 @@ function hasWorkEntryCallContent(entry: ToolWorkEntryCardEntry): boolean {
             : item?.type === "web_search"
               ? Boolean(item.patterns?.length)
               : item?.type === "subagent"
-                ? Boolean(item.prompt)
+                ? Boolean(item.prompt) || item.promptOmitted === true
                 : false;
   return (
     hasNativeInput ||
@@ -407,6 +404,7 @@ function buildToolCallInputText(
 }
 
 function hasOmittedToolOutput(item: OrchestrationV2TurnItem | undefined): boolean {
+  if (item?.type === "subagent") return item.resultOmitted === true;
   return (
     (item?.type === "command_execution" || item?.type === "dynamic_tool") &&
     item.outputOmitted === true
@@ -414,6 +412,7 @@ function hasOmittedToolOutput(item: OrchestrationV2TurnItem | undefined): boolea
 }
 
 function hasSummarizedToolInput(item: OrchestrationV2TurnItem | undefined): boolean {
+  if (item?.type === "subagent") return item.promptOmitted === true;
   if (item?.type !== "dynamic_tool") return false;
   const input = asRecord(item.input);
   return input?.truncated === true && typeof input.summary === "string";
@@ -500,8 +499,7 @@ export function ToolWorkEntryCard(props: {
       : null;
   const targetThreadIdValue =
     typeof threadInput?.threadId === "string" ? threadInput.threadId.trim() : "";
-  const targetThreadId =
-    targetThreadIdValue.length > 0 ? ThreadId.make(targetThreadIdValue) : null;
+  const targetThreadId = targetThreadIdValue.length > 0 ? ThreadId.make(targetThreadIdValue) : null;
   const projectedSource = props.detailSource?.kind === "projected" ? props.detailSource : null;
   const targetEnvironmentId = projectedSource?.environmentId ?? props.environmentId;
   const parentThreadId =
@@ -571,13 +569,9 @@ export function ToolWorkEntryCard(props: {
   const { liveContent: overlaySubagentLiveContent, rateLimited } = useSubagentLiveContent(
     projectedSource == null
       ? null
-      : scopeThreadRef(
-          projectedSource.environmentId,
-          projectedSource.projectedItem.sourceThreadId,
-        ),
+      : scopeThreadRef(projectedSource.environmentId, projectedSource.projectedItem.sourceThreadId),
     {
-      active:
-        subagentItem !== null && isOrchestrationV2WorkActive(subagentItem.status),
+      active: subagentItem !== null && isOrchestrationV2WorkActive(subagentItem.status),
       subagentId: subagentItem?.subagentId,
       turnItemId: subagentItem?.id,
       persisted: subagentItem?.liveContent,

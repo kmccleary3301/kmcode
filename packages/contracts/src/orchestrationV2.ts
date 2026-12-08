@@ -922,6 +922,8 @@ const OrchestrationV2NativeTaskPresentationFields = {
   ),
 } as const;
 
+const OmittedBodyMarker = Schema.optionalKey(Schema.Literal(true));
+
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
   ...OrchestrationV2NativeTaskPresentationFields,
@@ -962,6 +964,10 @@ export const OrchestrationV2Subagent = Schema.Struct({
   progress: Schema.optional(Schema.String),
   workflow: Schema.optional(OrchestrationV2SubagentWorkflow),
   result: Schema.NullOr(Schema.String),
+  /** Set on the wire when settled prompt text was preview-compacted. */
+  promptOmitted: OmittedBodyMarker,
+  /** Set on the wire when settled result text was preview-compacted. */
+  resultOmitted: OmittedBodyMarker,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),
   updatedAt: Schema.DateTimeUtc,
@@ -1846,6 +1852,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("reasoning"),
     text: Schema.String,
+    /** Set on the wire when settled reasoning text was preview-compacted; fetch it with getTurnItem. */
+    textOmitted: OmittedBodyMarker,
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -1927,6 +1935,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     scopeId: CheckpointScopeId,
     files: Schema.Array(OrchestrationV2CheckpointFileSummary),
     filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+    /** Set on the wire when checkpoint file summaries were withheld; fetch it with getTurnItem. */
+    filesOmitted: OmittedBodyMarker,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemBaseFields,
@@ -2028,6 +2038,10 @@ export const OrchestrationV2TurnItem = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
+    /** Set on the wire when settled prompt text was preview-compacted; fetch it with getTurnItem. */
+    promptOmitted: OmittedBodyMarker,
+    /** Set on the wire when settled result text was preview-compacted; fetch it with getTurnItem. */
+    resultOmitted: OmittedBodyMarker,
     ...OrchestrationV2SubagentNativeFields,
   }),
   Schema.Struct({
@@ -2859,6 +2873,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("reasoning"),
     text: Schema.String,
+    textOmitted: OmittedBodyMarker,
     streaming: Schema.Boolean,
   }),
   Schema.Struct({
@@ -2939,6 +2954,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     checkpointId: CheckpointId,
     scopeId: CheckpointScopeId,
     files: Schema.Array(OrchestrationV2CheckpointFileSummary),
+    filesTotal: Schema.optionalKey(OrchestrationV2CheckpointFileTotals),
+    filesOmitted: OmittedBodyMarker,
   }),
   Schema.Struct({
     ...OrchestrationV2TurnItemJsonBaseFields,
@@ -3036,6 +3053,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     prompt: Schema.String,
     progress: Schema.optional(Schema.String),
     result: Schema.NullOr(Schema.String),
+    promptOmitted: OmittedBodyMarker,
+    resultOmitted: OmittedBodyMarker,
     ...OrchestrationV2SubagentNativeFields,
   }),
   Schema.Struct({
@@ -4152,6 +4171,8 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   activityMode: Schema.optionalKey(OrchestrationV2ActivityMode),
   /** The client applies incremental text-delta items for streaming text, reasoning, and plans. */
   acceptTextDeltas: Schema.optionalKey(Schema.Boolean),
+  /** Preview-compacts settled reasoning, subagent, and checkpoint bodies; clients fetch full bodies via getTurnItem. */
+  acceptCompactItemBodies: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2SubscribeThreadInput = typeof OrchestrationV2SubscribeThreadInput.Type;
 

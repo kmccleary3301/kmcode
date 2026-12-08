@@ -1,8 +1,22 @@
-import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
+import {
+  CheckpointId,
+  CheckpointScopeId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { turnItemOutputImages, turnItemOutputText } from "./itemDetail.ts";
+import {
+  turnItemHasDetail,
+  turnItemNeedsDetailFetch,
+  turnItemOutputImages,
+  turnItemOutputText,
+} from "./itemDetail.ts";
 
 const screenshot = {
   id: TurnItemId.make("tool-screenshot"),
@@ -98,5 +112,89 @@ describe("viewed image previews", () => {
 
     expect(turnItemOutputImages(viewed)).toEqual([]);
     expect(turnItemOutputText(viewed)).toBe("Read image file [image/png]");
+  });
+});
+
+describe("compacted item bodies", () => {
+  it("flags compacted reasoning, subagent, and checkpoint items for detail fetch and disclosure", () => {
+    const reasoning: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "reasoning",
+      text: "",
+      streaming: false,
+      textOmitted: true,
+    };
+    expect(turnItemNeedsDetailFetch(reasoning)).toBe(true);
+    expect(turnItemHasDetail(reasoning)).toBe(true);
+    const fullReasoning: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "reasoning",
+      text: "",
+      streaming: false,
+    };
+    expect(turnItemNeedsDetailFetch(fullReasoning)).toBe(false);
+    expect(turnItemHasDetail(fullReasoning)).toBe(false);
+
+    const subagent: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "subagent",
+      subagentId: NodeId.make("sub-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "",
+      result: null,
+      promptOmitted: true,
+    };
+    expect(turnItemNeedsDetailFetch(subagent)).toBe(true);
+    expect(turnItemHasDetail(subagent)).toBe(true);
+    const subagentResultOmitted: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "subagent",
+      subagentId: NodeId.make("sub-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "",
+      result: null,
+      resultOmitted: true,
+    };
+    expect(turnItemNeedsDetailFetch(subagentResultOmitted)).toBe(true);
+    expect(turnItemHasDetail(subagentResultOmitted)).toBe(true);
+    const fullSubagent: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "subagent",
+      subagentId: NodeId.make("sub-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      prompt: "",
+      result: null,
+    };
+    expect(turnItemNeedsDetailFetch(fullSubagent)).toBe(false);
+    expect(turnItemHasDetail(fullSubagent)).toBe(false);
+
+    const checkpoint: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-1"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [],
+      filesTotal: { count: 4, additions: 10, deletions: 2 },
+      filesOmitted: true,
+    };
+    expect(turnItemNeedsDetailFetch(checkpoint)).toBe(true);
+    const fullCheckpoint: OrchestrationV2TurnItem = {
+      ...screenshot,
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-1"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: [],
+      filesTotal: { count: 4, additions: 10, deletions: 2 },
+    };
+    expect(turnItemNeedsDetailFetch(fullCheckpoint)).toBe(false);
   });
 });

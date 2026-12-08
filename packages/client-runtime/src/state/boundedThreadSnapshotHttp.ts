@@ -41,7 +41,7 @@ export const fetchEnvironmentBoundedThreadSnapshot = Effect.fn(
     request: ({ client, headers }) =>
       client.threadBoundedSnapshot({
         params: { threadId: input.threadId },
-        query: { activityMode: "summary-v1" },
+        query: { activityMode: "summary-v1", compactItemBodies: "1" },
         headers: withOrchestrationProtocolHeader(headers),
       }),
   });

@@ -767,9 +767,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const fallingBackToFullEvents = resyncCount >= MAX_TEXT_DELTA_RESYNCS;
       const retryDelay =
         resyncCount > MAX_TEXT_DELTA_RESYNCS
-          ? Duration.millis(
-              Math.min(250 * 2 ** (resyncCount - MAX_TEXT_DELTA_RESYNCS - 1), 5_000),
-            )
+          ? Duration.millis(Math.min(250 * 2 ** (resyncCount - MAX_TEXT_DELTA_RESYNCS - 1), 5_000))
           : undefined;
       yield* Effect.logWarning(
         fallingBackToFullEvents
@@ -1350,6 +1348,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         return {
           threadId,
           activityMode: "summary-v1" as const,
+          acceptCompactItemBodies: true as const,
           ...(canResume ? { afterSequence: sequence } : {}),
           ...(supportsCompletionMarker ? { requestCompletionMarker: true as const } : {}),
           ...(acceptBoundedSnapshot ? { acceptBoundedSnapshot: true as const } : {}),

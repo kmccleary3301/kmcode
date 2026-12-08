@@ -37,6 +37,7 @@ export const fetchEnvironmentThreadHistoryPage = Effect.fn(
       client.threadHistoryPage({
         params: { threadId: input.threadId },
         query: {
+          compactItemBodies: "1",
           ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
           ...(input.view === undefined ? {} : { view: input.view }),
           ...(input.throughEntryId === undefined ? {} : { throughEntryId: input.throughEntryId }),

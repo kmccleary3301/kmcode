@@ -21,6 +21,9 @@ import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
 import {
+  compactHistoryPageForWire,
+  compactProjectionItemBodiesForWire,
+  compactThreadStreamItemForWire,
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
@@ -551,5 +554,272 @@ describe("orchestration V2 wire projection", () => {
       },
     };
     expect(projectTurnItemForWire({ ...base, output })).not.toHaveProperty("output");
+  });
+
+  describe("compactItemBodies", () => {
+    const makeReasoning = (
+      text: string,
+      overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "reasoning" }>> = {},
+    ): Extract<OrchestrationV2TurnItem, { readonly type: "reasoning" }> => ({
+      ...base,
+      id: TurnItemId.make("reasoning-compact-1"),
+      type: "reasoning",
+      text,
+      streaming: false,
+      status: "completed",
+      ...overrides,
+    });
+
+    const makeSubagentItem = (
+      overrides: Partial<Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }>> = {},
+    ): Extract<OrchestrationV2TurnItem, { readonly type: "subagent" }> => ({
+      ...base,
+      id: TurnItemId.make("subagent-compact-1"),
+      type: "subagent",
+      subagentId: NodeId.make("sub-compact-1"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      title: "Review changes",
+      prompt: "Inspect every module in detail. ".repeat(20),
+      result: "All checks succeeded across the codebase. ".repeat(20),
+      ...overrides,
+    });
+
+    const makeCheckpointItem = (
+      fileCount = 3,
+    ): Extract<OrchestrationV2TurnItem, { readonly type: "checkpoint" }> => ({
+      ...base,
+      id: TurnItemId.make("checkpoint-compact-1"),
+      type: "checkpoint",
+      checkpointId: CheckpointId.make("cp-1"),
+      scopeId: CheckpointScopeId.make("scope-1"),
+      files: Array.from({ length: fileCount }, (_, index) => ({
+        path: `src/file-${index}.ts`,
+        kind: "modified" as const,
+        additions: index + 1,
+        deletions: index,
+      })),
+    });
+
+    it("compacts settled long reasoning with textOmitted while leaving short or live reasoning untouched", () => {
+      const longText =
+        "**Investigating stream**\n" + "Checking every boundary carefully. ".repeat(15);
+      const settled = makeReasoning(longText);
+
+      // Default wire projection leaves settled reasoning untouched for older clients.
+      expect(projectTurnItemForWire(settled)).toBe(settled);
+
+      const compacted = projectTurnItemForWire(settled, { compactItemBodies: true });
+      expect(compacted.type).toBe("reasoning");
+      if (compacted.type === "reasoning") {
+        expect(compacted.textOmitted).toBe(true);
+        expect(compacted.text.startsWith("**Investigating stream**\n")).toBe(true);
+        expect(compacted.text.endsWith("…")).toBe(true);
+        expect(compacted.text.length).toBeLessThanOrEqual(200);
+        // Round-trips cleanly through OrchestrationV2TurnItemJson.
+        const decoded = decodeTurnItemJson(encodeTurnItemJson(compacted));
+        expect(decoded.type === "reasoning" ? decoded.textOmitted : undefined).toBe(true);
+      }
+
+      // Streaming or running reasoning is never compacted.
+      const streaming = makeReasoning(longText, { streaming: true, status: "running" });
+      expect(projectTurnItemForWire(streaming, { compactItemBodies: true })).toBe(streaming);
+
+      // Short settled reasoning below threshold is left untouched.
+      const short = makeReasoning("Short reasoning body");
+      expect(projectTurnItemForWire(short, { compactItemBodies: true })).toBe(short);
+
+      // Detail projection strips textOmitted so the client renders full text without refetching.
+      if (compacted.type === "reasoning") {
+        const detail = projectTurnItemForDetail({ ...compacted, text: longText });
+        expect(detail.type === "reasoning" ? detail.textOmitted : "wrong").toBeUndefined();
+      }
+    });
+
+    it.each([
+      ["flag emoji", "a".repeat(198) + "🇺🇸" + "b".repeat(80), "a".repeat(198)],
+      ["ZWJ emoji", "a".repeat(196) + "👩‍💻" + "b".repeat(80), "a".repeat(196)],
+      ["combining mark", "a".repeat(198) + "e\u0301" + "b".repeat(80), "a".repeat(198)],
+      [
+        "Myanmar dependent vowel",
+        "a".repeat(198) + "\u1000\u102b" + "b".repeat(80),
+        "a".repeat(198),
+      ],
+    ])(
+      "keeps %s whole when cutting compacted reasoning previews (#50815)",
+      (_, text, expectedPrefix) => {
+        const compacted = projectTurnItemForWire(makeReasoning(text), { compactItemBodies: true });
+        expect(compacted.type).toBe("reasoning");
+        if (compacted.type === "reasoning") {
+          expect(compacted.textOmitted).toBe(true);
+          expect(compacted.text).toBe(`${expectedPrefix}…`);
+        }
+      },
+    );
+
+    it("compacts settled subagent prompts and results, strips long markdown links (#50828), and preserves failed diagnostics", () => {
+      const linkUrl = "https://example.com/" + "segment/".repeat(60);
+      const item = makeSubagentItem({
+        result: `See [the architecture spec](${linkUrl}) for details. Follow-up summary preserved after link. ${"extra ".repeat(60)}`,
+      });
+      const compacted = projectTurnItemForWire(item, { compactItemBodies: true });
+      expect(compacted.type).toBe("subagent");
+      if (compacted.type === "subagent") {
+        // Title + result present => prompt blanked with promptOmitted: true.
+        expect(compacted.prompt).toBe("");
+        expect(compacted.promptOmitted).toBe(true);
+        expect(compacted.resultOmitted).toBe(true);
+        expect(compacted.result).toContain("See the architecture spec for details.");
+        expect(compacted.result).toContain("Follow-up summary preserved after link.");
+        expect(compacted.result).not.toContain("https://example.com/");
+        expect(compacted.result!.length).toBeLessThanOrEqual(320);
+
+        const detail = projectTurnItemForDetail({
+          ...compacted,
+          prompt: item.prompt,
+          result: item.result,
+        });
+        expect(detail.type === "subagent" ? detail.promptOmitted : "wrong").toBeUndefined();
+        expect(detail.type === "subagent" ? detail.resultOmitted : "wrong").toBeUndefined();
+      }
+
+      // Failed subagent keeps full error diagnostic in result (resultOmitted is not set).
+      const failedResult = "Failure stack trace: " + "frame\n".repeat(100);
+      const failed = makeSubagentItem({ status: "failed", result: failedResult });
+      const compactedFailed = projectTurnItemForWire(failed, { compactItemBodies: true });
+      expect(compactedFailed.type).toBe("subagent");
+      if (compactedFailed.type === "subagent") {
+        expect(compactedFailed.result).toBe(failedResult);
+        expect(compactedFailed.resultOmitted).toBeUndefined();
+      }
+
+      // Running subagent is untouched.
+      const running = makeSubagentItem({ status: "running" });
+      expect(projectTurnItemForWire(running, { compactItemBodies: true })).toEqual(running);
+    });
+
+    it("withholds checkpoint file lists with filesTotal and filesOmitted and strips marker on detail", () => {
+      const checkpoint = makeCheckpointItem(3);
+      const compacted = projectTurnItemForWire(checkpoint, { compactItemBodies: true });
+      expect(compacted.type).toBe("checkpoint");
+      if (compacted.type === "checkpoint") {
+        expect(compacted.files).toEqual([]);
+        expect(compacted.filesTotal).toEqual({ count: 3, additions: 6, deletions: 3 });
+        expect(compacted.filesOmitted).toBe(true);
+        const decoded = decodeTurnItemJson(encodeTurnItemJson(compacted));
+        expect(decoded.type === "checkpoint" ? decoded.filesOmitted : undefined).toBe(true);
+        expect(decoded.type === "checkpoint" ? decoded.filesTotal : undefined).toEqual({
+          count: 3,
+          additions: 6,
+          deletions: 3,
+        });
+
+        const detail = projectTurnItemForDetail({ ...compacted, files: checkpoint.files });
+        expect(detail.type === "checkpoint" ? detail.filesOmitted : "wrong").toBeUndefined();
+      }
+    });
+
+    it("compacts projection, history pages, and stream items consistently", () => {
+      const reasoning = makeReasoning("Reasoning detail ".repeat(30));
+      const checkpoint = makeCheckpointItem(2);
+      const now = base.updatedAt;
+      const projection = {
+        thread: { id: base.threadId, projectId: ProjectId.make("project-1") },
+        runs: [],
+        attempts: [],
+        nodes: [],
+        subagents: [
+          {
+            id: NodeId.make("sub-rec-1"),
+            threadId: base.threadId,
+            runId: null,
+            parentNodeId: NodeId.make("parent-1"),
+            origin: "app_owned" as const,
+            createdBy: "agent" as const,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: ProviderInstanceId.make("codex"),
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            title: "Subagent",
+            prompt: "Long prompt ".repeat(40),
+            status: "completed" as const,
+            result: "Long result ".repeat(40),
+            model: null,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        ],
+        providerSessions: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [],
+        plans: [],
+        turnItems: [reasoning, checkpoint],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        contextTransfers: [],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local" as const,
+            sourceThreadId: base.threadId,
+            sourceItemId: reasoning.id,
+            item: reasoning,
+          },
+          {
+            position: 1,
+            visibility: "local" as const,
+            sourceThreadId: base.threadId,
+            sourceItemId: checkpoint.id,
+            item: checkpoint,
+          },
+        ],
+        updatedAt: now,
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const compactedProjection = compactProjectionItemBodiesForWire(projection);
+      expect(compactedProjection.subagents[0]?.promptOmitted).toBe(true);
+      expect(compactedProjection.subagents[0]?.resultOmitted).toBe(true);
+      expect(compactedProjection.turnItems[0]).toBe(compactedProjection.visibleTurnItems[0]?.item);
+      expect(compactedProjection.turnItems[1]).toBe(compactedProjection.visibleTurnItems[1]?.item);
+
+      const compactedPage = compactHistoryPageForWire({
+        items: projection.visibleTurnItems,
+        subagents: projection.subagents,
+      });
+      expect(
+        compactedPage.items[0]?.item.type === "reasoning" &&
+          compactedPage.items[0].item.textOmitted,
+      ).toBe(true);
+      expect(
+        compactedPage.items[1]?.item.type === "checkpoint" &&
+          compactedPage.items[1].item.filesOmitted,
+      ).toBe(true);
+      expect(compactedPage.subagents?.[0]?.promptOmitted).toBe(true);
+
+      const streamItem = compactThreadStreamItemForWire({
+        kind: "event",
+        sequence: 5,
+        event: {
+          id: EventId.make("ev-compact"),
+          type: "turn-item.updated",
+          threadId: base.threadId,
+          occurredAt: now,
+          payload: reasoning,
+        },
+      });
+      expect(
+        streamItem.kind === "event" &&
+          streamItem.event.type === "turn-item.updated" &&
+          streamItem.event.payload.type === "reasoning" &&
+          streamItem.event.payload.textOmitted,
+      ).toBe(true);
+    });
   });
 });

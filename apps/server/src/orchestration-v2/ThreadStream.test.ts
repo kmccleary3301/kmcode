@@ -28,6 +28,7 @@ import {
   THREAD_RESUME_MAX_REPLAY_EVENTS,
   withLiveTextDeltas,
 } from "./ThreadStream.ts";
+import { compactThreadStreamItemForWire } from "./WireProjection.ts";
 import { projectDomainEventForWire } from "./WireProjection.ts";
 
 const NOW = DateTime.makeUnsafe("2026-09-08T00:00:00.000Z");
@@ -610,6 +611,86 @@ describe("withLiveTextDeltas", () => {
       offset: 7,
       chunk: "- step 1",
       occurredAt: T1,
+    });
+  });
+
+  it("compacts settled reasoning after delta encoding and in bounded snapshots when enabled", async () => {
+    const longReasoning = "Step 1. " + "Detailed analysis of wire frames. ".repeat(12);
+    const base = timelineProjection(0);
+    const settledItem = makeReasoningItem(longReasoning, false, T2, "completed");
+    const snapshot = buildBoundedThreadStreamSnapshot({
+      snapshotSequence: 20,
+      projection: {
+        ...base,
+        turnItems: [settledItem],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: THREAD_ID,
+            sourceItemId: REASONING_ID,
+            item: settledItem,
+          },
+        ],
+      },
+      compactItemBodies: true,
+    });
+    const snapItem = snapshot.projection.turnItems[0];
+    expect(snapItem?.type === "reasoning" && snapItem.textOmitted).toBe(true);
+
+    const streamed: ReadonlyArray<OrchestrationV2ThreadStreamItem> = [
+      {
+        kind: "event",
+        sequence: 1,
+        event: {
+          id: EventId.make("rc1"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: NOW,
+          payload: makeReasoningItem("Step 1. ", true, NOW),
+        },
+      },
+      {
+        kind: "event",
+        sequence: 2,
+        event: {
+          id: EventId.make("rc2"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: T1,
+          payload: makeReasoningItem(longReasoning, true, T1),
+        },
+      },
+      {
+        kind: "event",
+        sequence: 3,
+        event: {
+          id: EventId.make("rc3"),
+          type: "turn-item.updated",
+          threadId: THREAD_ID,
+          occurredAt: T2,
+          payload: makeReasoningItem(longReasoning + " Done.", false, T2, "completed"),
+        },
+      },
+    ];
+    const emitted = await Effect.runPromise(
+      withLiveTextDeltas(Stream.fromIterable(streamed)).pipe(
+        Stream.map(compactThreadStreamItemForWire),
+        Stream.runCollect,
+        Effect.map((chunk) => Array.from(chunk)),
+      ),
+    );
+    expect(emitted[1]?.kind).toBe("text-delta");
+    // Final settling update arrives as a text-delta carrying the last chunk because compaction runs after delta encoding.
+    expect(emitted[2]).toEqual({
+      kind: "text-delta",
+      sequence: 3,
+      target: "turn-item",
+      id: REASONING_ID,
+      offset: longReasoning.length,
+      chunk: " Done.",
+      occurredAt: T2,
+      done: true,
     });
   });
 });

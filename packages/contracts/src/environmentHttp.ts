@@ -611,6 +611,7 @@ export const EnvironmentOrchestrationThreadHistoryQuery = Schema.Struct({
     TrimmedNonEmptyString.check(Schema.isMaxLength(THREAD_HISTORY_CURSOR_MAX_LENGTH)),
   ),
   view: Schema.optionalKey(Schema.Literals(["conversation", "activity"])),
+  compactItemBodies: Schema.optionalKey(Schema.String),
 }).check(
   Schema.makeFilter((query) => query.cursor !== undefined || query.throughEntryId !== undefined),
 );
@@ -661,6 +662,7 @@ const EnvironmentOrchestrationShellSnapshotQuery = Schema.Struct({
 
 const EnvironmentOrchestrationThreadBoundedQuery = Schema.Struct({
   activityMode: Schema.optionalKey(OrchestrationV2ActivityMode),
+  compactItemBodies: Schema.optionalKey(Schema.String),
 });
 
 const EnvironmentOrchestrationThreadHistoryErrors = [

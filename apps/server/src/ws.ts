@@ -65,6 +65,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadStreamItem,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
   type ProjectFileOperation,
@@ -174,6 +175,7 @@ import {
   THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
+  compactThreadStreamItemForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
 } from "./orchestration-v2/WireProjection.ts";
@@ -809,13 +811,21 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptBoundedSnapshot?: boolean;
     readonly activityMode?: "summary-v1";
     readonly acceptTextDeltas?: boolean;
+    readonly acceptCompactItemBodies?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const textDeltas = input.acceptTextDeltas === true;
+    const compactItemBodies = input.acceptCompactItemBodies === true;
     // Replay, snapshot, and live tail share one encoder: it must see every delivered record.
+    // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
     const withThreadWireOptions = <E, R>(
       stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
-    ) => (textDeltas ? withLiveTextDeltas(stream) : stream);
+    ) => {
+      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      return compactItemBodies
+        ? Stream.map(withDeltas, compactThreadStreamItemForWire)
+        : withDeltas;
+    };
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     yield* Effect.annotateCurrentSpan({
@@ -900,7 +910,10 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               })
               .pipe(
                 Effect.map((snapshot) => {
-                  const boundedSnapshot = buildBoundedThreadStreamSnapshot(snapshot);
+                  const boundedSnapshot = buildBoundedThreadStreamSnapshot({
+                    ...snapshot,
+                    compactItemBodies,
+                  });
                   const snapshotItem =
                     input.activityMode === "summary-v1" && snapshot.activityMode === "summary-v1"
                       ? {
@@ -921,7 +934,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
                 snapshotItem: {
                   kind: "snapshot" as const,
                   snapshotSequence: snapshot.snapshotSequence,
-                  projection: projectThreadProjectionForWire(snapshot.projection),
+                  projection: projectThreadProjectionForWire(snapshot.projection, {
+                    compactItemBodies,
+                  }),
                 },
               })),
             )

@@ -562,4 +562,81 @@ describe("applyOrchestrationV2ThreadTextDelta", () => {
       }),
     ).toBeNull();
   });
+
+  it("keeps already-streamed reasoning text when a compacted settled preview matches, and replaces on mismatch", () => {
+    const fullText =
+      "**Heading**\nFirst paragraph of detailed reasoning. Second paragraph continues.";
+    const streamedItem: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      type: "reasoning",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      text: fullText,
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      turnItems: [streamedItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: reasoningId,
+          item: streamedItem,
+        },
+      ],
+    };
+
+    const matchingSettled = applyOrchestrationV2ProjectionEvent(projection, {
+      id: "settled-match",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: later,
+      payload: {
+        ...streamedItem,
+        status: "completed",
+        streaming: false,
+        text: "**Heading**\nFirst paragraph of detailed…",
+        textOmitted: true,
+        completedAt: later,
+        updatedAt: later,
+      },
+    } as OrchestrationV2DomainEvent);
+    const kept = matchingSettled?.turnItems[0];
+    expect(kept?.type === "reasoning" ? kept.text : null).toBe(fullText);
+    expect(kept?.type === "reasoning" ? kept.textOmitted : null).toBe(true);
+
+    const mismatchedSettled = applyOrchestrationV2ProjectionEvent(projection, {
+      id: "settled-mismatch",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: later,
+      payload: {
+        ...streamedItem,
+        status: "completed",
+        streaming: false,
+        text: "Completely rewritten final reasoning…",
+        textOmitted: true,
+        completedAt: later,
+        updatedAt: later,
+      },
+    } as OrchestrationV2DomainEvent);
+    const replaced = mismatchedSettled?.turnItems[0];
+    expect(replaced?.type === "reasoning" ? replaced.text : null).toBe(
+      "Completely rewritten final reasoning…",
+    );
+    expect(replaced?.type === "reasoning" ? replaced.textOmitted : null).toBe(true);
+  });
 });

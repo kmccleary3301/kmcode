@@ -56,10 +56,13 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly snapshotSequence: number;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly hasOlderTimelineRows?: boolean | undefined;
+  readonly compactItemBodies?: boolean | undefined;
 }): ThreadSnapshotStreamItem {
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
-    projection: projectThreadProjectionForWire(input.projection),
+    projection: projectThreadProjectionForWire(input.projection, {
+      compactItemBodies: input.compactItemBodies === true,
+    }),
     hasOlderTimelineRows: input.hasOlderTimelineRows,
   });
   return {

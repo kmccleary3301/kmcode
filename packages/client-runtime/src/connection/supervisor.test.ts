@@ -2563,4 +2563,156 @@ describe("EnvironmentSupervisor routes", () => {
         ).toBe("bearer:tailnet-dns");
       }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect(
+    "a mobile resume replaces a dead socket after 150ms without disconnecting the live session",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+          checkHost: () => Effect.succeed("answered"),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        const phases = yield* Ref.make<ReadonlyArray<string>>([]);
+        yield* SubscriptionRef.changes(supervisor.state).pipe(
+          Stream.runForEach((state) => Ref.update(phases, (seen) => [...seen, state.phase])),
+          Effect.forkScoped,
+        );
+        const sessionGaps = yield* Ref.make(0);
+        yield* SubscriptionRef.changes(supervisor.session).pipe(
+          Stream.runForEach((session) =>
+            Option.isNone(session) ? Ref.update(sessionGaps, (gaps) => gaps + 1) : Effect.void,
+          ),
+          Effect.forkScoped,
+        );
+
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust("149 millis");
+        expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+        yield* TestClock.adjust("1 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        // The session on screen never read as disconnected.
+        expect(new Set(yield* Ref.get(phases))).toEqual(new Set(["connected"]));
+        expect(yield* Ref.get(sessionGaps)).toBe(0);
+        yield* TestClock.adjust("1 millis");
+        expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a live socket that answers before its mobile resume replacement connects", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.sleep("300 millis") : Effect.void),
+        ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("1 second")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("5 seconds");
+
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      // The replacement started, and closed when the probe answered.
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "finishes a mobile resume replacement still connecting when the probe times out",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+          ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("4 seconds")),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        // Probe times out at 3s while the replacement started at 150ms is still connecting.
+        yield* TestClock.adjust("3 seconds");
+        yield* awaitState(supervisor.state, (state) => state.phase === "connecting");
+
+        yield* TestClock.adjust("1150 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        // The replacement was adopted rather than restarted.
+        expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "falls back to a fresh connect when a mobile resume replacement fails before probe timeout",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness({
+          prepare: (attempt) =>
+            attempt === 2
+              ? Effect.fail(transient("Replacement failed."))
+              : Effect.succeed(PREPARED_CONNECTION),
+          probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+          initiallyDesired: true,
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+        yield* harness.wake("application-active-probe");
+        yield* TestClock.adjust("150 millis");
+        // Replacement failed, so generation stays 1 until probe times out at 3s.
+        expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+
+        yield* TestClock.adjust("2850 millis");
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 2,
+        );
+        expect(yield* Ref.get(harness.prepareCount)).toBe(3);
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("runs staggered host checks before dialing a mobile resume replacement", () =>
+    Effect.gen(function* () {
+      const checks = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        checkHost: () =>
+          Ref.updateAndGet(checks, (count) => count + 1).pipe(
+            Effect.map((count) => (count === 1 ? "silent" : "answered")),
+          ),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-probe");
+      // 150ms arm + first check silent at 150ms; second check starts at 450ms and answers.
+      yield* TestClock.adjust("449 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+      expect(yield* Ref.get(checks)).toBe(1);
+
+      yield* TestClock.adjust("1 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(yield* Ref.get(checks)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
 });

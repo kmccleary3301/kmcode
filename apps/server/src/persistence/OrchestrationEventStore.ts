@@ -36,6 +36,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { replayAndBufferProjectedLiveEvents } from "../orchestration-v2/LiveStreamBudget.ts";
+import { makeShellChangeLog, type ShellChanges } from "../orchestration-v2/ShellChangeLog.ts";
 
 import {
   toPersistenceDecodeError,
@@ -124,7 +125,13 @@ export class OrchestrationEventStore extends Context.Service<
       readonly throughSequence: number;
     }) => Stream.Stream<ApplicationStoredEvent, OrchestrationEventStoreError>;
 
-    /** Publish only after the surrounding event/projection transaction commits. */
+    /**
+     * The projects and threads changed after a shell cursor, from this process's log of committed
+     * events; undefined when that log cannot vouch for the cursor.
+     */
+    readonly shellChangesAfter: (afterSequence: number) => Effect.Effect<ShellChanges | undefined>;
+
+    /** Publish only after the surrounding event/projection transaction commits, in sequence order. */
     readonly publishCommitted: (
       events: ReadonlyArray<ApplicationStoredEvent>,
     ) => Effect.Effect<void>;
@@ -296,6 +303,7 @@ function toPersistenceSqlOrDecodeError(sqlOperation: string, decodeOperation: st
 const makeEventStore = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const committedEvents = yield* PubSub.unbounded<ApplicationStoredEvent>();
+  const shellChanges = makeShellChangeLog();
 
   const appendProjectEventRow = SqlSchema.findOne({
     Request: AppendProjectEventRequestSchema,
@@ -548,11 +556,11 @@ const makeEventStore = Effect.gen(function* () {
     }>`
       SELECT
         COUNT(*) AS "eventCount",
-        COALESCE(SUM(octet_length(payload_json)), 0) AS "rawPayloadBytes",
+        COALESCE(SUM(payload_bytes), 0) AS "rawPayloadBytes",
         COALESCE(MAX(event_type = 'thread.created'), 0) AS "hasCreateEvent"
       FROM (
-        SELECT payload_json, event_type
-        FROM orchestration_events
+        SELECT octet_length(payload_json) AS payload_bytes, event_type
+        FROM orchestration_events INDEXED BY idx_orchestration_events_agent_stream_sequence
         WHERE aggregate_kind = 'thread'
           AND stream_id = ${input.threadId}
           AND application_event_version = 2
@@ -703,7 +711,14 @@ const makeEventStore = Effect.gen(function* () {
     latestAgentSequence,
     latestApplicationSequence,
     readApplicationEvents: catchUpApplicationEvents,
-    publishCommitted: (events) => PubSub.publishAll(committedEvents, events).pipe(Effect.asVoid),
+    shellChangesAfter: (afterSequence) =>
+      Effect.sync(() => shellChanges.changesAfter(afterSequence)),
+    // Record first, so no cursor a live subscriber reaches is past the log's head.
+    publishCommitted: (events) =>
+      Effect.sync(() => shellChanges.record(events)).pipe(
+        Effect.andThen(PubSub.publishAll(committedEvents, events)),
+        Effect.asVoid,
+      ),
     streamApplicationEvents,
     streamProjectedApplicationEvents,
   } satisfies OrchestrationEventStore["Service"];

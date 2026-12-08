@@ -84,7 +84,7 @@ const handlers = {
       return yield* service.createThreads(scope, input);
     }),
   ),
-  t3_thread_list: McpToolAccess.reads((input) =>
+  t3_thread_list: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -94,7 +94,7 @@ const handlers = {
   // Reading a child's finished result also acknowledges its delivery to the
   // reader's own thread. That is bookkeeping on the caller's own subagent, not
   // a change to anything it reads, so this stays a read.
-  t3_thread_read: McpToolAccess.reads((input) =>
+  t3_thread_read: McpToolAccess.readsHistory((input) =>
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;

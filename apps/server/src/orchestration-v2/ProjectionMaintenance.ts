@@ -256,6 +256,9 @@ export const layer: Layer.Layer<
     const COMPACTION_PROGRESS_PAGE_INTERVAL = 100;
     const COMPACTION_SETTLE_HORIZON_MINUTES = 15;
     const COMPACTION_CHECKPOINT_NAME = "event-store-compaction";
+// Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
+// holds the newest legacy thread receipt a pass left, and later passes read no further.
+const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
     const COMPACTION_CHECKPOINT_SCHEMA_VERSION = 1;
 
     /**
@@ -265,13 +268,20 @@ export const layer: Layer.Layer<
      */
     const compactEventStore = (options?: CompactionOptions) =>
       Effect.gen(function* () {
-        const checkpointRows = yield* sql<{ readonly last_sequence: number }>`
-        SELECT last_sequence
+        const metadataRows = yield* sql<{
+          readonly projection_name: string;
+          readonly last_sequence: number;
+        }>`
+        SELECT projection_name, last_sequence
         FROM orchestration_v2_projection_metadata
-        WHERE projection_name = ${COMPACTION_CHECKPOINT_NAME}
-        LIMIT 1
+        WHERE projection_name IN (${COMPACTION_CHECKPOINT_NAME}, ${LEGACY_RECEIPTS_THROUGH})
       `;
-        const compactedThroughSequence = checkpointRows[0]?.last_sequence ?? 0;
+        const compactedThroughSequence =
+          metadataRows.find((row) => row.projection_name === COMPACTION_CHECKPOINT_NAME)
+            ?.last_sequence ?? 0;
+        const legacyReceiptsThrough = metadataRows.find(
+          (row) => row.projection_name === LEGACY_RECEIPTS_THROUGH,
+        )?.last_sequence;
         const latestProjectionSequence = yield* eventStore.latestSequence();
         const settledBefore = DateTime.formatIso(
           DateTime.subtract(yield* DateTime.now, {
@@ -289,7 +299,9 @@ export const layer: Layer.Layer<
         const latestEventSequence = bounds[0]?.latest_event_sequence ?? 0;
         let scanThroughSequence =
           latestEventSequence > compactedThroughSequence ? latestEventSequence : 0;
-        let throughReceiptRowId = bounds[0]?.receipt_row_id ?? 0;
+        const receiptRowId = bounds[0]?.receipt_row_id ?? 0;
+        let throughReceiptRowId = Math.min(receiptRowId, legacyReceiptsThrough ?? receiptRowId);
+        let nextLegacyReceiptsThrough = 0;
         const retainedThreadIds = new Set<string>();
         const retainedEntityKeys = new Set<string>();
         const retainedSubagentDeliveryKeys = new Set<string>();
@@ -470,16 +482,18 @@ export const layer: Layer.Layer<
         }
 
         // Legacy receipts are removable only after transcript import completes.
-        // Page before LIMIT, and revisit them each pass so interrupted deletes retry.
+        // Page before LIMIT, and revisit only through the newest remaining legacy receipt.
         while (throughReceiptRowId > 0) {
           const rows = yield* sql<{
             readonly row_id: number;
             readonly command_id: string;
+            readonly legacy: number;
             readonly imported_legacy_thread: number;
           }>`
           SELECT
             receipt.rowid AS row_id,
             receipt.command_id,
+            receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread' AS legacy,
             CASE
               WHEN receipt.command_type = 'legacy' AND receipt.aggregate_kind = 'thread'
               THEN EXISTS (
@@ -497,6 +511,11 @@ export const layer: Layer.Layer<
           const obsolete = rows
             .filter((row) => row.imported_legacy_thread === 1)
             .map((row) => row.command_id);
+          for (const row of rows) {
+            if (row.legacy === 1 && row.imported_legacy_thread === 0) {
+              nextLegacyReceiptsThrough = Math.max(nextLegacyReceiptsThrough, row.row_id);
+            }
+          }
           yield* Effect.yieldNow;
           if (obsolete.length > 0) {
             yield* sql`DELETE FROM orchestration_command_receipts WHERE command_id IN ${sql.in(obsolete)}`;
@@ -508,6 +527,27 @@ export const layer: Layer.Layer<
           if (options?.paceBetweenPages !== false) {
             yield* Effect.sleep(COMPACTION_PAGE_DELAY);
           }
+        }
+        if (nextLegacyReceiptsThrough !== legacyReceiptsThrough) {
+          const legacyUpdatedAt = DateTime.formatIso(yield* DateTime.now);
+          yield* sql`
+          INSERT INTO orchestration_v2_projection_metadata (
+            projection_name,
+            schema_version,
+            last_sequence,
+            updated_at
+          )
+          VALUES (
+            ${LEGACY_RECEIPTS_THROUGH},
+            ${COMPACTION_CHECKPOINT_SCHEMA_VERSION},
+            ${nextLegacyReceiptsThrough},
+            ${legacyUpdatedAt}
+          )
+          ON CONFLICT(projection_name) DO UPDATE SET
+            schema_version = excluded.schema_version,
+            last_sequence = excluded.last_sequence,
+            updated_at = excluded.updated_at
+        `;
         }
 
         const freelistRows = yield* sql<{ readonly freelist_count: number }>`PRAGMA freelist_count`;

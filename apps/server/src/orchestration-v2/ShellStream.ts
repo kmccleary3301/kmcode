@@ -17,6 +17,58 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
+import type * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import type { ShellChanges } from "./ShellChangeLog.ts";
+
+const SHELL_RESUME_MAX_GAP = 1_000;
+const SHELL_REPLAY_PAYLOAD_BUDGET_BYTES = 8 * 1024 * 1024;
+
+/**
+ * How a shell resume catches up from a cursor: replay the events through `throughSequence`, read
+ * the current rows of what changed through it, or take a snapshot.
+ */
+export type ShellResumePlan =
+  | { readonly kind: "snapshot" }
+  | { readonly kind: "events"; readonly throughSequence: number }
+  | ({ readonly kind: "changes" } & ShellChanges);
+
+/**
+ * Plans a shell resume from a cursor: uses persisted event replay within budget, falls back to the
+ * in-memory change log past event/byte caps, and falls back to a full snapshot otherwise.
+ */
+export const planShellResume = Effect.fnUntraced(function* (
+  events: Pick<
+    OrchestrationEventStore.OrchestrationEventStore["Service"],
+    "getReplayStats" | "shellChangesAfter"
+  >,
+  afterSequence: number,
+  headSequence: number,
+) {
+  if (afterSequence === headSequence) {
+    return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
+  }
+  const replayGap = headSequence - afterSequence;
+  if (replayGap < 0) return { kind: "snapshot" } satisfies ShellResumePlan;
+  if (replayGap <= SHELL_RESUME_MAX_GAP) {
+    const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
+    if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {
+      return { kind: "events", throughSequence: headSequence } satisfies ShellResumePlan;
+    }
+    yield* Effect.logDebug("orchestration replay over its payload budget", {
+      afterSequence,
+      headSequence,
+      replayGap,
+      eventCount: stats.eventCount,
+      payloadBytes: stats.rawPayloadBytes,
+      payloadBudgetBytes: SHELL_REPLAY_PAYLOAD_BUDGET_BYTES,
+    });
+  }
+  const changes = yield* events.shellChangesAfter(afterSequence);
+  return changes === undefined || changes.throughSequence < headSequence
+    ? ({ kind: "snapshot" } satisfies ShellResumePlan)
+    : ({ kind: "changes", ...changes } satisfies ShellResumePlan);
+});
+
 /** Build the regular navigation shell without duplicating the archive dataset. */
 export function buildActiveShellSnapshot(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
@@ -220,6 +272,11 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
     return stream.pipe(
       Stream.filterEffect((item) =>
         Effect.map(Clock.currentTimeMillis, (now) => {
+          if (item.kind === "snapshot") {
+            // The client now holds the snapshot's rows, not the ones sent before it.
+            if (item.resolvedRepositoryIdentityRoots === undefined) lastSent.clear();
+            return true;
+          }
           if (item.kind === "thread.removed") {
             lastSent.delete(item.threadId);
             return true;

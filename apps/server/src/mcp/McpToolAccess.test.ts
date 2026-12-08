@@ -10,6 +10,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { McpSchema, McpServer, Tool, Toolkit } from "effect/ai";
 
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
@@ -332,5 +333,39 @@ it.effect("refuses a change when the calling thread cannot be read", () =>
         }),
       ),
     ),
+  ),
+);
+
+it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
+  Effect.gen(function* () {
+    let running = 0;
+    let mostRunning = 0;
+    const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
+    const built = yield* HistoryToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(
+          McpToolAccess.toLayer(HistoryToolkit, {
+            reads: McpToolAccess.readsHistory(() =>
+              Effect.gen(function* () {
+                mostRunning = Math.max(mostRunning, ++running);
+                // Every caller that got in is counted before the first one leaves.
+                yield* Effect.yieldNow;
+                running--;
+                return { ran: "ran" };
+              }),
+            ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.forEach(
+      Array.from({ length: 6 }),
+      () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
+      { concurrency: "unbounded", discard: true },
+    );
+    expect(mostRunning).toBe(2);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+    Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
   ),
 );

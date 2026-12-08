@@ -69,17 +69,80 @@ function parseOpenCodeMessage(
   };
 }
 
+interface CachedDatabaseSnapshot {
+  readonly fullStamp: string;
+  readonly coveredSinceMs: number;
+  readonly missingTables: boolean;
+  readonly records: readonly UsageRecord[];
+}
+
+interface CachedRootScan {
+  readonly scannedAtMs: number;
+  readonly coveredSinceMs: number;
+  readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
+  readonly missing: boolean;
+  readonly error: boolean;
+}
+
+const dbSnapshotCache = new Map<string, CachedDatabaseSnapshot>();
+const rootScanCache = new Map<string, CachedRootScan>();
+
+async function fileStamp(filePath: string): Promise<string> {
+  try {
+    const stat = await NodeFSP.stat(filePath, { bigint: true });
+    return `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+async function databaseStamp(dbPath: string): Promise<string> {
+  const [main, wal, shm] = await Promise.all([
+    fileStamp(dbPath),
+    fileStamp(`${dbPath}-wal`),
+    fileStamp(`${dbPath}-shm`),
+  ]);
+  return `${main}|${wal}|${shm}`;
+}
+
 export interface OpenCodeUsageReadResult {
   readonly files: readonly { readonly path: string; readonly records: readonly UsageRecord[] }[];
   readonly missing: boolean;
   readonly error: boolean;
 }
 
+export interface OpenCodeUsageReadOptions {
+  readonly maxStaleMs?: number;
+  readonly nowMs?: number;
+}
+
 /** Reads current SQLite and pre-migration JSON stores without modifying either. */
 export async function readOpenCodeUsage(
   root: string,
   sinceMs: number,
+  options?: OpenCodeUsageReadOptions,
 ): Promise<OpenCodeUsageReadResult> {
+  const maxStaleMs = options?.maxStaleMs;
+  const nowMs = options?.nowMs;
+  if (maxStaleMs !== undefined && maxStaleMs > 0 && nowMs !== undefined) {
+    const cachedRoot = rootScanCache.get(root);
+    if (
+      cachedRoot !== undefined &&
+      !cachedRoot.error &&
+      cachedRoot.coveredSinceMs <= sinceMs &&
+      nowMs - cachedRoot.scannedAtMs <= maxStaleMs
+    ) {
+      return {
+        files: cachedRoot.files.map((file) => ({
+          path: file.path,
+          records: file.records.filter((record) => record.timestampMs >= sinceMs),
+        })),
+        missing: cachedRoot.missing,
+        error: cachedRoot.error,
+      };
+    }
+  }
+
   const files: { path: string; records: UsageRecord[] }[] = [];
   const seen = new Set<string>();
   let found = false;
@@ -104,11 +167,27 @@ export async function readOpenCodeUsage(
   }
   for (const name of databases) {
     found = true;
-    const file = { path: NodePath.join(root, name), records: [] as UsageRecord[] };
+    const dbPath = NodePath.join(root, name);
+    const file = { path: dbPath, records: [] as UsageRecord[] };
     files.push(file);
+    const stampBefore = await databaseStamp(dbPath);
+    const cachedDb = dbSnapshotCache.get(dbPath);
+    if (
+      cachedDb !== undefined &&
+      cachedDb.fullStamp === stampBefore &&
+      cachedDb.coveredSinceMs <= sinceMs
+    ) {
+      if (cachedDb.missingTables) error = true;
+      for (const record of cachedDb.records) append(file.records, record);
+      continue;
+    }
+
     let database: NodeSqlite.DatabaseSync | undefined;
+    let dbError = false;
+    let missingTables = false;
+    const rawRecords: UsageRecord[] = [];
     try {
-      database = new NodeSqlite.DatabaseSync(NodePath.join(root, name), { readOnly: true });
+      database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
       // A busy live provider should fail this source promptly rather than
       // stalling the server while SQLite waits for its writer.
       database.exec("PRAGMA busy_timeout = 100");
@@ -118,7 +197,10 @@ export async function readOpenCodeUsage(
           .all()
           .map((row) => row.name),
       );
-      if (!tables.has("message") && !tables.has("session_message")) error = true;
+      if (!tables.has("message") && !tables.has("session_message")) {
+        missingTables = true;
+        error = true;
+      }
       for (const table of ["message", "session_message"] as const) {
         if (!tables.has(table)) continue;
         const columns = new Set(
@@ -136,21 +218,34 @@ export async function readOpenCodeUsage(
         );
         let count = 0;
         for (const row of statement.iterate(...(timestamp === "NULL" ? [] : [sinceMs]))) {
-          append(
-            file.records,
-            parseOpenCodeMessage(text(row.data), {
-              id: text(row.id),
-              sessionId: text(row.session_id),
-              ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
-            }),
-          );
+          const parsed = parseOpenCodeMessage(text(row.data), {
+            id: text(row.id),
+            sessionId: text(row.session_id),
+            ...(typeof row.created === "number" ? { timestampMs: row.created } : {}),
+          });
+          if (parsed !== null && parsed.timestampMs >= sinceMs) {
+            rawRecords.push(parsed);
+          }
+          append(file.records, parsed);
           if (++count % 256 === 0) await NodeTimersPromises.setImmediate();
         }
       }
     } catch {
+      dbError = true;
       error = true;
     } finally {
       database?.close();
+    }
+    if (!dbError) {
+      const stampAfter = await databaseStamp(dbPath);
+      if (stampAfter === stampBefore) {
+        dbSnapshotCache.set(dbPath, {
+          fullStamp: stampAfter,
+          coveredSinceMs: sinceMs,
+          missingTables,
+          records: rawRecords,
+        });
+      }
     }
   }
 
@@ -184,5 +279,16 @@ export async function readOpenCodeUsage(
       if (object(cause).code !== "ENOENT") error = true;
     }
   }
-  return { files, missing: !found && !error, error };
+
+  const result: OpenCodeUsageReadResult = { files, missing: !found && !error, error };
+  if (!error && nowMs !== undefined) {
+    rootScanCache.set(root, {
+      scannedAtMs: nowMs,
+      coveredSinceMs: sinceMs,
+      files,
+      missing: result.missing,
+      error,
+    });
+  }
+  return result;
 }

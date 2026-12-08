@@ -1461,4 +1461,104 @@ describe("UsageService", () => {
       );
     }).pipe(Effect.scoped),
   );
+
+  it.effect("reuses recent summary and superset scans within maxStaleMs, and rescans when omitted", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      yield* Effect.promise(() =>
+        NodeFSP.writeFile(transcript, claudeLine(1, 10) + claudeLine(2, 20)),
+      );
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-max-stale-test",
+            home,
+            settings,
+            ratesDocument: {
+              "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+            },
+          }),
+        ),
+      );
+
+      const wideWindow: UsageSummaryInput = {
+        timeZone: "UTC",
+        sinceDay: UsageDay.make("2026-07-01"),
+        untilDay: UsageDay.make("2026-08-05"),
+      };
+      const initial = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
+      assert.strictEqual(totalOutputTokens(initial), 30);
+
+      // Append a new line on disk; within maxStaleMs, exact and narrower window reads reuse the cached scan.
+      yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(3, 40)));
+      const cachedSame = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
+      assert.strictEqual(totalOutputTokens(cachedSame), 30);
+      assert.strictEqual(cachedSame.scanDurationMs, 0);
+
+      const cachedNarrow = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+      assert.strictEqual(totalOutputTokens(cachedNarrow), 30);
+
+      // Omitting maxStaleMs forces a fresh disk read and picks up the appended line.
+      const fresh = yield* service.readSummary(WINDOW);
+      assert.strictEqual(totalOutputTokens(fresh), 70);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("refreshes stale cached rates in the background without blocking readSummary", () =>
+    Effect.gen(function* () {
+      const { home, transcript, settings } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 10)));
+      const rateGate = yield* Deferred.make<void>();
+      let fetches = 0;
+
+      const makeLayer = () =>
+        ServerConfig.layerTest(process.cwd(), { prefix: "usage-service-bg-rates-test" }).pipe(
+          Layer.provideMerge(NodeServices.layer),
+          Layer.provideMerge(Layer.succeed(HostProcessPlatform, "linux")),
+          Layer.provideMerge(ServerSettings.layerTest(settings)),
+          Layer.provideMerge(
+            Layer.succeed(
+              HttpClient.HttpClient,
+              HttpClient.make((request) =>
+                Effect.gen(function* () {
+                  fetches += 1;
+                  if (fetches >= 2) yield* Deferred.await(rateGate);
+                  return HttpClientResponse.fromWeb(
+                    request,
+                    Response.json({
+                      "claude-fable-5": {
+                        input_cost_per_token: 1e-5,
+                        output_cost_per_token: fetches >= 2 ? 1e-4 : 5e-5,
+                      },
+                    }),
+                  );
+                }),
+              ),
+            ),
+          ),
+          Layer.provideMerge(
+            Layer.succeed(HostProcessEnvironment, {
+              HOME: home,
+              GROK_HOME: NodePath.join(home, "grok"),
+              OPENCODE_DATA_DIR: NodePath.join(home, "opencode"),
+              ANTIGRAVITY_DATA_DIR: NodePath.join(home, "antigravity"),
+              XDG_CONFIG_HOME: NodePath.join(home, "config"),
+              APPDATA: NodePath.join(home, "config"),
+            }),
+          ),
+        );
+
+      const service = yield* UsageService.make.pipe(Effect.provide(makeLayer()));
+      const first = yield* service.readSummary(WINDOW);
+      assert.strictEqual(first.pricing.status, "fresh");
+      assert.strictEqual(fetches, 1);
+
+      // Advance past the 24h TTL: readSummary returns immediately with cached rates while refresh waits on rateGate.
+      yield* TestClock.adjust(Duration.hours(25));
+      const stale = yield* service.readSummary(WINDOW);
+      assert.strictEqual(stale.pricing.status, "cached");
+      assert.strictEqual(totalOutputTokens(stale), 10);
+      yield* Deferred.succeed(rateGate, undefined);
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+  );
 });

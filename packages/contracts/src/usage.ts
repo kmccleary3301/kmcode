@@ -217,6 +217,8 @@ export const UsageSummaryInput = Schema.Struct({
   sinceTime: Schema.optional(TrimmedNonEmptyString),
   /** Exclusive UTC instant for an hourly rolling window. */
   untilTime: Schema.optional(TrimmedNonEmptyString),
+  /** Reuse a completed scan covering this window when it finished within this many milliseconds. */
+  maxStaleMs: Schema.optional(NonNegativeInt),
 });
 export type UsageSummaryInput = typeof UsageSummaryInput.Type;
 

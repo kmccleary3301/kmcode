@@ -127,17 +127,27 @@ const USAGE_FIELDS: Record<"claude" | "codex" | "grok", SelectedFields> = {
   },
 };
 
+const SELECT_USAGE_FIELDS_CACHE = new Map<
+  "claude" | "codex" | "grok",
+  (path: ReadonlyArray<string | number | null>) => boolean
+>();
+
 function selectUsageFields(provider: UsageProviderKind) {
-  const fields = USAGE_FIELDS[provider === "codex" || provider === "grok" ? provider : "claude"];
-  return (path: ReadonlyArray<string | number | null>): boolean => {
+  const key = provider === "codex" || provider === "grok" ? provider : "claude";
+  const cached = SELECT_USAGE_FIELDS_CACHE.get(key);
+  if (cached !== undefined) return cached;
+  const fields = USAGE_FIELDS[key];
+  const matcher = (path: ReadonlyArray<string | number | null>): boolean => {
     let selected: true | SelectedFields = fields;
-    for (const key of path) {
+    for (const segment of path) {
       if (selected === true) return true;
-      if (typeof key !== "string" || !Object.hasOwn(selected, key)) return false;
-      selected = selected[key]!;
+      if (typeof segment !== "string" || !Object.hasOwn(selected, segment)) return false;
+      selected = selected[segment]!;
     }
     return true;
   };
+  SELECT_USAGE_FIELDS_CACHE.set(key, matcher);
+  return matcher;
 }
 
 function fnv1a(buffer: Buffer): number {

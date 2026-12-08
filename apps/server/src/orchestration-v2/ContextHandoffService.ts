@@ -19,6 +19,7 @@ import {
   handoffByteCap,
   handoffCoverage,
   historicalMessage,
+  limitCommandOutput,
   renderHistory,
   selectHistory,
 } from "./ContextHandoffBudget.ts";
@@ -169,7 +170,7 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
 
     const prefix = `${section.label}:\n... `;
     const bodyBudget = remaining - prefix.length;
-    if (bodyBudget <= 0) continue;
+    if (bodyBudget <= 0) break;
 
     const initialStart = section.body.length - bodyBudget;
     let bodyStart = Math.max(0, initialStart);
@@ -194,11 +195,8 @@ function makeLegacyImportSummary(items: ReadonlyArray<OrchestrationV2TurnItem>):
       bodyStart += 1;
     }
     const bodySuffix = section.body.slice(bodyStart).trimStart();
-    if (bodySuffix.length === 0) continue;
-
-    const suffix = `${prefix}${bodySuffix}`;
-    selected.unshift(suffix);
-    remaining -= suffix.length + 2;
+    if (bodySuffix.length > 0) selected.unshift(`${prefix}${bodySuffix}`);
+    break;
   }
   return [header, ...selected].join("\n\n");
 }
@@ -264,7 +262,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         const coverage = handoffCoverage({ ...input, coveredRunOrdinals: { from: 1, to: 1 } });
         const selected = selectHistory({
           messages: input.items.flatMap((item) => {
-            const message = historicalMessage(item);
+            const message = historicalMessage(limitCommandOutput(item));
             return message === null ? [] : [message];
           }),
           coverage,
@@ -377,7 +375,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         });
         const selected = selectHistory({
           messages: input.deltaItems.flatMap((item) => {
-            const message = historicalMessage(item);
+            const message = historicalMessage(limitCommandOutput(item));
             return message === null ? [] : [message];
           }),
           coverage,
@@ -449,7 +447,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const coverage = handoffCoverage(input);
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
-          const message = historicalMessage(item);
+          const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []
             : [

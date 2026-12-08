@@ -194,6 +194,7 @@ import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
+import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { AgentsPanel, type SubagentTurnItem } from "./AgentsPanel";
 import {
   type ComposerSubmissionIntent,
@@ -205,10 +206,8 @@ import {
   derivePendingUserInputs,
   derivePhase,
   deriveTimelineEntriesFromVisibleTurnItems,
-  deriveTimelineEntriesFromVisibleTurnItemsWithState,
   type WorkLogEntry,
   selectHandoffImageResources,
-  type TimelineEntriesProjection,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestProposedPlan,
@@ -4206,38 +4205,25 @@ export default function ChatView(props: ChatViewProps) {
       ),
     [feedbackSubmissions],
   );
-  const timelineProjectionRef = useRef<{
-    readonly threadKey: string | null;
-    readonly projection: TimelineEntriesProjection;
-  } | null>(null);
-  const serverTimelineEntries = useMemo(() => {
-    const previous = timelineProjectionRef.current;
-    const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-      {
-        visibleTurnItems: activityVisibleTurnItems,
-        optimisticMessages: optimisticUserMessages,
-        anchoredMessages: anchoredTimelineMessages,
-        attachmentUrlById: timelineAttachmentUrlById,
-        ...(serverProjection === null
-          ? {}
-          : {
-              attempts: serverProjection.attempts,
-              nodes: serverProjection.nodes,
-              plans: serverProjection.plans,
-            }),
-      },
-      previous?.threadKey === activeThreadKey ? previous.projection : null,
-    );
-    timelineProjectionRef.current = { threadKey: activeThreadKey, projection };
-    return projection.entries;
-  }, [
+  const rememberedServerTimeline =
+    peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const serverTimelineEntries = useIncrementalTimelineEntries(
     activeThreadKey,
-    anchoredTimelineMessages,
-    optimisticUserMessages,
-    activityVisibleTurnItems,
-    serverProjection,
-    timelineAttachmentUrlById,
-  ]);
+    {
+      visibleTurnItems: activityVisibleTurnItems,
+      optimisticMessages: optimisticUserMessages,
+      anchoredMessages: anchoredTimelineMessages,
+      attachmentUrlById: timelineAttachmentUrlById,
+      ...(serverProjection === null
+        ? {}
+        : {
+            attempts: serverProjection.attempts,
+            nodes: serverProjection.nodes,
+            plans: serverProjection.plans,
+          }),
+    },
+    rememberedServerTimeline?.entries ?? null,
+  );
   const draftTimelineEntries = useMemo(
     () =>
       optimisticUserMessages.map(
@@ -4269,7 +4255,7 @@ export default function ChatView(props: ChatViewProps) {
     loading: timelineEntries.length === 0 && threadSyncPhase !== null,
     activeThreadKey,
     nextEntries: timelineEntries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof timelineEntries>(activeThreadKey),
+    rememberedForActive: rememberedServerTimeline,
   });
   const displayedTimelineKey = displayedTimeline.displayThreadKey ?? routeThreadKey;
   const paintOnlyDisplayedTimeline = isPaintOnlyThreadTimeline(
@@ -7429,12 +7415,10 @@ export default function ChatView(props: ChatViewProps) {
 
   useEffect(() => {
     if (!activeThread?.id || terminalUiState.terminalOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      focusComposer();
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-    };
+    // Keep focus on a sidebar rename input or the draft project picker trigger.
+    const active = document.activeElement;
+    if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+    focusComposer();
   }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
 
   // Tabbing back into the app lands focus wherever it last was, often the right panel or the

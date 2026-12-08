@@ -1139,9 +1139,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   // A live excerpt stays open EXCERPT_FOLD_DELAY_MS after its step settles, then folds.
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(EMPTY_EXCERPT_FOLD);
+  const rowsProjectionCacheRef = useRef(
+    new WeakMap<
+      ReadonlyArray<TimelineEntry>,
+      {
+        readonly threadKey: string;
+        readonly workspaceRoot: string | undefined;
+        readonly projection: MessagesTimelineRowsProjection;
+      }
+    >(),
+  );
   const rowsProjectionRef = useRef<{
     readonly threadKey: string;
     readonly workspaceRoot: string | undefined;
+    readonly entries: ReadonlyArray<TimelineEntry>;
     readonly projection: MessagesTimelineRowsProjection;
   } | null>(null);
   const pendingApprovalsByRequestId = useMemo(() => {
@@ -1157,6 +1168,22 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   );
   const rawRows = useMemo(() => {
     const previous = rowsProjectionRef.current;
+    if (previous !== null && previous.threadKey !== listIdentityKey && previous.entries.length > 0) {
+      rowsProjectionCacheRef.current.set(previous.entries, {
+        threadKey: previous.threadKey,
+        workspaceRoot: previous.workspaceRoot,
+        projection: previous.projection,
+      });
+    }
+    const restored =
+      previous?.threadKey === listIdentityKey && previous.workspaceRoot === workspaceRoot
+        ? previous.projection
+        : (() => {
+            const cached = rowsProjectionCacheRef.current.get(timelineEntries);
+            return cached?.threadKey === listIdentityKey && cached.workspaceRoot === workspaceRoot
+              ? cached.projection
+              : null;
+          })();
     const projection = deriveMessagesTimelineRowsWithState(
       {
         timelineEntries,
@@ -1167,8 +1194,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         expandedRunIds: paintedExpandedRunIds,
         expandedActivityGroupKeys: paintedExpandedActivityGroupKeys,
         activityGroups,
-        expandedAttemptIds,
-        expandedWorkGroupIds,
+        expandedAttemptIds: paintedExpandedAttemptIds,
+        expandedWorkGroupIds: paintedExpandedWorkGroupIds,
         explicitActivityCache: workGroupViewState.expandedEntries,
         isWorking,
         activityStatus,
@@ -1184,11 +1211,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         excerptsKeptOpen,
         layout: transcriptStyle === "terminal" ? "flat" : "grouped",
       },
-      previous?.threadKey === listIdentityKey && previous.workspaceRoot === workspaceRoot
-        ? previous.projection
-        : null,
+      restored,
     );
-    rowsProjectionRef.current = { threadKey: listIdentityKey, workspaceRoot, projection };
+    rowsProjectionRef.current = {
+      threadKey: listIdentityKey,
+      workspaceRoot,
+      entries: timelineEntries,
+      projection,
+    };
     return projection.rows;
   }, [
     rowsProjectionRef,
@@ -1202,8 +1232,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     paintedExpandedRunIds,
     paintedExpandedActivityGroupKeys,
     activityGroups,
-    expandedAttemptIds,
-    expandedWorkGroupIds,
+    paintedExpandedAttemptIds,
+    paintedExpandedWorkGroupIds,
     workGroupViewState.expandedEntries,
     isWorking,
     activityStatus,
@@ -6428,23 +6458,44 @@ function useStableTimelineRunTimings(
 
 /** Returns a structurally-shared copy of `rows`: for each row whose content
  *  hasn't changed since last call, the previous object reference is reused. */
-function useStableRows(rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] {
-  const prevState = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
-  });
-  const prevIdentity = useRef(identity);
+function createStableRowsProjector() {
+  let currentIdentity = "";
+  let currentSource: MessagesTimelineRow[] | null = null;
+  let currentStable: StableMessagesTimelineRowsState = { byId: new Map(), result: [] };
+  const cachedBySource = new WeakMap<
+    MessagesTimelineRow[],
+    { readonly identity: string; readonly stable: StableMessagesTimelineRowsState }
+  >();
+  return (rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] => {
+    if (currentIdentity === identity && currentSource === rows) {
+      return currentStable.result;
+    }
+    if (currentIdentity !== identity) {
+      if (currentSource && currentSource.length > 0) {
+        cachedBySource.set(currentSource, { identity: currentIdentity, stable: currentStable });
+      }
+      const restored = cachedBySource.get(rows);
+      if (restored && restored.identity === identity) {
+        currentIdentity = identity;
+        currentSource = rows;
+        currentStable = restored.stable;
+        return currentStable.result;
+      }
+    }
+    const stable = computeStableMessagesTimelineRows(
+      rows,
+      currentIdentity === identity ? currentStable : { byId: new Map(), result: [] },
+    );
+    currentIdentity = identity;
+    currentSource = rows;
+    currentStable = stable;
+    return stable.result;
+  };
+}
 
-  return useMemo(() => {
-    const previous =
-      prevIdentity.current === identity
-        ? prevState.current
-        : { byId: new Map<string, MessagesTimelineRow>(), result: [] };
-    prevIdentity.current = identity;
-    const nextState = computeStableMessagesTimelineRows(rows, previous);
-    prevState.current = nextState;
-    return nextState.result;
-  }, [identity, rows]);
+function useStableRows(rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] {
+  const [project] = useState(createStableRowsProjector);
+  return project(rows, identity);
 }
 
 // ---------------------------------------------------------------------------

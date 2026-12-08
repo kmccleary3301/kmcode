@@ -878,15 +878,21 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     };
   }, []);
 
-  const initialCursor = clampCollapsedComposerCursor(value, cursor);
-  const initialExpandedCursor = expandCollapsedComposerCursor(value, initialCursor);
-  const snapshotRef = useRef({
-    value,
-    cursor: initialCursor,
-    expandedCursor: initialExpandedCursor,
-    contextIds: collectInlineContextIds(value),
+  const [initialState] = useState(() => {
+    const initialCursor = clampCollapsedComposerCursor(value, cursor);
+    const initialExpandedCursor = expandCollapsedComposerCursor(value, initialCursor);
+    return {
+      snapshot: {
+        value,
+        cursor: initialCursor,
+        expandedCursor: initialExpandedCursor,
+        contextIds: collectInlineContextIds(value),
+      },
+      selectionRange: { start: initialExpandedCursor, end: initialExpandedCursor },
+    };
   });
-  const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
+  const snapshotRef = useRef(initialState.snapshot);
+  const selectionRangeRef = useRef(initialState.selectionRange);
   const isApplyingControlledUpdateRef = useRef(false);
   const hasAppliedControlledSelectionRef = useRef(false);
   const citationRequestRef = useRef<ComposerCitationCommentRequest | null>(null);
@@ -916,7 +922,6 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     const fromFlat = pmToFlat(map, from);
     const toFlat = pmToFlat(map, to);
     const nextValue = map.value;
-    const nextCursor = clampCollapsedComposerCursor(map.value, flatToCollapsed(map, fromFlat));
     const nextExpandedCursor = Math.max(
       0,
       Math.min(map.value.length, flatToMarkdown(map, fromFlat)),
@@ -931,7 +936,6 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     const previousSnapshot = snapshotRef.current;
     const snapshotChanged = !(
       previousSnapshot.value === nextValue &&
-      previousSnapshot.cursor === nextCursor &&
       previousSnapshot.expandedCursor === nextExpandedCursor &&
       previousSnapshot.contextIds.length === map.contextIds.length &&
       previousSnapshot.contextIds.every((id, index) => id === map.contextIds[index])
@@ -949,6 +953,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     if (previousSnapshot.value === nextValue && nextValue !== latestValueRef.current) {
       return;
     }
+    const nextCursor = clampCollapsedComposerCursor(map.value, flatToCollapsed(map, fromFlat));
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1485,8 +1490,15 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     if (!editor) return;
     const initialSelection = !hasAppliedControlledSelectionRef.current;
     hasAppliedControlledSelectionRef.current = true;
-    const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
     const previousSnapshot = snapshotRef.current;
+    if (
+      !initialSelection &&
+      previousSnapshot.value === value &&
+      previousSnapshot.cursor === cursor
+    ) {
+      return;
+    }
+    const normalizedCursor = clampCollapsedComposerCursor(value, cursor);
     if (
       !initialSelection &&
       previousSnapshot.value === value &&

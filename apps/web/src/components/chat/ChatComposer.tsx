@@ -4714,7 +4714,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toggleInteractionMode();
       return true;
     }
-    const { trigger } = resolveActiveComposerTrigger();
+    // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const trigger =
+      key === "Escape" ||
+      key === "ArrowDown" ||
+      key === "ArrowUp" ||
+      key === "Enter" ||
+      key === "Tab"
+        ? resolveActiveComposerTrigger().trigger
+        : null;
     const menuIsActive = composerMenuOpenRef.current || trigger !== null;
     if (key === "Escape") {
       if (!menuIsActive || event.isComposing || event.keyCode === 229) return false;

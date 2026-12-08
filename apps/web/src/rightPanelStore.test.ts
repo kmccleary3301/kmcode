@@ -1323,4 +1323,18 @@ describe("rightPanelStore", () => {
       ),
     ).toEqual(["terminal:term-1", "browser:tab-b", "browser:tab-a", "diff"]);
   });
+
+  it("skips the store write when browser reconciliation changes nothing", () => {
+    const store = useRightPanelStore.getState();
+    store.openBrowser(refA, "tab-a");
+    let writes = 0;
+    const unsubscribe = useRightPanelStore.subscribe(() => {
+      writes += 1;
+    });
+    store.reconcileBrowserSurfaces(refA, ["tab-a"]);
+    store.reconcileBrowserSurfaces(refA, ["tab-a", "tab-hidden"], new Set(["tab-hidden"]));
+    store.reconcileBrowserSurfaces(refB, []);
+    unsubscribe();
+    expect(writes).toBe(0);
+  });
 });

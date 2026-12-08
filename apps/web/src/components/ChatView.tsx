@@ -539,6 +539,7 @@ import { ThreadStatusLine } from "./chat/ThreadStatusLine";
 import { HandoffRow } from "./chat/V2LifecycleRow";
 import { formatRelativeTimeLabel, formatRelativeTimeUntilLabel } from "../timestampFormat";
 import { ComposerSurface } from "./chat/ComposerSurface";
+import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { resolveThreadSyncPhase } from "../threadSync";
 import {
   hasAvailableCompactionProvider,
@@ -1790,6 +1791,14 @@ export default function ChatView(props: ChatViewProps) {
     shellExists: serverThread !== null,
     status: threadStatus,
   });
+  const syncingPrimaryThread =
+    routeThreadRef.environmentId === primaryEnvironment?.environmentId &&
+    (threadSyncPhase === "loading" || threadSyncPhase === "syncing");
+  // Keep telemetry off the link while this view catches up.
+  useEffect(
+    () => (syncingPrimaryThread ? holdBrowserTraceUploads() : undefined),
+    [syncingPrimaryThread],
+  );
   const threadDetailLoading = threadSyncPhase === "loading";
   // A snapshot load that raced this thread's creation parks its detail as
   // deleted. The shell proves the thread exists, so restart the detail once.

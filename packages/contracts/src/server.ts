@@ -350,6 +350,13 @@ export const ServerObservability = Schema.Struct({
   // Absent on servers from before the log signal shipped, so a newer client
   // reads those as having no log export rather than rejecting the whole config.
   otlpLogsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Older servers accept plain JSON only. External collectors and verbose logs need all spans. */
+  browserTraceUpload: Schema.optionalKey(
+    Schema.Struct({
+      gzip: Schema.Boolean,
+      sampleRoutineSpans: Schema.Boolean,
+    }),
+  ),
 });
 export type ServerObservability = typeof ServerObservability.Type;
 

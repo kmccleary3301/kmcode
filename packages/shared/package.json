@@ -71,6 +71,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./routineSpan": {
+      "types": "./src/routineSpan.ts",
+      "import": "./src/routineSpan.ts"
+    },
     "./otelEnvironment": {
       "types": "./src/otelEnvironment.ts",
       "import": "./src/otelEnvironment.ts"

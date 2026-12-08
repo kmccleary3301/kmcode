@@ -1,3 +1,4 @@
+import * as NodeZlib from "node:zlib";
 import { expect, it } from "@effect/vitest";
 import { describe, vi } from "vite-plus/test";
 import * as NodeHttpPlatform from "@effect/platform-node/NodeHttpPlatform";
@@ -25,7 +26,14 @@ import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
 
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
+import {
+  AuthOrchestrationOperateScope,
+  AuthSessionId,
+  ORCHESTRATION_PROTOCOL_HEADER,
+} from "@t3tools/contracts";
+import { OtlpSerialization } from "effect/observability";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
+import * as BrowserTraceCollector from "./observability/BrowserTraceCollector.ts";
 
 import * as ServerConfig from "./config.ts";
 
@@ -86,6 +94,89 @@ describe("untraced requests", () => {
   });
 });
 
+describe("browser trace export", () => {
+  it("accepts gzip-encoded browser trace uploads and rejects oversized or invalid gzip bodies", async () => {
+    const names: Array<string> = [];
+    const layerApp = ServerHttp.layerOtlpTracesProxyRoute.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+        ServerConfig.layerTest(process.cwd(), { prefix: "http-trace-gzip-test-" }),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+          authenticateHttpRequest: () =>
+            Effect.succeed({
+              sessionId: AuthSessionId.make("otlp-test"),
+              subject: "otlp-test",
+              method: "bearer-access-token" as const,
+              scopes: [AuthOrchestrationOperateScope],
+            }),
+        }),
+        Layer.mock(BrowserTraceCollector.BrowserTraceCollector)({
+          record: (records) =>
+            Effect.sync(() => {
+              names.push(...records.map((record) => record.name));
+            }),
+        }),
+        Layer.succeed(
+          HttpClient.HttpClient,
+          HttpClient.make(() => Effect.die("unexpected forward")),
+        ),
+          OtlpSerialization.layerJson,
+        ),
+      ),
+      Layer.provide(NodeServices.layer),
+    );
+    const { handler, dispose } = HttpRouter.toWebHandler(layerApp, { disableLogger: true });
+    const post = (body: string | Uint8Array<ArrayBuffer>) =>
+      handler(
+        new Request("https://backend.example/api/observability/v1/traces", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(typeof body === "string" ? {} : { "content-encoding": "gzip" }),
+          },
+          body,
+        }),
+      );
+    const json = JSON.stringify({
+      resourceSpans: [
+        {
+          resource: { attributes: [] },
+          scopeSpans: [
+            {
+              scope: { name: "test" },
+              spans: [
+                {
+                  traceId: "0123456789abcdef0123456789abcdef",
+                  spanId: "0123456789abcdef",
+                  name: "browser.work",
+                  kind: 1,
+                  startTimeUnixNano: "0",
+                  endTimeUnixNano: "1000",
+                  attributes: [],
+                  events: [],
+                  links: [],
+                  status: { code: 1 },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    try {
+      expect((await post(json)).status).toBe(204);
+      expect((await post(NodeZlib.gzipSync(json))).status).toBe(204);
+      expect(
+        (await post(NodeZlib.gzipSync(json + " ".repeat(ServerHttp.API_MAX_BODY_BYTES)))).status,
+      ).toBe(413);
+      expect((await post(new Uint8Array([1, 2, 3]))).status).toBe(400);
+      expect(names).toEqual(["browser.work", "browser.work"]);
+    } finally {
+      await dispose();
+    }
+  });
+});
+
 describe("browser API CORS", () => {
   it("accepts protocol negotiation with authenticated browser headers", async () => {
     const layerRoute = Layer.effectDiscard(
@@ -111,6 +202,7 @@ describe("browser API CORS", () => {
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
               "dpop",
+              "content-encoding",
               "if-none-match",
               "if-modified-since",
             ].join(", "),
@@ -128,6 +220,7 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+      expect(allowedHeaders.has("content-encoding")).toBe(true);
       expect(allowedHeaders.has("if-none-match")).toBe(true);
       expect(allowedHeaders.has("if-modified-since")).toBe(true);
 

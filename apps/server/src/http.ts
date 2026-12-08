@@ -1,4 +1,5 @@
 import * as NodeCrypto from "node:crypto";
+import * as NodeZlib from "node:zlib";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -56,6 +57,7 @@ import {
 import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
+export const API_MAX_BODY_BYTES = 1024 * 1024;
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"];
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
@@ -388,6 +390,53 @@ class DecodeOtlpTraceRecordsError extends Data.TaggedError("DecodeOtlpTraceRecor
   readonly cause: unknown;
 }> {}
 
+class OtlpTracesPayloadTooLargeError extends Data.TaggedError("OtlpTracesPayloadTooLargeError") {}
+
+class OtlpTracesInvalidBodyError extends Data.TaggedError("OtlpTracesInvalidBodyError")<{
+  readonly cause: unknown;
+}> {}
+
+const readOtlpTracesBodyJson = Effect.fnUntraced(function* (
+  request: HttpServerRequest.HttpServerRequest,
+) {
+  const encoding = request.headers["content-encoding"]?.trim().toLowerCase();
+  if (encoding !== undefined && encoding !== "" && encoding !== "identity" && encoding !== "gzip") {
+    return yield* new OtlpTracesInvalidBodyError({ cause: `Unsupported content-encoding: ${encoding}` });
+  }
+  const raw = new Uint8Array(yield* request.arrayBuffer);
+  let jsonBytes: Uint8Array;
+  if (encoding === "gzip") {
+    jsonBytes = yield* Effect.callback<
+      Uint8Array,
+      OtlpTracesPayloadTooLargeError | OtlpTracesInvalidBodyError
+    >((resume) => {
+      NodeZlib.gunzip(raw, { maxOutputLength: API_MAX_BODY_BYTES }, (error, output) => {
+        if (error !== null) {
+          const code = "code" in error ? error.code : undefined;
+          resume(
+            Effect.fail(
+              code === "ERR_BUFFER_TOO_LARGE"
+                ? new OtlpTracesPayloadTooLargeError()
+                : new OtlpTracesInvalidBodyError({ cause: error }),
+            ),
+          );
+          return;
+        }
+        resume(Effect.succeed(output));
+      });
+    });
+  } else {
+    if (raw.byteLength > API_MAX_BODY_BYTES) {
+      return yield* new OtlpTracesPayloadTooLargeError();
+    }
+    jsonBytes = raw;
+  }
+  return yield* Effect.try({
+    try: () => cast<unknown, OtlpTracer.TraceData>(JSON.parse(new TextDecoder().decode(jsonBytes))),
+    catch: (cause) => new OtlpTracesInvalidBodyError({ cause }),
+  });
+});
+
 // Renderers export up to once a second while they have spans buffered, so
 // tracing this proxy would add more server spans than it forwards.
 // withTracerEnabled(false) drops the handler's spans, including the forward.
@@ -404,7 +453,7 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
     const browserTraceCollector = yield* BrowserTraceCollector.BrowserTraceCollector;
     const httpClient = yield* HttpClient.HttpClient;
     const serialization = yield* OtlpSerialization.OtlpSerialization;
-    const bodyJson = cast<unknown, OtlpTracer.TraceData>(yield* request.json);
+    const bodyJson = yield* readOtlpTracesBodyJson(request);
 
     yield* Effect.try({
       try: () => decodeOtlpTraceRecords(bodyJson),
@@ -441,6 +490,10 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
       EnvironmentAuthInvalidError: HttpServerRespondable.toResponse,
       EnvironmentInternalError: HttpServerRespondable.toResponse,
       EnvironmentScopeRequiredError: HttpServerRespondable.toResponse,
+      OtlpTracesPayloadTooLargeError: () =>
+        Effect.succeed(HttpServerResponse.text("Payload Too Large", { status: 413 })),
+      OtlpTracesInvalidBodyError: () =>
+        Effect.succeed(HttpServerResponse.text("Bad Request", { status: 400 })),
     }),
     Effect.withTracerEnabled(false),
   ),

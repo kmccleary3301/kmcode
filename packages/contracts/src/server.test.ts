@@ -318,7 +318,7 @@ describe("model capability profiles", () => {
     const compact = compactProviderModelCapabilities(providers);
     // Only the descriptors two models share move; the one-off stays inline.
     expect(Object.keys(compact.modelCapabilityProfiles ?? {})).toEqual(["p0"]);
-    expect(compact.providers.flatMap((p) => p.models.map((m) => m.capabilities))).toEqual([
+    expect(compact.providers.flatMap((p) => (p.models ?? []).map((m) => m.capabilities))).toEqual([
       { optionProfileId: "p0" },
       null,
       providers[0]?.models[2]?.capabilities,
@@ -371,12 +371,12 @@ describe("sparse server settings", () => {
 
     const updated = Schema.decodeSync(ServerSettings)({
       enableAssistantStreaming: false,
-      observability: { localTracingEnabled: true },
+      observability: { otlpTracesUrl: "https://traces.example.test" },
     });
     const sparse = encodeSparseServerSettings(updated);
     expect(sparse).toEqual({
       enableAssistantStreaming: false,
-      observability: { localTracingEnabled: true },
+      observability: { otlpTracesUrl: "https://traces.example.test" },
     });
     expect(decodeSparseServerSettings(sparse)).toEqual(updated);
 

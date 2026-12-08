@@ -379,9 +379,6 @@ export function applyServerProviderDeltas(
 
 type ProviderWithModelCatalog = {
   readonly models?: ReadonlyArray<ServerProviderModel>;
-  readonly workspaceSnapshots?: ReadonlyArray<{
-    readonly models?: ReadonlyArray<ServerProviderModel>;
-  }>;
 };
 
 /**
@@ -409,11 +406,6 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
   };
   for (const provider of providers) {
     visitModels(provider.models);
-    if (provider.workspaceSnapshots !== undefined) {
-      for (const snapshot of provider.workspaceSnapshots) {
-        visitModels(snapshot.models);
-      }
-    }
   }
   const profileIdByKey = new Map<string, string>();
   const profiles: Record<string, ReadonlyArray<ProviderOptionDescriptor>> = {};
@@ -456,21 +448,10 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
   };
   const compactedProviders = providers.map((provider) => {
     const nextModels = provider.models === undefined ? undefined : compactModels(provider.models);
-    let snapshotsChanged = false;
-    const nextSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
-      if (snapshot.models === undefined) return snapshot;
-      const compactedSnapshotModels = compactModels(snapshot.models);
-      if (compactedSnapshotModels === snapshot.models) return snapshot;
-      snapshotsChanged = true;
-      return { ...snapshot, models: compactedSnapshotModels };
-    });
-    if (nextModels === provider.models && !snapshotsChanged) return provider;
+    if (nextModels === provider.models) return provider;
     return {
       ...provider,
       ...(nextModels !== undefined ? { models: nextModels } : {}),
-      ...(snapshotsChanged && nextSnapshots !== undefined
-        ? { workspaceSnapshots: nextSnapshots }
-        : {}),
     };
   });
   return {
@@ -511,22 +492,11 @@ export function expandProviderModelCapabilities<T extends ProviderWithModelCatal
   let anyProviderChanged = false;
   const expanded = providers.map((provider) => {
     const nextModels = provider.models === undefined ? undefined : expandModels(provider.models);
-    let snapshotsChanged = false;
-    const nextSnapshots = provider.workspaceSnapshots?.map((snapshot) => {
-      if (snapshot.models === undefined) return snapshot;
-      const expandedSnapshotModels = expandModels(snapshot.models);
-      if (expandedSnapshotModels === snapshot.models) return snapshot;
-      snapshotsChanged = true;
-      return { ...snapshot, models: expandedSnapshotModels };
-    });
-    if (nextModels === provider.models && !snapshotsChanged) return provider;
+    if (nextModels === provider.models) return provider;
     anyProviderChanged = true;
     return {
       ...provider,
       ...(nextModels !== undefined ? { models: nextModels } : {}),
-      ...(snapshotsChanged && nextSnapshots !== undefined
-        ? { workspaceSnapshots: nextSnapshots }
-        : {}),
     };
   });
   return anyProviderChanged ? expanded : providers;

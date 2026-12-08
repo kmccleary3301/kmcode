@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 
-import { createModelCapabilities } from "@t3tools/shared/model";
+import { createModelCapabilities, DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import {
   buildServerProvider,
@@ -174,12 +174,13 @@ const DEFAULT_OPENCODE_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabi
       label: "Reasoning",
       type: "select",
       options: [
+        { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
         { id: "low", label: "Low" },
-        { id: "medium", label: "Medium", isDefault: true },
+        { id: "medium", label: "Medium" },
         { id: "high", label: "High" },
         { id: "xhigh", label: "Extra High" },
       ],
-      currentValue: "medium",
+      currentValue: DEFAULT_VARIANT_CHOICE_ID,
     },
     {
       id: "agent",
@@ -208,11 +209,14 @@ function openCodeCapabilitiesForModel(input: {
   const variantValues =
     rawVariantValues.length > 0 ? rawVariantValues : ["low", "medium", "high", "xhigh"];
   const defaultVariant = inferDefaultVariant(input.providerID, variantValues);
-  const variantOptions = variantValues.map((value) =>
-    defaultVariant === value
-      ? { id: value, label: titleCaseSlug(value), isDefault: true as const }
-      : { id: value, label: titleCaseSlug(value) },
-  );
+  const variantOptions = [
+    { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
+    ...variantValues.map((value) =>
+      defaultVariant === value
+        ? { id: value, label: titleCaseSlug(value), isDefault: true as const }
+        : { id: value, label: titleCaseSlug(value) },
+    ),
+  ];
   const primaryAgents = input.agents.filter(
     (agent) => !agent.hidden && (agent.mode === "primary" || agent.mode === "all"),
   );
@@ -231,7 +235,7 @@ function openCodeCapabilitiesForModel(input: {
               label: "Reasoning",
               type: "select" as const,
               options: variantOptions,
-              ...(defaultVariant ? { currentValue: defaultVariant } : {}),
+              currentValue: DEFAULT_VARIANT_CHOICE_ID,
             },
           ]
         : []),
@@ -497,12 +501,15 @@ function openCode2ModelCapabilities(model: OpenCode2Model): ModelCapabilities {
               id: "variant",
               label: "Reasoning",
               type: "select",
-              options: variants.map((id) => ({
-                id,
-                label: titleCaseSlug(id),
-                ...(id === defaultVariant ? { isDefault: true } : {}),
-              })),
-              ...(defaultVariant === undefined ? {} : { currentValue: defaultVariant }),
+              options: [
+                { id: DEFAULT_VARIANT_CHOICE_ID, label: "Default" },
+                ...variants.map((id) => ({
+                  id,
+                  label: titleCaseSlug(id),
+                  ...(id === defaultVariant ? { isDefault: true } : {}),
+                })),
+              ],
+              currentValue: DEFAULT_VARIANT_CHOICE_ID,
             },
           ],
   });

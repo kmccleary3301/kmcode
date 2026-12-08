@@ -78,7 +78,7 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 /** The rules T3 gives every session it runs, with only this thread's own T3 MCP server allowed. */
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
-  { action: "t3-code-thread_opencode2-adapter_*", resource: "*", effect: "allow" },
+  { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
@@ -2429,6 +2429,8 @@ describe("OpenCode2 adapter", () => {
         }),
         out("session.command", { sessionID: SESSION, name: "hello", text: "WORLD" }),
         reply("session.command", null),
+        out("session.active"),
+        replyData("session.active", { [SESSION]: { type: "running" } }),
         { type: "runtime_exit", status: "success" } as const,
         out("event.subscribe"),
         out("session.active"),
@@ -2477,6 +2479,53 @@ describe("OpenCode2 adapter", () => {
       assert.include(texts, "HELLO WORLD");
       assert.deepInclude(collected.at(-1), { type: "turn.terminal", status: "completed" });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([200, 503])(
+    "finishes a workspace command with no execution after an HTTP %s status check",
+    (status) =>
+      Effect.gen(function* () {
+        // A plugin command whose handler skips the model returns 204 and emits no execution events.
+        const { runtime, thread } = yield* resumed([
+          out("command.list", "<any>"),
+          reply("command.list", { location: { directory: WORK }, data: [{ name: "noop" }] }),
+          out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+          reply("message.list", {
+            data: [
+              { id: "msg_idle_before", time: { created: 1 }, type: "idle", outcome: "succeeded" },
+            ],
+            cursor: {},
+          }),
+          out("session.command", { sessionID: SESSION, name: "noop", text: "" }),
+          reply("session.command", null),
+          out("session.active"),
+          ...(status === 200
+            ? [
+                replyData("session.active", {}),
+                out("message.list", { sessionID: SESSION, order: "desc", limit: "1" }),
+                reply("message.list", {
+                  data: [
+                    {
+                      id: "msg_idle_before",
+                      time: { created: 1 },
+                      type: "idle",
+                      outcome: "succeeded",
+                    },
+                  ],
+                  cursor: {},
+                }),
+              ]
+            : [reply("session.active", { status, body: { message: "Temporarily unavailable" } })]),
+        ]);
+        const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+        yield* runtime.startTurn({
+          ...turnInput(thread),
+          message: { ...turnInput(thread).message, text: "/noop" },
+        });
+        assert.notEqual(runtime.providerSession.status, "running");
+        const ended = yield* Fiber.join(terminal);
+        assert.equal(ended?.status, status === 200 ? "completed" : "failed");
+      }).pipe(Effect.scoped),
   );
 
   it.live("returns the server it reconnected to once the session closes", () =>
@@ -2745,7 +2794,7 @@ describe("OpenCode2 adapter", () => {
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
         );
-        const server = "t3-code-thread_opencode2-adapter";
+        const server = "t3-code-c26f2f1fb6fbbcc2";
         const { runtime, thread } = yield* resumed([
           // Registered for the session's directory under the thread's own name;
           // the session's rules allow only this name's tools (see `t3Rules`).
@@ -2805,7 +2854,7 @@ describe("OpenCode2 adapter", () => {
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
       );
-      const t3Server = "t3-code-thread_opencode2-adapter";
+      const t3Server = "t3-code-c26f2f1fb6fbbcc2";
       // This test covers MCP configuration, not OpenCode 2.0's startup delay.
       const runtime = yield* openCode2ReplayRuntimeWithInstructions(
         [
@@ -2937,8 +2986,8 @@ describe("OpenCode2 adapter", () => {
       assert.deepEqual(yield* Effect.forEach(ids, t3McpServerName), names);
       // A digested name is the one the synchronous node:crypto version produced.
       assert.equal(names[0], "t3-code-63abb5df2b188bdd");
-      // A name that already fits stays readable.
-      assert.equal(yield* t3McpServerName(threadId), "t3-code-thread_opencode2-adapter");
+      // Every thread id is hashed so <server>_<tool> fits Meta's 64-char limit.
+      assert.equal(yield* t3McpServerName(threadId), "t3-code-c26f2f1fb6fbbcc2");
     }).pipe(Effect.provide(NodeCrypto.layer)),
   );
 
@@ -3107,14 +3156,8 @@ describe("OpenCode2 adapter", () => {
       const kept = "msg_t3_turn_run-attempt:kept:1";
       const dropped = "msg_t3_turn_run-attempt:dropped:1";
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        out("session.message.get", { sessionID: SESSION, messageID: dropped }),
+        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3178,14 +3221,8 @@ describe("OpenCode2 adapter", () => {
       const dropped = "msg_t3_turn_run-attempt:dropped:1";
       const offers: Array<ProviderContinuationRequest> = [];
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        out("session.message.get", { sessionID: SESSION, messageID: dropped }),
+        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3354,11 +3391,8 @@ describe("OpenCode2 adapter", () => {
         ...(running
           ? []
           : [
-              out("message.list", "<any>"),
-              reply("message.list", {
-                data: [{ id: prompt, time: { created: 1 }, text: "hi", type: "user" }],
-                cursor: {},
-              }),
+              out("session.message.get", { sessionID: SESSION, messageID: prompt }),
+              replyData("session.message.get", { id: prompt, time: { created: 1 }, text: "hi", type: "user" }),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: prompt,
@@ -3516,14 +3550,8 @@ describe("OpenCode2 adapter", () => {
         promptAccepted,
         event("session.execution.started", { sessionID: SESSION }),
         event("session.execution.succeeded", { sessionID: SESSION }),
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [
-            { id: dropped, time: { created: 2 }, text: "second", type: "user" },
-            { id: kept, time: { created: 1 }, text: "first", type: "user" },
-          ],
-          cursor: {},
-        }),
+        out("session.message.get", { sessionID: SESSION, messageID: dropped }),
+        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3578,11 +3606,8 @@ describe("OpenCode2 adapter", () => {
       // The replay is strictly ordered: a prompt sent while the rollback still
       // reads or cuts the history fails it.
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [{ id: prompted, time: { created: 1 }, text: "earlier", type: "user" }],
-          cursor: {},
-        }),
+        out("session.message.get", { sessionID: SESSION, messageID: prompted }),
+        replyData("session.message.get", { id: prompted, time: { created: 1 }, text: "earlier", type: "user" }),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
         replyData("session.revert.stage", { messageID: prompted, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3647,14 +3672,8 @@ describe("OpenCode2 adapter", () => {
               out("session.get", { sessionID: SESSION }),
               replyData("session.get", sessionInfo()),
               ...noOpenRequests,
-              out("message.list", "<any>"),
-              reply("message.list", {
-                data: [
-                  { id: second, time: { created: 2 }, text: "second", type: "user" },
-                  { id: first, time: { created: 1 }, text: "first", type: "user" },
-                ],
-                cursor: {},
-              }),
+              out("session.message.get", { sessionID: SESSION, messageID: second }),
+              replyData("session.message.get", { id: second, time: { created: 2 }, text: "second", type: "user" }),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: second,
@@ -3757,11 +3776,8 @@ describe("OpenCode2 adapter", () => {
     Effect.gen(function* () {
       const prompted = `msg_t3_turn_${SESSION}:attempt:earlier`;
       const { runtime, thread } = yield* resumed([
-        out("message.list", "<any>"),
-        reply("message.list", {
-          data: [{ id: prompted, time: { created: 1 }, text: "earlier", type: "user" }],
-          cursor: {},
-        }),
+        out("session.message.get", { sessionID: SESSION, messageID: prompted }),
+        replyData("session.message.get", { id: prompted, time: { created: 1 }, text: "earlier", type: "user" }),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
         reply("session.revert.stage", "<hang>"),
         // The stalled stage is cleared, which runs its empty execution.
@@ -3836,7 +3852,7 @@ describe("OpenCode2 adapter", () => {
           permissions: [
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
-            { action: "t3-code-thread_opencode2-adapter_fork_*", resource: "*", effect: "allow" },
+            { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
             { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),
@@ -3949,8 +3965,8 @@ describe("OpenCode2 adapter", () => {
     Effect.gen(function* () {
       const FORK = "ses_f1484db83ffeLGtrRCFimo1H0e";
       const { runtime, thread, first, second } = yield* continued([
-        out("message.list", "<any>"),
-        reply("message.list", continuedHistory),
+        out("session.message.get", { sessionID: SESSION, messageID: "msg_report" }),
+        replyData("session.message.get", continuedHistory.data[0]),
         // The replay fails on a fork without this cut.
         out("session.fork", { sessionID: SESSION, before: "msg_report" }),
         replyData("session.fork", sessionInfo({ id: FORK })),
@@ -3970,8 +3986,8 @@ describe("OpenCode2 adapter", () => {
   it.effect("rolls back before a continuation's report, so its answer leaves the history", () =>
     Effect.gen(function* () {
       const { runtime, thread, first, second } = yield* continued([
-        out("message.list", "<any>"),
-        reply("message.list", continuedHistory),
+        out("session.message.get", { sessionID: SESSION, messageID: "msg_report" }),
+        replyData("session.message.get", continuedHistory.data[0]),
         // The replay fails on a rollback that makes no cut here.
         out("session.revert.stage", { sessionID: SESSION, messageID: "msg_report", files: false }),
         replyData("session.revert.stage", { messageID: "msg_report", files: [] }),

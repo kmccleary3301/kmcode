@@ -389,7 +389,12 @@ import {
   ProviderConsumeResetCreditResult,
 } from "./providerUsageLimits.ts";
 import { UsagePricing, UsageReadError, UsageSummary, UsageSummaryInput } from "./usage.ts";
-import { ServerSettings, ServerSettingsError, ServerSettingsPatch } from "./settings.ts";
+import {
+  ServerSettings,
+  ServerSettingsError,
+  ServerSettingsPatch,
+  ServerSettingsUpdateResult,
+} from "./settings.ts";
 import {
   ScheduledTaskDeleteInput,
   ScheduledTaskDeleteResult,
@@ -882,8 +887,12 @@ const WsServerUpdateSettingsRpc = Rpc.make(WS_METHODS.serverUpdateSettings, {
   payload: Schema.Struct({
     patch: ServerSettingsPatch,
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
+    /** Opt-in: encode the reply as default-stripped sparse settings when `settingsDefaultsDigest` matches. */
+    sparseResult: Schema.optionalKey(Schema.Boolean),
+    /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
+    settingsDefaultsDigest: Schema.optionalKey(TrimmedNonEmptyString),
   }),
-  success: ServerSettings,
+  success: ServerSettingsUpdateResult,
   error: Schema.Union([ServerSettingsError, EnvironmentAuthorizationError]),
 });
 
@@ -2047,6 +2056,14 @@ const WsSubscribeTerminalMetadataRpc = Rpc.make(WS_METHODS.subscribeTerminalMeta
 
 export const WsSubscribeServerConfigRpc = Rpc.make(WS_METHODS.subscribeServerConfig, {
   payload: Schema.Struct({
+    /** Send only keybinding rules that differ from defaults when `keybindingsDefaultsDigest` matches. */
+    keybindingsOverridesOnly: Schema.optional(Schema.Boolean),
+    /** Compiled digest of client default keybindings; mismatches fall back to full keybindings. */
+    keybindingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
+    /** Strip default `ServerSettings` fields (`compactSnapshot` / `settingsPatched`) when `settingsDefaultsDigest` matches. */
+    sparseSettings: Schema.optional(Schema.Boolean),
+    /** Compiled digest of client default `ServerSettings`; mismatches fall back to full settings. */
+    settingsDefaultsDigest: Schema.optional(TrimmedNonEmptyString),
     /**
      * Whether this client understands `environmentThemesUpdated` events.
      * Already-shipped clients decode the stream against the old event union

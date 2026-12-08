@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleWelcomePayload,
@@ -11,6 +12,10 @@ import {
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
@@ -56,7 +61,6 @@ import { followStreamInEnvironment } from "./runtime.ts";
 import type { EnvironmentHostHealthObservation } from "../connection/presentation.ts";
 import {
   applyServerConfigProjection,
-  expandServerConfigStreamEvent,
   type ServerConfigProjection,
   withoutEnvironmentThemes,
 } from "./serverConfigProjection.ts";
@@ -371,6 +375,8 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 });
 
 export interface ServerConfigSubscriptionOptions {
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -449,6 +455,18 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     yield* runCachePersistence(persistence, persistPending).pipe(Effect.forkScoped);
 
     yield* subscribe(WS_METHODS.subscribeServerConfig, {
+      ...(subscription.keybindingsOverridesOnly === true
+        ? {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(subscription.sparseSettings === true
+        ? {
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
       ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
@@ -458,10 +476,7 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
     }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
-          const next = applyServerConfigProjection(
-            yield* SubscriptionRef.get(state),
-            expandServerConfigStreamEvent(event),
-          );
+          const next = applyServerConfigProjection(yield* SubscriptionRef.get(state), event);
           if (Option.isNone(next)) {
             return;
           }
@@ -643,6 +658,8 @@ export function createServerEnvironmentAtoms<R, E>(
      * keeps its own appearance settings, so it neither asks for the stream nor
      * receives the payload.
      */
+    readonly keybindingsOverridesOnly?: boolean;
+    readonly sparseSettings?: boolean;
     readonly environmentThemes?: boolean;
     /** Whether this surface renders quota from configured usage-limit sources. */
     readonly usageLimitSources?: boolean;
@@ -664,6 +681,8 @@ export function createServerEnvironmentAtoms<R, E>(
     runtime
       .atom(
         serverConfigStateChanges(environmentId, {
+          ...(options.keybindingsOverridesOnly === true ? { keybindingsOverridesOnly: true } : {}),
+          ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
           ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
           ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
           ...(options.hostPressure === true ? { hostPressure: true } : {}),
@@ -1016,6 +1035,21 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
+    execute: (input) => {
+      const requestSparse =
+        input.sparseResult ?? (options.sparseSettings === true ? true : undefined);
+      return request(
+        WS_METHODS.serverUpdateSettings,
+        requestSparse === true
+          ? {
+              ...input,
+              sparseResult: true,
+              settingsDefaultsDigest:
+                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
+          : input,
+      );
+    },
   });
   const modelRoles = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:model-roles",
@@ -1391,12 +1425,60 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (options.keybindingsOverridesOnly === true ? true : undefined);
+        return request(
+          WS_METHODS.serverUpsertKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     removeKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-keybinding",
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (options.keybindingsOverridesOnly === true ? true : undefined);
+        return request(
+          WS_METHODS.serverRemoveKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     updateSettings,
     testApertureConnection: createEnvironmentRpcCommand(runtime, {

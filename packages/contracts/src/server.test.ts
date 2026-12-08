@@ -14,7 +14,16 @@ import {
   ServerProviders,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import {
+  applyServerSettingsWirePatch,
+  decodeSparseServerSettings,
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettings,
+  ServerSettingsUpdateResult,
+} from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
@@ -350,5 +359,38 @@ describe("model capability profiles", () => {
       "effort",
     ]);
     expect(rebuilt[1]).toEqual(secondNext);
+  });
+});
+
+describe("sparse server settings", () => {
+  it("strips defaults and round-trips patches and sparse update replies", () => {
+    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
+    expect(encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS)).toEqual({});
+
+    const updated = Schema.decodeSync(ServerSettings)({
+      enableAssistantStreaming: false,
+      observability: { localTracingEnabled: true },
+    });
+    const sparse = encodeSparseServerSettings(updated);
+    expect(sparse).toEqual({
+      enableAssistantStreaming: false,
+      observability: { localTracingEnabled: true },
+    });
+    expect(decodeSparseServerSettings(sparse)).toEqual(updated);
+
+    const patch = diffServerSettingsWire(DEFAULT_SERVER_SETTINGS, updated);
+    expect(applyServerSettingsWirePatch(DEFAULT_SERVER_SETTINGS, patch)).toEqual(updated);
+
+    const resetPatch = diffServerSettingsWire(updated, DEFAULT_SERVER_SETTINGS);
+    expect(applyServerSettingsWirePatch(updated, resetPatch)).toEqual(DEFAULT_SERVER_SETTINGS);
+
+    const encodeUpdate = Schema.encodeSync(ServerSettingsUpdateResult);
+    const decodeUpdate = Schema.decodeUnknownSync(ServerSettingsUpdateResult);
+    const wire = encodeUpdate({ ...updated, sparseWire: true as const });
+    expect(wire).toEqual({
+      _tag: "SparseServerSettings",
+      settings: sparse,
+    });
+    expect(decodeUpdate(wire)).toEqual(updated);
   });
 });

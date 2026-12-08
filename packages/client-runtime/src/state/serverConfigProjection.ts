@@ -1,10 +1,12 @@
 import {
   applyServerProviderDeltas,
+  applyServerSettingsWirePatch,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
   type ServerConfig,
   type ServerConfigStreamEvent,
 } from "@t3tools/contracts";
+import { mergeWithDefaultKeybindings } from "@t3tools/shared/keybindings";
 import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 
@@ -78,13 +80,34 @@ export function reuseUnchanged<T>(previous: unknown, next: T): T {
   return (same ? previous : merged) as T;
 }
 
-/** Puts model option descriptors a server sent once, as profiles, back on each model. */
+/** Expands compact snapshots, keybinding overrides, capability profiles, and settings patches. */
 export function expandServerConfigStreamEvent(
   event: ServerConfigStreamEvent,
+  currentConfig?: Pick<ServerConfig, "settings">,
 ): ServerConfigStreamEvent {
   switch (event.type) {
-    case "compactSnapshot":
-      return { version: 1, type: "snapshot", config: expandCompactServerConfig(event.config) };
+    case "compactSnapshot": {
+      const expanded = expandCompactServerConfig(event.config);
+      return {
+        version: 1,
+        type: "snapshot",
+        config:
+          event.config.keybindingsOverridesOnly === true
+            ? { ...expanded, keybindings: mergeWithDefaultKeybindings(expanded.keybindings) }
+            : expanded,
+      };
+    }
+    case "keybindingsUpdated":
+      return event.payload.overridesOnly === true
+        ? {
+            version: 1,
+            type: "keybindingsUpdated",
+            payload: {
+              keybindings: mergeWithDefaultKeybindings(event.payload.keybindings),
+              issues: event.payload.issues,
+            },
+          }
+        : event;
     case "providerStatuses": {
       const { providers, modelCapabilityProfiles: profiles } = event.payload;
       return profiles === undefined
@@ -103,6 +126,16 @@ export function expandServerConfigStreamEvent(
             payload: { providers: expandProviderModelCapabilities(providers, profiles) },
           };
     }
+    case "settingsPatched":
+      return currentConfig === undefined
+        ? event
+        : {
+            version: 1,
+            type: "settingsUpdated",
+            payload: {
+              settings: applyServerSettingsWirePatch(currentConfig.settings, event.payload),
+            },
+          };
     default:
       return event;
   }
@@ -110,8 +143,9 @@ export function expandServerConfigStreamEvent(
 
 export function applyServerConfigProjection(
   current: Option.Option<ServerConfigProjection>,
-  event: ServerConfigStreamEvent,
+  rawEvent: ServerConfigStreamEvent,
 ): Option.Option<ServerConfigProjection> {
+  const event = expandServerConfigStreamEvent(rawEvent, Option.getOrUndefined(current)?.config);
   switch (event.type) {
     case "snapshot": {
       // Wire snapshots never contain published themes. Keep the previous set
@@ -146,7 +180,7 @@ export function applyServerConfigProjection(
       return Option.map(current, (projection) => ({
         config: {
           ...projection.config,
-          keybindings: event.payload.keybindings,
+          keybindings: reuseUnchanged(projection.config.keybindings, event.payload.keybindings),
           issues: event.payload.issues,
         },
         latestEvent: event,
@@ -208,8 +242,9 @@ export function applyServerConfigProjection(
         latestEvent: event,
         source: "live",
       }));
-    // Callers expand it into a `snapshot` first.
+    // Callers expand compact wire events first.
     case "compactSnapshot":
+    case "settingsPatched":
       return current;
   }
 }

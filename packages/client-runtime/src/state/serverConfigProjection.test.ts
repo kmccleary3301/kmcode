@@ -1,4 +1,11 @@
-import { ServerSettings, type ServerConfigStreamEvent } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  ServerSettings,
+  type ServerConfigStreamEvent,
+} from "@t3tools/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -54,6 +61,38 @@ describe("expandServerConfigStreamEvent", () => {
       version: 1,
       type: "providerStatusDeltas",
       payload: { providers: expected },
+    });
+  });
+});
+
+describe("expandServerConfigStreamEvent compact keybindings and sparse settings", () => {
+  it("hydrates keybindingsOverridesOnly and sparseSettings on compactSnapshot and patches", () => {
+    const customSettings = decodeSettings({ enableAssistantStreaming: false });
+    const snapshot = expandServerConfigStreamEvent({
+      version: 1,
+      type: "compactSnapshot",
+      config: {
+        providers: [],
+        keybindings: [],
+        keybindingsOverridesOnly: true,
+        sparseSettings: encodeSparseServerSettings(customSettings),
+      },
+    } as unknown as ServerConfigStreamEvent);
+    expect(snapshot.type).toBe("snapshot");
+    if (snapshot.type === "snapshot") {
+      expect(snapshot.config.keybindings).toEqual(DEFAULT_RESOLVED_KEYBINDINGS);
+      expect(snapshot.config.settings).toEqual(customSettings);
+    }
+
+    const patch = diffServerSettingsWire(customSettings, DEFAULT_SERVER_SETTINGS);
+    const patched = expandServerConfigStreamEvent(
+      { version: 1, type: "settingsPatched", payload: patch },
+      { settings: customSettings },
+    );
+    expect(patched).toEqual({
+      version: 1,
+      type: "settingsUpdated",
+      payload: { settings: DEFAULT_SERVER_SETTINGS },
     });
   });
 });

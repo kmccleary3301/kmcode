@@ -29,6 +29,8 @@ import { environmentSession } from "./session";
 // before caching, so following all of them costs a few KB per environment.
 export const serverEnvironment = createServerEnvironmentAtoms(connectionAtomRuntime, {
   initialConfigValueAtom: environmentSession.initialConfigValueAtom,
+  keybindingsOverridesOnly: true,
+  sparseSettings: true,
   environmentThemes: true,
   usageLimitSources: true,
   usageLimitsCommand: true,

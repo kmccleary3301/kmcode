@@ -1,4 +1,8 @@
-import type { OrchestrationV2Run, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import type {
+  OrchestrationV2Run,
+  OrchestrationV2TurnItem,
+  ScheduledTaskId,
+} from "@t3tools/contracts";
 
 type BoundaryRun = Pick<
   OrchestrationV2Run,
@@ -7,10 +11,17 @@ type BoundaryRun = Pick<
 
 /** A fresh-session schedule is a side conversation, not the thread's boundary. */
 export function isScheduledFreshRun(
-  run: BoundaryRun,
+  run: Pick<OrchestrationV2Run, "id" | "freshContext" | "userMessageId">,
   turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
 ): boolean {
-  if (run.freshContext !== true) return false;
+  return run.freshContext === true && scheduledRunTaskId(run, turnItems) !== undefined;
+}
+
+/** The schedule that sent the run's prompt, when one did. */
+export function scheduledRunTaskId(
+  run: Pick<OrchestrationV2Run, "id" | "userMessageId">,
+  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+): ScheduledTaskId | undefined {
   let prompt: Extract<OrchestrationV2TurnItem, { type: "user_message" }> | undefined;
   for (const item of turnItems) {
     if (item.type !== "user_message") continue;
@@ -20,7 +31,7 @@ export function isScheduledFreshRun(
       prompt = item;
     }
   }
-  return prompt?.scheduledTaskId !== undefined;
+  return prompt?.scheduledTaskId;
 }
 
 /** Ordinal of the latest started, non-scheduled fresh-context run. */

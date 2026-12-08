@@ -287,15 +287,30 @@ export function continuationFailedBeforePrompt(
   );
 }
 
+export function neverStarted(
+  run: Pick<OrchestrationV2Run, "startedAt" | "restartContinuationOfRunId">,
+): boolean {
+  return run.startedAt === null && run.restartContinuationOfRunId === undefined;
+}
+
 /** Restart-cancelled runs that never started do not replace the latest request for output. */
 export function cancelledBeforeStart(
   run: Pick<OrchestrationV2Run, "status" | "startedAt" | "restartContinuationOfRunId">,
 ): boolean {
-  return (
-    run.status === "cancelled" &&
-    run.startedAt === null &&
-    run.restartContinuationOfRunId === undefined
-  );
+  return run.status === "cancelled" && neverStarted(run);
+}
+
+export function latestRestartContinuation(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  run: OrchestrationV2Run,
+): OrchestrationV2Run {
+  let current = run;
+  for (let hops = 0; hops < runs.length; hops++) {
+    const next = runs.find((candidate) => candidate.restartContinuationOfRunId === current.id);
+    if (next === undefined) break;
+    current = next;
+  }
+  return current;
 }
 
 const CONTINUATION_START_RETRY_DELAYS_MS = [60_000, 180_000];

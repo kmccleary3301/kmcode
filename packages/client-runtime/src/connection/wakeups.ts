@@ -24,9 +24,10 @@ export function resetsRetryBackoff(reason: ConnectionWakeup): boolean {
   return isApplicationActiveWakeup(reason) || reason === "network-changed";
 }
 
-// A long resume replaces the session, and the new session subscribes on its own.
+// A mobile resume leaves freshness to the supervisor's probe: a socket that answers it has
+// delivered every earlier update, and a socket that fails it is replaced, which resubscribes.
 export function shouldResubscribeAfterWakeup(reason: ConnectionWakeup): boolean {
-  return reason === "application-active" || reason === "application-active-probe";
+  return reason === "application-active";
 }
 
 export class ConnectionWakeups extends Context.Service<

@@ -10,7 +10,7 @@ import type {
 import { Atom } from "effect/reactivity";
 
 import type { EnvironmentThreadShell } from "./models.ts";
-import { presentThreadShell } from "./models.ts";
+import { presentThreadShell, threadRuntimeIsActive } from "./models.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import {
   arrayElementsEqual,
@@ -20,6 +20,7 @@ import {
   threadKey,
   threadRefsEqual,
 } from "./entities.ts";
+import { sameData } from "./sameData.ts";
 
 const EMPTY_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = Object.freeze([]);
 const EMPTY_SCOPED_THREAD_REFS: ReadonlyArray<ScopedThreadRef> = Object.freeze([]);
@@ -28,6 +29,78 @@ const EMPTY_THREAD_REFS_BY_PROJECT: ReadonlyMap<
   ProjectId,
   ReadonlyArray<ScopedThreadRef>
 > = new Map();
+
+// Quiet shells hold through recorded opens (which only rank search, read from live
+// shells) and, while a run streams, through timestamps, item counts and latest message.
+// Only the zero crossing of the counts says whether a running thread has started. Once
+// the run stops every other field counts again, so snooze wakes and failure times update.
+export function sameQuietThreadShell(
+  previous: EnvironmentThreadShell,
+  next: EnvironmentThreadShell,
+): boolean {
+  if (previous === next) return true;
+  if (previous.environmentId !== next.environmentId) {
+    return false;
+  }
+  const before = previous.source;
+  const after = next.source;
+  if (!threadRuntimeIsActive(next.runtime)) {
+    return sameData({ ...before, opens: after.opens }, after);
+  }
+  return (
+    before.itemCount > 0 === after.itemCount > 0 &&
+    before.visibleItemCount > 0 === after.visibleItemCount > 0 &&
+    sameData(
+      {
+        ...before,
+        opens: after.opens,
+        updatedAt: after.updatedAt,
+        itemCount: after.itemCount,
+        visibleItemCount: after.visibleItemCount,
+        latestVisibleMessage: after.latestVisibleMessage,
+      },
+      after,
+    )
+  );
+}
+
+function retainQuietShells(
+  previous: ReadonlyArray<EnvironmentThreadShell>,
+  next: ReadonlyArray<EnvironmentThreadShell>,
+): ReadonlyArray<EnvironmentThreadShell> {
+  if (previous.length === 0) return next;
+  let previousByKey: Map<string, EnvironmentThreadShell> | undefined;
+  let retained: EnvironmentThreadShell[] | undefined;
+  for (let index = 0; index < next.length; index += 1) {
+    const shell = next[index]!;
+    let held = previous[index];
+    if (
+      held === undefined ||
+      held.id !== shell.id ||
+      held.environmentId !== shell.environmentId
+    ) {
+      if (previousByKey === undefined) {
+        previousByKey = new Map(
+          previous.map((item) => [
+            threadKey({ environmentId: item.environmentId, threadId: item.id }),
+            item,
+          ]),
+        );
+      }
+      held = previousByKey.get(
+        threadKey({ environmentId: shell.environmentId, threadId: shell.id }),
+      );
+    }
+    const candidate =
+      held !== undefined && held !== shell && sameQuietThreadShell(held, shell) ? held : shell;
+    if (candidate !== shell) {
+      retained ??= next.slice(0, index);
+    }
+    retained?.push(candidate);
+  }
+  const result = retained ?? next;
+  return arrayElementsEqual(previous, result) ? previous : result;
+}
 
 /** Hides a departed source only when its continuation is also listed. */
 export function movedThreadCopyKeys(
@@ -169,6 +242,20 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-thread-shell:${key}`));
   });
 
+  // Keeps the previous shell while only recorded opens or (during a run) streaming
+  // ticks changed; anything that needs live opens or counts reads threadShellAtom.
+  const quietThreadShellAtomFamily = Atom.family((key: string) => {
+    let previous: EnvironmentThreadShell | null = null;
+    return Atom.make((get) => {
+      const next = get(threadShellAtomFamily(key));
+      if (previous !== null && next !== null && sameQuietThreadShell(previous, next)) {
+        return previous;
+      }
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-quiet-thread-shell:${key}`));
+  });
+
   const threadShellsForProjectRefsAtomFamily = Atom.family((key: string) => {
     const projectRefs = parseProjectRefCollectionKey(key);
     let previous: ReadonlyArray<EnvironmentThreadShell> = [];
@@ -230,8 +317,17 @@ export function createEnvironmentThreadShellAtoms(input: {
     return previousThreadShells;
   }).pipe(Atom.withLabel("environment-thread-shell-list"));
 
-  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
-  const navigationThreadShellsAtom = Atom.make((get) => {
+  let previousQuietThreadShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const quietThreadShellsAtom = Atom.make((get) => {
+    const next = retainQuietShells(previousQuietThreadShells, get(threadShellsAtom));
+    previousQuietThreadShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-quiet-thread-shell-list"));
+
+  // Lists that arrange threads read navigationThreadShellsAtom; search paths read
+  // liveNavigationThreadShellsAtom so open recency stays current while searching.
+  let previousLiveNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const liveNavigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
     for (const environmentId of enabledEnvironmentIds(get(input.catalogValueAtom))) {
       for (const thread of get(environmentThreadsAtom(environmentId))) {
@@ -240,7 +336,18 @@ export function createEnvironmentThreadShellAtoms(input: {
         next.push(scopedThread(environmentId, thread));
       }
     }
-    if (arrayElementsEqual(previousNavigationShells, next)) return previousNavigationShells;
+    if (arrayElementsEqual(previousLiveNavigationShells, next)) {
+      return previousLiveNavigationShells;
+    }
+    previousLiveNavigationShells = next;
+    return next;
+  }).pipe(Atom.withLabel("environment-live-navigation-thread-shells"));
+
+  // Like quietThreadShellAtom, a row keeps its shell through recorded opens and a running
+  // thread's streaming ticks, so those leave the array and its lists alone.
+  let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
+  const navigationThreadShellsAtom = Atom.make((get) => {
+    const next = retainQuietShells(previousNavigationShells, get(liveNavigationThreadShellsAtom));
     previousNavigationShells = next;
     return next;
   }).pipe(Atom.withLabel("environment-navigation-thread-shells"));
@@ -252,9 +359,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     environmentThreadRefsByProjectAtom,
     threadRefsAtom,
     threadShellsAtom,
+    quietThreadShellsAtom,
+    liveNavigationThreadShellsAtom,
     navigationThreadShellsAtom,
     threadShellsForProjectRefsAtom: (refs: ReadonlyArray<ScopedProjectRef>) =>
       threadShellsForProjectRefsAtomFamily(projectRefCollectionKey(refs)),
     threadShellAtom: (ref: ScopedThreadRef) => threadShellAtomFamily(threadKey(ref)),
+    quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
   };
 }

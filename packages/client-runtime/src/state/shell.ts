@@ -25,7 +25,11 @@ import { runCachePersistence } from "./cachePersistence.ts";
 import { subscribeDynamic } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import * as ShellSnapshotLoader from "./shellSnapshotHttp.ts";
-import { applyShellStreamEvent, mergeShellSnapshotProjects } from "./shellReducer.ts";
+import {
+  applyShellStreamEvent,
+  mergeShellSnapshotProjects,
+  reuseUnchangedThreadShells,
+} from "./shellReducer.ts";
 import { type EnvironmentCatalogState, enabledEnvironmentIds } from "./connections.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 
@@ -115,29 +119,35 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
 
   yield* runCachePersistence(persistence, persist).pipe(Effect.forkScoped);
 
+  // Every supervisor stage lands in one of these, and each publish wakes every reader of the
+  // shell, so a stage that changes nothing here publishes nothing.
   const setDisconnected = Ref.set(awaitingCompletion, false).pipe(
     Effect.andThen(
-      SubscriptionRef.update(state, (current) => ({
-        ...current,
-        status: shellStatusForSnapshot(current.snapshot),
-      })),
+      SubscriptionRef.updateSome(state, (current) => {
+        const status = shellStatusForSnapshot(current.snapshot);
+        return current.status === status ? Option.none() : Option.some({ ...current, status });
+      }),
     ),
     Effect.andThen(flushLiveShellSnapshot.pipe(Effect.forkScoped)),
     Effect.asVoid,
   );
-  const setSynchronizing = SubscriptionRef.update(state, (current) => ({
-    ...current,
-    status: "synchronizing" as const,
-    error: Option.none(),
-  }));
-  const setReady = SubscriptionRef.update(state, (current) =>
-    current.status === "live"
-      ? current
-      : {
+  const setSynchronizing = SubscriptionRef.updateSome(state, (current) =>
+    current.status === "synchronizing" && Option.isNone(current.error)
+      ? Option.none()
+      : Option.some({
           ...current,
           status: "synchronizing" as const,
           error: Option.none(),
-        },
+        }),
+  );
+  const setReady = SubscriptionRef.updateSome(state, (current) =>
+    current.status === "live" || (current.status === "synchronizing" && Option.isNone(current.error))
+      ? Option.none()
+      : Option.some({
+          ...current,
+          status: "synchronizing" as const,
+          error: Option.none(),
+        }),
   );
   const setStreamError = (error: unknown) =>
     Ref.set(awaitingCompletion, false).pipe(
@@ -177,7 +187,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         item.kind === "snapshot"
           ? mergeShellSnapshotProjects(
               Option.getOrNull(next.snapshot),
-              item.snapshot,
+              item.resolvedRepositoryIdentityRoots === undefined
+                ? reuseUnchangedThreadShells(Option.getOrNull(next.snapshot), item.snapshot)
+                : item.snapshot,
               item.resolvedRepositoryIdentityRoots === undefined
                 ? undefined
                 : {

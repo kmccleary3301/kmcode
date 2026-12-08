@@ -24,6 +24,7 @@ import {
   resolveThreadProviderStack,
   resolveThreadWorkingStartedAt,
 } from "./models.ts";
+import { workingDurationShownMs } from "./models.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { derivePendingThreadRequests } from "./threadRequests.ts";
@@ -68,6 +69,17 @@ describe("scoped entity keys", () => {
 });
 
 describe("V2 client presentation", () => {
+  it("quantizes workingDurationShownMs to whole seconds then whole minutes", () => {
+    expect(workingDurationShownMs(-1_000)).toBe(0);
+    expect(workingDurationShownMs(0)).toBe(0);
+    expect(workingDurationShownMs(999)).toBe(0);
+    expect(workingDurationShownMs(1_000)).toBe(1_000);
+    expect(workingDurationShownMs(59_999)).toBe(59_000);
+    expect(workingDurationShownMs(60_000)).toBe(60_000);
+    expect(workingDurationShownMs(119_999)).toBe(60_000);
+    expect(workingDurationShownMs(120_000)).toBe(120_000);
+  });
+
   it("presents shell timestamps and status without constructing V1 state", () => {
     const shell = presentThreadShell(environmentId, v2ThreadShell);
     expect(shell.environmentId).toBe(environmentId);

@@ -53,6 +53,7 @@ import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AssistantCitationChip } from "../chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { FileTagChipContent } from "../chat/FileTagChip";
+import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { GitHubIcon } from "../Icons";
 import {
   resolveExternalWebLinkHost,
@@ -892,6 +893,10 @@ export function MarkdownAnchor({
       : null;
     const isSameDocumentLink = href?.startsWith("#") ?? false;
     const onClick = props.onClick;
+    const onPointerEnter = props.onPointerEnter;
+    const onFocus = props.onFocus;
+    const preloadLinkedPanel =
+      pullRequestPreviewTarget !== null ? preloadPullRequestDetailPanel : undefined;
     const canOpenInPreview =
       canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
     const link = (
@@ -902,6 +907,22 @@ export function MarkdownAnchor({
         href={href}
         target={isSameDocumentLink ? undefined : "_blank"}
         rel={isSameDocumentLink ? undefined : "noopener noreferrer"}
+        onPointerEnter={
+          preloadLinkedPanel
+            ? (event) => {
+                onPointerEnter?.(event);
+                preloadLinkedPanel();
+              }
+            : onPointerEnter
+        }
+        onFocus={
+          preloadLinkedPanel
+            ? (event) => {
+                onFocus?.(event);
+                preloadLinkedPanel();
+              }
+            : onFocus
+        }
         onClick={(event) => {
           onClick?.(event);
           if (isSameDocumentLink && href) {

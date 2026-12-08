@@ -7,6 +7,7 @@ import type { ThreadPanelPresentation } from "../../rightPanelLayout";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { Toggle } from "../ui/toggle";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { preloadThreadTerminalDrawer } from "./rightPanelSurfacePreload";
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
@@ -89,6 +90,8 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
             <Toggle
               className="shrink-0 [-webkit-app-region:no-drag]"
               pressed={terminalOpen}
+              onPointerEnter={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
+              onFocus={terminalAvailable ? preloadThreadTerminalDrawer : undefined}
               onPressedChange={onToggleTerminal}
               aria-label="Toggle terminal drawer"
               variant="ghost"

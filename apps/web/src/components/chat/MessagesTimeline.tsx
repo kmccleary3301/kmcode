@@ -78,7 +78,9 @@ import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import {
   createContext,
+  lazy,
   memo,
+  Suspense,
   use,
   useCallback,
   useEffect,
@@ -93,8 +95,6 @@ import {
   type Ref,
 } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { FileDiff } from "@pierre/diffs/react";
-import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import {
   type TimelineEntry,
   providerErrorPresentation,
@@ -122,12 +122,6 @@ import {
   isVideoAttachment,
   type TurnDiffSummary,
 } from "../../types";
-import {
-  getRenderablePatch,
-  resolveDiffThemeName,
-  resolveFileDiffPath,
-} from "../../lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
 import { compileKmMarkdownSnapshot, useKmMarkdownRenderConfig } from "../markdown/markdownRuntime";
 import { ChatMarkdownAssetImage } from "../markdown/MarkdownMedia";
@@ -348,15 +342,20 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 
-import { SkillChipIcon, SkillInlineText } from "./SkillInlineText";
+import { SkillChipIcon } from "./SkillInlineText";
 import * as DateTime from "effect/DateTime";
 import { BottomStickScrollArea } from "../ui/bottom-stick";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
-import {
-  buildReviewCommentRenderablePatch,
-  formatReviewCommentFence,
-  type ReviewCommentContext,
-} from "../../reviewCommentContext";
+import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
+import type { ReviewCommentContext } from "../../reviewCommentContext";
+
+const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
+const LazyUserMessageReviewCommentCard = lazy(() =>
+  trackRequiredChunkLoad(loadUserMessageReviewCommentCard),
+);
+function preloadUserMessageReviewCommentCard(): void {
+  preloadChunk(loadUserMessageReviewCommentCard);
+}
 
 // ---------------------------------------------------------------------------
 // Context — shared state consumed by every row component via Context.
@@ -5917,8 +5916,10 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
             kind={isPullRequest ? PULL_REQUEST_CHIP_KINDS[pullRequestState] : "review-comment"}
             icon={isPullRequest ? <PullRequestGlyph.pullRequest /> : <MessageCircleIcon />}
             label={label}
+            onPreload={preloadUserMessageReviewCommentCard}
           >
-            <UserMessageReviewCommentCard
+            <Suspense fallback={null}>
+              <UserMessageReviewCommentCard
               comment={{
                 id: record.contextId,
                 sectionId: record.sectionId,
@@ -5934,7 +5935,8 @@ const userMessageContextPresentationRegistry = createContextPresentationRegistry
                   : {}),
                 ...(record.pullRequest !== undefined ? { pullRequest: record.pullRequest } : {}),
               }}
-            />
+              />
+            </Suspense>
           </UserMessageContextPopover>
         );
       },
@@ -6110,58 +6112,15 @@ const UserMessageBody = memo(function UserMessageBody(props: {
 
 function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
   const ctx = use(TimelineRowCtx);
-  const fenceLanguage = comment.fenceLanguage ?? "diff";
-  const renderablePatch = getRenderablePatch(
-    buildReviewCommentRenderablePatch(comment),
-    `review-comment:${comment.id}`,
-  );
-
   return (
-    <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
-      <div className="space-y-1">
-        <div className="text-xs font-medium text-foreground">
-          {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
-        </div>
-        <div className="text-2xs text-muted-foreground">
-          {comment.sectionTitle} · {comment.rangeLabel}
-        </div>
-      </div>
-      {comment.text.length > 0 && (
-        <div className="whitespace-pre-wrap wrap-break-word text-sm">
-          <SkillInlineText text={comment.text} skills={ctx.skills} />
-        </div>
-      )}
-      {fenceLanguage !== "diff" && comment.diff.trim().length > 0 && (
-        <ChatMarkdown
-          text={formatReviewCommentFence(fenceLanguage, comment.diff)}
-          cwd={ctx.markdownCwd}
-          threadRef={ctx.threadRef ?? undefined}
-          skills={ctx.skills}
-          className="text-foreground"
-        />
-      )}
-      {renderablePatch?.kind === "files" && (
-        <DiffWorkerPoolProvider>
-          {renderablePatch.files.map((fileDiff) => (
-            <FileDiff
-              key={resolveFileDiffPath(fileDiff)}
-              fileDiff={fileDiff}
-              options={{
-                collapsed: false,
-                diffStyle: "unified",
-                theme: resolveDiffThemeName(ctx.resolvedTheme),
-                preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              }}
-            />
-          ))}
-        </DiffWorkerPoolProvider>
-      )}
-      {renderablePatch?.kind === "raw" && (
-        <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">
-          {renderablePatch.text}
-        </pre>
-      )}
-    </div>
+    <LazyUserMessageReviewCommentCard
+      comment={comment}
+      workspaceRoot={ctx.workspaceRoot}
+      markdownCwd={ctx.markdownCwd}
+      threadRef={ctx.threadRef}
+      skills={ctx.skills}
+      resolvedTheme={ctx.resolvedTheme}
+    />
   );
 }
 

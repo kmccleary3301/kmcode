@@ -16,6 +16,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { findProjectForChangeRequest, useOpenPrLink } from "~/lib/openPullRequestLink";
+import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
@@ -150,6 +151,8 @@ function LinkRow({
       )}
       <a
         href={link.url}
+        onPointerEnter={preloadPullRequestDetailPanel}
+        onFocus={preloadPullRequestDetailPanel}
         onClick={(event) => openPrLink(event, link.url, threadRef)}
         className="flex min-w-0 flex-1"
       >

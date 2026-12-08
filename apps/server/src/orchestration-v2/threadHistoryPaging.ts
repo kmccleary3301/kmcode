@@ -319,7 +319,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly olderRowsBeforeItems?: boolean | undefined;
   readonly prefix?: ThreadHistoryPrefix | undefined;
 }): SelectTimelinePageResult<Row> {
-  const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
+  const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const maxRawTurns = policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
   const end = Math.min(Math.max(input.exclusiveEndIndex, 0), input.items.length);

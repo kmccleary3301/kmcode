@@ -335,7 +335,10 @@ it("keeps worktree and pending requests stable during output updates, then refle
 
 it("keeps quiet thread structure stable through streamed text, visit marks, and recorded opens", () => {
   const later = DateTime.add(v2Now, { seconds: 5 });
-  const assistantItem: OrchestrationV2ThreadProjection["turnItems"][number] = {
+  const assistantItem: Extract<
+    OrchestrationV2ThreadProjection["turnItems"][number],
+    { readonly type: "assistant_message" }
+  > = {
     id: TurnItemId.make("assistant-stream"),
     threadId: v2Projection.thread.id,
     runId: null,
@@ -351,9 +354,9 @@ it("keeps quiet thread structure stable through streamed text, visit marks, and 
     completedAt: null,
     updatedAt: v2Now,
     type: "assistant_message",
+    messageId: MessageId.make("assistant-stream-msg"),
     text: "hel",
     streaming: true,
-    citations: [],
   };
   const withAssistant = (
     item: typeof assistantItem,
@@ -383,7 +386,6 @@ it("keeps quiet thread structure stable through streamed text, visit marks, and 
   const reopened = withAssistant(assistantItem, {
     opens: {
       openedAt: 2_000,
-      scoredAt: 2_000,
       score: 1.9,
       picks: [{ query: "bench", at: 2_000 }],
     },

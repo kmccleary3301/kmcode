@@ -1,4 +1,9 @@
-import { MessageId, ThreadId, TurnItemId, type OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts";
+import {
+  MessageId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -26,12 +31,15 @@ function userRow(threadId: string, id: string, text: string): OrchestrationV2Pro
       parentItemId: null,
       ordinal: 1,
       status: "completed",
+      title: null,
       messageId: MessageId.make(`msg-${id}`),
       text,
       attachments: [],
       createdBy: "user",
+      creationSource: "web",
       inputIntent: "turn_start",
       startedAt: NOW,
+      completedAt: NOW,
       updatedAt: NOW,
     },
   };

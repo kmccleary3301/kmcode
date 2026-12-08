@@ -38,8 +38,10 @@ describe("useEndFollow", () => {
   });
 
   it("detaches live follow when dragging upward scrolls away from end, and releases pointer hold via window capture", () => {
-    let attachedRefHandle: { current: boolean } | null = null;
-    let scrollerEl: HTMLDivElement | null = null;
+    const handle: {
+      attachedRef: { current: boolean } | null;
+      scroller: HTMLDivElement | null;
+    } = { attachedRef: null, scroller: null };
 
     function Harness() {
       const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
@@ -50,9 +52,9 @@ describe("useEndFollow", () => {
         follows: true,
         live: true,
       });
-      attachedRefHandle = attachedRef;
+      handle.attachedRef = attachedRef;
       useEffect(() => {
-        scrollerEl = scroller;
+        handle.scroller = scroller;
       }, [scroller]);
       return (
         <div ref={setScroller}>
@@ -67,8 +69,8 @@ describe("useEndFollow", () => {
       root.render(<Harness />);
     });
 
-    if (scrollerEl === null) throw new Error("Expected scroller element to mount");
-    const scroller: HTMLDivElement = scrollerEl;
+    if (handle.scroller === null) throw new Error("Expected scroller element to mount");
+    const scroller: HTMLDivElement = handle.scroller;
     let scrollTopValue = 800;
     Object.defineProperty(scroller, "scrollHeight", { value: 1200, configurable: true });
     Object.defineProperty(scroller, "clientHeight", { value: 400, configurable: true });
@@ -84,7 +86,7 @@ describe("useEndFollow", () => {
     act(() => {
       scroller.dispatchEvent(new Event("scroll"));
     });
-    expect(attachedRefHandle?.current).toBe(true);
+    expect(handle.attachedRef?.current).toBe(true);
 
     // Start dragging upward to select text past the top edge.
     act(() => {
@@ -92,7 +94,7 @@ describe("useEndFollow", () => {
       scrollTopValue = 650;
       scroller.dispatchEvent(new Event("scroll"));
     });
-    expect(attachedRefHandle?.current).toBe(false);
+    expect(handle.attachedRef?.current).toBe(false);
 
     // Re-attach by returning to end; a child stopping propagation on pointerup must still release pointerHeld.
     const child = document.createElement("div");
@@ -103,7 +105,7 @@ describe("useEndFollow", () => {
       scrollTopValue = 800;
       scroller.dispatchEvent(new Event("scroll"));
     });
-    expect(attachedRefHandle?.current).toBe(true);
+    expect(handle.attachedRef?.current).toBe(true);
 
     act(() => {
       scroller.dispatchEvent(new Event("pointerdown", { bubbles: true }));
@@ -117,7 +119,7 @@ describe("useEndFollow", () => {
         scroller.dispatchEvent(new Event("scroll"));
       });
       // Since pointerHeld was properly cleared on capture pointerup, endFollow pins back to end.
-      expect(attachedRefHandle?.current).toBe(true);
+      expect(handle.attachedRef?.current).toBe(true);
       expect(scrollTopValue).toBe(800);
     } finally {
       nowSpy.mockRestore();

@@ -1,8 +1,5 @@
 import * as Option from "effect/Option";
-import type {
-  EnvironmentThreadShell,
-  ThreadStructure,
-} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell, ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import {
   latestUnheldRun,

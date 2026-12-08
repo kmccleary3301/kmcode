@@ -89,6 +89,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   RuntimeMode,
   TerminalOpenInput,
+  type OrchestrationV2ProjectedTurnItem,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
@@ -206,6 +207,7 @@ import {
   derivePendingUserInputs,
   derivePhase,
   deriveTimelineEntriesFromVisibleTurnItems,
+  type TimelineEntry,
   type WorkLogEntry,
   selectHandoffImageResources,
   deriveActiveWorkStartedAt,
@@ -1662,8 +1664,7 @@ function createPromptHistoryReader(input: {
     const history =
       threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
     const rows =
-      threadRef &&
-      appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(threadRef));
+      threadRef && appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(threadRef));
     // A completed page can reach the store before React commits its timeline entries.
     const currentEntries =
       rows === null || rows === renderedRows
@@ -4205,8 +4206,7 @@ export default function ChatView(props: ChatViewProps) {
       ),
     [feedbackSubmissions],
   );
-  const rememberedServerTimeline =
-    peekRememberedThreadTimeline<ReadonlyArray<TimelineEntry>>(activeThreadKey);
+  const rememberedServerTimeline = peekRememberedThreadTimeline<TimelineEntry[]>(activeThreadKey);
   const serverTimelineEntries = useIncrementalTimelineEntries(
     activeThreadKey,
     {
@@ -4222,7 +4222,7 @@ export default function ChatView(props: ChatViewProps) {
             plans: serverProjection.plans,
           }),
     },
-    rememberedServerTimeline?.entries ?? null,
+    rememberedServerTimeline,
   );
   const draftTimelineEntries = useMemo(
     () =>

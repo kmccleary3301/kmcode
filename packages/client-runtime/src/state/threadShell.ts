@@ -74,11 +74,7 @@ function retainQuietShells(
   for (let index = 0; index < next.length; index += 1) {
     const shell = next[index]!;
     let held = previous[index];
-    if (
-      held === undefined ||
-      held.id !== shell.id ||
-      held.environmentId !== shell.environmentId
-    ) {
+    if (held === undefined || held.id !== shell.id || held.environmentId !== shell.environmentId) {
       if (previousByKey === undefined) {
         previousByKey = new Map(
           previous.map((item) => [

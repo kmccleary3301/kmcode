@@ -8895,7 +8895,9 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                       row.sourceItemId === oldestVisible.sourceItemId,
                   );
             const hasOlderTimelineRows = oldestVisibleIndex > 0;
-            const beforeVisible = hasOlderTimelineRows ? candidates.slice(0, oldestVisibleIndex) : [];
+            const beforeVisible = hasOlderTimelineRows
+              ? candidates.slice(0, oldestVisibleIndex)
+              : [];
             const olderTimelinePrefix: ThreadHistoryPrefix | undefined = hasOlderTimelineRows
               ? {
                   hasUserTurn: beforeVisible.some((row) => isThreadHistoryUserTurn(row.item)),

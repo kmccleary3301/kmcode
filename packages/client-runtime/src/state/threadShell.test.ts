@@ -14,8 +14,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
-import { v2Now,
-  v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
+import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
 import { createEnvironmentThreadShellAtoms, movedThreadCopyKeys } from "./threadShell.ts";
 
@@ -327,7 +326,11 @@ describe("v2 thread shell lists", () => {
 
   it("keeps quiet and navigation shells stable through recorded opens while updating live shells", () => {
     const harness = makeHarness();
-    const idle: OrchestrationV2ThreadShell = { ...v2ThreadShell, status: "idle", activeRunId: null };
+    const idle: OrchestrationV2ThreadShell = {
+      ...v2ThreadShell,
+      status: "idle",
+      activeRunId: null,
+    };
     const ref = { environmentId, threadId: idle.id };
     const setThread = (thread: OrchestrationV2ThreadShell, sequence: number) =>
       harness.registry.set(harness.snapshotAtom(environmentId), {
@@ -371,7 +374,6 @@ describe("v2 thread shell lists", () => {
         ...idle,
         opens: {
           openedAt: 2_000,
-          scoredAt: 2_000,
           score: 1.9,
           picks: [{ query: "perf", at: 2_000 }],
         },

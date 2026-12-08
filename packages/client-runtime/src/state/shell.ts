@@ -141,7 +141,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         }),
   );
   const setReady = SubscriptionRef.updateSome(state, (current) =>
-    current.status === "live" || (current.status === "synchronizing" && Option.isNone(current.error))
+    current.status === "live" ||
+    (current.status === "synchronizing" && Option.isNone(current.error))
       ? Option.none()
       : Option.some({
           ...current,

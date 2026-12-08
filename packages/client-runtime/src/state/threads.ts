@@ -768,28 +768,23 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       let fetchCursor = requestCursor;
       let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
       const failLoad = (message: string) =>
-        SubscriptionRef.modify(
-          state,
-          (latest): readonly [boolean, EnvironmentThreadState] => {
-            const active =
-              isActiveHistoryRequest(requestId, latest.history) &&
-              (directTarget ||
-                (fetchCursor !== null &&
-                  isActiveHistoryRequestCursor(fetchCursor, latest.history)));
-            if (!active) return [false, latest];
-            const history = clearHistoryRequestLoading(requestId, latest.history);
-            return [
-              true,
-              {
-                ...latest,
-                history: { ...history, error: message },
-              },
-            ];
-          },
-        ).pipe(
-          Effect.map(
-            (stillCurrent): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
-              stillCurrent ? { _tag: "error", message } : { _tag: "noop" },
+        SubscriptionRef.modify(state, (latest): readonly [boolean, EnvironmentThreadState] => {
+          const active =
+            isActiveHistoryRequest(requestId, latest.history) &&
+            (directTarget ||
+              (fetchCursor !== null && isActiveHistoryRequestCursor(fetchCursor, latest.history)));
+          if (!active) return [false, latest];
+          const history = clearHistoryRequestLoading(requestId, latest.history);
+          return [
+            true,
+            {
+              ...latest,
+              history: { ...history, error: message },
+            },
+          ];
+        }).pipe(
+          Effect.map((stillCurrent): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
+            stillCurrent ? { _tag: "error", message } : { _tag: "noop" },
           ),
         );
 

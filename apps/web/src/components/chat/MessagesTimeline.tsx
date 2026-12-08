@@ -1168,7 +1168,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   );
   const rawRows = useMemo(() => {
     const previous = rowsProjectionRef.current;
-    if (previous !== null && previous.threadKey !== listIdentityKey && previous.entries.length > 0) {
+    if (
+      previous !== null &&
+      previous.threadKey !== listIdentityKey &&
+      previous.entries.length > 0
+    ) {
       rowsProjectionCacheRef.current.set(previous.entries, {
         threadKey: previous.threadKey,
         workspaceRoot: previous.workspaceRoot,
@@ -1688,10 +1692,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   }, [cancelContentOverflowFrame, measureContentOverflow, onContentOverflowChange, rows.length]);
 
   const historyAutoLoadSuppressed =
-    restoringThreadPosition ||
-    findActive ||
-    citationPositioning ||
-    anchoredEndSpace !== undefined;
+    restoringThreadPosition || findActive || citationPositioning || anchoredEndSpace !== undefined;
   const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
     INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   );

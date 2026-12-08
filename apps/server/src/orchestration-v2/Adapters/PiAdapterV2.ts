@@ -117,6 +117,8 @@ import * as ThreadLiveOverlay from "../ThreadLiveOverlay.ts";
 
 export const PI_PROVIDER = ProviderDriverKind.make("pi");
 const PI_DRIVER_KIND = PI_PROVIDER;
+/** pi refreshes an idle prompt cache only while it runs: first after 270 s, then for up to 30 minutes. */
+const PI_IDLE_CACHE_WARMING_MS = 30 * 60_000;
 const PI_DEFAULT_INSTANCE_ID = defaultInstanceIdForDriver(PI_DRIVER_KIND);
 const DEFAULT_PI_SETTINGS = Schema.decodeSync(PiSettings)({});
 const DEFAULT_OMP_SETTINGS = Schema.decodeSync(OmpSettings)({});
@@ -764,6 +766,9 @@ export function makePiAdapterV2(
     openSession: Effect.fn("PiAdapterV2.openSession")(function* (
       input: ProviderAdapter.ProviderAdapterV2OpenSessionInput,
     ) {
+      if (driver === PI_DRIVER_KIND && input.runtimePolicy.interactionMode === "plan") {
+        return yield* protocolError("Pi does not support dedicated Plan mode");
+      }
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? options.serverConfig.cwd;
       // Per-thread MCP server and disabled-skill overrides are not injected into Pi or OMP sessions.
@@ -5063,6 +5068,9 @@ export function makePiAdapterV2(
         get providerSession() {
           return sessionEntity;
         },
+        ...(driver === PI_DRIVER_KIND
+          ? { idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS }
+          : {}),
         events: Stream.fromQueue(events),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;
@@ -5117,6 +5125,12 @@ export function makePiAdapterV2(
           }),
         startTurn: (turnInput) =>
           Effect.gen(function* () {
+            if (
+              driver === PI_DRIVER_KIND &&
+              turnInput.runtimePolicy.interactionMode === "plan"
+            ) {
+              return yield* protocolError("Pi does not support dedicated Plan mode");
+            }
             const registeredState = threadState;
             if (registeredState === null) {
               return yield* protocolError("Pi session has no registered thread");

@@ -1272,8 +1272,8 @@ export const make = Effect.gen(function* () {
             instance.environment,
             hostEnvironment,
           );
-          const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR?.trim();
-          const agentDir = environment.PI_CODING_AGENT_DIR?.trim();
+          const sessionDir = environment.PI_CODING_AGENT_SESSION_DIR;
+          const agentDir = environment.PI_CODING_AGENT_DIR;
           homePath = path.resolve(
             sessionDir
               ? expandHomePath(sessionDir)

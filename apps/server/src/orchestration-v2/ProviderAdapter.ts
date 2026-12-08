@@ -604,6 +604,8 @@ export interface ProviderAdapterV2SessionRuntime {
    * turn (for example Claude background tasks and their wake turns) report it
    * here so the session manager defers idle release while it is pending.
    */
+  /** How long an idle session stays open, when the provider does useful work while idle. */
+  readonly idleTimeoutMs?: number;
   readonly hasPendingBackgroundWork?: Effect.Effect<boolean>;
   /**
    * Per-provider-thread pending work for root-run ingestion stop gates. When

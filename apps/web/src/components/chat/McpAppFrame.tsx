@@ -19,6 +19,8 @@ import {
   mcpAppFileName,
   type McpAppReference,
 } from "@t3tools/shared/mcpApp";
+import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { useNavigate } from "@tanstack/react-router";
 import { Minimize2Icon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -184,7 +186,9 @@ export function McpAppFrame(props: {
 
   // Read by the host on every message, so it always sees current values
   // without being rebuilt (which would drop the app's session).
+  const navigate = useNavigate();
   const live = {
+    navigate,
     theme,
     width,
     props,
@@ -367,6 +371,15 @@ export function McpAppFrame(props: {
         if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
           throw new McpAppHostRefusal("Links open only from a click in the app.");
         }
+        const { environmentId } = latest.current.props;
+        const link = parseThreadLinkHref(url);
+        if (link !== null && link.environmentId === environmentId) {
+          void latest.current.navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId: link.environmentId, threadId: link.threadId },
+          });
+          return;
+        }
         window.open(url, "_blank", "noopener,noreferrer");
       },
       sendMessage: async (text) => {
@@ -518,7 +531,15 @@ export function McpAppFrame(props: {
   return (
     // The row keeps its inline height while the app is full screen, so the
     // timeline does not jump; the box itself is what goes full screen.
-    <div style={{ height }}>
+    <div
+      // Content-box keeps the iframe at the height the app reported.
+      className={
+        app.prefersBorder === true
+          ? "box-content overflow-hidden rounded-lg border border-border"
+          : undefined
+      }
+      style={{ height }}
+    >
       <div
         ref={boxRef}
         // Full screen is the same box shown in the browser's top layer: moving
@@ -528,7 +549,6 @@ export function McpAppFrame(props: {
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
-          app.prefersBorder === true && !fullscreen && "rounded-lg border border-border",
           fullscreen
             ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
             : // A closed popover is hidden; inline, the box is a plain block.

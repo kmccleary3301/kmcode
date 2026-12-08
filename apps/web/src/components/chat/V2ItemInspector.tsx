@@ -182,11 +182,16 @@ export function FetchedToolOutput(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
   readonly environmentId: EnvironmentId;
   readonly onImageExpand?: ((preview: ExpandedImagePreview) => void) | undefined;
+  readonly showsViewedImage?: boolean;
 }) {
   const { output } = useFetchedTurnItem(props.projectedItem, props.environmentId);
   return (
     <div className={cn("mt-1.5 space-y-1.5", monoClassName)}>
-      <ToolOutput {...output} onImageExpand={props.onImageExpand} />
+      <ToolOutput
+        {...output}
+        empty={output.empty && !props.showsViewedImage}
+        onImageExpand={props.onImageExpand}
+      />
     </div>
   );
 }

@@ -7420,6 +7420,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                   projectedItem={workEntry.projectedItem}
                   environmentId={ctx.activeThreadEnvironmentId}
                   onImageExpand={onImageExpand}
+                  showsViewedImage={Boolean(viewedImage)}
                 />
               ) : null}
             </>

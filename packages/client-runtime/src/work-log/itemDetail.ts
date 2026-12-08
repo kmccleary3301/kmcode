@@ -1,5 +1,6 @@
 import type { AssetResource, OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { readToolOutputImage, toolOutputImages } from "@t3tools/shared/toolOutput";
+import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
+import { toolOutputImageBlocks, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
@@ -13,19 +14,23 @@ function isSummarizedValue(value: unknown): boolean {
   return isRecord(value) && value.truncated === true && typeof value.summary === "string";
 }
 
-function textFromBlocks(value: unknown, depth: number): string | null {
+function textFromBlocks(
+  value: unknown,
+  depth: number,
+  imageBlocks: ReadonlyArray<unknown>,
+): string | null {
   if (depth > MAX_TEXT_BLOCK_DEPTH) return null;
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
-    const parts = value.map((block) => textFromBlocks(block, depth + 1));
+    const parts = value.map((block) => textFromBlocks(block, depth + 1, imageBlocks));
     return parts.every((part) => part !== null)
       ? parts.filter((part) => part !== "").join("\n")
       : null;
   }
   if (!isRecord(value)) return null;
   if (value.type === "text" && typeof value.text === "string") return value.text;
-  // Images clients can show render on their own (see turnItemOutputImages).
-  if (value.type === "image") return readToolOutputImage(value) ? "" : "[image]";
+  // Images clients can show render on their own (see turnItemOutputImages / viewedImagePath).
+  if (value.type === "image") return imageBlocks.includes(value) ? "" : "[image]";
   if (value.type === "resource_link" && typeof value.uri === "string") return value.uri;
   if (value.type === "resource" && isRecord(value.resource)) {
     const resource = value.resource;
@@ -36,9 +41,11 @@ function textFromBlocks(value: unknown, depth: number): string | null {
   // MCP results and provider tool results wrap their text in `content`.
   // `structuredContent` usually repeats it as data, so it only shows when the
   // text is empty.
-  if (keys.length === 1 && keys[0] === "content") return textFromBlocks(value.content, depth + 1);
+  if (keys.length === 1 && keys[0] === "content") {
+    return textFromBlocks(value.content, depth + 1, imageBlocks);
+  }
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
-    const text = textFromBlocks(value.content, depth + 1);
+    const text = textFromBlocks(value.content, depth + 1, imageBlocks);
     return text?.trim() ? text : null;
   }
   return null;
@@ -65,9 +72,20 @@ function prettyJsonText(text: string): string {
 }
 
 /** Formats a tool input or output for display: text blocks as text, the rest as JSON. */
-function formatToolValue(value: unknown): string | null {
+function formatToolValue(
+  value: unknown,
+  hasImagePreview = false,
+  previewedImageBlocks = toolOutputImageBlocks(value),
+): string | null {
   if (value === undefined || value === null) return null;
-  const text = textFromBlocks(value, 0);
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // Claude pairs a structured Read image with the tool_result blocks it came from.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, true, previewedImageBlocks);
+    }
+  }
+  const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   let json: string | undefined;
   try {
@@ -171,7 +189,9 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "command_execution":
       return item.output?.trim() ? commandOutputText(item.output) || null : null;
     case "dynamic_tool":
-      return item.outputOmitted === true ? null : formatToolValue(item.output);
+      return item.outputOmitted === true
+        ? null
+        : formatToolValue(item.output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
     case "file_search":
       return item.results?.length
         ? item.results
@@ -211,7 +231,13 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
-  if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
+  if (
+    item.type !== "dynamic_tool" ||
+    item.outputOmitted === true ||
+    viewedImagePreviewPath(item.viewedImagePath) !== undefined
+  ) {
+    return [];
+  }
   return toolOutputImages(item.output).map((_, index) => ({
     _tag: "tool-output-image",
     threadId: item.threadId,

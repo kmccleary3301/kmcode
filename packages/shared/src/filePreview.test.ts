@@ -12,6 +12,7 @@ import {
   isWorkspaceTextPreviewPath,
   isWorkspaceVideoPreviewPath,
   mediaKindFromPath,
+  viewedImagePreviewPath,
 } from "./filePreview.ts";
 
 describe("workspace file previews", () => {
@@ -121,5 +122,16 @@ describe("attachment preview classification", () => {
     expect(preview.truncated).toBe(true);
     expect(preview.text.endsWith("�")).toBe(false);
     expect(preview.text.length).toBe(FILE_TEXT_PREVIEW_MAX_BYTES - 1);
+  });
+});
+
+describe("viewedImagePreviewPath", () => {
+  it("returns trimmed local image paths and rejects non-images, line breaks, and remote URLs", () => {
+    expect(viewedImagePreviewPath(" /repo/shot.PNG ")).toBe("/repo/shot.PNG");
+    expect(viewedImagePreviewPath("file:///repo/shot.png")).toBe("file:///repo/shot.png");
+    expect(viewedImagePreviewPath("/repo/notes.txt")).toBeUndefined();
+    expect(viewedImagePreviewPath("/repo/sh\not.png")).toBeUndefined();
+    expect(viewedImagePreviewPath("https://example.com/shot.png")).toBeUndefined();
+    expect(viewedImagePreviewPath(null)).toBeUndefined();
   });
 });

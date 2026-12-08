@@ -1,4 +1,4 @@
-import { ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ThreadId, TurnItemId, type OrchestrationV2TurnItem } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -51,5 +51,52 @@ describe("tool output images", () => {
     const output = { content: [{ type: "image", mimeType: "image/svg+xml" }] };
     expect(turnItemOutputImages({ ...screenshot, output })).toEqual([]);
     expect(turnItemOutputText({ ...screenshot, output })).toBe("[image]");
+  });
+});
+
+describe("viewed image previews", () => {
+  function readItem(output: unknown, viewedImagePath?: string): OrchestrationV2TurnItem {
+    return {
+      ...screenshot,
+      toolName: "Read",
+      output,
+      ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
+    };
+  }
+  const PNG = "iVBORw0KGgo".repeat(8);
+
+  it.each([
+    ["stored", { data: PNG }, { base64: PNG }],
+    ["stripped", { sizeBytes: 66 }, { sizeBytes: 66 }],
+  ])("shows only the viewed image for Claude's %s Read result", (_, body, fileBody) => {
+    const output = {
+      content: [{ type: "image", source: { type: "base64", media_type: "image/png", ...body } }],
+      structuredContent: {
+        type: "image",
+        file: { type: "image/png", originalSize: 66, ...fileBody },
+      },
+    };
+    const viewed = readItem(output, "/repo/shot.png");
+
+    expect(turnItemOutputImages(viewed)).toEqual([]);
+    expect(turnItemOutputText(viewed)).toBeNull();
+    for (const viewedImagePath of [undefined, "/repo/notes.txt", "/repo/sh\not.png"]) {
+      expect(turnItemOutputImages(readItem(output, viewedImagePath))).toHaveLength(1);
+    }
+  });
+
+  it("keeps a Read's text beside the viewed image without an image marker", () => {
+    const viewed = readItem(
+      {
+        content: [
+          { type: "text", text: "Read image file [image/png]" },
+          { type: "image", mimeType: "image/png", sizeBytes: 66 },
+        ],
+      },
+      "/repo/shot.png",
+    );
+
+    expect(turnItemOutputImages(viewed)).toEqual([]);
+    expect(turnItemOutputText(viewed)).toBe("Read image file [image/png]");
   });
 });

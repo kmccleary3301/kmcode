@@ -10,10 +10,17 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Tracer from "effect/Tracer";
-import { HttpClient, HttpClientRequest, HttpRouter, HttpServerResponse } from "effect/http";
+import {
+  HttpClient,
+  HttpClientRequest,
+  HttpRouter,
+  HttpServerRequest,
+  HttpServerResponse,
+} from "effect/http";
 import { ASSET_ROUTE_PREFIX } from "./assets/AssetAccess.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "./assets/AttachmentUpload.ts";
 import { openMediaFile } from "./assets/MediaFile.ts";
@@ -104,6 +111,8 @@ describe("browser API CORS", () => {
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
               "dpop",
+              "if-none-match",
+              "if-modified-since",
             ].join(", "),
           },
         }),
@@ -119,6 +128,21 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+      expect(allowedHeaders.has("if-none-match")).toBe(true);
+      expect(allowedHeaders.has("if-modified-since")).toBe(true);
+
+      const getResponse = await handler(
+        new Request("https://backend.example/api/environment", {
+          method: "GET",
+          headers: { origin: "https://app.t3.codes" },
+        }),
+      );
+      const exposedHeaders = new Set(
+        (getResponse.headers.get("access-control-expose-headers") ?? "")
+          .split(",")
+          .map((header) => header.trim().toLowerCase()),
+      );
+      expect(exposedHeaders.has("etag")).toBe(true);
     } finally {
       await dispose();
     }
@@ -631,6 +655,154 @@ describe("asset byte ranges", () => {
       expect(empty.status).toBe(416);
       expect(empty.headers.get("content-range")).toBe("bytes */0");
     }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("returns weak ETag and 304 Not Modified for non-media signed file assets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-etag-" });
+      const filePath = path.join(directory, "photo.png");
+      yield* fs.writeFileString(filePath, "png-bytes");
+
+      const first = HttpServerResponse.toWeb(
+        yield* assetFileResponse({ path: filePath, mimeType: "image/png" }),
+      );
+      expect(first.status).toBe(200);
+      const etag = first.headers.get("etag");
+      expect(etag).toMatch(/^W\/"[0-9a-f]+-[0-9a-f]+"$/);
+      expect(first.headers.get("last-modified")).not.toBeNull();
+      if (etag === null) throw new Error("Expected weak ETag");
+
+      for (const ifNoneMatch of [etag, etag.replace(/^W\//, ""), `"other", ${etag}`, "*"]) {
+        const unchanged = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: filePath, mimeType: "image/png" },
+            undefined,
+            undefined,
+            "GET",
+            { ifNoneMatch },
+          ),
+        );
+        expect(unchanged.status).toBe(304);
+        expect(unchanged.headers.get("etag")).toBe(etag);
+        expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+        expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+      }
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("keeps audio and video assets no-store without validators or 304 responses", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-no-304-" });
+      const filePath = path.join(directory, "clip.mp4");
+      yield* fs.writeFileString(filePath, "video-bytes");
+      const canonicalPath = yield* fs.realPath(filePath);
+      const file = yield* openMediaFile(canonicalPath);
+      if (!file) throw new Error("Expected an opened media file");
+
+      for (const asset of [
+        { path: canonicalPath, mimeType: "video/mp4" },
+        { path: canonicalPath, file, mimeType: "audio/wav" },
+      ]) {
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse(asset, undefined, undefined, "GET", { ifNoneMatch: "*" }),
+        );
+        expect(response.status).toBe(200);
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(response.headers.get("etag")).toBeNull();
+        expect(response.headers.get("last-modified")).toBeNull();
+        expect(yield* Effect.promise(() => response.text())).toBe("video-bytes");
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("omits validators and skips 304 when a file lacks an mtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-no-mtime-" });
+      const filePath = path.join(directory, "photo.png");
+      yield* fs.writeFileString(filePath, "png-without-mtime");
+      const noMtimeFs = FileSystem.FileSystem.of({
+        ...fs,
+        stat: (candidate) =>
+          fs.stat(candidate).pipe(Effect.map((info) => ({ ...info, mtime: Option.none() }))),
+      });
+      const response = HttpServerResponse.toWeb(
+        yield* assetFileResponse(
+          { path: filePath, mimeType: "image/png" },
+          undefined,
+          undefined,
+          "GET",
+          { ifNoneMatch: "*" },
+        ).pipe(Effect.provideService(FileSystem.FileSystem, noMtimeFs)),
+      );
+      expect(response.status).toBe(200);
+      expect(response.headers.get("etag")).toBeNull();
+      expect(response.headers.get("last-modified")).toBeNull();
+      expect(yield* Effect.promise(() => response.text())).toBe("png-without-mtime");
+    }).pipe(Effect.provide(layerFileResponse)),
+  );
+
+  it.effect("preserves matching weak ETag and omits stale Content-Length on compressed HEAD", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-asset-head-gzip-" });
+        const largeCss = "body{color:red;margin:0;padding:0;}\n".repeat(40);
+        const largeCssPath = path.join(directory, "large.css");
+        yield* fs.writeFileString(largeCssPath, largeCss);
+        const canonicalPath = yield* fs.realPath(largeCssPath);
+
+        const route = HttpRouter.add(
+          "GET",
+          "/large.css",
+          Effect.gen(function* () {
+            const request = yield* HttpServerRequest.HttpServerRequest;
+            const file = yield* openMediaFile(canonicalPath);
+            if (!file) return HttpServerResponse.text("Not Found", { status: 404 });
+            return yield* assetFileResponse(
+              { path: canonicalPath, file },
+              request.method === "GET" ? request.headers.range : undefined,
+              request.headers["if-range"],
+              request.method === "HEAD" ? "HEAD" : "GET",
+              { ifNoneMatch: request.headers["if-none-match"] },
+            );
+          }),
+        );
+        const layerApp = Layer.mergeAll(route, ServerHttp.layerHttpCompression).pipe(
+          Layer.provideMerge(layerFileResponse),
+        );
+        const services = yield* Layer.build(
+          HttpRouter.serve(layerApp, { disableListenLog: true, disableLogger: true }).pipe(
+            Layer.provideMerge(NodeHttpServer.layerTest),
+          ),
+        );
+        const client = Context.get(services, HttpClient.HttpClient);
+        const req = (method: "GET" | "HEAD", acceptEncoding: string) =>
+          client.execute(
+            HttpClientRequest.make(method)("/large.css", {
+              headers: { "accept-encoding": acceptEncoding },
+            }),
+          );
+
+        const getGzip = yield* req("GET", "gzip");
+        expect(getGzip.status).toBe(200);
+        expect(getGzip.headers["content-encoding"]).toBe("gzip");
+        expect(yield* getGzip.text).toBe(largeCss);
+
+        const headGzip = yield* req("HEAD", "gzip");
+        expect(headGzip.status).toBe(200);
+        expect(headGzip.headers["content-encoding"]).toBe("gzip");
+        expect(headGzip.headers["content-length"]).toBeUndefined();
+        expect(headGzip.headers["etag"]).toBe(getGzip.headers["etag"]);
+        expect(yield* headGzip.text).toBe("");
+      }),
+    ).pipe(Effect.provide(layerFileResponse)),
   );
 });
 

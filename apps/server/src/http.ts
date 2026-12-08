@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import * as Mime from "effect/http/Mime";
 import {
   AuthOrchestrationOperateScope,
@@ -47,7 +48,12 @@ import {
 } from "./auth/http.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import { WEBHOOK_ROUTE_PREFIX } from "./scheduledTasks/ScheduledTaskService.ts";
-import { browserApiCorsAllowedHeaders, browserApiCorsAllowedMethods } from "./httpCors.ts";
+import {
+  browserApiCorsAllowedHeaders,
+  browserApiCorsAllowedMethods,
+  browserApiCorsExposedHeaders,
+} from "./httpCors.ts";
+import { matchesConditionalHeaders, matchesIfNoneMatch, weakFileEtag } from "./httpConditional.ts";
 
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
@@ -166,6 +172,24 @@ function assetByteRange(header: string, size: bigint) {
   };
 }
 
+const bytesOrHeadResponse = (
+  body: Uint8Array,
+  headers: Record<string, string>,
+  method: "GET" | "HEAD",
+  contentType?: string,
+) =>
+  method === "HEAD"
+    ? HttpServerResponse.stream(Stream.empty, {
+        status: 200,
+        headers,
+        contentLength: body.byteLength,
+        ...(contentType !== undefined ? { contentType } : {}),
+      })
+    : HttpServerResponse.uint8Array(body, {
+        headers,
+        ...(contentType !== undefined ? { contentType } : {}),
+      });
+
 export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   asset: {
     readonly path: string;
@@ -177,6 +201,10 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
   rangeHeader?: string,
   ifRangeHeader?: string,
   method: "GET" | "HEAD" = "GET",
+  conditionalHeaders?: {
+    readonly ifNoneMatch?: string | undefined;
+    readonly ifModifiedSince?: string | undefined;
+  },
 ) {
   const headers = assetResponseHeaders(asset.path, asset);
   const mediaFile = asset.file;
@@ -188,6 +216,28 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     // carries no `file`, and must not outlive the signed URL that granted it either.
     headers["Cache-Control"] = "private, no-store";
   }
+  let fileInfo: FileSystem.File.Info | undefined;
+  if (!isMedia) {
+    if (mediaInfo) {
+      headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
+      headers.ETag = weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
+    } else {
+      const fs = yield* FileSystem.FileSystem;
+      fileInfo = yield* fs.stat(asset.path);
+      const modifiedAt = Option.getOrUndefined(fileInfo.mtime);
+      if (modifiedAt !== undefined) {
+        headers["Last-Modified"] = modifiedAt.toUTCString();
+        headers.ETag = weakFileEtag(fileInfo.size, modifiedAt.getTime());
+      }
+    }
+    // Same-second overwrites share HTTP-date precision; only revalidate signed files with ETag.
+    if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, headers.ETag)) {
+      return HttpServerResponse.empty({
+        status: 304,
+        headers: { ...headers, Vary: "Accept-Encoding" },
+      });
+    }
+  }
   let status = 200;
   let offset = 0n;
   let bytesToRead: bigint | undefined;
@@ -196,7 +246,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     // If-Range requires a matching validator. A full response is safe when we cannot validate it.
     if (method === "GET" && rangeHeader && ifRangeHeader === undefined) {
       const fs = yield* FileSystem.FileSystem;
-      const info = mediaInfo ?? (yield* fs.stat(asset.path));
+      const info = mediaInfo ?? fileInfo ?? (yield* fs.stat(asset.path));
       const range = assetByteRange(rangeHeader, info.size);
       if (range?._tag === "Unsatisfiable") {
         return HttpServerResponse.empty({
@@ -219,12 +269,8 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       () => "application/octet-stream",
     );
     headers["Content-Length"] = String(size);
-    if (!isMedia) {
-      headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
-      headers.ETag = `W/"${mediaInfo.size.toString(16)}-${mediaInfo.mtimeMs.toString(16)}"`;
-    }
     if (method === "HEAD" || size === 0n) {
-      return HttpServerResponse.empty({ status, headers });
+      return HttpServerResponse.stream(Stream.empty, { status, headers });
     }
     const body = streamMediaFile(mediaFile, offset, size);
     if (!body) {
@@ -235,12 +281,29 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       headers,
     });
   }
-  return yield* HttpServerResponse.file(asset.path, { status, offset, bytesToRead, headers });
+  const response = yield* HttpServerResponse.file(asset.path, {
+    status,
+    offset,
+    bytesToRead,
+    headers,
+  });
+  if (isMedia || headers.ETag === undefined) {
+    return response.pipe(
+      HttpServerResponse.removeHeader("etag"),
+      HttpServerResponse.removeHeader("last-modified"),
+    );
+  }
+  return HttpServerResponse.setHeader(response, "etag", headers.ETag);
 });
 
-export const layerHttpCompression = HttpRouter.middleware(HttpMiddleware.compression(), {
-  global: true,
-});
+export const layerHttpCompression = HttpRouter.middleware(
+  HttpMiddleware.compression({
+    algorithms: ["zstd", "br", "gzip", "deflate"],
+    levels: { zstd: 5, br: 5, gzip: 6 },
+    minSize: 512,
+  }),
+  { global: true },
+);
 
 export const layerBrowserApiCors = Layer.unwrap(
   Effect.gen(function* () {
@@ -262,6 +325,7 @@ export const layerBrowserApiCors = Layer.unwrap(
         : {}),
       allowedMethods: browserApiCorsAllowedMethods,
       allowedHeaders: browserApiCorsAllowedHeaders,
+      exposedHeaders: browserApiCorsExposedHeaders,
       maxAge: 600,
     });
   }),
@@ -448,10 +512,25 @@ export const layerAssetRoute = HttpRouter.add(
       });
     }
     if (asset.kind === "bytes") {
-      return HttpServerResponse.uint8Array(asset.bytes, {
-        contentType: asset.mimeType,
-        headers: { "cache-control": "private, max-age=3600", "x-content-type-options": "nosniff" },
-      });
+      const hash = NodeCrypto.createHash("sha256").update(asset.bytes).digest("hex");
+      const etag = `W/"b-${hash.slice(0, 32)}"`;
+      const headers = {
+        "cache-control": "private, max-age=3600",
+        "x-content-type-options": "nosniff",
+        etag,
+      };
+      if (matchesIfNoneMatch(request.headers["if-none-match"], etag)) {
+        return HttpServerResponse.empty({
+          status: 304,
+          headers: { ...headers, vary: "Accept-Encoding" },
+        });
+      }
+      return bytesOrHeadResponse(
+        asset.bytes,
+        headers,
+        request.method === "HEAD" ? "HEAD" : "GET",
+        asset.mimeType,
+      );
     }
     if (asset.kind === "github-media") {
       return yield* githubMediaResponse(asset, request.headers).pipe(
@@ -471,6 +550,10 @@ export const layerAssetRoute = HttpRouter.add(
       request.method === "GET" ? request.headers.range : undefined,
       request.headers["if-range"],
       request.method === "HEAD" ? "HEAD" : "GET",
+      {
+        ifNoneMatch: request.headers["if-none-match"],
+        ifModifiedSince: request.headers["if-modified-since"],
+      },
     ).pipe(
       Effect.orElseSucceed(() => HttpServerResponse.text("Internal Server Error", { status: 500 })),
     );
@@ -658,9 +741,7 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     };
     // Deployments can preserve HTML size and mtime while changing its bundle URLs.
     const modifiedAt = isHtml ? undefined : Option.getOrUndefined(fileInfo.mtime);
-    const etag = modifiedAt
-      ? `W/"${fileInfo.size.toString(16)}-${modifiedAt.getTime().toString(16)}"`
-      : undefined;
+    const etag = modifiedAt ? weakFileEtag(fileInfo.size, modifiedAt.getTime()) : undefined;
     if (etag !== undefined && modifiedAt !== undefined) {
       headers.ETag = etag;
       headers["Last-Modified"] = modifiedAt.toUTCString();
@@ -668,20 +749,12 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
 
     // If-None-Match takes precedence over dates and uses weak comparison for
     // GET/HEAD, including when compression changes the transferred bytes.
-    const ifNoneMatch = request.headers["if-none-match"];
-    const ifModifiedSince = request.headers["if-modified-since"];
-    const unchanged =
-      ifNoneMatch !== undefined
-        ? ifNoneMatch.split(",").some((value) => {
-            const candidate = value.trim();
-            return (
-              candidate === "*" ||
-              (etag !== undefined && candidate.replace(/^W\//i, "") === etag.slice(2))
-            );
-          })
-        : ifModifiedSince !== undefined &&
-          modifiedAt !== undefined &&
-          Date.parse(modifiedAt.toUTCString()) <= Date.parse(ifModifiedSince);
+    const unchanged = matchesConditionalHeaders({
+      ifNoneMatch: request.headers["if-none-match"],
+      ifModifiedSince: request.headers["if-modified-since"],
+      etag,
+      lastModified: headers["Last-Modified"],
+    });
     if (!isHtml && unchanged) {
       return HttpServerResponse.empty({
         status: 304,

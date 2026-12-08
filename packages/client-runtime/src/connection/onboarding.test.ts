@@ -207,6 +207,7 @@ function layerPairingOnboarding(
     connect: () => Effect.never,
     checkRoute: () => Effect.succeed("unchecked"),
     preflight: () => Effect.succeed("unchecked"),
+    checkHost: () => Effect.succeed("answered"),
   });
   const dependencies = Layer.mergeAll(
     layerClientPresentation,

@@ -211,9 +211,6 @@ export const layer: Layer.Layer<
       readonly attemptId: OrchestrationV2RunAttempt["id"];
       readonly providerThreadId: OrchestrationV2ProviderThread["id"];
       readonly runOrdinal: number;
-      readonly inheritedBackgroundTurnItems: ReturnType<
-        typeof RunExecutionService.selectInheritedBackgroundTurnItems
-      >;
     }) => {
       // Guards and background routing need live execution state, not a fresh
       // allocation of every completed message and tool output in the thread.
@@ -244,13 +241,11 @@ export const layer: Layer.Layer<
           ),
         isCurrentAttemptInStatus,
         loadInheritedBackgroundTurnItems: () =>
-          projectionStore
-            .getInheritedBackgroundTurnItems({
-              threadId: input.threadId,
-              currentProviderThreadId: input.providerThreadId,
-              currentRunOrdinal: input.runOrdinal,
-            })
-            .pipe(Effect.catchCause(() => Effect.succeed(input.inheritedBackgroundTurnItems))),
+          projectionStore.getInheritedBackgroundTurnItems({
+            threadId: input.threadId,
+            currentProviderThreadId: input.providerThreadId,
+            currentRunOrdinal: input.runOrdinal,
+          }),
         shouldStartProviderTurn: () => isCurrentAttemptInStatus("running"),
         shouldFinalizeRun: () =>
           projectionStore.getRuntimeRecoveryProjection(input.threadId).pipe(
@@ -863,7 +858,7 @@ export const layer: Layer.Layer<
           );
         }
       }
-      const inheritedBackgroundTurnItems = yield* projectionStore.getInheritedBackgroundTurnItems({
+      yield* projectionStore.getInheritedBackgroundTurnItems({
         threadId: projection.thread.id,
         currentProviderThreadId: providerThread.id,
         currentRunOrdinal: run.ordinal,
@@ -875,7 +870,6 @@ export const layer: Layer.Layer<
         attemptId: attempt.id,
         providerThreadId: providerThread.id,
         runOrdinal: run.ordinal,
-        inheritedBackgroundTurnItems,
       });
       const { isCurrentAttemptInStatus } = runControls;
 

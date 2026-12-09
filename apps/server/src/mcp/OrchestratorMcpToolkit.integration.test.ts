@@ -83,6 +83,7 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as McpHttpServer from "./McpHttpServer.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
+import * as HandoffTestkit from "../peer/handoff/ThreadHandoff.testkit.ts";
 import { delegatedTaskRun, hasPendingChildRuns } from "./OrchestratorMcpService.ts";
 
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
@@ -91,6 +92,7 @@ const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      HandoffTestkit.layerUnused,
     ),
   ),
 );

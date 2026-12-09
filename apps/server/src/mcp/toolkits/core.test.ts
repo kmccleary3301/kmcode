@@ -57,12 +57,15 @@ import { ThreadToolkit } from "./thread/tools.ts";
 import { WorktreeToolkit } from "./worktree/tools.ts";
 import { DeviceToolkit } from "./device/tools.ts";
 
+import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      HandoffTestkit.layerUnused,
     ),
   ),
 );

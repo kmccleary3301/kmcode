@@ -2711,6 +2711,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         thread.archivedAt !== null ||
         thread.settledOverride === "settled" ||
         thread.settledAt !== null ||
+        thread.handoff?.state === "departing" ||
+        thread.handoff?.state === "departed" ||
         isProviderNativeSubagentThread(thread);
       if (link?.watch?.startedAt !== command.startedAt || (command.wake && inactive)) {
         return yield* new OrchestratorDispatchError({
@@ -10457,6 +10459,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ["runs", "attempts", "nodes", "providerThreads", "turnItems"],
         { turnItemTypes: ["command_execution", "error"], turnItemRunId: command.runId },
       );
+      const handoff = projection.thread.handoff;
+      if (handoff?.state === "departing" || handoff?.state === "departed") {
+        return yield* new OrchestratorThreadMovedError({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          label: handoff.label,
+          state: handoff.state,
+        });
+      }
       const state = preparedRunState(command, projection);
       const failureItem = projection.turnItems.find(
         (candidate): candidate is Extract<OrchestrationV2TurnItem, { readonly type: "error" }> =>

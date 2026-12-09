@@ -171,6 +171,13 @@ export const linkedCallersOnly = (): boolean => {
   return scope?.client?.linked === true;
 };
 
+/** `McpSchema.EnabledWhen` for tools that only serve links, hidden while linked environments are off. */
+export const hiddenWhileLinksOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.linkedEnvironments !== false;
+};
+
 /** The error a missing capability surfaces as; preview keeps its own so the broker can route it. */
 export type McpCapabilityError<C extends McpCapability> = C extends "preview"
   ? PreviewAutomationUnavailableError

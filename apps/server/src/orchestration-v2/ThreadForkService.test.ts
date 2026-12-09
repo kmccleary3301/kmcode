@@ -2,6 +2,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   ContextTransferId,
+  EnvironmentId,
   MessageId,
   type ModelSelection,
   type OrchestrationV2AppThread,
@@ -211,5 +212,27 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
       assert.equal(error.targetThreadId, targetThreadId);
       assert.equal(error.cause, ThreadForkService.forkableSourceRunStatusError(sourceRun));
     }
+  }),
+);
+
+it.effect("does not inherit handoff state when forking a moved thread", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const sourceProjection = {
+      ...makeSourceProjection(sourceRun),
+      thread: {
+        ...makeSourceThread(),
+        handoff: {
+          state: "departed" as const,
+          handoffId: "handoff:fork-source",
+          environmentId: EnvironmentId.make("linked-environment"),
+          label: "Linked laptop",
+          threadId: ThreadId.make("linked-moved-source"),
+        },
+      },
+    };
+    const result = yield* planFork(sourceRun, sourceProjection);
+
+    assert.isUndefined(result.targetThread.handoff);
   }),
 );

@@ -73,6 +73,19 @@ export interface ExecuteGitResult {
   readonly stderrTruncated: boolean;
 }
 
+export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToCommitError>()(
+  "GitNothingToCommitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Nothing to commit in ${this.operation} (${this.cwd}): ${this.detail}`;
+  }
+}
+
 export interface GitStatusDetails {
   isRepo: boolean;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
@@ -183,7 +196,13 @@ export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
   /** Stage the current working tree immediately before committing. */
-  readonly stage?: { readonly filePaths?: readonly string[] };
+  readonly stage?: {
+    readonly filePaths?: readonly string[];
+    /** Check whether staging would commit anything before touching the real index. */
+    readonly unverified?: boolean;
+  };
+  /** Fails before committing when the checkout is no longer on this branch. */
+  readonly expectedBranch?: string;
 }
 
 export interface GitDeleteLocalBranchInput {
@@ -326,13 +345,21 @@ export class GitVcsDriver extends Context.Service<
     readonly prepareCommitContext: (
       cwd: string,
       filePaths?: readonly string[],
+      options?: { readonly includePatch?: boolean },
     ) => Effect.Effect<GitPreparedCommitContext | null, GitCommandError>;
     readonly commit: (
       cwd: string,
       subject: string,
       body: string,
       options?: GitCommitOptions,
-    ) => Effect.Effect<{ commitSha: string }, GitCommandError>;
+    ) => Effect.Effect<
+      {
+        commitSha: string;
+        /** Git recorded the commit, but the real index still holds the pre-commit selection. */
+        indexSyncFailed?: boolean;
+      },
+      GitCommandError | GitNothingToCommitError
+    >;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
@@ -1575,13 +1602,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd: input.cwd,
         args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
       });
+      const ignoreCaseConfig =
+        tracked.stdout.length > 0
+          ? yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["config", "--bool", "core.ignorecase"],
+              allowNonZeroExit: true,
+            })
+          : null;
+      const ignoreCase = ignoreCaseConfig?.stdout.trim() === "true";
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
-        yield* execute({
+        const restoreAll = execute({
           operation,
           cwd: input.cwd,
           args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", ...scope],
         });
+        yield* restoreAll;
+        // restore writes and removes in one pass in index order, so on a case-insensitive volume
+        // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
+        // the checkpoint, so a second pass only writes back what is missing.
+        if (ignoreCase) {
+          const missing = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: ["ls-files", "--deleted", "-z", "--", ...scope],
+            maxOutputBytes: 1,
+            outputMode: "truncate",
+          });
+          if (missing.stdout.length > 0) {
+            yield* restoreAll;
+          }
+        }
       }
       // Restoring away the last tracked file can remove a nested workspace directory.
       yield* fileSystem.makeDirectory(input.cwd, { recursive: true }).pipe(

@@ -1445,6 +1445,37 @@ const getNativeConversationHeadId = Effect.fnUntraced(function* (
   return nativeHeadRef.nativeId;
 });
 
+const claudeTurnCursor = (turn: OrchestrationV2ProviderTurn): string | null => {
+  const nativeTurnRef = turn.nativeTurnRef;
+  return nativeTurnRef !== null &&
+    nativeTurnRef.driver === CLAUDE_PROVIDER &&
+    nativeTurnRef.nativeId !== null &&
+    !isSyntheticClaudeTurnId(nativeTurnRef.nativeId)
+    ? nativeTurnRef.nativeId
+    : null;
+};
+
+const isCompactionCommandMessage = (
+  message: Pick<OrchestrationV2ConversationMessage, "role" | "text" | "attachments">,
+): boolean =>
+  message.role === "user" &&
+  message.attachments.length === 0 &&
+  /^\/compact(?:\s|$)/i.test(message.text.trim());
+
+// Only compaction can be omitted without dropping a retained user prompt.
+const claudeCursorBeforeCompaction = (
+  turns: ReadonlyArray<OrchestrationV2ProviderTurn>,
+  compactionTurn: OrchestrationV2ProviderTurn,
+  message: ProviderAdapter.ProviderAdapterV2ForkThreadInput["message"],
+): string | null => {
+  if (message === undefined || !isCompactionCommandMessage(message)) return null;
+  const earlierTurn = turns
+    .filter((turn) => turn.ordinal < compactionTurn.ordinal)
+    .toSorted((left, right) => left.ordinal - right.ordinal)
+    .at(-1);
+  return earlierTurn === undefined ? null : claudeTurnCursor(earlierTurn);
+};
+
 const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpToMessageId")(
   function* (input: ProviderAdapter.ProviderAdapterV2ForkThreadInput) {
     if (input.providerTurnId === undefined || input.sourceProviderTurns === undefined) {
@@ -1477,6 +1508,15 @@ const resolveClaudeForkUpToMessageId = Effect.fn("ClaudeAdapterV2.resolveForkUpT
       .filter(isTerminalProviderTurn);
     if (terminalTurnsAfterBoundary.length === 0) {
       return undefined;
+    }
+
+    const compactionCursor = claudeCursorBeforeCompaction(
+      sourceTurns,
+      sourceTurns[boundaryIndex]!,
+      input.message,
+    );
+    if (compactionCursor !== null) {
+      return compactionCursor;
     }
 
     return yield* new ProviderAdapter.ProviderAdapterForkThreadError({
@@ -1518,6 +1558,15 @@ const resolveClaudeRollbackResumeSessionAt = Effect.fn(
       );
       if (providerTurnsAfterTarget.length === 0) {
         return null;
+      }
+
+      const compactionCursor = claudeCursorBeforeCompaction(
+        input.providerThreadTurns,
+        target.providerTurn,
+        target.message,
+      );
+      if (compactionCursor !== null) {
+        return compactionCursor;
       }
 
       return yield* new ProviderAdapter.ProviderAdapterRollbackThreadError({
@@ -2933,6 +2982,17 @@ function isClaudeTaskNotificationOriginResult(message: SDKMessage): message is S
   return message.type === "result" && message.origin?.kind === "task-notification";
 }
 
+const CLAUDE_CONVERSATION_NOT_FOUND = "No conversation found with session ID:";
+
+// Claude Code's --resume failure: the query exits right after it, so it is never a wake.
+function isClaudeConversationNotFoundResult(message: SDKMessage): boolean {
+  return (
+    message.type === "result" &&
+    message.subtype !== "success" &&
+    message.errors.some((error) => error.startsWith(CLAUDE_CONVERSATION_NOT_FOUND))
+  );
+}
+
 function providerFailureFromResult(
   message: SDKResultMessage,
   failureHint?: string,
@@ -3210,6 +3270,10 @@ interface ActiveClaudeSubagent {
   lastAssistantMessageId: string | null;
 }
 
+// A fresh CLI writes its session only after init, so exiting before then leaves nothing to resume.
+const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
+  !query.resumed && !query.receivedInit;
+
 interface ClaudeLiveQueryContext {
   readonly nativeThreadId: string;
   readonly query: ClaudeAgentSdkQuerySession;
@@ -3227,6 +3291,8 @@ interface ClaudeLiveQueryContext {
   // EnterPlanMode.
   readonly openedPermissionMode: PermissionMode;
   permissionMode: PermissionMode;
+  readonly resumed: boolean;
+  receivedInit: boolean;
   // Stop, rollback or fork is closing this process; its work is ending.
   stopping: boolean;
   // Registry entries still running when this process opened. Their process
@@ -3512,6 +3578,10 @@ export function makeClaudeAdapterV2(
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         const openedNativeThreads = yield* Ref.make(new Set<string>());
+        const markOpenedNativeThread = (nativeThreadId: string) =>
+          Ref.update(openedNativeThreads, (current) =>
+            current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
+          );
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         const planIdsByNativeItem = yield* Ref.make(
           new Map<string, OrchestrationV2PlanArtifact["id"]>(),
@@ -6364,6 +6434,9 @@ export function makeClaudeAdapterV2(
             (yield* Ref.get(activeTurn)) ??
             (yield* settledTurnForSubagentFrame(liveQuery.nativeThreadId, message));
           if (context === null) {
+            if (isClaudeConversationNotFoundResult(message)) {
+              return;
+            }
             // task_notification must buffer wake evidence while still tracked
             // on the roster; clearing first would drop the wake pin.
             if (message.type === "system" && message.subtype === "task_notification") {
@@ -7266,9 +7339,19 @@ export function makeClaudeAdapterV2(
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
                 : resultFailure;
+            const status = interrupted ? "interrupted" : terminalStatusFromResult(message, failureHint);
+            const preInitFailure =
+              status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
+            if (preInitFailure) {
+              liveQuery.stopping = true;
+              yield* Ref.update(queryContext, (current) =>
+                current?.query === liveQuery.query ? null : current,
+              );
+              yield* liveQuery.query.close.pipe(Effect.ignore);
+            }
             yield* finalizeActiveTurn({
               context,
-              status: interrupted ? "interrupted" : terminalStatusFromResult(message, failureHint),
+              status,
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
@@ -8191,17 +8274,9 @@ export function makeClaudeAdapterV2(
                   : Effect.void,
               ),
             );
-          // Marked only after a successful open: a failed create must not
-          // leave the runtime believing the native session exists, or the
-          // retry would resume a session that was never created.
-          yield* Ref.update(openedNativeThreads, (current) => {
-            if (current.has(nativeThreadId)) {
-              return current;
-            }
-            const updated = new Set(current);
-            updated.add(nativeThreadId);
-            return updated;
-          });
+          if (shouldResume) {
+            yield* markOpenedNativeThread(nativeThreadId);
+          }
           // Level is per CLI process: reset Waiting roster and wake
           // eligibility whenever this native thread's process starts or is
           // replaced. Membership repopulates on the next snapshot/edge.
@@ -8222,6 +8297,8 @@ export function makeClaudeAdapterV2(
             promptEchoMode: "unknown",
             openedPermissionMode: queryOptions.permissionMode,
             permissionMode: queryOptions.permissionMode,
+            resumed: shouldResume,
+            receivedInit: false,
             stopping: false,
             checkMcpSignIns: false,
             subagentsFromEarlierProcesses: new Set(
@@ -8234,7 +8311,12 @@ export function makeClaudeAdapterV2(
           yield* querySession.messages.pipe(
             Stream.runForEach((message) =>
               Effect.gen(function* () {
-                if (message.type === "system" && message.subtype === "init") {
+                if (!context.stopping && message.type === "system" && message.subtype === "init") {
+                  const firstInit = !context.receivedInit;
+                  context.receivedInit = true;
+                  if (firstInit && (yield* Ref.get(queryContext))?.query === querySession) {
+                    yield* markOpenedNativeThread(context.nativeThreadId);
+                  }
                   for (const server of message.mcp_servers ?? []) {
                     if (server.status === "connected") {
                       announcedMcpSignIns.delete(mcpSignInKey(context.nativeThreadId, server.name));

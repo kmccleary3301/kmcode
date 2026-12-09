@@ -237,9 +237,15 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const linkedEnvironmentsEnabled = serverSettings.getSettings.pipe(
-    Effect.map((settings) => settings.linkedEnvironmentsEnabled),
-    Effect.orElseSucceed(() => false),
+  const settingsFlags = serverSettings.getSettings.pipe(
+    Effect.map((settings) => ({
+      linkedEnvironments: settings.linkedEnvironmentsEnabled,
+      threadGroups: settings.threadGroupsEnabled,
+    })),
+    Effect.orElseSucceed(() => ({
+      linkedEnvironments: false,
+      threadGroups: false,
+    })),
   );
   const middleware: McpAuthMiddleware = Effect.fn("McpHttpServer.authenticateRequest")(
     function* (httpEffect) {
@@ -270,7 +276,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       const invocationWithModeLimit = withModeLimit(invocation, request);
       if (invocationWithModeLimit === undefined) return invalidModeLimit;
       const authenticated = withLinkedSender(invocationWithModeLimit, request);
-      const linkedEnvironments = yield* linkedEnvironmentsEnabled;
+      const { linkedEnvironments, threadGroups } = yield* settingsFlags;
       if (authenticated.client?.linked === true && !linkedEnvironments) {
         return linkedEnvironmentsOff;
       }
@@ -279,6 +285,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           ...authenticated,
           linkedEnvironments,
+          threadGroups,
         }),
         Effect.map(normalizeMcpHttpResponse),
         Effect.map((response) =>

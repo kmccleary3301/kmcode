@@ -249,3 +249,94 @@ it.effect.each(forkCases)(
       assert.isNull(target.providerThreads[0]?.forkedFrom);
     }).pipe(Effect.provide(layer)),
 );
+
+it.effect("the first fork of an ungrouped thread puts both in a new group", () => {
+  const driver = ProviderDriverKind.make("codex");
+  const instanceId = ProviderInstanceId.make(driver);
+  const modelSelection = { instanceId, model: "gpt-5.4" };
+  const adapter: ProviderAdapterV2Shape = {
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: () => Effect.die("Execution is paused after dispatch"),
+  };
+  const layer = ProviderReplayHarness.layerWithRegistry(
+    { name: "fork-group" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { runEffectWorker: false, threadGroupsEnabled: true },
+  );
+  return Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const eventSink = yield* EventSink.EventSinkV2;
+    const sourceId = ThreadId.make("fork-group-source");
+    const runId = RunId.make("fork-group-source-run");
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "thread.create",
+      commandId: CommandId.make("fork-group:create-source"),
+      threadId: sourceId,
+      projectId: ProjectId.make("project-fork-group"),
+      title: "Fork group parent",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* eventSink.write({
+      events: [
+        {
+          id: EventId.make("fork-group:run-event"),
+          type: "run.created",
+          threadId: sourceId,
+          runId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId: sourceId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make("fork-group:msg"),
+            rootNodeId: null,
+            activeAttemptId: null,
+            status: "completed",
+            queuePosition: null,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        },
+      ],
+    });
+    const fork = (name: string) =>
+      orchestrator
+        .dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`fork-group:${name}`),
+          sourceThreadId: sourceId,
+          targetThreadId: ThreadId.make(`fork-group-${name}`),
+          sourcePoint: { type: "run", runId },
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.as(ThreadId.make(`fork-group-${name}`)));
+    const groupOf = (threadId: ThreadId) =>
+      orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
+
+    const first = yield* fork("first");
+    const group = yield* groupOf(sourceId);
+    assert.equal(group?.name, "Fork group parent");
+    assert.deepEqual(yield* groupOf(first), group);
+    // Later forks, and a retry of the first, keep that group.
+    assert.deepEqual(yield* groupOf(yield* fork("second")), group);
+    yield* fork("first");
+    assert.deepEqual(yield* groupOf(sourceId), group);
+  }).pipe(Effect.provide(layer));
+});

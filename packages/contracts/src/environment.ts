@@ -229,6 +229,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Server can link to other KM environments through direct URLs and use their MCP tools. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** Server can group threads across projects and machines (gated by Labs → Thread groups). */
+  threadGroups: Schema.optionalKey(Schema.Boolean),
   /** MCP sessions from linked environments carry caller mode ceilings. */
   mcpModeLimitHeader: Schema.optionalKey(Schema.Boolean),
   /** Server fences work started by a linked MCP session to that session's access. */

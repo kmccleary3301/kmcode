@@ -619,4 +619,50 @@ describe("partial object patches at project scope", () => {
       },
     });
   });
+
+  it("turns off project worktree cleanup without inheriting custom rules from the environment", () => {
+    const environmentId = EnvironmentId.make("env-server");
+    const projectId = ProjectId.make("project-cleanup");
+    const settings = {
+      ...DEFAULT_SERVER_SETTINGS,
+      worktreeCleanup: {
+        mode: "custom" as const,
+        rules: {
+          worktreeKeepWhen: "uncommitted-changes" as const,
+          worktreeAfterDays: 7,
+          worktreeSettledAfterDays: 3,
+          worktreeOnMerge: true,
+          worktreeOnDelete: true,
+          worktreeUnchanged: true,
+        },
+      },
+      projectSettingsOverrides: {},
+    };
+    const plan = planScopedSettingsPatch(
+      {
+        kind: "project",
+        group: {} as never,
+        environmentId: null,
+        label: "cleanup-project",
+        members: [{ environmentId, id: projectId } as never],
+        environmentIds: [environmentId],
+      },
+      [
+        {
+          environmentId,
+          label: "Server",
+          connection: { phase: "connected" },
+          serverConfig: {
+            settings,
+            environment: { capabilities: { projectSettingsOverrides: true } },
+          },
+        },
+      ],
+      { worktreeCleanup: { mode: "off" } },
+    );
+    expect(plan.serverWrites).toHaveLength(1);
+    expect(plan.serverWrites[0]?.patch).toEqual({
+      projectSettingsOverrides: { [projectId]: { worktreeCleanup: { mode: "off" } } },
+    });
+  });
 });

@@ -28,8 +28,9 @@ describe("typography settings restore", () => {
         ...DEFAULT_UNIFIED_SETTINGS,
         fontSizeInterface: 18,
         fontFamilyCode: "Fira Code",
+        fontSmoothing: false,
       }),
-    ).toEqual(["Interface font", "Code font"]);
+    ).toEqual(["Interface font", "Code font", "Font smoothing"]);
   });
 });
 

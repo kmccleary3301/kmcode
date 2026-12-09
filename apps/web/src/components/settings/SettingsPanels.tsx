@@ -185,6 +185,10 @@ import { LoaderGallery } from "../chat/LoaderGallery";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import {
+  isDefaultSidebarRowLayout,
+  resolveSidebarRowLayout,
+} from "../sidebar/sidebarRowLayout";
 
 // The preview renders a real transcript; load it with the Appearance page, not settings.
 const TranscriptStylePicker = lazy(() =>
@@ -635,6 +639,9 @@ export function useSettingsRestore(onRestored?: () => void) {
         ? ["Composer context"]
         : []),
       ...getChangedTypographySettingLabels(settings),
+      ...(!isDefaultSidebarRowLayout(resolveSidebarRowLayout(settings.sidebarRowLayout))
+        ? ["Sidebar thread rows"]
+        : []),
       ...(settings.diffFilesCollapsed !== DEFAULT_UNIFIED_SETTINGS.diffFilesCollapsed
         ? ["Default diff file state"]
         : []),
@@ -745,6 +752,8 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.fontSizeText,
       settings.fontSizePrompt,
       settings.fontSizeTerminal,
+      settings.fontSmoothing,
+      settings.sidebarRowLayout,
       settings.glassOpacity,
       settings.panelAnimationDurationMs,
       settings.shimmerFrameRate,
@@ -884,6 +893,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       confirmQuit: DEFAULT_UNIFIED_SETTINGS.confirmQuit,
       textGenerationModelSelection: DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
       threadTitleInstructions: DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
+      sidebarRowLayout: DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
       fontFamilySans: DEFAULT_UNIFIED_SETTINGS.fontFamilySans,
       fontFamilyComposer: DEFAULT_UNIFIED_SETTINGS.fontFamilyComposer,
       fontFamilyText: DEFAULT_UNIFIED_SETTINGS.fontFamilyText,
@@ -894,6 +904,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       fontSizePrompt: DEFAULT_UNIFIED_SETTINGS.fontSizePrompt,
       fontSizeCode: DEFAULT_UNIFIED_SETTINGS.fontSizeCode,
       fontSizeTerminal: DEFAULT_UNIFIED_SETTINGS.fontSizeTerminal,
+      fontSmoothing: DEFAULT_UNIFIED_SETTINGS.fontSmoothing,
       browserDefaultViewport: DEFAULT_UNIFIED_SETTINGS.browserDefaultViewport,
       browserDefaultZoomFactor: DEFAULT_UNIFIED_SETTINGS.browserDefaultZoomFactor,
       browserDefaultAppearance: DEFAULT_UNIFIED_SETTINGS.browserDefaultAppearance,

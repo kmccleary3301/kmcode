@@ -233,10 +233,13 @@ export const makeWithLoaders = Effect.fn("makeSourceControlProviderRegistryWithL
   };
 
   const loadAllDiscoverySpecs: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoverySpec>> =
-    Effect.forEach(loaders, (loader) =>
-      Cache.get(loadedRegistrations, loader).pipe(
-        Effect.map((registration) => registration.discovery),
-      ),
+    Effect.forEach(
+      loaders,
+      (loader) =>
+        Cache.get(loadedRegistrations, loader).pipe(
+          Effect.map((registration) => registration.discovery),
+        ),
+      { concurrency: "unbounded" },
     );
 
   const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>

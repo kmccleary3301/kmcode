@@ -401,13 +401,10 @@ describe("serializeRenderedMarkdownFragment", () => {
   });
 
   it("omits empty unselected inline code elements instead of emitting stray backticks (#48634)", () => {
-    const paragraph = new FakeElement("P").append(
-      new FakeText("before"),
-      new FakeElement("CODE"),
-    );
-    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph)))).toBe(
-      "before",
-    );
+    const paragraph = new FakeElement("P").append(new FakeText("before"), new FakeElement("CODE"));
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph))),
+    ).toBe("before");
   });
 
   it("escapes a trailing ! before a link so it does not become an image (#48642)", () => {
@@ -415,9 +412,9 @@ describe("serializeRenderedMarkdownFragment", () => {
       new FakeText("Done!"),
       new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText("docs")),
     );
-    expect(serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph)))).toBe(
-      "Done\\![docs](https://example.com)",
-    );
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph))),
+    ).toBe("Done\\![docs](https://example.com)");
   });
 
   it("keeps inline Markdown literal in copied Windows drive paths (#50160)", () => {

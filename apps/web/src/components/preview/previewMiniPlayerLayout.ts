@@ -152,10 +152,7 @@ function fitPreviewMiniPlayerWidth(
 ): PreviewMiniPlayerSize {
   const aspectRatio = source.width / source.height;
   const width = Math.min(
-    Math.max(
-      desiredWidth,
-      PREVIEW_MINI_PLAYER_MIN_SIZE.height * aspectRatio,
-    ),
+    Math.max(desiredWidth, PREVIEW_MINI_PLAYER_MIN_SIZE.height * aspectRatio),
     Math.max(1, max.width),
     Math.max(1, max.height * aspectRatio),
   );

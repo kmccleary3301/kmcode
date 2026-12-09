@@ -151,9 +151,7 @@ describe("a highlighter that fails to load", () => {
   });
 
   it("keeps colors when a fresh EditorState holds an already highlighted fence", async () => {
-    vi.mocked(getSyntaxHighlighterPromise).mockResolvedValue(
-      fakeHighlighter(() => "#00aa00"),
-    );
+    vi.mocked(getSyntaxHighlighterPromise).mockResolvedValue(fakeHighlighter(() => "#00aa00"));
     const editor = new Editor({
       extensions: [
         StarterKit.configure({ codeBlock: false, trailingNode: false }),
@@ -163,7 +161,11 @@ describe("a highlighter that fails to load", () => {
       content: {
         type: "doc",
         content: [
-          { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "x = 1" }] },
+          {
+            type: "codeBlock",
+            attrs: { language: "ts" },
+            content: [{ type: "text", text: "x = 1" }],
+          },
         ],
       },
     });
@@ -193,7 +195,9 @@ describe("a highlighter that fails to load", () => {
     });
     await repainted;
     const freshState = currentState.reconfigure({ plugins: [plugin] });
-    const swappedState = (currentState.constructor as typeof import("@tiptap/pm/state").EditorState).create({
+    const swappedState = (
+      currentState.constructor as typeof import("@tiptap/pm/state").EditorState
+    ).create({
       doc: freshState.doc,
       plugins: [plugin],
     });

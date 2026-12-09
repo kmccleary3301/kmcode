@@ -32,5 +32,7 @@ export function canFallbackLocalFileToPath(input: {
   readonly canInsertComposerText: boolean;
   readonly target: FolderDropTarget;
 }): boolean {
-  return input.target !== "remote" && input.canInsertComposerText && input.runtimeMode === "full-access";
+  return (
+    input.target !== "remote" && input.canInsertComposerText && input.runtimeMode === "full-access"
+  );
 }

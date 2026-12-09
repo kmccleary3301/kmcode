@@ -2469,7 +2469,9 @@ export function deriveMessagesTimelineRows(input: {
     // Non-foldable trailing work after a terminal assistant message stays standalone
     // rather than coalescing into a collapsible group with settled work.
     if (fold.runId === null) continue;
-    const runEntries = timelineEntries.filter((entry) => timelineEntryResponseRunId(entry) === fold.runId);
+    const runEntries = timelineEntries.filter(
+      (entry) => timelineEntryResponseRunId(entry) === fold.runId,
+    );
     const terminalIdx = runEntries.findLastIndex(
       (entry) => entry.kind === "message" && terminalAssistantMessageIds.has(entry.message.id),
     );

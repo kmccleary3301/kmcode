@@ -1,4 +1,9 @@
-import { ApprovalRequestId, EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, ThreadId } from "@t3tools/contracts";
+import {
+  ApprovalRequestId,
+  EnvironmentId,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  ThreadId,
+} from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "./composerDraftStore";
 import {
@@ -210,5 +215,7 @@ it("refuses to set question attachments aside when the destination lacks room", 
 
   expect(setQuestionAttachmentsAside(questionKey, threadTarget)).toBeNull();
   expect(store.getComposerDraft(questionKey)?.files.map((f) => f.id)).toEqual(["extra-1"]);
-  expect(store.getComposerDraft(threadTarget)?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+  expect(store.getComposerDraft(threadTarget)?.files).toHaveLength(
+    PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  );
 });

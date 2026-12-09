@@ -369,14 +369,7 @@ function MiniPlayerShell({
       position: miniPlayer.position,
       source: { width: sourceWidth, height: sourceHeight },
     });
-  }, [
-    reportPreview,
-    sourceKey,
-    miniPlayer.width,
-    miniPlayer.position,
-    sourceWidth,
-    sourceHeight,
-  ]);
+  }, [reportPreview, sourceKey, miniPlayer.width, miniPlayer.position, sourceWidth, sourceHeight]);
   useLayoutEffect(() => () => clearPreview?.(sourceKey), [clearPreview, sourceKey]);
 
   const radius = frame ? cornerRadius(frame) : PREVIEW_MINI_PLAYER_CORNER_RADIUS;

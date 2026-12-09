@@ -11654,8 +11654,7 @@ export default function ChatView(props: ChatViewProps) {
   const onExpandDraftImage = useCallback((preview: ExpandedImagePreview) => {
     setExpandedImage({ preview, fromTimeline: false });
   }, []);
-  const canAttachPreviewFile =
-    canOperateThread && !isProviderSubagent && activeThreadRef !== null;
+  const canAttachPreviewFile = canOperateThread && !isProviderSubagent && activeThreadRef !== null;
   const onAttachPreviewFile = useCallback(
     async (readFile: () => Promise<File>) => {
       const draftKey = composerRef.current?.getAttachmentTargetKey();

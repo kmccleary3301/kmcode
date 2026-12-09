@@ -228,7 +228,7 @@ describe("chat canvas layout", () => {
             width: resized.width,
             position: resized,
             source,
-              },
+          },
         });
       };
       const density = (result: ReturnType<typeof layout>) => {

@@ -126,7 +126,12 @@ describe("resolvePreviewMiniPlayerFrame", () => {
     ).toMatchObject(expected);
     expect(
       resizePreviewMiniPlayer({
-        start: { x: 12, y: 12, width: 240, height: (240 * deviceSource.height) / deviceSource.width },
+        start: {
+          x: 12,
+          y: 12,
+          width: 240,
+          height: (240 * deviceSource.height) / deviceSource.width,
+        },
         direction: "east",
         delta: { x: requestedWidth - 240, y: 0 },
         source: deviceSource,

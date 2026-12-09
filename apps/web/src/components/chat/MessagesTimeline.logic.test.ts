@@ -6546,7 +6546,9 @@ describe("failed turn transcript", () => {
         supportsConversationRollback: false,
       });
       expect(
-        expandedRows.flatMap((row) => (row.kind === "work" ? row.groupedEntries.map((e) => e.id) : [])),
+        expandedRows.flatMap((row) =>
+          row.kind === "work" ? row.groupedEntries.map((e) => e.id) : [],
+        ),
       ).toEqual(["command", "failure"]);
       const entriesWithoutTools = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: items.filter((row) => row.item.type !== "command_execution"),

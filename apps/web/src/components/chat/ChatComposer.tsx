@@ -4852,7 +4852,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         toastManager.add({
           type: "info",
           title: "Still preparing attached images",
-          description: "Wait a moment for the current images to finish before restoring a stashed prompt.",
+          description:
+            "Wait a moment for the current images to finish before restoring a stashed prompt.",
           data: { hideCopyButton: true },
         });
         return;
@@ -6746,7 +6747,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ?.files.map((file) => file.id) ?? []),
         ]);
         return addComposerAttachments(files, options).then((inserted) => {
-          const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
+          const sameDraft =
+            composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
           if (!inserted && sameDraft && options?.focus !== false) focusComposer();
           const draft = useComposerDraftStore.getState().getComposerDraft(target);
           return (

@@ -460,7 +460,11 @@ export function QueuedRunsControl({
                       >
                         {previewText}
                       </TooltipTrigger>
-                      <TooltipPopup side="top" dir="auto" className="max-w-96 break-words text-start">
+                      <TooltipPopup
+                        side="top"
+                        dir="auto"
+                        className="max-w-96 break-words text-start"
+                      >
                         {previewText}
                       </TooltipPopup>
                     </Tooltip>

@@ -1,5 +1,8 @@
 import { GlobeIcon } from "lucide-react";
-import { extractInlineCodeSpans, isMarkdownFileLinkLabel } from "@t3tools/client-runtime/markdown-links";
+import {
+  extractInlineCodeSpans,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/client-runtime/markdown-links";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,

@@ -253,8 +253,8 @@ describe("extractMarkdownLinkHrefs and extractInlineCodeSpans (#47871, #49027, #
 
   it("handles control whitespace in link destinations and unmatched backticks across list items", () => {
     expect(extractMarkdownLinkHrefs("[a](\fa/index.ts)")).toEqual(["a/index.ts"]);
-    expect(
-      extractMarkdownLinkHrefs("- unmatched ` backtick\n- [b](b/index.ts)"),
-    ).toEqual(["b/index.ts"]);
+    expect(extractMarkdownLinkHrefs("- unmatched ` backtick\n- [b](b/index.ts)")).toEqual([
+      "b/index.ts",
+    ]);
   });
 });

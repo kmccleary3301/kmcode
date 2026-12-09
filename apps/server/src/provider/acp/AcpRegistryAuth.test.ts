@@ -404,7 +404,7 @@ it.effect("includes error.data details in failed sign-in state (#50575)", () =>
               }),
             ),
           start: () => Effect.die("unused"),
-          logout: Effect.void,
+          logout: Effect.succeed({}),
         }),
     }).pipe(
       Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalog),

@@ -1,6 +1,6 @@
-import * as NodeFSP from "node:fs/promises";
 import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";

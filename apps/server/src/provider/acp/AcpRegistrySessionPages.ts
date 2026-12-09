@@ -41,7 +41,7 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     const listed = stored?.listed ?? (yield* fetch(input.cursor));
     if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
 
-    const token = `${CONTINUATION_PREFIX}${yield* crypto.randomUUIDv4}`;
+    const token = `${CONTINUATION_PREFIX}${yield* crypto.randomUUIDv4.pipe(Effect.orDie)}`;
     const continuation: Continuation = {
       cwd: input.cwd,
       listed: { ...listed, sessions: listed.sessions.slice(MAX_LISTED_SESSIONS) },

@@ -993,7 +993,7 @@ function OnboardingAntigravitySetup({
     enabled: settings.providers.antigravity.enabled,
     config: settings.providers.antigravity,
   };
-  const enabled = provider?.enabled ?? instance.enabled;
+  const enabled = provider?.enabled ?? instance.enabled ?? settings.providers.antigravity.enabled;
   const binaryPath =
     instance.config !== null &&
     typeof instance.config === "object" &&

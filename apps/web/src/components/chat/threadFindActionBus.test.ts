@@ -1,6 +1,7 @@
 import { MessageId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { findThreadFindOccurrences } from "@t3tools/shared/paletteSearch";
 import { findForMessageMatch } from "./threadFindActionBus";
 
 describe("findForMessageMatch", () => {
@@ -17,5 +18,11 @@ describe("findForMessageMatch", () => {
     expect(findForMessageMatch({ snippet: "then Vp  run dev again" }, "vp run dev")).toEqual({
       query: "Vp  run dev",
     });
+  });
+
+  it("keeps the last word's decomposed accent in the find a phrase result opens", () => {
+    const find = findForMessageMatch({ snippet: "Le Cafe\u0301 ouvert" }, "le cafe");
+    expect(find.query).toBe("Le Cafe\u0301");
+    expect(findThreadFindOccurrences("le cafeteria", find.query)).toEqual([]);
   });
 });

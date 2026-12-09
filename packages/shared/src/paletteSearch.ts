@@ -500,16 +500,27 @@ export function messageSearchTokens(query: string): {
  * Matches the query's words side by side as whole words, as typed, whatever
  * whitespace is between them and ignoring case; null for a single word.
  */
+/** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
+export const PHRASE_WORD_ACCENTS = 3;
+const COMBINING_ACCENT = /\p{M}/u;
+const PHRASE_BETWEEN_ACCENTS = `(?:(?<=[\\p{L}\\p{N}])${COMBINING_ACCENT.source}{1,${PHRASE_WORD_ACCENTS}})?`;
+const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
+const PHRASE_INSIDE_ACCENTS = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
+
+function accentedWordPattern(word: string): string {
+  return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
+    PHRASE_INSIDE_ACCENTS,
+  );
+}
+
 export function messagePhrase(query: string): RegExp | null {
   const { words } = messageSearchTokens(query);
-  return words.length > 1
-    ? new RegExp(
-        `(?<![\\p{L}\\p{N}])${words
-          .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-          .join("\\s+")}(?![\\p{L}\\p{N}])`,
-        "iu",
-      )
-    : null;
+  if (words.length < 2 || words.some((word) => word.length === 0)) return null;
+  const escaped = words.map(accentedWordPattern);
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escaped.join(`${PHRASE_BETWEEN_ACCENTS}\\s+`)}${PHRASE_BETWEEN_ACCENTS}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+    "iu",
+  );
 }
 
 // Words written together, as typed, rank above the same words apart, as in

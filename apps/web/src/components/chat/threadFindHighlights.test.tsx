@@ -3,7 +3,12 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
-import { collectThreadFindRanges, useThreadFindHighlights } from "./threadFindHighlights";
+import {
+  collectFindRuns,
+  collectThreadFindRanges,
+  findRunRange,
+  useThreadFindHighlights,
+} from "./threadFindHighlights";
 
 function Probe(props: Parameters<typeof useThreadFindHighlights>[0]) {
   useThreadFindHighlights(props);
@@ -272,5 +277,34 @@ describe("collectThreadFindRanges", () => {
     expect(ranges).toHaveLength(4000);
     expect(ranges.map((match) => match.occurrence)).toEqual([...ranges.keys()]);
     expect(ranges.every((match) => match.range.toString() === "id")).toBe(true);
+  });
+});
+
+describe("collectThreadFindRanges CRLF and collapsed-space mapping", () => {
+  it("highlights the matched text after a CRLF line break in a text node", () => {
+    const scope = document.createElement("div");
+    scope.innerHTML =
+      '<div data-timeline-row-id="crlf"><p data-thread-find-text><span class="whitespace-pre-wrap"></span></p></div>';
+    scope.querySelector("span")!.textContent = "first\r\nneedle";
+    expect(
+      collectThreadFindRanges(scope, "needle").map((match) => match.range.toString()),
+    ).toEqual(["needle"]);
+    expect(
+      collectThreadFindRanges(scope, "first needle").map((match) => match.range.toString()),
+    ).toEqual(["first\r\nneedle"]);
+  });
+
+  it("reads collapsed spaces as shown and maps ranges back to original DOM offsets", () => {
+    const scope = document.createElement("div");
+    scope.innerHTML =
+      '<p>The release  checklist <b> is</b>\n  ready.</p><p style="white-space: pre-wrap">a  b</p>';
+    document.body.append(scope);
+    try {
+      const runs = collectFindRuns(scope, true);
+      expect(runs.map((run) => run.text)).toEqual(["The release checklist is ready.", "a  b"]);
+      expect(findRunRange(runs[0]!, 4, 26)?.toString()).toBe("release  checklist  is\n  ready");
+    } finally {
+      scope.remove();
+    }
   });
 });

@@ -61,6 +61,8 @@ import type { ServerProviderDraft } from "../providerSnapshot.ts";
 import {
   removeAntigravityRuntimeTempDirs,
   removeAntigravitySessionFiles,
+  repairAllAntigravityConversationDbs,
+  trackLiveAntigravitySession,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
 import * as ProviderContinuationRequests from "../../orchestration-v2/ProviderContinuationRequests.ts";
@@ -407,6 +409,17 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           Effect.provideService(FileSystem.FileSystem, fileSystem),
         );
       }
+      // Likewise, any in-flight step left persisted in a conversation database
+      // belongs to a dead process and would cause future turns to hang forever.
+      // Sweep before this instance has created an ACP runtime. Live KM runtimes
+      // hold a lease so a second driver cannot rewrite a database they may own.
+      yield* repairAllAntigravityConversationDbs({
+        profileDirectory,
+        instanceId,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: DRIVER,
         instanceId,
@@ -647,6 +660,12 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ),
                 Effect.orElseSucceed(() => undefined),
               );
+        // Register before runtime startup; new session IDs are unknown, so those
+        // runtimes conservatively lease the whole profile until their scope closes.
+        yield* Effect.acquireRelease(
+          trackLiveAntigravitySession(instanceId, input.resumeSessionId),
+          (release) => release,
+        ).pipe(Effect.asVoid);
         const runtime = yield* makeAntigravityAcpRuntime({
           ...runtimeInput,
           runtimeVersion: executable.version,

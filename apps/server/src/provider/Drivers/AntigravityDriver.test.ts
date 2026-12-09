@@ -1,3 +1,5 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
@@ -645,6 +647,78 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(yield* fs.exists(directories.runtimeTemp)).toBe(false);
         expect(yield* fs.exists(legacyRoot)).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "repairs orphaned running steps in persisted conversation DBs on create",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const config = yield* ServerConfig.ServerConfig;
+        const instanceId = ProviderInstanceId.make("antigravity-orphan-steps");
+        const directories = yield* resolveAntigravityInstanceDirectories(
+          config.stateDir,
+          instanceId,
+        );
+        const conversationsDir = path.join(directories.profile, "antigravity-acp", "conversations");
+        yield* fs.makeDirectory(conversationsDir, { recursive: true });
+        const dbPath = path.join(conversationsDir, "11111111-2222-4333-8444-555555555555.db");
+        const seedDb = new NodeSqlite.DatabaseSync(dbPath);
+        try {
+          seedDb.exec(`
+            CREATE TABLE steps (
+              idx INTEGER PRIMARY KEY,
+              step_type INTEGER NOT NULL,
+              status INTEGER NOT NULL,
+              step_payload BLOB NOT NULL,
+              step_format INTEGER NOT NULL DEFAULT 0
+            );
+          `);
+          // Protobuf wire bytes: field 1 (varint 21), field 4 (varint 2 = RUNNING).
+          seedDb
+            .prepare(
+              "INSERT INTO steps (idx, step_type, status, step_payload, step_format) VALUES (?, ?, ?, ?, ?)",
+            )
+            .run(0, 21, 2, new Uint8Array([0x08, 0x15, 0x20, 0x02]), 0);
+        } finally {
+          seedDb.close();
+        }
+
+        yield* AntigravityDriver.create({
+          instanceId,
+          displayName: "Repair Sweep",
+          enabled: false,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provide(
+            Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+              managedDirectory: config.stateDir,
+              resolve: () => Effect.die("unused"),
+              acquire: () => Effect.die("unused"),
+            }),
+          ),
+        );
+
+        const verifyDb = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const row = verifyDb
+            .prepare("SELECT status, step_payload FROM steps WHERE idx = 0")
+            .get();
+          if (
+            row === undefined ||
+            typeof row.status !== "number" ||
+            !(row.step_payload instanceof Uint8Array)
+          ) {
+            throw new Error("Expected the repaired SQLite step row.");
+          }
+          expect(row.status).toBe(6);
+          expect(Array.from(row.step_payload)).toEqual([0x08, 0x15, 0x20, 0x06]);
+        } finally {
+          verifyDb.close();
+        }
       }).pipe(Effect.scoped),
   );
 

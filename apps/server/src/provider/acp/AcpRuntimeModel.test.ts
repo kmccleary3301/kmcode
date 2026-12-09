@@ -1784,6 +1784,36 @@ describe("extractMcpToolCallIdentity", () => {
 
     expect(extractMcpToolCallIdentity(toolCall)).toBeUndefined();
   });
+
+  it("recovers T3 MCP identity from Antigravity Running/Run titles", () => {
+    const titles: ReadonlyArray<readonly [string, string]> = [
+      ["Running t3_thread_read", "t3_thread_read"],
+      ["Running list_scheduled_tasks", "list_scheduled_tasks"],
+      ["Running update_scheduled_task", "update_scheduled_task"],
+      ["Run t3_thread_send?", "t3_thread_send"],
+    ];
+    for (const [title, tool] of titles) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: `agy-${tool}`,
+        kind: "other",
+        title,
+        status: "completed",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toEqual({
+        server: "t3-code",
+        tool,
+      });
+    }
+    const unknown = toolCallFromUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "agy-unknown",
+      kind: "other",
+      title: "Running not_a_t3_tool",
+      status: "completed",
+    });
+    expect(extractMcpToolCallIdentity(unknown)).toBeUndefined();
+  });
 });
 
 describe("embeddedTerminalIdsFromSessionUpdate", () => {

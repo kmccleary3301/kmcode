@@ -30,6 +30,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "links",
   "file",
   "preview",
   "device",
@@ -64,6 +65,7 @@ export type RightPanelSurface =
     }
   | { id: "diff"; kind: "diff" }
   | { id: "files"; kind: "files" }
+  | { id: "links"; kind: "links" }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -250,6 +252,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "links":
+      return { id: "links", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "ports":
@@ -577,6 +581,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                           ...(typeof environmentId === "string" ? { environmentId } : {}),
                         }),
                       ];
+                    }
+                    if (surface.kind === "links") {
+                      return [singletonSurface("links")];
                     }
                     if (surface.kind === "ports") {
                       return [{ id: "ports", kind: "ports" }];

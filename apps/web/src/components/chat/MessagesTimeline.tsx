@@ -201,6 +201,7 @@ import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { ApertureEmbedFrame, apertureAsOfLabel } from "./ApertureEmbedFrame";
 import { McpAppFrame } from "./McpAppFrame";
 import { useFileContextMenuHandler } from "../../fileContextMenu";
+import { TranscriptLinkScope } from "./TranscriptLinkScope";
 import { useProject, useThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -2229,7 +2230,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       <TimelineRowCtx value={sharedState}>
         <TimelineRowActivityCtx value={activityState}>
           <TimelineRowMotionCtx value={rowMotion}>
-            <div
+            <TranscriptLinkScope
+              threadRef={citationThreadRef}
               className="km-transcript relative h-full min-h-0"
               data-transcript-style={transcriptStyle}
             >
@@ -2305,7 +2307,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   }}
                 />
               </TooltipScrollDismissArea>
-            </div>
+            </TranscriptLinkScope>
           </TimelineRowMotionCtx>
         </TimelineRowActivityCtx>
       </TimelineRowCtx>

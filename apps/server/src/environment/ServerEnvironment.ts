@@ -251,6 +251,7 @@ export const make = Effect.gen(function* () {
       threadTitleRegeneration: true,
       threadVisitedTracking: true,
       threadPullRequests: true,
+      threadPinnedLinks: true,
       threadPullRequestWatch: true,
       threadWorkspaceMoves: true,
       pullRequestStackActions: true,

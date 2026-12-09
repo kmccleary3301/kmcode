@@ -45,6 +45,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  Link2,
   Plus,
   Radio,
   TerminalSquare,
@@ -170,6 +171,8 @@ interface RightPanelTabsProps {
   portsAvailable?: boolean | undefined;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddLinks?: (() => void) | undefined;
+  pinnedLinkCount?: number | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -237,6 +240,26 @@ const SURFACE_UNAVAILABLE_HINTS = {
   device: "Available from a thread.",
   ports: "Available from a thread.",
 } as const;
+
+// Links belong to a thread, so the shared pull-request workspace omits this action.
+function linksAction(
+  onClick: RightPanelTabsProps["onAddLinks"],
+  pinnedLinkCount?: number | undefined,
+) {
+  return onClick
+    ? [
+        {
+          label: "Links",
+          icon: Link2,
+          shortcut: "K",
+          available: true,
+          disabledReason: "",
+          onClick,
+          badgeCount: pinnedLinkCount,
+        },
+      ]
+    : [];
+}
 
 type TabContextMenuAction =
   | "close-selected"
@@ -381,6 +404,8 @@ function RightPanelEmptyState(props: {
   portsAvailable?: boolean | undefined;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddLinks?: (() => void) | undefined;
+  pinnedLinkCount?: number | undefined;
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -432,6 +457,7 @@ function RightPanelEmptyState(props: {
       disabledReason: SURFACE_UNAVAILABLE_HINTS.files,
       onClick: props.onAddFiles,
     },
+    ...linksAction(props.onAddLinks, props.pinnedLinkCount),
     {
       label: "Diff",
       icon: FileDiff,
@@ -605,6 +631,13 @@ function RightPanelEmptyState(props: {
                   >
                     {action.label}
                   </span>
+                  {"badgeCount" in action &&
+                  typeof action.badgeCount === "number" &&
+                  action.badgeCount > 0 ? (
+                    <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
+                      {action.badgeCount}
+                    </span>
+                  ) : null}
                   <Kbd>{action.shortcut}</Kbd>
                 </button>
                 {/*
@@ -673,6 +706,8 @@ function surfaceTitle(
       return "Diff";
     case "files":
       return "Files";
+    case "links":
+      return "Links";
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -754,6 +789,8 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "links":
+      return <Link2 className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1181,6 +1218,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: SURFACE_DISABLED_REASONS.files,
       onClick: props.onAddFiles,
     },
+    ...linksAction(props.onAddLinks),
     {
       label: "Diff",
       icon: FileDiff,
@@ -1598,6 +1636,13 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                               >
                                 {title}
                               </span>
+                              {surface.kind === "links" &&
+                              typeof props.pinnedLinkCount === "number" &&
+                              props.pinnedLinkCount > 0 ? (
+                                <span className="ml-1 shrink-0 text-2xs tabular-nums text-muted-foreground">
+                                  {props.pinnedLinkCount}
+                                </span>
+                              ) : null}
                             </button>
                           }
                         />
@@ -1782,6 +1827,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             portsAvailable={props.portsAvailable}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            onAddLinks={props.onAddLinks}
+            pinnedLinkCount={props.pinnedLinkCount}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

@@ -1,20 +1,17 @@
+// @vitest-environment jsdom
+
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { getPinnedThreadLinks } from "../../pinnedThreadLinks";
 import {
   resolveExternalWebLinkHost,
   resolveExternalWebLinkHref,
   showExternalLinkContextMenu,
+  type ExternalLinkContextMenuAction,
 } from "./externalLinkContextMenu";
 
-function createHarness(
-  selection:
-    | "open-in-preview"
-    | "open-external"
-    | "copy-link"
-    | "link-to-thread"
-    | "unlink-from-thread"
-    | null,
-) {
+function createHarness(selection: ExternalLinkContextMenuAction | null) {
   const showContextMenu = vi.fn().mockResolvedValue(selection);
   const openInPreview = vi.fn().mockResolvedValue(undefined);
   const openExternal = vi.fn().mockResolvedValue(undefined);
@@ -83,6 +80,33 @@ describe("external chat link context menu", () => {
     expect(harness.copyLink).toHaveBeenCalledWith(href);
     expect(harness.openInPreview).not.toHaveBeenCalled();
     expect(harness.openExternal).not.toHaveBeenCalled();
+  });
+
+  it("pins and unpins locally without opening a browser or changing PR metadata", async () => {
+    const threadRef = { environmentId: EnvironmentId.make("env"), threadId: ThreadId.make("one") };
+    const href = "https://github.com/org/repo/pull/42";
+    const position = { x: 1, y: 2 };
+    for (const action of ["pin-link", "unpin-link"] as const) {
+      const harness = createHarness(action);
+      await showExternalLinkContextMenu({
+        href,
+        position,
+        threadRef,
+        threadLinkAction: "link-to-thread",
+        ...harness,
+      });
+      expect(harness.showContextMenu).toHaveBeenCalledWith(
+        expect.arrayContaining([
+          expect.objectContaining({ id: action }),
+          expect.objectContaining({ id: "link-to-thread" }),
+        ]),
+        position,
+      );
+      expect(getPinnedThreadLinks(threadRef)).toEqual(action === "pin-link" ? [href] : []);
+      expect(harness.openInPreview).not.toHaveBeenCalled();
+      expect(harness.openExternal).not.toHaveBeenCalled();
+      expect(harness.updateThreadLink).not.toHaveBeenCalled();
+    }
   });
 
   it.each([

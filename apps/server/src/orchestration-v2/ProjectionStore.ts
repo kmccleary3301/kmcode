@@ -978,6 +978,7 @@ export function applyToProjection(
     case "thread.active-reordered":
     case "thread.metadata-updated":
     case "thread.pull-request-synced":
+    case "thread.links-updated":
     case "thread.runtime-mode-updated":
     case "thread.interaction-mode-updated":
     case "thread.model-selection-updated":
@@ -2304,6 +2305,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           case "thread.marked-unread":
           case "thread.metadata-updated":
           case "thread.pull-request-synced":
+          case "thread.links-updated":
           case "thread.runtime-mode-updated":
           case "thread.interaction-mode-updated":
           case "thread.model-selection-updated":
@@ -3211,6 +3213,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           event.type !== "thread.visited" &&
           event.type !== "thread.marked-unread" &&
           event.type !== "thread.metadata-updated" &&
+          event.type !== "thread.links-updated" &&
           event.type !== "thread.runtime-mode-updated" &&
           event.type !== "thread.tool-overrides-updated" &&
           event.type !== "thread.interaction-mode-updated" &&

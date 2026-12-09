@@ -1,4 +1,6 @@
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
+import { useThreadPinnedLinks } from "~/hooks/useThreadPinnedLinks";
+import { normalizePinnedThreadUrl } from "../../pinnedThreadLinks";
 import { useAtomValue } from "@effect/atom-react";
 import {
   AuthFilesystemReadScope,
@@ -188,6 +190,8 @@ export interface ChatMarkdownComponentState {
   readonly skills: ReadonlyArray<Pick<ServerProviderSkill, "name" | "displayName">>;
   readonly text: string;
   readonly threadRef: ScopedThreadRef | undefined;
+  readonly resolvePinnedLinkAction: (href: string) => "pin-link" | "unpin-link" | null;
+  readonly updatePinnedLink: (url: string, pinned: boolean, title?: string | null) => Promise<void>;
   readonly updateThreadPullRequestLink: (href: string, linked: boolean) => Promise<void>;
 }
 
@@ -317,6 +321,7 @@ export function useChatMarkdownState({
     reportFailure: false,
   });
   const pullRequestLinking = usePullRequestLinking(threadRef?.environmentId);
+  const threadPinnedLinks = useThreadPinnedLinks(threadRef);
   const environmentId = threadRef?.environmentId ?? explicitEnvironmentId ?? null;
   const downloadFile = useFileDownload(environmentId);
   const canOperateHost = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
@@ -519,6 +524,26 @@ export function useChatMarkdownState({
       return parsed === null ? null : { ...parsed, url: href };
     },
     [pullRequestLinking, threadRef],
+  );
+  const resolvePinnedLinkAction = useCallback(
+    (href: string): "pin-link" | "unpin-link" | null => {
+      if (threadRef === undefined) return null;
+      const pinUrl = normalizePinnedThreadUrl(href);
+      if (pinUrl === null) return null;
+      const existing = threadPinnedLinks.links.find((entry) => entry.url === pinUrl);
+      if (!existing) return "pin-link";
+      return existing.storage === "local" || threadPinnedLinks.canPersistToServer
+        ? "unpin-link"
+        : null;
+    },
+    [threadPinnedLinks.canPersistToServer, threadPinnedLinks.links, threadRef],
+  );
+  const updatePinnedLink = useCallback(
+    async (url: string, pinned: boolean, title?: string | null) => {
+      if (pinned) await threadPinnedLinks.pinLink(url, title);
+      else await threadPinnedLinks.unpinLink(url);
+    },
+    [threadPinnedLinks],
   );
   const updateThreadPullRequestLink = useCallback(
     async (href: string, linked: boolean) => {
@@ -767,6 +792,8 @@ export function useChatMarkdownState({
       skills,
       text,
       threadRef,
+      resolvePinnedLinkAction,
+      updatePinnedLink,
       updateThreadPullRequestLink,
     }),
     [
@@ -803,6 +830,8 @@ export function useChatMarkdownState({
       skills,
       text,
       threadRef,
+      resolvePinnedLinkAction,
+      updatePinnedLink,
       updateThreadPullRequestLink,
     ],
   );

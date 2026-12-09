@@ -112,6 +112,17 @@ async function press(key: string, options: KeyboardEventInit = {}) {
 }
 
 describe("right panel new-tab shortcut", () => {
+  it("opens the thread Links surface from both the launcher and the add menu", async () => {
+    const addLinks = vi.fn();
+    await renderPanel({ onAddLinks: addLinks });
+    await press("k");
+    expect(addLinks).toHaveBeenCalledTimes(1);
+    await press("t", { metaKey: true });
+    expect(document.querySelector('[role="menu"]')?.textContent).toContain("Links");
+    await press("k");
+    expect(addLinks).toHaveBeenCalledTimes(2);
+  });
+
   it.each(["MacIntel", "Win32", "Linux x86_64"])(
     "opens the menu on %s and chooses a tab",
     async (platform) => {

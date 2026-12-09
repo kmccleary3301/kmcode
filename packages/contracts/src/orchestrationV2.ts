@@ -47,6 +47,7 @@ import {
   OrchestrationGetTurnDiffResult,
 } from "./checkpointDiff.ts";
 import { ModelSelection } from "./modelSelection.ts";
+import { ThreadPinnedLink, ThreadPinnedLinkSource } from "./threadPinnedLink.ts";
 import {
   ThreadLinkedPullRequest,
   ThreadPullRequestLink,
@@ -537,6 +538,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   branchPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
   /** MCP server and skill switches for this thread; absent means use settings defaults. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Web links pinned to this thread by the user or an agent. */
+  pinnedLinks: Schema.optional(Schema.Array(ThreadPinnedLink)),
   activeProviderThreadId: Schema.NullOr(ProviderThreadId),
   historyOrigin: Schema.optional(OrchestrationV2ThreadHistoryOrigin),
   linkOrigin: Schema.optional(OrchestrationV2LinkOrigin),
@@ -2297,6 +2300,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.marked-unread",
       "thread.metadata-updated",
       "thread.pull-request-synced",
+      "thread.links-updated",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
       "thread.model-selection-updated",
@@ -3307,6 +3311,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
+      "thread.links-updated",
       "thread.metadata-updated",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
@@ -3591,6 +3596,20 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request (#8160); absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.link.pin"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    url: TrimmedNonEmptyString,
+    title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    source: Schema.optional(ThreadPinnedLinkSource),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.link.unpin"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    url: TrimmedNonEmptyString,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),

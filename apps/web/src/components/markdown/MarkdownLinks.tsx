@@ -62,6 +62,7 @@ import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "../chat/externalLinkContextMenu";
+import { reportTranscriptPinFailure, TranscriptLinkThread } from "../chat/TranscriptLinkScope";
 import { ChatMarkdownRendererContext, type ChatMarkdownComponentState } from "./markdownContext";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
@@ -836,11 +837,14 @@ export function MarkdownAnchor({
     linkedThreadPullRequestFor,
     resolveThreadPullRequest,
     serverConfig,
+    resolvePinnedLinkAction,
+    updatePinnedLink,
     updateThreadPullRequestLink,
     fileLinkChip,
     renderContextReference,
     text,
   } = markdownState;
+  const transcriptThread = use(TranscriptLinkThread);
   const plainText = suppliedPlainText ?? nodeToPlainText(children);
   const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
   const citation = href ? parseAssistantCitationHref(href) : null;
@@ -991,10 +995,25 @@ export function MarkdownAnchor({
               : resolveThreadPullRequest(href) === null
                 ? undefined
                 : "link-to-thread";
+          const effectiveThreadRef = transcriptThread ?? threadRef;
+          const usesContextThread =
+            effectiveThreadRef !== undefined &&
+            effectiveThreadRef !== null &&
+            threadRef !== undefined &&
+            effectiveThreadRef.environmentId === threadRef.environmentId &&
+            effectiveThreadRef.threadId === threadRef.threadId;
           void showExternalLinkContextMenu({
             href,
+            threadRef: effectiveThreadRef,
             canOpenInPreview,
             threadLinkAction,
+            ...(usesContextThread
+              ? {
+                  pinAction: resolvePinnedLinkAction(href),
+                  pinTitle: plainText.trim() || null,
+                  updatePinnedLink,
+                }
+              : { pinTitle: plainText.trim() || null }),
             position: { x: event.clientX, y: event.clientY },
             showContextMenu: (items, position) => api.contextMenu.show(items, position),
             openInPreview: async (target) => {
@@ -1011,6 +1030,7 @@ export function MarkdownAnchor({
             updateThreadLink: updateThreadPullRequestLink,
             reportFailure: (operation, cause) => {
               reportMarkdownActionFailure({ operation, target: href }, cause);
+              reportTranscriptPinFailure(operation, cause);
               if (
                 operation === "link-pull-request-to-thread" ||
                 operation === "unlink-pull-request-from-thread"

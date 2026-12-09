@@ -52,6 +52,8 @@ vi.mock("../state/session", async (importOriginal) => {
 });
 vi.mock("../state/entities", () => ({
   readThreadShell: () => null,
+  readThreadProjection: () => undefined,
+  useThreadProjection: () => undefined,
   useProjects: () => [],
   useServerConfigs: () => new Map(),
 }));

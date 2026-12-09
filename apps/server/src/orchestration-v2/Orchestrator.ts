@@ -23,6 +23,10 @@ import {
   type OrchestrationV2InternalCommand,
   type OrchestrationV2ServerCommand,
   type ThreadGroup,
+  MAX_THREAD_PINNED_LINKS,
+  normalizePinnedThreadLinkTitle,
+  normalizePinnedThreadUrl,
+  type ThreadPinnedLink,
   type ThreadPullRequestLink,
   type ThreadPullRequestWatch,
   type OrchestrationV2AppThread,
@@ -541,6 +545,8 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.link.pin":
+    case "thread.link.unpin":
     case "thread.pull-request.link":
     case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
@@ -2938,6 +2944,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.mark-unread"
           | "thread.metadata.update"
           | "thread.workspace.move"
+          | "thread.link.pin"
+          | "thread.link.unpin"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
           | "thread.pull-request-link.sync"
@@ -3104,6 +3112,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
+    }
+    if (command.type === "thread.link.pin" || command.type === "thread.link.unpin") {
+      const canonicalUrl = normalizePinnedThreadUrl(command.url);
+      if (canonicalUrl === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Only http and https URLs without credentials can be pinned.",
+        });
+      }
+      if (command.type === "thread.link.pin") {
+        const existingLinks = thread.pinnedLinks ?? [];
+        const alreadyPinned = existingLinks.some((entry) => entry.url === canonicalUrl);
+        if (!alreadyPinned && existingLinks.length >= MAX_THREAD_PINNED_LINKS) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: `This thread already has ${MAX_THREAD_PINNED_LINKS} pinned links. Unpin one to add another.`,
+          });
+        }
+      }
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -3684,6 +3713,41 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.link.pin": {
+          const canonicalUrl = normalizePinnedThreadUrl(command.url);
+          if (canonicalUrl === null) return thread;
+          const normalizedTitle = normalizePinnedThreadLinkTitle(command.title);
+          const links = thread.pinnedLinks ?? [];
+          const existing = links.find((entry) => entry.url === canonicalUrl);
+          if (existing) {
+            if (normalizedTitle === null || normalizedTitle === (existing.title ?? null)) {
+              return thread;
+            }
+            const pinnedLinks: ReadonlyArray<ThreadPinnedLink> = links.map((entry) =>
+              entry.url === canonicalUrl ? { ...entry, title: normalizedTitle } : entry,
+            );
+            return { ...thread, pinnedLinks, updatedAt: now };
+          }
+          const nextLink: ThreadPinnedLink = {
+            url: canonicalUrl,
+            ...(normalizedTitle === null ? {} : { title: normalizedTitle }),
+            source: command.source ?? "user",
+            pinnedAt: DateTime.formatIso(now),
+          };
+          return { ...thread, pinnedLinks: [nextLink, ...links], updatedAt: now };
+        }
+        case "thread.link.unpin": {
+          const canonicalUrl = normalizePinnedThreadUrl(command.url);
+          if (canonicalUrl === null) return thread;
+          if (!links.some((entry) => entry.url === canonicalUrl)) {
+            return thread;
+          }
+          return {
+            ...thread,
+            pinnedLinks: links.filter((entry) => entry.url !== canonicalUrl),
+            updatedAt: now,
+          };
+        }
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
@@ -3940,6 +4004,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
+        case "thread.link.pin":
+        case "thread.link.unpin":
+          return "thread.links-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync":
@@ -13656,6 +13723,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.active.reorder":
       case "thread.mark-unread":
       case "thread.metadata.update":
+      case "thread.link.pin":
+      case "thread.link.unpin":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
       case "thread.pull-request-link.sync":

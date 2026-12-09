@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   listeners: new Set<() => void>(),
   openEditor: vi.fn(),
   updateMetadata: vi.fn(),
+  pinLink: vi.fn(),
+  unpinLink: vi.fn(),
   search: vi.fn(),
   choose: vi.fn(),
   openFile: vi.fn(),
@@ -48,7 +50,13 @@ vi.mock("./ui/toast", () => ({
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => state.search }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: string) =>
-    command === "updateMetadata" ? state.updateMetadata : state.openEditor,
+    command === "updateMetadata"
+      ? state.updateMetadata
+      : command === "pinLink"
+        ? state.pinLink
+        : command === "unpinLink"
+          ? state.unpinLink
+          : state.openEditor,
 }));
 vi.mock("../state/session", async () => {
   const { useSyncExternalStore } = await import("react");
@@ -78,12 +86,18 @@ vi.mock("../state/server", () => ({
   serverEnvironment: { configValueAtom: () => "config" },
 }));
 vi.mock("../state/threads", () => ({
-  threadEnvironment: { updateMetadata: "updateMetadata" },
+  threadEnvironment: {
+    updateMetadata: "updateMetadata",
+    pinLink: "pinLink",
+    unpinLink: "unpinLink",
+  },
 }));
 vi.mock("../state/entities", () => ({
   readEnvironmentSupportsServerBrowser: () => false,
   useServerConfigs: () => new Map([[threadRef.environmentId, serverConfig]]),
   readThreadShell: () => ({ linkedPullRequest: state.linkedPullRequest }),
+  readThreadProjection: () => undefined,
+  useThreadProjection: () => undefined,
   useProjects: () => [{ id: linkedPullRequest.projectId, environmentId: threadRef.environmentId }],
 }));
 vi.mock("../rightPanelStore", () => ({
@@ -139,7 +153,10 @@ const serverConfig = {
   availableEditors: ["vscode", "file-manager"] as readonly EditorId[],
   shellRevealInFileManager: true,
   shellRevealInFileManagerKind: "xdg-open",
-  environment: { platform: { os: "linux" }, capabilities: { threadPullRequestLinking: true } },
+  environment: {
+    platform: { os: "linux" },
+    capabilities: { threadPullRequestLinking: true, threadPinnedLinks: true },
+  },
 };
 let renderer: ReactTestRenderer | undefined;
 
@@ -149,6 +166,8 @@ beforeEach(() => {
   state.linkedPullRequest = null;
   state.openEditor.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.updateMetadata.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.pinLink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
+  state.unpinLink.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.search.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   state.choose.mockReset().mockResolvedValue(null);
   state.openFile.mockReset();
@@ -258,11 +277,31 @@ it.each([false, true])(
     state.choose.mockResolvedValue("open-external");
     await renderMarkdown(`[Review](${linkedPullRequest.url})`);
     await openContextMenu();
-    expect(offeredActions()).toEqual(["open-external", "copy-link"]);
+    expect(offeredActions()).toEqual(["open-external", "copy-link", "pin-link"]);
     expect(state.openExternal).toHaveBeenCalledWith(linkedPullRequest.url);
     expect(state.updateMetadata).not.toHaveBeenCalled();
   },
 );
+
+it("persists pinned markdown links to the server with their anchor title only when writable", async () => {
+  state.choose.mockResolvedValue("pin-link");
+  await renderMarkdown("[Metrics Dashboard](https://metrics.example.test/qwen)");
+  await openContextMenu();
+  expect(state.pinLink).toHaveBeenCalledExactlyOnceWith({
+    environmentId: threadRef.environmentId,
+    input: {
+      threadId: threadRef.threadId,
+      url: "https://metrics.example.test/qwen",
+      title: "Metrics Dashboard",
+      source: "user",
+    },
+  });
+
+  state.pinLink.mockClear();
+  state.allowed = false;
+  await openContextMenu();
+  expect(state.pinLink).not.toHaveBeenCalled();
+});
 
 it.each(["link-to-thread", "unlink-from-thread"])(
   "rechecks %s after a native context menu returns",

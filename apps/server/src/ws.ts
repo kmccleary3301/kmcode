@@ -4734,7 +4734,7 @@ export const layer = Layer.unwrap(
         );
         const clientOrigin = readClientConnectionOrigin(request);
         const clientAnalyticsProps = readClientAnalyticsProps(request);
-        yield* sessions.recordClientConnection(session.sessionId, clientOrigin);
+        yield* sessions.recordClientConnection(session.sessionId, clientOrigin).pipe(Effect.forkDetach);
         yield* analytics.record("client.connected", clientAnalyticsProps);
         const ackWindow = parseSocketAckWindow(
           requestUrl.value.searchParams.get(SOCKET_ACK_WINDOW_QUERY_PARAM),

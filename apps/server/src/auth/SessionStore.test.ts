@@ -900,6 +900,18 @@ it.layer(NodeServices.layer)("SessionStore.layer", (it) => {
 
       yield* sessions.recordClientConnection(issued.sessionId, {});
       expect((yield* readRow)[0]).toEqual({ surface: "mobile", appVersion: "1.3.0" });
+
+      // Repeating identical metadata is a no-op so reconnects do not contend on SQLite.
+      yield* sql`
+        UPDATE auth_sessions
+        SET client_surface = 'web'
+        WHERE session_id = ${issued.sessionId}
+      `;
+      yield* sessions.recordClientConnection(issued.sessionId, {
+        surface: "mobile",
+        appVersion: "1.3.0",
+      });
+      expect((yield* readRow)[0]).toEqual({ surface: "web", appVersion: "1.3.0" });
     }).pipe(Effect.provide(Layer.mergeAll(layerSessionStore(), SqlitePersistence.layerMemory))),
   );
 });

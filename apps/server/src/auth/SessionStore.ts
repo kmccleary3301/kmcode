@@ -19,6 +19,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
@@ -503,12 +504,36 @@ export const make = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const scope = yield* Scope.Scope;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
   const signingSecret = yield* secretStore.getOrCreateRandom(SIGNING_SECRET_NAME, 32);
   const connectedSessionsRef = yield* Ref.make(new Map<AuthSessionId, number>());
   const changesPubSub = yield* PubSub.unbounded<SessionCredentialChange>();
   // Newest session per DPoP key. Live sockets can follow it when their token expires.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
+  // Keep latest lastConnectedAt in memory and persist asynchronously with throttling so
+  // WebSocket connects never block behind the single SQLite writer lock.
+  const LAST_CONNECTED_PERSIST_INTERVAL_MS = 30_000;
+  const lastConnectedAtBySession = new Map<AuthSessionId, DateTime.Utc>();
+  const lastPersistedConnectedAtMs = new Map<AuthSessionId, number>();
+  const recordedClientConnections = new Map<
+    AuthSessionId,
+    { readonly surface: ClientSurface | null; readonly appVersion: string | null }
+  >();
+  const resolveLastConnectedAt = (
+    sessionId: AuthSessionId,
+    stored: DateTime.Utc | null,
+  ): DateTime.Utc | null => {
+    const cached = lastConnectedAtBySession.get(sessionId);
+    if (cached === undefined) return stored;
+    if (stored === null) return cached;
+    return cached.epochMilliseconds >= stored.epochMilliseconds ? cached : stored;
+  };
+  const forgetSessionCaches = (sessionId: AuthSessionId) => {
+    lastConnectedAtBySession.delete(sessionId);
+    lastPersistedConnectedAtMs.delete(sessionId);
+    recordedClientConnections.delete(sessionId);
+  };
   const cookieInput = {
     mode: serverConfig.mode,
     port: serverConfig.port,
@@ -579,7 +604,7 @@ export const make = Effect.gen(function* () {
           client: toClientMetadata(row.value.client),
           issuedAt: row.value.issuedAt,
           expiresAt: row.value.expiresAt,
-          lastConnectedAt: row.value.lastConnectedAt,
+          lastConnectedAt: resolveLastConnectedAt(row.value.sessionId, row.value.lastConnectedAt),
           connected,
         }),
       );
@@ -595,12 +620,32 @@ export const make = Effect.gen(function* () {
       Effect.flatMap((wasDisconnected) =>
         wasDisconnected
           ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
-                  sessionId,
-                  lastConnectedAt,
-                }),
-              ),
+              Effect.flatMap((lastConnectedAt) => {
+                lastConnectedAtBySession.set(sessionId, lastConnectedAt);
+                const previousPersistedMs = lastPersistedConnectedAtMs.get(sessionId);
+                const nowMs = lastConnectedAt.epochMilliseconds;
+                if (
+                  previousPersistedMs !== undefined &&
+                  nowMs - previousPersistedMs < LAST_CONNECTED_PERSIST_INTERVAL_MS
+                ) {
+                  return Effect.void;
+                }
+                lastPersistedConnectedAtMs.set(sessionId, nowMs);
+                return authSessions
+                  .setLastConnectedAt({
+                    sessionId,
+                    lastConnectedAt,
+                  })
+                  .pipe(
+                    Effect.catchCause((cause) =>
+                      Effect.logWarning("Failed to persist session lastConnectedAt.").pipe(
+                        Effect.annotateLogs({ sessionId, cause }),
+                      ),
+                    ),
+                    Effect.forkIn(scope),
+                    Effect.asVoid,
+                  );
+              }),
             )
           : Effect.void,
       ),
@@ -623,23 +668,43 @@ export const make = Effect.gen(function* () {
   const recordClientConnection: SessionStore["Service"]["recordClientConnection"] = (
     sessionId,
     client,
-  ) =>
-    client.surface === undefined && client.appVersion === undefined
-      ? Effect.void
-      : authSessions
-          .setClientConnection({
-            sessionId,
-            surface: client.surface ?? null,
-            appVersion: client.appVersion ?? null,
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to record session client connection metadata.").pipe(
-                Effect.annotateLogs({ sessionId, cause }),
-              ),
-            ),
-            Effect.withSpan("SessionStore.recordClientConnection"),
-          );
+  ) => {
+    if (client.surface === undefined && client.appVersion === undefined) {
+      return Effect.void;
+    }
+    const previous = recordedClientConnections.get(sessionId);
+    const nextSurface = client.surface ?? previous?.surface ?? null;
+    const nextAppVersion = client.appVersion ?? previous?.appVersion ?? null;
+    if (
+      previous !== undefined &&
+      previous.surface === nextSurface &&
+      previous.appVersion === nextAppVersion
+    ) {
+      return Effect.void;
+    }
+    return authSessions
+      .setClientConnection({
+        sessionId,
+        surface: client.surface ?? null,
+        appVersion: client.appVersion ?? null,
+      })
+      .pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            recordedClientConnections.set(sessionId, {
+              surface: nextSurface,
+              appVersion: nextAppVersion,
+            });
+          }),
+        ),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to record session client connection metadata.").pipe(
+            Effect.annotateLogs({ sessionId, cause }),
+          ),
+        ),
+        Effect.withSpan("SessionStore.recordClientConnection"),
+      );
+  };
 
   const markDisconnected: SessionStore["Service"]["markDisconnected"] = (sessionId) =>
     Ref.update(connectedSessionsRef, (current) => {
@@ -1047,7 +1112,7 @@ export const make = Effect.gen(function* () {
           client: toClientMetadata(row.client),
           issuedAt: row.issuedAt,
           expiresAt: row.expiresAt,
-          lastConnectedAt: row.lastConnectedAt,
+          lastConnectedAt: resolveLastConnectedAt(row.sessionId, row.lastConnectedAt),
           connected: connectedSessions.has(row.sessionId),
         }),
       );
@@ -1065,6 +1130,7 @@ export const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
+        forgetSessionCaches(sessionId);
         yield* Ref.update(connectedSessionsRef, (current) => {
           const next = new Map(current);
           next.delete(sessionId);
@@ -1091,6 +1157,9 @@ export const make = Effect.gen(function* () {
         ),
       );
     if (revokedSessionIds.length > 0) {
+      for (const revokedSessionId of revokedSessionIds) {
+        forgetSessionCaches(revokedSessionId);
+      }
       yield* Ref.update(connectedSessionsRef, (current) => {
         const next = new Map(current);
         for (const revokedSessionId of revokedSessionIds) {

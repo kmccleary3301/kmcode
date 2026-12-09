@@ -15,10 +15,12 @@ import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 const atoms = vi.hoisted(() => ({
   providers: null as ReadonlyArray<ServerProvider> | null,
   providersAtom: Symbol("providers"),
+  lastCheckedAtAtom: Symbol("providerLastCheckedAt"),
   refreshProviders: Symbol("refreshProviders"),
   updateProvider: Symbol("updateProvider"),
   uninstallAcpRegistryManagedBinary: Symbol("uninstallAcpRegistryManagedBinary"),
   acceptAcpRegistryUrlAuth: Symbol("acceptAcpRegistryUrlAuth"),
+  registry: { get: () => undefined, set: () => undefined },
 }));
 
 const commands = vi.hoisted(() => ({
@@ -51,6 +53,7 @@ vi.mock("react", async (importOriginal) => {
   return {
     ...actual,
     useCallback: reactHookHarness.useCallback,
+    useContext: () => atoms.registry,
     useEffect: (effect: () => void) => settingsSearchState.effects.push(effect),
     useMemo: reactHookHarness.useMemo,
     useRef: reactHookHarness.useRef,
@@ -72,12 +75,19 @@ vi.mock("react/compiler-runtime", async () => {
   return { c: reactHookHarness.useMemoCache };
 });
 
-vi.mock("@effect/atom-react", () => ({
-  useAtomValue: () => atoms.providers,
-}));
+vi.mock("@effect/atom-react", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@effect/atom-react")>();
+  return {
+    ...actual,
+    useAtomValue: (atom: symbol) => (atom === atoms.providersAtom ? atoms.providers : null),
+  };
+});
 
 vi.mock("../../state/server", () => ({
   EMPTY_SERVER_PROVIDERS: [],
+  latestProviderCheckedAt: () => null,
+  providerLastCheckedAtAtom: () => atoms.lastCheckedAtAtom,
+  providerManualRefreshStampAtom: () => Symbol("providerManualRefreshStamp"),
   serverEnvironment: {
     providersValueAtom: () => atoms.providersAtom,
     refreshProviders: atoms.refreshProviders,

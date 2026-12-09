@@ -8288,11 +8288,16 @@ it.effect(
         [interimMsgId],
       );
 
-      // Anchoring directly on the deferred interim assistant message also resolves it.
-      const anchored = yield* store.getThreadActivityPage({
-        threadId,
-        anchorItemId: interimItemId,
-      });
+      // Anchoring directly on the deferred interim assistant message also resolves it,
+      // and turn-start / assistant-count probes use conversation_idx instead of walking tools.
+      const sql = yield* SqlClient.SqlClient;
+      const activityTrace = traceProjectionSql();
+      const anchored = yield* store
+        .getThreadActivityPage({
+          threadId,
+          anchorItemId: interimItemId,
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, activityTrace.transformer));
       assert.include(
         anchored.items.map((row) => row.sourceItemId),
         interimItemId,
@@ -8301,5 +8306,22 @@ it.effect(
         anchored.messages?.map((message) => message.id),
         [interimMsgId],
       );
+      const conversationProbes = activityTrace.statements.filter(
+        ([query]) =>
+          query.includes("FROM orchestration_v2_projection_turn_items AS item") &&
+          (query.includes("IN ('turn_start', 'queued_turn')") ||
+            (query.includes("SELECT COUNT(*) AS count") &&
+              query.includes("item.type = 'assistant_message'"))),
+      );
+      assert.isAtLeast(conversationProbes.length, 3);
+      for (const [query, params] of conversationProbes) {
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+          params,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(plan, "orchestration_v2_projection_turn_items_conversation_idx");
+      }
     }).pipe(Effect.provide(layerTest)),
 );

@@ -80,6 +80,8 @@ describe("selectPreviewRuntime", () => {
     "http://127.0.0.2:8080/",
     "http://[::1]:4000",
     "http://app.localhost:3000",
+    "http://localhost.:3000",
+    "http://app.localhost.:3000",
     "localhost:3000",
   ])("keeps server runtime for remote loopback URL %s", (url) => {
     expect(

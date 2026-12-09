@@ -16,10 +16,11 @@ const LOOPBACK_IPV4_PATTERN = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
 function isLoopbackPreviewUrl(rawUrl: string): boolean {
   try {
     const hostname = new URL(normalizePreviewUrl(rawUrl)).hostname.toLowerCase();
+    const normalizedHostname = hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
     return (
-      isLoopbackHost(hostname) ||
-      hostname.endsWith(".localhost") ||
-      LOOPBACK_IPV4_PATTERN.test(hostname)
+      isLoopbackHost(normalizedHostname) ||
+      normalizedHostname.endsWith(".localhost") ||
+      LOOPBACK_IPV4_PATTERN.test(normalizedHostname)
     );
   } catch {
     return true;

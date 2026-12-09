@@ -333,10 +333,21 @@ const resolveEditorConfig = <E, R>(
  * config is folded from the live updates already sent, so it cannot roll back
  * a change that landed while the scan ran.
  */
+const sameRemoteOpenTargets = (
+  left: ClientServerConfig["remoteOpenTargets"],
+  right: ClientServerConfig["remoteOpenTargets"],
+) =>
+  left.length === right.length &&
+  left.every((target, index) => {
+    const other = right[index];
+    return other !== undefined && target.kind === other.kind && target.host === other.host;
+  });
+
 export const withLateEditorConfig = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
+  remoteOpenTargets?: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
@@ -356,8 +367,18 @@ export const withLateEditorConfig = <E, R>(
     ),
     Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
+  const lateRemoteTargets =
+    remoteOpenTargets === undefined
+      ? Stream.empty
+      : Stream.fromEffect(remoteOpenTargets.resolveTargets()).pipe(
+          Stream.filter((targets) => !sameRemoteOpenTargets(targets, config.remoteOpenTargets)),
+          Stream.map((remoteOpenTargets) => ({
+            type: "remoteOpenTargetsResolved" as const,
+            remoteOpenTargets,
+          })),
+        );
 
-  return Stream.merge(liveUpdates, lateEditorConfig).pipe(
+  return Stream.merge(liveUpdates, Stream.merge(lateEditorConfig, lateRemoteTargets)).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
@@ -370,6 +391,10 @@ export const withLateEditorConfig = <E, R>(
               ...rest
             } = current;
             const next = { ...rest, ...event.editorConfig };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
+          case "remoteOpenTargetsResolved": {
+            const next = { ...current, remoteOpenTargets: event.remoteOpenTargets };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "keybindingsUpdated":
@@ -3282,7 +3307,9 @@ const layerWsRpc = (
 
               return Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
-                withLateEditorConfig(config, liveUpdates, externalLauncher),
+                withLateEditorConfig(config, liveUpdates, externalLauncher, {
+                  resolveTargets: () => remoteOpenTargets.resolveSettledTargets(),
+                }),
               );
             }),
           ),

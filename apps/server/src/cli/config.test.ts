@@ -1182,4 +1182,28 @@ it.layer(NodeServices.layer)("cli config resolution", (it) => {
         expect(resolved.otlpLogsUrl).toBeUndefined();
       }),
   );
+
+  it.effect("normalizes localhost host flags to 127.0.0.1", () =>
+    Effect.gen(function* () {
+      const { join } = yield* Path.Path;
+      const baseDir = join(NodeOS.tmpdir(), "t3-cli-config-localhost-base");
+
+      const resolved = yield* resolveServerConfig(
+        {
+          ...minimalWebFlags(baseDir),
+          host: Option.some("localhost"),
+        },
+        Option.none(),
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} })),
+            NetService.layer,
+          ),
+        ),
+      );
+
+      expect(resolved.host).toBe("127.0.0.1");
+    }),
+  );
 });

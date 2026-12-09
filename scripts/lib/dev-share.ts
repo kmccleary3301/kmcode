@@ -201,7 +201,7 @@ export const shareDevServer = Effect.fn("devShare.shareDevServer")(function* (in
   yield* ensureTailscaleServe({
     localPort: input.webPort,
     servePort: input.webPort,
-    localHost: "localhost",
+    localHost: "127.0.0.1",
   }).pipe(
     Effect.mapError((error) => {
       const explanation = explainCommandFailure(error);

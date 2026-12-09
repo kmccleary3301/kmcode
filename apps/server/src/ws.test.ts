@@ -159,6 +159,30 @@ it.effect("resends a file manager reveal kind that missed the snapshot", () =>
   }),
 );
 
+it.effect("pushes refreshed remote open targets when they differ from the snapshot", () =>
+  Effect.gen(function* () {
+    const refreshedTargets = [{ kind: "tailscale" as const, host: "workstation.ts.net" }];
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({ availableEditors: ["vscode"], remoteOpenTargets: [] }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed(["vscode"]),
+        resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+      },
+      {
+        resolveTargets: () => Effect.succeed(refreshedTargets),
+      },
+    ).pipe(Stream.runCollect);
+
+    const [late] = Array.from(events);
+    assert.equal(events.length, 1);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") {
+      assert.deepEqual(late.config.remoteOpenTargets, refreshedTargets);
+    }
+  }),
+);
+
 // The real launcher on Windows over a filesystem whose probes park until
 // released, like a host too busy to finish discovery inside the snapshot timeout.
 const makeParkedWindowsLauncher = Effect.gen(function* () {

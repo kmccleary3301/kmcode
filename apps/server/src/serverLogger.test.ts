@@ -22,7 +22,9 @@ import {
   announceStartupPairingUrl,
   logBrowserAutoOpenUnavailable,
   maybeOpenBrowser,
+  openStartupBrowser,
 } from "./serverRuntimeStartup.ts";
+import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
 import * as ServerLogger from "./serverLogger.ts";
 
 interface ExportedRequest {
@@ -330,6 +332,34 @@ describe("ServerLoggerLive", () => {
         );
         assert.include(recorded, "browser auto-open unavailable");
         assert.notInclude(recorded, pairingToken);
+      }),
+    );
+
+    it.effect("opens the browser on the pairing page without passing the pairing token", () =>
+      Effect.gen(function* () {
+        const opened: Array<string> = [];
+        const pairingToken = "t3_secret_startup_pairing_token";
+        yield* openStartupBrowser.pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              layerConfig({ mode: "web", port: 3773, host: "127.0.0.1", noBrowser: false }),
+              Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+                issueStartupPairingUrl: (baseUrl) =>
+                  Effect.succeed(`${baseUrl}/pair#token=${pairingToken}`),
+              }),
+              Layer.mock(ExternalLauncher.ExternalLauncher)({
+                launchBrowser: (target) =>
+                  Effect.sync(() => {
+                    opened.push(target);
+                  }),
+              }),
+            ),
+          ),
+        );
+
+        assert.deepStrictEqual(opened, ["http://127.0.0.1:3773"]);
+        const lines = yield* TestConsole.logLines;
+        assert.isTrue(lines.some((line) => String(line).includes(pairingToken)));
       }),
     );
   });

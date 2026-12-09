@@ -109,7 +109,7 @@ describe("shareDevServer", () => {
 
   // Vite binds `localhost`, which modern Node resolves to `::1` first, so a
   // 127.0.0.1 target would proxy to a loopback nothing listens on.
-  it.effect("proxies to the localhost name Vite binds, not 127.0.0.1", () =>
+  it.effect("proxies to the numeric 127.0.0.1 address Vite binds", () =>
     Effect.gen(function* () {
       const calls: Array<ReadonlyArray<string>> = [];
       yield* shareDevServer({ webPort: 5788 }).pipe(
@@ -117,7 +117,7 @@ describe("shareDevServer", () => {
       );
 
       const serveCall = calls.find((args) => args.includes("--bg"));
-      assert.deepEqual(serveCall, ["serve", "--bg", "--https=5788", "http://localhost:5788"]);
+      assert.deepEqual(serveCall, ["serve", "--bg", "--https=5788", "http://127.0.0.1:5788"]);
     }),
   );
 

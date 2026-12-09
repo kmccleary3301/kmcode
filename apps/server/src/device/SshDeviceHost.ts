@@ -12,6 +12,7 @@ import * as Crypto from "effect/Crypto";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -26,6 +27,8 @@ import { releaseAgentDeviceSession } from "./AgentDeviceTarget.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceHost from "./DeviceHost.ts";
 import { quoteRemoteArg, remoteDeviceEnvironment, remoteDeviceScript } from "./sshDeviceScript.ts";
+
+const FORWARDS_HELD = "t3-device-forwards-held";
 
 const Probe = Schema.Struct({
   nodePath: Schema.String,
@@ -244,19 +247,32 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             ...identityArgs(config),
             "-o",
             "ExitOnForwardFailure=yes",
+            // A user's config could clear the -L forwards, which ssh would then never bind
+            // while still running the command that prints the marker.
+            "-o",
+            "ClearAllForwardings=no",
+            // Multiplexed clients exit after handing forwards to the master; own this connection.
+            "-o",
+            "ControlMaster=no",
+            "-o",
+            "ControlPath=none",
+            "-o",
+            "ControlPersist=no",
             "-o",
             "ServerAliveInterval=10",
             "-o",
             "ServerAliveCountMax=3",
-            "-N",
             "-L",
             `127.0.0.1:${hubPort}:127.0.0.1:${remote.hubPort}`,
             ...(remote.daemonPort === undefined
               ? []
               : ["-L", `127.0.0.1:${daemonPort}:127.0.0.1:${remote.daemonPort}`]),
             config.target,
+            "sh",
+            "-c",
+            quoteRemoteArg(`echo ${FORWARDS_HELD}; exec cat >/dev/null`),
           ],
-          { stdin: "ignore", stdout: "ignore", stderr: "pipe" },
+          { stdin: "pipe", stdout: "pipe", stderr: "pipe" },
         ),
       )
       .pipe(
@@ -276,6 +292,32 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
       ),
       Effect.forkIn(scope),
     );
+    // The reserved ports were free only for a moment, and another OS account may listen on one
+    // now. OpenSSH binds every -L listener before it starts the remote command, and with
+    // ExitOnForwardFailure it exits instead when one cannot bind. So nothing, not even a
+    // readiness probe, reaches the ports until the remote command reports in.
+    const forwardsHeld = yield* child.stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line === FORWARDS_HELD),
+      Stream.runHead,
+      Effect.timeoutOption("15 seconds"),
+      Effect.map(Option.flatten),
+      Effect.orElseSucceed(Option.none),
+    );
+    if (Option.isNone(forwardsHeld)) {
+      return yield* new DeviceHost.DeviceHostError({
+        hostId: config.id,
+        step: "forwarding ports",
+        cause: new Error(stderr || "SSH did not confirm its forwarded ports."),
+      });
+    }
+    const forwardLost = () =>
+      new DeviceHost.DeviceHostError({
+        hostId: config.id,
+        step: "waiting for SSH forward",
+        cause: new Error(stderr || "SSH exited and released its forwarded ports."),
+      });
     const next = {
       nodePath: remote.nodePath,
       hub: { origin: `http://127.0.0.1:${hubPort}` },
@@ -307,7 +349,17 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
             step: "waiting for SSH forward",
             cause: new Error(stderr || "Forwarded endpoint did not answer."),
           }),
-      }).pipe(Effect.provideService(HttpClient.HttpClient, http));
+      }).pipe(
+        Effect.provideService(HttpClient.HttpClient, http),
+        Effect.raceFirst(
+          child.exitCode.pipe(Effect.ignore, Effect.andThen(Effect.fail(forwardLost()))),
+        ),
+      );
+    }
+    // The marker vouches for the ports only while ssh holds them. Once it exits, whoever binds
+    // them next would receive the tokens that onReady and later requests send.
+    if (!(yield* child.isRunning.pipe(Effect.orElseSucceed(() => false)))) {
+      return yield* forwardLost();
     }
     if (next.agentDevice) yield* onReady({ ...next, agentDevice: next.agentDevice });
     ready = next.agentDevice

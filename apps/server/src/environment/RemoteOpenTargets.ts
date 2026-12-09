@@ -26,6 +26,8 @@ export class RemoteOpenTargets extends Context.Service<
   RemoteOpenTargets,
   {
     readonly resolveTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
+    /** Waits for an expired value's refresh instead of answering stale. */
+    readonly resolveSettledTargets: () => Effect.Effect<ReadonlyArray<RemoteOpenTarget>>;
   }
 >()("t3/environment/RemoteOpenTargets") {}
 
@@ -71,9 +73,12 @@ export const make = Effect.gen(function* () {
   });
 
   // These targets are advertised during connect; refresh slow probes in the service scope.
-  const resolveTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
+  const cachedTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
 
-  return RemoteOpenTargets.of({ resolveTargets: () => resolveTargets });
+  return RemoteOpenTargets.of({
+    resolveTargets: () => cachedTargets.read,
+    resolveSettledTargets: () => cachedTargets.settled,
+  });
 });
 
 export const layer = Layer.effect(RemoteOpenTargets, make);

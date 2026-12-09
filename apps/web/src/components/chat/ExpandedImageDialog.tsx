@@ -7,7 +7,14 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from "react";
-import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, XIcon } from "lucide-react";
+import { flushSync } from "react-dom";
+import {
+  ChevronLeftIcon,
+  ChevronRightIcon,
+  MessageSquarePlusIcon,
+  PencilIcon,
+  XIcon,
+} from "lucide-react";
 import { Image as ImageGlyph, Text as TextGlyph } from "lucide";
 import { Button } from "../ui/button";
 import { MorphIcon } from "~/components/MorphIcon";
@@ -16,7 +23,8 @@ import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePre
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
 import { useAssetUrlRefresh, useAssetUrlState } from "../../assets/assetUrls";
 import { OpenMediaLink } from "../media/OpenMediaLink";
-import { MediaActions, type MediaActionSource } from "../media/MediaActions";
+import { MediaActions, type MediaActionSource, useMediaActions } from "../media/MediaActions";
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { isContextMenuOpen } from "../../contextMenuFallback";
 import {
@@ -36,6 +44,41 @@ import { ZoomableImage, type ZoomableImageHandle } from "./ZoomableImage";
 interface ExpandedImageDialogProps {
   preview: ExpandedImagePreview;
   onClose: () => void;
+  onAttachFile?: AttachPreviewFile | undefined;
+}
+
+function AttachPreviewFileButton(props: {
+  readonly source: MediaActionSource;
+  readonly disabled: boolean;
+  readonly onAttach: AttachPreviewFile;
+}) {
+  const { readAttachmentFile, canReadMedia } = useMediaActions(props.source);
+  const [attaching, setAttaching] = useState(false);
+  const disabled = props.disabled || !canReadMedia || attaching;
+  const label = "Add to chat";
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            type="button"
+            aria-label={label}
+            aria-disabled={disabled}
+            onClick={() => {
+              if (disabled) return;
+              setAttaching(true);
+              void props.onAttach(readAttachmentFile).finally(() => setAttaching(false));
+            }}
+            size="icon-micro"
+            variant="overlay"
+          />
+        }
+      >
+        <MessageSquarePlusIcon className="size-3" aria-hidden="true" />
+      </TooltipTrigger>
+      <TooltipPopup side="top">{label}</TooltipPopup>
+    </Tooltip>
+  );
 }
 
 const EXPANDED_MEDIA_STATE_CLASS_NAME =
@@ -77,6 +120,7 @@ function ExpandedVideo({ item }: { readonly item: ExpandedImageItem }) {
 export const ExpandedImageDialog = memo(function ExpandedImageDialog({
   preview,
   onClose,
+  onAttachFile,
 }: ExpandedImageDialogProps) {
   const [imageOffset, setImageOffset] = useState(0);
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null);
@@ -137,8 +181,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     : source;
 
   const exitEdit = () => {
-    setEditing(false);
-    setEditStatus({ dirty: false, saving: false });
+    // Commit saving: false before focusing so the draw button is enabled in the DOM.
+    flushSync(() => {
+      setEditing(false);
+      setEditStatus({ dirty: false, saving: false });
+    });
     editButtonRef.current?.focus({ preventScroll: true });
   };
   const cancelEdit = () => {
@@ -364,6 +411,17 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   </TooltipTrigger>
                   <TooltipPopup side="top">Draw on image</TooltipPopup>
                 </Tooltip>
+              ) : null}
+              {onAttachFile ? (
+                <AttachPreviewFileButton
+                  source={actionsSource}
+                  disabled={
+                    (item.src === null && actionsSource.asset === undefined) ||
+                    (!isVideo && failedImageSrc === item.src) ||
+                    editing
+                  }
+                  onAttach={onAttachFile}
+                />
               ) : null}
             </div>
           </div>

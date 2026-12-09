@@ -710,6 +710,8 @@ describe("EnvironmentThreads", () => {
         yield* TestClock.adjust("1 second");
       }
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+      yield* TestClock.adjust("110 seconds");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
       yield* TestClock.adjust("1 second");
       expect((yield* Ref.get(harness.savedThreads)).map((saved) => saved.snapshotSequence)).toEqual(
         [1, 10],
@@ -970,7 +972,7 @@ describe("EnvironmentThreads", () => {
           Option.isSome(value.data) &&
           value.data.value.thread.title === "Settled bounded",
       );
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("2 minutes");
       yield* Effect.yieldNow;
 
       const saved = (yield* Ref.get(harness.savedThreads)).at(-1);
@@ -1615,6 +1617,29 @@ describe("EnvironmentThreads", () => {
     }),
   );
 
+  it.effect("rewrites an open thread's cache at most every two minutes", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      yield* Queue.offer(harness.inputs, snapshot(BASE_PROJECTION));
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+      yield* TestClock.adjust("500 millis");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* Queue.offer(harness.inputs, titleUpdated("Settled later"));
+      yield* awaitThreadState(
+        harness.observed,
+        (value) => Option.isSome(value.data) && value.data.value.thread.title === "Settled later",
+      );
+      yield* TestClock.adjust("119 seconds");
+      expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
+
+      yield* TestClock.adjust("1 second");
+      const saved = yield* Ref.get(harness.savedThreads);
+      expect(saved).toHaveLength(2);
+      expect(saved[1]?.projection.thread.title).toBe("Settled later");
+    }),
+  );
+
   it.effect("does not recreate a deleted cache from a queued save or finalizer", () =>
     Effect.gen(function* () {
       const scope = yield* Scope.make();
@@ -1638,7 +1663,7 @@ describe("EnvironmentThreads", () => {
       expect(Option.isNone(state.data)).toBe(true);
       expect(yield* Ref.get(harness.removedThreads)).toEqual([THREAD_ID]);
 
-      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("2 minutes");
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);
       yield* Scope.close(scope, Exit.void);
       expect(yield* Ref.get(harness.savedThreads)).toHaveLength(1);

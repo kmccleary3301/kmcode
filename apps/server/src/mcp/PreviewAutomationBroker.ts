@@ -211,6 +211,13 @@ function remoteDetailKind(detail: unknown): RemoteDetailKind {
 /** Enough for a browser's own error line, such as a refused connection and its URL. */
 const MAX_REASON_CHARS = 500;
 
+const truncateReason = (reason: string): string => {
+  const last = reason.charCodeAt(MAX_REASON_CHARS - 1);
+  const next = reason.charCodeAt(MAX_REASON_CHARS);
+  const splitsPair = last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+  return reason.slice(0, splitsPair ? MAX_REASON_CHARS - 1 : MAX_REASON_CHARS);
+};
+
 const classifyResponseError = (
   context: PreviewAutomationRequestErrorContext,
   error: NonNullable<PreviewAutomationResponse["error"]>,
@@ -340,7 +347,7 @@ const classifyResponseError = (
         ...remoteDiagnostics,
         // The server's own browser writes these; other hosts' text stays out of the agent's context.
         ...(context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
-          ? { reason: error.message.slice(0, MAX_REASON_CHARS) }
+          ? { reason: truncateReason(error.message) }
           : {}),
       });
   }

@@ -3,7 +3,14 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
-import { ChevronRightIcon, DownloadIcon, Trash2Icon, WrapTextIcon, XIcon } from "lucide-react";
+import {
+  ChevronRightIcon,
+  DownloadIcon,
+  MessageSquarePlusIcon,
+  Trash2Icon,
+  WrapTextIcon,
+  XIcon,
+} from "lucide-react";
 import { Check, Code2, Copy, Eye, Table2 } from "lucide";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 
@@ -16,9 +23,11 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
 import { cn } from "~/lib/utils";
 
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import {
   FILE_SURFACE_SUBHEADER_CLASS,
   FileSurfaceAction,
@@ -64,6 +73,7 @@ export function AttachmentFilePreview(props: {
   htmlRender?: boolean;
   /** First crumb: where the file comes from. */
   origin?: string;
+  onAttachFile?: AttachPreviewFile | undefined;
   onRemove?: () => void;
   onClose?: () => void;
 }) {
@@ -96,6 +106,7 @@ export function AttachmentFilePreview(props: {
   );
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
+  const [attaching, setAttaching] = useState(false);
   const [localUrl, setLocalUrl] = useState<string | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [rendered, setRendered] = useState(true);
@@ -194,18 +205,20 @@ export function AttachmentFilePreview(props: {
     !(delimiter && rendered) &&
     !(kind === "markdown" && rendered);
 
+  const readFile = async () => {
+    if (props.file) return props.file;
+    const target = await prepareDownload();
+    if (!target) throw new Error("Reconnect to the environment and try again.");
+    const response = await fetch(target);
+    if (!response.ok) throw new Error("The file could not be loaded. Try again.");
+    return response.blob();
+  };
+
   const save = () => {
     setSaving(true);
     void (async () => {
       try {
-        let file = props.file;
-        if (!file) {
-          const target = await prepareDownload();
-          if (!target) throw new Error("Reconnect to the environment and try again.");
-          const response = await fetch(target);
-          if (!response.ok) throw new Error("The file could not be loaded. Try again.");
-          file = await response.blob();
-        }
+        const file = await readFile();
         // A Blob keeps cross-origin downloads inside the desktop client instead of
         // navigating its custom app scheme to an external browser.
         const downloadUrl = URL.createObjectURL(file);
@@ -258,9 +271,17 @@ export function AttachmentFilePreview(props: {
     delimiter && rendered ? (
       <DelimitedTablePreview name={props.name} text={content.text} delimiter={delimiter} />
     ) : kind === "markdown" && rendered ? (
-      <ScrollArea className="min-h-0 flex-1">
-        <ChatMarkdown text={content.text} cwd={undefined} className="mx-auto max-w-4xl px-6 py-5" />
-      </ScrollArea>
+      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+        <ScrollArea className="min-h-0 flex-1">
+          <div data-markdown-find-row={0}>
+            <ChatMarkdown
+              text={content.text}
+              cwd={undefined}
+              className="mx-auto max-w-4xl px-6 py-5"
+            />
+          </div>
+        </ScrollArea>
+      </RenderedMarkdownFind>
     ) : (
       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
     )
@@ -379,6 +400,23 @@ export function AttachmentFilePreview(props: {
             onPress={save}
           >
             <DownloadIcon className="size-3.5" />
+          </FileSurfaceAction>
+        ) : null}
+        {props.onAttachFile && url ? (
+          <FileSurfaceAction
+            label="Add to chat"
+            disabled={attaching}
+            onPress={() => {
+              setAttaching(true);
+              void props
+                .onAttachFile?.(async () => {
+                  const blob = await readFile();
+                  return new File([blob], props.name, { type: props.mimeType });
+                })
+                .finally(() => setAttaching(false));
+            }}
+          >
+            <MessageSquarePlusIcon className="size-3.5" />
           </FileSurfaceAction>
         ) : null}
         {props.onRemove ? (

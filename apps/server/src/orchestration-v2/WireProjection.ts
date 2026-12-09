@@ -32,11 +32,26 @@ function truncateDetail(
   }
   // UTF-8 needs at least one byte per UTF-16 code unit. Only encode the prefix
   // that could fit, rather than allocating a buffer for the complete output.
-  const prefix = Buffer.from(value.slice(0, maxBytes), "utf8")
-    .subarray(0, maxBytes)
-    .toString("utf8")
-    .replace(/\uFFFD$/u, "");
+  // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
+  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Buffer.from(value.slice(0, maxBytes), "utf8").subarray(0, maxBytes),
+    { stream: true },
+  );
   return `${prefix}\n… output truncated for transport`;
+}
+
+const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function cutPreviewGraphemes(text: string, limit: number): string {
+  const boundaries = [0];
+  for (const { index, segment } of previewGraphemes.segment(text)) {
+    if (index + segment.length > limit) break;
+    boundaries.push(index + segment.length);
+  }
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  let end = boundaries.pop() ?? 0;
+  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
+  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 function summarizeDynamicValue(value: unknown): unknown {
@@ -73,7 +88,7 @@ function summarizeDynamicValue(value: unknown): unknown {
     if (firstLine.length > 160) break;
   }
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, 159).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : cutPreviewGraphemes(firstLine, 159),
     truncated: true,
   };
 }
@@ -84,20 +99,81 @@ type CheckpointTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "che
 const cappedCheckpoints = new WeakMap<OrchestrationV2Checkpoint, OrchestrationV2Checkpoint>();
 const cappedCheckpointItems = new WeakMap<CheckpointTurnItem, CheckpointTurnItem>();
 
+function computeCheckpointFilesTotal(
+  files: CheckpointFiles["files"],
+): NonNullable<CheckpointFiles["filesTotal"]> {
+  let additions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    additions += file.additions;
+    deletions += file.deletions;
+  }
+  return { count: files.length, additions, deletions };
+}
+
 function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
   if (value.files.length <= MAX_WIRE_CHECKPOINT_FILES || value.filesTotal !== undefined) {
     return value;
   }
-  let additions = 0;
-  let deletions = 0;
-  for (const file of value.files) {
-    additions += file.additions;
-    deletions += file.deletions;
-  }
   return {
     ...value,
     files: value.files.slice(0, MAX_WIRE_CHECKPOINT_FILES),
-    filesTotal: { count: value.files.length, additions, deletions },
+    filesTotal: computeCheckpointFilesTotal(value.files),
+  };
+}
+
+function omitCheckpointRecordFiles(
+  checkpoint: OrchestrationV2Checkpoint,
+): OrchestrationV2Checkpoint {
+  if (checkpoint.files.length === 0) return checkpoint;
+  return {
+    ...checkpoint,
+    files: [],
+    filesTotal: checkpoint.filesTotal ?? computeCheckpointFilesTotal(checkpoint.files),
+  };
+}
+
+function omitCheckpointTurnItemFiles(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "checkpoint" || item.files.length === 0) return item;
+  return {
+    ...item,
+    files: [],
+    filesTotal: item.filesTotal ?? computeCheckpointFilesTotal(item.files),
+  };
+}
+
+export function omitProjectionCheckpointFilesForWire(
+  projection: OrchestrationV2ThreadProjection,
+): OrchestrationV2ThreadProjection {
+  let checkpointsChanged = false;
+  const checkpoints = projection.checkpoints.map((checkpoint) => {
+    const next = omitCheckpointRecordFiles(checkpoint);
+    if (next !== checkpoint) checkpointsChanged = true;
+    return next;
+  });
+
+  const mapped = new Map<OrchestrationV2TurnItem, OrchestrationV2TurnItem>();
+  let itemsChanged = false;
+  const once = (item: OrchestrationV2TurnItem) => {
+    let next = mapped.get(item);
+    if (next === undefined) {
+      next = omitCheckpointTurnItemFiles(item);
+      mapped.set(item, next);
+      if (next !== item) itemsChanged = true;
+    }
+    return next;
+  };
+  const visibleTurnItems = projection.visibleTurnItems.map((row) => {
+    const item = once(row.item);
+    return item === row.item ? row : { ...row, item };
+  });
+  const turnItems = projection.turnItems.map(once);
+
+  if (!checkpointsChanged && !itemsChanged) return projection;
+  return {
+    ...projection,
+    ...(checkpointsChanged ? { checkpoints } : {}),
+    ...(itemsChanged ? { turnItems, visibleTurnItems } : {}),
   };
 }
 

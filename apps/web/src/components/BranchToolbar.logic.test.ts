@@ -883,3 +883,24 @@ describe("sanitizeNewRefName", () => {
     expect(sanitizeNewRefName("foo--bar")).toBe("foo--bar");
   });
 });
+
+describe("shouldIncludeBranchPickerItem Unicode ref matching", () => {
+  it("matches Greek prefixes ending in sigma and decomposed accents", () => {
+    expect(
+      shouldIncludeBranchPickerItem({
+        itemValue: "feature/οσμος",
+        normalizedQuery: "ΟΣ",
+        createBranchItemValue: null,
+        checkoutPullRequestItemValue: null,
+      }),
+    ).toBe(true);
+    expect(
+      shouldIncludeBranchPickerItem({
+        itemValue: "feature/café",
+        normalizedQuery: "cafe\u0301",
+        createBranchItemValue: null,
+        checkoutPullRequestItemValue: null,
+      }),
+    ).toBe(true);
+  });
+});

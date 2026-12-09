@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ProjectId,
   type ProjectSettingsOverrides,
+  type ProviderInstanceConfig,
   type ProviderInstanceId,
   sessionGrantsScope,
   type ServerSettings,
@@ -137,6 +138,20 @@ export function classifyProviderEnvironmentAccess(input: {
  * entry replaces the project's full override set, so preserve unrelated
  * settings and sibling instance overrides while changing this one.
  */
+/** Older servers save an instance without the fields their schema lacks (e.g. `accentColor`). */
+export function providerInstanceFieldsDropped(
+  sent: ProviderInstanceConfig,
+  saved: ProviderInstanceConfig | undefined,
+): boolean {
+  if (saved === undefined) return false;
+  return Object.entries(sent).some(
+    ([key, value]) =>
+      key !== "config" &&
+      value !== undefined &&
+      saved[key as keyof ProviderInstanceConfig] === undefined,
+  );
+}
+
 export function buildProviderInstanceOverridePatch(
   settings: Pick<ServerSettings, "projectSettingsOverrides">,
   projectIds: readonly ProjectId[],

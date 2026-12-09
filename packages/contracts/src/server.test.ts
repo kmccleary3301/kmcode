@@ -3,14 +3,29 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
 import {
+  applyServerProviderCheckStamps,
+  applyServerProviderDeltas,
+  serverProviderCheckStamps,
+  compactProviderModelCapabilities,
+  expandProviderModelCapabilities,
   resolveEnvironmentMachineKind,
   ServerConfig,
   ServerObservability,
   ServerProvider,
+  serverProviderDeltas,
   ServerProviders,
   ServerUpsertKeybindingResult,
 } from "./server.ts";
-import { ServerSettings } from "./settings.ts";
+import {
+  applyServerSettingsWirePatch,
+  decodeSparseServerSettings,
+  DEFAULT_SERVER_SETTINGS,
+  diffServerSettingsWire,
+  encodeSparseServerSettings,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
+  ServerSettings,
+  ServerSettingsUpdateResult,
+} from "./settings.ts";
 
 const decodeServerProvider = Schema.decodeUnknownSync(ServerProvider);
 const decodeServerProviders = Schema.decodeUnknownSync(ServerProviders);
@@ -264,5 +279,142 @@ describe("resolveEnvironmentMachineKind", () => {
     expect(
       resolveEnvironmentMachineKind({ environment: parsed, settings: decodeSettings({}) }),
     ).toBe("server");
+  });
+});
+
+describe("model capability profiles", () => {
+  const effort = {
+    id: "effort",
+    label: "Effort",
+    type: "select",
+    options: [
+      { id: "low", label: "Low" },
+      { id: "high", label: "High", isDefault: true },
+    ],
+  };
+  const model = (slug: string, capabilities: unknown) => ({
+    slug,
+    name: slug,
+    isCustom: false,
+    capabilities,
+  });
+  const providers = decodeServerProviders([
+    {
+      ...baseProviderSnapshot,
+      models: [
+        model("a", { optionDescriptors: [effort] }),
+        model("b", null),
+        model("c", { optionDescriptors: [{ ...effort, id: "speed" }] }),
+      ],
+    },
+    {
+      ...baseProviderSnapshot,
+      instanceId: "claudeAgent",
+      models: [model("d", { optionDescriptors: [effort] })],
+    },
+  ]);
+
+  it("send repeated option descriptors once and expand to the original models", () => {
+    const compact = compactProviderModelCapabilities(providers);
+    // Only the descriptors two models share move; the one-off stays inline.
+    expect(Object.keys(compact.modelCapabilityProfiles ?? {})).toEqual(["p0"]);
+    expect(compact.providers.flatMap((p) => (p.models ?? []).map((m) => m.capabilities))).toEqual([
+      { optionProfileId: "p0" },
+      null,
+      providers[0]?.models[2]?.capabilities,
+      { optionProfileId: "p0" },
+    ]);
+    expect(
+      expandProviderModelCapabilities(compact.providers, compact.modelCapabilityProfiles),
+    ).toEqual(providers);
+
+    // Nothing repeated leaves the list as an older client reads it.
+    const single = providers.slice(0, 1);
+    expect(compactProviderModelCapabilities(single)).toEqual({ providers: single });
+  });
+
+  it("expand a delta that carries only some providers' models", () => {
+    const next = providers.map((provider) => ({ ...provider, message: "Checked" }));
+    const firstNext = next[0];
+    const secondNext = next[1];
+    const secondInitial = providers[1];
+    if (firstNext === undefined || secondNext === undefined || secondInitial === undefined) {
+      throw new Error("Expected test providers");
+    }
+    const deltas = serverProviderDeltas(providers, [
+      { ...firstNext, models: [...firstNext.models, ...secondInitial.models] },
+      secondNext,
+    ]);
+    expect(deltas[1]).not.toHaveProperty("models");
+    const compact = compactProviderModelCapabilities(deltas);
+    expect(compact.modelCapabilityProfiles).toEqual({
+      p0: secondInitial.models[0]?.capabilities?.optionDescriptors,
+    });
+    const rebuilt = applyServerProviderDeltas(
+      providers,
+      expandProviderModelCapabilities(compact.providers, compact.modelCapabilityProfiles),
+    );
+    expect(rebuilt[0]?.models.map((m) => m.capabilities?.optionDescriptors?.[0]?.id)).toEqual([
+      "effort",
+      undefined,
+      "speed",
+      "effort",
+    ]);
+    expect(rebuilt[1]).toEqual(secondNext);
+  });
+});
+
+describe("sparse server settings", () => {
+  it("strips defaults and round-trips patches and sparse update replies", () => {
+    expect(SERVER_SETTINGS_DEFAULTS_DIGEST).toMatch(/^[0-9a-f]{16}$/);
+    expect(encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS)).toEqual({});
+
+    const updated = Schema.decodeSync(ServerSettings)({
+      enableProviderUpdateChecks: false,
+      observability: { otlpTracesUrl: "https://traces.example.test" },
+    });
+    const sparse = encodeSparseServerSettings(updated);
+    expect(sparse).toEqual({
+      enableProviderUpdateChecks: false,
+      observability: { otlpTracesUrl: "https://traces.example.test" },
+    });
+    expect(decodeSparseServerSettings(sparse)).toEqual(updated);
+
+    const patch = diffServerSettingsWire(DEFAULT_SERVER_SETTINGS, updated);
+    expect(applyServerSettingsWirePatch(DEFAULT_SERVER_SETTINGS, patch)).toEqual(updated);
+
+    const resetPatch = diffServerSettingsWire(updated, DEFAULT_SERVER_SETTINGS);
+    expect(applyServerSettingsWirePatch(updated, resetPatch)).toEqual(DEFAULT_SERVER_SETTINGS);
+
+    const encodeUpdate = Schema.encodeSync(ServerSettingsUpdateResult);
+    const decodeUpdate = Schema.decodeUnknownSync(ServerSettingsUpdateResult);
+    const wire = encodeUpdate({ ...updated, sparseWire: true as const });
+    expect(wire).toEqual({
+      _tag: "SparseServerSettings",
+      settings: sparse,
+    });
+    expect(decodeUpdate(wire)).toEqual(updated);
+  });
+});
+
+describe("serverProviderCheckStamps", () => {
+  it("extracts and reapplies checkedAt-only changes while keeping unchanged providers by reference", () => {
+    const initial = decodeServerProviders([
+      baseProviderSnapshot,
+      { ...baseProviderSnapshot, instanceId: "claudeAgent" },
+    ]);
+    const first = initial[0];
+    const second = initial[1];
+    if (first === undefined || second === undefined) {
+      throw new Error("Expected test providers");
+    }
+    const polled = [{ ...first, checkedAt: "2026-04-10T00:05:00.000Z" }, second];
+    const stamps = serverProviderCheckStamps(initial, polled);
+    expect(stamps).toEqual([
+      { instanceId: first.instanceId, checkedAt: "2026-04-10T00:05:00.000Z" },
+    ]);
+    const applied = applyServerProviderCheckStamps(initial, stamps);
+    expect(applied[0]?.checkedAt).toBe("2026-04-10T00:05:00.000Z");
+    expect(applied[1]).toBe(second);
   });
 });

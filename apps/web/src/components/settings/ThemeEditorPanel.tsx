@@ -251,6 +251,10 @@ function isThemeEditorColor(value: string): boolean {
   return isThemeColor(value.trim());
 }
 
+function hasValidSimpleEditorColors(colors: ThemeEditorColors): boolean {
+  return isThemeEditorColor(colors.canvas) && isThemeEditorColor(colors.accent);
+}
+
 function getManagedEditorColors(
   appearance: ThemeAppearance,
   colors: ThemeEditorColors,
@@ -423,14 +427,15 @@ export function ThemeEditorPanel({
   // Labels are matched as well as derived ids: a rename keeps a theme's
   // original id, so its label is the only name a user can see and retype.
   const nameTargetId = themeIdFromName(name);
-  const normalizedName = name.trim().toLowerCase();
+  const normalizedName = name.trim().normalize("NFC").toLowerCase();
   const mergeTarget =
     normalizedName === ""
       ? null
       : (getCustomThemes().find(
           (theme) =>
             theme.id !== editingTheme?.id &&
-            (theme.id === nameTargetId || theme.label.trim().toLowerCase() === normalizedName),
+            (theme.id === nameTargetId ||
+              theme.label.trim().normalize("NFC").toLowerCase() === normalizedName),
         ) ?? null);
   const takenAppearances = mergeTarget ? getThemeModes(mergeTarget) : [];
   const editableAppearances = editingTheme ? getThemeModes(editingTheme) : null;
@@ -484,7 +489,9 @@ export function ThemeEditorPanel({
       setColorsByAppearance((current) => {
         const nextColors = { ...current[activeAppearance], [role]: value };
         const shouldManageColors =
-          !isAdvanced && THEME_EDITOR_SIMPLE_ROLES.includes(role) && isThemeEditorColor(value);
+          !isAdvanced &&
+          THEME_EDITOR_SIMPLE_ROLES.includes(role) &&
+          hasValidSimpleEditorColors(nextColors);
 
         return {
           ...current,
@@ -779,12 +786,16 @@ export function ThemeEditorPanel({
       // untouched appearances save exactly what the editor displayed.
       const colorsForSave = !isAdvanced
         ? {
-            light: simpleColorsDirtyByAppearance.light
-              ? getManagedEditorColors("light", colorsByAppearance.light)
-              : colorsByAppearance.light,
-            dark: simpleColorsDirtyByAppearance.dark
-              ? getManagedEditorColors("dark", colorsByAppearance.dark)
-              : colorsByAppearance.dark,
+            light:
+              simpleColorsDirtyByAppearance.light &&
+              hasValidSimpleEditorColors(colorsByAppearance.light)
+                ? getManagedEditorColors("light", colorsByAppearance.light)
+                : colorsByAppearance.light,
+            dark:
+              simpleColorsDirtyByAppearance.dark &&
+              hasValidSimpleEditorColors(colorsByAppearance.dark)
+                ? getManagedEditorColors("dark", colorsByAppearance.dark)
+                : colorsByAppearance.dark,
           }
         : colorsByAppearance;
 
@@ -937,7 +948,7 @@ export function ThemeEditorPanel({
           // the stale message goes with the old name.
           setError(null);
         }}
-        placeholder={isEditing ? "Theme name" : "e.g. Aurora"}
+        placeholder={isEditing ? "Theme name" : "e.g. Rosewood"}
         value={name}
       />
     </label>

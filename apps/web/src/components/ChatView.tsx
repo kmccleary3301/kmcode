@@ -4,8 +4,10 @@ import {
   resolveBackgroundDraftWorkspaceOptions,
   resolveDraftHeroState,
   shouldDockDraftHeroForSubmission,
+  holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   resolveWorktreeSetupProgress,
+  type HeldWorktreeSetup,
 } from "./ChatView.logic";
 import * as DateTime from "effect/DateTime";
 import { restorePlanFollowUpComposer } from "./ChatView.logic";
@@ -47,6 +49,7 @@ import {
   questionAttachmentDraftId,
   questionAttachmentDraftPrefix,
   clearQuestionAttachmentDraft,
+  setQuestionAttachmentsAside,
   useQuestionAttachmentPreparation,
 } from "../questionAttachments";
 import { useAttachmentUploadStore } from "../lib/attachmentUploadQueue";
@@ -130,6 +133,7 @@ import {
 import { selectSubagentLiveContent, useThreadLiveOverlay } from "../hooks/useSubagentLiveContent";
 import type { OrchestrationV2SubagentLiveContent } from "@t3tools/contracts";
 import { resolveThreadLastVisitedAt } from "./Sidebar.logic";
+import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
 import {
   declinePendingApprovals,
   derivePendingThreadRequests,
@@ -275,6 +279,7 @@ import { PopoverCreateHandle } from "./ui/popover";
 import {
   pullRequestSurface,
   selectActiveRightPanel,
+  type FileTabMode,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -327,7 +332,13 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { resolveChatShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import {
+  effectiveShortcutsForCommand,
+  resolveChatShortcutCommand,
+  shortcutLabelForCommand,
+} from "../keybindings";
+import { closeOpenPopups } from "./ui/open-popups";
+import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import {
   AlarmClockIcon,
   CheckCircle2Icon,
@@ -480,6 +491,7 @@ import { createPageScrollController, type PageScrollKey } from "./chat/pageScrol
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { pendingDraftWork } from "./chat/pendingDraftWork";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
@@ -691,7 +703,6 @@ const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 // broadcast to all shell subscribers. Mid-turn bumps carry no unread signal
 // (unread flips on run completions, which bypass the throttle), so one
 // watermark per interval is plenty.
-const VISIT_DISPATCH_THROTTLE_MS = 10_000;
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_PENDING_USER_INPUT_ANSWERS: Record<string, PendingUserInputDraftAnswer> = {};
 function useDraftHeroLayoutTransition(
@@ -834,6 +845,7 @@ const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 ].join(",");
 const RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
+const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
 type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
@@ -918,12 +930,38 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
   return key !== null && (launcherKeys?.includes(key) ?? false);
 }
 
+// ComposerPendingUserInputPanel listens on document bubble for 1-9 option
+// shortcuts, so leave active option digits alone instead of typing into the composer.
+function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
+  if (!/^[1-9]$/.test(event.key)) return false;
+  const rawCount = document
+    .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
+    ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
+  if (!rawCount) return false;
+  const optionCount = Number.parseInt(rawCount, 10);
+  return Number.isInteger(optionCount) && Number.parseInt(event.key, 10) <= optionCount;
+}
+
+function isKeyClaimedInPath(event: KeyboardEvent): boolean {
+  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const key = event.shiftKey ? `Shift+${base}` : base;
+  return event
+    .composedPath()
+    .some(
+      (target) =>
+        target instanceof Element &&
+        target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key),
+    );
+}
+
 function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key.length !== 1) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
+  if (isPendingUserInputOptionKey(event)) return false;
+  if (isKeyClaimedInPath(event)) return false;
 
   return true;
 }
@@ -995,6 +1033,8 @@ interface TerminalLaunchContext {
 type PersistentTerminalLaunchContext = Pick<TerminalLaunchContext, "cwd" | "worktreePath">;
 
 function useLocalDispatchState(input: {
+  /** The scoped route thread key, which stays the same when a draft is promoted. */
+  threadKey: string;
   activeThread: Thread | undefined;
   activeLatestRun: Thread["latestRun"] | null;
   latestUserMessageId: MessageId | null;
@@ -1004,6 +1044,11 @@ function useLocalDispatchState(input: {
   threadError: string | null | undefined;
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
+  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
+  if (localDispatchThreadKey !== input.threadKey) {
+    setLocalDispatchThreadKey(input.threadKey);
+    setLocalDispatch(null);
+  }
 
   const resetLocalDispatch = useCallback(() => {
     setLocalDispatch(null);
@@ -1505,6 +1550,41 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
     </Suspense>
   );
 });
+
+/**
+ * Panel terminals behind another tab have no viewport to see their session end,
+ * so this drops the ones the server stops listing, as the drawer's reconcile does.
+ */
+function RightPanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const knownSessions = useKnownTerminalSessions({
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+  });
+  const snapshotIdRef = useRef<{ environmentId: EnvironmentId; token: symbol } | null>(null);
+
+  useEffect(() => {
+    if (knownSessions === null) {
+      snapshotIdRef.current = null;
+      return;
+    }
+    if (
+      snapshotIdRef.current === null ||
+      snapshotIdRef.current.environmentId !== threadRef.environmentId
+    ) {
+      snapshotIdRef.current = {
+        environmentId: threadRef.environmentId,
+        token: Symbol("terminal-metadata-snapshot"),
+      };
+    }
+    useRightPanelStore.getState().reconcileTerminalSurfaces(
+      threadRef,
+      knownSessions.map((session) => session.target.terminalId),
+      snapshotIdRef.current.token,
+    );
+  }, [knownSessions, threadRef]);
+
+  return null;
+}
 
 interface PersistentThreadTerminalPanelProps {
   visible: boolean;
@@ -2042,13 +2122,6 @@ export default function ChatView(props: ChatViewProps) {
     }
     return ids;
   }, [committedServerMessageIds, serverProjection]);
-  const markThreadVisited = useUiStateStore((store) => store.markThreadVisited);
-  const activeThreadLocalLastVisitedAt = useUiStateStore(
-    (store) => store.threadLastVisitedAtById[routeThreadKey],
-  );
-  const visitThreadMutation = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  const lastDispatchedVisitRef = useRef<string | null>(null);
-  const lastVisitDispatchAtRef = useRef(0);
   const settings = useEnvironmentSettings(environmentId);
   const clientSettingsHydrated = useClientSettingsHydrated();
   const setStickyComposerModelSelection = useComposerDraftStore(
@@ -2165,9 +2238,12 @@ export default function ChatView(props: ChatViewProps) {
     () => readTimelinePosition(routeThreadKey)?.atEnd === false,
   );
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
-  const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
+  const [expandedImage, setExpandedImage] = useState<{
+    readonly preview: ExpandedImagePreview;
+    readonly fromTimeline: boolean;
+  } | null>(null);
   useEffect(() => {
-    const item = expandedImage?.images[expandedImage.index];
+    const item = expandedImage?.preview.images[expandedImage.preview.index];
     if (item?.type !== "video" || item.src === null || !item.src.startsWith("blob:")) return;
     const src = item.src;
     return () => revokeBlobPreviewUrl(src);
@@ -2181,7 +2257,7 @@ export default function ChatView(props: ChatViewProps) {
     threadId: ThreadId;
     ownerKey: string;
   } | null>(null);
-  const [heldWorktreeSetup, setHeldWorktreeSetup] = useState<WorktreeSetupSnapshot | null>(null);
+  const [heldWorktreeSetup, setHeldWorktreeSetup] = useState<HeldWorktreeSetup | null>(null);
   // Set by "Work locally": the draft whose restored message should be resent
   // once the cancelled dispatch has settled and the draft is in local mode.
   // Keyed by draft id so a bootstrap rotating the thread id keeps it, while
@@ -2727,21 +2803,59 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
 
+  const previousPreviewSessionsRef = useRef<{
+    threadKey: string;
+    sessions: typeof activePreviewState.sessions;
+  } | null>(null);
+
   useEffect(() => {
     if (!activeThreadRef || !previewSessionsReady) return;
+    const openerTabIds = new Map<string, string>();
+    const previous = previousPreviewSessionsRef.current;
+    if (previous?.threadKey === routeThreadKey) {
+      // A closed popup returns to the tab that opened it, while that tab is still open.
+      for (const closed of Object.values(previous.sessions)) {
+        if (
+          closed.openerTabId &&
+          !activePreviewState.sessions[closed.tabId] &&
+          activePreviewState.sessions[closed.openerTabId]
+        ) {
+          openerTabIds.set(closed.tabId, closed.openerTabId);
+        }
+      }
+    }
+    previousPreviewSessionsRef.current = {
+      threadKey: routeThreadKey,
+      sessions: activePreviewState.sessions,
+    };
     const hiddenTabIds = new Set(
       Object.values(activePreviewState.sessions)
         .filter((session) => session.runtime === "server" && session.reveal === false)
         .map((session) => session.tabId),
     );
+    const panelSurface = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    const panelTabId = panelSurface?.kind === "preview" ? panelSurface.resourceId : null;
     useRightPanelStore
       .getState()
       .reconcileBrowserSurfaces(
         activeThreadRef,
         Object.keys(activePreviewState.sessions),
         hiddenTabIds,
+        openerTabIds,
       );
-  }, [activePreviewState.sessions, activeThreadRef, previewSessionsReady]);
+    const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
+    if (panelOpenerTabId) setActivePreviewTab(activeThreadRef, panelOpenerTabId);
+    const miniPlayer = usePreviewMiniPlayerStore.getState();
+    const source = miniPlayer.byThreadKey[scopedThreadKey(activeThreadRef)]?.source;
+    if (source?.kind === "browser" && !activePreviewState.sessions[source.tabId]) {
+      const openerTabId = openerTabIds.get(source.tabId);
+      if (openerTabId) miniPlayer.open(activeThreadRef, browserMiniPlayerSource(openerTabId));
+      else miniPlayer.close(activeThreadRef);
+    }
+  }, [activePreviewState.sessions, activeThreadRef, previewSessionsReady, routeThreadKey]);
 
   useEffect(() => {
     const source = activePreviewMiniPlayer?.source;
@@ -3251,70 +3365,6 @@ export default function ChatView(props: ChatViewProps) {
     },
     [openOrReuseProjectDraftThread],
   );
-
-  useEffect(() => {
-    if (!serverThread?.id) return;
-    const threadUpdatedAt = Date.parse(serverThread.updatedAt);
-    if (Number.isNaN(threadUpdatedAt)) return;
-    const effectiveLastVisitedAt = resolveThreadLastVisitedAt(
-      serverThread.lastVisitedAt,
-      activeThreadLocalLastVisitedAt,
-    );
-    const lastVisitedAt = effectiveLastVisitedAt ? Date.parse(effectiveLastVisitedAt) : NaN;
-    if (!Number.isNaN(lastVisitedAt) && lastVisitedAt >= threadUpdatedAt) return;
-
-    if (serverThread.lastVisitedAt !== undefined) {
-      // Server-tracked visited state: record the watermark server-side so it
-      // syncs across every device connected to the environment. Dedupe per
-      // watermark — the effect re-runs before the command's echo lands. The
-      // dedupe also keeps a mark-unread on the open thread sticky: the rewind
-      // leaves updatedAt untouched, so the already-dispatched key skips a
-      // fresh visit until new activity lands or the thread is reopened.
-      const dispatchKey = `${routeThreadKey}:${serverThread.updatedAt}`;
-      if (lastDispatchedVisitRef.current === dispatchKey) return;
-      const dispatch = () => {
-        lastDispatchedVisitRef.current = dispatchKey;
-        lastVisitDispatchAtRef.current = Date.now();
-        void visitThreadMutation({
-          environmentId: serverThread.environmentId,
-          input: { threadId: serverThread.id, visitedAt: serverThread.updatedAt },
-        });
-      };
-      // Unread prominence only flips on run completions (hasUnseenCompletion),
-      // so an unseen completion publishes immediately; mid-turn activity bumps
-      // — several per second while a turn streams — ride a trailing throttle,
-      // each rerun swapping the timer so the trailing dispatch carries the
-      // newest watermark.
-      const latestRunCompletedAtMs = serverThread.latestRun?.completedAt
-        ? Date.parse(serverThread.latestRun.completedAt)
-        : NaN;
-      const hasUnseenCompletion =
-        !Number.isNaN(latestRunCompletedAtMs) &&
-        (Number.isNaN(lastVisitedAt) || latestRunCompletedAtMs > lastVisitedAt);
-      const elapsed = Date.now() - lastVisitDispatchAtRef.current;
-      if (hasUnseenCompletion || elapsed >= VISIT_DISPATCH_THROTTLE_MS) {
-        dispatch();
-        return;
-      }
-      const timer = setTimeout(dispatch, VISIT_DISPATCH_THROTTLE_MS - elapsed);
-      return () => clearTimeout(timer);
-    }
-
-    markThreadVisited(
-      scopedThreadKey(scopeThreadRef(serverThread.environmentId, serverThread.id)),
-      serverThread.updatedAt,
-    );
-  }, [
-    activeThreadLocalLastVisitedAt,
-    markThreadVisited,
-    routeThreadKey,
-    serverThread?.environmentId,
-    serverThread?.id,
-    serverThread?.lastVisitedAt,
-    serverThread?.latestRun?.completedAt,
-    serverThread?.updatedAt,
-    visitThreadMutation,
-  ]);
 
   // Once a thread selects an environment, never substitute the primary
   // environment's config while the selected environment is still loading.
@@ -3933,6 +3983,7 @@ export default function ChatView(props: ChatViewProps) {
     isSendBusy,
     backgroundSubmissionPending,
   } = useLocalDispatchState({
+    threadKey: routeThreadKey,
     activeThread,
     activeLatestRun,
     latestUserMessageId:
@@ -4354,25 +4405,30 @@ export default function ChatView(props: ChatViewProps) {
         })
       : null,
   );
-  const latestWorktreeSetup = worktreeSetupQuery.data;
-  useEffect(() => {
-    if (!latestWorktreeSetup) return;
-    setHeldWorktreeSetup((current) =>
-      current?.threadId === latestWorktreeSetup.threadId &&
-      current.sequence > latestWorktreeSetup.sequence
-        ? current
-        : latestWorktreeSetup,
-    );
-  }, [latestWorktreeSetup]);
-  useEffect(() => {
-    setHeldWorktreeSetup(null);
-  }, [routeThreadKey]);
+  const latestWorktreeSetup = worktreeSetupQuery.isSuccess ? worktreeSetupQuery.data : undefined;
+  const [heldWorktreeSetupFor, setHeldWorktreeSetupFor] = useState<{
+    readonly routeThreadKey: string;
+    readonly latestWorktreeSetup: WorktreeSetupSnapshot | null | undefined;
+  }>({ routeThreadKey, latestWorktreeSetup: undefined });
+  if (
+    heldWorktreeSetupFor.routeThreadKey !== routeThreadKey ||
+    heldWorktreeSetupFor.latestWorktreeSetup !== latestWorktreeSetup
+  ) {
+    const routeChanged = heldWorktreeSetupFor.routeThreadKey !== routeThreadKey;
+    setHeldWorktreeSetupFor({ routeThreadKey, latestWorktreeSetup });
+    const base = routeChanged ? null : heldWorktreeSetup;
+    if (latestWorktreeSetup !== undefined) {
+      setHeldWorktreeSetup(holdWorktreeSetupSnapshot(base, latestWorktreeSetup));
+    } else if (routeChanged) {
+      setHeldWorktreeSetup(null);
+    }
+  }
   const { snapshot: liveWorktreeSetup, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: setupTarget.threadId,
     localPreparing: isLocallyPreparingWorktree,
     runStatus: activeActivityRun?.status,
     latest: latestWorktreeSetup,
-    held: heldWorktreeSetup,
+    held: heldWorktreeSetup?.snapshot ?? null,
   });
   const worktreeSetup = resolveVisibleWorktreeSetup({
     live: liveWorktreeSetup,
@@ -6154,11 +6210,18 @@ export default function ChatView(props: ChatViewProps) {
     if (!sessionStillExists) usePreviewMiniPlayerStore.getState().close(activeThreadRef);
   }, [activePreviewMiniPlayer, activeThreadRef, deviceState.sessions, deviceStateLoaded]);
   const openFileSurface = useCallback(
-    (relativePath: string) => {
+    (relativePath: string, tabMode?: FileTabMode) => {
       if (!activeThreadRef || !activeProject) return;
-      useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
+      useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
     },
     [activeProject, activeThreadRef],
+  );
+  const keepFileSurface = useCallback(
+    (relativePath: string) => {
+      if (!activeThreadRef) return;
+      useRightPanelStore.getState().keepFile(activeThreadRef, relativePath);
+    },
+    [activeThreadRef],
   );
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
@@ -7505,10 +7568,15 @@ export default function ChatView(props: ChatViewProps) {
 
   useEffect(() => {
     if (!activeThread?.id || terminalUiState.terminalOpen) return;
-    // Keep focus on a sidebar rename input or the draft project picker trigger.
-    const active = document.activeElement;
-    if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
-    focusComposer();
+    const frame = window.requestAnimationFrame(() => {
+      // Keep focus on a sidebar rename input or the draft project picker trigger.
+      const active = document.activeElement;
+      if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+      focusComposer();
+    });
+    return () => {
+      window.cancelAnimationFrame(frame);
+    };
   }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
 
   // Tabbing back into the app lands focus wherever it last was, often the right panel or the
@@ -7585,9 +7653,8 @@ export default function ChatView(props: ChatViewProps) {
       }
       return [];
     });
-    resetLocalDispatch();
     setExpandedImage(null);
-  }, [resetLocalDispatch, threadId]);
+  }, [threadId]);
 
   const closeExpandedImage = useCallback(() => {
     setExpandedImage(null);
@@ -8156,7 +8223,8 @@ export default function ChatView(props: ChatViewProps) {
           setOptimisticUserMessages((messages) =>
             messages.filter((message) => message.id !== messageId),
           );
-          resetLocalDispatch();
+          // ChatView stays mounted across threads, so this state may now be another thread's send.
+          if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
           if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
             setThreadError(threadId, error instanceof Error ? error.message : failureMessage);
@@ -8590,10 +8658,25 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
+      composerEmpty:
+        editingQueuedRun === null &&
+        activePendingUserInput === null &&
+        !composerHasNonPromptContent &&
+        !(composerRef.current?.isVoiceInputActive() ?? false) &&
+        promptRef.current.trim().length === 0,
       isWeb: !isElectron,
       isDesktop: isElectron,
     }),
-    [composerRef, previewPanelOpen, terminalUiState.terminalOpen, routeKind, phase],
+    [
+      activePendingUserInput,
+      composerHasNonPromptContent,
+      composerRef,
+      editingQueuedRun,
+      phase,
+      previewPanelOpen,
+      routeKind,
+      terminalUiState.terminalOpen,
+    ],
   );
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -8657,10 +8740,11 @@ export default function ChatView(props: ChatViewProps) {
         command === "rightPanel.close" ||
         command === "rightPanel.toggle" ||
         command === "rightPanel.toggleMaximized";
+      if (isRightPanelShortcut && isContextMenuOpen()) return;
+      const isBlockedByOpenLayer = isRightPanelShortcut || command === "terminal.toggle";
       if (
-        isRightPanelShortcut &&
-        (isContextMenuOpen() ||
-          document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null)
+        isBlockedByOpenLayer &&
+        document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
       )
         return;
       if (command === "chat.find" && isServerThread && serverConfig?.threadFind === true) {
@@ -8856,7 +8940,9 @@ export default function ChatView(props: ChatViewProps) {
       if (command === "modelPicker.toggle") {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) composerRef.current?.toggleModelPicker();
+        if (event.repeat || !composerRef.current) return;
+        if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
+        composerRef.current.toggleModelPicker();
         return;
       }
 
@@ -8911,7 +8997,18 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       if (command === "thread.steerQueuedMessage") {
-        if (routeKind === "draft") return;
+        if (routeKind === "draft" || event.isComposing || event.keyCode === 229) return;
+        if (
+          composerRef.current?.isVoiceInputActive() &&
+          event.key === "Enter" &&
+          event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !isMacPlatform(navigator.platform)
+        ) {
+          return;
+        }
         if (!queuedRunsControlRef.current?.steerNext(event.repeat)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -8930,6 +9027,12 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       if (command === "thread.stop") {
+        // Escape dismisses any open layer (media preview, dialogs, narrow right panel sheet) before stopping.
+        if (
+          event.key === "Escape" &&
+          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+        )
+          return;
         // An unavailable command should not shadow contextual shortcuts such as Escape to close a dialog.
         if (!canInterruptRunningThread) return;
         event.preventDefault();
@@ -10763,7 +10866,12 @@ export default function ChatView(props: ChatViewProps) {
                       createdAt: activeThread.createdAt,
                     },
                   }
-                : {}),
+                : {
+                    existingThread: {
+                      projectId: activeProject.id,
+                      title: activeThread.title,
+                    },
+                  }),
               ...(baseBranchForWorktree
                 ? {
                     prepareWorktree: {
@@ -11089,17 +11197,38 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const onSelectActivePendingUserInputOption = useCallback(
-    (questionId: string, optionValue: string) => {
+    (questionId: string, optionValue: string): boolean => {
       if (!activePendingUserInput) {
-        return;
+        return false;
       }
-      // The option replaces the custom answer. Anything typed there is the
-      // user's text, so it goes back to the thread draft instead of vanishing.
+      // The option replaces the custom answer. Anything typed or attached there
+      // goes back to the thread draft instead of vanishing or getting sent with
+      // the option. Without room for the attachments, refuse the option.
       const displacedAnswer =
         pendingUserInputAnswersByRequestId[activePendingRequestKey]?.[questionId]?.customAnswer;
       const currentPrompt =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
       const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
+      const questionTarget = activeThreadId
+        ? questionAttachmentDraftId(
+            environmentId,
+            activeThreadId,
+            activePendingUserInput.requestId,
+            questionId,
+          )
+        : null;
+      const attachmentIds =
+        activeThreadId && questionTarget
+          ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget)
+          : [];
+      if (attachmentIds === null) {
+        toastManager.add({
+          type: "error",
+          title: "The attachment limit has been reached.",
+          data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+        });
+        return false;
+      }
       if (nextPrompt !== currentPrompt) {
         setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       }
@@ -11127,13 +11256,16 @@ export default function ChatView(props: ChatViewProps) {
       });
       promptRef.current = "";
       composerRef.current?.resetCursorState({ cursor: 0 });
+      return true;
     },
     [
       activePendingProgress?.activeQuestion,
       activePendingUserInput,
       activePendingRequestKey,
+      activeThreadId,
       composerDraftTarget,
       composerRef,
+      environmentId,
       pendingUserInputAnswersByRequestId,
       setComposerDraftPrompt,
     ],
@@ -11760,8 +11892,60 @@ export default function ChatView(props: ChatViewProps) {
   };
 
   const onExpandTimelineImage = useCallback((preview: ExpandedImagePreview) => {
-    setExpandedImage(preview);
+    setExpandedImage({ preview, fromTimeline: true });
   }, []);
+  const onExpandDraftImage = useCallback((preview: ExpandedImagePreview) => {
+    setExpandedImage({ preview, fromTimeline: false });
+  }, []);
+  const canAttachPreviewFile = canOperateThread && !isProviderSubagent && activeThreadRef !== null;
+  const onAttachPreviewFile = useCallback(
+    async (readFile: () => Promise<File>) => {
+      const draftKey = composerRef.current?.getAttachmentTargetKey();
+      if (!canAttachPreviewFile || draftKey === undefined) return;
+      pendingDraftWork.begin(draftKey);
+      const attach = async () => {
+        const file = await readFile();
+        if (
+          currentRouteThreadKeyRef.current !== routeThreadKey ||
+          composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        ) {
+          return;
+        }
+        const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+          focus: false,
+        });
+        if (staging) {
+          await staging;
+          return;
+        }
+        toastManager.add({
+          type: "error",
+          title: "Unable to add to chat",
+          description: "The chat isn't ready to accept input right now.",
+        });
+      };
+      await attach()
+        .catch((error: unknown) => {
+          if (
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            composerRef.current?.getAttachmentTargetKey() !== draftKey
+          ) {
+            return;
+          }
+          toastManager.add({
+            type: "error",
+            title: "Unable to add to chat",
+            description:
+              error instanceof Error && error.message
+                ? error.message
+                : "The attachment is unavailable.",
+          });
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+    },
+    [canAttachPreviewFile, environmentId, routeThreadKey, routeThreadRef],
+  );
   const onOpenTurnDiff = useCallback(
     (runId: RunId, filePath?: string) => {
       if (!isServerThread || !activeThreadRef) return;
@@ -11984,6 +12168,7 @@ export default function ChatView(props: ChatViewProps) {
               : 0
           }
           onOpenFile={openFileSurface}
+          onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
           onPendingChange={handleFilePendingChange}
           selectedFilePending={
             renderedRightPanelSurface.kind === "file" &&
@@ -12133,6 +12318,7 @@ export default function ChatView(props: ChatViewProps) {
       className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
       data-t3-surface="canvas"
     >
+      {routeKind === "server" ? <ThreadVisitWatermark threadRef={routeThreadRef} /> : null}
       <Dialog
         open={
           deviceSetupThread !== null &&
@@ -12217,6 +12403,8 @@ export default function ChatView(props: ChatViewProps) {
               enabled:
                 isServerThread && serverConfig?.threadFind === true && !paintOnlyDisplayedTimeline,
               progressive: serverConfig?.threadFindProgressive === true,
+              serverSkills: serverConfig?.threadFindServerSkills === true,
+              providerInstanceId: activeProviderStatus?.instanceId ?? null,
               skills: timelineSkills,
               content: serverProjection ?? undefined,
             }}
@@ -12582,11 +12770,32 @@ export default function ChatView(props: ChatViewProps) {
                                 isServerThread && activeThread ? (
                                   <QueuedRunsControl
                                     ref={queuedRunsControlRef}
-                                    steerShortcutLabel={shortcutLabelForCommand(
-                                      keybindings,
-                                      "thread.steerQueuedMessage",
-                                      { context: { terminalFocus: false } },
-                                    )}
+                                    steerShortcut={(() => {
+                                      const steerShortcuts = effectiveShortcutsForCommand(
+                                        keybindings,
+                                        "thread.steerQueuedMessage",
+                                        { context: { terminalFocus: false } },
+                                      );
+                                      return (
+                                        (steerShortcuts[0]?.key === "enter" &&
+                                        steerShortcuts[0].modKey &&
+                                        steerShortcuts[0].shiftKey &&
+                                        !steerShortcuts[0].altKey &&
+                                        !steerShortcuts[0].ctrlKey &&
+                                        !steerShortcuts[0].metaKey
+                                          ? steerShortcuts.find(
+                                              (shortcut) =>
+                                                shortcut.key === "enter" &&
+                                                shortcut.ctrlKey &&
+                                                !shortcut.metaKey &&
+                                                !shortcut.shiftKey &&
+                                                !shortcut.altKey,
+                                            )
+                                          : undefined) ??
+                                        steerShortcuts[0] ??
+                                        null
+                                      );
+                                    })()}
                                     editShortcutLabel={shortcutLabelForCommand(
                                       keybindings,
                                       "thread.editQueuedMessage",
@@ -12720,7 +12929,7 @@ export default function ChatView(props: ChatViewProps) {
                               focusComposer={focusComposer}
                               scheduleComposerFocus={scheduleComposerFocus}
                               setThreadError={setThreadError}
-                              onExpandImage={onExpandTimelineImage}
+                              onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachment}
                               editingQueuedAttachments={composerEditingQueuedAttachments}
                               onRemoveEditingQueuedAttachment={removeEditingQueuedAttachment}
@@ -12912,6 +13121,7 @@ export default function ChatView(props: ChatViewProps) {
           terminalLabelsById={activeTerminalLabelsById}
           onCloseSelectedSurfaces={closeRightPanelSurfaces}
           onActivate={activateRightPanelSurface}
+          onKeepFile={keepFileSurface}
           onCloseSurface={closeRightPanelSurface}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
@@ -12946,6 +13156,7 @@ export default function ChatView(props: ChatViewProps) {
           {rightPanelContent}
         </RightPanelTabs>
       ) : null}
+      {activeThreadRef ? <RightPanelTerminalReconciler threadRef={activeThreadRef} /> : null}
       {rightPanelPresent && shouldUsePlanSidebarSheet && activeThreadRef ? (
         <RightPanelSheet
           animationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}
@@ -12978,6 +13189,7 @@ export default function ChatView(props: ChatViewProps) {
             previewRuntimeTabId={resolvePreviewRuntimeTabId}
             terminalLabelsById={activeTerminalLabelsById}
             onActivate={activateRightPanelSurface}
+            onKeepFile={keepFileSurface}
             onCloseSurface={closeRightPanelSurface}
             onRenameDevice={(surfaceId, title) => {
               if (activeThreadRef)
@@ -13061,9 +13273,12 @@ export default function ChatView(props: ChatViewProps) {
       <LinkPullRequestDialogHost />
       {expandedImage && (
         <ExpandedImageDialog
-          key={expandedImageKey(expandedImage)}
-          preview={expandedImage}
+          key={expandedImageKey(expandedImage.preview)}
+          preview={expandedImage.preview}
           onClose={closeExpandedImage}
+          onAttachFile={
+            expandedImage.fromTimeline && canAttachPreviewFile ? onAttachPreviewFile : undefined
+          }
         />
       )}
     </div>

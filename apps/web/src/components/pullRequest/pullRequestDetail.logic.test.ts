@@ -1,3 +1,4 @@
+import { AsyncResult } from "effect/reactivity";
 import { resolvePlanFollowUpSubmission } from "../../proposedPlan";
 import { serializeLegacyContextMessage } from "@t3tools/shared/composerContextLegacySend";
 import {
@@ -51,6 +52,9 @@ import {
   resolvePullRequestReferenceHost,
   resolvePullRequestPrimaryControl,
   allowsSinglePullRequestMerge,
+  pullRequestTabUsesActivity,
+  shouldLoadPullRequestActivity,
+  shouldRefreshPullRequestActivityRead,
   shouldRefreshPullRequestActivity,
   resolveBaseFreshness,
   resolvePullRequestMergeMethod,
@@ -1965,4 +1969,44 @@ describe("single-PR merge compatibility during stack discovery", () => {
       ).toBe(allowed);
     },
   );
+});
+
+describe("shouldLoadPullRequestActivity", () => {
+  it("defers activity on guide tab and background threads until needed", () => {
+    expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(pullRequestTabUsesActivity("summary")).toBe(true);
+    expect(shouldLoadPullRequestActivity({ activeTab: "guide" })).toBe(false);
+    expect(shouldLoadPullRequestActivity({ activeTab: "guide", activityIntent: true })).toBe(true);
+    expect(shouldLoadPullRequestActivity({ activeTab: "summary", backgroundThread: true })).toBe(
+      false,
+    );
+    expect(
+      shouldLoadPullRequestActivity({
+        activeTab: "guide",
+        mountedTabs: new Set(["guide", "timeline"]),
+      }),
+    ).toBe(true);
+  });
+});
+
+describe("shouldRefreshPullRequestActivityRead", () => {
+  it("refreshes failures and stale successes, never waiting or fresh results", () => {
+    expect(shouldRefreshPullRequestActivityRead(AsyncResult.initial(true), 60_000, 100_000)).toBe(
+      false,
+    );
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.success("ok", { timestamp: 50_000 }),
+        60_000,
+        100_000,
+      ),
+    ).toBe(false);
+    expect(
+      shouldRefreshPullRequestActivityRead(
+        AsyncResult.success("ok", { timestamp: 30_000 }),
+        60_000,
+        100_000,
+      ),
+    ).toBe(true);
+  });
 });

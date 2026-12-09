@@ -96,23 +96,54 @@ function RetentionControl({
 }) {
   const [draft, setDraft] = useState(value);
   const [savedValue, setSavedValue] = useState(value);
+  const [edited, setEdited] = useState(false);
+  // Base UI NumberField keeps unparseable text (""/"+") internally, so Escape remounts it.
+  const [resetKey, setResetKey] = useState(0);
   if (savedValue !== value) {
     setSavedValue(value);
     setDraft(value);
+    setEdited(false);
   }
+  const on = value !== null;
+  if (!on && edited) setEdited(false);
+  const refocusInput = useRef(false);
 
   return (
-    <div className="flex items-center gap-3">
-      {value !== null ? (
+    <div
+      className="flex items-center gap-3"
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.nativeEvent.isComposing ||
+          event.keyCode === 229 ||
+          !edited
+        ) {
+          return;
+        }
+        // An unhandled Escape closes the settings page, and the blur that follows would save.
+        event.preventDefault();
+        event.stopPropagation();
+        setDraft(value);
+        setEdited(false);
+        refocusInput.current = event.target instanceof HTMLInputElement;
+        setResetKey((current) => current + 1);
+      }}
+    >
+      {on ? (
         <NumberField
+          key={resetKey}
           value={draft}
           min={1}
           max={3650}
           step={1}
           size="sm"
           className="w-auto"
-          onValueChange={setDraft}
+          onValueChange={(next, { reason }) => {
+            setDraft(next);
+            if (reason === "input-paste") setEdited(true);
+          }}
           onValueCommitted={(next) => {
+            setEdited(false);
             if (next === null) setDraft(value);
             else {
               const days = Math.min(3650, Math.max(1, Math.round(next)));
@@ -124,9 +155,17 @@ function RetentionControl({
           <NumberFieldGroup>
             <NumberFieldDecrement aria-label={`Decrease ${label}`} />
             <NumberFieldInput
+              ref={(node) => {
+                if (!node || !refocusInput.current) return;
+                refocusInput.current = false;
+                node.focus();
+                node.select();
+              }}
               aria-label={`${label} in days`}
               size={5}
               className="w-auto grow-0 text-right"
+              onChange={() => setEdited(true)}
+              onBlur={() => setEdited(false)}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
               days
@@ -139,7 +178,7 @@ function RetentionControl({
       )}
       <Switch
         aria-label={label}
-        checked={value !== null}
+        checked={on}
         onCheckedChange={(enabled) => onChange(enabled ? 8 : null)}
       />
     </div>

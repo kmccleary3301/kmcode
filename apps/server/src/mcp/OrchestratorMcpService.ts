@@ -690,6 +690,8 @@ function stableOperationMessageId(input: {
   );
 }
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function threadTitle(input: {
   readonly parentTitle: string;
   readonly prompt: string | undefined;
@@ -698,7 +700,13 @@ function threadTitle(input: {
 }): string {
   const detail = input.title?.trim() || input.prompt?.trim();
   if (!detail) return `${input.parentTitle} thread ${input.index + 1}`;
-  return detail.length > 80 ? `${detail.slice(0, 77)}...` : detail;
+  if (detail.length <= 80) return detail;
+  let prefix = "";
+  for (const { segment } of titleGraphemes.segment(detail)) {
+    if (prefix.length + segment.length > 77) break;
+    prefix += segment;
+  }
+  return `${prefix}...`;
 }
 
 function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {
@@ -2927,7 +2935,7 @@ const make = Effect.gen(function* () {
           input.statuses === undefined || input.statuses.length === 0
             ? null
             : new Set(input.statuses);
-        const titleContains = input.titleContains?.toLocaleLowerCase();
+        const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
         const filtered = projectThreads
           .filter(
             (thread) =>
@@ -2943,7 +2951,7 @@ const make = Effect.gen(function* () {
           .filter(
             (thread) =>
               titleContains === undefined ||
-              thread.title.toLocaleLowerCase().includes(titleContains),
+              thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
           );
         const cursor = input.cursor ?? 0;
         const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;

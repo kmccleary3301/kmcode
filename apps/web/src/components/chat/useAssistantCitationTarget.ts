@@ -118,7 +118,9 @@ export function useAssistantCitationTarget({
       return;
     }
     const source = entries.find(
-      (entry) => entry.kind === "message" && entry.message.id === targetMessageId,
+      (entry) =>
+        (entry.kind === "message" && entry.message.id === targetMessageId) ||
+        (entry.kind === "proposed-plan" && entry.id === targetMessageId),
     );
     if (!source) {
       if (navigation.requestedTarget !== targetMessageId) {
@@ -174,7 +176,10 @@ export function useAssistantCitationTarget({
       );
       return;
     }
-    if (source.kind !== "message" || source.message.role !== "assistant") {
+    if (
+      source.kind !== "proposed-plan" &&
+      (source.kind !== "message" || source.message.role !== "assistant")
+    ) {
       fail(
         "The citation does not refer to an assistant response",
         "The selected text is still saved in your citation.",
@@ -182,7 +187,9 @@ export function useAssistantCitationTarget({
       return;
     }
     const index = rows.findIndex(
-      (row) => row.kind === "message" && row.message.id === targetMessageId,
+      (row) =>
+        (row.kind === "message" && row.message.id === targetMessageId) ||
+        (row.kind === "proposed-plan" && row.id === targetMessageId),
     );
     if (index < 0) {
       const group = activityGroupForEntry(source, activityGroups);
@@ -205,8 +212,16 @@ export function useAssistantCitationTarget({
           navigation.expandedGroupKeys.add(group.key);
           onExpandActivityGroup(group);
         }
-      } else if (source.message.runId) {
-        onExpandTurn(source.message.runId);
+      } else {
+        const sourceRunId =
+          source.kind === "message"
+            ? source.message.runId
+            : source.kind === "proposed-plan"
+              ? source.proposedPlan.runId
+              : null;
+        if (sourceRunId) {
+          onExpandTurn(sourceRunId);
+        }
       }
       return;
     }
@@ -272,7 +287,11 @@ export function useAssistantCitationTarget({
   const positioning = request !== null && finishedKey !== request.key;
   const sourceRow =
     target && positioning
-      ? rows.find((row) => row.kind === "message" && row.message.id === target.citation.messageId)
+      ? rows.find(
+          (row) =>
+            (row.kind === "message" && row.message.id === target.citation.messageId) ||
+            (row.kind === "proposed-plan" && row.id === target.citation.messageId),
+        )
       : undefined;
   return {
     target,

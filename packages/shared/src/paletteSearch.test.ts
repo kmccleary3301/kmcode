@@ -4,6 +4,7 @@ import {
   findSearchTokenRanges,
   foldSearchQuery,
   pickedQuery,
+  projectSearchPathTerm,
   rankMessageMatches,
   rankSearchGroups,
   rankSearchItems,
@@ -584,20 +585,35 @@ describe("rankSearchGroups with keywords and picks", () => {
 });
 
 describe("recordThreadOpen", () => {
-  it("decays the open count, merges quick reopens, and keeps the latest picked queries", () => {
+  it("advances openedAt on quick reopens while keeping the open score deduped and decayed from scoredAt", () => {
     const first = recordThreadOpen(null, NOW, "  Upl ");
     expect(first).toEqual({ openedAt: NOW, score: 1, picks: [{ query: "upl", at: NOW }] });
     const reopened = recordThreadOpen(first, NOW + 60_000, "uploadthing");
     expect(reopened).toEqual({
-      openedAt: NOW,
+      openedAt: NOW + 60_000,
+      scoredAt: NOW,
       score: 1,
       picks: [
         { query: "uploadthing", at: NOW + 60_000 },
         { query: "upl", at: NOW },
       ],
     });
+    // Decay and frequency dedupe stay anchored to scoredAt, not the quick reopen's openedAt.
+    const uploadQuery = foldSearchQuery("upload");
+    const firstScore = scoreThreadSearch(
+      uploadQuery,
+      thread("Upload notes", { opens: first }),
+      NOW + DAY,
+    );
+    const reopenedScore = scoreThreadSearch(
+      uploadQuery,
+      thread("Upload notes", { opens: reopened }),
+      NOW + DAY,
+    );
+    expect(reopenedScore?.score).toBeCloseTo(firstScore?.score ?? -1, 9);
     const later = recordThreadOpen(reopened, NOW + SEARCH_RECENCY_HALF_LIFE_MS, "x".repeat(50));
     expect(later.score).toBe(1.5);
+    expect(later.scoredAt).toBeUndefined();
     expect(later.picks.map((pick) => pick.query)).toEqual(["x".repeat(32), "uploadthing", "upl"]);
     const repicked = recordThreadOpen(later, later.openedAt + DAY, "upl");
     expect(repicked.picks).toEqual([
@@ -765,5 +781,45 @@ describe("scoreMessageMatch", () => {
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
+  });
+});
+
+describe("rankMessageMatches source boost, lifecycle, and projectSearchPathTerm", () => {
+  it("ranks user-authored message matches ahead of verbose assistant mentions", () => {
+    const subjects = new Map([
+      ["user-asked", thread("Search notes", { activityAt: NOW - DAY })],
+      ["agent-chatty", thread("Codebase tour", { activityAt: NOW - DAY })],
+    ]);
+    const matches = [
+      { key: "agent-chatty", source: "assistant" as const, quality: 1, hits: 2 },
+      { key: "user-asked", source: "user" as const, quality: 1, hits: 1 },
+    ];
+    expect(
+      rankMessageMatches(matches, (match) => subjects.get(match.key), "search", NOW).map(
+        (match) => match.key,
+      ),
+    ).toEqual(["user-asked", "agent-chatty"]);
+  });
+
+  it("demotes untouched automated threads and breaks equal ties by pinned and settled state", () => {
+    expect(
+      rankTitles("triage", [
+        thread("Daily triage run", { activityAt: NOW, untouchedAutomated: true }),
+        thread("Triage older settled", { activityAt: NOW - 2 * DAY, settled: true }),
+        thread("Triage active", { activityAt: NOW - 2 * DAY }),
+        thread("Triage pinned", { activityAt: NOW - 2 * DAY, pinned: true }),
+      ]),
+    ).toEqual(["Triage pinned", "Triage active", "Triage older settled", "Daily triage run"]);
+  });
+
+  it("trims home directory prefixes from project search paths without leaking usernames", () => {
+    expect(projectSearchPathTerm("/Users/theo/code/t3code")).toBe("code/t3code");
+    expect(projectSearchPathTerm("/Users/theo")).toBe("");
+    expect(projectSearchPathTerm("/home/theo/t3code")).toBe("t3code");
+    expect(projectSearchPathTerm("/home/theo")).toBe("");
+    expect(projectSearchPathTerm("/var/home/theo/app")).toBe("app");
+    expect(projectSearchPathTerm("/mnt/c/Users/theo/app")).toBe("app");
+    expect(projectSearchPathTerm("C:\\Users\\theo\\dev\\app\\")).toBe("dev/app");
+    expect(projectSearchPathTerm("/work/acme/clients/api")).toBe("work/acme/clients/api");
   });
 });

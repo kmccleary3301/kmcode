@@ -101,7 +101,12 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
         onRestore(highlightedEntry);
         return;
       }
-      if (event.key === "Backspace" && (event.metaKey || event.ctrlKey)) {
+      if (
+        event.key === "Backspace" &&
+        (event.metaKey || event.ctrlKey) &&
+        !event.shiftKey &&
+        !event.altKey
+      ) {
         if (!highlightedEntry) return;
         event.preventDefault();
         event.stopPropagation();
@@ -164,7 +169,8 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                 <ComposerBanner.Content>
                   <button
                     type="button"
-                    className="min-w-0 flex-1 cursor-pointer truncate text-left text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-ring"
+                    dir="auto"
+                    className="min-w-0 flex-1 cursor-pointer truncate text-start text-foreground/80 outline-none before:absolute before:inset-0 before:rounded-sm focus-visible:before:ring-2 focus-visible:before:ring-ring"
                     data-stash-restore={entry.id}
                     aria-label={`Restore stashed prompt: ${stashEntrySnippet(entry)}`}
                     onPointerDown={(event) => event.preventDefault()}

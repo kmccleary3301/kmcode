@@ -1137,6 +1137,7 @@ export function getThemePreferenceMode(theme: ThemePreference): ThemeAppearance 
 export function themeIdFromName(name: string): string {
   const normalized = name
     .trim()
+    .normalize("NFC")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "")

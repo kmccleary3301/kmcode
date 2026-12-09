@@ -309,6 +309,20 @@ function deriveLocalBranchNameCandidatesFromRemoteRef(
 // would silently create a ref the user never asked for. Case and existing
 // dashes are left alone, since ref names are case sensitive and consecutive
 // dashes are valid.
+// Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
+function foldRefSearchText(value: string): string {
+  return value.toLowerCase().replace(/ς/g, "σ");
+}
+
+// NFD makes composed and decomposed accents equal, but its mark reordering can split a
+// literal match (`café` in `café` + U+0327), so both comparisons count.
+export function refSearchMatches(name: string, query: string): boolean {
+  return (
+    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
+    foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
+  );
+}
+
 export function sanitizeNewRefName(rawName: string): string {
   return rawName.trim().replace(/[ \t\n\r\f\v]+/g, "-");
 }

@@ -12,8 +12,9 @@ import { useAssistantCitationTarget } from "./useAssistantCitationTarget";
 const mocks = vi.hoisted(() => ({ toast: vi.fn() }));
 vi.mock("../ui/toast", () => ({ toastManager: { add: mocks.toast } }));
 
+let latestResult: ReturnType<typeof useAssistantCitationTarget> | null = null;
 function Probe(props: Parameters<typeof useAssistantCitationTarget>[0]) {
-  useAssistantCitationTarget(props);
+  latestResult = useAssistantCitationTarget(props);
   return null;
 }
 
@@ -130,5 +131,41 @@ describe("assistant citation target hydration", () => {
       sourceThreadId,
     });
     expect(onExpandActivityGroup).toHaveBeenCalledExactlyOnceWith(group);
+  });
+
+  it("targets a proposed-plan entry and pins its row once loaded", async () => {
+    const planEntry = {
+      id: "message-target",
+      kind: "proposed-plan",
+      createdAt: "2026-12-09T00:00:00.000Z",
+      proposedPlan: {
+        id: "plan-1",
+        runId: null,
+        planMarkdown: "# Plan\n\nhello",
+        createdAt: "2026-12-09T00:00:00.000Z",
+        updatedAt: "2026-12-09T00:00:00.000Z",
+      },
+    } as unknown as TimelineEntry;
+    const planRow = {
+      id: "message-target",
+      kind: "proposed-plan",
+      createdAt: "2026-12-09T00:00:00.000Z",
+      proposedPlan: (planEntry as { proposedPlan: unknown }).proposedPlan,
+    } as unknown as ComponentProps<typeof Probe>["rows"][number];
+    props = {
+      ...props,
+      entries: [planEntry],
+      rows: [planRow],
+      listRef: { current: {} as never },
+    };
+
+    await render();
+    await act(async () => {
+      latestResult?.onListLoad();
+    });
+
+    expect(mocks.toast).not.toHaveBeenCalled();
+    expect(latestResult?.target?.citation.messageId).toBe(MessageId.make("message-target"));
+    expect(latestResult?.alwaysRender).toEqual({ keys: ["message-target"] });
   });
 });

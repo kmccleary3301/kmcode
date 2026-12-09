@@ -379,11 +379,14 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
 );
 export type OrchestrationV2LimitRecoveryUpdate = typeof OrchestrationV2LimitRecoveryUpdate.Type;
 /**
- * Decayed open history used to rank command-palette search results.
- * Times are epoch milliseconds so the scorer can compare them directly.
+ * `openedAt` is the latest open time for recency sorting.
+ * `score` is an open count that halves every two weeks, as of `scoredAt ?? openedAt`.
+ * `picks` stores lowercase palette queries, newest first.
+ * Times are epoch milliseconds for ranking arithmetic.
  */
 export const OrchestrationV2ThreadOpens = Schema.Struct({
   openedAt: Schema.Finite,
+  scoredAt: Schema.optional(Schema.Finite),
   score: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   picks: Schema.Array(
     Schema.Struct({ query: Schema.String.check(Schema.isMaxLength(32)), at: Schema.Finite }),
@@ -4007,8 +4010,32 @@ export const OrchestrationV2DispatchCommandResult = Schema.Struct({
 });
 export type OrchestrationV2DispatchCommandResult = typeof OrchestrationV2DispatchCommandResult.Type;
 
+const OrchestrationV2ProjectionRecordField = Schema.Literals([
+  "runs",
+  "attempts",
+  "nodes",
+  "subagents",
+  "providerSessions",
+  "providerThreads",
+  "providerTurns",
+  "runtimeRequests",
+  "messages",
+  "plans",
+  "turnItems",
+  "checkpointScopes",
+  "checkpoints",
+  "contextHandoffs",
+  "contextTransfers",
+]);
+
 export const OrchestrationV2GetThreadProjectionInput = Schema.Struct({
   threadId: ThreadId,
+  /** Optional record slices to load alongside `thread`; omitted loads the bounded snapshot. */
+  fields: Schema.optionalKey(Schema.Array(OrchestrationV2ProjectionRecordField)),
+  /** Narrow `"subagents"` to one subagent when `fields` includes it. */
+  subagentId: Schema.optionalKey(NodeId),
+  /** Omit checkpoint file arrays when callers only resolve checkpoint IDs and ordinals. */
+  omitCheckpointFiles: Schema.optionalKey(Schema.Boolean),
 });
 export type OrchestrationV2GetThreadProjectionInput =
   typeof OrchestrationV2GetThreadProjectionInput.Type;
@@ -4445,6 +4472,8 @@ export class OrchestrationV2GetSubagentTranscriptError extends Schema.TaggedErro
 
 export const OrchestrationV2SearchThreadInput = Schema.Struct({
   threadId: ThreadId,
+  /** Provider whose catalog supplies skill labels when `skills` is omitted; defaults to the thread's provider. */
+  providerInstanceId: Schema.optionalKey(ProviderInstanceId),
   skills: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({

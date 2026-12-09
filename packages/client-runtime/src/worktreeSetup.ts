@@ -29,16 +29,16 @@ export function findRecordedWorktreeSetup(
 
 /**
  * Which setup snapshot the timeline shows, if any. The live stream wins while
- * it has a newer sequence; the recorded activity covers everything else. A
- * running setup always shows. The setup belongs to the thread's first turn:
- * once the user has sent a follow-up it is history and nothing about it is
- * shown again, whatever its outcome. Within that first turn, a clean finish
- * leaves no trace once the turn is live (the setup is a means to the reply,
- * not part of the conversation), while a failed script, a failed setup, or a
- * cancelled one stays so the outcome, exit code, and terminal are reachable.
- * Before the turn is live everything stays so nothing collapses in the
- * handoff gap. Visibility never depends on whether a turn happens to be
- * running, which would make the row come and go.
+ * it has a newer sequence (or a newer attempt); the recorded activity covers
+ * everything else. A running setup always shows. The setup belongs to the
+ * thread's first turn: once the user has sent a follow-up it is history and
+ * nothing about it is shown again, whatever its outcome. Within that first
+ * turn, a clean finish leaves no trace once the turn is live (the setup is a
+ * means to the reply, not part of the conversation), while a failed script, a
+ * failed setup, or a cancelled one stays so the outcome, exit code, and
+ * terminal are reachable. Before the turn is live everything stays so nothing
+ * collapses in the handoff gap. Visibility never depends on whether a turn
+ * happens to be running, which would make the row come and go.
  */
 export function resolveVisibleWorktreeSetup(input: {
   live: WorktreeSetupSnapshot | null;
@@ -48,7 +48,10 @@ export function resolveVisibleWorktreeSetup(input: {
   followUpSent: boolean;
 }): WorktreeSetupSnapshot | null {
   const snapshot =
-    input.live && (!input.recorded || input.live.sequence >= input.recorded.sequence)
+    input.live &&
+    (!input.recorded ||
+      input.live.attemptId !== input.recorded.attemptId ||
+      input.live.sequence >= input.recorded.sequence)
       ? input.live
       : input.recorded;
   if (!snapshot) return null;
@@ -61,4 +64,30 @@ export function resolveVisibleWorktreeSetup(input: {
 
 export function worktreeSetupAgentStarted(snapshot: WorktreeSetupSnapshot): boolean {
   return snapshot.stages.some((stage) => stage.id === "agent" && stage.status === "done");
+}
+
+export interface HeldWorktreeSetup {
+  readonly snapshot: WorktreeSetupSnapshot;
+  readonly released: boolean;
+}
+
+// The tracker restarts sequences once it drops a finished setup, so sequences only order
+// snapshots of the same attempt.
+export function holdWorktreeSetupSnapshot(
+  held: HeldWorktreeSetup | null,
+  latest: WorktreeSetupSnapshot | null,
+): HeldWorktreeSetup | null {
+  if (latest === null) {
+    // The server only drops a snapshot after setup ends, so a held running one is stale.
+    if (!held || held.snapshot.phase === "running") return null;
+    return held.released ? held : { ...held, released: true };
+  }
+  if (held?.snapshot === latest && !held.released) return held;
+  return held &&
+    !held.released &&
+    held.snapshot.threadId === latest.threadId &&
+    held.snapshot.attemptId === latest.attemptId &&
+    held.snapshot.sequence > latest.sequence
+    ? held
+    : { snapshot: latest, released: false };
 }

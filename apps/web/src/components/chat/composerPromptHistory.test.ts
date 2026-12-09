@@ -105,6 +105,13 @@ describe("recallableComposerPrompt", () => {
 });
 
 describe("buildComposerPromptHistoryEntries", () => {
+  it("gives a recalled message ending in a file chip the space that keeps it a chip", () => {
+    const [entry] = buildComposerPromptHistoryEntries([
+      { id: "m1", role: "user", text: "Check @README.md" },
+    ]);
+    expect(entry?.prompt).toBe("Check @README.md ");
+  });
+
   it("keeps user messages with text, oldest first", () => {
     expect(entries.map((entry) => entry.prompt)).toEqual(["first", "second", "third"]);
   });

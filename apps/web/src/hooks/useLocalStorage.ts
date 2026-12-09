@@ -84,6 +84,26 @@ interface LocalStorageChangeDetail {
   key: string;
 }
 
+export function subscribeLocalStorageKey(key: string, onChange: () => void): () => void {
+  const handleStorageChange = (event: StorageEvent) => {
+    if (event.key === null || event.key === key) {
+      onChange();
+    }
+  };
+  const handleLocalChange = (event: Event) => {
+    const detail = (event as CustomEvent<LocalStorageChangeDetail>).detail;
+    if (detail?.key === key) {
+      onChange();
+    }
+  };
+  window.addEventListener("storage", handleStorageChange);
+  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange);
+  return () => {
+    window.removeEventListener("storage", handleStorageChange);
+    window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange);
+  };
+}
+
 function dispatchLocalStorageChange(key: string) {
   if (typeof window === "undefined") return;
   try {

@@ -39,6 +39,7 @@ import {
   themeColorToHex,
   toCanonicalThemeColor,
   THEME_FILE_VERSION,
+  themeIdFromName,
   singleAppearanceOf,
 } from "./themePalette";
 
@@ -80,6 +81,11 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
+  it("gives canonically equivalent names the same id", () => {
+    expect(themeIdFromName("Cafe\u0301 Noir")).toBe(themeIdFromName("Caf\u00e9 Noir"));
+    expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));
+  });
+
   it("keeps every built-in palette value in canonical OKLCH form", () => {
     for (const theme of BUILT_IN_THEMES) {
       for (const colors of [theme.colors, ...Object.values(theme.variants ?? {})]) {
@@ -362,8 +368,8 @@ describe("theme files", () => {
   it("keeps optional light and dark palettes under one theme id", () => {
     const theme = parseThemeFile({
       version: THEME_FILE_VERSION,
-      id: "aurora",
-      name: "Aurora",
+      id: "rosewood",
+      name: "Rosewood",
       appearance: "light",
       colors: { canvas: "#f8fbff", text: "#10243d" },
       variants: {
@@ -730,8 +736,8 @@ describe("theme files", () => {
     const createdTheme = installCustomTheme(
       parseThemeFile({
         version: THEME_FILE_VERSION,
-        id: "aurora",
-        name: "Aurora",
+        id: "rosewood",
+        name: "Rosewood",
         appearance: "light",
         colors: { canvas: "#f8fbff", accent: "#5b6cff" },
         sidebarArtwork: true,
@@ -739,30 +745,30 @@ describe("theme files", () => {
     );
     const updatedTheme = updateCustomTheme({
       ...createdTheme,
-      label: "Aurora Night",
+      label: "Rosewood Night",
       colors: { ...createdTheme.colors, accent: "hsl(263 70% 58%)" },
     });
 
     expect(updatedTheme).toMatchObject({
-      id: "aurora",
-      label: "Aurora Night",
+      id: "rosewood",
+      label: "Rosewood Night",
       colors: { accent: canonical("hsl(263 70% 58%)") },
     });
     expect(updatedTheme).not.toHaveProperty("sidebarArtwork");
     const storedThemes = JSON.parse(stored.get(CUSTOM_THEMES_STORAGE_KEY) ?? "[]");
     expect(storedThemes[0]).toEqual(untouchedTheme);
     expect(storedThemes[1]).toMatchObject({
-      id: "aurora",
-      label: "Aurora Night",
+      id: "rosewood",
+      label: "Rosewood Night",
       colors: { accent: canonical("hsl(263 70% 58%)") },
     });
     expect(storedThemes[1]).not.toHaveProperty("sidebarArtwork");
     invalidateCustomThemes();
-    expect(getCustomThemes().find((theme) => theme.id === "aurora")).toMatchObject({
-      id: "aurora",
+    expect(getCustomThemes().find((theme) => theme.id === "rosewood")).toMatchObject({
+      id: "rosewood",
       colors: { accent: canonical("hsl(263 70% 58%)") },
     });
-    removeCustomTheme("aurora");
+    removeCustomTheme("rosewood");
     expect(JSON.parse(stored.get(CUSTOM_THEMES_STORAGE_KEY) ?? "[]")).toEqual([untouchedTheme]);
 
     vi.unstubAllGlobals();
@@ -848,8 +854,8 @@ describe("theme files", () => {
     installCustomTheme(
       parseThemeFile({
         version: THEME_FILE_VERSION,
-        id: "aurora",
-        name: "Aurora",
+        id: "rosewood",
+        name: "Rosewood",
         appearance: "light",
         colors: { accent: "hsl(263 70% 58%)" },
       }),
@@ -880,8 +886,8 @@ describe("theme files", () => {
       installCustomTheme(
         parseThemeFile({
           version: THEME_FILE_VERSION,
-          id: "aurora",
-          name: "Aurora",
+          id: "rosewood",
+          name: "Rosewood",
           appearance: "light",
           colors: { accent: "#5b6cff" },
         }),
@@ -894,7 +900,7 @@ describe("theme files", () => {
   });
 
   it("rejects malformed stored entries that reuse an installed theme id", () => {
-    const storedThemes = JSON.stringify([{ id: "aurora", malformed: true }]);
+    const storedThemes = JSON.stringify([{ id: "rosewood", malformed: true }]);
     const setItem = vi.fn();
     vi.stubGlobal("window", {
       localStorage: {
@@ -908,13 +914,13 @@ describe("theme files", () => {
       installCustomTheme(
         parseThemeFile({
           version: THEME_FILE_VERSION,
-          id: "aurora",
-          name: "Aurora",
+          id: "rosewood",
+          name: "Rosewood",
           appearance: "light",
           colors: { accent: "#5b6cff" },
         }),
       ),
-    ).toThrow('A theme named "Aurora" is already installed.');
+    ).toThrow('A theme named "Rosewood" is already installed.');
     expect(setItem).not.toHaveBeenCalled();
 
     vi.unstubAllGlobals();
@@ -924,15 +930,15 @@ describe("theme files", () => {
   it("collapses duplicate raw entries when their theme is explicitly updated", () => {
     const stored = new Map<string, string>();
     const theme = {
-      id: "aurora",
-      label: "Aurora",
+      id: "rosewood",
+      label: "Rosewood",
       appearance: "light",
       colors: { accent: "#5b6cff" },
     };
     const untouchedTheme = { id: "future", malformed: true, metadata: { version: 2 } };
     stored.set(
       CUSTOM_THEMES_STORAGE_KEY,
-      JSON.stringify([theme, { id: "aurora", malformed: true }, untouchedTheme]),
+      JSON.stringify([theme, { id: "rosewood", malformed: true }, untouchedTheme]),
     );
     vi.stubGlobal("window", {
       localStorage: {
@@ -945,17 +951,17 @@ describe("theme files", () => {
     const installedTheme = getCustomThemes()[0]!;
     updateCustomTheme({
       ...installedTheme,
-      label: "Aurora Night",
+      label: "Rosewood Night",
       colors: { ...installedTheme.colors, accent: "hsl(263 70% 58%)" },
     });
 
     const updatedLibrary = JSON.parse(stored.get(CUSTOM_THEMES_STORAGE_KEY) ?? "[]");
-    expect(updatedLibrary.filter((entry: { id?: string }) => entry.id === "aurora")).toHaveLength(
+    expect(updatedLibrary.filter((entry: { id?: string }) => entry.id === "rosewood")).toHaveLength(
       1,
     );
     expect(updatedLibrary[0]).toMatchObject({
-      id: "aurora",
-      label: "Aurora Night",
+      id: "rosewood",
+      label: "Rosewood Night",
       colors: { accent: canonical("hsl(263 70% 58%)") },
     });
     expect(updatedLibrary[1]).toEqual(untouchedTheme);
@@ -1033,14 +1039,14 @@ describe("stored theme preferences", () => {
   it("decodes stored colors in memory without writing during reads", () => {
     const storedThemes = JSON.stringify([
       {
-        id: "aurora",
-        label: "Aurora",
+        id: "rosewood",
+        label: "Rosewood",
         appearance: "light",
         colors: { canvas: "#f8fbff", futureRole: "#123456", accent: "not-a-color" },
         variants: { dark: { canvas: "rgb(16 24 39)" } },
       },
       { id: "light", label: "Reserved", appearance: "light", colors: {} },
-      { id: "aurora", label: "Duplicate", appearance: "dark", colors: {} },
+      { id: "rosewood", label: "Duplicate", appearance: "dark", colors: {} },
     ]);
     const setItem = vi.fn();
     vi.stubGlobal("window", {
@@ -1054,7 +1060,7 @@ describe("stored theme preferences", () => {
     const themes = getCustomThemes();
     expect(themes).toHaveLength(1);
     expect(themes[0]).toMatchObject({
-      id: "aurora",
+      id: "rosewood",
       colors: { canvas: canonical("#f8fbff"), accent: getDefaultThemeColors("light").accent },
     });
     expect(getThemeModes(themes[0]!)).toEqual(["light", "dark"]);

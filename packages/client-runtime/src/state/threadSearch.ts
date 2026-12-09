@@ -18,25 +18,40 @@ import type { EnvironmentThreadShell } from "./models.ts";
 import { getThreadSortTimestamp } from "./threadSort.ts";
 
 // When this client last sent an open per thread, by its own clock: a server
-// timestamp would be off by any clock skew. The server merges opens closer
-// together than THREAD_OPEN_DEDUPE_MS anyway, so skipping them saves a command
-// and a broadcast while flipping between threads.
+// timestamp would be off by any clock skew. Reopening the same active thread
+// within THREAD_OPEN_DEDUPE_MS is deduped, while switching to another thread
+// sends an open so the server persists the latest access order.
 const sentThreadOpens = new Map<string, number>();
 // When this client last opened each thread, sent or not, so recent threads
-// follow quick switches the server merges.
+// update immediately before the server echo arrives.
 const localThreadOpens = new Map<string, number>();
+let lastOpenedThreadKey: string | null = null;
+
 /**
  * Records that this client opened a thread, and says whether to send the open
  * to the server now.
  */
 export function claimThreadOpen(environmentId: EnvironmentId, threadId: string, now: number) {
   const key = `${environmentId}:${threadId}`;
-  localThreadOpens.set(key, now);
-  if (now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS) {
+  if (now > (localThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY)) {
+    localThreadOpens.set(key, now);
+  }
+  if (
+    key === lastOpenedThreadKey &&
+    now - (sentThreadOpens.get(key) ?? Number.NEGATIVE_INFINITY) < THREAD_OPEN_DEDUPE_MS
+  ) {
     return false;
   }
+  lastOpenedThreadKey = key;
   sentThreadOpens.set(key, now);
   return true;
+}
+
+/** Clears the active-thread dedupe lock when leaving a thread so returning persists a new open. */
+export function releaseThreadOpen(environmentId: EnvironmentId, threadId: string) {
+  if (lastOpenedThreadKey === `${environmentId}:${threadId}`) {
+    lastOpenedThreadKey = null;
+  }
 }
 
 export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchMatch {
@@ -46,6 +61,27 @@ export interface EnvironmentThreadSearchMatch extends OrchestrationThreadSearchM
 export interface ThreadSearchResultsState {
   readonly matches: ReadonlyArray<EnvironmentThreadSearchMatch>;
   readonly isLoading: boolean;
+}
+
+/**
+ * Filters a thread list to top-level searchable conversations: excludes archived
+ * threads, subagents, remote delegates (`delegatedFrom`), workflow steps, and
+ * departed handoff copies.
+ */
+export function filterSearchableThreads<
+  T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
+    readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+    readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
+  },
+>(threads: ReadonlyArray<T>): T[] {
+  return threads.filter(
+    (thread) =>
+      thread.archivedAt === null &&
+      thread.handoff?.state !== "departed" &&
+      thread.delegatedFrom == null &&
+      thread.lineage.relationshipToParent !== "subagent" &&
+      thread.lineage.workflowStep !== true,
+  );
 }
 
 const ThreadSearchKey = Schema.fromJsonString(
@@ -122,7 +158,12 @@ export type ThreadSearchShell = Pick<
   | "latestUserAuthoredMessageAt"
   | "opens"
 > &
-  Partial<Pick<EnvironmentThreadShell, "pullRequests" | "linkedPullRequest" | "branchPullRequest">>;
+  Partial<
+    Pick<
+      EnvironmentThreadShell,
+      "settledOverride" | "pinnedAt" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
+    >
+  >;
 
 /**
  * What the web and mobile palettes rank a thread shell by. Pass the
@@ -142,6 +183,24 @@ export function threadSearchSubject(
       ? getThreadSortTimestamp(thread, "updated_at")
       : Date.parse(authored ?? thread.createdAt);
   const localOpenedAt = localThreadOpens.get(`${thread.environmentId}:${thread.id}`) ?? 0;
+  // This client's own latest open counts too: the server merged it, or has
+  // no record yet (an older server ignores opens).
+  const opens =
+    localOpenedAt > (thread.opens?.openedAt ?? 0)
+      ? {
+          score: 1,
+          picks: [],
+          ...thread.opens,
+          ...(thread.opens && thread.opens.scoredAt === undefined
+            ? { scoredAt: thread.opens.openedAt }
+            : {}),
+          openedAt: localOpenedAt,
+        }
+      : (thread.opens ?? null);
+  const untouchedAutomated =
+    thread.latestUserMessageAt !== null &&
+    thread.latestUserAuthoredMessageAt === null &&
+    opens === null;
   return {
     id: thread.id,
     title: thread.title,
@@ -150,12 +209,10 @@ export function threadSearchSubject(
     environmentLabel: environmentLabel ?? null,
     pullRequests: threadSearchPullRequests(thread),
     activityAt: Number.isFinite(activityAt) ? activityAt : null,
-    // This client's own latest open counts too: the server merged it, or has
-    // no record yet (an older server ignores opens).
-    opens:
-      localOpenedAt > (thread.opens?.openedAt ?? 0)
-        ? { score: 1, picks: [], ...thread.opens, openedAt: localOpenedAt }
-        : (thread.opens ?? null),
+    opens,
+    ...(untouchedAutomated ? { untouchedAutomated: true } : {}),
+    ...(thread.settledOverride === "settled" ? { settled: true } : {}),
+    ...(thread.pinnedAt != null ? { pinned: true } : {}),
   };
 }
 
@@ -171,21 +228,35 @@ export interface ShownOrder {
 const LATE_ROOM = 3;
 
 /**
- * The order to show message results in, and how many: rows already shown for
- * this query keep their places, and results that arrive later, from a slower
- * environment, go below them with up to LATE_ROOM rows past `limit`. Nothing
- * moves under the pointer or the keyboard highlight, and a late best match
- * still shows. Returns `previous` when nothing changed, so it can sit in React
- * state.
+ * How long multi-environment message results may freely re-rank after the first
+ * environment responds (until the user navigates/hovers into results).
+ */
+export const THREAD_SEARCH_SETTLE_MS = 250;
+
+/**
+ * Keep shown rows in place once `locked` (after user interaction or the settle
+ * window) so late results cannot move the pointer or keyboard target. While
+ * unlocked, re-rank freely so faster environments never lock out slower ones.
+ * Reuse `previous` when unchanged to avoid a React state update.
  */
 export function nextShownOrder(
   previous: ShownOrder | null,
   query: string,
   ranked: ReadonlyArray<string>,
   limit: number,
+  options?: { readonly locked?: boolean },
 ): ShownOrder {
-  if (previous?.query !== query) {
-    return { query, keys: ranked, shown: Math.min(limit, ranked.length) };
+  if (previous?.query !== query || options?.locked === false) {
+    const shown = Math.min(limit, ranked.length);
+    if (
+      previous?.query === query &&
+      shown === previous.shown &&
+      ranked.length === previous.keys.length &&
+      ranked.every((key, index) => key === previous.keys[index])
+    ) {
+      return previous;
+    }
+    return { query, keys: ranked, shown };
   }
   const listed = new Set(ranked);
   const kept = previous.keys.slice(0, previous.shown).filter((key) => listed.has(key));

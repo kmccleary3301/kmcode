@@ -2,6 +2,8 @@ import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
 } from "@t3tools/shared/composerContextReferences";
+import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
+import { collectComposerPromptInlineTokens } from "../../composer-editor-mentions";
 import { PLAN_IMPLEMENTATION_PROMPT_PREFIX } from "../../proposedPlan";
 
 /**
@@ -166,7 +168,7 @@ export function recallableComposerPrompt(messageText: string): string {
   ) {
     return "";
   }
-  return trimmed;
+  return restoreTrailingTokenSpace(trimmed, collectComposerPromptInlineTokens);
 }
 
 /**

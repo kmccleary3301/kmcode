@@ -1,4 +1,8 @@
-import { findRecordedWorktreeSetup, resolveVisibleWorktreeSetup } from "./ChatView.logic";
+import {
+  findRecordedWorktreeSetup,
+  holdWorktreeSetupSnapshot,
+  resolveVisibleWorktreeSetup,
+} from "./ChatView.logic";
 import {
   recallCheckoutIsRepo,
   rememberCheckoutIsRepo,
@@ -2206,6 +2210,7 @@ describe("worktree setup visibility", () => {
     stages: [stage("checkout", "running"), stage("agent", "pending")],
     error: null,
     sequence: 1,
+    attemptId: "attempt-1",
   };
   const settledDone = {
     ...base,
@@ -2254,6 +2259,41 @@ describe("worktree setup visibility", () => {
     expect(resolve(base, newest)).toEqual({ snapshot: newest, isPreparingWorktree: false });
     const other = { ...base, threadId: ThreadId.make("another-thread") };
     expect(resolve(other, other)).toEqual({ snapshot: null, isPreparingWorktree: false });
+  });
+
+  it("replaces a held setup on retry with a new attemptId and drops stale running setups on null", () => {
+    const failed = { ...base, phase: "failed" as const, sequence: 7 };
+    const staleSameAttempt = { ...base, sequence: 4 };
+    expect(
+      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, staleSameAttempt)?.snapshot,
+    ).toBe(failed);
+
+    const missedDropRetry = {
+      ...base,
+      attemptId: "attempt-2",
+      startedAt: "2026-03-28T23:59:00.000Z",
+      sequence: 4,
+    };
+    expect(
+      holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, missedDropRetry)?.snapshot,
+    ).toBe(missedDropRetry);
+    expect(
+      resolveWorktreeSetupProgress({
+        threadId,
+        localPreparing: false,
+        runStatus: "preparing",
+        latest: missedDropRetry,
+        held: failed,
+      }).snapshot,
+    ).toBe(missedDropRetry);
+
+    const expired = { ...base, sequence: 7 };
+    expect(holdWorktreeSetupSnapshot({ snapshot: expired, released: false }, null)).toBeNull();
+    expect(holdWorktreeSetupSnapshot(null, { ...base, sequence: 0 })?.snapshot.sequence).toBe(0);
+    expect(holdWorktreeSetupSnapshot({ snapshot: failed, released: false }, null)).toEqual({
+      snapshot: failed,
+      released: true,
+    });
   });
 
   it.each(["failed", "cancelled"] as const)(

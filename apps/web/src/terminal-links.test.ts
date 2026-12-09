@@ -6,6 +6,7 @@ import {
   isTerminalLinkActivation,
   isTerminalUrl,
   resolvePathLinkTarget,
+  resolveTerminalLinkTarget,
   type TerminalBufferLineLike,
 } from "./terminal-links";
 
@@ -270,5 +271,118 @@ describe("isTerminalLinkActivation", () => {
         "Linux",
       ),
     ).toBe(false);
+  });
+});
+
+describe("terminal-links extended parsing (#47088-#51094)", () => {
+  it("opens Gradle build script paths at the line that follows them (#47088)", () => {
+    const line = "Build file '/repo/build.gradle' line: 24";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "/repo/build.gradle:24", start: 12, end: 30 },
+    ]);
+  });
+
+  it("opens bash, PHP, Perl, and directoryless Bash error paths at their line (#47119, #47398)", () => {
+    expect(extractTerminalLinks("./deploy.sh: line 12: foo: command not found")).toEqual([
+      { kind: "path", text: "./deploy.sh:12", start: 0, end: 11 },
+    ]);
+    expect(extractTerminalLinks("deploy.sh: line 12: foo: command not found")).toEqual([
+      { kind: "path", text: "deploy.sh:12", start: 0, end: 9 },
+    ]);
+    expect(extractTerminalLinks("Fatal error in /var/www/index.php on line 42")).toEqual([
+      { kind: "path", text: "/var/www/index.php:42", start: 15, end: 33 },
+    ]);
+    expect(extractTerminalLinks("syntax error at src/check.pl line 9")).toEqual([
+      { kind: "path", text: "src/check.pl:9", start: 16, end: 28 },
+    ]);
+  });
+
+  it("drops closing Markdown emphasis around URLs and paths (#47133, #47221, #47222, #47426)", () => {
+    expect(extractTerminalLinks("(**https://example.com/docs**)")).toEqual([
+      { kind: "url", text: "https://example.com/docs", start: 3, end: 27 },
+    ]);
+    expect(extractTerminalLinks("**(see https://example.com/docs)**")).toEqual([
+      { kind: "url", text: "https://example.com/docs", start: 7, end: 31 },
+    ]);
+    expect(extractTerminalLinks("**see src/app.ts**")).toEqual([
+      { kind: "path", text: "src/app.ts", start: 6, end: 16 },
+    ]);
+    expect(extractTerminalLinks("**(src/app.ts)**")).toEqual([
+      { kind: "path", text: "src/app.ts", start: 3, end: 13 },
+    ]);
+  });
+
+  it("does not pair closing quotes, escaped quotes, or apostrophes as path quotes (#50210)", () => {
+    expect(extractTerminalLinks('say "done" and don\'t open src/a.ts')).toEqual([
+      { kind: "path", text: "src/a.ts", start: 26, end: 34 },
+    ]);
+    expect(extractTerminalLinks('{"path": "my dir/a.txt"}')).toEqual([
+      { kind: "path", text: "my dir/a.txt", start: 10, end: 22 },
+    ]);
+  });
+
+  it("splits Markdown links labeled with a URL and opens local destination (#50485, #50951)", () => {
+    expect(extractTerminalLinks("[https://example.com](https://docs.example.com/page)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "url", text: "https://docs.example.com/page", start: 22, end: 51 },
+    ]);
+    expect(extractTerminalLinks("[https://example.com](file:///tmp/local.md)")).toEqual([
+      { kind: "url", text: "https://example.com", start: 1, end: 20 },
+      { kind: "path", text: "file:///tmp/local.md", start: 22, end: 42 },
+    ]);
+  });
+
+  it.each([
+    [
+      "    at main (",
+      "file:///tmp/esm/boom.mjs:2:9",
+      ")",
+      "file:///tmp/esm/boom.mjs#L2C9",
+      "/tmp/esm/boom.mjs:2:9",
+    ],
+    [
+      "    at main (",
+      "file:///tmp/esm/boom.mjs#v1:2:9",
+      ")",
+      "file:///tmp/esm/boom.mjs#L2C9",
+      "/tmp/esm/boom.mjs:2:9",
+    ],
+    [
+      "**",
+      "file:///tmp/esm/boom.mjs:2:9",
+      "**",
+      "file:///tmp/esm/boom.mjs#L2C9",
+      "/tmp/esm/boom.mjs:2:9",
+    ],
+    [
+      "    at main (",
+      "file:///c%3A/my%20app/boom.mjs:10:15",
+      ")",
+      "file:///c:/my%20app/boom.mjs#L10C15",
+      "c:/my app/boom.mjs:10:15",
+    ],
+  ])(
+    "opens Node ESM stack frame %s%s%s at its location (#50584)",
+    (prefix, frame, suffix, target, fsPath) => {
+      const links = extractTerminalLinks(`${prefix}${frame}${suffix}`);
+      expect(links).toEqual([
+        { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
+      ]);
+      expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+      expect(resolvePathLinkTarget(links[0]?.text ?? "", "/repo")).toBe(fsPath);
+    },
+  );
+
+  it("extracts unquoted terminal paths under a project folder with spaces (#51094)", () => {
+    const folder = "/Users/dev/my app";
+    const line = "error at /Users/dev/my app/src/index.ts:12:4: boom";
+    expect(extractTerminalLinks(line, folder)).toEqual([
+      {
+        kind: "path",
+        text: "/Users/dev/my app/src/index.ts:12:4",
+        start: 9,
+        end: 44,
+      },
+    ]);
   });
 });

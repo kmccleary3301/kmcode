@@ -34,6 +34,7 @@ import React, {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
+import { parseMarkdownSandboxFileLink } from "@t3tools/client-runtime/markdown-links";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
@@ -436,7 +437,7 @@ export function useChatMarkdownState({
     if (parseAssistantCitationHref(href)) return href;
     if (parseComposerContextHref(href)) return href;
     if (parseThreadLinkHref(href)) return href;
-    if (isWindowsDrivePathHref(href)) return href;
+    if (isWindowsDrivePathHref(href) || parseMarkdownSandboxFileLink(href)) return href;
     const fileHref = rewriteMarkdownFileUriHref(href);
     if (fileHref) return fileHref;
     // Same allowlist as react-markdown's defaultUrlTransform: relative URLs or safe protocols only.

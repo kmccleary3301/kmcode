@@ -15,6 +15,29 @@ describe("openDiffFilePrimaryAction", () => {
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
   });
 
+  it("keeps a literal tilde folder inside the repository when opening in the editor", () => {
+    const openInEditor = vi.fn();
+
+    openDiffFilePrimaryAction({
+      threadRef: null,
+      filePath: "~/notes.txt",
+      activeCwd: "/home/alex/repo",
+      openInEditor,
+    });
+
+    expect(openInEditor).toHaveBeenCalledExactlyOnceWith("/home/alex/repo/~/notes.txt");
+  });
+
+  it("opens nested-project diff files when the repository folder ends in a space", () => {
+    expect(
+      resolveDiffPathForWorkspace({
+        filePath: "frontend/Dockerfile",
+        workspaceRoot: "/repo /frontend",
+        repositoryRoot: "/repo ",
+      }),
+    ).toBe("Dockerfile");
+  });
+
   it("opens diff files in the thread file viewer", () => {
     const openInEditor = vi.fn();
 

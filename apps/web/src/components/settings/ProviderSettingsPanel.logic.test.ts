@@ -2,6 +2,7 @@ import {
   AuthProvidersManageScope,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   type ServerSettings,
 } from "@t3tools/contracts";
@@ -12,6 +13,7 @@ import {
   buildProviderInstanceOverridePatch,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
+  providerInstanceFieldsDropped,
   resolvePrimaryOperateAccess,
   resolveRemoteOperateAccess,
   resolveSelectedProviderEnvironmentId,
@@ -414,5 +416,24 @@ describe("buildProviderInstanceOverridePatch", () => {
     ).toEqual({
       [projectId]: { newWorktreesStartFromOrigin: true, providerInstances: {} },
     });
+  });
+});
+
+describe("providerInstanceFieldsDropped", () => {
+  const driver = ProviderDriverKind.make("claudeAgent");
+
+  it("reports a field a server without it saved away", () => {
+    expect(providerInstanceFieldsDropped({ driver, accentColor: "#ff0000" }, { driver })).toBe(
+      true,
+    );
+  });
+
+  it("accepts an instance saved with every field it was sent", () => {
+    expect(
+      providerInstanceFieldsDropped(
+        { driver, accentColor: "#ff0000", config: { binaryPath: "claude" } },
+        { driver, accentColor: "#ff0000", config: {} },
+      ),
+    ).toBe(false);
   });
 });

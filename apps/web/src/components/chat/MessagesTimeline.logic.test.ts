@@ -3022,13 +3022,13 @@ describe("deriveMessagesTimelineRows", () => {
     expect(runningShape).toContain("work-live");
     expect(runningShape.filter((s) => s.startsWith("fold:")).length).toBe(1);
 
-    // A failed run stays open, as on a normal thread.
+    // A failed run folds its tool calls while keeping the error card visible.
     expect(shape(rows({ resume: "failed", working: false }))).toEqual([
       "user:launch",
       "fold:Worked for 8s · 1 step",
       "assistant:launch-answer",
       "user:resume",
-      "work",
+      "fold:Worked for 8s · 1 step",
       "work",
       "assistant:resume-answer",
     ]);
@@ -6362,6 +6362,19 @@ it("preserves worktree setup visibility across handoff", () => {
   expectStatusAfterUser(asyncRows);
   expect(asyncRows.find((row) => row.id === "worktree-setup-row")).toBeUndefined();
 
+  // Once the turn ends with no working row left, the running background setup card returns.
+  const endedTurnRows = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:00:20Z" },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(endedTurnRows.map((row) => row.kind)).toEqual(["message", "worktree-setup"]);
+  expect(endedTurnRows[1]).toMatchObject({ snapshot: asyncSnapshot, embedded: true });
+
   // Dispatched but not yet visible as a turn: the full card stays put so
   // nothing collapses during the handoff.
   const handoffRows = deriveMessagesTimelineRows({
@@ -6491,40 +6504,52 @@ describe("failed turn transcript", () => {
           },
         },
       ];
-      const rows = deriveMessagesTimelineRows({
-        timelineEntries: deriveTimelineEntriesFromVisibleTurnItems({
-          visibleTurnItems: items,
-          optimisticMessages: [],
-        }).map((entry) => ({
-          ...entry,
-          attempt: {
-            id: RunAttemptId.make("superseded-attempt"),
-            runId,
-            attemptOrdinal: 1,
-            rootNodeId: NodeId.make("superseded-root"),
-            status: "superseded" as const,
-          },
-        })),
-        latestRun: {
-          runId: RunId.make("newer-run"),
-          status: "completed",
-          startedAt: DateTime.formatIso(at),
-          completedAt: DateTime.formatIso(at),
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items,
+        optimisticMessages: [],
+      }).map((entry) => ({
+        ...entry,
+        attempt: {
+          id: RunAttemptId.make("superseded-attempt"),
+          runId,
+          attemptOrdinal: 1,
+          rootNodeId: NodeId.make("superseded-root"),
+          status: "superseded" as const,
         },
+      }));
+      const latestRun = {
+        runId: RunId.make("newer-run"),
+        status: "completed" as const,
+        startedAt: DateTime.formatIso(at),
+        completedAt: DateTime.formatIso(at),
+      };
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+      expect(rows.some((row) => row.kind === "turn-fold")).toBe(true);
+      expect(rows.some((row) => row.kind === "attempt-fold")).toBe(false);
+      const work = rows.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
+      expect(work.map((entry) => entry.id)).toEqual(["failure"]);
+      expect(work.at(-1)?.detail).toBe("The provider stopped this turn.\nRetry later.");
+      expect(work.at(-1)?.createdAt).toBe("2026-09-20T12:00:00.000Z");
+
+      const expandedRows = deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun,
+        expandedRunIds: new Set([runId]),
         isWorking: false,
         turnDiffSummaries: [],
         supportsConversationRollback: false,
       });
       expect(
-        rows.some(
-          (row) =>
-            row.kind === "turn-fold" || row.kind === "attempt-fold" || row.kind === "work-toggle",
+        expandedRows.flatMap((row) =>
+          row.kind === "work" ? row.groupedEntries.map((e) => e.id) : [],
         ),
-      ).toBe(false);
-      const work = rows.flatMap((row) => (row.kind === "work" ? row.groupedEntries : []));
-      expect(work.map((entry) => entry.id)).toEqual(["command", "failure"]);
-      expect(work.at(-1)?.detail).toBe("The provider stopped this turn.\nRetry later.");
-      expect(work.at(-1)?.createdAt).toBe("2026-09-20T12:00:00.000Z");
+      ).toEqual(["command", "failure"]);
       const entriesWithoutTools = deriveTimelineEntriesFromVisibleTurnItems({
         visibleTurnItems: items.filter((row) => row.item.type !== "command_execution"),
         optimisticMessages: [],
@@ -6561,6 +6586,159 @@ describe("failed turn transcript", () => {
         showAssistantCopyButton: true,
         message: { id: "assistant-before-failure" },
       });
+    },
+  );
+
+  it.each([
+    { statuses: ["running"] as const },
+    { statuses: ["failed"] as const },
+    { statuses: ["completed", "completed"] as const },
+    { statuses: ["failed", "completed", "completed"] as const },
+  ])(
+    "keeps non-foldable trailing $statuses tools visible while folding completed tools in a failed turn",
+    ({ statuses }) => {
+      const runId = RunId.make("failed-trailing-run");
+      const threadId = ThreadId.make("failed-trailing-thread");
+      const at = (second: number) => DateTime.makeUnsafe(`2026-09-20T12:00:0${second}.000Z`);
+      const base = (id: string, ordinal: number) => ({
+        id: TurnItemId.make(id),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed" as const,
+        title: null,
+        startedAt: at(ordinal),
+        completedAt: at(ordinal),
+        updatedAt: at(ordinal),
+      });
+      const projected = (
+        item: OrchestrationV2TurnItem,
+        position: number,
+      ): OrchestrationV2ProjectedTurnItem => ({
+        position,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      });
+      const trailingItems = statuses.map((status, index): OrchestrationV2TurnItem => ({
+        ...base(`trailing-${index}`, index + 3),
+        type: "command_execution",
+        status,
+        completedAt: status === "running" ? null : at(index + 3),
+        input: status === "failed" ? "false" : "pwd",
+        output: status === "failed" ? "exit status 1" : "",
+        ...(status === "running" ? {} : { exitCode: status === "failed" ? 1 : 0 }),
+      }));
+      const items: OrchestrationV2ProjectedTurnItem[] = [
+        projected(
+          {
+            ...base("prompt", 0),
+            type: "user_message",
+            messageId: MessageId.make("prompt"),
+            createdBy: "user",
+            creationSource: "web",
+            inputIntent: "turn_start",
+            text: "Run checks",
+            attachments: [],
+          },
+          0,
+        ),
+        projected(
+          {
+            ...base("command-before", 1),
+            type: "command_execution",
+            input: "pwd",
+            output: "",
+            exitCode: 0,
+          },
+          1,
+        ),
+        projected(
+          {
+            ...base("reply", 2),
+            type: "assistant_message",
+            messageId: MessageId.make("reply"),
+            text: "Running the final checks.",
+            streaming: false,
+          },
+          2,
+        ),
+        ...trailingItems.map((item, index) => projected(item, index + 3)),
+        projected(
+          {
+            ...base("failure", statuses.length + 3),
+            type: "error",
+            status: "failed",
+            failure: {
+              class: "provider_error",
+              message: "The provider stopped this turn.",
+              code: null,
+              retryable: true,
+            },
+          },
+          statuses.length + 3,
+        ),
+      ];
+      const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: items,
+        optimisticMessages: [],
+      });
+      const nonCompletedIds = trailingItems
+        .filter((item) => item.status !== "completed")
+        .map((item) => String(item.id));
+      const standaloneWorkGroups = (rows: ReturnType<typeof deriveMessagesTimelineRows>) =>
+        rows.flatMap((row) =>
+          row.kind === "work" && !row.isExpandedToolGroup
+            ? [row.groupedEntries.map((entry) => entry.id)]
+            : [],
+        );
+      for (const latestRun of [
+        {
+          runId,
+          status: "failed" as const,
+          startedAt: DateTime.formatIso(at(0)),
+          completedAt: DateTime.formatIso(at(statuses.length + 3)),
+        },
+        {
+          runId: RunId.make("newer-run"),
+          status: "completed" as const,
+          startedAt: DateTime.formatIso(at(statuses.length + 3)),
+          completedAt: DateTime.formatIso(at(statuses.length + 3)),
+        },
+      ]) {
+        const collapsed = deriveMessagesTimelineRows({
+          timelineEntries,
+          latestRun,
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        expect(collapsed.some((row) => row.kind === "turn-fold")).toBe(true);
+        expect(standaloneWorkGroups(collapsed)).toEqual([
+          ...nonCompletedIds.map((id) => [id]),
+          ["failure"],
+        ]);
+
+        const expanded = deriveMessagesTimelineRows({
+          timelineEntries,
+          latestRun,
+          expandedRunIds: new Set([runId]),
+          isWorking: false,
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+        });
+        expect(
+          expanded.flatMap((row) =>
+            row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+          ),
+        ).toEqual(["command-before", ...trailingItems.map((item) => String(item.id)), "failure"]);
+      }
     },
   );
 });

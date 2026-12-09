@@ -354,4 +354,45 @@ describe("buildResourceTelemetryHistory", () => {
       "electron-main",
     );
   });
+
+  it("returns only incremental tail and boundary buckets when sinceTimestamp is provided", () => {
+    const readAtMs = 60_000;
+    const snapshots = [
+      { ...snapshot(1, 0, 0, 0), externalProcesses: [] },
+      { ...snapshot(2, 10_000, 100, 0), externalProcesses: [] },
+      { ...snapshot(3, 20_000, 200, 0), externalProcesses: [] },
+      { ...snapshot(4, 30_000, 300, 0), externalProcesses: [] },
+      { ...snapshot(5, 40_000, 400, 0), externalProcesses: [] },
+      { ...snapshot(6, 50_000, 500, 0), externalProcesses: [] },
+      { ...snapshot(7, 60_000, 600, 0), externalProcesses: [] },
+    ];
+    const full = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sampleIntervalMs: 10_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+    const inc = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sinceTimestamp: 50_000,
+      sampleIntervalMs: 10_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots,
+      health,
+    });
+    expect(full.incremental).toBeUndefined();
+    expect(inc.incremental).toBe(true);
+    expect(inc.buckets.length).toBeLessThan(full.buckets.length);
+    const incStarts = inc.buckets.map((bucket) => DateTime.toEpochMillis(bucket.startedAt));
+    expect(incStarts).toContain(50_000);
+  });
 });

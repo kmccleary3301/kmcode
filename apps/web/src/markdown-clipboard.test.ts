@@ -371,6 +371,87 @@ describe("serializeRenderedMarkdownFragment", () => {
       "Hello World (Document template)",
     );
   });
+
+  it("keeps spaces next to and inside copied chat links (#47843)", () => {
+    const padded = new FakeElement("P").append(
+      new FakeText("see"),
+      new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText(" docs ")),
+      new FakeText("now"),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(padded))).toBe(
+      "see[ docs ](https://example.com)now",
+    );
+
+    const spaceOnly = new FakeElement("P").append(
+      new FakeText("before"),
+      new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText(" ")),
+      new FakeText("after"),
+    );
+    expect(serializeRenderedMarkdownFragment(asNode(spaceOnly))).toBe("before after");
+  });
+
+  it("escapes trailing # signs in copied headings (#47998)", () => {
+    const wrap = (el: FakeElement) => asNode(new FakeElement("DIV").append(el));
+    const h2 = new FakeElement("H2").append(new FakeText("C#"));
+    const h3 = new FakeElement("H3").append(new FakeText("Section #"));
+    const h4 = new FakeElement("H4").append(new FakeText("#"));
+    expect(serializeRenderedMarkdownFragment(wrap(h2))).toBe("## C#");
+    expect(serializeRenderedMarkdownFragment(wrap(h3))).toBe("### Section \\#");
+    expect(serializeRenderedMarkdownFragment(wrap(h4))).toBe("#### \\#");
+  });
+
+  it("omits empty unselected inline code elements instead of emitting stray backticks (#48634)", () => {
+    const paragraph = new FakeElement("P").append(new FakeText("before"), new FakeElement("CODE"));
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph))),
+    ).toBe("before");
+  });
+
+  it("escapes a trailing ! before a link so it does not become an image (#48642)", () => {
+    const paragraph = new FakeElement("P").append(
+      new FakeText("Done!"),
+      new FakeElement("A", [], { href: "https://example.com" }).append(new FakeText("docs")),
+    );
+    expect(
+      serializeRenderedMarkdownFragment(asNode(new FakeElement("DIV").append(paragraph))),
+    ).toBe("Done\\![docs](https://example.com)");
+  });
+
+  it("keeps inline Markdown literal in copied Windows drive paths (#50160)", () => {
+    const paragraph = new FakeElement("P").append(
+      new FakeText(String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`),
+    );
+    const copied = serializeRenderedMarkdownFragment(
+      asNode(new FakeElement("DIV").append(paragraph)),
+    );
+    expect(copied).toBe(
+      String.raw`edit C\:\proj\pkg\\\_\_init\_\_.py and C\:/temp/\*\*bold\*\*.txt`,
+    );
+  });
+
+  it("encodes closing brackets in Windows drive-path link labels (#50458)", () => {
+    const wrap = (el: FakeElement) => asNode(new FakeElement("DIV").append(el));
+    const normal = new FakeElement("A", [], { href: "https://example.com" }).append(
+      new FakeText("array[index]"),
+    );
+    expect(serializeRenderedMarkdownFragment(wrap(normal))).toBe(
+      "[array\\[index\\]](https://example.com)",
+    );
+
+    const winBracket = new FakeElement("A", [], { href: "https://example.com" }).append(
+      new FakeText("C:/work/a]b"),
+    );
+    expect(serializeRenderedMarkdownFragment(wrap(winBracket))).toBe(
+      "[C:/work/a&#93;b](https://example.com)",
+    );
+
+    const winColonBracket = new FakeElement("A", [], { href: "https://example.com" }).append(
+      new FakeText("C:]"),
+    );
+    expect(serializeRenderedMarkdownFragment(wrap(winColonBracket))).toBe(
+      "[C:&#93;](https://example.com)",
+    );
+  });
 });
 
 function renderedFormula(tex: string): FakeElement {

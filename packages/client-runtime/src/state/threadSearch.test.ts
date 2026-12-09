@@ -8,11 +8,14 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
+import type { EnvironmentThreadShell } from "./models.ts";
 import {
   claimThreadOpen,
-  nextShownOrder,
+  filterSearchableThreads,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  nextShownOrder,
+  releaseThreadOpen,
   threadSearchMatchKey,
   threadSearchSubject,
   visibleThreadSearch,
@@ -166,7 +169,12 @@ it("ranks recent threads by this client's own latest open", () => {
     opens: { openedAt: 1_000, score: 1, picks: [] },
   };
   claimThreadOpen(envA, "thread-local", 5_000);
-  expect(threadSearchSubject(thread, null).opens?.openedAt).toBe(5_000);
+  expect(threadSearchSubject(thread, null).opens).toEqual({
+    openedAt: 5_000,
+    scoredAt: 1_000,
+    score: 1,
+    picks: [],
+  });
   // Also when the server has no record of opens, as an older server would not.
   claimThreadOpen(envA, "thread-unrecorded", 6_000);
   expect(
@@ -218,10 +226,89 @@ it("keeps shown message rows in place and leaves room for a slower environment",
   expect(nextShownOrder(second, "rusty", ["b0"], 10).keys).toEqual(["b0"]);
 });
 
-it("sends one open per thread every ten minutes by this client's clock", () => {
+it("dedupes repeated opens of the open thread but sends a switch back within ten minutes", () => {
   const minute = 60_000;
   expect(claimThreadOpen(envA, "thread-open", 0)).toBe(true);
   expect(claimThreadOpen(envA, "thread-open", 9 * minute)).toBe(false);
   expect(claimThreadOpen(envB, "thread-open", 9 * minute)).toBe(true);
-  expect(claimThreadOpen(envA, "thread-open", 10 * minute)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 1_000)).toBe(true);
+  releaseThreadOpen(envA, "thread-open");
+  expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
+  expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
+});
+
+it("filters out archived, subagent, delegated, workflow-step, and departed threads", () => {
+  type SearchableCandidate = Pick<
+    EnvironmentThreadShell,
+    "archivedAt" | "lineage" | "delegatedFrom" | "handoff"
+  > & { readonly id: string };
+  const baseLineage: EnvironmentThreadShell["lineage"] = {
+    rootThreadId: ThreadId.make("root"),
+    parentThreadId: null,
+    relationshipToParent: null,
+  };
+  const candidates: ReadonlyArray<SearchableCandidate> = [
+    { id: "top", archivedAt: null, lineage: baseLineage, delegatedFrom: null, handoff: null },
+    {
+      id: "archived",
+      archivedAt: "2026-01-01T00:00:00.000Z",
+      lineage: baseLineage,
+      delegatedFrom: null,
+      handoff: null,
+    },
+    {
+      id: "sub",
+      archivedAt: null,
+      lineage: { ...baseLineage, relationshipToParent: "subagent" },
+      delegatedFrom: null,
+      handoff: null,
+    },
+    {
+      id: "wf",
+      archivedAt: null,
+      lineage: { ...baseLineage, workflowStep: true },
+      delegatedFrom: null,
+      handoff: null,
+    },
+    {
+      id: "del",
+      archivedAt: null,
+      lineage: baseLineage,
+      delegatedFrom: {
+        environmentId: envB,
+        threadId: ThreadId.make("parent"),
+        title: "Parent thread",
+      },
+      handoff: null,
+    },
+    {
+      id: "dep",
+      archivedAt: null,
+      lineage: baseLineage,
+      delegatedFrom: null,
+      handoff: {
+        state: "departed",
+        handoffId: "h-1",
+        environmentId: envB,
+        label: "Remote",
+        threadId: ThreadId.make("dest"),
+      },
+    },
+  ];
+  const kept = filterSearchableThreads(candidates);
+  expect(kept.map((item) => item.id)).toEqual(["top"]);
+});
+
+it("re-ranks freely while unlocked and locks once locked is true", () => {
+  const fast = ["a0", "a1"];
+  const first = nextShownOrder(null, "rust", fast, 10, { locked: false });
+  const unlocked = nextShownOrder(first, "rust", ["b0", "a0", "a1"], 10, { locked: false });
+  expect(unlocked.keys).toEqual(["b0", "a0", "a1"]);
+  // Same order while unlocked reuses the previous object.
+  expect(nextShownOrder(unlocked, "rust", ["b0", "a0", "a1"], 10, { locked: false })).toBe(
+    unlocked,
+  );
+  // Once locked, newly arrived higher-ranked items append below already shown ones.
+  const locked = nextShownOrder(unlocked, "rust", ["c0", "b0", "a0", "a1"], 10, { locked: true });
+  expect(locked.keys.slice(0, locked.shown)).toEqual(["b0", "a0", "a1", "c0"]);
 });

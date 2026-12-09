@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  SERVER_SETTINGS_DEFAULTS_DIGEST,
   type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerLifecycleLegacyThreadMigrationPayload,
@@ -9,10 +10,17 @@ import {
   type ServerSelfUpdateResult,
   type ServerHostHealthSnapshot,
   applyWorkflowRunsUpdate,
+  type UsageSummary,
+  type UsageSummaryInput,
   type WorkflowRunsSnapshot,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  KEYBINDINGS_DEFAULTS_DIGEST,
+  mergeWithDefaultKeybindings,
+} from "@t3tools/shared/keybindings";
 import * as Cause from "effect/Cause";
+import * as DateTime from "effect/DateTime";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Deferred from "effect/Deferred";
@@ -39,6 +47,7 @@ import {
   createRuntimeCommand,
   scheduleAtomCommandEffect,
 } from "./runtime.ts";
+import type { ConnectionTarget } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
@@ -64,6 +73,146 @@ import {
 
 // Exported server state includes this type in its inferred public return type.
 export type { ServerConfigProjection } from "./serverConfigProjection.ts";
+
+export function diagnosticsHistorySinceTimestamp(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly retainedSampleCount: number;
+    readonly buckets: ReadonlyArray<{ readonly startedAt: DateTime.Utc }>;
+  }>,
+  input: { readonly sinceTimestamp?: number | undefined },
+): number | undefined {
+  if (input.sinceTimestamp !== undefined || Option.isNone(previous)) {
+    return undefined;
+  }
+  const prev = previous.value;
+  // A failed native read returns zero-filled buckets with no samples. Request full history next
+  // so recovered samples backfill those buckets instead of only the incremental tail.
+  if (
+    !(prev.retainedSampleCount > 0) ||
+    !Array.isArray(prev.buckets) ||
+    prev.buckets.length === 0 ||
+    typeof prev.windowMs !== "number" ||
+    typeof prev.bucketMs !== "number"
+  ) {
+    return undefined;
+  }
+  const lastBucket = prev.buckets[prev.buckets.length - 1];
+  if (lastBucket === undefined || !DateTime.isDateTime(lastBucket.startedAt)) {
+    return undefined;
+  }
+  const ms = DateTime.toEpochMillis(lastBucket.startedAt);
+  return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined;
+}
+
+function alignedDiagnosticsBucketStart(ms: number, bucketMs: number): number {
+  return Math.floor(ms / bucketMs) * bucketMs;
+}
+
+export function mergeIncrementalDiagnosticsBuckets<
+  Bucket extends { readonly startedAt: DateTime.Utc; readonly endedAt: DateTime.Utc },
+>(
+  previous: Option.Option<{
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+  }>,
+  incoming: {
+    readonly readAt: DateTime.Utc;
+    readonly windowMs: number;
+    readonly bucketMs: number;
+    readonly buckets: ReadonlyArray<Bucket>;
+    readonly incremental?: boolean | undefined;
+  },
+): ReadonlyArray<Bucket> | null {
+  if (
+    incoming.incremental !== true ||
+    Option.isNone(previous) ||
+    !Array.isArray(previous.value.buckets) ||
+    !Array.isArray(incoming.buckets) ||
+    !DateTime.isDateTime(incoming.readAt) ||
+    typeof incoming.windowMs !== "number" ||
+    typeof incoming.bucketMs !== "number" ||
+    incoming.bucketMs <= 0
+  ) {
+    return null;
+  }
+  const prev = previous.value;
+  if (prev.windowMs !== incoming.windowMs || prev.bucketMs !== incoming.bucketMs) {
+    return null;
+  }
+  const readAtMs = DateTime.toEpochMillis(incoming.readAt);
+  const windowStartMs = readAtMs - incoming.windowMs;
+  const bucketMs = incoming.bucketMs;
+
+  const mergedBySlot = new Map<number, Bucket>();
+  for (const bucket of incoming.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      return null;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      return null;
+    }
+    mergedBySlot.set(alignedDiagnosticsBucketStart(startMs, bucketMs), bucket);
+  }
+
+  // Only retain prior buckets fully inside [windowStartMs, readAtMs]; any bucket starting before
+  // windowStartMs holds expired samples and must come recomputed from `incoming` (or a full read).
+  for (const bucket of prev.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      continue;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      continue;
+    }
+    const slot = alignedDiagnosticsBucketStart(startMs, bucketMs);
+    if (!mergedBySlot.has(slot)) {
+      mergedBySlot.set(slot, bucket);
+    }
+  }
+
+  const merged = [...mergedBySlot.values()].sort(
+    (left, right) =>
+      DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+  );
+  if (merged.length === 0) {
+    return null;
+  }
+  if (
+    DateTime.toEpochMillis(merged[0]!.startedAt) !== windowStartMs ||
+    DateTime.toEpochMillis(merged[merged.length - 1]!.endedAt) !== readAtMs
+  ) {
+    return null;
+  }
+  for (let index = 1; index < merged.length; index += 1) {
+    if (
+      DateTime.toEpochMillis(merged[index - 1]!.endedAt) !==
+      DateTime.toEpochMillis(merged[index]!.startedAt)
+    ) {
+      return null;
+    }
+  }
+  return merged;
+}
+
+export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
+  if (
+    reply.notModified !== true ||
+    base === null ||
+    reply.revision === undefined ||
+    base.revision !== reply.revision
+  ) {
+    return reply;
+  }
+  const hydrated = { ...reply, buckets: base.buckets };
+  delete hydrated.notModified;
+  return hydrated;
+}
 
 export type ServerUpdateStage = "downloading" | "installing" | "resuming";
 
@@ -372,10 +521,14 @@ const cachedConfigSnapshotEvent = (config: ServerConfig): ServerConfigStreamEven
 });
 
 export interface ServerConfigSubscriptionOptions {
-  readonly environmentThemes?: boolean;
+  readonly keybindingsOverridesOnly?: boolean;
+  readonly sparseSettings?: boolean;
+  readonly environmentThemes?: boolean | ((target: ConnectionTarget) => boolean);
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
   readonly usageLimitsCommand?: boolean;
+  readonly providerStatusDeltas?: boolean;
+  readonly modelCapabilityProfiles?: boolean;
 }
 
 export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConfigState.make")(
@@ -447,11 +600,29 @@ export const makeEnvironmentServerConfigState = Effect.fn("EnvironmentServerConf
 
     yield* runCachePersistence(persistence, persistPending).pipe(Effect.forkScoped);
 
+    const environmentThemes =
+      typeof subscription.environmentThemes === "function"
+        ? subscription.environmentThemes(supervisor.target)
+        : subscription.environmentThemes === true;
     yield* subscribe(WS_METHODS.subscribeServerConfig, {
-      ...(subscription.environmentThemes === true ? { environmentThemes: true } : {}),
+      ...(subscription.keybindingsOverridesOnly === true
+        ? {
+            keybindingsOverridesOnly: true,
+            keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(subscription.sparseSettings === true
+        ? {
+            sparseSettings: true,
+            settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+          }
+        : {}),
+      ...(environmentThemes ? { environmentThemes: true } : {}),
       ...(subscription.usageLimitSources === true ? { usageLimitSources: true } : {}),
       ...(subscription.hostPressure === true ? { hostPressure: true } : {}),
       ...(subscription.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+      ...(subscription.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+      ...(subscription.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
     }).pipe(
       Stream.runForEach((event) =>
         Effect.gen(function* () {
@@ -672,6 +843,10 @@ export function resolveServerConfigValue(
   return initialConfig ?? projection?.config ?? null;
 }
 
+const USAGE_STALE_TIME_MS = 2 * 60_000;
+const USAGE_IDLE_TTL_MS = 30 * 60_000;
+const USAGE_MAX_STALE_MS = 60_000;
+
 export function createServerEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<
     EnvironmentRegistry.EnvironmentRegistry | Persistence.EnvironmentCacheStore | R,
@@ -686,17 +861,22 @@ export function createServerEnvironmentAtoms<R, E>(
      * keeps its own appearance settings, so it neither asks for the stream nor
      * receives the payload.
      */
-    readonly environmentThemes?: boolean;
+    readonly keybindingsOverridesOnly?: boolean;
+    readonly sparseSettings?: boolean;
+    readonly environmentThemes?: ServerConfigSubscriptionOptions["environmentThemes"];
     /** Whether this surface renders quota from configured usage-limit sources. */
     readonly usageLimitSources?: boolean;
     readonly hostPressure?: boolean;
     readonly usageLimitsCommand?: boolean;
+    readonly providerStatusDeltas?: boolean;
+    readonly modelCapabilityProfiles?: boolean;
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
   const nativeSessionScheduler = createAtomCommandScheduler();
   // Updates stay serial end-to-end, but only their handoff phase occupies the config lane.
   const updateScheduler = createAtomCommandScheduler();
+  const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
   const configConcurrency = {
     mode: "serial" as const,
     key: ({ environmentId }: { readonly environmentId: string }) => environmentId,
@@ -705,10 +885,16 @@ export function createServerEnvironmentAtoms<R, E>(
     runtime
       .atom(
         serverConfigStateChanges(environmentId, {
-          ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
+          ...(options.keybindingsOverridesOnly === true ? { keybindingsOverridesOnly: true } : {}),
+          ...(options.sparseSettings === true ? { sparseSettings: true } : {}),
+          ...(options.environmentThemes !== undefined
+            ? { environmentThemes: options.environmentThemes }
+            : {}),
           ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
           ...(options.hostPressure === true ? { hostPressure: true } : {}),
           ...(options.usageLimitsCommand === true ? { usageLimitsCommand: true } : {}),
+          ...(options.providerStatusDeltas === true ? { providerStatusDeltas: true } : {}),
+          ...(options.modelCapabilityProfiles === true ? { modelCapabilityProfiles: true } : {}),
         }),
       )
       .pipe(
@@ -1070,6 +1256,21 @@ export function createServerEnvironmentAtoms<R, E>(
     tag: WS_METHODS.serverUpdateSettings,
     scheduler: configScheduler,
     concurrency: configConcurrency,
+    execute: (input) => {
+      const requestSparse =
+        input.sparseResult ?? (options.sparseSettings === true ? true : undefined);
+      return request(
+        WS_METHODS.serverUpdateSettings,
+        requestSparse === true
+          ? {
+              ...input,
+              sparseResult: true,
+              settingsDefaultsDigest:
+                input.settingsDefaultsDigest ?? SERVER_SETTINGS_DEFAULTS_DIGEST,
+            }
+          : input,
+      );
+    },
   });
   const modelRoles = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:server:model-roles",
@@ -1330,6 +1531,23 @@ export function createServerEnvironmentAtoms<R, E>(
     processResourceHistory: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:process-resource-history",
       tag: WS_METHODS.serverGetProcessResourceHistory,
+      execute: (input, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetProcessResourceHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetProcessResourceHistory, input);
+          }),
+        );
+      },
     }),
     scheduledTaskWebhookDeliveries: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:scheduled-task:webhook-deliveries",
@@ -1368,13 +1586,35 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => snapshot(get)?.definition?.revision);
       },
     }),
-    // A cold transcript scan is measured in seconds, so keep the result around
-    // long enough that switching windows or re-rendering does not rescan.
+    // A cold transcript scan is measured in seconds, so keep results warm
+    // across window switches and revisits. Automatic reads allow the server to
+    // reuse a recent superset scan; explicit Refresh forces a fresh scan.
     usageSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:usage-summary",
       tag: WS_METHODS.serverGetUsageSummary,
-      staleTimeMs: 60_000,
+      staleTimeMs: USAGE_STALE_TIME_MS,
+      idleTtlMs: USAGE_IDLE_TTL_MS,
       refreshTrigger: ({ environmentId }) => usageScanSettingsAtom(environmentId),
+      execute: Effect.fn("serverEnvironment.usageSummary")(function* (
+        input: UsageSummaryInput,
+        previous: Option.Option<UsageSummary>,
+      ) {
+        const { target } = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+        const forced = forcedFreshUsageEnvironments.delete(target.environmentId);
+        const { maxStaleMs: requestedMaxStaleMs, ...baseInput } = input;
+        const readBaseInput: UsageSummaryInput = forced
+          ? baseInput
+          : { ...baseInput, maxStaleMs: requestedMaxStaleMs ?? USAGE_MAX_STALE_MS };
+        const base = Option.getOrNull(previous);
+        const readInput: UsageSummaryInput =
+          readBaseInput.ifRevision !== undefined || base?.revision === undefined
+            ? readBaseInput
+            : { ...readBaseInput, ifRevision: base.revision };
+        return hydrateUsageSummary(
+          yield* request(WS_METHODS.serverGetUsageSummary, readInput),
+          base,
+        );
+      }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:server:resource-telemetry",
@@ -1390,6 +1630,23 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:resource-telemetry-history",
       tag: WS_METHODS.serverGetResourceTelemetryHistory,
       staleTimeMs: 5_000,
+      execute: (input, previous) => {
+        const sinceTimestamp = diagnosticsHistorySinceTimestamp(previous, input);
+        return request(
+          WS_METHODS.serverGetResourceTelemetryHistory,
+          sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
+        ).pipe(
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
+            const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetResourceTelemetryHistory, input);
+          }),
+        );
+      },
     }),
     searchAcpRegistry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:acp-registry:search",
@@ -1438,12 +1695,60 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.serverUpsertKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (options.keybindingsOverridesOnly === true ? true : undefined);
+        return request(
+          WS_METHODS.serverUpsertKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     removeKeybinding: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:remove-keybinding",
       tag: WS_METHODS.serverRemoveKeybinding,
       scheduler: configScheduler,
       concurrency: configConcurrency,
+      execute: (input) => {
+        const requestOverridesOnly =
+          input.overridesOnly ?? (options.keybindingsOverridesOnly === true ? true : undefined);
+        return request(
+          WS_METHODS.serverRemoveKeybinding,
+          requestOverridesOnly === true
+            ? {
+                ...input,
+                overridesOnly: true,
+                keybindingsDefaultsDigest:
+                  input.keybindingsDefaultsDigest ?? KEYBINDINGS_DEFAULTS_DIGEST,
+              }
+            : input,
+        ).pipe(
+          Effect.map((result) =>
+            result.overridesOnly === true
+              ? {
+                  keybindings: mergeWithDefaultKeybindings(result.keybindings),
+                  issues: result.issues,
+                }
+              : result,
+          ),
+        );
+      },
     }),
     updateSettings,
     testApertureConnection: createEnvironmentRpcCommand(runtime, {
@@ -1644,6 +1949,10 @@ export function createServerEnvironmentAtoms<R, E>(
     refreshUsageRates: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:refresh-usage-rates",
       tag: WS_METHODS.serverRefreshUsageRates,
+      onSettled: ({ environmentId }) =>
+        Effect.sync(() => {
+          forcedFreshUsageEnvironments.add(environmentId);
+        }),
       concurrency: {
         mode: "singleFlight",
         key: ({ environmentId }) => environmentId,

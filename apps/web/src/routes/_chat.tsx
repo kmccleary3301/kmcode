@@ -18,7 +18,7 @@ import { dispatchPreviewAction } from "../components/preview/previewActionBus";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
-import { isPreviewFocused } from "../lib/previewFocus";
+import { isBrowserSurfaceFocused, isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isEditableFocused } from "../lib/editableFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
@@ -178,6 +178,7 @@ function ChatRouteGlobalShortcuts() {
         command === "preview.zoomOut" ||
         command === "preview.resetZoom"
       ) {
+        if (!isBrowserSurfaceFocused()) return;
         event.preventDefault();
         event.stopPropagation();
         if (!canOperatePreview) return;

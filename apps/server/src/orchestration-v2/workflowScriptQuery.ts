@@ -97,8 +97,12 @@ export const readWorkflowScript = Effect.fn("orchestration.readWorkflowScript")(
         const truncated = stat.size > SCRIPT_BYTE_CAP;
         const buffer = Buffer.alloc(Math.min(stat.size, SCRIPT_BYTE_CAP));
         const { bytesRead } = await handle.read(buffer, 0, buffer.length, 0);
+        const bytes = buffer.subarray(0, bytesRead);
         return {
-          contents: buffer.subarray(0, bytesRead).toString("utf8"),
+          // A streaming decode holds back a character the head cap split instead of emitting U+FFFD.
+          contents: truncated
+            ? new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes, { stream: true })
+            : bytes.toString("utf8"),
           truncated,
         };
       } finally {

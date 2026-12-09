@@ -437,6 +437,9 @@ export async function compressImageToByteLimit(
   maxBytes: number,
   options?: { preferredMimeType?: "image/jpeg"; sourceSizeBytes?: number },
 ): Promise<CompressImageFileResult> {
+  if (file.size === 0) {
+    return { ok: false, reason: "unreadable" };
+  }
   if (file.size <= maxBytes) {
     return { ok: true, file, recompressed: false };
   }

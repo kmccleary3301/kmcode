@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   EventId,
   MessageId,
@@ -672,5 +672,260 @@ it.layer(layerTest)("ThreadSearch", (it) => {
         [straight],
       );
     }),
+  );
+});
+
+it("builds snippets without splitting flags, joined emoji, or Katakana marks and keeps glob stars", () => {
+  const snippet = (text: string, needle: string) =>
+    ThreadSearch.buildSearchSnippet(text, text.indexOf(needle));
+
+  // #47027: half flag and joined emoji at end
+  const flagPrefix = `needle ${"a".repeat(229)}`;
+  assert.equal(ThreadSearch.buildSearchSnippet(`${flagPrefix}🇺🇸 tail`, 0), `${flagPrefix}…`);
+  const familyPrefix = `needle ${"a".repeat(228)}`;
+  assert.equal(ThreadSearch.buildSearchSnippet(`${familyPrefix}👩‍💻 tail`, 0), `${familyPrefix}…`);
+
+  // #47109: emoji after long whitespace past rawEnd
+  const wsText = `needle ${" ".repeat(472)}🇺🇸 tail`;
+  assert.equal(ThreadSearch.buildSearchSnippet(wsText, 0), "needle 🇺🇸…");
+
+  // #47404: Han prefix
+  const hanPrefix = "漢".repeat(10_000);
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(`${hanPrefix}needle`, hanPrefix.length),
+    `…${"漢".repeat(24)}needle`,
+  );
+  const hanFlags = `${hanPrefix}${"🇦🇧".repeat(7)}--needle`;
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(hanFlags, hanFlags.indexOf("needle")),
+    `…${"🇦🇧".repeat(5)}--needle`,
+  );
+
+  // #48084: Katakana prefix avoids scanning entire prefix and preserves combining voice mark
+  const kataPrefix = "カ".repeat(10_000);
+  const kataFlags = `${kataPrefix}${"🇦🇧".repeat(7)}--needle`;
+  {
+    using segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+    assert.equal(
+      ThreadSearch.buildSearchSnippet(kataFlags, kataFlags.indexOf("needle")),
+      `…${"🇦🇧".repeat(5)}--needle`,
+    );
+    const longestSegmentInput = Math.max(0, ...segment.mock.calls.map(([input]) => input.length));
+    assert.isAtMost(longestSegmentInput, 100);
+  }
+  const kataEndPrefix = `needle${"カ".repeat(231)}`;
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(`${kataEndPrefix}カ\u3099 tail`, 0),
+    `${kataEndPrefix}…`,
+  );
+
+  // #50321: glob stars, spaced stars, code spans, and bold crossing excerpt boundaries
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("Lint `src/**/*.ts` and **/*.tsx files", 0),
+    "Lint src/**/*.ts and **/*.tsx files",
+  );
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("Is `2**10` or 2 ** 10 slow, **really**?", 0),
+    "Is 2**10 or 2 ** 10 slow, really?",
+  );
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("```py\nf(**kwargs)\n```\n\n**/a and **b**", 0),
+    "py f(**kwargs) **/a and b",
+  );
+  const longBold = `**needle ${"important text ".repeat(40)}end**`;
+  assert.match(snippet(longBold, "needle"), /^needle important text /);
+  assert.equal(
+    snippet("Remember: **always run the formatter before the needle change** ok", "needle"),
+    "…formatter before the needle change ok",
+  );
+  assert.equal(snippet(`\`f(**a, ${"x".repeat(40)} needle **b)\` ok`, "needle"), "…needle **b) ok");
+});
+
+it.layer(layerTest)("ThreadSearch Unicode narrowing", (it) => {
+  it.effect(
+    "matches accented queries in scan mode, Turkish dotted I, Greek sigma, accented capitals, and Latin stroke letters",
+    () =>
+      Effect.gen(function* () {
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const search = yield* ThreadSearch.ThreadSearch;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project:unicode-narrowing");
+        yield* createProject(project);
+
+        const unaccented = ThreadId.make("thread:unaccented");
+        const turkish = ThreadId.make("thread:turkish");
+        const greek = ThreadId.make("thread:greek");
+        const capitals = ThreadId.make("thread:capitals");
+        const latin = ThreadId.make("thread:latin");
+        yield* Effect.forEach(
+          [
+            thread(unaccented, project),
+            message(unaccented, "unaccented", "user", "Check resume fermee now"),
+            thread(turkish, project),
+            message(turkish, "turkish", "user", "Kestrel İstanbul note"),
+            thread(greek, project),
+            message(greek, "greek", "user", "Kestrel ως note"),
+            thread(capitals, project),
+            message(capitals, "capitals", "user", "Review résumé ÇÀ"),
+            thread(latin, project),
+            message(latin, "latin", "user", "Kestrel lo nè"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        const check = (svc: typeof search) =>
+          Effect.gen(function* () {
+            const ids = (query: string) =>
+              svc.search({ query }).pipe(Effect.map((r) => r.matches.map((m) => m.threadId)));
+            assert.include(yield* ids("résumé"), unaccented);
+            assert.include(yield* ids("fermée"), unaccented);
+            assert.include(yield* ids("kestrel İ"), turkish);
+            assert.include(yield* ids("kestrel ωσ"), greek);
+            assert.include(yield* ids("résumé ça"), capitals);
+            assert.include(yield* ids("kestrel ło"), latin);
+            assert.include(yield* ids("kestrel né"), latin);
+          });
+
+        // With FTS5 index
+        yield* check(search);
+
+        // Scan mode without FTS5 index
+        yield* sql`DROP TABLE orchestration_v2_message_search`;
+        const withoutIndex = yield* ThreadSearch.make;
+        yield* check(withoutIndex);
+      }),
+  );
+});
+
+it.layer(layerTest)("ThreadSearch exclusion and ranking", (it) => {
+  it.effect(
+    "excludes remote delegates, workflow steps, departed copies, and updates FTS5 on archive/unarchive",
+    () =>
+      Effect.gen(function* () {
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project-clean");
+        yield* createProject(project);
+
+        const keep = ThreadId.make("keep-thread");
+        const delegated = ThreadId.make("delegated-thread");
+        const workflowStep = ThreadId.make("workflow-step-thread");
+        const departed = ThreadId.make("departed-thread");
+        const archivedToggle = ThreadId.make("archived-toggle-thread");
+
+        yield* Effect.forEach(
+          [
+            thread(keep, project),
+            message(keep, "m-keep", "user", "unique falconry keyword"),
+            thread(delegated, project),
+            message(delegated, "m-del", "user", "unique falconry keyword"),
+            thread(workflowStep, project),
+            message(workflowStep, "m-wf", "user", "unique falconry keyword"),
+            thread(departed, project),
+            message(departed, "m-dep", "user", "unique falconry keyword"),
+            thread(archivedToggle, project),
+            message(archivedToggle, "m-arch", "user", "unique falconry keyword"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        // Mark threads via projection_threads updates (exercising thread_exclude trigger)
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.delegatedFrom', json('{"environmentId":"env-other","threadId":"caller","taskId":"t1"}'))
+          WHERE thread_id = ${delegated}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+          WHERE thread_id = ${workflowStep}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.handoff', json('{"state":"departed","peerEnvironmentId":"env-other","peerThreadId":"t-remote","peerProjectId":"p-remote","updatedAt":"2026-09-27T00:00:00.000Z"}'))
+          WHERE thread_id = ${departed}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET archived_at = '2026-09-27T00:05:00.000Z'
+          WHERE thread_id = ${archivedToggle}
+        `;
+
+        // FTS5 index should only retain the top-level kept thread
+        const indexedRows = yield* sql`
+          SELECT m.thread_id AS threadId
+          FROM orchestration_v2_message_search s
+          INNER JOIN orchestration_v2_projection_messages m ON m.rowid = s.rowid
+          WHERE orchestration_v2_message_search MATCH '"falconry"'
+        `;
+        assert.deepStrictEqual(
+          indexedRows.map((row) => row.threadId),
+          [keep],
+        );
+
+        const activeResult = yield* search.search({ query: "falconry" });
+        assert.deepStrictEqual(
+          activeResult.matches.map((m) => m.threadId),
+          [keep],
+        );
+
+        // Unarchiving restores the thread into FTS5 via thread_include trigger
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET archived_at = NULL
+          WHERE thread_id = ${archivedToggle}
+        `;
+        const restoredResult = yield* search.search({ query: "falconry" });
+        assert.sameMembers(
+          restoredResult.matches.map((m) => m.threadId),
+          [keep, archivedToggle],
+        );
+      }),
+  );
+
+  it.effect(
+    "ranks user-authored matches above assistant mentions and demotes untouched scheduled runs",
+    () =>
+      Effect.gen(function* () {
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project-rank");
+        yield* createProject(project);
+
+        const userAsked = ThreadId.make("user-asked-thread");
+        const assistantVerbose = ThreadId.make("assistant-verbose-thread");
+        const scheduledRun = ThreadId.make("scheduled-run-thread");
+
+        yield* Effect.forEach(
+          [
+            thread(userAsked, project),
+            message(userAsked, "m-u1", "user", "explain nebulous routing", { minute: 1 }),
+            thread(assistantVerbose, project),
+            message(assistantVerbose, "m-a1", "user", "start tour", { minute: 1 }),
+            message(assistantVerbose, "m-a2", "assistant", "nebulous design notes", { minute: 2 }),
+            message(assistantVerbose, "m-a3", "assistant", "more nebulous details", { minute: 3 }),
+            thread(scheduledRun, project),
+            message(scheduledRun, "m-s1", "user", "nightly nebulous digest", { minute: 10 }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        yield* sql`
+        UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.scheduledTaskId', 'sched-1')
+        WHERE message_id = 'm-s1'
+      `;
+
+        const result = yield* search.search({ query: "nebulous" });
+        assert.deepStrictEqual(
+          result.matches.map((m) => m.threadId),
+          [userAsked, assistantVerbose, scheduledRun],
+        );
+      }),
   );
 });

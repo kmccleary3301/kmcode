@@ -28,7 +28,7 @@ import {
   isThreadMoveMessage,
   type AssistantCitation,
   type EnvironmentId,
-  type MessageId,
+  MessageId,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Run,
   type ProviderApprovalDecision,
@@ -349,12 +349,12 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { TimelineSystemDivider } from "./TimelineSystemDivider";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 
-import { SkillChipIcon } from "./SkillInlineText";
+import { SkillChipIcon, SkillInlineText } from "./SkillInlineText";
 import * as DateTime from "effect/DateTime";
 import { BottomStickScrollArea } from "../ui/bottom-stick";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { preloadChunk, trackRequiredChunkLoad } from "../../lib/chunkReloadGuard";
-import type { ReviewCommentContext } from "../../reviewCommentContext";
+import { formatReviewCommentFence, type ReviewCommentContext } from "../../reviewCommentContext";
 
 const loadUserMessageReviewCommentCard = () => import("./UserMessageReviewCommentCard");
 const LazyUserMessageReviewCommentCard = lazy(() =>
@@ -3148,9 +3148,26 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       .split(/\r?\n/)
       .find((line) => line.trim().length > 0)
       ?.trim() ?? "";
-  const previewImages = useMemo(
-    () => userImages.filter((image) => image.name.startsWith("preview-annotation-")),
-    [userImages],
+  const annotationImages = useMemo(
+    () =>
+      new Map(
+        resolvedContext.records.flatMap((candidate) => {
+          const record = asKnownContextRecord(candidate);
+          if (record?.kind !== "preview-annotation") return [];
+          const image = resolvePreviewAnnotationImage({
+            record,
+            recordsById: resolvedContext.recordsById,
+            userImages,
+            legacy: row.message.context === undefined,
+          });
+          return image ? [[record.contextId, image] as const] : [];
+        }),
+      ),
+    [resolvedContext.records, resolvedContext.recordsById, row.message.context, userImages],
+  );
+  const annotationScreenshotIds = useMemo(
+    () => new Set(Array.from(annotationImages.values(), (image) => image.id)),
+    [annotationImages],
   );
   const revertTurnCount = row.revertTurnCount;
   // A file with a chip in the prose needs no standalone row. Media is the exception: the
@@ -3161,7 +3178,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return record?.kind === "file" || record?.kind === "image" ? [record.attachmentId] : [];
     }),
   );
-  const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
+  const regularImages = userImages.filter((image) => !annotationScreenshotIds.has(image.id));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images and videos sent without words are shown without an empty message bubble.
   const mediaOnly =
@@ -3182,13 +3199,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     userVideos.length === 0 &&
     regularImages.length > 1 &&
     regularImages.every((image) => image.source?.kind !== "snap-shot");
-  const annotationRecordIds = useMemo(
-    () =>
-      resolvedContext.records
-        .filter((record) => record.kind === "preview-annotation")
-        .map((record) => record.contextId),
-    [resolvedContext.records],
-  );
   const contextClipboardFragment =
     resolvedContext.records.length === 0
       ? null
@@ -3245,13 +3255,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       // attachment. Filename and order are compatibility fallbacks for legacy messages only.
       const annotationImage =
         record?.kind === "preview-annotation"
-          ? resolvePreviewAnnotationImage({
-              record,
-              recordsById: resolvedContext.recordsById,
-              userImages,
-              previewImages,
-              annotationRecordIds,
-            })
+          ? (annotationImages.get(record.contextId) ?? null)
           : null;
       const attachment =
         record?.kind === "image"
@@ -3281,8 +3285,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       resolvedContext.recordsById,
       userImages,
       userFiles,
-      previewImages,
-      annotationRecordIds,
+      annotationImages,
       onImageExpand,
       onFileOpen,
       ctx.activeThreadEnvironmentId,
@@ -3649,25 +3652,26 @@ function UserMessageIntentMarker({
   );
 }
 
+/** An annotation owns only the screenshot its record names; messages from before structured context matched by file name. */
 export function resolvePreviewAnnotationImage(input: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   recordsById: ReadonlyMap<string, ComposerContextRecord>;
   userImages: ReadonlyArray<ChatImageAttachment>;
-  previewImages: ReadonlyArray<ChatImageAttachment>;
-  annotationRecordIds: ReadonlyArray<string>;
+  legacy: boolean;
 }): ChatImageAttachment | null {
-  const screenshotRecord = input.record.screenshotContextId
-    ? asKnownContextRecord(input.recordsById.get(input.record.screenshotContextId))
-    : undefined;
+  if (input.record.screenshotContextId) {
+    const screenshotRecord = asKnownContextRecord(
+      input.recordsById.get(input.record.screenshotContextId),
+    );
+    return screenshotRecord?.kind === "image"
+      ? (input.userImages.find((image) => image.id === screenshotRecord.attachmentId) ?? null)
+      : null;
+  }
+  if (!input.legacy) return null;
   return (
-    (screenshotRecord?.kind === "image"
-      ? input.userImages.find((image) => image.id === screenshotRecord.attachmentId)
-      : undefined) ??
-    input.previewImages.find(
+    input.userImages.find(
       (image) => image.name === `preview-annotation-${input.record.annotationId}.png`,
-    ) ??
-    input.previewImages[input.annotationRecordIds.indexOf(input.record.contextId)] ??
-    null
+    ) ?? null
   );
 }
 
@@ -4032,7 +4036,7 @@ function AssistantForkButton({
           />
         }
       >
-        <GitForkIcon className={cn("size-3", busy && "animate-pulse")} />
+        <GitForkIcon className={cn("size-3", busy && "motion-safe:animate-pulse")} />
       </TooltipTrigger>
       <TooltipPopup side="top">Fork from this response</TooltipPopup>
     </Tooltip>
@@ -4149,6 +4153,13 @@ function ProposedPlanTimelineRow({
         threadRef={ctx.threadRef ?? undefined}
         cwd={ctx.markdownCwd}
         workspaceRoot={ctx.workspaceRoot}
+        citationSource={{
+          messageId: MessageId.make(row.id),
+          ...(ctx.threadRef ? { threadRef: ctx.threadRef } : {}),
+          itemKey: row.id,
+          request: ctx.citationRequest,
+          listRef: ctx.listRef,
+        }}
       />
     </div>
   );
@@ -6298,6 +6309,36 @@ const UserMessageBody = memo(function UserMessageBody(props: {
 
 function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
   const ctx = use(TimelineRowCtx);
+  if (
+    comment.sectionId.startsWith("file:") &&
+    comment.diff.trim().length > 0 &&
+    (comment.fenceLanguage ?? "diff") === "diff"
+  ) {
+    return (
+      <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
+        <div className="space-y-1">
+          <div className="text-xs font-medium text-foreground">
+            {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
+          </div>
+          <div className="text-2xs text-muted-foreground">
+            {comment.sectionTitle} · {comment.rangeLabel}
+          </div>
+        </div>
+        {comment.text.length > 0 && (
+          <div className="whitespace-pre-wrap wrap-break-word text-sm">
+            <SkillInlineText text={comment.text} skills={ctx.skills} />
+          </div>
+        )}
+        <ChatMarkdown
+          text={formatReviewCommentFence(comment.fenceLanguage ?? "diff", comment.diff)}
+          cwd={ctx.markdownCwd}
+          threadRef={ctx.threadRef ?? undefined}
+          skills={ctx.skills}
+          className="text-foreground"
+        />
+      </div>
+    );
+  }
   return (
     <LazyUserMessageReviewCommentCard
       comment={comment}
@@ -7280,12 +7321,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : undefined;
   // Reads and skills expand to plain text instead of the item inspector. A
   // skill's heading already names it, so only its arguments are left to show.
-  const plainOutput =
-    toolGroupAction(workEntry) === "read"
-      ? workEntryReadOutput(workEntry, workspaceRoot)
-      : skill
-        ? (skill.args ?? null)
-        : undefined;
+  const fileRead = toolGroupAction(workEntry) === "read";
+  const plainOutput = fileRead
+    ? workEntryReadOutput(workEntry, workspaceRoot)
+    : skill
+      ? (skill.args ?? null)
+      : undefined;
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -7318,14 +7359,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // Projected rows expand to the item inspector, so only offer a disclosure
   // when it has something to show, even if that output still has to load.
   // Reads and skills still fetch the output the timeline withheld.
-  const plainOutputFetches =
+  const projectedItem = workEntry.projectedItem?.item;
+  const plainBody = expandedBody ? (
+    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+  ) : null;
+  const showsPlainToolOutput =
     plainOutput !== undefined &&
-    workEntry.projectedItem !== undefined &&
-    turnItemNeedsDetailFetch(workEntry.projectedItem.item);
+    projectedItem !== undefined &&
+    (turnItemNeedsDetailFetch(projectedItem) ||
+      (fileRead && projectedItem.type === "dynamic_tool" && projectedItem.output != null));
   const canExpandProjectedItem =
     terminalFallback === undefined &&
     (plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
+      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
       : workEntry.projectedItem === undefined
         ? canExpand
         : isReasoning
@@ -7566,7 +7612,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       !workEntry.questionAnswer &&
       canExpandProjectedItem &&
       (expandedBody ||
-        plainOutputFetches ||
+        showsPlainToolOutput ||
         (workEntry.projectedItem && plainOutput === undefined)) ? (
         <WorkLogDetails kind="panel">
           {workEntry.projectedItem && plainOutput === undefined ? (
@@ -7580,19 +7626,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onRollbackCheckpoint={ctx.onRollbackCheckpoint}
               onImageExpand={ctx.onImageExpand}
             />
+          ) : showsPlainToolOutput && workEntry.projectedItem ? (
+            <FetchedToolOutput
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              fileRead={fileRead}
+              cwd={ctx.markdownCwd ?? workspaceRoot}
+              workspaceRoot={workspaceRoot}
+              fallbackBody={plainBody}
+              onImageExpand={onImageExpand}
+              showsViewedImage={Boolean(viewedImage)}
+            />
           ) : (
-            <>
-              {expandedBody ? (
-                <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
-              ) : null}
-              {plainOutputFetches && workEntry.projectedItem ? (
-                <FetchedToolOutput
-                  projectedItem={workEntry.projectedItem}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  onImageExpand={onImageExpand}
-                />
-              ) : null}
-            </>
+            plainBody
           )}
         </WorkLogDetails>
       ) : null}

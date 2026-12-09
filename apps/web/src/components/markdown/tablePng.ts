@@ -15,26 +15,54 @@ function tableBackground(table: HTMLTableElement): string {
   return "#fff";
 }
 
-function wrapText(context: CanvasRenderingContext2D, value: string, maxWidth: number): string[] {
+// Arabic letters (plus tatweel) that join across soft line breaks, excluding right-joining-only and non-joining letters.
+const ARABIC_JOINS_LEFT =
+  /(?:(?![\u0621-\u0625\u0627\u0629\u062F-\u0632\u0648\u0671-\u0677\u0688-\u0699\u06C0\u06C3-\u06CB\u06CD\u06CF\u06D2\u06D3\u06D5\u06E5\u06E6\u06EE\u06EF])(?=\p{Script=Arabic})\p{L}|\u0640)\p{Mn}*$/u;
+const ARABIC_JOINS_RIGHT =
+  /^\p{Mn}*(?:(?![\u0621\u0674\u06E5\u06E6])(?=\p{Script=Arabic})\p{L}|\u0640)/u;
+
+let graphemeSegmenter: Intl.Segmenter | null = null;
+function segmentGraphemes(text: string): string[] {
+  graphemeSegmenter ??= new Intl.Segmenter(undefined, { granularity: "grapheme" });
+  return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
+}
+
+export function resolveCellTextAlignment(
+  textAlign: string,
+  direction: CanvasDirection,
+): "left" | "center" | "right" {
+  if (textAlign === "center") return "center";
+  if (textAlign === "right") return "right";
+  if (textAlign === "left") return "left";
+  if (textAlign === "end") return direction === "rtl" ? "left" : "right";
+  return direction === "rtl" ? "right" : "left";
+}
+
+export function wrapTableCellLines(
+  measureWidth: (text: string) => number,
+  value: string,
+  maxWidth: number,
+): string[] {
   const lines: string[] = [];
   for (const paragraph of value.split(/\r\n?|\n/u)) {
     let line = "";
     for (const word of paragraph.split(/(\s+)/u)) {
       if (word === "") continue;
-      if (line && context.measureText(line + word).width > maxWidth) {
+      if (line && measureWidth(line + word) > maxWidth) {
         lines.push(line.trimEnd());
         line = word.trimStart();
       } else {
         line += word;
       }
-      if (context.measureText(line).width <= maxWidth) continue;
+      if (measureWidth(line) <= maxWidth) continue;
       let fragment = "";
-      for (const character of line) {
-        if (fragment && context.measureText(fragment + character).width > maxWidth) {
-          lines.push(fragment);
-          fragment = character;
+      for (const grapheme of segmentGraphemes(line)) {
+        if (fragment && measureWidth(fragment + grapheme) > maxWidth) {
+          const joined = ARABIC_JOINS_LEFT.test(fragment) && ARABIC_JOINS_RIGHT.test(grapheme);
+          lines.push(joined ? `${fragment}\u200D` : fragment);
+          fragment = joined ? `\u200D${grapheme}` : grapheme;
         } else {
-          fragment += character;
+          fragment += grapheme;
         }
       }
       line = fragment;
@@ -106,15 +134,25 @@ function drawCellText(
   const paddingBottom = parseCssPixel(style.paddingBottom);
   const maxWidth = Math.max(0, bounds.width - paddingLeft - paddingRight - 2);
   if (maxWidth === 0) return;
+  const direction: CanvasDirection = style.direction === "rtl" ? "rtl" : "ltr";
+  const textAlign = resolveCellTextAlignment(style.textAlign, direction);
+  context.save();
+  context.beginPath();
+  context.rect(
+    bounds.left - tableBounds.left + paddingLeft,
+    bounds.top - tableBounds.top + paddingTop,
+    Math.max(0, bounds.width - paddingLeft - paddingRight),
+    Math.max(0, bounds.height - paddingTop - paddingBottom),
+  );
+  context.clip();
   context.font =
     style.font || `${style.fontStyle} ${style.fontWeight} ${fontSize}px ${style.fontFamily}`;
   context.fillStyle = style.color;
-  context.textAlign =
-    style.textAlign === "center" ? "center" : style.textAlign === "right" ? "right" : "left";
-  context.direction = style.direction === "rtl" ? "rtl" : "ltr";
+  context.textAlign = textAlign;
+  context.direction = direction;
   context.textBaseline = "top";
   const text = cell.innerText || cell.textContent || "";
-  const lines = wrapText(context, text, maxWidth);
+  const lines = wrapTableCellLines((sample) => context.measureText(sample).width, text, maxWidth);
   const lineHeight = parseCssPixel(style.lineHeight) || fontSize * 1.35;
   const contentHeight = lines.length * lineHeight;
   const innerHeight = Math.max(0, bounds.height - paddingTop - paddingBottom);
@@ -127,9 +165,9 @@ function drawCellText(
   const x =
     bounds.left -
     tableBounds.left +
-    (style.textAlign === "center"
+    (textAlign === "center"
       ? bounds.width / 2
-      : style.textAlign === "right"
+      : textAlign === "right"
         ? bounds.width - paddingRight
         : paddingLeft);
   let y = bounds.top - tableBounds.top + paddingTop + verticalOffset;
@@ -137,6 +175,7 @@ function drawCellText(
     context.fillText(line, x, y, maxWidth);
     y += lineHeight;
   }
+  context.restore();
 }
 
 /** Renders a visible Markdown table to a PNG blob for clipboard image flavor. */

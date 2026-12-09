@@ -267,7 +267,33 @@ function ComboboxStatus({ className, ...props }: ComboboxPrimitive.Status.Props)
   );
 }
 
-const useComboboxFilter = ComboboxPrimitive.useFilter;
+type ComboboxFilter = ReturnType<typeof ComboboxPrimitive.useFilter>;
+
+// Base UI compares query-length slices of the label, so an accent stored as a separate mark (as
+// in folder names from macOS) never lined up with the composed accent a keyboard types.
+function composeAccents(match: ComboboxFilter["contains"]): ComboboxFilter["contains"] {
+  return (item, query, itemToString) =>
+    match(
+      item,
+      query.normalize("NFC"),
+      itemToString
+        ? (value) => itemToString(value).normalize("NFC")
+        : typeof item === "string"
+          ? (value) => String(value).normalize("NFC")
+          : undefined,
+    );
+}
+
+function useComboboxFilter(
+  options?: Parameters<typeof ComboboxPrimitive.useFilter>[0],
+): ComboboxFilter {
+  const filter = ComboboxPrimitive.useFilter(options);
+  return {
+    contains: composeAccents(filter.contains),
+    startsWith: composeAccents(filter.startsWith),
+    endsWith: composeAccents(filter.endsWith),
+  };
+}
 
 export {
   Combobox,

@@ -10,13 +10,28 @@ import type { UsageRecord } from "./usageTranscripts.ts";
 type FieldValue = number | bigint | Uint8Array;
 type Fields = Map<number, FieldValue[]>;
 
+const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+const ROOT_FIELDS: ReadonlySet<number> = new Set([1]);
+const GEN_FIELDS: ReadonlySet<number> = new Set([3, 4, 9, 17, 19, 21]);
+const STEP_FIELDS: ReadonlySet<number> = new Set([1, 8, 9, 24, 28]);
+const STEP_MODEL_FIELDS: ReadonlySet<number> = new Set([1, 8, 12]);
+const USAGE_FIELDS: ReadonlySet<number> = new Set([1, 2, 3, 4, 5, 7, 9, 10, 11, 12]);
+const RETRY_FIELDS: ReadonlySet<number> = new Set([2]);
+const TIME_WRAPPER_FIELDS: ReadonlySet<number> = new Set([4]);
+const TIMESTAMP_FIELDS: ReadonlySet<number> = new Set([1, 2]);
+const TRAJECTORY_FIELDS: ReadonlySet<number> = new Set([2]);
+
 /** Antigravity stores usage metadata as protobuf, independently of conversation text. */
-function fields(bytes: Uint8Array): Fields {
+function fields(bytes: Uint8Array, wanted?: ReadonlySet<number>): Fields {
   let offset = 0;
   const result: Fields = new Map();
   const varint = () => {
-    let value = 0n;
-    for (let shift = 0n; shift < 70n; shift += 7n) {
+    const first = bytes[offset++];
+    if (first === undefined) throw new Error("Invalid Antigravity protobuf varint");
+    if (first < 128) return first;
+    let value = BigInt(first & 127);
+    for (let shift = 7n; shift < 70n; shift += 7n) {
       const byte = bytes[offset++];
       if (byte === undefined || (shift === 63n && byte > 1)) {
         throw new Error("Invalid Antigravity protobuf varint");
@@ -41,15 +56,19 @@ function fields(bytes: Uint8Array): Fields {
       const length = wire === 2 ? varint() : wire === 1 ? 8 : 4;
       if (typeof length !== "number") throw new Error("Invalid protobuf field length");
       if (length > bytes.length - offset) throw new Error("Truncated protobuf field");
+      if (wire !== 2 || (wanted !== undefined && !wanted.has(number))) {
+        offset += length;
+        continue;
+      }
       value = bytes.subarray(offset, offset + length);
       offset += length;
-      if (wire !== 2) continue;
     } else {
       throw new Error("Unsupported protobuf wire type");
     }
-    const entries = result.get(number) ?? [];
-    entries.push(value);
-    result.set(number, entries);
+    if (wanted !== undefined && !wanted.has(number)) continue;
+    const entries = result.get(number);
+    if (entries === undefined) result.set(number, [value]);
+    else entries.push(value);
   }
   return result;
 }
@@ -62,13 +81,13 @@ const bytesAt = (value: Fields, key: number) => {
   const entry = value.get(key)?.[0];
   return entry instanceof Uint8Array ? entry : undefined;
 };
-const nested = (value: Fields, key: number) => {
+const nested = (value: Fields, key: number, wanted?: ReadonlySet<number>) => {
   const bytes = bytesAt(value, key);
-  return bytes === undefined ? new Map<number, FieldValue[]>() : fields(bytes);
+  return bytes === undefined ? new Map<number, FieldValue[]>() : fields(bytes, wanted);
 };
 const textAt = (value: Fields, key: number) => {
   const bytes = bytesAt(value, key);
-  return bytes === undefined ? "" : new TextDecoder("utf-8", { fatal: true }).decode(bytes).trim();
+  return bytes === undefined ? "" : utf8Decoder.decode(bytes).trim();
 };
 const timestamp = (value: Fields) => {
   const seconds = numberAt(value, 1);
@@ -183,18 +202,19 @@ interface Metadata {
 }
 
 function metadata(bytes: Uint8Array, step: boolean): Metadata {
-  const root = fields(bytes);
+  const root = fields(bytes, step ? STEP_FIELDS : ROOT_FIELDS);
   if (!step && bytesAt(root, 1) === undefined) {
     throw new Error("Missing Antigravity generation metadata");
   }
-  const data = step ? root : nested(root, 1);
-  const model = step ? nested(data, 24) : data;
+  const data = step ? root : nested(root, 1, GEN_FIELDS);
+  const model = step ? nested(data, 24, STEP_MODEL_FIELDS) : data;
   const usage = bytesAt(data, step ? 9 : 4);
-  const usages = usage === undefined ? [] : [fields(usage)];
+  // Copy the usage bytes: subarrays kept in usages would hold each row's whole blob alive.
+  const usages = usage === undefined ? [] : [fields(usage.slice(), USAGE_FIELDS)];
   for (const retry of data.get(step ? 28 : 17) ?? []) {
     if (!(retry instanceof Uint8Array)) throw new Error("Invalid retry metadata");
-    const retryUsage = bytesAt(fields(retry), 2);
-    if (retryUsage !== undefined) usages.push(fields(retryUsage));
+    const retryUsage = bytesAt(fields(retry, RETRY_FIELDS), 2);
+    if (retryUsage !== undefined) usages.push(fields(retryUsage.slice(), USAGE_FIELDS));
   }
   return {
     model: modelName(
@@ -202,8 +222,9 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
       numberAt(model, step ? 1 : 3),
     ),
     timestampMs: step
-      ? (timestamp(nested(data, 8)) ?? timestamp(nested(data, 1)))
-      : timestamp(nested(nested(data, 9), 4)),
+      ? (timestamp(nested(data, 8, TIMESTAMP_FIELDS)) ??
+        timestamp(nested(data, 1, TIMESTAMP_FIELDS)))
+      : timestamp(nested(nested(data, 9, TIME_WRAPPER_FIELDS), 4, TIMESTAMP_FIELDS)),
     usages,
   };
 }
@@ -217,6 +238,42 @@ interface UsageCandidate {
   record: UsageRecord;
   keys: readonly string[];
   timestampQuality: number;
+}
+
+interface CachedAntigravityDatabase {
+  readonly fullStamp: string;
+  readonly candidates: readonly UsageCandidate[];
+}
+
+interface CachedAntigravityRootScan {
+  readonly scannedAtMs: number;
+  readonly files: readonly {
+    readonly root: string;
+    readonly path: string;
+    readonly records: readonly UsageRecord[];
+  }[];
+  readonly errors: readonly string[];
+}
+
+const dbSnapshotCache = new Map<string, CachedAntigravityDatabase>();
+const rootScanCache = new Map<string, CachedAntigravityRootScan>();
+
+async function fileStamp(filePath: string): Promise<string> {
+  try {
+    const stat = await NodeFSP.stat(filePath, { bigint: true });
+    return `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}`;
+  } catch {
+    return "missing";
+  }
+}
+
+async function databaseStamp(dbPath: string): Promise<string> {
+  const [main, wal, shm] = await Promise.all([
+    fileStamp(dbPath),
+    fileStamp(`${dbPath}-wal`),
+    fileStamp(`${dbPath}-shm`),
+  ]);
+  return `${main}|${wal}|${shm}`;
 }
 
 async function readDatabase(path: string, fallbackTimestamp: number): Promise<UsageCandidate[]> {
@@ -247,7 +304,9 @@ async function readDatabase(path: string, fallbackTimestamp: number): Promise<Us
     let trajectoryTimestamp: number | null = null;
     if (tables.has("trajectory_metadata_blob")) {
       for (const row of db.prepare("SELECT data FROM trajectory_metadata_blob").iterate()) {
-        trajectoryTimestamp ??= timestamp(nested(fields(blob(row.data)), 2));
+        trajectoryTimestamp ??= timestamp(
+          nested(fields(blob(row.data), TRAJECTORY_FIELDS), 2, TIMESTAMP_FIELDS),
+        );
       }
     }
     const steps = tables.has("steps")
@@ -318,16 +377,44 @@ async function readDatabase(path: string, fallbackTimestamp: number): Promise<Us
   }
 }
 
+export interface AntigravityUsageReadOptions {
+  readonly maxStaleMs?: number;
+  readonly nowMs?: number;
+}
+
 /** Reads and merges aliases across every configured Antigravity store before date filtering. */
 export async function readAntigravityUsage(
   conversationsDirectories: string | readonly string[],
   sinceMs: number,
+  options?: AntigravityUsageReadOptions,
 ) {
   const roots =
     typeof conversationsDirectories === "string"
       ? [conversationsDirectories]
       : conversationsDirectories;
+  const rootsKey = [...roots].sort().join("\0");
+  const maxStaleMs = options?.maxStaleMs;
+  const nowMs = options?.nowMs;
+  if (maxStaleMs !== undefined && maxStaleMs > 0 && nowMs !== undefined) {
+    const cached = rootScanCache.get(rootsKey);
+    if (
+      cached !== undefined &&
+      cached.errors.length === 0 &&
+      nowMs - cached.scannedAtMs <= maxStaleMs
+    ) {
+      return {
+        files: cached.files.map((file) => ({
+          root: file.root,
+          path: file.path,
+          records: file.records.filter((record) => record.timestampMs >= sinceMs),
+        })),
+        errors: [...cached.errors],
+      };
+    }
+  }
+
   const files: Array<{ root: string; path: string; records: UsageRecord[] }> = [];
+  const allFiles: Array<{ root: string; path: string; records: UsageRecord[] }> = [];
   const errors: string[] = [];
   const identities = new Map<string, number>();
   const groups: Array<
@@ -412,10 +499,22 @@ export async function readAntigravityUsage(
           const canonical = await NodeFSP.realpath(path);
           if (visited.has(canonical)) continue;
           visited.add(canonical);
-          const stat = await NodeFSP.stat(path);
-          const candidates = await readDatabase(path, stat.mtimeMs);
+          const stampBefore = await databaseStamp(canonical);
+          const cached = dbSnapshotCache.get(canonical);
+          let candidates: readonly UsageCandidate[];
+          if (cached !== undefined && cached.fullStamp === stampBefore) {
+            candidates = cached.candidates;
+          } else {
+            const stat = await NodeFSP.stat(path);
+            candidates = await readDatabase(path, stat.mtimeMs);
+            const stampAfter = await databaseStamp(canonical);
+            if (stampAfter === stampBefore) {
+              dbSnapshotCache.set(canonical, { fullStamp: stampAfter, candidates });
+            }
+          }
           const fileIndex = files.length;
           files.push({ root, path, records: [] });
+          allFiles.push({ root, path, records: [] });
           for (const [index, candidate] of candidates.entries()) {
             append(candidate, fileIndex);
             if (index % 256 === 255) await NodeTimersPromises.setImmediate();
@@ -428,9 +527,19 @@ export async function readAntigravityUsage(
   };
   for (const root of roots) await walk(root, root);
   for (const [index, group] of groups.entries()) {
-    if (group.parent === index && group.record.timestampMs >= sinceMs) {
-      files[group.fileIndex]!.records.push(group.record);
+    if (group.parent === index) {
+      allFiles[group.fileIndex]!.records.push(group.record);
+      if (group.record.timestampMs >= sinceMs) {
+        files[group.fileIndex]!.records.push(group.record);
+      }
     }
+  }
+  if (errors.length === 0 && nowMs !== undefined) {
+    rootScanCache.set(rootsKey, {
+      scannedAtMs: nowMs,
+      files: allFiles,
+      errors,
+    });
   }
   return { files, errors };
 }

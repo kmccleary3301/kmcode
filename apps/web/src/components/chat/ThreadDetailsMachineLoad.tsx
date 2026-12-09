@@ -48,14 +48,14 @@ function MachineLoadRow(props: {
         ? "bg-warning"
         : "bg-primary";
   return (
-    <div className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] items-center gap-x-3 gap-y-1 text-xs">
+    <div className="grid grid-cols-[auto_minmax(1.5rem,1fr)_auto] items-center gap-x-3 gap-y-1 text-xs">
       <span className="text-muted-foreground">{props.label}</span>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
         {props.fill === null ? null : (
           <div className={`h-full ${fillClass}`} style={{ width: `${props.fill}%` }} />
         )}
       </div>
-      <span className="text-right tabular-nums">{props.value}</span>
+      <span className="text-right whitespace-nowrap tabular-nums">{props.value}</span>
     </div>
   );
 }

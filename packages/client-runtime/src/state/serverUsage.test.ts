@@ -1,4 +1,5 @@
 import {
+  canonicalJsonDigest,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   UsageDay,
@@ -31,6 +32,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
+import { runAtomCommand } from "./runtime.ts";
 import { createServerEnvironmentAtoms } from "./server.ts";
 
 const TARGET = new PrimaryConnectionTarget({
@@ -57,15 +59,24 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
   const events = yield* Queue.unbounded<ServerConfigStreamEvent>();
   let settings = DEFAULT_SERVER_SETTINGS;
   let requests = 0;
+  const receivedInputs: UsageSummaryInput[] = [];
   const client = {
     [WS_METHODS.subscribeServerConfig]: () =>
       Stream.concat(
         Stream.make({ version: 1 as const, type: "snapshot" as const, config: CONFIG }),
         Stream.fromQueue(events),
       ),
+    [WS_METHODS.serverRefreshUsageRates]: () =>
+      Effect.succeed({
+        status: "fresh" as const,
+        source: "test",
+        fetchedAt: "2026-09-04T12:00:00Z",
+        knownModels: 1,
+      }),
     [WS_METHODS.serverGetUsageSummary]: (input: UsageSummaryInput) =>
       Effect.gen(function* () {
         requests += 1;
+        receivedInputs.push(input);
         const price = settings.usagePriceOverrides["custom-model"]?.inputCostPerMillionTokens ?? 0;
         yield* beforeRead(requests);
         return {
@@ -160,14 +171,17 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
       type: "settingsUpdated",
       payload: { settings },
     });
+    const expectedDigest = canonicalJsonDigest(next);
     yield* AtomRegistry.toStream(registry, atoms.settingsValueAtom(TARGET.environmentId)).pipe(
-      Stream.filter((current) => current === next),
+      Stream.filter((current) => canonicalJsonDigest(current) === expectedDigest),
       Stream.runHead,
     );
   });
   return {
     registry,
+    atoms,
     requests: () => requests,
+    inputs: () => [...receivedInputs],
     updateSettings,
     summary: (input = INPUT) => atoms.usageSummary({ environmentId: TARGET.environmentId, input }),
   };
@@ -257,6 +271,35 @@ it.effect("restarts a pending usage read after a price change", () =>
       yield* waitForCost(harness.registry, summary, 5);
       yield* Deferred.await(interrupted);
       expect(harness.requests()).toBe(2);
+      unmount();
+    }),
+  ),
+);
+
+it.effect("sends default maxStaleMs on automatic reads and omits it after refreshUsageRates", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const summary = harness.summary();
+      const unmount = harness.registry.mount(summary);
+      yield* waitForCost(harness.registry, summary, 0);
+      expect(harness.inputs().map((entry) => entry.maxStaleMs)).toEqual([60_000]);
+
+      yield* Effect.promise(() =>
+        runAtomCommand(harness.registry, harness.atoms.refreshUsageRates, {
+          environmentId: TARGET.environmentId,
+          input: {},
+        }),
+      );
+      harness.registry.refresh(summary);
+      yield* AtomRegistry.toStream(harness.registry, summary).pipe(
+        Stream.filter(
+          (result) =>
+            AsyncResult.isSuccess(result) && !result.waiting && harness.inputs().length >= 2,
+        ),
+        Stream.runHead,
+      );
+      expect(harness.inputs()[1]?.maxStaleMs).toBeUndefined();
       unmount();
     }),
   ),

@@ -6,6 +6,7 @@ import {
 import {
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
+  THREAD_SEARCH_SETTLE_MS,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
 import { type VcsRefTarget } from "@t3tools/client-runtime/state/vcs";
@@ -36,7 +37,8 @@ const PROJECT_PATH_SEARCH_DEBOUNCE_MS = 120;
 const COMPOSER_PATH_SEARCH_LIMIT = 80;
 const PROJECT_CONTENT_SEARCH_DEBOUNCE_MS = 120;
 const PROJECT_CONTENT_SEARCH_LIMIT = 500;
-const THREAD_SEARCH_DEBOUNCE_MS = 200;
+const THREAD_SEARCH_DEBOUNCE_MS = 120;
+const THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS = 180;
 const VCS_REF_LIST_LIMIT = 100;
 const EMPTY_REFS: ReadonlyArray<VcsRef> = [];
 const EMPTY_PROJECT_ENTRIES: ReadonlyArray<ProjectEntry> = [];
@@ -80,9 +82,14 @@ export function useThreadSearch(
   /** The settled query `matches` came from; it only changes when results do. */
   readonly query: string;
   readonly isPending: boolean;
+  /** False until the final response (or settle window) has rendered once, so all timely environments rank fairly. */
+  readonly isSettled: boolean;
 } {
   const normalizedQuery = query.trim();
-  const debouncedQuery = useDebouncedValue(normalizedQuery, THREAD_SEARCH_DEBOUNCE_MS);
+  const debouncedQuery = useDebouncedValue(
+    normalizedQuery,
+    environmentIds.length > 1 ? THREAD_SEARCH_MULTI_ENV_DEBOUNCE_MS : THREAD_SEARCH_DEBOUNCE_MS,
+  );
   const canSearch = environmentIds.length > 0 && normalizedQuery.length >= 2;
   const settledQuery = canSearch && normalizedQuery === debouncedQuery ? debouncedQuery : null;
   const searchKey = useMemo(
@@ -93,10 +100,35 @@ export function useThreadSearch(
     searchKey === null ? EMPTY_THREAD_SEARCH_ATOM : threadSearchResultsAtom(searchKey),
   );
   const isDebouncing = canSearch && normalizedQuery !== debouncedQuery;
+  const [settledKey, setSettledKey] = useState<string | null>(null);
+  if (settledKey !== null && settledKey !== searchKey) {
+    setSettledKey(null);
+  }
+  const hasVisibleResults =
+    searchKey !== null && !isDebouncing && (!result.isLoading || result.matches.length > 0);
+  // Lock lags by one macrotask after loading ends (so the final environment
+  // ranks unlocked first) or after the settle window once any match has arrived.
+  const settleDelayMs =
+    !hasVisibleResults || settledKey === searchKey
+      ? null
+      : result.isLoading
+        ? THREAD_SEARCH_SETTLE_MS
+        : 0;
+  useEffect(() => {
+    if (settleDelayMs === null || searchKey === null) return;
+    const timer = window.setTimeout(() => {
+      setSettledKey(searchKey);
+    }, settleDelayMs);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [settleDelayMs, searchKey]);
+  const isSettled = searchKey !== null && settledKey === searchKey;
   return {
     matches: isDebouncing ? EMPTY_THREAD_SEARCH_MATCHES : result.matches,
     query: settledQuery ?? "",
     isPending: canSearch && (isDebouncing || result.isLoading),
+    isSettled,
   };
 }
 

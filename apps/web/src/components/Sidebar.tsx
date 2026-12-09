@@ -39,6 +39,7 @@ import {
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  filterSearchableThreads,
   threadSearchMatchKey,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -159,6 +160,7 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
 import { useEnvironmentQuery } from "../state/query";
+import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -969,7 +971,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               </Tooltip>
             </span>
           </div>
-          <div aria-hidden className="mt-0.5 truncate text-sm font-medium text-foreground/90">
+          <div
+            aria-hidden
+            dir="auto"
+            className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
+          >
             {preview}
           </div>
         </div>
@@ -3067,14 +3073,18 @@ export default function Sidebar() {
       new Map(threadSearch.matches.map((match) => [threadSearchMatchKey(match), match] as const)),
     [threadSearch.matches],
   );
+  const searchCandidates = useMemo(
+    () => (isSearchingThreads ? filterSearchableThreads(searchableThreads) : searchableThreads),
+    [isSearchingThreads, searchableThreads],
+  );
   const threadSearchResults = useMemo(
     () =>
       searchSidebarThreads(
-        searchableThreads,
+        searchCandidates,
         threadSearchQuery,
         new Set(threadSearchMatchByKey.keys()),
       ),
-    [searchableThreads, threadSearchQuery, threadSearchMatchByKey],
+    [searchCandidates, threadSearchQuery, threadSearchMatchByKey],
   );
   const threadSearchResultOrderKey = threadSearchResults
     .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))
@@ -3356,9 +3366,10 @@ export default function Sidebar() {
   );
 
   const clearThreadSearch = useCallback(() => {
+    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     setThreadSearchQuery("");
     setActiveSearchResultIndex(0);
-  }, []);
+  }, [threadSearchQuery]);
   const selectThreadSearchResult = useCallback(
     (thread: EnvironmentThreadShell) => {
       clearThreadSearch();
@@ -3371,6 +3382,9 @@ export default function Sidebar() {
       // IME composition (Japanese/Chinese input) uses the same keys; committing
       // a candidate must not move the highlight or navigate away mid-compose.
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter" && threadSearchResults.length === 0) {
+        useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+      }
       if (event.key === "Escape" && isSearchingThreads) {
         event.preventDefault();
         event.stopPropagation();
@@ -3401,6 +3415,7 @@ export default function Sidebar() {
       clearThreadSearch,
       isSearchingThreads,
       selectThreadSearchResult,
+      threadSearchQuery,
       threadSearchResults,
     ],
   );

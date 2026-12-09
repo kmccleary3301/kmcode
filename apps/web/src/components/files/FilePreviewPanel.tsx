@@ -44,7 +44,16 @@ import { Code2, Eye, Table2 } from "lucide";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
@@ -53,6 +62,7 @@ import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { MorphIcon } from "~/components/MorphIcon";
 import { useRemoteOpenState } from "~/remoteOpen";
+import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useTheme } from "~/hooks/useTheme";
@@ -82,6 +92,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { environmentThreadDetails } from "~/state/threads";
 
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
@@ -90,6 +101,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -143,13 +155,14 @@ interface FilePreviewPanelProps {
   projectName: string;
   relativePath: string | null;
   attachment?: ChatFileAttachment;
+  onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
   availableEditors: ReadonlyArray<EditorId>;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1006,28 +1019,50 @@ function RenderedMarkdownSurface({
   });
 
   return (
-    <ScrollArea className="min-h-0 flex-1" data-t3-surface="file-preview">
-      <FileMarkdownPreview
-        text={contents}
-        cwd={cwd}
-        relativePath={relativePath}
-        threadRef={threadRef}
-        onTaskListChange={
-          readOnly
-            ? undefined
-            : ({ markerOffset, checked }) => {
-                const currentContents =
-                  getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-                  contents;
-                const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-                if (nextContents === currentContents) return;
-                setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                saveCoordinator.change(nextContents);
-              }
-        }
-      />
-    </ScrollArea>
+    <RenderedMarkdownFind
+      fileKey={`${environmentId}:${cwd}:${relativePath}`}
+      content={contents}
+      rowCount={1}
+    >
+      <ScrollArea className="min-h-0 flex-1" data-t3-surface="file-preview">
+        <div data-markdown-find-row={0}>
+          <FileMarkdownPreview
+            text={contents}
+            cwd={cwd}
+            relativePath={relativePath}
+            threadRef={threadRef}
+            onTaskListChange={
+              readOnly
+                ? undefined
+                : ({ markerOffset, checked }) => {
+                    const currentContents =
+                      getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)
+                        ?.contents ?? contents;
+                    const nextContents = setMarkdownTaskChecked(
+                      currentContents,
+                      markerOffset,
+                      checked,
+                    );
+                    if (nextContents === currentContents) return;
+                    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                    saveCoordinator.change(nextContents);
+                  }
+            }
+          />
+        </div>
+      </ScrollArea>
+    </RenderedMarkdownFind>
   );
+}
+
+function WorkspaceSourcePreview({
+  cwd,
+  name,
+  text,
+  ...props
+}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string }) {
+  const cacheKey = useMemo(() => projectFileCacheKey(cwd, name, text), [cwd, name, text]);
+  return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
 function renderedToggleLabel(mode: "markdown" | "html" | "table", rendered: boolean): string {
@@ -1051,6 +1086,7 @@ export default function FilePreviewPanel({
   projectName,
   relativePath: requestedPath,
   attachment,
+  onAttachFile,
   threadRef,
   composerDraftTarget,
   keybindings,
@@ -1062,6 +1098,13 @@ export default function FilePreviewPanel({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
+  const handlePendingChange = useCallback(
+    (path: string, pending: boolean) => {
+      if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
+      onPendingChange(path, pending);
+    },
+    [onPendingChange, threadRef],
+  );
   const threadEnvironmentId = threadRef.environmentId;
   const threadId = threadRef.threadId;
   const draft = typeof composerDraftTarget === "string";
@@ -1572,6 +1615,7 @@ export default function FilePreviewPanel({
               sizeBytes={attachment.sizeBytes}
               asset={{ environmentId, attachmentId: attachment.id }}
               htmlRender={attachment.htmlRender === true}
+              onAttachFile={onAttachFile}
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview
@@ -1689,7 +1733,7 @@ export default function FilePreviewPanel({
                 threadRef={threadRef}
                 contents={file.data.contents}
                 readOnly={file.data.truncated || isHostFile || !canWriteFiles}
-                onPendingChange={onPendingChange}
+                onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
@@ -1699,10 +1743,10 @@ export default function FilePreviewPanel({
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated || isHostFile || !canWriteFiles ? (
-              <SourceFilePreview
+              <WorkspaceSourcePreview
+                cwd={cwd}
                 name={relativePath}
                 text={file.data.contents}
-                cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}
                 onPostRender={onFilePostRender}
                 wordWrap={wordWrap}
               />
@@ -1719,7 +1763,7 @@ export default function FilePreviewPanel({
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
                   onPostRender={onFilePostRender}
-                  onPendingChange={onPendingChange}
+                  onPendingChange={handlePendingChange}
                 />
               </DiffWorkerPoolProvider>
             )
@@ -1734,8 +1778,8 @@ export default function FilePreviewPanel({
               projectName={hostDirectoryRoot.split(/[\\/]/).at(-1) || hostDirectoryRoot}
               selectedPath={null}
               selectedPathRevealId={revealRequestId}
-              onOpenFile={(path) =>
-                onOpenFile(`${hostDirectoryRoot.replace(/[\\/]$/, "")}/${path}`)
+              onOpenFile={(path, tabMode) =>
+                onOpenFile(`${hostDirectoryRoot.replace(/[\\/]$/, "")}/${path}`, tabMode)
               }
               workspaceMutationId={workspaceMutationId}
             />
@@ -1786,7 +1830,18 @@ function WorkspaceLargeTextPreview(props: {
     [props.threadRef.threadId, props.absolutePath],
   );
   const copyContents = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: props.name });
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
+    target: props.name,
+    onCopy: setCopiedPath,
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Could not copy file",
+        description: error.message,
+      }),
+  });
+  const isCopied = hasCopied && copiedPath === props.absolutePath;
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
   const assetUrl = useAssetUrlState(props.environmentId, resource);
@@ -1836,8 +1891,9 @@ function WorkspaceLargeTextPreview(props: {
           onPress={() => {
             const copy = copyContents.current;
             if (!copy) return;
+            const path = props.absolutePath;
             void copy()
-              .then((text) => copyToClipboard(text, undefined))
+              .then((text) => copyToClipboard(text, path))
               .catch(showError);
           }}
         >

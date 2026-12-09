@@ -1,3 +1,12 @@
+import {
+  advanceScopedPullRequestRefreshState,
+  appendPullRequestRefreshLog,
+  EMPTY_PULL_REQUEST_REFRESH_LOG,
+  pullRequestRefreshMatchesList,
+  pullRequestRefreshMatchesListStats,
+  pullRequestRefreshMatchesRef,
+  pullRequestRefreshMatchesStack,
+} from "./pullRequests.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
 import { RpcPermissionGuard } from "../rpc/client.ts";
 import { vi } from "vite-plus/test";
@@ -10,7 +19,7 @@ import {
   type PullRequestStack,
   type AuthSessionState,
 } from "@t3tools/contracts";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import * as Data from "effect/Data";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
@@ -2126,3 +2135,80 @@ it.effect("denies a routed write when only the origin has source-control permiss
     }),
   ),
 );
+
+describe("scoped pull request refresh log and matching", () => {
+  const refA = {
+    projectId: ProjectId.make("project-a"),
+    host: "github.com",
+    repository: "acme/web",
+    number: 10,
+  };
+  const refB = {
+    projectId: ProjectId.make("project-b"),
+    host: "github.com",
+    repository: "acme/docs",
+    number: 20,
+  };
+
+  it("deduplicates quiet reconnect replays and falls back to unscoped on gaps or stream changes", () => {
+    let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
+    log = appendPullRequestRefreshLog(log, {
+      revision: 1,
+      streamId: "s1",
+      reason: "mutation",
+      scope: { projectId: refA.projectId, reference: refA },
+    });
+    const replayed = appendPullRequestRefreshLog(log, {
+      revision: 1,
+      streamId: "s1",
+      reason: "mutation",
+      scope: { projectId: refA.projectId, reference: refA },
+    });
+    expect(replayed).toBe(log);
+
+    const gapped = appendPullRequestRefreshLog(log, {
+      revision: 3,
+      streamId: "s1",
+      reason: "mutation",
+      scope: { projectId: refA.projectId, reference: refA },
+    });
+    expect(gapped.latestRevision).toBe(3);
+    expect(gapped.events[gapped.events.length - 1]?.scope).toBeUndefined();
+  });
+
+  it("matches scoped refresh events by ref, stack, list, and listStats", () => {
+    const mutationOnA = {
+      revision: 1,
+      reason: "mutation" as const,
+      scope: {
+        projectId: refA.projectId,
+        projectIds: [refA.projectId],
+        repositories: [{ host: "github.com", repository: "acme/web" }],
+        reference: refA,
+      },
+    };
+    expect(pullRequestRefreshMatchesRef(mutationOnA, refA, refA.projectId)).toBe(true);
+    expect(pullRequestRefreshMatchesRef(mutationOnA, refB, refB.projectId)).toBe(false);
+    expect(
+      pullRequestRefreshMatchesStack(mutationOnA, { ...refA, number: 11 }, refA.projectId),
+    ).toBe(true);
+    expect(pullRequestRefreshMatchesList(mutationOnA, { projectId: refA.projectId })).toBe(true);
+    expect(pullRequestRefreshMatchesList(mutationOnA, { projectId: refB.projectId })).toBe(false);
+    expect(pullRequestRefreshMatchesListStats(mutationOnA, { refs: [refA] })).toBe(true);
+    expect(pullRequestRefreshMatchesListStats(mutationOnA, { refs: [refB] })).toBe(false);
+
+    const plainTurn = {
+      revision: 2,
+      reason: "turn" as const,
+      scope: { projectId: refA.projectId, projectIds: [refA.projectId] },
+    };
+    expect(pullRequestRefreshMatchesList(plainTurn, { projectId: refA.projectId })).toBe(false);
+
+    const state1 = advanceScopedPullRequestRefreshState(
+      undefined,
+      appendPullRequestRefreshLog(EMPTY_PULL_REQUEST_REFRESH_LOG, mutationOnA),
+      (event) => pullRequestRefreshMatchesRef(event, refB, refB.projectId),
+    );
+    expect(state1.matchingRevision).toBe(0);
+  });
+});

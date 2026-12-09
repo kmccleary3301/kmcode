@@ -28,6 +28,7 @@ import {
   turnItemDiffStats,
   workEntryCoalesceCategory,
   workEntryDeviceOperation,
+  workEntryIsFoldableTrailingActivity,
   type DiffStats,
   type ToolCoalesceCategory,
   type ToolGroupSummaryKind,
@@ -1598,7 +1599,6 @@ function deriveTurnFolds(input: {
     anchorEntryId: string;
   }
   const groupsByRunId = new Map<RunId, TurnGroup>();
-  const runlessFailedKeys = new Set<RunId>();
 
   // Fold state is keyed by run, so each runless prompt lends its response a
   // stable key of its own. Decide per prompt, not per thread: a V1 thread's
@@ -1623,9 +1623,6 @@ function deriveTurnFolds(input: {
     const runId = timelineEntryFoldRunId(entry, runlessKey);
     if (!runId) {
       continue;
-    }
-    if (runId === runlessKey && timelineEntryFailedItem(entry) !== null) {
-      runlessFailedKeys.add(runId);
     }
     let group = groupsByRunId.get(runId);
     if (!group) {
@@ -1663,7 +1660,6 @@ function deriveTurnFolds(input: {
     if (
       input.unfoldedRunIds.has(runId) ||
       interruptedRunIds.has(runId) ||
-      runlessFailedKeys.has(runId) ||
       (input.runlessWorkActive && runId === runlessKey)
     ) {
       continue;
@@ -1748,9 +1744,7 @@ function deriveTurnFolds(input: {
       // Settled, successful work and passive events that land after the
       // answer (job notices, final plan or wait snapshots) fold with the turn.
       const isFoldableTrailingActivity =
-        (entry.kind === "work" &&
-          entry.entry.toolLifecycleStatus !== "inProgress" &&
-          !workEntryDisplayIndicatesToolFailure(entry.entry)) ||
+        (entry.kind === "work" && workEntryIsFoldableTrailingActivity(entry.entry)) ||
         (entry.kind === "event" &&
           !isOrchestrationV2WorkActive(entry.projectedItem.item.status) &&
           timelineEntryFailedItem(entry) === null);
@@ -1766,6 +1760,7 @@ function deriveTurnFolds(input: {
       ) {
         continue;
       }
+      if (timelineEntryFailedItem(entry) !== null) continue;
       if (entry.kind === "work" && entry.entry.itemType === "notification") continue;
       // A provider handoff marks who answers next; it is a boundary, not a step.
       if (entry.kind === "event" && entry.projectedItem.item.type === "handoff") continue;
@@ -2530,12 +2525,35 @@ export function deriveMessagesTimelineRows(input: {
           terminalAssistantMessageIds,
           latestRun: input.latestRun ?? null,
           runTimingsById: input.runTimingsById,
-          unfoldedRunIds: new Set([...activeVisualResponseRunIds, ...failedRunIds]),
+          unfoldedRunIds: activeVisualResponseRunIds,
           liveSubagentEntryIds,
           runlessWorkActive,
           liveChildEntryIds: activityDecisions.liveChildEntryIds,
           ...(input.activityGroups === undefined ? {} : { activityGroups: input.activityGroups }),
         });
+  const standaloneTrailingWorkEntryIds = new Set<string>();
+  for (const fold of foldsByAnchorEntryId.values()) {
+    // Non-foldable trailing work after a terminal assistant message stays standalone
+    // rather than coalescing into a collapsible group with settled work.
+    if (fold.runId === null) continue;
+    const runEntries = timelineEntries.filter(
+      (entry) => timelineEntryResponseRunId(entry) === fold.runId,
+    );
+    const terminalIdx = runEntries.findLastIndex(
+      (entry) => entry.kind === "message" && terminalAssistantMessageIds.has(entry.message.id),
+    );
+    if (terminalIdx < 0) continue;
+    for (let i = terminalIdx + 1; i < runEntries.length; i += 1) {
+      const entry = runEntries[i]!;
+      if (
+        entry.kind === "work" &&
+        entry.entry.sourceActivityKind !== "context-compaction" &&
+        !workEntryIsFoldableTrailingActivity(entry.entry)
+      ) {
+        standaloneTrailingWorkEntryIds.add(entry.id);
+      }
+    }
+  }
   // A reply kept visible above its terminal tail is an answer too: give it
   // the same metadata and copy affordance.
   const keptReplyMessageIds = new Set<string>();
@@ -3122,7 +3140,7 @@ export function deriveMessagesTimelineRows(input: {
       }
       if (
         isPendingApproval(timelineEntry.entry) ||
-        (timelineEntry.entry.runId != null && failedRunIds.has(timelineEntry.entry.runId)) ||
+        standaloneTrailingWorkEntryIds.has(timelineEntry.id) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
         timelineEntry.entry.tone === "error" ||
@@ -3169,6 +3187,7 @@ export function deriveMessagesTimelineRows(input: {
           !nextEntry ||
           nextEntry.kind !== "work" ||
           isPendingApproval(nextEntry.entry) ||
+          standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
           timelineEntryPlan(nextEntry) !== undefined ||
           nextEntry.entry.sourceActivityKind === "context-compaction" ||
           nextEntry.entry.tone === "error" ||
@@ -3196,7 +3215,10 @@ export function deriveMessagesTimelineRows(input: {
         cursor += 1;
       }
       const visibleGroupedEntries = groupedEntries.filter((entry) =>
-        workEntryIsVisibleInGroup(entry, workEntryIsInActiveRun(entry)),
+        workEntryIsVisibleInGroup(
+          entry,
+          workEntryIsInActiveRun(entry) || (entry.runId != null && failedRunIds.has(entry.runId)),
+        ),
       );
       if (visibleGroupedEntries.length > 0) {
         const activeInProgressToolEntries = visibleGroupedEntries.filter(workEntryIsInActiveRun);
@@ -3527,7 +3549,14 @@ export function deriveMessagesTimelineRows(input: {
   const setupOwnsWorkingSlot =
     !setupHandedOff &&
     (input.worktreeSetup?.phase === "running" || input.worktreeSetup?.phase === "done");
-  if (input.worktreeSetup && (!setupHandedOff || input.worktreeSetup.phase !== "running")) {
+  // A working row carries running background setup as a chip, so the card shows only without one.
+  const workingRowCarriesSetup =
+    nextRows.some((row) => row.kind === "working") ||
+    (hasActiveStatus && activityStatus !== null && activitySlotIndex === timelineEntries.length);
+  if (
+    input.worktreeSetup &&
+    (!setupHandedOff || input.worktreeSetup.phase !== "running" || !workingRowCarriesSetup)
+  ) {
     const setupRow = {
       kind: "worktree-setup",
       id: WORKTREE_SETUP_ROW_ID,

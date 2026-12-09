@@ -95,6 +95,32 @@ describe("restoring V2 settings", () => {
     );
   });
 
+  it("restores sidebar thread rows and font smoothing", async () => {
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      sidebarRowLayout: {
+        top: ["title"],
+        middle: [],
+        bottom: [],
+        hidden: ["branch", "diffStat", "time"],
+      },
+      fontSmoothing: false,
+    };
+    hooks.beginRender();
+    const restore = useSettingsRestore();
+
+    expect(restore.changedSettingLabels).toEqual(["Font smoothing", "Sidebar thread rows"]);
+    await restore.restoreDefaults();
+
+    expect(state.update).toHaveBeenCalledOnce();
+    expect(state.update.mock.calls[0]?.[0].sidebarRowLayout).toEqual(
+      DEFAULT_UNIFIED_SETTINGS.sidebarRowLayout,
+    );
+    expect(state.update.mock.calls[0]?.[0].fontSmoothing).toBe(
+      DEFAULT_UNIFIED_SETTINGS.fontSmoothing,
+    );
+  });
+
   it("does not reset settings after cancellation", async () => {
     state.settings = { ...DEFAULT_UNIFIED_SETTINGS, autoResumeLimitedThreads: true };
     state.confirm.mockResolvedValue(false);

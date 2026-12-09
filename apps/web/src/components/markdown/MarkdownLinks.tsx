@@ -1,5 +1,8 @@
 import { GlobeIcon } from "lucide-react";
-import { isMarkdownFileLinkLabel } from "@t3tools/client-runtime/markdown-links";
+import {
+  extractInlineCodeSpans,
+  isMarkdownFileLinkLabel,
+} from "@t3tools/client-runtime/markdown-links";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -243,20 +246,7 @@ export function buildFileLinkParentSuffixByPath(
   return suffixByPath;
 }
 
-const FENCED_CODE_SEGMENT_PATTERN = /(```[\s\S]*?(?:```|$))/;
-const INLINE_CODE_SPAN_PATTERN = /`([^`\n]+)`/g;
-
-export function extractInlineCodeSpans(text: string): string[] {
-  const spans: string[] = [];
-  const segments = text.split(FENCED_CODE_SEGMENT_PATTERN);
-  for (let index = 0; index < segments.length; index += 2) {
-    for (const match of (segments[index] ?? "").matchAll(INLINE_CODE_SPAN_PATTERN)) {
-      const span = match[1]?.trim();
-      if (span) spans.push(span);
-    }
-  }
-  return spans;
-}
+export { extractInlineCodeSpans };
 
 export function normalizeMarkdownLinkHrefKey(href: string): string {
   const normalizedHref = normalizeMarkdownLinkDestination(href);
@@ -748,6 +738,10 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
                   return;
                 }
                 handleOpenInFilePreview();
+              }}
+              onAuxClick={(event) => {
+                // Middle-clicking an <a> skips onClick and would open href as a broken app route.
+                if (event.button === 1) event.preventDefault();
               }}
               onContextMenu={handleContextMenu}
             >

@@ -8,6 +8,7 @@ import {
 import type {
   ChatAttachment as ContractChatAttachment,
   EnvironmentId,
+  KeybindingShortcut,
   MessageId,
   RunId,
   ThreadId,
@@ -29,7 +30,9 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { isImageAttachment, type ChatMessage } from "../../types";
 import { cn } from "~/lib/utils";
 import { ComposerBanner } from "./ComposerBanner";
+import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { Button } from "../ui/button";
+import { Kbd, KbdGroup } from "../ui/kbd";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 
 export interface EditQueuedRunRequest {
@@ -57,7 +60,7 @@ export function QueuedRunsControl({
   ...props
 }: {
   readonly ref?: Ref<QueuedRunsControlHandle>;
-  readonly steerShortcutLabel?: string | null;
+  readonly steerShortcut?: KeybindingShortcut | null;
   readonly editShortcutLabel?: string | null;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -70,6 +73,10 @@ export function QueuedRunsControl({
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
 }) {
+  const steerShortcutLabel = props.steerShortcut ? formatShortcutLabel(props.steerShortcut) : null;
+  const steerShortcutKeyParts = props.steerShortcut
+    ? formatShortcutKeyParts(props.steerShortcut)
+    : null;
   const projection = useThreadProjection(
     scopeThreadRef(props.environmentId, props.threadId),
   )?.projection;
@@ -238,8 +245,22 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !workflow?.canPromoteToSteer) return false;
-      if (!repeat && busyRunId === null) void steer(next.run.id);
+      if (!next) return optimisticQueued.length > 0;
+      // Keep the chord whenever a queued head exists, even if blocked or being edited,
+      // so it cannot fall through to submit the composer draft or insert a line break.
+      if (
+        next.run.id === props.editingRunId ||
+        (activeRun !== null && !workflow?.canPromoteToSteer)
+      ) {
+        return true;
+      }
+      if (!repeat && busyRunId === null) {
+        if (activeRun === null) {
+          void sendNow(next.run.id);
+        } else {
+          void steer(next.run.id);
+        }
+      }
       return true;
     },
     // Declines while a queued message is already being edited so the key keeps
@@ -439,10 +460,16 @@ export function QueuedRunsControl({
                       </span>
                     ) : null}
                     <Tooltip>
-                      <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+                      <TooltipTrigger
+                        render={<span dir="auto" className="min-w-0 flex-1 truncate text-start" />}
+                      >
                         {previewText}
                       </TooltipTrigger>
-                      <TooltipPopup side="top" className="max-w-96 break-words">
+                      <TooltipPopup
+                        side="top"
+                        dir="auto"
+                        className="max-w-96 break-words text-start"
+                      >
                         {previewText}
                       </TooltipPopup>
                     </Tooltip>
@@ -505,12 +532,29 @@ export function QueuedRunsControl({
                               >
                                 <SendHorizontalIcon />
                                 Send now
+                                {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                                  <span aria-hidden className="inline-flex pointer-coarse:hidden">
+                                    <KbdGroup>
+                                      {steerShortcutKeyParts.map((part, index) => (
+                                        <Kbd
+                                          key={
+                                            index === steerShortcutKeyParts.length - 1
+                                              ? "key"
+                                              : part
+                                          }
+                                        >
+                                          {part === "Enter" ? "\u21b5" : part}
+                                        </Kbd>
+                                      ))}
+                                    </KbdGroup>
+                                  </span>
+                                ) : null}
                               </Button>
                             </TooltipTrigger>
                             <TooltipPopup>
                               {queued.length > 1
-                                ? "Send this message now; the rest of the queue follows"
-                                : "Send this message now"}
+                                ? `Send this message now; the rest of the queue follows${item.serverIndex === 0 && steerShortcutLabel ? ` (${steerShortcutLabel})` : ""}`
+                                : `Send this message now${item.serverIndex === 0 && steerShortcutLabel ? ` (${steerShortcutLabel})` : ""}`}
                             </TooltipPopup>
                           </Tooltip>
                         ) : (
@@ -532,14 +576,31 @@ export function QueuedRunsControl({
                               >
                                 <CornerUpRightIcon />
                                 Steer
+                                {item.serverIndex === 0 && steerShortcutKeyParts ? (
+                                  <span aria-hidden className="inline-flex pointer-coarse:hidden">
+                                    <KbdGroup>
+                                      {steerShortcutKeyParts.map((part, index) => (
+                                        <Kbd
+                                          key={
+                                            index === steerShortcutKeyParts.length - 1
+                                              ? "key"
+                                              : part
+                                          }
+                                        >
+                                          {part === "Enter" ? "\u21b5" : part}
+                                        </Kbd>
+                                      ))}
+                                    </KbdGroup>
+                                  </span>
+                                ) : null}
                               </Button>
                             </TooltipTrigger>
                             <TooltipPopup>
                               {!workflow?.canPromoteToSteer
                                 ? "The active run cannot take a steer right now"
                                 : workflow.promoteSkipsCompaction
-                                  ? "Cancel compaction and send this message"
-                                  : `Send as a steer instead${item.serverIndex === 0 && props.steerShortcutLabel ? ` (${props.steerShortcutLabel})` : ""}`}
+                                  ? `Cancel compaction and send this message${item.serverIndex === 0 && steerShortcutLabel ? ` (${steerShortcutLabel})` : ""}`
+                                  : `Send as a steer instead${item.serverIndex === 0 && steerShortcutLabel ? ` (${steerShortcutLabel})` : ""}`}
                             </TooltipPopup>
                           </Tooltip>
                         )}

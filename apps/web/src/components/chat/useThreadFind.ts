@@ -2,6 +2,7 @@ import type { ThreadFindInlineSkill } from "@t3tools/shared/paletteSearch";
 import type {
   OrchestrationV2ThreadProjection,
   OrchestrationV2SearchThreadResult,
+  ProviderInstanceId,
   ScopedThreadRef,
 } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
@@ -10,6 +11,7 @@ import { orchestrationEnvironment } from "~/state/orchestration";
 import { useEnvironmentQuery } from "~/state/query";
 import { useDebouncedValue } from "~/state/queries";
 import {
+  buildThreadFindInput,
   type ThreadFindPositionReader,
   type ThreadFindStart,
   stepThreadFindIndex,
@@ -58,17 +60,25 @@ export function useThreadFind({
   thread,
   enabled,
   progressive = false,
+  serverSkills = false,
+  providerInstanceId = null,
   skills = EMPTY_SKILLS,
   content,
 }: {
   thread: ScopedThreadRef | null;
   enabled: boolean;
   progressive?: boolean;
+  serverSkills?: boolean;
+  providerInstanceId?: ProviderInstanceId | null;
   skills?: readonly ThreadFindInlineSkill[];
   content: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "runs"> | undefined;
 }) {
   const findPositionReaderRef = useRef<ThreadFindPositionReader | null>(null);
+  const skillsKey = serverSkills
+    ? skills.map(({ name, displayName }) => `${name}\0${displayName ?? ""}`).join("\n")
+    : "";
   const lastContentRef = useRef(content);
+  const lastSkillsKeyRef = useRef(skillsKey);
   const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const refreshAfterSearchRef = useRef(false);
   const threadKey = thread ? scopedThreadKey(thread) : null;
@@ -149,6 +159,8 @@ export function useThreadFind({
     state.requestId,
     state.start,
     skills,
+    serverSkills,
+    providerInstanceId,
     progressive,
   );
   const status: "loading" | "error" | null = remote.error
@@ -275,14 +287,17 @@ export function useThreadFind({
     if (!remote.error) refreshLiveResultsRef.current();
   }, [remote.isPending, remote.error]);
   useEffect(() => {
-    if (lastContentRef.current === content) return;
+    const contentChanged = lastContentRef.current !== content;
+    const skillsChanged = serverSkills && lastSkillsKeyRef.current !== skillsKey;
+    if (!contentChanged && !skillsChanged) return;
     lastContentRef.current = content;
+    lastSkillsKeyRef.current = skillsKey;
     if (!isOpen || !state.query.trim() || refreshTimerRef.current !== null) return;
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       refreshLiveResultsRef.current();
     }, 300);
-  }, [content, isOpen, state.query]);
+  }, [content, isOpen, serverSkills, skillsKey, state.query]);
   useEffect(() => {
     if (!isOpen || threadKey === null || !state.query.trim()) return;
     return () => {
@@ -363,11 +378,13 @@ function useServerResults(
   navigationId: number,
   start: ThreadFindStart | undefined,
   skills: readonly ThreadFindInlineSkill[],
+  serverSkills: boolean,
+  providerInstanceId: ProviderInstanceId | null,
   progressive: boolean,
 ) {
   const skillLabels = useMemo(
-    () => skills.map(({ name, displayName }) => ({ name, displayName })),
-    [skills],
+    () => (serverSkills ? null : skills.map(({ name, displayName }) => ({ name, displayName }))),
+    [serverSkills, skills],
   );
   const normalizedQuery = query.trim();
   const debouncedQuery = useDebouncedValue(normalizedQuery, 100);
@@ -380,13 +397,15 @@ function useServerResults(
             ? orchestrationEnvironment.threadFindProgressive
             : orchestrationEnvironment.threadFind)({
             environmentId,
-            input: {
+            input: buildThreadFindInput({
               threadId,
               query: debouncedQuery,
-              ...(start ? { start } : {}),
-              ...(offset !== 0 ? { offset } : {}),
-              skills: skillLabels,
-            },
+              start,
+              offset,
+              skills: skillLabels ?? EMPTY_SKILLS,
+              serverSkills,
+              providerInstanceId,
+            }),
           })
         : null,
     [
@@ -397,12 +416,19 @@ function useServerResults(
       start,
       offset,
       skillLabels,
+      serverSkills,
+      providerInstanceId,
       progressive,
     ],
   );
   const result = useEnvironmentQuery(atom);
   const key = thread
-    ? JSON.stringify([thread.environmentId, thread.threadId, normalizedQuery, skillLabels])
+    ? JSON.stringify([
+        thread.environmentId,
+        thread.threadId,
+        normalizedQuery,
+        serverSkills ? providerInstanceId : skillLabels,
+      ])
     : null;
   const [previous, setPrevious] = useState({
     key,

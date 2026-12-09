@@ -22,6 +22,7 @@ import {
   delegatedTaskProgress,
   subagentResultForRun,
   makeSubagentConversationArtifacts,
+  subagentThreadTitle,
 } from "./SubagentProjection.ts";
 
 import { emptyProjection, layerMemory, ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -75,6 +76,15 @@ function makeParentThread(): OrchestrationV2AppThread {
     historyOrigin: "v1_import",
   };
 }
+
+it("truncates long subagent titles at a grapheme boundary", () => {
+  const title = subagentThreadTitle({
+    parentTitle: "Parent",
+    prompt: `${"a".repeat(67)}\u{1F1FA}\u{1F1F8} and more prompt text`,
+    ordinal: 1,
+  });
+  assert.strictEqual(title, `${"a".repeat(67)}...`);
+});
 
 it("does not inherit parent snooze or settlement protection", () => {
   const parentThread = { ...makeParentThread(), autoSettleDisabledAt: parentCreatedAt };

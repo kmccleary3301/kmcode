@@ -6,6 +6,7 @@ import { isVideoAttachment, videoMimeType } from "../../types";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
+  clipboardImageNotReady,
   composerOtherFilesForPresentation,
   fileAttachmentCapabilityBlockReason,
   fileAttachmentStagingLimit,
@@ -66,6 +67,54 @@ describe("composer attachment files", () => {
       shouldHandleComposerAttachmentPaste({
         files: [file],
         plainText: "Copied text",
+      }),
+    ).toBe(false);
+  });
+
+  it("claims Finder-copied generic files when clipboard text only lists their file names", () => {
+    const first = new File(["a"], "report.pdf", { type: "application/pdf" });
+    const second = new File(["b"], "notes.txt", { type: "text/plain" });
+
+    expect(
+      shouldHandleComposerAttachmentPaste({
+        files: [first, second],
+        plainText: "report.pdf\nnotes.txt",
+      }),
+    ).toBe(true);
+    expect(
+      shouldHandleComposerAttachmentPaste({
+        files: [first],
+        plainText: "/Users/kyle/Downloads/report.pdf",
+      }),
+    ).toBe(false);
+  });
+
+  it("detects unready Universal Clipboard images when no file or prose text is present", () => {
+    expect(
+      clipboardImageNotReady({ types: ["Files"], files: [], folders: [], unreadyImages: 1 }),
+    ).toBe(true);
+    expect(
+      clipboardImageNotReady({
+        types: ["Files"],
+        files: [new File([], "photo.png", { type: "image/png" })],
+        folders: [],
+        unreadyImages: 0,
+      }),
+    ).toBe(true);
+    expect(
+      clipboardImageNotReady({
+        types: ["Files", "text/plain"],
+        files: [],
+        folders: [],
+        unreadyImages: 1,
+      }),
+    ).toBe(false);
+    expect(
+      clipboardImageNotReady({
+        types: ["Files"],
+        files: [new File(["img"], "photo.png", { type: "image/png" })],
+        folders: [],
+        unreadyImages: 1,
       }),
     ).toBe(false);
   });

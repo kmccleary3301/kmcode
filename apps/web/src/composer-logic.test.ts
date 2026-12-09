@@ -266,11 +266,30 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isMobileViewport: true },
+    { event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
+  });
+
+  it("lets Ctrl+Enter submit the composer when no queued message consumes thread.steerQueuedMessage", () => {
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "MacIntel",
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("foreground");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "Linux",
+        isRunning: true,
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("alternate");
   });
 });
 
@@ -880,7 +899,10 @@ describe("parseComposerGoalCommand", () => {
       kind: "set",
       objective: "Ship the\nrelease",
     });
-    expect(parseComposerGoalCommand("/goal Ship it")).toEqual({ kind: "set", objective: "Ship it" });
+    expect(parseComposerGoalCommand("/goal Ship it")).toEqual({
+      kind: "set",
+      objective: "Ship it",
+    });
   });
 
   it("has nothing to set until `/goal set` gets an objective", () => {

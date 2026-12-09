@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 import {
   makeWorkspaceFileDropHandlers,
+  splitTransferredFiles,
   type WorkspaceFileDragEvent,
   type WorkspaceFileDropHost,
 } from "./workspaceFileDrop";
@@ -130,5 +131,21 @@ describe("makeWorkspaceFileDropHandlers", () => {
 
     expect(addFiles).toHaveBeenCalledWith([file]);
     expect(addFolders).not.toHaveBeenCalled();
+  });
+
+  it("counts unready image items when getAsFile returns null", () => {
+    const result = splitTransferredFiles({
+      files: [],
+      items: [
+        {
+          kind: "file",
+          type: "image/png",
+          getAsFile: () => null,
+          webkitGetAsEntry: () => null,
+        },
+      ],
+    });
+
+    expect(result).toEqual({ files: [], folders: [], unreadyImages: 1 });
   });
 });

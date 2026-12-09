@@ -17,6 +17,7 @@ import {
   threadRelationshipRowStatus,
   orderWebThreadLineageRows,
   resolveMergeBackTargetThreadId,
+  selectLatestSubagentsByChildThread,
   type ThreadRelationshipEdge,
   type ThreadRelationshipWalkRow,
 } from "@t3tools/client-runtime/state/thread-relationships";
@@ -275,10 +276,9 @@ export function ThreadRelationshipsPanel(props: {
   const subagentsByThreadId = useMemo(
     () =>
       new Map(
-        (projection?.subagents ?? [])
-          .filter((subagent) => subagent.childThreadId !== null)
-          .map((subagent) => [
-            subagent.childThreadId,
+        [...selectLatestSubagentsByChildThread(projection?.subagents ?? []).entries()].map(
+          ([childThreadId, subagent]) => [
+            childThreadId,
             {
               ...projectedSubagentsToRuntime([subagent])[0]!,
               task: subagent,
@@ -286,7 +286,8 @@ export function ThreadRelationshipsPanel(props: {
               providerInstanceId: subagent.providerInstanceId,
               origin: subagent.origin,
             },
-          ]),
+          ],
+        ),
       ),
     [projection?.subagents],
   );
@@ -562,13 +563,15 @@ export function ThreadRelationshipsPanel(props: {
                 title: node?.thread?.title ?? agent?.title ?? threadId,
                 isSubagent,
               });
-              const provider = providers?.find(
-                (entry) =>
-                  entry.instanceId ===
-                  (agent?.providerInstanceId ?? node?.thread?.providerInstanceId),
-              );
-              const providerDriver = agent?.driver ?? provider?.driver;
-              const project = projects.find((project) => project.id === node?.thread?.projectId);
+              const childSelection =
+                agent?.origin === "app_owned" ? childThread?.modelSelection : undefined;
+              const providerInstanceId =
+                childSelection?.instanceId ??
+                agent?.providerInstanceId ??
+                childThread?.providerInstanceId;
+              const provider = providers?.find((entry) => entry.instanceId === providerInstanceId);
+              const providerDriver = provider?.driver ?? agent?.driver;
+              const project = projects.find((project) => project.id === childThread?.projectId);
               const relationshipHint = node?.missing
                 ? "This related thread is unavailable"
                 : `Open ${relationship.toLowerCase()} in this chat`;
@@ -576,8 +579,8 @@ export function ThreadRelationshipsPanel(props: {
               const relationshipTooltip = agent ? (
                 <SubagentTooltipContent
                   title={threadTitle}
-                  model={agent.model}
-                  providerInstanceId={agent.providerInstanceId}
+                  model={childSelection?.model ?? agent.model}
+                  providerInstanceId={childSelection?.instanceId ?? agent.providerInstanceId}
                   origin={agent.origin}
                   provider={provider}
                   providers={providers}

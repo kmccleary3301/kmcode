@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  extractInlineCodeSpans,
+  extractMarkdownLinkHrefs,
   fileBasename,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
@@ -218,5 +220,41 @@ describe("workspaceRelativeFilePath", () => {
     ["/repo/project/a.ts", undefined, null],
   ])("relates %s to %s", (path, workspaceRoot, relativePath) => {
     expect(workspaceRelativeFilePath(path, workspaceRoot)).toBe(relativePath);
+  });
+});
+
+describe("sandbox links and #L ranges (#48827, #47900)", () => {
+  it("resolves sandbox links with and without leading slash before Windows drives", () => {
+    const expected = { path: "C:/t3-repro/sandbox-link-probe.md" };
+    expect(parseMarkdownFileLink("sandbox:/C:/t3-repro/sandbox-link-probe.md")).toEqual(expected);
+    expect(parseMarkdownFileLink("sandbox:C:/t3-repro/sandbox-link-probe.md")).toEqual(expected);
+    expect(parseMarkdownFileLink("sandbox:/Users/me/app.ts#L10-L20")).toEqual({
+      path: "/Users/me/app.ts",
+      line: 10,
+    });
+  });
+});
+
+describe("extractMarkdownLinkHrefs and extractInlineCodeSpans (#47871, #49027, #49229, #49310, #50468, #50882)", () => {
+  it("ignores backticks in link titles and inline code inside link/image labels", () => {
+    expect(
+      extractInlineCodeSpans(
+        '[a](a/index.ts "see `b/index.ts`") and [`c/index.ts`](c/index.ts) and ![`d/index.ts`](d/img.png) and `e/index.ts`',
+      ),
+    ).toEqual(["e/index.ts"]);
+  });
+
+  it("ignores phantom links inside image labels, across headings, and above rules or underlines", () => {
+    expect(extractMarkdownLinkHrefs("![see [a](a/index.ts)](img.png)")).toEqual(["img.png"]);
+    expect(extractMarkdownLinkHrefs("[a\n# heading\n](a/index.ts)")).toEqual([]);
+    expect(extractMarkdownLinkHrefs("[a\n---\n](a/index.ts)")).toEqual([]);
+    expect(extractMarkdownLinkHrefs("[a\n===\n](a/index.ts)")).toEqual([]);
+  });
+
+  it("handles control whitespace in link destinations and unmatched backticks across list items", () => {
+    expect(extractMarkdownLinkHrefs("[a](\fa/index.ts)")).toEqual(["a/index.ts"]);
+    expect(extractMarkdownLinkHrefs("- unmatched ` backtick\n- [b](b/index.ts)")).toEqual([
+      "b/index.ts",
+    ]);
   });
 });

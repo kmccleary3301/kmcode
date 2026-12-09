@@ -149,4 +149,59 @@ describe("a highlighter that fails to load", () => {
 
     await expect(repainted).resolves.toBeUndefined();
   });
+
+  it("keeps colors when a fresh EditorState holds an already highlighted fence", async () => {
+    vi.mocked(getSyntaxHighlighterPromise).mockResolvedValue(fakeHighlighter(() => "#00aa00"));
+    const editor = new Editor({
+      extensions: [
+        StarterKit.configure({ codeBlock: false, trailingNode: false }),
+        ComposerCodeBlockExtension,
+        composerCodeBlockHighlight({ resolveTheme: () => THEME }),
+      ],
+      content: {
+        type: "doc",
+        content: [
+          {
+            type: "codeBlock",
+            attrs: { language: "ts" },
+            content: [{ type: "text", text: "x = 1" }],
+          },
+        ],
+      },
+    });
+    vi.stubGlobal("document", { documentElement: {} });
+    vi.stubGlobal(
+      "MutationObserver",
+      class {
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const plugin = editor.extensionManager.plugins.find((candidate) =>
+      (candidate as unknown as { key: string }).key.startsWith("composerCodeBlockHighlight"),
+    )!;
+    let currentState = editor.state;
+    const repainted = new Promise<void>((resolve) => {
+      const view = {
+        get state() {
+          return currentState;
+        },
+        dispatch(tr: Parameters<EditorView["dispatch"]>[0]) {
+          currentState = currentState.apply(tr);
+          resolve();
+        },
+      } as unknown as EditorView;
+      plugin.spec.view?.(view);
+    });
+    await repainted;
+    const freshState = currentState.reconfigure({ plugins: [plugin] });
+    const swappedState = (
+      currentState.constructor as typeof import("@tiptap/pm/state").EditorState
+    ).create({
+      doc: freshState.doc,
+      plugins: [plugin],
+    });
+    const decorations = plugin.getState(swappedState) as import("@tiptap/pm/view").DecorationSet;
+    expect(decorations.find().length).toBeGreaterThan(0);
+  });
 });

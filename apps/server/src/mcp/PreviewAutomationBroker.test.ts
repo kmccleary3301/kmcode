@@ -514,6 +514,9 @@ it.effect.each([
   ),
 );
 
+const reasonPrefix = `Error: ${"a".repeat(492)}`;
+const longReason = `${reasonPrefix}😀\n    at <anonymous>:1:7`;
+
 it.effect.each([
   {
     clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -530,32 +533,42 @@ it.effect.each([
     shown: true,
     message: new PreviewBrowserRootError().message,
   },
-])("preserves server browser failure guidance ($clientId)", ({ clientId, shown, message }) =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const broker = yield* makeBroker;
-      const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
-      yield* Stream.runForEach(requests, (request) =>
-        broker.respond({
-          clientId,
-          connectionId: request.connectionId,
-          requestId: request.requestId,
-          ok: false,
-          error: {
-            _tag: "PreviewAutomationExecutionError",
-            message,
-          },
-        }),
-      ).pipe(Effect.forkScoped);
-      yield* Effect.yieldNow;
-      const error = yield* broker
-        .invoke<void>({ scope, operation: "open", input: {} })
-        .pipe(Effect.flip);
-      expect(error._tag).toBe("PreviewAutomationExecutionError");
-      // A desktop or other remote host's text stays out of the agent's context.
-      expect(error.message.includes(message)).toBe(shown);
-    }),
-  ),
+  {
+    clientId: SERVER_BROWSER_AUTOMATION_CLIENT_ID,
+    shown: true,
+    message: longReason,
+    displayedReason: reasonPrefix,
+  },
+])(
+  "preserves server browser failure guidance ($clientId)",
+  ({ clientId, shown, message, displayedReason }) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const broker = yield* makeBroker;
+        const requests = requestsFrom(yield* broker.connect(makeHost({ clientId })));
+        yield* Stream.runForEach(requests, (request) =>
+          broker.respond({
+            clientId,
+            connectionId: request.connectionId,
+            requestId: request.requestId,
+            ok: false,
+            error: {
+              _tag: "PreviewAutomationExecutionError",
+              message,
+            },
+          }),
+        ).pipe(Effect.forkScoped);
+        yield* Effect.yieldNow;
+        const error = yield* broker
+          .invoke<void>({ scope, operation: "open", input: {} })
+          .pipe(Effect.flip);
+        expect(error._tag).toBe("PreviewAutomationExecutionError");
+        expect(error.message.isWellFormed()).toBe(true);
+        // A desktop or other remote host's text stays out of the agent's context.
+        expect(error.message.includes(displayedReason ?? message)).toBe(shown);
+        if (displayedReason !== undefined) expect(error).toMatchObject({ reason: displayedReason });
+      }),
+    ),
 );
 
 it.effect("distinguishes malformed remote failures", () =>

@@ -43,6 +43,16 @@ export interface SearchRange {
 const fieldCache = new Map<string, SearchField>();
 const FIELD_CACHE_LIMIT = 100_000;
 
+// Letters with a stroke or no dot do not decompose, so NFKD leaves them; each has one plain look-alike.
+const STROKE_LETTERS: Readonly<Record<string, string>> = {
+  ł: "l",
+  ø: "o",
+  đ: "d",
+  ð: "d",
+  ħ: "h",
+  ı: "i",
+};
+
 function foldCharacter(character: string): string {
   // A typed straight apostrophe finds a curly one: iOS keyboards type "’".
   return character
@@ -50,7 +60,8 @@ function foldCharacter(character: string): string {
     .replace(COMBINING_MARKS, "")
     .toLowerCase()
     .replace("ς", "σ")
-    .replace(/[‘’]/, "'");
+    .replace(/[‘’]/, "'")
+    .replace(/[łøđðħı]/, (letter) => STROKE_LETTERS[letter]!);
 }
 
 /**
@@ -446,6 +457,14 @@ function matchSearchFields(
 const MESSAGE_TOKEN_MIN_LENGTH = 3;
 
 /**
+ * The separate accents the server's index (SQLite's `remove_diacritics 1`) drops. Search
+ * reads any run of them as part of the letter before it: "resume" in "re\u0301sume\u0301".
+ * The index keeps other marks, so a word holding one inside is never a hit.
+ */
+export const INDEX_DROPPED_ACCENTS =
+  "\u0300\u0301\u0302\u0303\u0304\u0306\u0307\u0308\u0309\u030a\u030b\u030c\u030f\u0311\u031b\u0323\u0324\u0325\u0326\u0327\u0328\u032d\u032e\u0330\u0331";
+
+/**
  * Message search tokens, lowercased and NFC-composed but not stripped of
  * accents: the server's index folds Latin accents itself, and stripping marks
  * would break Korean and Japanese text. Every `long` token must appear in a
@@ -481,16 +500,27 @@ export function messageSearchTokens(query: string): {
  * Matches the query's words side by side as whole words, as typed, whatever
  * whitespace is between them and ignoring case; null for a single word.
  */
+/** The most decomposed accents on the last letter of a phrase's word: "ệ" is two. */
+export const PHRASE_WORD_ACCENTS = 3;
+const COMBINING_ACCENT = /\p{M}/u;
+const PHRASE_BETWEEN_ACCENTS = `(?:(?<=[\\p{L}\\p{N}])${COMBINING_ACCENT.source}{1,${PHRASE_WORD_ACCENTS}})?`;
+const DROPPED_ACCENT = new RegExp(`[${INDEX_DROPPED_ACCENTS}]`);
+const PHRASE_INSIDE_ACCENTS = `(?:(?<=[\\p{L}\\p{N}])${DROPPED_ACCENT.source}+)?`;
+
+function accentedWordPattern(word: string): string {
+  return Array.from(word, (character) => character.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(
+    PHRASE_INSIDE_ACCENTS,
+  );
+}
+
 export function messagePhrase(query: string): RegExp | null {
   const { words } = messageSearchTokens(query);
-  return words.length > 1
-    ? new RegExp(
-        `(?<![\\p{L}\\p{N}])${words
-          .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
-          .join("\\s+")}(?![\\p{L}\\p{N}])`,
-        "iu",
-      )
-    : null;
+  if (words.length < 2 || words.some((word) => word.length === 0)) return null;
+  const escaped = words.map(accentedWordPattern);
+  return new RegExp(
+    `(?<![\\p{L}\\p{N}])${escaped.join(`${PHRASE_BETWEEN_ACCENTS}\\s+`)}${PHRASE_BETWEEN_ACCENTS}(?!${COMBINING_ACCENT.source}*[\\p{L}\\p{N}])`,
+    "iu",
+  );
 }
 
 // Words written together, as typed, rank above the same words apart, as in
@@ -742,8 +772,9 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** Both activity recency and open counts halve every two weeks. */
 export const SEARCH_RECENCY_HALF_LIFE_MS = 14 * DAY_MS;
 /**
- * Opens closer together than this count once, so flipping between threads is
- * not frequency. Clients skip sending them.
+ * Opens closer together than this count once toward `score`, so flipping
+ * between threads is not frequency. `openedAt` still advances so recency
+ * survives reloads and syncs across devices.
  */
 export const THREAD_OPEN_DEDUPE_MS = 10 * 60 * 1000;
 const THREAD_SEARCH_PICK_LIMIT = 3;
@@ -785,11 +816,19 @@ export function recordThreadOpen(
         THREAD_SEARCH_PICK_LIMIT,
       )
     : earlier;
-  if (previous !== null && at - previous.openedAt < THREAD_OPEN_DEDUPE_MS) {
-    return { ...previous, picks };
+  const openedAt = previous === null ? at : Math.max(previous.openedAt, at);
+  const lastScoredAt = previous === null ? null : (previous.scoredAt ?? previous.openedAt);
+  if (previous !== null && lastScoredAt !== null && at - lastScoredAt < THREAD_OPEN_DEDUPE_MS) {
+    return {
+      ...previous,
+      openedAt,
+      ...(lastScoredAt !== openedAt ? { scoredAt: lastScoredAt } : {}),
+      picks,
+    };
   }
-  const score = previous === null ? 1 : previous.score * decay(at - previous.openedAt) + 1;
-  return { openedAt: at, score, picks };
+  const score =
+    previous === null || lastScoredAt === null ? 1 : previous.score * decay(at - lastScoredAt) + 1;
+  return { openedAt, ...(at !== openedAt ? { scoredAt: at } : {}), score, picks };
 }
 
 export interface ThreadSearchSubject {
@@ -809,20 +848,36 @@ export interface ThreadSearchSubject {
   /** Latest user activity, in epoch ms. */
   readonly activityAt: number | null;
   readonly opens?: ThreadOpenStats | null;
+  /** True for agent/system-created threads the user never opened or wrote in. */
+  readonly untouchedAutomated?: boolean;
+  /** Active and pinned threads break ties ahead of settled ones. */
+  readonly settled?: boolean;
+  readonly pinned?: boolean;
 }
 
 // Use reorders matches of about the same quality but never turns a mid-word
 // hit on a busy thread into a better result than a whole word on a quiet one.
 const USE_BOOST_LIMIT = 2.5;
+const UNTOUCHED_AUTOMATED_BOOST = 0.65;
+const PINNED_BOOST = 0.15;
+const SETTLED_PENALTY = 0.15;
 
 /**
  * How much use lifts a thread: 1 for a stale, never-opened thread, about 2 for
- * one active today, and up to 2.5 for threads opened often.
+ * one active today, and up to 2.5 for threads opened often. Untouched agent or
+ * scheduled threads stay below human-engaged threads.
  */
 function threadUsageBoost(thread: ThreadSearchSubject, now: number): number {
+  if (thread.untouchedAutomated === true) {
+    return UNTOUCHED_AUTOMATED_BOOST;
+  }
   const recency = thread.activityAt === null ? 0 : decay(now - thread.activityAt);
-  const opens = thread.opens ? thread.opens.score * decay(now - thread.opens.openedAt) : 0;
-  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens));
+  const opens = thread.opens
+    ? thread.opens.score * decay(now - (thread.opens.scoredAt ?? thread.opens.openedAt))
+    : 0;
+  const lifecycle =
+    (thread.pinned === true ? PINNED_BOOST : 0) - (thread.settled === true ? SETTLED_PENALTY : 0);
+  return Math.min(USE_BOOST_LIMIT, 1 + recency + 0.5 * Math.log2(1 + opens) + lifecycle);
 }
 
 const REFERENCE_PREFIX_MIN = 8;
@@ -1059,8 +1114,11 @@ function messageMatchWeight(hits: number): number {
  * message. With `withoutTitleMatches`, threads that match by title are left
  * out: a palette lists them above, so they must not use up message rows.
  */
+const USER_MESSAGE_SOURCE_BOOST = 1.35;
+
 export function rankMessageMatches<
   T extends {
+    readonly source?: "user" | "assistant";
     readonly quality?: number;
     readonly hits?: number;
     readonly messageCreatedAt?: string | null;
@@ -1084,13 +1142,14 @@ export function rankMessageMatches<
       }
       // Older servers send no quality; their matches count as words.
       const quality = match.quality ?? 1;
+      const sourceBoost = match.source === "user" ? USER_MESSAGE_SOURCE_BOOST : 1;
       return [
         {
           match,
           quality,
           pickedAt:
             options?.picks === false ? 0 : (activePick(subject, normalizedQuery, now)?.at ?? 0),
-          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now),
+          score: messageMatchWeight(match.hits ?? 1) * threadUsageBoost(subject, now) * sourceBoost,
         },
       ];
     })
@@ -1274,3 +1333,27 @@ export {
   THREAD_FIND_BLOCK_TAGS,
 } from "./threadFindText.ts";
 export type { ThreadFindInlineSkill } from "./threadFindText.ts";
+
+/**
+ * Searchable suffix of a workspace path: strips home-directory prefixes like
+ * `/Users/name`, `/home/name`, `/var/home/name`, `/mnt/c/Users/name`, `/root`,
+ * or `C:\Users\name` so OS usernames do not match every project.
+ */
+export function projectSearchPathTerm(workspaceRoot: string): string {
+  const normalized = workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+  const withoutDrive = normalized.replace(/^[A-Za-z]:/, "");
+  const segments = withoutDrive.split("/").filter((segment) => segment.length > 0);
+  if (segments.length === 0) return "";
+  const lower = segments.map((segment) => segment.toLowerCase());
+  let start = 0;
+  if (lower[0] === "users" || lower[0] === "home") {
+    start = Math.min(2, segments.length);
+  } else if (lower[0] === "root") {
+    start = 1;
+  } else if (lower[0] === "var" && lower[1] === "home") {
+    start = Math.min(3, segments.length);
+  } else if (lower[0] === "mnt" && (lower[1]?.length ?? 0) === 1 && lower[2] === "users") {
+    start = Math.min(4, segments.length);
+  }
+  return segments.slice(start).join("/");
+}

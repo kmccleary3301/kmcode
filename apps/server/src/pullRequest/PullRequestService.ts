@@ -3138,7 +3138,13 @@ export const make = Effect.gen(function* () {
       if (mode === "reuse") return Effect.succeed(snapshot.value);
       return revalidate(read(key, effect)).pipe(Effect.as(snapshot.value));
     };
-    return { peek: (key: string) => held.get(key)?.value, read, record, serveHeld };
+    return {
+      peek: (key: string) => held.get(key)?.value,
+      read,
+      record,
+      serveHeld,
+      clear: () => held.clear(),
+    };
   };
   const lastGoodSummary = makeLastGoodRead<PullRequestSummary>(DETAIL_CACHE_CAPACITY);
   const lastGoodDetail = makeLastGoodRead<PullRequestDetail>(DETAIL_CACHE_CAPACITY);
@@ -4263,6 +4269,9 @@ export const make = Effect.gen(function* () {
       return;
     }
     yield* Cache.invalidateAll(traceCache);
+    yield* readCache.invalidate(EVERY_READ_SCOPE);
+    lastGoodSummary.clear();
+    lastGoodDetail.clear();
     yield* forgetProviderReads();
     listingsEpoch = ++epochCounter;
     everyFileRevisionEpoch = ++epochCounter;

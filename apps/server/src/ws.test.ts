@@ -250,6 +250,28 @@ it.effect("recovers a reveal kind whose real probe outlasts the config timeout",
   }).pipe(Effect.scoped),
 );
 
+it.effect("delivers a scratch root once a slow startup Git check recovers", () =>
+  Effect.gen(function* () {
+    const gitAnswers = yield* Deferred.make<void>();
+    const lateFiber = yield* withLateEditorConfig(
+      snapshotConfig({ availableEditors: [] }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+      },
+      Deferred.await(gitAnswers).pipe(Effect.as(Option.some("/t3/scratch"))),
+    ).pipe(Stream.runCollect, Effect.forkChild);
+
+    yield* Deferred.succeed(gitAnswers, undefined);
+    const [recovered] = Array.from(yield* Fiber.join(lateFiber));
+    assert.equal(recovered?.type, "snapshot");
+    if (recovered?.type === "snapshot") {
+      assert.equal(recovered.config.scratchWorkspaceRoot, "/t3/scratch");
+    }
+  }),
+);
+
 it.effect("streams thread live items while registering a viewer for the stream lifetime", () =>
   Effect.gen(function* () {
     const threadId = ThreadId.make("thread-live-overlay-test");

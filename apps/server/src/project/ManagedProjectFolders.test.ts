@@ -1,14 +1,17 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { CommandId, GitCommandError, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflow from "../git/GitWorkflowService.ts";
@@ -58,6 +61,7 @@ const layerRealGit = GitVcsDriver.layer.pipe(Layer.provide(VcsProcess.layer));
 interface HarnessOptions {
   /** A git driver for failures real git cannot produce on demand. */
   readonly git?: Layer.Layer<GitVcsDriver.GitVcsDriver>;
+  readonly gitWorkflow?: Layer.Layer<GitWorkflow.GitWorkflowService>;
   /** Wraps the real ProjectService, for failures it cannot produce on demand. */
   readonly projects?: (
     real: ProjectService.ProjectService["Service"],
@@ -81,7 +85,7 @@ const layer = (baseDir: string, options?: HarnessOptions) =>
     Layer.provideMerge(RuntimeLayer.layerProjectService),
     Layer.provideMerge(layerEnrichment),
     Layer.provideMerge(WorkspacePaths.layer),
-    Layer.provideMerge(layerGitWorkflow),
+    Layer.provideMerge(options?.gitWorkflow ?? layerGitWorkflow),
     Layer.provideMerge(options?.git ?? layerRealGit),
     Layer.provideMerge(SqlitePersistence.layerMemory),
     Layer.provideMerge(ServerConfig.layerTest(baseDir, baseDir)),
@@ -569,4 +573,126 @@ it.effect("removes the folder when the repository cannot be made", () =>
       }),
     },
   ),
+);
+
+it.effect("waits out failed Git checks until Git answers", () =>
+  Effect.gen(function* () {
+    const secondCheckFailed = yield* Deferred.make<void>();
+    let calls = 0;
+    const slowGitWorkflow = Layer.mock(GitWorkflow.GitWorkflowService)({
+      isRepository: () =>
+        Effect.suspend(() =>
+          ++calls > 2
+            ? Effect.succeed(false)
+            : Effect.fail(
+                new GitCommandError({
+                  operation: "isRepository",
+                  command: "git",
+                  cwd: ".",
+                  detail: "timed out",
+                }),
+              ).pipe(
+                Effect.ensuring(
+                  calls === 2 ? Deferred.succeed(secondCheckFailed, undefined) : Effect.void,
+                ),
+              ),
+        ),
+    });
+    yield* withScratch(
+      ({ baseDir }) =>
+        Effect.gen(function* () {
+          const path = yield* Path.Path;
+          const scratch = yield* ManagedProjectFolders.ManagedProjectFolders;
+          assert.isTrue(Option.isNone(yield* scratch.scratchRoot));
+          const settled = yield* Effect.forkChild(scratch.settledScratchRoot);
+          yield* Deferred.await(secondCheckFailed);
+          yield* TestClock.adjust("1 second");
+          assert.deepEqual(
+            yield* Fiber.join(settled),
+            Option.some(path.resolve(baseDir, "scratch")),
+          );
+        }),
+      { gitWorkflow: slowGitWorkflow },
+    );
+  }),
+);
+
+it.effect(
+  "removes an unowned named project folder on interrupt before commit so retry reuses the slug",
+  () =>
+    Effect.gen(function* () {
+      const entered = yield* Deferred.make<void>();
+      let attempts = 0;
+      yield* withScratch(
+        ({ baseDir }) =>
+          Effect.gen(function* () {
+            const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+            const fileSystem = yield* FileSystem.FileSystem;
+            const path = yield* Path.Path;
+            const expectedFolder = path.resolve(baseDir, "projects", "pinball-stats");
+
+            const fiber = yield* folders
+              .createNamedProject({ name: "Pinball Stats" })
+              .pipe(Effect.forkChild);
+            yield* Deferred.await(entered);
+            yield* Fiber.interrupt(fiber);
+
+            const exit = yield* Fiber.await(fiber);
+            assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+            assert.isFalse(yield* fileSystem.exists(expectedFolder));
+
+            const retried = yield* folders.createNamedProject({ name: "Pinball Stats" });
+            assert.equal(retried.workspaceRoot, expectedFolder);
+            assert.isTrue(yield* fileSystem.exists(expectedFolder));
+          }),
+        {
+          projects: (real) => ({
+            ...real,
+            create: (input) => {
+              attempts += 1;
+              return attempts === 1
+                ? Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never))
+                : real.create(input);
+            },
+          }),
+        },
+      );
+    }),
+);
+
+it.effect("preserves an owned named project folder when interrupted after commit", () =>
+  Effect.gen(function* () {
+    const committed = yield* Deferred.make<void>();
+    yield* withScratch(
+      ({ baseDir }) =>
+        Effect.gen(function* () {
+          const folders = yield* ManagedProjectFolders.ManagedProjectFolders;
+          const projects = yield* ProjectService.ProjectService;
+          const fileSystem = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const expectedFolder = path.resolve(baseDir, "projects", "pinball-stats");
+
+          const fiber = yield* folders
+            .createNamedProject({ name: "Pinball Stats" })
+            .pipe(Effect.forkChild);
+          yield* Deferred.await(committed);
+          yield* Fiber.interrupt(fiber);
+
+          const exit = yield* Fiber.await(fiber);
+          assert.isTrue(Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause));
+          assert.isTrue(yield* fileSystem.exists(expectedFolder));
+          assert.isTrue(Option.isSome(yield* projects.getByWorkspaceRoot(expectedFolder)));
+        }),
+      {
+        projects: (real) => ({
+          ...real,
+          create: (input) =>
+            real.create(input).pipe(
+              Effect.tap(() => Deferred.succeed(committed, undefined)),
+              Effect.andThen(Effect.never),
+            ),
+        }),
+      },
+    );
+  }),
 );

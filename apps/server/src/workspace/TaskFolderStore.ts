@@ -81,6 +81,19 @@ const make = Effect.gen(function* () {
     Result: TaskFolderRow,
     execute: () => sql`SELECT ${selectColumns} FROM task_folders ORDER BY root`,
   });
+
+  // Every send looks a folder up; plain reads automatically use the reader pool instead of queuing
+  // behind event commits. A lookup that finds one of our own writes queued runs inside a
+  // transaction on the writer so it waits to see it. Relies on this store being the only writer of
+  // task_folders, outside transactions.
+  let pendingWrites = 0;
+  const writing = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.acquireUseRelease(
+      Effect.sync(() => pendingWrites++),
+      () => effect,
+      () => Effect.sync(() => pendingWrites--),
+    );
+
   const encodeRepositories = Schema.encodeEffect(
     Schema.fromJsonString(Schema.Array(TaskFolderRepository)),
   );
@@ -93,7 +106,8 @@ const make = Effect.gen(function* () {
     const candidates = [
       ...new Set([...ancestors(named), ...ancestors(yield* realLocation(named))]),
     ];
-    const rows = yield* findRows(candidates).pipe(
+    const query = findRows(candidates);
+    const rows = yield* (pendingWrites === 0 ? query : sql.withTransaction(query)).pipe(
       Effect.mapError((cause) => failed("read", cause)),
     );
     return rows[0] ?? null;
@@ -124,6 +138,7 @@ const make = Effect.gen(function* () {
     `;
     },
     Effect.mapError((cause) => failed("create", cause)),
+    writing,
   );
 
   return TaskFolderStore.of({
@@ -134,7 +149,7 @@ const make = Effect.gen(function* () {
       yield* sql`DELETE FROM task_folders WHERE root = ${root}`.pipe(
         Effect.mapError((cause) => failed("remove", cause)),
       );
-    }),
+    }, writing),
   });
 });
 

@@ -1,4 +1,5 @@
 import type { AssetResource, OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
 import { readToolOutputImage, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
@@ -211,7 +212,13 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
 export function turnItemOutputImages(
   item: OrchestrationV2TurnItem,
 ): ReadonlyArray<Extract<AssetResource, { readonly _tag: "tool-output-image" }>> {
-  if (item.type !== "dynamic_tool" || item.outputOmitted === true) return [];
+  if (
+    item.type !== "dynamic_tool" ||
+    item.outputOmitted === true ||
+    viewedImagePreviewPath(item.viewedImagePath) !== undefined
+  ) {
+    return [];
+  }
   return toolOutputImages(item.output).map((_, index) => ({
     _tag: "tool-output-image",
     threadId: item.threadId,

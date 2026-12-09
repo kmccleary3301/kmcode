@@ -24,6 +24,7 @@ import {
   selectHistory,
 } from "./ContextHandoffBudget.ts";
 import * as IdAllocator from "./IdAllocator.ts";
+import type { ProviderSwitchHistoryItem } from "./ProjectionStore.ts";
 
 export class ContextHandoffPrepareError extends Schema.TaggedError<ContextHandoffPrepareError>()(
   "ContextHandoffPrepareError",
@@ -85,7 +86,7 @@ export interface ContextHandoffServiceV2Shape {
       OrchestrationV2ContextHandoff["strategy"],
       "delta_since_target_last_seen" | "full_thread_summary"
     >;
-    readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+    readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
     readonly createdAt: DateTime.Utc;
   }) => Effect.Effect<OrchestrationV2ContextHandoff, ContextHandoffServiceV2Error>;
 }
@@ -422,7 +423,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
         OrchestrationV2ContextHandoff["strategy"],
         "delta_since_target_last_seen" | "full_thread_summary"
       >;
-      readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+      readonly items: ReadonlyArray<ProviderSwitchHistoryItem>;
       readonly createdAt: DateTime.Utc;
     }) {
       const handoffId = yield* idAllocator.allocate
@@ -447,6 +448,7 @@ const makeContextHandoffService = Effect.fn("orchestrationV2.ContextHandoffServi
       const coverage = handoffCoverage(input);
       const selected = selectHistory({
         messages: input.items.flatMap((item) => {
+          if ("skipped" in item) return [];
           const message = historicalMessage(limitCommandOutput(item));
           return message === null
             ? []

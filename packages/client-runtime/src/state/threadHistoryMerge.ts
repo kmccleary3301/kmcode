@@ -1,5 +1,7 @@
 import type {
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2Subagent,
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
@@ -69,11 +71,92 @@ function renumberVisible(
  * place anchored rows among the matching source's rows; local dense positions
  * are used only by legacy pages.
  */
+export interface ProjectionRecordHydration {
+  readonly messages?: ReadonlyArray<OrchestrationV2ConversationMessage> | undefined;
+  readonly subagents?: ReadonlyArray<OrchestrationV2Subagent> | undefined;
+}
+
+/**
+ * Merges hydrated message and subagent records returned by a history or activity
+ * page into a thread projection without overwriting newer local state.
+ */
+export function mergeProjectionHydrationRecords(
+  projection: OrchestrationV2ThreadProjection,
+  records?: ProjectionRecordHydration | undefined,
+): OrchestrationV2ThreadProjection {
+  if (records === undefined) return projection;
+  const incomingMessages = records.messages ?? [];
+  const incomingSubagents = records.subagents ?? [];
+  if (incomingMessages.length === 0 && incomingSubagents.length === 0) {
+    return projection;
+  }
+
+  let nextMessages = projection.messages;
+  if (incomingMessages.length > 0) {
+    const byId = new Map<string, OrchestrationV2ConversationMessage>();
+    for (const message of projection.messages) {
+      byId.set(String(message.id), message);
+    }
+    let messagesChanged = false;
+    for (const message of incomingMessages) {
+      const key = String(message.id);
+      const current = byId.get(key);
+      if (
+        current === undefined ||
+        DateTime.toEpochMillis(message.updatedAt) > DateTime.toEpochMillis(current.updatedAt)
+      ) {
+        byId.set(key, message);
+        messagesChanged = true;
+      }
+    }
+    if (messagesChanged) {
+      nextMessages = Array.from(byId.values()).sort(
+        (left, right) =>
+          DateTime.toEpochMillis(left.createdAt) - DateTime.toEpochMillis(right.createdAt) ||
+          String(left.id).localeCompare(String(right.id)),
+      );
+    }
+  }
+
+  let nextSubagents = projection.subagents;
+  if (incomingSubagents.length > 0) {
+    const byId = new Map<string, OrchestrationV2Subagent>();
+    for (const subagent of projection.subagents) {
+      byId.set(String(subagent.id), subagent);
+    }
+    let subagentsChanged = false;
+    for (const subagent of incomingSubagents) {
+      const key = String(subagent.id);
+      const current = byId.get(key);
+      if (
+        current === undefined ||
+        DateTime.toEpochMillis(subagent.updatedAt) > DateTime.toEpochMillis(current.updatedAt)
+      ) {
+        byId.set(key, subagent);
+        subagentsChanged = true;
+      }
+    }
+    if (subagentsChanged) {
+      nextSubagents = Array.from(byId.values());
+    }
+  }
+
+  if (nextMessages === projection.messages && nextSubagents === projection.subagents) {
+    return projection;
+  }
+  return {
+    ...projection,
+    messages: nextMessages,
+    subagents: nextSubagents,
+  };
+}
+
 export function mergeHistoryIntoProjection(
   projection: OrchestrationV2ThreadProjection,
   pageItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+  records?: ProjectionRecordHydration | undefined,
 ): OrchestrationV2ThreadProjection {
-  if (pageItems.length === 0) return projection;
+  if (pageItems.length === 0) return mergeProjectionHydrationRecords(projection, records);
   const projected = new Map<string, OrchestrationV2ProjectedTurnItem>();
   for (const row of projection.visibleTurnItems) projected.set(projectedItemKey(row), row);
   const turnItemById = new Map<string, OrchestrationV2TurnItem>();
@@ -130,7 +213,7 @@ export function mergeHistoryIntoProjection(
     additions.push(row);
     changed = true;
   }
-  if (!changed) return projection;
+  if (!changed) return mergeProjectionHydrationRecords(projection, records);
 
   const additionKeys = new Set(additions.map(projectedItemKey));
   const rows = projection.visibleTurnItems
@@ -193,11 +276,14 @@ export function mergeHistoryIntoProjection(
       }
     }
   }
-  return {
-    ...projection,
-    turnItems: Array.from(turnItemById.values()),
-    visibleTurnItems,
-  };
+  return mergeProjectionHydrationRecords(
+    {
+      ...projection,
+      turnItems: Array.from(turnItemById.values()),
+      visibleTurnItems,
+    },
+    records,
+  );
 }
 
 export function applyHistoryPageMeta(

@@ -11,11 +11,6 @@ import {
 import type { SourceControlProviderKind } from "@t3tools/contracts";
 import { detectSourceControlProviderFromRemoteUrl } from "@t3tools/shared/sourceControl";
 
-import * as AzureDevOpsSourceControlProvider from "./AzureDevOpsSourceControlProvider.ts";
-import * as BitbucketSourceControlProvider from "./BitbucketSourceControlProvider.ts";
-import * as GitHubSourceControlProvider from "./GitHubSourceControlProvider.ts";
-import * as GitLabSourceControlProvider from "./GitLabSourceControlProvider.ts";
-import * as ForgejoSourceControlProvider from "./ForgejoSourceControlProvider.ts";
 import * as SourceControlProvider from "./SourceControlProvider.ts";
 import {
   probeSourceControlProvider,
@@ -35,6 +30,11 @@ export interface SourceControlProviderRegistration {
   readonly discovery: SourceControlProviderDiscoverySpec;
 }
 
+export interface SourceControlProviderLoader {
+  readonly kind: SourceControlProviderKind;
+  readonly load: Effect.Effect<SourceControlProviderRegistration>;
+}
+
 export interface SourceControlProviderHandle {
   readonly provider: SourceControlProvider.SourceControlProvider["Service"];
   readonly context: SourceControlProvider.SourceControlProviderContext | null;
@@ -43,7 +43,13 @@ export interface SourceControlProviderHandle {
 export class SourceControlProviderRegistry extends Context.Service<
   SourceControlProviderRegistry,
   {
-    readonly resolveLink: SourceControlProvider.ResolveSourceControlLink;
+    readonly resolveLink: (input: {
+      readonly cwd: string;
+      readonly url: URL;
+    }) => Effect.Effect<
+      | Effect.Effect<SourceControlProvider.SourceControlLinkSubject, SourceControlProviderError>
+      | undefined
+    >;
     readonly get: (
       kind: SourceControlProviderKind,
     ) => Effect.Effect<
@@ -198,142 +204,258 @@ function bindProviderContext(
 }
 
 /** @public Service construction is part of the canonical Effect module API. */
-export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWithProviders")(
-  function* (registrations: ReadonlyArray<SourceControlProviderRegistration>) {
-    const config = yield* ServerConfig.ServerConfig;
-    const process = yield* VcsProcess.VcsProcess;
-    const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
-    const providers = new Map<
-      SourceControlProviderKind,
-      SourceControlProvider.SourceControlProvider["Service"]
-    >(registrations.map((registration) => [registration.kind, registration.provider]));
-    const discoverySpecs = registrations.map((registration) => registration.discovery);
+export const makeWithLoaders = Effect.fn("makeSourceControlProviderRegistryWithLoaders")(function* (
+  loaders: ReadonlyArray<SourceControlProviderLoader>,
+) {
+  const config = yield* ServerConfig.ServerConfig;
+  const process = yield* VcsProcess.VcsProcess;
+  const vcsRegistry = yield* VcsDriverRegistry.VcsDriverRegistry;
+  const loaderByKind = new Map<SourceControlProviderKind, SourceControlProviderLoader>(
+    loaders.map((loader) => [loader.kind, loader]),
+  );
 
-    const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>
-      Effect.succeed(providers.get(kind) ?? unsupportedProvider(kind));
+  // Each driver is a large module graph; build on first use and retry failed loads on the next call.
+  const loadedRegistrations = yield* Cache.makeWith(
+    (loader: SourceControlProviderLoader) => loader.load,
+    {
+      capacity: Number.POSITIVE_INFINITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
 
-    const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
-      function* (cwd: string) {
-        const handle = yield* vcsRegistry.resolve({ cwd }).pipe(
-          Effect.mapError(
-            (error) =>
-              new SourceControlProviderError({
-                provider: "unknown",
-                operation: "detectProvider",
-                cwd,
-                detail: "Failed to detect source control provider.",
-                cause: error,
-              }),
-          ),
-        );
-        const remotes = yield* handle.driver.listRemotes(cwd).pipe(
-          Effect.mapError(
-            (error) =>
-              new SourceControlProviderError({
-                provider: "unknown",
-                operation: "detectProvider",
-                cwd,
-                detail: "Failed to detect source control provider.",
-                cause: error,
-              }),
-          ),
-        );
-        const context = selectProviderContext(remotes.remotes);
+  const loadRegistration = (
+    kind: SourceControlProviderKind,
+  ): Effect.Effect<SourceControlProviderRegistration | undefined> => {
+    const loader = loaderByKind.get(kind);
+    return loader === undefined
+      ? Effect.succeed(undefined)
+      : Cache.get(loadedRegistrations, loader);
+  };
 
-        return yield* refineUnknownRemoteProvider({
-          specs: discoverySpecs,
-          process,
-          cwd,
-          context,
-        });
-      },
+  const loadAllDiscoverySpecs: Effect.Effect<ReadonlyArray<SourceControlProviderDiscoverySpec>> =
+    Effect.forEach(loaders, (loader) =>
+      Cache.get(loadedRegistrations, loader).pipe(
+        Effect.map((registration) => registration.discovery),
+      ),
     );
 
-    const providerContextCache = yield* Cache.makeWith<
-      string,
-      SourceControlProvider.SourceControlProviderContext | null,
-      SourceControlProviderError
-    >(detectProviderContext, {
-      capacity: PROVIDER_DETECTION_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero),
-    });
+  const get: SourceControlProviderRegistry["Service"]["get"] = (kind) =>
+    loadRegistration(kind).pipe(
+      Effect.map((registration) => registration?.provider ?? unsupportedProvider(kind)),
+    );
 
-    const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
-      (input.context === undefined
-        ? Cache.get(providerContextCache, input.cwd)
-        : refineUnknownRemoteProvider({
-            specs: discoverySpecs,
-            process,
-            cwd: input.cwd,
-            context: input.context,
-          })
-      ).pipe(
-        Effect.map((context) => {
-          const kind = context?.provider.kind ?? "unknown";
-          const provider = providers.get(kind) ?? unsupportedProvider(kind);
-          return {
-            provider: bindProviderContext(provider, context),
-            context,
-          } satisfies SourceControlProviderHandle;
-        }),
+  const refineContext = (
+    cwd: string,
+    context: SourceControlProvider.SourceControlProviderContext | null,
+  ): Effect.Effect<SourceControlProvider.SourceControlProviderContext | null> =>
+    context === null || context.provider.kind !== "unknown"
+      ? Effect.succeed(context)
+      : loadAllDiscoverySpecs.pipe(
+          Effect.flatMap((specs) =>
+            refineUnknownRemoteProvider({
+              specs,
+              process,
+              cwd,
+              context,
+            }),
+          ),
+        );
+
+  const detectProviderContext = Effect.fn("SourceControlProviderRegistry.detectProviderContext")(
+    function* (cwd: string) {
+      const handle = yield* vcsRegistry.resolve({ cwd }).pipe(
+        Effect.mapError(
+          (error) =>
+            new SourceControlProviderError({
+              provider: "unknown",
+              operation: "detectProvider",
+              cwd,
+              detail: "Failed to detect source control provider.",
+              cause: error,
+            }),
+        ),
       );
+      const remotes = yield* handle.driver.listRemotes(cwd).pipe(
+        Effect.mapError(
+          (error) =>
+            new SourceControlProviderError({
+              provider: "unknown",
+              operation: "detectProvider",
+              cwd,
+              detail: "Failed to detect source control provider.",
+              cause: error,
+            }),
+        ),
+      );
+      return yield* refineContext(cwd, selectProviderContext(remotes.remotes));
+    },
+  );
 
-    return SourceControlProviderRegistry.of({
-      resolveLink: (input) => {
-        if (input.url.protocol !== "https:" || input.url.username || input.url.password) {
-          return undefined;
-        }
-        const kind = detectSourceControlProviderFromRemoteUrl(input.url.href)?.kind;
-        return kind ? providers.get(kind)?.resolveLink?.(input) : undefined;
-      },
-      get,
-      resolveHandle,
-      resolve: (input) => resolveHandle(input).pipe(Effect.map((handle) => handle.provider)),
-      discover: Effect.forEach(
-        discoverySpecs,
-        (spec) =>
-          probeSourceControlProvider({
-            spec,
-            process,
-            cwd: config.cwd,
-          }),
-        { concurrency: "unbounded" },
+  const providerContextCache = yield* Cache.makeWith<
+    string,
+    SourceControlProvider.SourceControlProviderContext | null,
+    SourceControlProviderError
+  >(detectProviderContext, {
+    capacity: PROVIDER_DETECTION_CACHE_CAPACITY,
+    timeToLive: (exit) => (Exit.isSuccess(exit) ? PROVIDER_DETECTION_CACHE_TTL : Duration.zero),
+  });
+
+  const resolveHandle: SourceControlProviderRegistry["Service"]["resolveHandle"] = (input) =>
+    (input.context === undefined
+      ? Cache.get(providerContextCache, input.cwd)
+      : refineContext(input.cwd, input.context)
+    ).pipe(
+      Effect.flatMap((context) => {
+        const kind = context?.provider.kind ?? "unknown";
+        return get(kind).pipe(
+          Effect.map(
+            (provider) =>
+              ({
+                provider: bindProviderContext(provider, context),
+                context,
+              }) satisfies SourceControlProviderHandle,
+          ),
+        );
+      }),
+    );
+
+  return SourceControlProviderRegistry.of({
+    resolveLink: (input) => {
+      if (input.url.protocol !== "https:" || input.url.username || input.url.password) {
+        return Effect.succeed(undefined);
+      }
+      const kind = detectSourceControlProviderFromRemoteUrl(input.url.href)?.kind;
+      if (kind === undefined || kind === "unknown") {
+        return Effect.succeed(undefined);
+      }
+      return loadRegistration(kind).pipe(
+        Effect.map((registration) => registration?.provider.resolveLink?.(input)),
+      );
+    },
+    get,
+    resolveHandle,
+    resolve: (input) => resolveHandle(input).pipe(Effect.map((handle) => handle.provider)),
+    discover: loadAllDiscoverySpecs.pipe(
+      Effect.flatMap((discoverySpecs) =>
+        Effect.forEach(
+          discoverySpecs,
+          (spec) =>
+            probeSourceControlProvider({
+              spec,
+              process,
+              cwd: config.cwd,
+            }),
+          { concurrency: "unbounded" },
+        ),
       ),
-    });
+    ),
+  });
+});
+
+/** @public Service construction is part of the canonical Effect module API. */
+export const makeWithProviders = Effect.fn("makeSourceControlProviderRegistryWithProviders")(
+  function* (registrations: ReadonlyArray<SourceControlProviderRegistration>) {
+    return yield* makeWithLoaders(
+      registrations.map((registration) => ({
+        kind: registration.kind,
+        load: Effect.succeed(registration),
+      })),
+    );
   },
 );
 
+type BuiltInSourceControlServices =
+  | Effect.Services<typeof import("./GitHubSourceControlProvider.ts").make>
+  | Effect.Services<typeof import("./GitHubSourceControlProvider.ts").makeDiscovery>
+  | Effect.Services<typeof import("./GitLabSourceControlProvider.ts").make>
+  | Effect.Services<typeof import("./ForgejoSourceControlProvider.ts").make>
+  | Effect.Services<typeof import("./ForgejoSourceControlProvider.ts").makeDiscovery>
+  | Effect.Services<typeof import("./BitbucketSourceControlProvider.ts").make>
+  | Effect.Services<typeof import("./BitbucketSourceControlProvider.ts").makeDiscovery>
+  | Effect.Services<typeof import("./AzureDevOpsSourceControlProvider.ts").make>;
+
 export const make = Effect.gen(function* () {
-  const github = yield* GitHubSourceControlProvider.make;
-  const githubDiscovery = yield* GitHubSourceControlProvider.makeDiscovery;
-  const gitlab = yield* GitLabSourceControlProvider.make;
-  const forgejo = yield* ForgejoSourceControlProvider.make;
-  const forgejoDiscovery = yield* ForgejoSourceControlProvider.makeDiscovery;
-  const bitbucket = yield* BitbucketSourceControlProvider.make;
-  const bitbucketDiscovery = yield* BitbucketSourceControlProvider.makeDiscovery;
-  const azureDevOps = yield* AzureDevOpsSourceControlProvider.make;
-  return yield* makeWithProviders([
+  const services = yield* Effect.context<BuiltInSourceControlServices>();
+
+  const buildScoped = <A>(
+    effect: Effect.Effect<A, never, BuiltInSourceControlServices>,
+  ): Effect.Effect<A> => effect.pipe(Effect.provide(services));
+
+  return yield* makeWithLoaders([
     {
       kind: "github",
-      provider: github,
-      discovery: githubDiscovery,
+      load: Effect.promise(() => import("./GitHubSourceControlProvider.ts")).pipe(
+        Effect.flatMap((mod) =>
+          buildScoped(
+            Effect.gen(function* () {
+              const provider = yield* mod.make;
+              const discovery = yield* mod.makeDiscovery;
+              return { kind: "github" as const, provider, discovery };
+            }),
+          ),
+        ),
+      ),
     },
     {
       kind: "gitlab",
-      provider: gitlab,
-      discovery: GitLabSourceControlProvider.discovery,
+      load: Effect.promise(() => import("./GitLabSourceControlProvider.ts")).pipe(
+        Effect.flatMap((mod) =>
+          buildScoped(
+            mod.make.pipe(
+              Effect.map((provider) => ({
+                kind: "gitlab" as const,
+                provider,
+                discovery: mod.discovery,
+              })),
+            ),
+          ),
+        ),
+      ),
     },
     {
       kind: "azure-devops",
-      provider: azureDevOps,
-      discovery: AzureDevOpsSourceControlProvider.discovery,
+      load: Effect.promise(() => import("./AzureDevOpsSourceControlProvider.ts")).pipe(
+        Effect.flatMap((mod) =>
+          buildScoped(
+            mod.make.pipe(
+              Effect.map((provider) => ({
+                kind: "azure-devops" as const,
+                provider,
+                discovery: mod.discovery,
+              })),
+            ),
+          ),
+        ),
+      ),
     },
     {
       kind: "bitbucket",
-      provider: bitbucket,
-      discovery: bitbucketDiscovery,
+      load: Effect.promise(() => import("./BitbucketSourceControlProvider.ts")).pipe(
+        Effect.flatMap((mod) =>
+          buildScoped(
+            Effect.gen(function* () {
+              const provider = yield* mod.make;
+              const discovery = yield* mod.makeDiscovery;
+              return { kind: "bitbucket" as const, provider, discovery };
+            }),
+          ),
+        ),
+      ),
     },
-    { kind: "forgejo", provider: forgejo, discovery: forgejoDiscovery },
+    {
+      kind: "forgejo",
+      load: Effect.promise(() => import("./ForgejoSourceControlProvider.ts")).pipe(
+        Effect.flatMap((mod) =>
+          buildScoped(
+            Effect.gen(function* () {
+              const provider = yield* mod.make;
+              const discovery = yield* mod.makeDiscovery;
+              return { kind: "forgejo" as const, provider, discovery };
+            }),
+          ),
+        ),
+      ),
+    },
   ]);
 });
 

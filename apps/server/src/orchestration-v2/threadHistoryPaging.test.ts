@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   buildBoundedThreadProjection,
+  deferCompletedFoldedTurnsInSummarySnapshot,
   boundedTimelineEncodedBytes,
   computeLatestLocalTurnOrdinal,
   decodeThreadHistoryCursor,
@@ -814,5 +815,233 @@ describe("threadHistoryPaging", () => {
     });
     expect(prefixPage.hasMoreHistory).toBe(true);
     expect(prefixPage.hasEarlierUserMessage).toBe(true);
+  });
+});
+
+describe("deferCompletedFoldedTurnsInSummarySnapshot", () => {
+  it("defers folded work, interim assistant messages, and settled subagents for completed runs", () => {
+    const runId = "run-completed";
+    const userItem = {
+      ...makeRow(0).item,
+      id: "item-user",
+      ordinal: 1,
+      runId,
+      type: "user_message",
+      messageId: "msg-user",
+      inputIntent: "turn_start",
+      text: "Fix the failing test",
+      attachments: [],
+    } as unknown as OrchestrationV2TurnItem;
+    const cmd1 = {
+      ...makeRow(1).item,
+      id: "item-cmd-1",
+      ordinal: 2,
+      runId,
+      type: "command_execution",
+      input: "pnpm test",
+    } as unknown as OrchestrationV2TurnItem;
+    const interimAssistant = {
+      ...makeRow(2).item,
+      id: "item-assistant-interim",
+      ordinal: 3,
+      runId,
+      type: "assistant_message",
+      messageId: "msg-interim",
+      text: "Let me check the test output now.",
+      streaming: false,
+    } as unknown as OrchestrationV2TurnItem;
+    const settledSubagentItem = {
+      ...makeRow(3).item,
+      id: "item-subagent-done",
+      ordinal: 4,
+      runId,
+      type: "subagent",
+      subagentId: "subagent-done",
+      status: "completed",
+    } as unknown as OrchestrationV2TurnItem;
+    const liveSubagentItem = {
+      ...makeRow(4).item,
+      id: "item-subagent-live",
+      ordinal: 5,
+      runId,
+      type: "subagent",
+      subagentId: "subagent-live",
+      status: "completed",
+    } as unknown as OrchestrationV2TurnItem;
+    const finalAssistant = {
+      ...makeRow(5).item,
+      id: "item-assistant-final",
+      ordinal: 6,
+      runId,
+      type: "assistant_message",
+      messageId: "msg-final",
+      text: "Fixed the test and verified the build.",
+      streaming: false,
+    } as unknown as OrchestrationV2TurnItem;
+
+    const rows = [
+      userItem,
+      cmd1,
+      interimAssistant,
+      settledSubagentItem,
+      liveSubagentItem,
+      finalAssistant,
+    ].map(
+      (item, position) =>
+        ({
+          ...makeRow(position),
+          position,
+          sourceItemId: item.id,
+          item,
+          orderKey: { sourceThreadId: THREAD, ordinal: item.ordinal, itemId: item.id },
+        }) as unknown as OrchestrationV2ProjectedTurnItem,
+    );
+
+    const base = makeProjection(rows);
+    const projection = {
+      ...base,
+      runs: [{ id: runId, status: "completed", ordinal: 1, userMessageId: "msg-user" }],
+      messages: [
+        { id: "msg-user", runId, role: "user", text: "Fix the failing test" },
+        { id: "msg-interim", runId, role: "assistant", text: "Let me check the test output now." },
+        {
+          id: "msg-final",
+          runId,
+          role: "assistant",
+          text: "Fixed the test and verified the build.",
+        },
+      ],
+      subagents: [
+        { id: "subagent-done", runId, status: "completed" },
+        { id: "subagent-live", runId, status: "running" },
+      ],
+    } as unknown as typeof base;
+
+    const summary = {
+      sourceThreadId: THREAD,
+      groupStartItemId: "item-user",
+      turnStartItemId: "item-user",
+      runId,
+      firstItemId: "item-cmd-1",
+      firstOrdinal: 2,
+      lastItemId: "item-subagent-live",
+      lastOrdinal: 5,
+      activityCount: 3,
+      countsByType: [],
+      statusCounts: [],
+      runStatus: "completed",
+      stepCount: 3,
+      filesEditedCount: 0,
+      diffStats: { added: 0, removed: 0 },
+      hasFailure: false,
+      labelPreview: null,
+      intentPreview: null,
+      startedAt: null,
+      endedAt: null,
+    } as unknown as NonNullable<
+      Parameters<typeof buildBoundedThreadProjection>[0]["activitySummaries"]
+    >[number];
+
+    const bounded = buildBoundedThreadProjection({
+      projection,
+      snapshotSequence: 12,
+      activitySummaries: [summary],
+    });
+
+    expect(bounded.projection.visibleTurnItems.map((row) => String(row.sourceItemId))).toEqual([
+      "item-user",
+      "item-subagent-live",
+      "item-assistant-final",
+    ]);
+    expect(bounded.projection.messages.map((message) => String(message.id))).toEqual([
+      "msg-user",
+      "msg-final",
+    ]);
+    expect(bounded.projection.subagents.map((subagent) => String(subagent.id))).toEqual([
+      "subagent-live",
+    ]);
+    expect(bounded.activitySummaries?.[0]?.deferredTurn).toBe(true);
+  });
+
+  it("leaves running, failed, and null-run turns undeferred", () => {
+    const runId = "run-running";
+    const userItem = {
+      ...makeRow(0).item,
+      id: "item-user-r",
+      ordinal: 1,
+      runId,
+      type: "user_message",
+      messageId: "msg-user-r",
+      inputIntent: "turn_start",
+      text: "Check status",
+      attachments: [],
+    } as unknown as OrchestrationV2TurnItem;
+    const cmd = {
+      ...makeRow(1).item,
+      id: "item-cmd-r",
+      ordinal: 2,
+      runId,
+      type: "command_execution",
+      input: "git status",
+    } as unknown as OrchestrationV2TurnItem;
+    const reply = {
+      ...makeRow(2).item,
+      id: "item-reply-r",
+      ordinal: 3,
+      runId,
+      type: "assistant_message",
+      messageId: "msg-reply-r",
+      text: "Still working.",
+      streaming: false,
+    } as unknown as OrchestrationV2TurnItem;
+    const rows = [userItem, cmd, reply].map(
+      (item, position) =>
+        ({
+          ...makeRow(position),
+          position,
+          sourceItemId: item.id,
+          item,
+        }) as unknown as OrchestrationV2ProjectedTurnItem,
+    );
+    const base = makeProjection(rows);
+    const projection = {
+      ...base,
+      runs: [{ id: runId, status: "running", ordinal: 1, userMessageId: "msg-user-r" }],
+    } as unknown as typeof base;
+    const summary = {
+      sourceThreadId: THREAD,
+      groupStartItemId: "item-user-r",
+      turnStartItemId: "item-user-r",
+      runId,
+      firstItemId: "item-cmd-r",
+      firstOrdinal: 2,
+      lastItemId: "item-cmd-r",
+      lastOrdinal: 2,
+      activityCount: 1,
+      countsByType: [],
+      statusCounts: [],
+      runStatus: "running",
+      stepCount: 1,
+      filesEditedCount: 0,
+      diffStats: { added: 0, removed: 0 },
+      hasFailure: false,
+      labelPreview: null,
+      intentPreview: null,
+      startedAt: null,
+      endedAt: null,
+    } as unknown as NonNullable<
+      Parameters<typeof deferCompletedFoldedTurnsInSummarySnapshot>[0]["activitySummaries"]
+    >[number];
+
+    const result = deferCompletedFoldedTurnsInSummarySnapshot({
+      projection,
+      activitySummaries: [summary],
+    });
+    expect(result.projection.visibleTurnItems.map((row) => String(row.sourceItemId))).toEqual([
+      "item-user-r",
+      "item-cmd-r",
+      "item-reply-r",
+    ]);
+    expect(result.activitySummaries[0]?.deferredTurn).toBeUndefined();
   });
 });

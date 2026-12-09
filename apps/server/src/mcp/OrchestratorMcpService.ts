@@ -1576,24 +1576,6 @@ const make = Effect.gen(function* () {
       const childRun = delegatedTaskRun(childControls, task);
       const terminalRun = latestTerminalResultRun(childControls, childRun);
       const progress = delegatedTaskProgress(childControls);
-      const resultRunIds = [
-        ...new Set(
-          [progress.resultRun?.id, terminalRun?.id].filter((id): id is RunId => id !== undefined),
-        ),
-      ];
-      const resultRecords = yield* threadManagement
-        .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
-          messageRoles: ["assistant"],
-          messageRunIds: resultRunIds,
-          turnItemRunIds: resultRunIds,
-          turnItemTypes: ["assistant_message", "error"],
-        })
-        .pipe(Effect.mapError(threadManagementFailure));
-      const childProjection = {
-        ...childControls,
-        messages: [...childControls.messages, ...resultRecords.messages],
-        turnItems: resultRecords.turnItems,
-      };
       // A restart cut the child's run and its continuation has not settled, or
       // the child started working again after this read.
       const heldForRestart =
@@ -1627,12 +1609,45 @@ const make = Effect.gen(function* () {
             request.status === "pending" &&
             request.responseCapability.type === "live",
         );
-      const derivedResult =
-        task.result !== null
-          ? task.result
-          : progress.resultRun !== undefined && isTerminalTaskStatus(status)
-            ? subagentResultForRun(childProjection, progress.resultRun).text
-            : null;
+      // Fetch assistant transcript records only when deriving an unstored result or a distinct follow-up summary.
+      const summaryRun =
+        task.result === null && isTerminalTaskStatus(status) ? progress.resultRun : undefined;
+      const latestSummaryRun =
+        canExposeTaskRunResult(terminalRun) &&
+        terminalRun.id !== childRun?.id &&
+        terminalRun.id !== summaryRun?.id
+          ? terminalRun
+          : undefined;
+      const resultRunIds = [
+        ...new Set(
+          [summaryRun?.id, latestSummaryRun?.id].filter((id): id is RunId => id !== undefined),
+        ),
+      ];
+      const resultRecords =
+        resultRunIds.length === 0
+          ? { messages: [], turnItems: [] }
+          : yield* threadManagement
+              .getThreadRecords(task.childThreadId, ["messages", "turnItems"], {
+                messageRoles: ["assistant"],
+                messageRunIds: resultRunIds,
+                turnItemRunIds: resultRunIds,
+                turnItemTypes: ["assistant_message", "error"],
+              })
+              .pipe(Effect.mapError(threadManagementFailure));
+      const resultText = (run: OrchestrationV2Run) =>
+        subagentResultForRun(
+          {
+            messages: [...childControls.messages, ...resultRecords.messages],
+            turnItems: resultRecords.turnItems,
+          },
+          run,
+        ).text;
+      const derivedResult = summaryRun === undefined ? task.result : resultText(summaryRun);
+      const latestTerminalSummary = !canExposeTaskRunResult(terminalRun)
+        ? null
+        : terminalRun.id === childRun?.id || terminalRun.id === summaryRun?.id
+          ? derivedResult
+          : resultText(terminalRun);
       const resultTransfers = parentProjection.contextTransfers.filter(
         (transfer) =>
           transfer.type === "subagent_result" &&
@@ -1656,7 +1671,7 @@ const make = Effect.gen(function* () {
         childNodeId: task.id,
         status,
         workState,
-        hasPendingChildRuns: hasPendingChildRuns(childProjection, childRun),
+        hasPendingChildRuns: hasPendingChildRuns(childControls, childRun),
         providerInstanceId: task.providerInstanceId,
         model: task.model,
         summary: derivedResult,
@@ -1664,11 +1679,7 @@ const make = Effect.gen(function* () {
         latestTerminalRunId: terminalRun?.id ?? null,
         latestTerminalStatus:
           terminalStatus !== null && isTerminalTaskStatus(terminalStatus) ? terminalStatus : null,
-        latestTerminalSummary: canExposeTaskRunResult(terminalRun)
-          ? terminalRun.id === childRun?.id
-            ? derivedResult
-            : subagentResultForRun(childProjection, terminalRun).text
-          : null,
+        latestTerminalSummary,
         latestTerminalResultContextTransferId: resultTransferForRun(terminalRun)?.id ?? null,
         hasPendingQuestion,
         pendingApproval: null,

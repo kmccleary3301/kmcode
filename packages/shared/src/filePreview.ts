@@ -185,6 +185,17 @@ export function isWorkspaceImagePreviewPath(path: string): boolean {
   return hasPreviewExtension(path, WORKSPACE_IMAGE_PREVIEW_EXTENSIONS);
 }
 
+/** The trimmed path a tool's viewed image previews from, when clients can load it. */
+export function viewedImagePreviewPath(path: unknown): string | undefined {
+  const trimmed = typeof path === "string" ? path.trim() : "";
+  return trimmed.length <= 4096 &&
+    !/[\r\n]/.test(trimmed) &&
+    !/^(?!file:)[a-z][a-z\d+.-]+:\/\//i.test(trimmed) &&
+    isWorkspaceImagePreviewPath(trimmed)
+    ? trimmed
+    : undefined;
+}
+
 /** File viewers receive literal filesystem paths, not Markdown URLs. */
 export function isWorkspaceVideoPreviewPath(path: string): boolean {
   return videoMimeType({ name: path, mimeType: "" }) !== null;

@@ -97,6 +97,11 @@ import Migration0079 from "./Migrations/079_WaitingLinkRequestIndex.ts";
 import Migration0080 from "./Migrations/080_PeerLinkReachabilityErrors.ts";
 import Migration0081 from "./Migrations/081_ForkHistoryMembership.ts";
 import Migration0082 from "./Migrations/082_RuntimeRecoveryCandidateIndexes.ts";
+import Migration0340 from "./Migrations/340_StripStoredToolOutputImageBytes.ts";
+import Migration0341 from "./Migrations/341_PullRequestThreadIndex.ts";
+import Migration0342 from "./Migrations/342_ScheduledRunPromptIndex.ts";
+import Migration0343 from "./Migrations/343_RunRestartContinuationIndex.ts";
+import Migration0344 from "./Migrations/344_DropCommandReceiptSequenceIndex.ts";
 import Migration0400 from "./Migrations/400_WorkflowRunReferenceLookup.ts";
 import Migration0401 from "./Migrations/401_WorkflowRunResultPreviews.ts";
 
@@ -195,6 +200,11 @@ export const migrationEntries = [
   [80, "PeerLinkReachabilityErrors", Migration0080],
   [81, "ForkHistoryMembership", Migration0081],
   [82, "RuntimeRecoveryCandidateIndexes", Migration0082],
+  [340, "StripStoredToolOutputImageBytes", Migration0340],
+  [341, "PullRequestThreadIndex", Migration0341],
+  [342, "ScheduledRunPromptIndex", Migration0342],
+  [343, "RunRestartContinuationIndex", Migration0343],
+  [344, "DropCommandReceiptSequenceIndex", Migration0344],
   [400, "WorkflowRunReferenceLookup", Migration0400],
   [401, "WorkflowRunResultPreviews", Migration0401],
 ] as const;

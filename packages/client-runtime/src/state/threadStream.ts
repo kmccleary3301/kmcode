@@ -74,11 +74,15 @@ export function applyThreadHistoryPage(
 /** Adds older timeline rows and subagent records, with the cursor that follows them. */
 export function prependThreadHistory(
   state: ThreadStreamState,
-  history: Pick<OrchestrationV2ThreadHistoryPage, "items" | "subagents">,
+  history: Pick<OrchestrationV2ThreadHistoryPage, "items" | "subagents"> & {
+    readonly messages?: OrchestrationV2ThreadHistoryPage["messages"];
+  },
   nextCursor: string | null,
 ): ThreadStreamState {
   if (state.projection === null) return state;
-  const projection = mergeHistoryIntoProjection(state.projection, history.items);
+  const projection = mergeHistoryIntoProjection(state.projection, history.items, {
+    messages: history.messages,
+  });
   const currentSubagentIds = new Set(projection.subagents.map((agent) => agent.id));
   const olderSubagents =
     history.subagents?.filter((agent) => !currentSubagentIds.has(agent.id)) ?? [];

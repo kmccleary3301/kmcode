@@ -63,6 +63,11 @@ describe("V2 preview upgrade", () => {
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
         [82, "RuntimeRecoveryCandidateIndexes"],
+        [340, "StripStoredToolOutputImageBytes"],
+        [341, "PullRequestThreadIndex"],
+        [342, "ScheduledRunPromptIndex"],
+        [343, "RunRestartContinuationIndex"],
+        [344, "DropCommandReceiptSequenceIndex"],
         [400, "WorkflowRunReferenceLookup"],
         [401, "WorkflowRunResultPreviews"],
       ]);
@@ -170,6 +175,11 @@ describe("V2 preview upgrade", () => {
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
         [82, "RuntimeRecoveryCandidateIndexes"],
+        [340, "StripStoredToolOutputImageBytes"],
+        [341, "PullRequestThreadIndex"],
+        [342, "ScheduledRunPromptIndex"],
+        [343, "RunRestartContinuationIndex"],
+        [344, "DropCommandReceiptSequenceIndex"],
         [400, "WorkflowRunReferenceLookup"],
         [401, "WorkflowRunResultPreviews"],
       ]);

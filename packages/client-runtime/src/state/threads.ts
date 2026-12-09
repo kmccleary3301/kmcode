@@ -65,6 +65,7 @@ import {
   isActiveHistoryRequest,
   isActiveHistoryRequestCursor,
   mergeHistoryIntoProjection,
+  mergeProjectionHydrationRecords,
   nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
@@ -836,7 +837,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               ) {
                 return [{ _tag: "noop" }, latest];
               }
-              const merged = mergeHistoryIntoProjection(latest.data.value, page.items);
+              const merged = mergeHistoryIntoProjection(latest.data.value, page.items, {
+                messages: page.messages,
+                subagents: page.subagents,
+              });
               return [
                 { _tag: "loaded" },
                 {
@@ -970,10 +974,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           ) {
             return [{ _tag: "noop" }, latest];
           }
+          const hydratedProjection = mergeProjectionHydrationRecords(latest.data.value, {
+            messages: pageResult.success.messages,
+            subagents: pageResult.success.subagents,
+          });
           return [
             { _tag: "loaded" },
             {
               ...latest,
+              ...(hydratedProjection === latest.data.value
+                ? {}
+                : { data: Option.some(hydratedProjection) }),
               activity: mergeThreadActivityPage(latest.activity, pageResult.success, request),
             },
           ];

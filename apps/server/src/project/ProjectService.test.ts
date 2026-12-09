@@ -841,3 +841,113 @@ it.effect("rejects an update that waited on the lock while its project was delet
     );
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
+
+it.effect(
+  "coalesces overlapping folder scans for the same workspace and serializes across projects",
+  () =>
+    Effect.gen(function* () {
+      const scanStarted = yield* Deferred.make<void>();
+      const releaseScan = yield* Deferred.make<void>();
+      let activeScans = 0;
+      let maxConcurrentScans = 0;
+      const scanCounts = new Map<string, number>();
+      const fs = yield* FileSystem.FileSystem;
+      const gatedFs = FileSystem.FileSystem.of({
+        ...fs,
+        readDirectory: (target) =>
+          Effect.suspend(() => {
+            if (target === "/work/scan-a" || target === "/work/scan-b") {
+              scanCounts.set(target, (scanCounts.get(target) ?? 0) + 1);
+              activeScans += 1;
+              maxConcurrentScans = Math.max(maxConcurrentScans, activeScans);
+              const wait =
+                target === "/work/scan-a"
+                  ? Deferred.succeed(scanStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseScan)),
+                    )
+                  : Effect.void;
+              return wait.pipe(
+                Effect.as([] as Array<string>),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeScans -= 1;
+                  }),
+                ),
+              );
+            }
+            return fs.readDirectory(target);
+          }),
+      });
+      const service = yield* ProjectService.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, gatedFs),
+      );
+      const idA = ProjectId.make("project:scan-a");
+      const idB = ProjectId.make("project:scan-b");
+      yield* Deferred.succeed(releaseScan, undefined);
+      yield* service.create({
+        commandId: CommandId.make("cmd:scan-a"),
+        projectId: idA,
+        title: "A",
+        workspaceRoot: "/work/scan-a",
+      });
+      yield* service.create({
+        commandId: CommandId.make("cmd:scan-b"),
+        projectId: idB,
+        title: "B",
+        workspaceRoot: "/work/scan-b",
+      });
+
+      // Reset gates and counters to measure concurrent reads.
+      scanCounts.clear();
+      maxConcurrentScans = 0;
+      const secondStarted = yield* Deferred.make<void>();
+      const releaseSecond = yield* Deferred.make<void>();
+      const gatedFs2 = FileSystem.FileSystem.of({
+        ...fs,
+        readDirectory: (target) =>
+          Effect.suspend(() => {
+            if (target === "/work/scan-a" || target === "/work/scan-b") {
+              scanCounts.set(target, (scanCounts.get(target) ?? 0) + 1);
+              activeScans += 1;
+              maxConcurrentScans = Math.max(maxConcurrentScans, activeScans);
+              const wait =
+                target === "/work/scan-a"
+                  ? Deferred.succeed(secondStarted, undefined).pipe(
+                      Effect.andThen(Deferred.await(releaseSecond)),
+                    )
+                  : Effect.void;
+              return wait.pipe(
+                Effect.as([] as Array<string>),
+                Effect.ensuring(
+                  Effect.sync(() => {
+                    activeScans -= 1;
+                  }),
+                ),
+              );
+            }
+            return fs.readDirectory(target);
+          }),
+      });
+      const service2 = yield* ProjectService.make.pipe(
+        Effect.provideService(FileSystem.FileSystem, gatedFs2),
+      );
+
+      const readA1 = yield* service2
+        .getById(idA)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(secondStarted);
+      const readA2 = yield* service2
+        .getById(idA)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const readB = yield* service2.getById(idB).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Effect.yieldNow;
+      yield* Deferred.succeed(releaseSecond, undefined);
+      yield* Fiber.join(readA1);
+      yield* Fiber.join(readA2);
+      yield* Fiber.join(readB);
+
+      assert.equal(scanCounts.get("/work/scan-a"), 1);
+      assert.equal(scanCounts.get("/work/scan-b"), 1);
+      assert.equal(maxConcurrentScans, 1);
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);

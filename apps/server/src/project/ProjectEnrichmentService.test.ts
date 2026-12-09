@@ -4,7 +4,9 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import { TestClock } from "effect/testing";
 
@@ -485,4 +487,42 @@ it.effect(
         assert.equal(yield* Ref.get(faviconScans), 1);
       }).pipe(Effect.provide(layer(layerMetadata)));
     }),
+);
+
+it.effect("runs background workers outside the trace that constructed the service", () =>
+  Effect.gen(function* () {
+    const owner = yield* Effect.makeSpan("owner");
+    const traceIds = yield* Queue.unbounded<string | undefined>();
+    const layerMetadata = Layer.merge(
+      Layer.succeed(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+        resolve: (workspaceRoot) =>
+          Effect.option(Effect.currentSpan).pipe(
+            Effect.tap((span) => Queue.offer(traceIds, Option.getOrUndefined(span)?.traceId)),
+            Effect.as(identity(workspaceRoot)),
+          ),
+      }),
+      Layer.succeed(ProjectFaviconResolver.ProjectFaviconResolver, {
+        resolvePath: () => Effect.succeed(null),
+      }),
+    );
+
+    yield* Effect.gen(function* () {
+      const service = yield* ProjectEnrichment.ProjectEnrichmentService;
+      yield* service.request("/first");
+      const first = yield* Queue.take(traceIds);
+      yield* service.request("/second");
+      const second = yield* Queue.take(traceIds);
+
+      assert.notEqual(first, owner.traceId);
+      assert.notEqual(second, owner.traceId);
+      assert.notEqual(first, second);
+    }).pipe(
+      Effect.provide(
+        Layer.effect(
+          ProjectEnrichment.ProjectEnrichmentService,
+          ProjectEnrichment.make().pipe(Effect.withParentSpan(owner)),
+        ).pipe(Layer.provide(layerMetadata)),
+      ),
+    );
+  }),
 );

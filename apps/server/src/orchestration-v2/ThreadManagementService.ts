@@ -389,7 +389,12 @@ export interface ThreadManagementServiceShape {
   readonly getShellSnapshot: (
     options?: Pick<
       ShellSnapshotOptions,
-      "location" | "projectId" | "unsettledOnly" | "worktreePath" | "threadIds"
+      | "location"
+      | "projectId"
+      | "unsettledOnly"
+      | "worktreePath"
+      | "threadIds"
+      | "omitSnapshotSequence"
     >,
   ) => Effect.Effect<OrchestrationV2ThreadShellSnapshot, Orchestrator.OrchestratorV2Error>;
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
@@ -774,19 +779,24 @@ const make = Effect.gen(function* () {
           problem: outputProblem,
         });
       }
-      const target = yield* getProjectThreadRecords(input, [
-        "runs",
-        "providerTurns",
-        "providerThreads",
-      ]);
+      const mode = input.outputSchema === undefined ? input.mode : "queue";
+      const target =
+        mode === "queue"
+          ? {
+              ...(yield* getProjectThreadRecords(input, ["runs"], {
+                runStatuses: ["preparing", "starting", "running", "waiting"],
+              })),
+              providerTurns: [],
+              providerThreads: [],
+            }
+          : yield* getProjectThreadRecords(input, ["runs", "providerTurns", "providerThreads"]);
       if (target.thread.archivedAt !== null) {
         return yield* new ThreadManagementThreadArchivedError({
           threadId: input.threadId,
         });
       }
 
-      const mode = input.outputSchema === undefined ? input.mode : "queue";
-      const steerableRun = latestSteerableRun(target);
+      const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
       let dispatchMode: Extract<
         OrchestrationV2Command,
         { readonly type: "message.dispatch" }
@@ -832,7 +842,8 @@ const make = Effect.gen(function* () {
       });
       const projection = yield* getProjectThreadRecords(input, ["runs", "messages", "turnItems"], {
         messageIds: [input.messageId],
-        turnItemTypes: ["user_message"],
+        runForMessageId: input.messageId,
+        firstUserMessageItemForMessageId: input.messageId,
       });
       const message = projection.messages.find((candidate) => candidate.id === input.messageId);
       const run =
@@ -947,7 +958,14 @@ const make = Effect.gen(function* () {
       // answers for it.
       let steeredIntoRunId: RunId | undefined;
       const readRuns = Effect.gen(function* () {
-        const { runs } = yield* getProjectThreadRecords(input, ["runs"]);
+        const requestedRunId = steeredIntoRunId ?? input.runId;
+        const { runs } = yield* getProjectThreadRecords(
+          input,
+          ["runs"],
+          requestedRunId === undefined
+            ? undefined
+            : { runIds: [requestedRunId], includeRestartContinuations: true },
+        );
         if (steeredIntoRunId !== undefined || input.runId === undefined) return runs;
         const requested = runs.find((candidate) => candidate.id === input.runId);
         if (requested === undefined || requested.status !== "cancelled") return runs;
@@ -957,7 +975,12 @@ const make = Effect.gen(function* () {
         const movedTo = messages[0]?.runId;
         if (movedTo == null || movedTo === requested.id) return runs;
         steeredIntoRunId = movedTo;
-        return runs;
+        const { runs: movedRuns } = yield* getProjectThreadRecords(input, ["runs"], {
+          runIds: [movedTo],
+          includeRestartContinuations: true,
+        });
+        const runIds = new Set(runs.map((run) => run.id));
+        return [...runs, ...movedRuns.filter((run) => !runIds.has(run.id))];
       });
       const runs = yield* readRuns;
       const selectedRun =
@@ -1283,14 +1306,14 @@ const make = Effect.gen(function* () {
     "ThreadManagementService.forceStopThread",
   )(
     function* (input) {
-      const { records, target } = yield* threadDispatch.withLock(
+      const { providerThreads, providerTurn, target } = yield* threadDispatch.withLock(
         input.threadId,
         Effect.gen(function* () {
-          const records = yield* orchestrator.getThreadRecords(input.threadId, [
-            "runs",
-            "providerThreads",
-            "providerTurns",
-          ]);
+          const records = yield* orchestrator.getThreadRecords(
+            input.threadId,
+            ["runs", "providerThreads"],
+            { stopRunIds: [] },
+          );
           const limit = yield* DispatchModeLimit.DispatchModeLimit;
           const exceeded =
             limit === undefined
@@ -1322,11 +1345,19 @@ const make = Effect.gen(function* () {
               reason: "superseded",
             });
           }
-          return { records, target };
+          const providerTurn =
+            target === undefined
+              ? undefined
+              : (yield* orchestrator.getThreadRecords(input.threadId, ["providerTurns"], {
+                  providerTurnAttemptId: target.activeAttemptId,
+                })).providerTurns.findLast(
+                  (turn) => !isActiveRun(target) || turn.status === "running",
+                );
+          return { providerThreads: records.providerThreads, providerTurn, target };
         }),
       );
       const sessionIds = new Set(
-        records.providerThreads.flatMap((providerThread) =>
+        providerThreads.flatMap((providerThread) =>
           providerThread.appThreadId === input.threadId && providerThread.providerSessionId !== null
             ? [providerThread.providerSessionId]
             : [],
@@ -1334,10 +1365,6 @@ const make = Effect.gen(function* () {
       );
       if (target !== undefined) {
         const active = isActiveRun(target);
-        const providerTurn = records.providerTurns.findLast(
-          (turn) =>
-            turn.runAttemptId === target.activeAttemptId && (!active || turn.status === "running"),
-        );
         const commandId = CommandId.make(
           `server:force-stop:${target.id}:${yield* Clock.currentTimeMillis}`,
         );
@@ -1361,7 +1388,7 @@ const make = Effect.gen(function* () {
           });
         }
       }
-      const ownProviderThreadIds = records.providerThreads.flatMap((providerThread) =>
+      const ownProviderThreadIds = providerThreads.flatMap((providerThread) =>
         providerThread.appThreadId === input.threadId ? [providerThread.id] : [],
       );
       const detach = (providerSessionId: ProviderSessionId) =>

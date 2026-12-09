@@ -333,7 +333,7 @@ it.effect(
           { title: "GitLab MR", body: "Nested project" },
         ],
       ] as const) {
-        const lookup = registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
+        const lookup = yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) });
         assert.ok(lookup);
         assert.deepStrictEqual(yield* lookup, expected);
       }
@@ -349,7 +349,7 @@ it.effect(
         "https://user:secret@github.com/team/project/issues/1",
       ]) {
         assert.strictEqual(
-          registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
+          yield* registry.resolveLink({ cwd: "/unrelated", url: new URL(url) }),
           undefined,
         );
       }

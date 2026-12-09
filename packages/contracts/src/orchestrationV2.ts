@@ -2159,6 +2159,8 @@ export const OrchestrationV2ThreadActivitySummary = Schema.Struct({
   intentPreview: Schema.NullOr(Schema.String),
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   endedAt: Schema.NullOr(Schema.DateTimeUtc),
+  /** True when completed folded turn items (including interim replies or settled work) were deferred from the cold-open snapshot behind this summary. */
+  deferredTurn: Schema.optionalKey(Schema.Literal(true)),
 });
 export type OrchestrationV2ThreadActivitySummary = typeof OrchestrationV2ThreadActivitySummary.Type;
 
@@ -4099,6 +4101,8 @@ export const OrchestrationV2ThreadHistoryPage = Schema.Struct({
   ),
   nextCursor: Schema.NullOr(TrimmedNonEmptyString),
   hasMoreHistory: Schema.Boolean,
+  /** Records of the page's assistant/user message items, which a bounded snapshot can omit. */
+  messages: Schema.optionalKey(Schema.Array(OrchestrationV2ConversationMessage)),
   /** Records of the page's subagent items, which a bounded snapshot can omit. */
   subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
   /** True when the page lacks a human user turn and an earlier human user message (or human user turn, if the page already includes a human steer) exists before `nextCursor`. */
@@ -4114,6 +4118,10 @@ export const OrchestrationV2ThreadActivityPage = Schema.Struct({
   nextCursor: Schema.NullOr(TrimmedNonEmptyString),
   hasPrevious: Schema.Boolean,
   hasNext: Schema.Boolean,
+  /** Message records referenced by deferred assistant_message rows returned in this page. */
+  messages: Schema.optionalKey(Schema.Array(OrchestrationV2ConversationMessage)),
+  /** Subagent records referenced by subagent rows returned in this page. */
+  subagents: Schema.optionalKey(Schema.Array(OrchestrationV2Subagent)),
 });
 export type OrchestrationV2ThreadActivityPage = typeof OrchestrationV2ThreadActivityPage.Type;
 export type OrchestrationV2ThreadHistoryPage = typeof OrchestrationV2ThreadHistoryPage.Type;

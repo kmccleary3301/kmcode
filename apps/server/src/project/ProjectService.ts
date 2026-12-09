@@ -13,13 +13,16 @@ import {
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as IdAllocator from "../orchestration-v2/IdAllocator.ts";
 import * as LegacyV1ThreadImporter from "../orchestration-v2/legacy/LegacyV1ThreadImporter.ts";
@@ -184,11 +187,51 @@ export const make = Effect.gen(function* () {
     updatedAt: row.updatedAt,
     deletedAt: row.deletedAt,
   });
-  const discoverFolders = (workspaceRoot: string) =>
-    WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
-      Effect.provideService(FileSystem.FileSystem, fileSystem),
-      Effect.provideService(Path.Path, path),
-    );
+  // Listing hydrates many projects concurrently: serialize folder scans so a large catalog
+  // cannot starve other requests (#49867), and coalesce overlapping scans for the same workspace
+  // root so repeated reads never pile up filesystem workers (#48654).
+  const folderScans = yield* Semaphore.make(1);
+  const inFlightFolderScans = new Map<
+    string,
+    Deferred.Deferred<Option.Option<ReadonlyArray<ProjectTrackedFolder>>>
+  >();
+  const discoverFolders = (
+    workspaceRoot: string,
+  ): Effect.Effect<ReadonlyArray<ProjectTrackedFolder>> =>
+    Effect.suspend(() => {
+      const existing = inFlightFolderScans.get(workspaceRoot);
+      if (existing !== undefined) {
+        return Deferred.await(existing).pipe(
+          Effect.flatMap((result) =>
+            Option.isSome(result) ? Effect.succeed(result.value) : discoverFolders(workspaceRoot),
+          ),
+        );
+      }
+      return Effect.gen(function* () {
+        const deferred = yield* Deferred.make<Option.Option<ReadonlyArray<ProjectTrackedFolder>>>();
+        inFlightFolderScans.set(workspaceRoot, deferred);
+        return yield* WorkspaceFolders.discoverFolders(workspaceRoot).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          folderScans.withPermits(1),
+          Effect.onExit((exit) =>
+            Effect.sync(() => {
+              if (inFlightFolderScans.get(workspaceRoot) === deferred) {
+                inFlightFolderScans.delete(workspaceRoot);
+              }
+            }).pipe(
+              Effect.andThen(
+                Deferred.succeed(
+                  deferred,
+                  Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none(),
+                ),
+              ),
+              Effect.asVoid,
+            ),
+          ),
+        );
+      });
+    });
 
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
     const enrichment =

@@ -238,18 +238,23 @@ export const layer = HttpApiBuilder.group(
               ? { activityMode: args.query.activityMode }
               : undefined,
           ).pipe(traceLocalHandlerWork);
+          const summarySummaries =
+            args.query.activityMode === "summary-v1" &&
+            snapshot.activityMode === "summary-v1" &&
+            snapshot.activitySummaries !== undefined
+              ? snapshot.activitySummaries
+              : undefined;
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
             hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
+            ...(summarySummaries === undefined ? {} : { activitySummaries: summarySummaries }),
           });
           const compact =
-            args.query.activityMode === "summary-v1" &&
-            snapshot.activityMode === "summary-v1" &&
-            snapshot.activitySummaries !== undefined
+            summarySummaries !== undefined
               ? {
                   activityMode: "summary-v1" as const,
-                  activitySummaries: snapshot.activitySummaries,
+                  activitySummaries: bounded.activitySummaries ?? summarySummaries,
                 }
               : {};
           return {

@@ -21,6 +21,7 @@ import {
   isActiveHistoryRequestCursor,
   MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeHistoryIntoProjection,
+  mergeProjectionHydrationRecords,
   nextEarlierHistoryContinuationBudget,
   shouldShowLoadEarlierControl,
 } from "./threadHistoryMerge.ts";
@@ -1283,5 +1284,74 @@ describe("threadHistoryAutoLoad", () => {
     if (topRebound.state.phase === "loading") {
       expect(topRebound.state.continueDirection).toBe("up");
     }
+  });
+});
+
+describe("mergeProjectionHydrationRecords", () => {
+  it("hydrates missing messages and subagents without downgrading newer local state", () => {
+    const olderTime = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
+    const newerTime = DateTime.makeUnsafe("2026-01-01T00:01:00.000Z");
+    const projection = {
+      ...v2Projection,
+      messages: [
+        {
+          id: "msg-existing",
+          threadId: v2ThreadId,
+          runId: null,
+          role: "assistant",
+          text: "fresh local text",
+          attachments: [],
+          streaming: false,
+          createdAt: olderTime,
+          updatedAt: newerTime,
+        },
+      ],
+      subagents: [],
+    } as unknown as typeof v2Projection;
+
+    const hydrated = mergeProjectionHydrationRecords(projection, {
+      messages: [
+        {
+          id: "msg-existing",
+          threadId: v2ThreadId,
+          runId: null,
+          role: "assistant",
+          text: "stale page text",
+          attachments: [],
+          streaming: false,
+          createdAt: olderTime,
+          updatedAt: olderTime,
+        },
+        {
+          id: "msg-interim",
+          threadId: v2ThreadId,
+          runId: null,
+          role: "assistant",
+          text: "Let me check the logs.",
+          attachments: [],
+          streaming: false,
+          createdAt: olderTime,
+          updatedAt: olderTime,
+        },
+      ] as unknown as typeof projection.messages,
+      subagents: [
+        {
+          id: "subagent-1",
+          threadId: v2ThreadId,
+          runId: null,
+          status: "completed",
+          updatedAt: olderTime,
+        },
+      ] as unknown as typeof projection.subagents,
+    });
+
+    expect(hydrated.messages.map((message) => String(message.id))).toEqual([
+      "msg-existing",
+      "msg-interim",
+    ]);
+    expect(hydrated.messages.find((m) => String(m.id) === "msg-existing")?.text).toBe(
+      "fresh local text",
+    );
+    expect(hydrated.subagents.map((subagent) => String(subagent.id))).toEqual(["subagent-1"]);
   });
 });

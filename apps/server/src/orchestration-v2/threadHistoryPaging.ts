@@ -1,10 +1,15 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
+  OrchestrationV2ThreadActivitySummary,
   OrchestrationV2ThreadProjection,
   OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import {
+  selectRetainedTurnFoldAssistantIdsForItems,
+  type TurnFoldClassifiableItem,
+} from "@t3tools/shared/turnFoldReplies";
 
 /**
  * Match the V1 conversation windows. Item/byte budgets only apply to histories
@@ -186,6 +191,7 @@ export type BoundedProjectionResult = {
   /** Max ordinal across the authoritative full projection's local turnItems. */
   readonly latestLocalTurnOrdinal: number | null;
   readonly payloadBudgetExceeded: boolean;
+  readonly activitySummaries?: ReadonlyArray<OrchestrationV2ThreadActivitySummary> | undefined;
 };
 
 export class InvalidThreadHistoryCursorError extends Error {
@@ -632,6 +638,8 @@ export function buildBoundedThreadProjection(input: {
   readonly policy?: ThreadHistoryPagePolicy | undefined;
   /** From the snapshot window: rows exist before the loaded timeline. */
   readonly hasOlderTimelineRows?: boolean | undefined;
+  /** When present (summary-v1), defer completed folded turns behind their summaries. */
+  readonly activitySummaries?: ReadonlyArray<OrchestrationV2ThreadActivitySummary> | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -726,7 +734,7 @@ export function buildBoundedThreadProjection(input: {
         : { ...handoff, summaryText: "", detailInTurnItem: true as const },
     );
 
-  const projection = {
+  const baseProjection = {
     ...controlProjection,
     plans,
     contextHandoffs,
@@ -734,6 +742,14 @@ export function buildBoundedThreadProjection(input: {
     turnItems,
     visibleTurnItems,
   };
+  const deferred =
+    input.activitySummaries !== undefined && input.activitySummaries.length > 0
+      ? deferCompletedFoldedTurnsInSummarySnapshot({
+          projection: baseProjection,
+          activitySummaries: input.activitySummaries,
+        })
+      : undefined;
+  const projection = deferred?.projection ?? baseProjection;
   return {
     projection,
     historyCursor: window.nextCursor,
@@ -742,5 +758,326 @@ export function buildBoundedThreadProjection(input: {
     // watermark for partial live reducers.
     latestLocalTurnOrdinal,
     payloadBudgetExceeded: bytesOfJson(projection) > policy.maxEncodedBytes,
+    ...(deferred === undefined ? {} : { activitySummaries: deferred.activitySummaries }),
+  };
+}
+
+const TERMINAL_SUBAGENT_STATUSES: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+]);
+
+const ACTIVE_TURN_ITEM_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+
+const ALWAYS_VISIBLE_FOLD_ITEM_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
+  "user_message",
+  "proposed_plan",
+  "notification",
+  "handoff",
+  "fork",
+  "thread_created",
+  "secret_request",
+  "handoff_request",
+  "link_request",
+  "run_interrupt_request",
+  "run_interrupt_result",
+]);
+
+export function turnItemToClassifiableItem(
+  item: OrchestrationV2TurnItem,
+): TurnFoldClassifiableItem {
+  return {
+    id: String(item.id),
+    type: item.type,
+    ...(item.type === "assistant_message"
+      ? {
+          text: item.text,
+          hasAttachments: (item.attachments?.length ?? 0) > 0,
+        }
+      : {}),
+    ...(item.type === "user_message"
+      ? {
+          inputIntent: item.inputIntent,
+        }
+      : {}),
+    ...(item.type === "user_input_request" && item.questionAnswer !== undefined
+      ? { isQuestionAnswer: true }
+      : {}),
+    ...(item.type === "dynamic_tool" ? { toolName: item.toolName } : {}),
+  };
+}
+
+function isTurnItemStreaming(item: OrchestrationV2TurnItem): boolean {
+  return (
+    (item.type === "assistant_message" ||
+      item.type === "reasoning" ||
+      item.type === "proposed_plan") &&
+    item.streaming === true
+  );
+}
+
+function isTurnItemFailed(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.status === "failed" ||
+    item.type === "error" ||
+    (item.type === "command_execution" && item.outputIndicatesFailure === true)
+  );
+}
+
+function isAlwaysVisibleInCollapsedFold(
+  item: OrchestrationV2TurnItem,
+  subagentStatusById: ReadonlyMap<string, string>,
+): boolean {
+  if (ALWAYS_VISIBLE_FOLD_ITEM_TYPES.has(item.type)) {
+    return true;
+  }
+  if (
+    item.type === "system_notice" &&
+    (item.nativeLevel === "warning" || item.nativeLevel === "error")
+  ) {
+    return true;
+  }
+  if (item.type === "subagent") {
+    const status = subagentStatusById.get(String(item.subagentId)) ?? item.status;
+    return !TERMINAL_SUBAGENT_STATUSES.has(status);
+  }
+  return false;
+}
+
+function projectedRowKey(
+  row: Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId">,
+): string {
+  return JSON.stringify([row.sourceThreadId, row.sourceItemId]);
+}
+
+/**
+ * Defers folded work rows and non-retained interim assistant messages of completed,
+ * non-failed turns behind their summary-v1 activity summaries on cold open.
+ *
+ * Keeps the opening user message, any mid-turn steers, persistent/boundary cards,
+ * live subagents, and every assistant reply selected by @t3tools/shared/turnFoldReplies
+ * so collapsed turns render identically while shipping a fraction of the bytes.
+ */
+export function deferCompletedFoldedTurnsInSummarySnapshot(input: {
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly activitySummaries: ReadonlyArray<OrchestrationV2ThreadActivitySummary>;
+}): {
+  readonly projection: OrchestrationV2ThreadProjection;
+  readonly activitySummaries: ReadonlyArray<OrchestrationV2ThreadActivitySummary>;
+} {
+  const { projection, activitySummaries } = input;
+  if (activitySummaries.length === 0 || projection.visibleTurnItems.length === 0) {
+    return input;
+  }
+
+  const runStatusById = new Map<string, string>();
+  for (const run of projection.runs) {
+    runStatusById.set(String(run.id), run.status);
+  }
+  const subagentStatusById = new Map<string, string>();
+  for (const subagent of projection.subagents) {
+    subagentStatusById.set(String(subagent.id), subagent.status);
+  }
+
+  const rowsBySource = new Map<string, OrchestrationV2ProjectedTurnItem[]>();
+  const startOrdinalByGroupKey = new Map<string, number>();
+  for (const row of projection.visibleTurnItems) {
+    const sourceId = String(row.sourceThreadId);
+    const list = rowsBySource.get(sourceId) ?? [];
+    list.push(row);
+    rowsBySource.set(sourceId, list);
+    startOrdinalByGroupKey.set(
+      JSON.stringify([sourceId, String(row.sourceItemId)]),
+      row.orderKey?.ordinal ?? row.item.ordinal,
+    );
+  }
+
+  const summaryBoundsByKey = new Map<
+    string,
+    { readonly startOrdinal: number; readonly nextStartOrdinal: number | null }
+  >();
+  const summariesBySource = new Map<
+    string,
+    Array<{ readonly key: string; readonly startOrdinal: number }>
+  >();
+  for (const summary of activitySummaries) {
+    const sourceId = String(summary.sourceThreadId);
+    const key = JSON.stringify([sourceId, String(summary.groupStartItemId)]);
+    const startOrdinal = startOrdinalByGroupKey.get(key) ?? summary.firstOrdinal;
+    const list = summariesBySource.get(sourceId) ?? [];
+    list.push({ key, startOrdinal });
+    summariesBySource.set(sourceId, list);
+  }
+  for (const list of summariesBySource.values()) {
+    list.sort((left, right) => left.startOrdinal - right.startOrdinal);
+    for (let index = 0; index < list.length; index += 1) {
+      const current = list[index]!;
+      const next = list[index + 1];
+      summaryBoundsByKey.set(current.key, {
+        startOrdinal: current.startOrdinal,
+        nextStartOrdinal: next?.startOrdinal ?? null,
+      });
+    }
+  }
+
+  const deferredRowKeys = new Set<string>();
+  const deferredMessageIds = new Set<string>();
+  const deferredSubagentIds = new Set<string>();
+  const deferredGroupKeys = new Set<string>();
+
+  for (const summary of activitySummaries) {
+    if (summary.runId === null || summary.activityCount <= 0 || summary.hasFailure) {
+      continue;
+    }
+    if (runStatusById.get(String(summary.runId)) !== "completed") {
+      continue;
+    }
+    const sourceId = String(summary.sourceThreadId);
+    const groupKey = JSON.stringify([sourceId, String(summary.groupStartItemId)]);
+    const bounds = summaryBoundsByKey.get(groupKey);
+    const sourceRows = rowsBySource.get(sourceId);
+    if (bounds === undefined || sourceRows === undefined) {
+      continue;
+    }
+    const groupRows = sourceRows.filter((row) => {
+      const ordinal = row.orderKey?.ordinal ?? row.item.ordinal;
+      return (
+        ordinal >= bounds.startOrdinal &&
+        (bounds.nextStartOrdinal === null || ordinal < bounds.nextStartOrdinal)
+      );
+    });
+    if (groupRows.length === 0) {
+      continue;
+    }
+
+    let eligible = true;
+    let hasNonBlankAssistantReply = false;
+    for (const row of groupRows) {
+      const item = row.item;
+      if (
+        item.type === "run_interrupt_request" ||
+        item.type === "run_interrupt_result" ||
+        isTurnItemStreaming(item) ||
+        ACTIVE_TURN_ITEM_STATUSES.has(item.status) ||
+        isTurnItemFailed(item)
+      ) {
+        eligible = false;
+        break;
+      }
+      if (item.runId !== null && runStatusById.get(String(item.runId)) !== "completed") {
+        eligible = false;
+        break;
+      }
+      if (
+        item.type === "assistant_message" &&
+        (item.text.trim().length > 0 || (item.attachments?.length ?? 0) > 0)
+      ) {
+        hasNonBlankAssistantReply = true;
+      }
+    }
+    if (!eligible || !hasNonBlankAssistantReply) {
+      continue;
+    }
+
+    const bodyRows = groupRows.filter(
+      (row) => String(row.sourceItemId) !== String(summary.groupStartItemId),
+    );
+    const retainedAssistantIds = selectRetainedTurnFoldAssistantIdsForItems(
+      bodyRows.map((row) => turnItemToClassifiableItem(row.item)),
+    );
+
+    let deferredAny = false;
+    for (const row of bodyRows) {
+      const item = row.item;
+      if (item.type === "assistant_message") {
+        if (retainedAssistantIds.has(String(item.id))) {
+          continue;
+        }
+        deferredRowKeys.add(projectedRowKey(row));
+        deferredMessageIds.add(String(item.messageId));
+        deferredAny = true;
+        continue;
+      }
+      if (isAlwaysVisibleInCollapsedFold(item, subagentStatusById)) {
+        continue;
+      }
+      deferredRowKeys.add(projectedRowKey(row));
+      if (item.type === "subagent") {
+        deferredSubagentIds.add(String(item.subagentId));
+      }
+      deferredAny = true;
+    }
+
+    if (deferredAny) {
+      deferredGroupKeys.add(groupKey);
+    }
+  }
+
+  if (deferredRowKeys.size === 0) {
+    return input;
+  }
+
+  const visibleTurnItems = renumberPositions(
+    projection.visibleTurnItems.filter((row) => !deferredRowKeys.has(projectedRowKey(row))),
+  );
+  const windowTurnItems = localTurnItemsForVisibleWindow(projection, visibleTurnItems);
+  const dependencyTurnItems = retainedInterruptRequestTurnItems(projection, visibleTurnItems);
+  const turnItemById = new Map<string, OrchestrationV2TurnItem>();
+  for (const item of windowTurnItems) {
+    turnItemById.set(String(item.id), item);
+  }
+  for (const item of dependencyTurnItems) {
+    turnItemById.set(String(item.id), item);
+  }
+  const turnItems = [...turnItemById.values()];
+
+  const keptMessageIds = new Set<string>();
+  const keptSubagentIds = new Set<string>();
+  for (const row of visibleTurnItems) {
+    if ("messageId" in row.item) {
+      keptMessageIds.add(String(row.item.messageId));
+    }
+    if (row.item.type === "subagent") {
+      keptSubagentIds.add(String(row.item.subagentId));
+    }
+  }
+  for (const item of turnItems) {
+    if ("messageId" in item) {
+      keptMessageIds.add(String(item.messageId));
+    }
+    if (item.type === "subagent") {
+      keptSubagentIds.add(String(item.subagentId));
+    }
+  }
+
+  const messages = projection.messages.filter(
+    (message) =>
+      !deferredMessageIds.has(String(message.id)) ||
+      keptMessageIds.has(String(message.id)) ||
+      message.delegatedCompletion !== undefined,
+  );
+  const subagents = projection.subagents.filter(
+    (subagent) =>
+      !deferredSubagentIds.has(String(subagent.id)) ||
+      keptSubagentIds.has(String(subagent.id)) ||
+      !TERMINAL_SUBAGENT_STATUSES.has(subagent.status) ||
+      (subagent.runId !== null && runStatusById.get(String(subagent.runId)) !== "completed"),
+  );
+
+  const nextSummaries = activitySummaries.map((summary) => {
+    const key = JSON.stringify([String(summary.sourceThreadId), String(summary.groupStartItemId)]);
+    return deferredGroupKeys.has(key) ? { ...summary, deferredTurn: true as const } : summary;
+  });
+
+  return {
+    projection: {
+      ...projection,
+      messages,
+      subagents,
+      turnItems,
+      visibleTurnItems,
+    },
+    activitySummaries: nextSummaries,
   };
 }

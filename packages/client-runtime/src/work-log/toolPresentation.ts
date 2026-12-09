@@ -1,4 +1,4 @@
-import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
+import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
 import type {
   ToolActivityIcon,
   ToolActivityNativeAppReference,
@@ -117,15 +117,11 @@ export function extractToolActivityPresentation(
       : undefined;
   const toolIcon = activityIcon(payload?.toolIcon);
   const toolSource = activitySource(payload?.toolSource);
-  const viewedImagePath = trimmedString(payload?.viewedImagePath, 4096);
+  const viewedImagePath = viewedImagePreviewPath(payload?.viewedImagePath);
   return {
     ...(toolSurface ? { toolSurface } : {}),
     ...(toolIcon ? { toolIcon } : {}),
     ...(toolSource ? { toolSource } : {}),
-    ...(viewedImagePath &&
-    !/[\r\n]/.test(viewedImagePath) &&
-    isWorkspaceImagePreviewPath(viewedImagePath)
-      ? { viewedImagePath }
-      : {}),
+    ...(viewedImagePath ? { viewedImagePath } : {}),
   };
 }

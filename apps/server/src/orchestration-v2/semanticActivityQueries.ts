@@ -1,12 +1,20 @@
 import {
+  OrchestrationV2ConversationMessageJson as OrchestrationV2ConversationMessageJsonSchema,
+  OrchestrationV2SubagentJson as OrchestrationV2SubagentJsonSchema,
   OrchestrationV2TurnItemJson as OrchestrationV2TurnItemJsonSchema,
   RunId,
   ThreadId,
   TurnItemId,
+  type OrchestrationV2ConversationMessage,
+  type OrchestrationV2Subagent,
   type OrchestrationV2ThreadActivityPage,
   type OrchestrationV2ThreadActivityRow,
   type OrchestrationV2ThreadActivitySummary,
 } from "@t3tools/contracts";
+import {
+  selectRetainedTurnFoldAssistantIdsForItems,
+  type TurnFoldClassifiableItem,
+} from "@t3tools/shared/turnFoldReplies";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -121,7 +129,14 @@ const DEFAULT_LIMIT = THREAD_ACTIVITY_PAGE_LIMIT;
 const decodeTurnItemPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2TurnItemJsonSchema),
 );
+const decodeConversationMessagePayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema),
+);
+const decodeSubagentPayload = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
+);
 const decodeOptionalDate = Schema.decodeUnknownEffect(Schema.NullOr(Schema.DateTimeUtcFromString));
+const encodeStringArrayJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 const readError = (cause: unknown): SemanticActivityQueryError => ({ _tag: "ReadError", cause });
 
@@ -516,19 +531,153 @@ const readSnapshotSequence = (
     return rows[0]?.snapshot_sequence ?? 0;
   }).pipe(Effect.mapError(readError));
 
+type DeferredClassificationRow = {
+  readonly turn_item_id: string;
+  readonly run_id: string | null;
+  readonly type: string;
+  readonly status: string;
+  readonly input_intent: string | null;
+  readonly streaming: number | null;
+  readonly output_indicates_failure: number | null;
+  readonly text: string | null;
+  readonly has_attachments: number;
+  readonly has_question_answer: number;
+  readonly tool_name: string | null;
+};
+
+const ACTIVE_ITEM_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
+
+/**
+ * Resolves the IDs of interim assistant_message rows that cold-open deferral omits
+ * for a completed, non-failed group so activity pages hydrate them on demand.
+ */
+const findDeferredAssistantItemIds = (
+  sql: SqlClient.SqlClient,
+  group: ActivityGroup,
+): Effect.Effect<ReadonlyArray<string>, SemanticActivityQueryError> =>
+  Effect.gen(function* () {
+    const runId = group.head.run_id;
+    if (runId === null) {
+      return [];
+    }
+    const countRows = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count
+      FROM orchestration_v2_projection_turn_items AS item
+      WHERE ${groupScope(sql, group)}
+        AND item.type = 'assistant_message'
+    `;
+    if ((countRows[0]?.count ?? 0) <= 1) {
+      return [];
+    }
+    const runRows = yield* sql<{ readonly status: string }>`
+      SELECT status
+      FROM orchestration_v2_projection_runs
+      WHERE run_id = ${runId}
+        AND thread_id = ${group.source.threadId}
+      LIMIT 1
+    `;
+    if (runRows[0]?.status !== "completed") {
+      return [];
+    }
+    const rows = yield* sql<DeferredClassificationRow>`
+      SELECT
+        item.turn_item_id AS turn_item_id,
+        item.run_id AS run_id,
+        item.type AS type,
+        item.status AS status,
+        json_extract(item.payload_json, '$.inputIntent') AS input_intent,
+        json_extract(item.payload_json, '$.streaming') AS streaming,
+        json_extract(item.payload_json, '$.outputIndicatesFailure') AS output_indicates_failure,
+        CASE WHEN item.type = 'assistant_message' THEN json_extract(item.payload_json, '$.text') ELSE NULL END AS text,
+        CASE WHEN item.type = 'assistant_message' AND COALESCE(json_array_length(item.payload_json, '$.attachments'), 0) > 0 THEN 1 ELSE 0 END AS has_attachments,
+        CASE WHEN item.type = 'user_input_request' AND json_type(item.payload_json, '$.questionAnswer') IS NOT NULL THEN 1 ELSE 0 END AS has_question_answer,
+        CASE WHEN item.type = 'dynamic_tool' THEN json_extract(item.payload_json, '$.toolName') ELSE NULL END AS tool_name
+      FROM orchestration_v2_projection_turn_items AS item
+      WHERE ${groupScope(sql, group)}
+      ORDER BY item.ordinal ASC, item.turn_item_id ASC
+    `;
+
+    const extraRunIds = new Set<string>();
+    let hasNonBlankAssistantReply = false;
+    for (const row of rows) {
+      if (
+        row.type === "run_interrupt_request" ||
+        row.type === "run_interrupt_result" ||
+        row.streaming === 1 ||
+        ACTIVE_ITEM_STATUSES.has(row.status) ||
+        row.status === "failed" ||
+        row.type === "error" ||
+        (row.type === "command_execution" && row.output_indicates_failure === 1)
+      ) {
+        return [];
+      }
+      if (row.run_id !== null && row.run_id !== runId) {
+        extraRunIds.add(row.run_id);
+      }
+      if (
+        row.type === "assistant_message" &&
+        ((row.text?.trim().length ?? 0) > 0 || row.has_attachments === 1)
+      ) {
+        hasNonBlankAssistantReply = true;
+      }
+    }
+    if (!hasNonBlankAssistantReply) {
+      return [];
+    }
+    if (extraRunIds.size > 0) {
+      const nonCompleted = yield* sql<{ readonly found: number }>`
+        SELECT 1 AS found
+        FROM orchestration_v2_projection_runs
+        WHERE thread_id = ${group.source.threadId}
+          AND run_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...extraRunIds])}))
+          AND status <> 'completed'
+        LIMIT 1
+      `;
+      if (nonCompleted.length > 0) {
+        return [];
+      }
+    }
+
+    const bodyRows = rows.filter((row) => row.turn_item_id !== group.head.turn_item_id);
+    const classifiable: TurnFoldClassifiableItem[] = bodyRows.map((row) => ({
+      id: row.turn_item_id,
+      type: row.type as TurnFoldClassifiableItem["type"],
+      ...(row.type === "assistant_message"
+        ? { text: row.text ?? "", hasAttachments: row.has_attachments === 1 }
+        : {}),
+      ...(row.type === "user_message" && row.input_intent !== null
+        ? { inputIntent: row.input_intent }
+        : {}),
+      ...(row.type === "user_input_request" && row.has_question_answer === 1
+        ? { isQuestionAnswer: true }
+        : {}),
+      ...(row.type === "dynamic_tool" ? { toolName: row.tool_name } : {}),
+    }));
+    const retainedIds = selectRetainedTurnFoldAssistantIdsForItems(classifiable);
+    return bodyRows
+      .filter((row) => row.type === "assistant_message" && !retainedIds.has(row.turn_item_id))
+      .map((row) => row.turn_item_id);
+  }).pipe(Effect.mapError(readError));
+
+const pageItemFilter = (sql: SqlClient.SqlClient, deferredAssistantIds: ReadonlyArray<string>) =>
+  deferredAssistantIds.length === 0
+    ? activityItem(sql)
+    : sql`(${activityItem(sql)} OR item.turn_item_id IN (SELECT value FROM json_each(${encodeStringArrayJson(deferredAssistantIds)})))`;
+
 // Activity windows. Each returns at most `limit` rows ordered by ordinal ascending.
 const activityFrom = (
   sql: SqlClient.SqlClient,
   group: ActivityGroup,
   ordinal: number,
   limit: number,
+  deferredAssistantIds: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<ItemRow>, SemanticActivityQueryError> =>
   sql<ItemRow>`
     SELECT ${itemColumns(sql)}
     FROM orchestration_v2_projection_turn_items AS item
     WHERE ${groupScope(sql, group)}
       AND item.ordinal >= ${ordinal}
-      AND ${activityItem(sql)}
+      AND ${pageItemFilter(sql, deferredAssistantIds)}
     ORDER BY item.ordinal ASC
     LIMIT ${limit}
   `.pipe(Effect.mapError(readError));
@@ -539,6 +688,7 @@ const activityBefore = (
   group: ActivityGroup,
   ordinal: number,
   limit: number,
+  deferredAssistantIds: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<ItemRow>, SemanticActivityQueryError> =>
   Effect.gen(function* () {
     if (limit <= 0) return [];
@@ -547,7 +697,7 @@ const activityBefore = (
       FROM orchestration_v2_projection_turn_items AS item
       WHERE ${groupScope(sql, group)}
         AND item.ordinal < ${ordinal}
-        AND ${activityItem(sql)}
+        AND ${pageItemFilter(sql, deferredAssistantIds)}
       ORDER BY item.ordinal DESC
       LIMIT ${limit}
     `.pipe(Effect.mapError(readError));
@@ -558,13 +708,14 @@ const hasActivityBefore = (
   sql: SqlClient.SqlClient,
   group: ActivityGroup,
   ordinal: number,
+  deferredAssistantIds: ReadonlyArray<string>,
 ): Effect.Effect<boolean, SemanticActivityQueryError> =>
   sql<{ readonly found: number }>`
     SELECT 1 AS found
     FROM orchestration_v2_projection_turn_items AS item
     WHERE ${groupScope(sql, group)}
       AND item.ordinal < ${ordinal}
-      AND ${activityItem(sql)}
+      AND ${pageItemFilter(sql, deferredAssistantIds)}
     LIMIT 1
   `.pipe(
     Effect.map((rows) => rows.length > 0),
@@ -575,13 +726,14 @@ const hasActivityAfter = (
   sql: SqlClient.SqlClient,
   group: ActivityGroup,
   ordinal: number,
+  deferredAssistantIds: ReadonlyArray<string>,
 ): Effect.Effect<boolean, SemanticActivityQueryError> =>
   sql<{ readonly found: number }>`
     SELECT 1 AS found
     FROM orchestration_v2_projection_turn_items AS item
     WHERE ${groupScope(sql, group)}
       AND item.ordinal > ${ordinal}
-      AND ${activityItem(sql)}
+      AND ${pageItemFilter(sql, deferredAssistantIds)}
     LIMIT 1
   `.pipe(
     Effect.map((rows) => rows.length > 0),
@@ -598,26 +750,104 @@ const loadWindow = (
   group: ActivityGroup,
   mode: WindowMode,
   limit: number,
+  deferredAssistantIds: ReadonlyArray<string>,
 ): Effect.Effect<ReadonlyArray<ItemRow>, SemanticActivityQueryError> =>
   Effect.gen(function* () {
     if (mode.kind === "group") {
-      return yield* activityFrom(sql, group, group.head.ordinal, limit);
+      return yield* activityFrom(sql, group, group.head.ordinal, limit, deferredAssistantIds);
     }
     if (mode.kind === "cursor") {
       if (mode.cursor.direction === "previous") {
-        return yield* activityBefore(sql, group, mode.cursor.ordinal, limit);
+        return yield* activityBefore(sql, group, mode.cursor.ordinal, limit, deferredAssistantIds);
       }
-      return yield* activityFrom(sql, group, mode.cursor.ordinal + 1, limit);
+      return yield* activityFrom(sql, group, mode.cursor.ordinal + 1, limit, deferredAssistantIds);
     }
     // Anchor: up to half the window before the anchor, the rest from the anchor onward.
     // Unused "before" budget spills to the rows before the anchor.
-    const before = yield* activityBefore(sql, group, mode.ordinal, Math.floor(limit / 2));
-    const after = yield* activityFrom(sql, group, mode.ordinal, limit - before.length);
+    const before = yield* activityBefore(
+      sql,
+      group,
+      mode.ordinal,
+      Math.floor(limit / 2),
+      deferredAssistantIds,
+    );
+    const after = yield* activityFrom(
+      sql,
+      group,
+      mode.ordinal,
+      limit - before.length,
+      deferredAssistantIds,
+    );
     if (after.length < limit - before.length) {
-      const extendedBefore = yield* activityBefore(sql, group, mode.ordinal, limit - after.length);
+      const extendedBefore = yield* activityBefore(
+        sql,
+        group,
+        mode.ordinal,
+        limit - after.length,
+        deferredAssistantIds,
+      );
       return [...extendedBefore, ...after];
     }
     return [...before, ...after];
+  });
+
+const loadPageHydrationRecords = (
+  sql: SqlClient.SqlClient,
+  sourceThreadId: string,
+  items: ReadonlyArray<OrchestrationV2ThreadActivityRow>,
+): Effect.Effect<
+  {
+    readonly messages: ReadonlyArray<OrchestrationV2ConversationMessage>;
+    readonly subagents: ReadonlyArray<OrchestrationV2Subagent>;
+  },
+  SemanticActivityQueryError
+> =>
+  Effect.gen(function* () {
+    const messageIds = new Set<string>();
+    const subagentIds = new Set<string>();
+    for (const row of items) {
+      if (row.item.type === "assistant_message") {
+        messageIds.add(String(row.item.messageId));
+      } else if (row.item.type === "subagent") {
+        subagentIds.add(String(row.item.subagentId));
+      }
+    }
+
+    const messages: OrchestrationV2ConversationMessage[] = [];
+    if (messageIds.size > 0) {
+      const messageRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_messages
+        WHERE thread_id = ${sourceThreadId}
+          AND message_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...messageIds])}))
+        ORDER BY created_at ASC, message_id ASC
+      `.pipe(Effect.mapError(readError));
+      for (const row of messageRows) {
+        messages.push(
+          yield* decodeConversationMessagePayload(row.payload_json).pipe(
+            Effect.mapError(readError),
+          ),
+        );
+      }
+    }
+
+    const subagents: OrchestrationV2Subagent[] = [];
+    if (subagentIds.size > 0) {
+      const subagentRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_subagents
+        WHERE thread_id = ${sourceThreadId}
+          AND subagent_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...subagentIds])}))
+        ORDER BY started_at ASC, subagent_id ASC
+      `.pipe(Effect.mapError(readError));
+      for (const row of subagentRows) {
+        subagents.push(
+          yield* decodeSubagentPayload(row.payload_json).pipe(Effect.mapError(readError)),
+        );
+      }
+    }
+
+    return { messages, subagents };
   });
 
 const loadPayloadItems = (
@@ -755,7 +985,11 @@ export const getSemanticActivityPage = (
             if (group === undefined) continue;
             if (requiredHeadId !== undefined && group.head.turn_item_id !== requiredHeadId)
               continue;
-            if (cursor !== undefined && (row.ordinal !== cursor.ordinal || !isActivityRow(row))) {
+            if (
+              cursor !== undefined &&
+              (row.ordinal !== cursor.ordinal ||
+                (!isActivityRow(row) && row.type !== "assistant_message"))
+            ) {
               continue;
             }
             found = { group, row };
@@ -767,24 +1001,40 @@ export const getSemanticActivityPage = (
         }
 
         const { group, row } = found;
+        const deferredAssistantIds =
+          input.summaryOnly === true ? [] : yield* findDeferredAssistantItemIds(sql, group);
+        if (
+          cursor !== undefined &&
+          !isActivityRow(row) &&
+          !deferredAssistantIds.includes(row.turn_item_id)
+        ) {
+          return yield* Effect.fail(notFound);
+        }
         const mode: WindowMode =
           cursor !== undefined
             ? { kind: "cursor", cursor }
             : input.anchorItemId !== undefined
               ? { kind: "anchor", ordinal: row.ordinal }
               : { kind: "group" };
-        const pageRows = yield* loadWindow(sql, group, mode, limit);
+        const pageRows =
+          input.summaryOnly === true
+            ? []
+            : yield* loadWindow(sql, group, mode, limit, deferredAssistantIds);
 
         const firstInPage = pageRows[0];
         const lastInPage = pageRows.at(-1);
         const hasPrevious =
-          firstInPage !== undefined
-            ? yield* hasActivityBefore(sql, group, firstInPage.ordinal)
-            : cursor?.direction === "next";
+          input.summaryOnly === true
+            ? false
+            : firstInPage !== undefined
+              ? yield* hasActivityBefore(sql, group, firstInPage.ordinal, deferredAssistantIds)
+              : cursor?.direction === "next";
         const hasNext =
-          lastInPage !== undefined
-            ? yield* hasActivityAfter(sql, group, lastInPage.ordinal)
-            : cursor?.direction === "previous";
+          input.summaryOnly === true
+            ? false
+            : lastInPage !== undefined
+              ? yield* hasActivityAfter(sql, group, lastInPage.ordinal, deferredAssistantIds)
+              : cursor?.direction === "previous";
 
         const groupStartItemId = group.head.turn_item_id;
         const previousCursor =
@@ -824,6 +1074,10 @@ export const getSemanticActivityPage = (
           input.summaryOnly === true
             ? []
             : yield* loadPayloadItems(input.threadId, group.source, pageRows);
+        const hydration =
+          items.length === 0
+            ? { messages: [], subagents: [] }
+            : yield* loadPageHydrationRecords(sql, group.source.threadId, items);
         const summary = yield* summarizeGroup(sql, group);
 
         return {
@@ -836,6 +1090,8 @@ export const getSemanticActivityPage = (
           nextCursor,
           hasPrevious,
           hasNext,
+          ...(hydration.messages.length > 0 ? { messages: hydration.messages } : {}),
+          ...(hydration.subagents.length > 0 ? { subagents: hydration.subagents } : {}),
         } satisfies OrchestrationV2ThreadActivityPage;
       }),
     )

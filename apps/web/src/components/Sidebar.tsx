@@ -159,6 +159,7 @@ import { environmentServerConfigsAtom, primaryServerKeybindingsAtom } from "../s
 import { vcsEnvironment } from "../state/vcs";
 import { threadEnvironment } from "../state/threads";
 import { useEnvironmentQuery } from "../state/query";
+import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
@@ -3358,9 +3359,10 @@ export default function Sidebar() {
   );
 
   const clearThreadSearch = useCallback(() => {
+    useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
     setThreadSearchQuery("");
     setActiveSearchResultIndex(0);
-  }, []);
+  }, [threadSearchQuery]);
   const selectThreadSearchResult = useCallback(
     (thread: EnvironmentThreadShell) => {
       clearThreadSearch();
@@ -3373,6 +3375,9 @@ export default function Sidebar() {
       // IME composition (Japanese/Chinese input) uses the same keys; committing
       // a candidate must not move the highlight or navigate away mid-compose.
       if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+      if (event.key === "Enter" && threadSearchResults.length === 0) {
+        useSearchQueryHistoryStore.getState().remember(threadSearchQuery);
+      }
       if (event.key === "Escape" && isSearchingThreads) {
         event.preventDefault();
         event.stopPropagation();
@@ -3403,6 +3408,7 @@ export default function Sidebar() {
       clearThreadSearch,
       isSearchingThreads,
       selectThreadSearchResult,
+      threadSearchQuery,
       threadSearchResults,
     ],
   );

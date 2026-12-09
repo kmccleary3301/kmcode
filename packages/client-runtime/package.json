@@ -15,6 +15,10 @@
       "types": "./src/handoff.ts",
       "default": "./src/handoff.ts"
     },
+    "./search-query-history": {
+      "types": "./src/searchQueryHistory.ts",
+      "default": "./src/searchQueryHistory.ts"
+    },
     "./activity-details": {
       "types": "./src/activityDetails.ts",
       "default": "./src/activityDetails.ts"

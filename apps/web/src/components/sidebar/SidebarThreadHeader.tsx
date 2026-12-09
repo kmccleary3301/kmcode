@@ -10,7 +10,7 @@
  * of the sidebar's scope logic. `searchFieldRef` lands on the search field so
  * the picker's popup can anchor to that width rather than to its 28px trigger.
  */
-import { FolderPlusIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
+import { FolderPlusIcon, HistoryIcon, SearchIcon, SquarePenIcon, XIcon } from "lucide-react";
 import {
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -22,7 +22,9 @@ import {
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { SidebarInput, SidebarMenuButton } from "../ui/sidebar";
+import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { useSearchQueryHistoryStore } from "../../searchQueryHistoryStore";
 
 export interface SidebarThreadHeaderProps {
   /** Lands on the search field so a popup can anchor to its width. */
@@ -68,6 +70,7 @@ export function SidebarThreadHeader({
   activeSearchResultIndex,
   onClearSearch,
 }: SidebarThreadHeaderProps) {
+  const history = useSearchQueryHistoryStore();
   const resultsVisible = isSearching && searchResultCount > 0;
   // Results shrink as the query narrows, so the active index can outrun the
   // list; pointing aria-activedescendant at a removed option strands the
@@ -104,6 +107,33 @@ export function SidebarThreadHeader({
           }
           className="min-w-0 flex-1"
         />
+        {history.queries.length > 0 ? (
+          <Menu>
+            <MenuTrigger
+              render={
+                <Button size="icon-micro" variant="ghost-muted" aria-label="Recent searches" />
+              }
+            >
+              <HistoryIcon className="size-3" />
+            </MenuTrigger>
+            <MenuPopup align="end" finalFocus={searchInputRef}>
+              {history.queries.map((query) => (
+                <MenuItem key={query} onClick={() => onSearchQueryChange(query)}>
+                  <MenuItemLabel>{query}</MenuItemLabel>
+                </MenuItem>
+              ))}
+              <MenuSeparator />
+              <MenuItem
+                onClick={() => {
+                  onSearchQueryChange("");
+                  history.clear();
+                }}
+              >
+                <MenuItemLabel>Clear search history</MenuItemLabel>
+              </MenuItem>
+            </MenuPopup>
+          </Menu>
+        ) : null}
         {isSearching ? (
           <Button
             type="button"

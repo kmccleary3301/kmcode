@@ -3,6 +3,7 @@ import {
   AuthSessionId,
   AuthStandardClientScopes,
 } from "@t3tools/contracts";
+import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -96,19 +97,41 @@ const pairingCreateCommand = Command.make("create", {
   ...authLocationFlags,
   scopes: authScopesFlag(AuthStandardClientScopes),
   ttl: ttlFlag,
+  rememberDevice: Flag.Boolean("remember-device").pipe(
+    Flag.withDescription(
+      "Keep the paired app's bearer session valid until revoked; the link still expires.",
+    ),
+    Flag.withDefault(false),
+  ),
   label: labelFlag,
   baseUrl: baseUrlFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription("Issue a new client pairing token."),
-  Command.withHandler((flags) =>
-    runWithEnvironmentAuth(
+  Command.withHandler((flags) => {
+    const hasUnsupportedRememberedScope =
+      flags.rememberDevice &&
+      flags.scopes.some(
+        (scope) => !AuthStandardClientScopes.some((standardScope) => standardScope === scope),
+      );
+    if (hasUnsupportedRememberedScope) {
+      return Effect.fail(
+        new CliError.UserError({
+          cause:
+            "--remember-device only allows standard client scopes. Remove administrative scopes or omit --remember-device.",
+        }),
+      );
+    }
+
+    return runWithEnvironmentAuth(
       flags,
       (environmentAuth) =>
         Effect.gen(function* () {
           const issued = yield* environmentAuth.createPairingLink({
             scopes: flags.scopes,
-            subject: "one-time-token",
+            subject: flags.rememberDevice
+              ? EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT
+              : "one-time-token",
             ...(Option.isSome(flags.ttl) ? { ttl: flags.ttl.value } : {}),
             ...(Option.isSome(flags.label) ? { label: flags.label.value } : {}),
           });
@@ -121,8 +144,8 @@ const pairingCreateCommand = Command.make("create", {
       {
         quietLogs: flags.json,
       },
-    ),
-  ),
+    );
+  }),
 );
 
 const pairingListCommand = Command.make("list", {

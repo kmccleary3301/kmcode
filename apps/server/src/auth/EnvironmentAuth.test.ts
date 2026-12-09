@@ -10,10 +10,12 @@ import {
 } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -425,6 +427,39 @@ it.layer(NodeServices.layer)("EnvironmentAuth.layer", (it) => {
           { failure: { _tag: "ServerAuthMcpApprovalCodeError", reason: "unknown_or_used" } },
         ]);
       }).pipe(Effect.provide(layerEnvironmentAuth())),
+  );
+
+  it.effect("remembers only the selected bearer pairing until revoked", () =>
+    Effect.gen(function* () {
+      const auth = yield* EnvironmentAuth.EnvironmentAuth;
+      const sessions = yield* SessionStore.SessionStore;
+      const remembered = yield* auth.createPairingLink({
+        subject: EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT,
+        scopes: ["orchestration:read"],
+      });
+      const normal = yield* auth.issuePairingCredential({
+        label: EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT,
+      });
+      const exchange = (credential: string) =>
+        auth.exchangeBootstrapCredentialForAccessToken(credential, undefined, requestMetadata);
+      const phone = yield* exchange(remembered.credential);
+      const other = yield* exchange(normal.credential);
+      expect((yield* Effect.flip(exchange(remembered.credential)))._tag).toBe(
+        "ServerAuthInvalidCredentialError",
+      );
+
+      yield* TestClock.adjust(Duration.days(365));
+      const verified = yield* sessions.verify(phone.access_token);
+      expect(verified.scopes).toEqual(["orchestration:read"]);
+      expect(verified.expiresAt).toEqual(SessionStore.NO_SESSION_EXPIRY);
+      expect((yield* Effect.flip(sessions.verify(other.access_token)))._tag).toBe(
+        "SessionTokenExpiredError",
+      );
+      yield* auth.revokeSession(verified.sessionId);
+      expect((yield* Effect.flip(sessions.verify(phone.access_token)))._tag).toBe(
+        "SessionTokenRevokedError",
+      );
+    }).pipe(Effect.provide(Layer.merge(layerEnvironmentAuth(), TestClock.layer()))),
   );
 
   it.effect("preserves pairing grants after rejecting scopes they do not grant", () =>

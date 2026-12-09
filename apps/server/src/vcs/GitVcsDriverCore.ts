@@ -30,6 +30,7 @@ import {
   type ReviewDiffPreviewSource,
   type VcsRef,
 } from "@t3tools/contracts";
+import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
 import { dedupeRemoteBranchesWithLocalMatches, normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { compactTraceAttributes } from "@t3tools/shared/observability";
@@ -859,6 +860,128 @@ export function parseGitCheckoutProgressLine(
 
 const OUTPUT_LINE_SEPARATOR = /\r\n|\r|\n/;
 
+const strictUtf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+const lenientUtf8Decoder = new TextDecoder("utf-8", { ignoreBOM: true });
+const gb18030Decoder = new TextDecoder("gb18030", { ignoreBOM: true });
+
+// A byte cap can cut the last UTF-8 character; that tail is not evidence of another encoding.
+const decodeStrictUtf8 = (bytes: Uint8Array, truncated: boolean): string => {
+  if (!truncated) return strictUtf8Decoder.decode(bytes);
+  const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+  const text = decoder.decode(bytes, { stream: true });
+  try {
+    return text + decoder.decode();
+  } catch {
+    return `${text}\uFFFD`;
+  }
+};
+
+const decodeUtf8OrLegacy = (
+  bytes: Uint8Array,
+  truncated: boolean,
+  legacy: "gb18030" | "euc-kr",
+): string => {
+  try {
+    return decodeStrictUtf8(bytes, truncated);
+  } catch {
+    const fallback =
+      legacy === "euc-kr"
+        ? new TextDecoder("euc-kr", { ignoreBOM: true }).decode(bytes)
+        : gb18030Decoder.decode(bytes);
+    return fallback.includes("\uFFFD") ? lenientUtf8Decoder.decode(bytes) : fallback;
+  }
+};
+
+const DIFF_FILE_HEADER = new TextEncoder().encode("diff --git ");
+const startsWithDiffFileHeader = (line: Uint8Array): boolean => {
+  if (line.length < DIFF_FILE_HEADER.length) return false;
+  for (let index = 0; index < DIFF_FILE_HEADER.length; index += 1) {
+    if (line[index] !== DIFF_FILE_HEADER[index]) return false;
+  }
+  return true;
+};
+
+const concatUint8Arrays = (chunks: ReadonlyArray<Uint8Array>): Uint8Array => {
+  if (chunks.length === 0) return new Uint8Array(0);
+  if (chunks.length === 1) return chunks[0] ?? new Uint8Array(0);
+  let total = 0;
+  for (const chunk of chunks) total += chunk.byteLength;
+  const combined = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    combined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return combined;
+};
+
+// Git emits file bytes as stored; without a working-tree-encoding attribute, GBK/GB18030
+// sources are not UTF-8. Decode per LF line or NUL record (`-z` output) so one such file or
+// path does not garble UTF-8 neighbours.
+const decodeGitText = (bytes: Uint8Array, truncated = false): string => {
+  try {
+    return decodeStrictUtf8(bytes, truncated);
+  } catch {
+    // Nearly every CP949 byte pair is valid GB18030 too, and one short line rarely tells them
+    // apart, so the lines of one file (or diff file section) share one guess. A NUL record is
+    // one path and keeps its own guess.
+    const groups: Array<Array<Uint8Array>> = [];
+    let group: Array<Uint8Array> = [];
+    let start = 0;
+    while (start < bytes.length) {
+      let end = start;
+      while (end < bytes.length && bytes[end] !== 0x0a && bytes[end] !== 0x00) end += 1;
+      end = Math.min(end + 1, bytes.length);
+      const line = bytes.subarray(start, end);
+      if (group.length > 0 && startsWithDiffFileHeader(line)) {
+        groups.push(group);
+        group = [];
+      }
+      group.push(line);
+      if (bytes[end - 1] === 0x00) {
+        groups.push(group);
+        group = [];
+      }
+      start = end;
+    }
+    if (group.length > 0) groups.push(group);
+    let text = "";
+    for (const [groupIndex, lines] of groups.entries()) {
+      const firstLine = lines[0];
+      if (firstLine === undefined) continue;
+      const isTruncated = (index: number) =>
+        truncated && groupIndex === groups.length - 1 && index === lines.length - 1;
+      // The old and new file versions in a diff section may use different encodings.
+      const isDiff = startsWithDiffFileHeader(firstLine);
+      const sideOf = (line: Uint8Array) =>
+        !isDiff ? "any" : line[0] === 0x2d ? "old" : line[0] === 0x2b ? "new" : "any";
+      const detectors = {
+        any: createLegacyTextEncodingDetector(),
+        old: createLegacyTextEncodingDetector(),
+        new: createLegacyTextEncodingDetector(),
+      };
+      for (const [index, line] of lines.entries()) {
+        try {
+          decodeStrictUtf8(line, isTruncated(index));
+        } catch {
+          const side = sideOf(line);
+          if (side !== "new") detectors.old.push(line);
+          if (side !== "old") detectors.new.push(line);
+          detectors.any.push(line);
+        }
+      }
+      const legacy = {
+        any: detectors.any.encoding(),
+        old: detectors.old.encoding(),
+        new: detectors.new.encoding(),
+      };
+      for (const [index, line] of lines.entries())
+        text += decodeUtf8OrLegacy(line, isTruncated(index), legacy[sideOf(line)]);
+    }
+    return text;
+  }
+};
+
 const collectOutput = Effect.fnUntraced(function* (
   input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
   stream: Stream.Stream<Uint8Array, PlatformError.PlatformError>,
@@ -867,12 +990,12 @@ const collectOutput = Effect.fnUntraced(function* (
   onLine: ((line: string) => Effect.Effect<void, never>) | undefined,
   keepLineCallbacksAfterTruncation = false,
 ): Effect.fn.Return<{ readonly text: string; readonly truncated: boolean }, GitCommandError> {
-  const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
   // With callbacks continuing past the cap, lines are decoded by their own
   // decoder from the first byte so no character is ever split at the cap.
   const lineDecoder = keepLineCallbacksAfterTruncation && onLine ? new TextDecoder() : null;
+  const lineStreamDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
+  const chunks: Array<Uint8Array> = [];
   let bytes = 0;
-  let text = "";
   let lineBuffer = "";
   let truncated = false;
   // A separator-free stream past the cap must not grow the line buffer
@@ -926,10 +1049,13 @@ const collectOutput = Effect.fnUntraced(function* (
     bytes += chunkToDecode.byteLength;
     truncated = appendTruncationMarker && nextBytes > maxOutputBytes;
 
-    const decoded = decoder.decode(chunkToDecode, { stream: !truncated });
-    text += decoded;
-    lineBuffer += lineDecoder ? lineDecoder.decode(chunk, { stream: true }) : decoded;
-    yield* emitCompleteLines(false);
+    chunks.push(chunkToDecode);
+    if (onLine) {
+      lineBuffer += lineDecoder
+        ? lineDecoder.decode(chunk, { stream: true })
+        : lineStreamDecoder.decode(chunkToDecode, { stream: !truncated });
+      yield* emitCompleteLines(false);
+    }
   });
 
   yield* Stream.runForEach(stream, processChunk).pipe(
@@ -943,13 +1069,13 @@ const collectOutput = Effect.fnUntraced(function* (
     }),
   );
 
-  const remainder = truncated ? "" : decoder.decode();
-  text += remainder;
-  lineBuffer += remainder;
-  if (lineDecoder) lineBuffer += lineDecoder.decode();
-  yield* emitCompleteLines(true);
+  if (onLine) {
+    if (!truncated && !lineDecoder) lineBuffer += lineStreamDecoder.decode();
+    if (lineDecoder) lineBuffer += lineDecoder.decode();
+    yield* emitCompleteLines(true);
+  }
   return {
-    text,
+    text: decodeGitText(concatUint8Arrays(chunks), truncated),
     truncated,
   };
 });
@@ -3641,13 +3767,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       [...tempIndexConfig, "update-index", "--no-split-index"],
       { env },
     );
+    const addSparse = yield* gitAtLeast(cwd, 34);
     yield* executeGit(
       "GitVcsDriver.readUnifiedWorkingTreeReviewDiff.addUntracked",
       cwd,
       [
         ...tempIndexConfig,
+        // Avoid redundant tracked-entry pathspec matching in this disposable index.
+        "-c",
+        "core.preloadIndex=false",
+        // Sparse checkout refuses to add untracked files outside the cone (Git 2.34+), failing the
+        // whole review. Turning sparse checkout off instead corrupts a sparse index's directory entries.
+        ...(addSparse ? [] : ["-c", "core.sparseCheckout=false"]),
         "--literal-pathspecs",
         "add",
+        ...(addSparse ? ["--sparse"] : []),
         "--intent-to-add",
         "--pathspec-from-file=-",
         "--pathspec-file-nul",
@@ -4070,7 +4204,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     if (bytes.includes(0)) {
       return yield* fileError("fs.readFile", `Cannot expand binary file '${input.newPath}'.`);
     }
-    return new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
+    return decodeGitText(bytes);
   });
 
   // Both views compare a commit with the working tree: HEAD for Uncommitted,

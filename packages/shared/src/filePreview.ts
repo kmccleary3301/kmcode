@@ -1,6 +1,7 @@
 import { GENERIC_MIME_TYPES } from "./image.ts";
 
 import { videoMimeType } from "./video.ts";
+export { createLegacyTextEncodingDetector, type LegacyTextEncoding } from "./legacyTextEncoding.ts";
 
 export type FilePreviewKind =
   | "image"

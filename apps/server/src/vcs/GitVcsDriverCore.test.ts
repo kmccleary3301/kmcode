@@ -1896,6 +1896,116 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
+    it.effect("reviews only the untracked file inside a sparse-index cone", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* writeTextFile(cwd, "included/tracked.ts", "inside\n");
+        yield* writeTextFile(cwd, "excluded/tracked.ts", "outside\n");
+        yield* git(cwd, ["add", "."]);
+        yield* git(cwd, ["commit", "-m", "add sparse directories"]);
+        yield* git(cwd, ["sparse-checkout", "set", "--cone", "--sparse-index", "included"]);
+        yield* writeTextFile(cwd, "included/new.ts", "inside the cone\n");
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd, ignoreWhitespace: false });
+
+        const source = preview.sources.find((candidate) => candidate.kind === "working-tree");
+        assert.isDefined(source);
+        assert.deepStrictEqual(source.files, [
+          {
+            path: "included/new.ts",
+            previousPath: null,
+            additions: 1,
+            deletions: 0,
+          },
+        ]);
+      }),
+    );
+
+    it.effect("shows CP949-encoded Korean files as Korean in the review diff and expansion", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const before = "// 배정번호 주석\nint a = 1;\n";
+        const after = "// 건조 담당자 변경\nint a = 2;\n";
+        const writeMain = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(pathService.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+          );
+        yield* writeMain("2f2f20b9e8c1a4b9f8c8a320c1d6bcae0a696e742061203d20313b0a");
+        yield* git(cwd, ["add", "main.c"]);
+        yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+        yield* writeMain("2f2f20b0c7c1b620b4e3b4e7c0da20baafb0e60a696e742061203d20323b0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-// 배정번호 주석");
+        assert.include(diff, "+// 건조 담당자 변경");
+
+        const contents = yield* driver.getReviewDiffFileContents(
+          makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+        );
+        assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+      }),
+    );
+
+    it.effect(
+      "keeps short Korean lines of a CP949 file Korean in the review diff and expansion",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const pathService = yield* Path.Path;
+          const before = '// 사용자 이름\nlabel = "취소";\n';
+          const after = '// 사용자 이름\nlabel = "삭제";\n';
+          const writeMain = (hex: string) =>
+            Effect.sync(() =>
+              NodeFS.writeFileSync(pathService.join(cwd, "main.c"), Buffer.from(hex, "hex")),
+            );
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022c3ebbcd2223b0a");
+          yield* git(cwd, ["add", "main.c"]);
+          yield* git(cwd, ["commit", "-m", "add CP949 file"]);
+          yield* writeMain("2f2f20bbe7bfebc0da20c0ccb8a70a6c6162656c203d2022bbe8c1a6223b0a");
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+
+          const preview = yield* driver.getReviewDiffPreview({ cwd });
+          const diff = preview.sources.map((source) => source.diff).join("\n");
+          assert.include(diff, '-label = "취소";');
+          assert.include(diff, '+label = "삭제";');
+
+          const contents = yield* driver.getReviewDiffFileContents(
+            makeReviewDiffFileContentsInput(cwd, { oldPath: "main.c", newPath: "main.c" }),
+          );
+          assert.deepStrictEqual(contents, { oldContents: before, newContents: after });
+        }),
+    );
+
+    it.effect("decodes each side of the review diff in its own legacy encoding", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const write = (hex: string) =>
+          Effect.sync(() =>
+            NodeFS.writeFileSync(pathService.join(cwd, "main.txt"), Buffer.from(hex, "hex")),
+          );
+        // GBK `简体中文说明`, then CP949 `한국어 설명`.
+        yield* write("bcf2cce5d6d0cec4cbb5c3f70a");
+        yield* git(cwd, ["add", "main.txt"]);
+        yield* git(cwd, ["commit", "-m", "add GBK file"]);
+        yield* write("c7d1b1b9beee20bcb3b8ed0a");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        const preview = yield* driver.getReviewDiffPreview({ cwd });
+        const diff = preview.sources.map((source) => source.diff).join("\n");
+        assert.include(diff, "-简体中文说明");
+        assert.include(diff, "+한국어 설명");
+      }),
+    );
+
     it.effect("detects an unstaged rename with edits without mutating a split index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

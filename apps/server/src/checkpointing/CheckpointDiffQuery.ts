@@ -102,7 +102,7 @@ function repositoryDiffRange(
     )
     .toSorted((left, right) => left.ordinalWithinScope - right.ordinalWithinScope);
   const from = ready[0];
-  const to = ready.at(-1);
+  const to = ready.findLast((checkpoint) => checkpoint.runId !== null);
   return from === undefined || to === undefined || from === to ? undefined : { from, to };
 }
 
@@ -236,8 +236,15 @@ export const make = Effect.gen(function* () {
         ),
         Effect.withSpan("checkpoint.turnDiff.lookupContext"),
       );
-      const completedRunIds = new Set(
-        projection.runs.filter((run) => run.status === "completed").map((run) => run.id),
+      const turnRunIds = new Set(
+        projection.runs
+          .filter(
+            (run) =>
+              run.status === "completed" ||
+              run.status === "interrupted" ||
+              run.status === "cancelled",
+          )
+          .map((run) => run.id),
       );
       const hasRepositories = projection.checkpointScopes.some(
         (scope) => typeof scope.repositoryPath === "string",
@@ -247,7 +254,7 @@ export const make = Effect.gen(function* () {
           (checkpoint.status === "ready" || checkpoint.status === "missing") &&
           checkpoint.appRunOrdinal !== null &&
           checkpoint.runId !== null &&
-          completedRunIds.has(checkpoint.runId),
+          turnRunIds.has(checkpoint.runId),
       );
       const readyCheckpoints = turnCheckpoints.filter(
         (checkpoint) => checkpoint.status === "ready",
@@ -299,6 +306,7 @@ export const make = Effect.gen(function* () {
                 projection.checkpoints.some(
                   (checkpoint) =>
                     checkpoint.scopeId === scope.id &&
+                    checkpoint.runId !== null &&
                     checkpoint.ordinalWithinScope <= input.toTurnCount,
                 ),
             ),
@@ -355,6 +363,9 @@ export const make = Effect.gen(function* () {
                 (checkpoint) =>
                   checkpoint.appRunOrdinal === input.fromTurnCount &&
                   checkpoint.scopeId === toCheckpoint.scopeId,
+              ) ??
+              readyCheckpoints.find(
+                (checkpoint) => checkpoint.appRunOrdinal === input.fromTurnCount,
               )
             )?.ref;
       if (fromCheckpointRef === undefined) {

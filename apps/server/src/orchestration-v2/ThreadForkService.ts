@@ -85,8 +85,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
             cause: forkableSourceRunStatusError(input.sourceRun),
           });
         }
+        // A fork is not part of its source thread's move.
+        const { handoff: _handoff, ...inherited } = input.sourceProjection.thread;
         const targetThread: OrchestrationV2AppThread = {
-          ...input.sourceProjection.thread,
+          ...inherited,
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           id: input.targetThreadId,

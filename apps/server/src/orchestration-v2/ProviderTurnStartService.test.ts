@@ -3,6 +3,8 @@ import { it as effectIt } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
+  ContextHandoffId,
+  ContextTransferId,
   MessageId,
   NodeId,
   ProviderSessionId,
@@ -100,7 +102,10 @@ it("does not commit running state when inherited background routing cannot be re
     Layer.provide(
       Layer.mergeAll(
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
-        Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
+        Layer.mock(EventSink.EventSinkV2)({
+          writeIfRunCurrent,
+          write: () => Effect.succeed([]),
+        }),
         IdAllocator.layer,
         Path.layer,
         Layer.succeed(FileSystem.FileSystem, { exists: () => Effect.succeed(false) } as never),
@@ -186,6 +191,8 @@ function makeLocalCommandHarness(input: {
   readonly writeFailure?: unknown;
   /** Loads the thread and starts the run, then fails every later state read. */
   readonly failReadsAfterRunning?: boolean;
+  /** Seeds a rolled-back first run on a fork with a ready fork handoff on an earlier provider thread. */
+  readonly rewoundForkHandoff?: { readonly freshContext?: boolean };
 }) {
   const now = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
   const threadId = ThreadId.make("thread-native-account-command");
@@ -210,6 +217,7 @@ function makeLocalCommandHarness(input: {
     rootNodeId,
     activeAttemptId: attemptId,
     status: "starting",
+    ...(input.rewoundForkHandoff?.freshContext === true ? { freshContext: true } : {}),
     requestedAt: now,
     startedAt: null,
     completedAt: null,
@@ -357,6 +365,80 @@ function makeLocalCommandHarness(input: {
     checkpoints: [],
     updatedAt: now,
   };
+  if (input.rewoundForkHandoff !== undefined) {
+    const rewoundRunId = RunId.make("run-rewound-fork-initial");
+    const forkTransferId = ContextTransferId.make("transfer-rewound-fork");
+    const forkHandoffId = ContextHandoffId.make("handoff-rewound-fork");
+    projection = {
+      ...projection,
+      runs: [
+        {
+          id: rewoundRunId,
+          threadId,
+          ordinal: 1,
+          providerInstanceId: newInstanceId,
+          modelSelection: { instanceId: newInstanceId, model: "gpt-5.4" },
+          providerThreadId: oldProviderThreadId,
+          userMessageId: MessageId.make("message-rewound-fork-initial"),
+          rootNodeId: null,
+          activeAttemptId: null,
+          status: "rolled_back",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+          queuePosition: null,
+          checkpointId: null,
+          contextHandoffId: forkHandoffId,
+        },
+        ...projection.runs,
+      ],
+      contextTransfers: [
+        {
+          id: forkTransferId,
+          type: "fork",
+          sourceThreadId: ThreadId.make("thread-fork-source"),
+          targetThreadId: threadId,
+          sourcePoint: {
+            type: "run",
+            threadId: ThreadId.make("thread-fork-source"),
+            runId: RunId.make("run-fork-source"),
+          },
+          basePoint: null,
+          sourceProviderInstanceId: newInstanceId,
+          targetProviderInstanceId: newInstanceId,
+          targetRunId: rewoundRunId,
+          status: "consumed",
+          resolution: {
+            strategy: "portable_context",
+            handoffId: forkHandoffId,
+            resolvedAt: now,
+          },
+          createdBy: "user",
+          error: null,
+          createdAt: now,
+          updatedAt: now,
+          consumedAt: now,
+        },
+      ],
+      contextHandoffs: [
+        {
+          id: forkHandoffId,
+          threadId,
+          transferId: forkTransferId,
+          strategy: "full_thread_summary",
+          fromProviderThreadIds: [],
+          toProviderThreadId: oldProviderThreadId,
+          fromProviderInstanceId: newInstanceId,
+          toProviderInstanceId: newInstanceId,
+          coveredRunOrdinals: { from: 1, to: 1 },
+          targetRunId: rewoundRunId,
+          summaryText: "Inherited fork history: home town is Oslo",
+          status: "ready",
+          createdAt: now,
+        },
+      ],
+    };
+  }
   if ("historyReadFailureAfterFallback" in input) {
     const nativeThreadRef = {
       driver: providerThread.driver,
@@ -371,6 +453,7 @@ function makeLocalCommandHarness(input: {
     };
   }
   const events: Array<OrchestrationV2DomainEvent> = [];
+  const capturedTurnTexts: Array<string> = [];
   const interruptRun = () => {
     projection = {
       ...projection,
@@ -429,7 +512,7 @@ function makeLocalCommandHarness(input: {
                   ),
                 ),
               )
-            : input.failReadsAfterRunning === true
+            : input.failReadsAfterRunning === true || input.rewoundForkHandoff !== undefined
               ? Effect.succeed({
                   driver: providerThread.driver,
                   providerSession: {
@@ -445,15 +528,30 @@ function makeLocalCommandHarness(input: {
                     lastError: null,
                   },
                   ensureThread: () => Effect.succeed(providerThread),
+                  startTurn: (turnInput: { readonly message: { readonly text: string } }) =>
+                    Effect.sync(() => {
+                      capturedTurnTexts.push(turnInput.message.text);
+                    }),
                 } as never)
               : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (input: RunExecutionService.RunExecutionServiceV2StartRootRunInput) => Effect.Effect<void>
-  >(() =>
+  >((startInput) =>
     input.failReadsAfterRunning === true
       ? Effect.void
-      : Effect.die("A local command must not start a native turn."),
+      : input.rewoundForkHandoff !== undefined
+        ? startInput.session
+            .startTurn({
+              providerThread: startInput.providerThread,
+              node: startInput.rootNode,
+              attempt: startInput.attempt,
+              message: startInput.message,
+              modelSelection: startInput.modelSelection,
+              runtimePolicy: startInput.runtimePolicy,
+            } as never)
+            .pipe(Effect.orDie)
+        : Effect.die("A local command must not start a native turn."),
   );
   const failReadIfRunning = Effect.suspend(() =>
     input.failReadsAfterRunning === true &&
@@ -504,7 +602,10 @@ function makeLocalCommandHarness(input: {
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff: () => Effect.die("history read must fail first"),
         }),
-        Layer.mock(EventSink.EventSinkV2)({ writeIfRunCurrent }),
+        Layer.mock(EventSink.EventSinkV2)({
+          writeIfRunCurrent,
+          write: () => Effect.succeed([]),
+        }),
         IdAllocator.layer,
         FileSystem.layerNoop({}),
         Path.layer,
@@ -538,12 +639,14 @@ function makeLocalCommandHarness(input: {
               ),
             }),
           getTurnStartHistory: () =>
-            Effect.fail(
-              new ProjectionStore.ProjectionStoreReadError({
-                threadId,
-                cause: input.historyReadFailureAfterFallback,
-              }),
-            ),
+            input.rewoundForkHandoff !== undefined
+              ? Effect.succeed([])
+              : Effect.fail(
+                  new ProjectionStore.ProjectionStoreReadError({
+                    threadId,
+                    cause: input.historyReadFailureAfterFallback,
+                  }),
+                ),
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({ open }),
         Layer.mock(ProviderAuthService.ProviderAuthService)({ tryHandlePromptCommand }),
@@ -558,6 +661,7 @@ function makeLocalCommandHarness(input: {
     open,
     writeIfRunCurrent,
     startRootRun,
+    capturedTurnTexts,
     tryHandlePromptCommand,
     events,
     oldInstanceId,
@@ -1084,5 +1188,27 @@ effectIt.effect(
           scenario.label,
         ).toBe(scenario.expected);
       }
+    }),
+);
+
+effectIt.effect(
+  "re-delivers inherited fork handoff after rewinding a fork to its baseline unless starting fresh",
+  () =>
+    Effect.gen(function* () {
+      const rewound = makeLocalCommandHarness({
+        text: "What did I say first?",
+        rewoundForkHandoff: {},
+      });
+      yield* rewound.start;
+      expect(rewound.capturedTurnTexts).toHaveLength(1);
+      expect(rewound.capturedTurnTexts[0]).toContain("home town is Oslo");
+
+      const fresh = makeLocalCommandHarness({
+        text: "Start fresh",
+        rewoundForkHandoff: { freshContext: true },
+      });
+      yield* fresh.start;
+      expect(fresh.capturedTurnTexts).toHaveLength(1);
+      expect(fresh.capturedTurnTexts[0]).not.toContain("home town is Oslo");
     }),
 );

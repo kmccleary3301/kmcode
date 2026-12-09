@@ -312,14 +312,14 @@ export function layerWithRegistry<Error>(
         ? {}
         : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
     }).pipe(Layer.orDie);
+  const layerEffectOutboxProvided = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const layerStores = Layer.mergeAll(
     EventStore.layer,
     ProjectionStore.layer,
     ProjectStore.layer,
     CommandReceiptStore.layer,
-    EffectOutbox.layer,
     TurnItemPositionStore.layer,
-  ).pipe(Layer.provide(layerDatabase));
+  ).pipe(Layer.provide(layerDatabase), Layer.merge(layerEffectOutboxProvided));
   const layerTaskFolderStoreProvided = TaskFolderStore.layer.pipe(
     Layer.provide(Layer.merge(layerDatabase, NodeServices.layer)),
   );
@@ -521,6 +521,7 @@ export function layerWithRegistry<Error>(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
   const layerReplayRuntime = Layer.mergeAll(
+    layerEffectOutboxProvided,
     layerOrchestratorProvided,
     layerProviderSessionManagerProvided,
     layerCommandReceiptStoreProvided,

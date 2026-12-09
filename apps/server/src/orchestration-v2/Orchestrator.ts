@@ -6418,6 +6418,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 "attempts",
                 "providerThreads",
                 "providerTurns",
+                "providerSessions",
               ])
               .pipe(
                 Effect.mapError(
@@ -6513,6 +6514,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             }),
         ),
       );
+      const sourceRunsAfterFork =
+        sourceProjection === null
+          ? []
+          : sourceProjection.runs.filter(
+              (candidate) => sourceRun === null || candidate.ordinal > sourceRun.ordinal,
+            );
+      const sourceProviderTurn = sourceProjection?.providerTurns.find(
+        (turn) => turn.id === sourceProviderTurnId,
+      );
+      // A fork from the provider thread's newest turn forks the session head, which every native fork supports.
+      const rolledBackRunIds = new Set(
+        sourceRunsAfterFork.filter((run) => run.status === "rolled_back").map((run) => run.id),
+      );
+      const forkFromSpecificTurn =
+        sourceProviderTurn === undefined
+          ? sourceRunsAfterFork.length > 0
+          : (sourceProjection?.providerTurns.some(
+              (turn) =>
+                turn.providerThreadId === sourceProviderTurn.providerThreadId &&
+                turn.ordinal > sourceProviderTurn.ordinal &&
+                !sourceProjection.attempts.some(
+                  (attempt) =>
+                    attempt.id === turn.runAttemptId && rolledBackRunIds.has(attempt.runId),
+                ),
+            ) ?? false);
+      // Agents can advertise native forks only when a session negotiates them.
+      const forkCapabilities =
+        sourceProjection?.providerSessions.find(
+          (session) =>
+            session.id === sourceProviderThread?.providerSessionId &&
+            session.providerInstanceId === modelSelection.instanceId,
+        )?.capabilities ?? capabilities;
+      // Without truncation, rolling back a later run swaps in an empty native session.
+      const sourceSessionLostForkHistory =
+        !forkCapabilities.checkpointing.providerCanRollbackConversation &&
+        sourceRunsAfterFork.some((run) => run.status === "rolled_back");
       const forkExecution =
         pendingForkTransfer === undefined || sourceRun === null
           ? null
@@ -6521,12 +6558,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 commandId: command.commandId,
                 threadId: command.threadId,
                 providerInstanceId: modelSelection.instanceId,
-                capabilities,
+                capabilities: forkCapabilities,
                 sameProvider:
                   pendingForkTransfer.sourceProviderInstanceId === modelSelection.instanceId,
-                hasStrongNativeSource: sourceProviderThread?.nativeThreadRef?.strength === "strong",
+                hasStrongNativeSource:
+                  sourceProviderThread?.nativeThreadRef?.strength === "strong" &&
+                  !sourceSessionLostForkHistory,
                 sourceRunStatus: sourceRun.status,
-                fromSpecificTurn: sourceRun !== null,
+                fromSpecificTurn: forkFromSpecificTurn,
               }),
             );
       const canResolveForkNatively = forkExecution === "native_fork";
@@ -6538,8 +6577,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             commandId: command.commandId,
             threadId: command.threadId,
             providerInstanceId: modelSelection.instanceId,
-            capabilities,
-            fromSpecificTurn: sourceRun !== null,
+            capabilities: forkCapabilities,
+            fromSpecificTurn: forkFromSpecificTurn,
           }),
         );
       }
@@ -13434,8 +13473,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     } satisfies OrchestratorV2DispatchResult;
   });
 
+  const awaitLatestRunCapture = Effect.fn("Orchestrator.awaitLatestRunCapture")(
+    function* (threadId: ThreadId) {
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      const latest = latestExecutedRun(runs);
+      if (latest === null || latest.checkpointId !== null || latest.rootNodeId === null) return;
+      const captureEffectId = `effect:checkpoint.capture:${latest.id}:${latest.rootNodeId}`;
+      const existing = yield* effectOutbox.get(captureEffectId);
+      if (
+        Option.isSome(existing) &&
+        (existing.value.status === "pending" || existing.value.status === "running")
+      ) {
+        yield* effectOutbox.awaitSettled(captureEffectId);
+      }
+    },
+    (effect) => Effect.ignore(effect),
+  );
+
   // Parent-first locking serializes eligible child follow-ups with parent Stop and delegation.
   const dispatchWithReceipt = Effect.fnUntraced(function* (command: DispatchCommand) {
+    if (
+      (command.type === "thread.fork" || command.type === "thread.merge_back") &&
+      command.sourcePoint.type === "latest_stable"
+    ) {
+      yield* awaitLatestRunCapture(command.sourceThreadId);
+    }
     const dispatch = threadDispatch.withLock(
       commandThreadId(command),
       dispatchWithReceiptEffect(command),

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   ContextTransferId,
   MessageId,
   type ModelSelection,
@@ -211,5 +212,26 @@ it.effect("rejects in-progress and rolled-back fork sources", () =>
       assert.equal(error.targetThreadId, targetThreadId);
       assert.equal(error.cause, ThreadForkService.forkableSourceRunStatusError(sourceRun));
     }
+  }),
+);
+
+it.effect("starts a fork without the source thread's move handoff state", () =>
+  Effect.gen(function* () {
+    const sourceRun = makeSourceRun("completed");
+    const handoff = {
+      state: "departed" as const,
+      handoffId: "handoff:fork-source",
+      environmentId: EnvironmentId.make("linked-environment"),
+      label: "Linked laptop",
+      threadId: ThreadId.make("linked-moved-source"),
+    };
+    const sourceProjection = {
+      ...makeSourceProjection(sourceRun),
+      thread: { ...makeSourceThread(), handoff },
+    };
+    const result = yield* planFork(sourceRun, sourceProjection);
+
+    assert.isUndefined(result.targetThread.handoff);
+    assert.deepEqual(sourceProjection.thread.handoff, handoff);
   }),
 );

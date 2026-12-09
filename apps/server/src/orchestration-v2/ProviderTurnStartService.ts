@@ -5,6 +5,7 @@ import {
   CheckpointId,
   latestProviderTurnForAttempt,
   MessageId,
+  type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProviderThread,
@@ -44,6 +45,7 @@ import {
   historicalMessage,
   latestNativeContextUsage,
 } from "./ContextHandoffBudget.ts";
+import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import { deliverContextHandoffs } from "./ContextHandoffDelivery.ts";
 import { contextHandoffDeliveryIds } from "./ContextHandoffDeliveryIds.ts";
 import {
@@ -349,10 +351,32 @@ export const layer: Layer.Layer<
           nativeGoalProviderThreadIds.add(candidate.id);
         }
       }
+      const forkTransferIds = new Set(
+        projection.contextTransfers
+          .filter(
+            (transfer) => transfer.type === "fork" && transfer.targetThreadId === input.threadId,
+          )
+          .map((transfer) => transfer.id),
+      );
+      const contextBoundary = contextBoundaryOrdinal(projection);
+      // Rewinding a fork to its start can swap in an empty native session, losing the turn that
+      // carried the source thread's history. Delivery skips a session that already holds it, and
+      // a later fresh-context run starts without it.
+      const isForkHistoryOfRewoundRun = (handoff: OrchestrationV2ContextHandoff) =>
+        run.freshContext !== true &&
+        handoff.transferId != null &&
+        forkTransferIds.has(handoff.transferId) &&
+        projection.runs.some(
+          (source) =>
+            source.id === handoff.targetRunId &&
+            source.status === "rolled_back" &&
+            source.ordinal >= contextBoundary,
+        );
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           handoff.status === "ready" &&
           (handoff.targetRunId === run.id ||
+            isForkHistoryOfRewoundRun(handoff) ||
             (handoff.toProviderThreadId === run.providerThreadId &&
               projection.runs.some(
                 (source) =>

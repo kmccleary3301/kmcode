@@ -28,7 +28,6 @@ import { readCaller, unavailable } from "../mcp/threadAccess.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
-import { OrchestratorToolkit } from "../mcp/toolkits/orchestrator/tools.ts";
 
 // Match local waits: return before MCP client timeouts and T3 Connect's ~100 s idle drop.
 const DEFAULT_WAIT_TIMEOUT_MS = 30_000;
@@ -229,23 +228,35 @@ const make = Effect.gen(function* () {
     });
   });
 
+  // ThreadHandoff depends on PeerForwarding; defer the toolkit import to avoid a module cycle.
+  const orchestratorTools = () =>
+    Effect.promise(() => import("../mcp/toolkits/orchestrator/tools.ts")).pipe(
+      Effect.map(({ OrchestratorToolkit }) => OrchestratorToolkit.tools),
+    );
   const readThread: PeerForwarding["Service"]["readThread"] = (scope, environmentId, input) =>
-    forward(scope, OrchestratorToolkit.tools.t3_thread_read, environmentId, input);
-
+    orchestratorTools().pipe(
+      Effect.flatMap((tools) => forward(scope, tools.t3_thread_read, environmentId, input)),
+    );
   const interruptThread: PeerForwarding["Service"]["interruptThread"] = (
     scope,
     environmentId,
     input,
-  ) => forward(scope, OrchestratorToolkit.tools.t3_thread_interrupt, environmentId, input);
-
+  ) =>
+    orchestratorTools().pipe(
+      Effect.flatMap((tools) => forward(scope, tools.t3_thread_interrupt, environmentId, input)),
+    );
   const waitForThread: PeerForwarding["Service"]["waitForThread"] = (scope, environmentId, input) =>
-    forward(scope, OrchestratorToolkit.tools.t3_thread_wait, environmentId, {
-      ...input,
-      timeoutMs: Math.min(
-        MAX_WAIT_TIMEOUT_MS,
-        Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+    orchestratorTools().pipe(
+      Effect.flatMap((tools) =>
+        forward(scope, tools.t3_thread_wait, environmentId, {
+          ...input,
+          timeoutMs: Math.min(
+            MAX_WAIT_TIMEOUT_MS,
+            Math.max(1, input.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS),
+          ),
+        }),
       ),
-    });
+    );
 
   // While the beta is off, agents start nothing over links. Tasks already running there keep
   // following through readThread, waitForThread and interruptThread, so they still finish.

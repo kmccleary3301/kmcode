@@ -26,6 +26,8 @@ describe("device tool helpers", () => {
   it("writes the quick start around the pinned target", () => {
     const text = agentDeviceQuickStart(device);
     expect(text).toContain("agent-device snapshot -i --platform ios --udid ABCD-1234");
+    expect(text).toContain('  agent-device click "@e3" --platform ios --udid ABCD-1234');
+    expect(text).toContain('  agent-device fill "@e5" "text" --platform ios --udid ABCD-1234');
     expect(text).toContain("iPhone 17 Pro (iOS 27.0)");
     expect(text).toContain("XCTest runner");
   });

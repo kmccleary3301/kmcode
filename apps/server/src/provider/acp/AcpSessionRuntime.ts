@@ -1235,6 +1235,10 @@ export class AcpSessionRuntime extends Context.Service<
     readonly getModeState: Effect.Effect<AcpSessionModeState | undefined>;
     /** Latest configuration options observed from session setup and configuration writes. */
     readonly getConfigOptions: Effect.Effect<ReadonlyArray<EffectAcpSchema.SessionConfigOption>>;
+    /** Opens another session on the running connection; the agent process stays up. */
+    readonly newSession: (
+      options?: AcpSessionActivationOptions,
+    ) => Effect.Effect<AcpSessionRuntimeStartResult, EffectAcpErrors.AcpError>;
     readonly loadSession: (
       sessionId: string,
       options?: AcpSessionActivationOptions,
@@ -1499,6 +1503,15 @@ export const make = (
             ? Effect.raceFirst(effect, Deferred.await(stderrFailure))
             : effect
           ).pipe(
+            // Termination closes the runtime scope, and the RPC client interrupts pending requests
+            // when that close beats its delivery of the termination error.
+            Effect.catchCauseIf(Cause.hasInterruptsOnly, (cause) =>
+              Ref.get(terminationErrorRef).pipe(
+                Effect.flatMap(
+                  Option.match({ onNone: () => Effect.failCause(cause), onSome: Effect.fail }),
+                ),
+              ),
+            ),
             Effect.catch((error) =>
               enrichProcessExitWithStderr(error).pipe(Effect.flatMap(Effect.fail)),
             ),
@@ -1594,6 +1607,8 @@ export const make = (
             ? {}
             : { detached: options.ownDetachedProcessGroup }),
           shell: containedSpawnCommand.shell,
+          // Without it, closing the runtime waits forever on an agent that ignores SIGTERM.
+          forceKillAfter: "5 seconds",
         }),
       )
       .pipe(
@@ -2534,6 +2549,22 @@ export const make = (
       drainEvents,
       getModeState: Ref.get(modeStateRef),
       getConfigOptions: Ref.get(configOptionsRef),
+      newSession: (activationOptions) =>
+        start.pipe(
+          Effect.flatMap((started) => {
+            const requestPayload = {
+              cwd: options.cwd,
+              ...sessionSetupFields(started.initializeResult),
+              mcpServers: sessionMcpServers(started.initializeResult, activationOptions),
+            } satisfies EffectAcpSchema.NewSessionRequest;
+            return runLoggedRequest(
+              "session/new",
+              requestPayload,
+              acp.agent.createSession(requestPayload),
+            );
+          }),
+          Effect.flatMap((response) => adoptSession(response.sessionId, response)),
+        ),
       loadSession: (sessionId, activationOptions) =>
         start.pipe(
           Effect.flatMap((started) => {

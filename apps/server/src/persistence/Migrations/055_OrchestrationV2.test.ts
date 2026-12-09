@@ -13,7 +13,7 @@ layer("055_OrchestrationV2", (it) => {
     Effect.sync(() => {
       assert.deepStrictEqual(
         migrationEntries.map(([id]) => id),
-        Array.from({ length: 82 }, (_, index) => index + 1),
+        Array.from({ length: 91 }, (_, index) => index + 1),
       );
     }),
   );
@@ -54,6 +54,15 @@ layer("055_OrchestrationV2", (it) => {
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
         [82, "RuntimeRecoveryCandidateIndexes"],
+        [83, "StripStoredToolOutputImageBytes"],
+        [84, "PullRequestThreadIndex"],
+        [85, "ScheduledRunPromptIndex"],
+        [86, "RunRestartContinuationIndex"],
+        [87, "DropCommandReceiptSequenceIndex"],
+        [88, "WorkflowRunReferenceLookup"],
+        [89, "WorkflowRunResultPreviews"],
+        [90, "CleanMessageSearchIndex"],
+        [91, "ScheduledTaskPendingOutcome"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
 
@@ -102,6 +111,15 @@ layer("055_OrchestrationV2", (it) => {
         { migration_id: 80, name: "PeerLinkReachabilityErrors" },
         { migration_id: 81, name: "ForkHistoryMembership" },
         { migration_id: 82, name: "RuntimeRecoveryCandidateIndexes" },
+        { migration_id: 83, name: "StripStoredToolOutputImageBytes" },
+        { migration_id: 84, name: "PullRequestThreadIndex" },
+        { migration_id: 85, name: "ScheduledRunPromptIndex" },
+        { migration_id: 86, name: "RunRestartContinuationIndex" },
+        { migration_id: 87, name: "DropCommandReceiptSequenceIndex" },
+        { migration_id: 88, name: "WorkflowRunReferenceLookup" },
+        { migration_id: 89, name: "WorkflowRunResultPreviews" },
+        { migration_id: 90, name: "CleanMessageSearchIndex" },
+        { migration_id: 91, name: "ScheduledTaskPendingOutcome" },
       ]);
 
       const tables = yield* sql<{ readonly name: string }>`

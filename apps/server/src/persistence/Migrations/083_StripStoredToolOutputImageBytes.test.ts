@@ -31,7 +31,7 @@ function toolPayload(id: string) {
   };
 }
 
-describe("340_StripStoredToolOutputImageBytes", () => {
+describe("083_StripStoredToolOutputImageBytes", () => {
   it.effect(
     "strips legacy image bytes from both turn item projections and orchestration events",
     () =>
@@ -73,7 +73,7 @@ describe("340_StripStoredToolOutputImageBytes", () => {
           )
         `;
 
-        yield* runMigrations({ toMigrationInclusive: 340 });
+        yield* runMigrations({ toMigrationInclusive: 83 });
 
         const [row] = yield* sql<{ readonly payload_json: string }>`
           SELECT payload_json FROM orchestration_v2_projection_turn_items
@@ -118,7 +118,7 @@ describe("340_StripStoredToolOutputImageBytes", () => {
         `;
       }
 
-      yield* runMigrations({ toMigrationInclusive: 340 });
+      yield* runMigrations({ toMigrationInclusive: 83 });
 
       const [remaining] = yield* sql<{ readonly total: number; readonly withBytes: number }>`
         SELECT COUNT(*) AS total, SUM(instr(payload_json, ${PNG_BASE64}) > 0) AS withBytes

@@ -44,7 +44,16 @@ import { Code2, Eye, Table2 } from "lucide";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { isBrowserPreviewFile, openFileInPreview } from "~/browser/openFileInPreview";
 import { useAssetUrlRefresh, useAssetUrlState } from "~/assets/assetUrls";
@@ -91,6 +100,7 @@ import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { FileMarkdownPreview } from "./FileMarkdownPreview";
+import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
 import {
   type FileCommentAnnotationEntry,
   type FileCommentAnnotationGroup,
@@ -1008,8 +1018,14 @@ function RenderedMarkdownSurface({
   });
 
   return (
-    <ScrollArea className="min-h-0 flex-1" data-t3-surface="file-preview">
-      <FileMarkdownPreview
+    <RenderedMarkdownFind
+      fileKey={`${environmentId}:${cwd}:${relativePath}`}
+      content={contents}
+      rowCount={1}
+    >
+      <ScrollArea className="min-h-0 flex-1" data-t3-surface="file-preview">
+        <div data-markdown-find-row={0}>
+          <FileMarkdownPreview
         text={contents}
         cwd={cwd}
         relativePath={relativePath}
@@ -1027,9 +1043,21 @@ function RenderedMarkdownSurface({
                 saveCoordinator.change(nextContents);
               }
         }
-      />
-    </ScrollArea>
+          />
+        </div>
+      </ScrollArea>
+    </RenderedMarkdownFind>
   );
+}
+
+function WorkspaceSourcePreview({
+  cwd,
+  name,
+  text,
+  ...props
+}: Omit<ComponentProps<typeof SourceFilePreview>, "cacheKey"> & { cwd: string }) {
+  const cacheKey = useMemo(() => projectFileCacheKey(cwd, name, text), [cwd, name, text]);
+  return <SourceFilePreview {...props} name={name} text={text} cacheKey={cacheKey} />;
 }
 
 function renderedToggleLabel(mode: "markdown" | "html" | "table", rendered: boolean): string {
@@ -1703,10 +1731,10 @@ export default function FilePreviewPanel({
                 delimiter={tableDelimiter}
               />
             ) : file.data.truncated || isHostFile || !canWriteFiles ? (
-              <SourceFilePreview
+              <WorkspaceSourcePreview
+                cwd={cwd}
                 name={relativePath}
                 text={file.data.contents}
-                cacheKey={projectFileCacheKey(cwd, relativePath, file.data.contents)}
                 onPostRender={onFilePostRender}
                 wordWrap={wordWrap}
               />

@@ -787,14 +787,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   ::highlight(t3-assistant-citation-comment) {
     background-color: color-mix(in oklab, var(--primary) 45%, transparent);
   }
-  ::highlight(t3-thread-find) {
+  ::highlight(t3-thread-find),
+  ::highlight(t3-file-find) {
     color: var(--app-theme-search-match-foreground, var(--color-foreground));
     background-color: var(
       --app-theme-search-match-background,
       oklch(0.826487 0.157967 78.604 / 0.3)
     );
   }
-  ::highlight(t3-thread-find-active) {
+  ::highlight(t3-thread-find-active),
+  ::highlight(t3-file-find-active) {
     color: var(--app-theme-search-match-active-foreground, oklch(0.216164 0.028283 77.423));
     background-color: var(
       --app-theme-search-match-active-background,

@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type KeyboardEvent,
 } from "react";
+import { flushSync } from "react-dom";
 import { ChevronLeftIcon, ChevronRightIcon, PencilIcon, XIcon } from "lucide-react";
 import { Image as ImageGlyph, Text as TextGlyph } from "lucide";
 import { Button } from "../ui/button";
@@ -137,8 +138,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
     : source;
 
   const exitEdit = () => {
-    setEditing(false);
-    setEditStatus({ dirty: false, saving: false });
+    // Commit saving: false before focusing so the draw button is enabled in the DOM.
+    flushSync(() => {
+      setEditing(false);
+      setEditStatus({ dirty: false, saving: false });
+    });
     editButtonRef.current?.focus({ preventScroll: true });
   };
   const cancelEdit = () => {

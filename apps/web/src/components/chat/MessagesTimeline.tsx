@@ -2961,9 +2961,26 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       .split(/\r?\n/)
       .find((line) => line.trim().length > 0)
       ?.trim() ?? "";
-  const previewImages = useMemo(
-    () => userImages.filter((image) => image.name.startsWith("preview-annotation-")),
-    [userImages],
+  const annotationImages = useMemo(
+    () =>
+      new Map(
+        resolvedContext.records.flatMap((candidate) => {
+          const record = asKnownContextRecord(candidate);
+          if (record?.kind !== "preview-annotation") return [];
+          const image = resolvePreviewAnnotationImage({
+            record,
+            recordsById: resolvedContext.recordsById,
+            userImages,
+            legacy: row.message.context === undefined,
+          });
+          return image ? [[record.contextId, image] as const] : [];
+        }),
+      ),
+    [resolvedContext.records, resolvedContext.recordsById, row.message.context, userImages],
+  );
+  const annotationScreenshotIds = useMemo(
+    () => new Set(Array.from(annotationImages.values(), (image) => image.id)),
+    [annotationImages],
   );
   const revertTurnCount = row.revertTurnCount;
   // A file with a chip in the prose needs no standalone row. Media is the exception: the
@@ -2974,7 +2991,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       return record?.kind === "file" || record?.kind === "image" ? [record.attachmentId] : [];
     }),
   );
-  const regularImages = userImages.filter((image) => !image.name.startsWith("preview-annotation-"));
+  const regularImages = userImages.filter((image) => !annotationScreenshotIds.has(image.id));
   const unchippedFiles = otherUserFiles.filter((file) => !chippedAttachmentIds.has(file.id));
   // Images and videos sent without words are shown without an empty message bubble.
   const mediaOnly =
@@ -2995,13 +3012,6 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     userVideos.length === 0 &&
     regularImages.length > 1 &&
     regularImages.every((image) => image.source?.kind !== "snap-shot");
-  const annotationRecordIds = useMemo(
-    () =>
-      resolvedContext.records
-        .filter((record) => record.kind === "preview-annotation")
-        .map((record) => record.contextId),
-    [resolvedContext.records],
-  );
   const contextClipboardFragment =
     resolvedContext.records.length === 0
       ? null
@@ -3058,13 +3068,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       // attachment. Filename and order are compatibility fallbacks for legacy messages only.
       const annotationImage =
         record?.kind === "preview-annotation"
-          ? resolvePreviewAnnotationImage({
-              record,
-              recordsById: resolvedContext.recordsById,
-              userImages,
-              previewImages,
-              annotationRecordIds,
-            })
+          ? (annotationImages.get(record.contextId) ?? null)
           : null;
       const attachment =
         record?.kind === "image"
@@ -3094,8 +3098,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
       resolvedContext.recordsById,
       userImages,
       userFiles,
-      previewImages,
-      annotationRecordIds,
+      annotationImages,
       onImageExpand,
       onFileOpen,
       ctx.activeThreadEnvironmentId,
@@ -3462,25 +3465,26 @@ function UserMessageIntentMarker({
   );
 }
 
+/** An annotation owns only the screenshot its record names; messages from before structured context matched by file name. */
 export function resolvePreviewAnnotationImage(input: {
   record: Extract<KnownComposerContextRecord, { kind: "preview-annotation" }>;
   recordsById: ReadonlyMap<string, ComposerContextRecord>;
   userImages: ReadonlyArray<ChatImageAttachment>;
-  previewImages: ReadonlyArray<ChatImageAttachment>;
-  annotationRecordIds: ReadonlyArray<string>;
+  legacy: boolean;
 }): ChatImageAttachment | null {
-  const screenshotRecord = input.record.screenshotContextId
-    ? asKnownContextRecord(input.recordsById.get(input.record.screenshotContextId))
-    : undefined;
+  if (input.record.screenshotContextId) {
+    const screenshotRecord = asKnownContextRecord(
+      input.recordsById.get(input.record.screenshotContextId),
+    );
+    return screenshotRecord?.kind === "image"
+      ? (input.userImages.find((image) => image.id === screenshotRecord.attachmentId) ?? null)
+      : null;
+  }
+  if (!input.legacy) return null;
   return (
-    (screenshotRecord?.kind === "image"
-      ? input.userImages.find((image) => image.id === screenshotRecord.attachmentId)
-      : undefined) ??
-    input.previewImages.find(
+    input.userImages.find(
       (image) => image.name === `preview-annotation-${input.record.annotationId}.png`,
-    ) ??
-    input.previewImages[input.annotationRecordIds.indexOf(input.record.contextId)] ??
-    null
+    ) ?? null
   );
 }
 

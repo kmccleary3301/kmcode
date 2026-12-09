@@ -176,20 +176,25 @@ export function ImageAnnotationOverlay({
 
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
-    const modifier = /Mac|iPhone|iPad/u.test(navigator.platform) ? event.metaKey : event.ctrlKey;
-    if (modifier && !event.shiftKey && event.key.toLowerCase() === "z") {
+    if (event.target instanceof HTMLInputElement) return;
+    const isMac = /Mac|iPhone|iPad/u.test(navigator.platform);
+    const mod = isMac ? event.metaKey : event.ctrlKey;
+    const otherMod = isMac ? event.ctrlKey : event.metaKey;
+    const key = event.key.toLowerCase();
+    if (mod && !otherMod && !event.altKey && !event.shiftKey && key === "z") {
       event.preventDefault();
       undo();
       return;
     }
-    if (event.key === "Enter" && !event.shiftKey && !(event.target instanceof HTMLButtonElement)) {
+    if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    // Enter on a focused button presses that button instead.
+    if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       void done();
       return;
     }
-    if (modifier || event.altKey || event.target instanceof HTMLInputElement) return;
-    if (event.key.toLowerCase() === "d") setTool("draw");
-    else if (event.key.toLowerCase() === "e") setTool("erase");
+    if (key === "d") setTool("draw");
+    else if (key === "e") setTool("erase");
   });
 
   useEffect(() => {

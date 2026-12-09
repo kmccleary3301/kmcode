@@ -2,6 +2,7 @@
 
 import {
   ApprovalRequestId,
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -3720,4 +3721,81 @@ describe("Thought body continuity", () => {
     },
     20_000,
   );
+});
+
+describe("resolvePreviewAnnotationImage", () => {
+  const baseRecord = {
+    version: 1 as const,
+    kind: "preview-annotation" as const,
+    contextId: ComposerContextId.make("preview-annotation_sidebar"),
+    label: "Sidebar feedback",
+    annotationId: "sidebar",
+    pageUrl: "https://example.com/",
+    pageTitle: "Example",
+    comment: "Leave more space by the sidebar",
+    targetSummary: "1 marked region",
+    styleChanges: [],
+    regionCount: 1,
+  };
+  const makeImage = (id: string, name: string) => ({
+    type: "image" as const,
+    id,
+    name,
+    mimeType: "image/png",
+    sizeBytes: 70,
+    previewUrl: "data:image/png;base64,AA==",
+  });
+
+  it("matches the explicit screenshotContextId on structured messages", () => {
+    const shot = makeImage("shot-1", "shot.png");
+    const shotRecord = {
+      version: 1 as const,
+      kind: "image" as const,
+      contextId: ComposerContextId.make("image_shot"),
+      label: "shot.png",
+      attachmentId: "shot-1",
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 70,
+    };
+    const resolved = resolvePreviewAnnotationImage({
+      record: { ...baseRecord, screenshotContextId: shotRecord.contextId },
+      recordsById: new Map([[shotRecord.contextId, shotRecord]]),
+      userImages: [shot],
+      legacy: false,
+    });
+    expect(resolved).toBe(shot);
+  });
+
+  it("does not claim an upload named preview-annotation-* on a structured message without screenshotContextId", () => {
+    const upload = makeImage("u-1", "preview-annotation-sidebar.png");
+    const resolved = resolvePreviewAnnotationImage({
+      record: baseRecord,
+      recordsById: new Map(),
+      userImages: [upload],
+      legacy: false,
+    });
+    expect(resolved).toBeNull();
+  });
+
+  it("matches by annotationId filename only for legacy unstructured messages", () => {
+    const legacyShot = makeImage("u-1", "preview-annotation-sidebar.png");
+    const unrelated = makeImage("u-2", "preview-annotation-other.png");
+    expect(
+      resolvePreviewAnnotationImage({
+        record: baseRecord,
+        recordsById: new Map(),
+        userImages: [unrelated, legacyShot],
+        legacy: true,
+      }),
+    ).toBe(legacyShot);
+    expect(
+      resolvePreviewAnnotationImage({
+        record: baseRecord,
+        recordsById: new Map(),
+        userImages: [unrelated],
+        legacy: true,
+      }),
+    ).toBeNull();
+  });
 });

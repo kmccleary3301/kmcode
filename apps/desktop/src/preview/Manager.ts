@@ -17,6 +17,7 @@ import type {
   DesktopPreviewAnnotationTheme,
   DesktopPreviewColorScheme,
   DesktopPreviewFavicon,
+  DesktopPreviewFetchPdfResult,
   DesktopPreviewPointerEvent,
   PreviewAnnotationPayload,
   PreviewAnnotationRect,
@@ -37,6 +38,7 @@ import {
   type Session,
   clipboard,
   nativeImage,
+  net,
   shell,
   webContents,
 } from "electron";
@@ -113,6 +115,8 @@ export interface PreviewTabState {
   audible: boolean;
   controller: "human" | "agent" | "none";
   favicon?: DesktopPreviewFavicon;
+  /** True when the tab's main-frame HTTP response declared a PDF content type. */
+  isPdf?: boolean;
   /** Set for a tab of the desktop's own server, which drives it over the browser channel. */
   serverTab?: { readonly threadId: string; readonly tabId: string };
   updatedAt: string;
@@ -215,6 +219,80 @@ export const fitPictureInPictureContentSize = (
   width *= minimumScale;
   height *= minimumScale;
   return [Math.round(width), Math.round(height)];
+};
+
+const MAX_PREVIEW_PDF_BYTES = 100 * 1024 * 1024;
+const MAX_PREVIEW_PDF_REDIRECTS = 20;
+
+export const isPdfContentType = (contentType: string | null | undefined): boolean => {
+  if (!contentType) return false;
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return mediaType === "application/pdf" || mediaType === "application/x-pdf";
+};
+
+export const hasPdfMagicBytes = (bytes: Uint8Array): boolean => {
+  const limit = Math.min(bytes.byteLength, 1024);
+  for (let i = 0; i <= limit - 5; i += 1) {
+    if (
+      bytes[i] === 0x25 &&
+      bytes[i + 1] === 0x50 &&
+      bytes[i + 2] === 0x44 &&
+      bytes[i + 3] === 0x46 &&
+      bytes[i + 4] === 0x2d
+    ) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const isHtmlContentType = (contentType: string | null | undefined): boolean => {
+  if (!contentType) return false;
+  const mediaType = contentType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  return mediaType === "text/html" || mediaType === "application/xhtml+xml";
+};
+
+const readBoundedResponseBytes = async (
+  response: Response,
+  maxBytes: number,
+): Promise<Uint8Array> => {
+  const contentLength = Number(response.headers.get("content-length"));
+  if (Number.isFinite(contentLength) && contentLength > maxBytes) {
+    await response.body?.cancel();
+    throw new Error(`PDF exceeds maximum size (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+  }
+  if (!response.body) {
+    const buffer = new Uint8Array(await response.arrayBuffer());
+    if (buffer.byteLength > maxBytes) {
+      throw new Error(`PDF exceeds maximum size (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+    }
+    return buffer;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const next = await reader.read();
+      if (next.done) break;
+      const chunk = next.value;
+      total += chunk.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        throw new Error(`PDF exceeds maximum size (${Math.round(maxBytes / (1024 * 1024))} MB).`);
+      }
+      chunks.push(chunk);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const result = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    result.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return result;
 };
 
 export const recordingFileExtension = (mimeType: string): string => {
@@ -566,6 +644,10 @@ const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
 const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function* (
   artifactDirectory: string,
   pictureInPicturePreloadPath: string,
+  mainFrameContentTypeTracker: {
+    readonly get: (webContentsId: number) => string | null;
+    readonly clear: (webContentsId: number) => void;
+  },
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
@@ -1345,11 +1427,16 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           safeHttpOrigin(current.favicon.pageUrl) !==
             safeHttpOrigin(navStatus.kind === "Idle" ? wc.getURL() : navStatus.url);
         const { favicon: _favicon, ...currentWithoutFavicon } = current;
+        const isPdf =
+          navStatus.kind === "Idle" || navStatus.kind === "LoadFailed"
+            ? false
+            : isPdfContentType(mainFrameContentTypeTracker.get(wc.id));
         const state: PreviewTabState = {
           ...(clearFavicon ? currentWithoutFavicon : current),
           navStatus,
           canGoBack,
           canGoForward,
+          isPdf,
           // zoomFactor is deliberately not read back from the guest: Chromium
           // reports the level it inherited from the app window, so mirroring it
           // would turn an app zoom into the preview's own zoom.
@@ -1385,7 +1472,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const navigationStarted = (
       event: Electron.Event<Electron.WebContentsDidStartNavigationEventParams>,
     ) => {
-      if (event.isMainFrame && !event.isSameDocument) cancelFaviconCapture();
+      if (event.isMainFrame && !event.isSameDocument) {
+        cancelFaviconCapture();
+        mainFrameContentTypeTracker.clear(wc.id);
+      }
     };
     const audioStateChanged = (
       event: Electron.Event<Electron.WebContentsAudioStateChangedEventParams>,
@@ -1623,6 +1713,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
         cancelFaviconCapture();
+        mainFrameContentTypeTracker.clear(wc.id);
         wc.off("did-start-navigation", navigationStarted);
         wc.off("did-navigate", syncNavigation);
         wc.off("did-navigate-in-page", syncInPageNavigation);
@@ -3454,9 +3545,133 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
 
   yield* Effect.addFinalizer(() => destroy().pipe(Effect.ignore));
 
+  const fetchPdfDocument = Effect.fn("PreviewManager.fetchPdfDocument")(function* (input: {
+    readonly tabId: string;
+    readonly url: string;
+    readonly fallbackSession?: Session;
+  }): Effect.fn.Return<DesktopPreviewFetchPdfResult, PreviewManagerError> {
+    const parsedUrl = yield* Effect.try({
+      try: () => new URL(input.url),
+      catch: (cause) =>
+        new PreviewOperationError({
+          operation: "fetchPdfDocument",
+          tabId: input.tabId,
+          cause,
+        }),
+    });
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      return yield* new PreviewOperationError({
+        operation: "fetchPdfDocument",
+        tabId: input.tabId,
+        cause: new Error(`Unsupported PDF protocol: ${parsedUrl.protocol}`),
+      });
+    }
+
+    const tabs = yield* SynchronizedRef.get(tabsRef);
+    const tab = tabs.get(input.tabId);
+    const wc = tab?.webContentsId != null ? webContents.fromId(tab.webContentsId) : undefined;
+    const activeWebContents = wc && !wc.isDestroyed() ? wc : undefined;
+    const pageUrl =
+      activeWebContents?.getURL() ||
+      (tab && tab.navStatus.kind !== "Idle" ? tab.navStatus.url : null);
+    const pageOrigin = pageUrl === null ? null : safeHttpOrigin(pageUrl);
+    if (pageOrigin === null || parsedUrl.origin !== pageOrigin) {
+      return yield* new PreviewOperationError({
+        operation: "fetchPdfDocument",
+        tabId: input.tabId,
+        cause: new Error("PDF URL must share the current tab's HTTP(S) origin."),
+      });
+    }
+
+    const activeSession = activeWebContents?.session ?? input.fallbackSession;
+    const fetchFn = activeSession
+      ? (url: string, init: RequestInit) => activeSession.fetch(url, init)
+      : (url: string, init: RequestInit) => net.fetch(url, init);
+
+    return yield* attemptPromise(
+      {
+        operation: "fetchPdfDocument",
+        tabId: input.tabId,
+        ...(wc && !wc.isDestroyed() ? { webContentsId: wc.id } : {}),
+      },
+      async (): Promise<DesktopPreviewFetchPdfResult> => {
+        let currentUrl = parsedUrl;
+        let response: Response | undefined;
+        let redirectCount = 0;
+        while (response === undefined) {
+          const nextResponse = await fetchFn(currentUrl.href, {
+            cache: "no-store",
+            credentials: "include",
+            redirect: "manual",
+          });
+          const responseOrigin = nextResponse.url
+            ? safeHttpOrigin(nextResponse.url)
+            : currentUrl.origin;
+          if (responseOrigin !== pageOrigin) {
+            await nextResponse.body?.cancel();
+            throw new Error("PDF response redirected outside the current tab origin.");
+          }
+
+          const isRedirect =
+            nextResponse.status === 301 ||
+            nextResponse.status === 302 ||
+            nextResponse.status === 303 ||
+            nextResponse.status === 307 ||
+            nextResponse.status === 308;
+          const location = nextResponse.headers.get("location");
+          if (isRedirect && location !== null && location.length > 0) {
+            let redirectedUrl: URL;
+            try {
+              redirectedUrl = new URL(location, currentUrl);
+            } catch {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response contained an invalid redirect URL.");
+            }
+            if (safeHttpOrigin(redirectedUrl.href) !== pageOrigin) {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response redirected outside the current tab origin.");
+            }
+            if (redirectCount >= MAX_PREVIEW_PDF_REDIRECTS) {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response exceeded the redirect limit.");
+            }
+            await nextResponse.body?.cancel();
+            currentUrl = redirectedUrl;
+            redirectCount += 1;
+            continue;
+          }
+          response = nextResponse;
+        }
+
+        const contentType = response.headers.get("content-type");
+        if (!response.ok) {
+          await response.body?.cancel();
+          if (isHtmlContentType(contentType)) {
+            return { kind: "not-pdf", contentType };
+          }
+          throw new Error(`HTTP ${response.status} ${response.statusText}`.trim());
+        }
+        if (isHtmlContentType(contentType)) {
+          await response.body?.cancel();
+          return { kind: "not-pdf", contentType };
+        }
+        const bytes = await readBoundedResponseBytes(response, MAX_PREVIEW_PDF_BYTES);
+        if (!isPdfContentType(contentType) && !hasPdfMagicBytes(bytes)) {
+          return { kind: "not-pdf", contentType };
+        }
+        return {
+          kind: "pdf",
+          data: bytes,
+          finalUrl: response.url || currentUrl.href,
+        };
+      },
+    );
+  });
+
   return {
     cancelPickElement,
     captureScreenshot,
+    fetchPdfDocument,
     closeTab,
     copyArtifactToClipboard,
     readArtifact,
@@ -3731,6 +3946,11 @@ export class PreviewManager extends Context.Service<
       tabId: string,
     ) => Effect.Effect<PreviewAnnotationSubmissionResult | null, PreviewManagerError>;
     readonly cancelPickElement: (tabId: string) => Effect.Effect<void, PreviewManagerError>;
+    readonly fetchPdfDocument: (input: {
+      readonly tabId: string;
+      readonly url: string;
+      readonly fallbackSession?: Session;
+    }) => Effect.Effect<DesktopPreviewFetchPdfResult, PreviewManagerError>;
     readonly captureScreenshot: (
       tabId: string,
     ) => Effect.Effect<DesktopPreviewScreenshotArtifact, PreviewManagerError>;
@@ -3784,6 +4004,12 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const operations = yield* makeNativeOperations(
     environment.browserArtifactsDir,
     environment.path.join(environment.dirname, "preview-pip-preload.cjs"),
+    {
+      get: (webContentsId) => browserSession.getMainFrameContentType?.(webContentsId) ?? null,
+      clear: (webContentsId) => {
+        browserSession.clearMainFrameContentType?.(webContentsId);
+      },
+    },
   );
 
   return PreviewManager.of({
@@ -3851,6 +4077,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
     setAnnotationSendEnabled: operations.setAnnotationSendEnabled,
     pickElement: operations.pickElement,
     cancelPickElement: operations.cancelPickElement,
+    fetchPdfDocument: operations.fetchPdfDocument,
     captureScreenshot: operations.captureScreenshot,
     revealArtifact: operations.revealArtifact,
     copyArtifactToClipboard: operations.copyArtifactToClipboard,

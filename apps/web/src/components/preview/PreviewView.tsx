@@ -19,7 +19,7 @@ import {
   type PreviewAdjustInput,
 } from "@t3tools/contracts";
 import { isPreviewUrlNormalizationError, normalizePreviewUrl } from "@t3tools/shared/preview";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 
 import {
   BROWSER_HISTORY_MAX_ENTRIES_PER_PROJECT,
@@ -86,6 +86,43 @@ import {
 } from "~/browser/browserRecording";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+import type { PdfDocumentViewerHandle } from "~/components/files/PdfDocumentViewer";
+
+const PdfDocumentViewer = lazy(() => import("~/components/files/PdfDocumentViewer"));
+
+function isHttpPreviewUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+export function isPdfPreviewUrl(rawUrl: string): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    return /\.pdf$/i.test(parsed.pathname);
+  } catch {
+    return false;
+  }
+}
+
+function pdfTitleFromUrl(rawUrl: string, fallbackTitle: string | null): string {
+  if (fallbackTitle && fallbackTitle.trim().length > 0) return fallbackTitle;
+  try {
+    const parsed = new URL(rawUrl);
+    const segment = parsed.pathname.split("/").findLast((part) => part.length > 0);
+    if (segment) return decodeURIComponent(segment);
+  } catch {
+    // Fall back to the raw URL below.
+  }
+  return rawUrl || "PDF Document";
+}
 
 interface Props {
   threadRef: ScopedThreadRef;
@@ -296,6 +333,33 @@ export function PreviewView({
 
   const navUrl = navStatus._tag === "Success" ? navStatus.url : null;
   const navTitle = navStatus._tag === "Success" ? navStatus.title : null;
+  const [notPdfUrl, setNotPdfUrl] = useState<string | null>(null);
+  const [pdfReloadRevision, setPdfReloadRevision] = useState(0);
+  const pdfViewerRef = useRef<PdfDocumentViewerHandle | null>(null);
+  const canFetchPreviewPdf = Boolean(previewBridge?.fetchPdfDocument);
+  const showPdfViewer =
+    Boolean(runtimeTabId && snapshot) &&
+    !showEmptyState &&
+    !isUnreachable &&
+    canFetchPreviewPdf &&
+    isHttpPreviewUrl(url) &&
+    (isPdfPreviewUrl(url) || desktopOverlay?.isPdf === true) &&
+    notPdfUrl !== url;
+  const loadPreviewPdfData = useCallback(async () => {
+    if (!previewBridge?.fetchPdfDocument || !runtimeTabId || !url) {
+      return { kind: "not-pdf" as const };
+    }
+    const result = await previewBridge.fetchPdfDocument({
+      tabId: runtimeTabId,
+      url,
+      environmentId: threadRef.environmentId,
+      profileId: activeProfileId,
+    });
+    if (result.kind === "not-pdf") {
+      return { kind: "not-pdf" as const };
+    }
+    return { kind: "pdf" as const, data: result.data };
+  }, [activeProfileId, runtimeTabId, threadRef.environmentId, url]);
   const latestHistoryUrl = recentHistoryEntries[0]?.url;
   const threadKey = scopedThreadKey(threadRef);
   useEffect(() => {
@@ -307,6 +371,7 @@ export function PreviewView({
 
   const navigateToResolvedUrl = useCallback(
     async (resolvedUrl: string) => {
+      setNotPdfUrl(null);
       if (isServerTab && serverSurfaceRef.current) {
         if (serverInputDisabled) return false;
         serverSurfaceRef.current.navigate(resolvedUrl);
@@ -384,9 +449,14 @@ export function PreviewView({
   );
 
   const handleRefresh = useCallback(() => {
+    setNotPdfUrl(null);
+    if (showPdfViewer) {
+      setPdfReloadRevision((value) => value + 1);
+      return;
+    }
     if (isServerTab) serverSurfaceRef.current?.reload();
     else if (previewBridge && runtimeTabId) void previewBridge.refresh(runtimeTabId);
-  }, [isServerTab, runtimeTabId]);
+  }, [isServerTab, runtimeTabId, showPdfViewer]);
 
   /** Appearance and zoom of a server tab, through the server for every client. */
   const adjustServerTab = useCallback(
@@ -429,19 +499,31 @@ export function PreviewView({
   );
 
   const handleZoomIn = useCallback(() => {
+    if (showPdfViewer) {
+      pdfViewerRef.current?.zoomIn();
+      return;
+    }
     if (serverOwnsRendering) stepServerZoom(1);
     else if (previewBridge && runtimeTabId) void previewBridge.zoomIn(runtimeTabId);
-  }, [runtimeTabId, serverOwnsRendering, stepServerZoom]);
+  }, [runtimeTabId, serverOwnsRendering, showPdfViewer, stepServerZoom]);
 
   const handleZoomOut = useCallback(() => {
+    if (showPdfViewer) {
+      pdfViewerRef.current?.zoomOut();
+      return;
+    }
     if (serverOwnsRendering) stepServerZoom(-1);
     else if (previewBridge && runtimeTabId) void previewBridge.zoomOut(runtimeTabId);
-  }, [runtimeTabId, serverOwnsRendering, stepServerZoom]);
+  }, [runtimeTabId, serverOwnsRendering, showPdfViewer, stepServerZoom]);
 
   const handleResetZoom = useCallback(() => {
+    if (showPdfViewer) {
+      pdfViewerRef.current?.resetZoom();
+      return;
+    }
     if (serverOwnsRendering) stepServerZoom(0);
     else if (previewBridge && runtimeTabId) void previewBridge.resetZoom(runtimeTabId);
-  }, [runtimeTabId, serverOwnsRendering, stepServerZoom]);
+  }, [runtimeTabId, serverOwnsRendering, showPdfViewer, stepServerZoom]);
 
   const handleViewportChange = useCallback(
     async (nextViewport: PreviewViewportSetting) => {
@@ -525,7 +607,13 @@ export function PreviewView({
   };
   const moreMenuActions: PreviewMoreMenuActions | null = serverOwnsRendering
     ? {
-        hardReload: () => void adjustServerTab({ hardReload: true }),
+        hardReload: () => {
+          if (showPdfViewer) {
+            setPdfReloadRevision((value) => value + 1);
+            return;
+          }
+          void adjustServerTab({ hardReload: true });
+        },
         setColorScheme: (colorScheme) => void adjustServerTab({ colorScheme }),
         zoomIn: handleZoomIn,
         zoomOut: handleZoomOut,
@@ -541,7 +629,13 @@ export function PreviewView({
       }
     : previewBridge
       ? {
-          hardReload: desktopCall(previewBridge.hardReload),
+          hardReload: () => {
+            if (showPdfViewer) {
+              setPdfReloadRevision((value) => value + 1);
+              return;
+            }
+            desktopCall(previewBridge?.hardReload)();
+          },
           setColorScheme: (colorScheme) => {
             if (runtimeTabId)
               void previewBridge?.setColorScheme(runtimeTabId, colorScheme).catch(() => undefined);
@@ -1050,9 +1144,13 @@ export function PreviewView({
         // Disable when there's no tab (nothing to pick on) OR the page
         // failed to load (a React overlay covers the webview, so the
         // user wouldn't be able to actually click anything underneath).
-        pickDisabled={!tabId || isUnreachable}
+        pickDisabled={!tabId || isUnreachable || showPdfViewer}
         pickDisabledReason={
-          isUnreachable ? "Page didn't load — pick unavailable until the page renders" : undefined
+          isUnreachable
+            ? "Page didn't load — pick unavailable until the page renders"
+            : showPdfViewer
+              ? "Element picker is unavailable while viewing a PDF"
+              : undefined
         }
         leadingActions={
           // Only when it differs from the default: labelling every tab
@@ -1128,6 +1226,7 @@ export function PreviewView({
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
                 visible={visible}
+                agentOwned={snapshot.automationOwner !== undefined}
                 onFirstFrame={() => setServerFrameTabId(runtimeTabId)}
                 onControl={(control) =>
                   setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
@@ -1135,7 +1234,7 @@ export function PreviewView({
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className={cn(
                   "absolute inset-0 h-full w-full",
-                  (showEmptyState || isUnreachable) && "invisible",
+                  (showEmptyState || isUnreachable || showPdfViewer) && "invisible",
                 )}
               />
             </div>
@@ -1145,7 +1244,7 @@ export function PreviewView({
             <BrowserSurfaceSlot
               key={runtimeTabId}
               tabId={runtimeTabId}
-              visible={visible && !isUnreachable}
+              visible={visible && !isUnreachable && !showPdfViewer}
               className="absolute inset-0 h-full w-full"
             />
           ) : (
@@ -1166,13 +1265,31 @@ export function PreviewView({
             onOpenUrl={(next) => void handleOpenServerUrl(next)}
           />
         ) : null}
-        {snapshot && desktopOverlay ? (
+        {showPdfViewer ? (
+          <div
+            className="absolute inset-0 z-10 flex min-h-0 flex-col bg-background"
+            data-t3-surface="preview-pdf"
+          >
+            <Suspense fallback={<FileSurfaceLoading />}>
+              <PdfDocumentViewer
+                src={url}
+                title={pdfTitleFromUrl(url, navTitle)}
+                loadData={loadPreviewPdfData}
+                reloadRevision={pdfReloadRevision}
+                viewerRef={pdfViewerRef}
+                onNotPdf={() => setNotPdfUrl(url)}
+              />
+            </Suspense>
+          </div>
+        ) : null}
+        {snapshot && desktopOverlay && !showPdfViewer ? (
           <ZoomIndicator zoomFactor={desktopOverlay.zoomFactor} />
         ) : null}
         {runtimeTabId &&
         desktopOverlay &&
         !showEmptyState &&
         !isUnreachable &&
+        !showPdfViewer &&
         !activeRecordingTabIds.has(runtimeTabId) ? (
           <AgentBrowserCursor
             tabId={runtimeTabId}

@@ -531,6 +531,7 @@ contextBridge.exposeInMainWorld("desktopBridge", {
     pickElement: (tabId) => ipcRenderer.invoke(IpcChannels.PREVIEW_PICK_ELEMENT_CHANNEL, { tabId }),
     cancelPickElement: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CANCEL_PICK_ELEMENT_CHANNEL, { tabId }),
+    fetchPdfDocument: (input) => ipcRenderer.invoke(IpcChannels.PREVIEW_FETCH_PDF_CHANNEL, input),
     captureScreenshot: (tabId) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CAPTURE_SCREENSHOT_CHANNEL, { tabId }),
     revealArtifact: (path) =>

@@ -124,6 +124,8 @@ export class BrowserSession extends Context.Service<
     readonly clearCache: (
       partitions?: ReadonlyArray<string>,
     ) => Effect.Effect<void, BrowserSessionCacheClearError>;
+    readonly getMainFrameContentType?: (webContentsId: number) => string | null;
+    readonly clearMainFrameContentType?: (webContentsId: number) => void;
   }
 >()("@t3tools/desktop/preview/BrowserSession") {}
 
@@ -167,6 +169,7 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   const runFork = Effect.runForkWith(yield* Effect.context<never>());
   let permissionPromptOpen = false;
   const sessionsRef = yield* SynchronizedRef.make<ReadonlyMap<string, Session>>(new Map());
+  const mainFrameContentTypes = new Map<number, string | null>();
 
   const getPartition = Effect.fn("BrowserSession.getPartition")(function* (
     scope = "shared",
@@ -288,6 +291,26 @@ export const make = Effect.gen(function* BrowserSessionMake() {
               return false;
             }
           });
+          browserSession.webRequest?.onHeadersReceived(
+            { urls: ["http://*/*", "https://*/*"], types: ["mainFrame"] },
+            (details, callback) => {
+              if (typeof details.webContentsId === "number") {
+                let contentType: string | null = null;
+                if (details.responseHeaders) {
+                  for (const [headerName, headerValues] of Object.entries(
+                    details.responseHeaders,
+                  )) {
+                    if (headerName.toLowerCase() === "content-type" && headerValues.length > 0) {
+                      contentType = headerValues[0] ?? null;
+                      break;
+                    }
+                  }
+                }
+                mainFrameContentTypes.set(details.webContentsId, contentType);
+              }
+              callback({});
+            },
+          );
           const next = new Map(sessions);
           next.set(partition, browserSession);
           return [browserSession, next] as const;
@@ -303,6 +326,10 @@ export const make = Effect.gen(function* BrowserSessionMake() {
   });
 
   return BrowserSession.of({
+    getMainFrameContentType: (webContentsId) => mainFrameContentTypes.get(webContentsId) ?? null,
+    clearMainFrameContentType: (webContentsId) => {
+      mainFrameContentTypes.delete(webContentsId);
+    },
     getPartition,
     isPartition: (partition) =>
       partition.startsWith(PREVIEW_PARTITION_PREFIX) ||

@@ -4385,6 +4385,111 @@ describe("PreviewManager", () => {
   );
 });
 
+describe("PDF preview helpers and fetchPdfDocument", () => {
+  it("recognizes PDF content types and magic bytes", () => {
+    expect(PreviewManager.isPdfContentType("application/pdf")).toBe(true);
+    expect(PreviewManager.isPdfContentType("application/pdf; charset=utf-8")).toBe(true);
+    expect(PreviewManager.isPdfContentType("application/x-pdf")).toBe(true);
+    expect(PreviewManager.isPdfContentType("text/html; charset=utf-8")).toBe(false);
+    expect(PreviewManager.isPdfContentType(null)).toBe(false);
+
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("%PDF-1.7\n"))).toBe(true);
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("   %PDF-2.0"))).toBe(true);
+    expect(PreviewManager.hasPdfMagicBytes(new TextEncoder().encode("<!doctype html>"))).toBe(
+      false,
+    );
+  });
+
+  effectIt.effect(
+    "fetches same-origin PDF responses and blocks cross-origin requests and redirects",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const pdfBytes = new TextEncoder().encode("%PDF-1.7 mock body");
+          const sessionFetch = vi
+            .fn<(url: string, init?: RequestInit) => Promise<Response>>()
+            .mockResolvedValueOnce(
+              new Response(pdfBytes, {
+                status: 200,
+                headers: { "content-type": "application/pdf" },
+              }),
+            )
+            .mockResolvedValueOnce(
+              new Response("<html><body>Sign in</body></html>", {
+                status: 200,
+                headers: { "content-type": "text/html; charset=utf-8" },
+              }),
+            )
+            .mockResolvedValueOnce(
+              new Response(null, {
+                status: 302,
+                headers: { location: "https://protected.example.com/private.pdf" },
+              }),
+            );
+          const preview = makeTestPreviewWebContents(async () => ({
+            toJPEG: () => Buffer.from("unused"),
+            getSize: () => ({ width: 1, height: 1 }),
+          }));
+          Object.assign(preview, {
+            getURL: () => "https://preview.example.com/docs/report.pdf",
+            session: { fetch: sessionFetch },
+          });
+          fromId.mockReturnValue(preview);
+          yield* manager.createTab("tab_pdf");
+          yield* manager.registerWebview("tab_pdf", preview.id);
+
+          const pdfResult = yield* manager.fetchPdfDocument({
+            tabId: "tab_pdf",
+            url: "https://preview.example.com/docs/report.pdf",
+          });
+          expect(pdfResult.kind).toBe("pdf");
+          if (pdfResult.kind === "pdf") {
+            expect(Array.from(pdfResult.data)).toEqual(Array.from(pdfBytes));
+          }
+
+          const htmlResult = yield* manager.fetchPdfDocument({
+            tabId: "tab_pdf",
+            url: "https://preview.example.com/docs/login.pdf",
+          });
+          expect(htmlResult).toEqual({
+            kind: "not-pdf",
+            contentType: "text/html; charset=utf-8",
+          });
+
+          const crossOriginExit = yield* Effect.exit(
+            manager.fetchPdfDocument({
+              tabId: "tab_pdf",
+              url: "https://protected.example.com/private.pdf",
+            }),
+          );
+          expect(Exit.isFailure(crossOriginExit)).toBe(true);
+          expect(sessionFetch).toHaveBeenCalledTimes(2);
+
+          const redirectExit = yield* Effect.exit(
+            manager.fetchPdfDocument({
+              tabId: "tab_pdf",
+              url: "https://preview.example.com/docs/redirect.pdf",
+            }),
+          );
+          expect(Exit.isFailure(redirectExit)).toBe(true);
+          expect(sessionFetch).toHaveBeenCalledTimes(3);
+          expect(sessionFetch).toHaveBeenLastCalledWith(
+            "https://preview.example.com/docs/redirect.pdf",
+            expect.objectContaining({ redirect: "manual" }),
+          );
+
+          const invalidProtocolExit = yield* Effect.exit(
+            manager.fetchPdfDocument({
+              tabId: "tab_pdf",
+              url: "file:///etc/passwd",
+            }),
+          );
+          expect(Exit.isFailure(invalidProtocolExit)).toBe(true);
+        }),
+      ),
+  );
+});
+
 describe("PreviewOperationError", () => {
   it("keeps timeline detail separate from its structured message", () => {
     const cause = new Error("CDP command failed with an invalid node id");

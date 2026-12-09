@@ -158,7 +158,7 @@ it.effect.each([
         tabId: "tab",
         maxWidth: 1280,
         maxHeight: 800,
-        quality: 70,
+        quality: 90,
         canOperate,
       },
     ]);
@@ -304,12 +304,8 @@ it.effect("passes uploaded files to the page's open picker and needs preview:ope
       });
     expect((yield* upload([AuthOrchestrationReadScope], "chooser-1")).status).toBe(403);
     expect(
-      (
-        yield* upload(
-          [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
-          "chooser-1",
-        )
-      ).status,
+      (yield* upload([AuthOrchestrationReadScope, AuthOrchestrationOperateScope], "chooser-1"))
+        .status,
     ).toBe(403);
     expect(answers).toEqual([]);
     expect(
@@ -321,6 +317,68 @@ it.effect("passes uploaded files to the page's open picker and needs preview:ope
     expect(
       (yield* upload([AuthOrchestrationReadScope, AuthPreviewOperateScope], "stale")).status,
     ).toBe(409);
+  }).pipe(Effect.scoped),
+);
+
+it.effect("forwards initial surface dimensions and cursor updates over the stream", () =>
+  Effect.gen(function* () {
+    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
+    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+    yield* Queue.offer(output, { _tag: "cursor", cursor: "pointer" });
+    const browser = ServerBrowser.ServerBrowser.of({
+      clearProfile: () => Effect.void,
+      openDownload: () => Effect.succeedNone,
+      answerFileChooser: () => Effect.succeed(false),
+      attachViewer: (input) =>
+        Effect.sync(() => {
+          attachments.push(input);
+          return { output, input: () => Effect.void };
+        }),
+    });
+    const services = yield* Layer.build(
+      HttpRouter.serve(
+        routeLayer.pipe(
+          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+          Layer.provide(platformLayer),
+        ),
+        { disableListenLog: true },
+      ).pipe(
+        Layer.provideMerge(NodeHttpServer.layerTest),
+        Layer.provide(makeAuth([AuthOrchestrationReadScope, AuthPreviewOperateScope]).layer),
+      ),
+    );
+    const server = Context.get(services, HttpServer.HttpServer);
+    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+    const received = Promise.withResolvers<unknown>();
+    const socket = yield* Effect.acquireRelease(
+      Effect.sync(
+        () =>
+          new WebSocket(
+            `${origin}/api/preview-stream/ws?threadId=thread&tabId=tab&width=640&height=920`,
+          ),
+      ),
+      (socket) => Effect.sync(() => socket.close()),
+    );
+    socket.addEventListener("error", () => received.reject(new Error("stream failed")));
+    socket.addEventListener("message", (event) => {
+      if (typeof event.data === "string") received.resolve(JSON.parse(event.data));
+    });
+    expect(yield* Effect.promise(() => received.promise)).toEqual({
+      type: "cursor",
+      cursor: "pointer",
+    });
+    expect(attachments).toEqual([
+      {
+        threadId: "thread",
+        tabId: "tab",
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 90,
+        canOperate: true,
+        width: 640,
+        height: 920,
+      },
+    ]);
   }).pipe(Effect.scoped),
 );
 

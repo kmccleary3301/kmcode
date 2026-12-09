@@ -84,7 +84,11 @@ const SCREENCAST_SETTLE_MS = 200;
 // Only scrolling triggers reduced-quality motion frames; animations stay sharp.
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
-const SCREENCAST_MOTION_QUALITY = 50;
+const SCREENCAST_MOTION_QUALITY = 75;
+const SCREENCAST_MOTION_SCALE = 0.75;
+// Lossless PNG stills keep text, thin lines, and dark-mode charts crisp after frames settle.
+const LOSSLESS_STILL_MAX_AREA = 1_600_000;
+const CURSOR_POLL_INTERVAL_MS = 80;
 const HOST_RECONNECT_DELAY = "1 second";
 /** How long a new tab waits for the desktop app to mount it before running headless. */
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
@@ -116,6 +120,26 @@ const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
   if (element.tagName !== "INPUT") return false;
   const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
   return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
+}`;
+const CURSOR_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (!element) return "default";
+  const style = getComputedStyle(element);
+  const cursor = style ? style.cursor : "";
+  if (cursor && cursor !== "auto") return cursor;
+  if (element.closest("a[href], button, summary, [role=\x27button\x27], [role=\x27link\x27]")) {
+    return "pointer";
+  }
+  if (element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
+    const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+    if (element.tagName !== "INPUT" || !nonText.includes(element.type)) return "text";
+  }
+  return "default";
 }`;
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
@@ -173,6 +197,7 @@ export type ServerBrowserViewerOutput =
       readonly editable: boolean;
     }
   | { readonly _tag: "clipboard"; readonly text: string }
+  | { readonly _tag: "cursor"; readonly cursor: string }
   | {
       readonly _tag: "pointer";
       readonly phase: "move" | "click";
@@ -212,6 +237,8 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly width?: number;
+      readonly height?: number;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -250,9 +277,13 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  readonly scheduleStill: () => void;
   scrolledAt: number;
   /** Last input from this viewer; page copies reach its clipboard only right after. */
   inputAt: number;
+  /** Last CSS cursor sent to this viewer so duplicate hover updates are skipped. */
+  cursor: string;
+  cursorCheckedAt: number;
   /** Panel bounds, retained in fixed mode; passive viewers never request a size. */
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -1960,6 +1991,8 @@ const make = Effect.gen(function* () {
     }
     viewer.pressedButtons.clear();
     viewer.requestedSize = null;
+    viewer.cursor = "default";
+    viewer.cursorCheckedAt = 0;
   };
 
   const dispatchViewerInput = async (
@@ -1970,6 +2003,10 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (message.type === "cursorState") {
+      viewer.push({ _tag: "cursor", cursor: viewer.cursor });
+      return;
+    }
     viewer.inputAt = Date.now();
     const modifiers = modifiersOf(message);
     switch (message.type) {
@@ -1993,6 +2030,25 @@ const make = Effect.gen(function* () {
           if (action === "down")
             viewer.pressedButtons.set(button, { x: num(message.x), y: num(message.y) });
           else if (action === "up") viewer.pressedButtons.delete(button);
+        } else if (type === "mouseMoved" && num(message.buttons) === 0) {
+          const now = Date.now();
+          if (now - viewer.cursorCheckedAt >= CURSOR_POLL_INTERVAL_MS) {
+            viewer.cursorCheckedAt = now;
+            const x = num(message.x);
+            const y = num(message.y);
+            const result = await session
+              .send("Runtime.evaluate", {
+                expression: `(${CURSOR_AT_POINT_SCRIPT})(${x}, ${y})`,
+                returnByValue: true,
+              })
+              .catch(() => null);
+            const nextCursor =
+              typeof result?.result.value === "string" ? result.result.value : "default";
+            if (nextCursor !== viewer.cursor) {
+              viewer.cursor = nextCursor;
+              viewer.push({ _tag: "cursor", cursor: nextCursor });
+            }
+          }
         }
         return;
       }
@@ -2045,7 +2101,9 @@ const make = Effect.gen(function* () {
         const current = tab.page.viewportSize();
         if (current?.width === width && current.height === height) return;
         await tab.page.setViewportSize({ width, height });
+        await applyZoom(tab);
         await broadcastViewport(tab);
+        for (const attachedViewer of tab.viewers) attachedViewer.scheduleStill();
         return;
       }
       case "viewport": {
@@ -2110,13 +2168,19 @@ const make = Effect.gen(function* () {
           ),
       );
       const quality = Math.min(100, Math.max(1, Math.round(input.quality)));
-      // Chromium may drop the final frame during a burst; send a still when it settles.
+      // Chromium may drop the final frame during a burst and screencast frames are lossy JPEG;
+      // upgrade to a crisp still once motion settles.
       let framesInFlight = 0;
       let mayHaveDropped = false;
+      let needsCrispStill = false;
+      let stillInFlight = false;
+      let hasCrispStill = false;
+      let lastScreencastFrame: Buffer | null = null;
       let motion = false;
       const recentFrames: Array<number> = [];
       let screencastParams = Promise.resolve();
       let screencastScale = 1;
+      let settleTimer: ReturnType<typeof setTimeout> | null = null;
       const startScreencast = (scale: number) => {
         screencastScale = scale;
         screencastParams = screencastParams.then(async () => {
@@ -2146,7 +2210,9 @@ const make = Effect.gen(function* () {
           // State a stalled viewer cannot miss compacts its backlog. It runs
           // synchronously so an older compaction can never land after a newer one.
           else if (
-            ["gone", "reconnect", "control", "viewport", "fileChooser"].includes(next._tag)
+            ["gone", "reconnect", "control", "viewport", "fileChooser", "cursor"].includes(
+              next._tag,
+            )
           ) {
             const dropped = Effect.runSyncExit(Queue.clear(output));
             if (dropped._tag === "Failure") return;
@@ -2157,10 +2223,15 @@ const make = Effect.gen(function* () {
             if (control) state.push(control);
             const viewport = items.findLast((item) => item._tag === "viewport");
             if (viewport) state.push(viewport);
+            const cursor = items.findLast((item) => item._tag === "cursor");
+            if (cursor) state.push(cursor);
             // Everything else is one-time; if it no longer fits, the oldest goes first.
             const rest = items.filter(
               (item) =>
-                item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+                item._tag !== "frame" &&
+                item._tag !== "control" &&
+                item._tag !== "viewport" &&
+                item._tag !== "cursor",
             );
             for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
               Queue.offerUnsafe(output, item);
@@ -2174,8 +2245,21 @@ const make = Effect.gen(function* () {
           return screencastParams;
         },
         resume: () => startScreencast(screencastScale),
+        scheduleStill: () => {
+          hasCrispStill = false;
+          lastScreencastFrame = null;
+          needsCrispStill = true;
+          if (settleTimer !== null) clearTimeout(settleTimer);
+          settleTimer = setTimeout(() => {
+            settleTimer = null;
+            needsCrispStill = false;
+            void pushStill();
+          }, SCREENCAST_SETTLE_MS);
+        },
         scrolledAt: 0,
         inputAt: 0,
+        cursor: "default",
+        cursorCheckedAt: 0,
         requestedSize: null,
       };
       yield* Effect.acquireRelease(
@@ -2194,21 +2278,60 @@ const make = Effect.gen(function* () {
       if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
         yield* Effect.promise(() => tab.control.take(viewer.id));
       }
+      if (
+        input.canOperate &&
+        input.width !== undefined &&
+        input.height !== undefined &&
+        input.width >= 100 &&
+        input.height >= 100
+      ) {
+        const width = Math.min(Math.round(input.width), 3840);
+        const height = Math.min(Math.round(input.height), 2160);
+        viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
+        if (tab.control.controller === viewer.id && tab.setting._tag === "fill" && !tab.desktop) {
+          yield* Effect.promise(() =>
+            (async () => {
+              const current = tab.page.viewportSize();
+              if (current?.width === width && current.height === height) return;
+              await tab.page.setViewportSize({ width, height });
+              await applyZoom(tab);
+            })().catch(constVoid),
+          );
+        }
+      }
       broadcastControl(tab);
       pushFileChooser(tab);
       // Full scale: a scaled capture would flash in every other viewer.
       const pushStill = async () => {
-        const data = await withCaptureLock(tab, () =>
-          ServerBrowserPage.captureViewport(tab.page, session, {
-            format: "jpeg",
-            quality,
-            scale: 1,
-          }),
-        ).catch(() => null);
-        if (data)
-          viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+        if (stillInFlight || tab.closing) return;
+        stillInFlight = true;
+        needsCrispStill = false;
+        try {
+          const viewport = tab.page.viewportSize();
+          const area = viewport ? viewport.width * viewport.height : 0;
+          const usePng = area > 0 && area <= LOSSLESS_STILL_MAX_AREA;
+          const data = await withCaptureLock(tab, () =>
+            ServerBrowserPage.captureViewport(tab.page, session, {
+              format: usePng ? "png" : "jpeg",
+              ...(usePng ? {} : { quality: Math.max(quality, 95) }),
+              scale: 1,
+            }),
+          ).catch(() => null);
+          if (data) {
+            hasCrispStill = !needsCrispStill;
+            viewer.push({ _tag: "frame", data: Buffer.from(data, "base64"), ack: Effect.void });
+          }
+        } finally {
+          stillInFlight = false;
+          if (needsCrispStill && settleTimer === null && !tab.closing) {
+            settleTimer = setTimeout(() => {
+              settleTimer = null;
+              needsCrispStill = false;
+              void pushStill();
+            }, SCREENCAST_SETTLE_MS);
+          }
+        }
       };
-      let settleTimer: ReturnType<typeof setTimeout> | null = null;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           if (settleTimer !== null) clearTimeout(settleTimer);
@@ -2217,7 +2340,34 @@ const make = Effect.gen(function* () {
       let screencastStarted = false;
       session.on("Page.screencastFrame", (frame) => {
         screencastStarted = true;
+        const frameBytes = Buffer.from(frame.data, "base64");
+        const sameAsLast = lastScreencastFrame !== null && frameBytes.equals(lastScreencastFrame);
+        const ackImmediate = () => {
+          void session
+            .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
+            .catch(constVoid);
+        };
+        // Page.captureScreenshot triggers identical compositor echo frames in Chromium.
+        // Ack them without overwriting the crisp still or re-arming the settle timer.
+        if (stillInFlight) {
+          if (lastScreencastFrame === null) {
+            lastScreencastFrame = frameBytes;
+          } else if (!sameAsLast) {
+            lastScreencastFrame = frameBytes;
+            hasCrispStill = false;
+            needsCrispStill = true;
+          }
+          ackImmediate();
+          return;
+        }
+        if (hasCrispStill && sameAsLast) {
+          ackImmediate();
+          return;
+        }
+        lastScreencastFrame = frameBytes;
+        hasCrispStill = false;
         if (framesInFlight > 0) mayHaveDropped = true;
+        needsCrispStill = true;
         framesInFlight += 1;
         const arrivedAt = Date.now();
         recentFrames.push(arrivedAt);
@@ -2228,7 +2378,7 @@ const make = Effect.gen(function* () {
           arrivedAt - viewer.scrolledAt < SCREENCAST_MOTION_WINDOW_MS
         ) {
           motion = true;
-          void startScreencast(0.5);
+          void startScreencast(SCREENCAST_MOTION_SCALE);
         } else if (motion && arrivedAt - viewer.scrolledAt > SCREENCAST_SETTLE_MS) {
           // The page keeps animating after the scroll; its own frames are sharp again.
           motion = false;
@@ -2238,8 +2388,9 @@ const make = Effect.gen(function* () {
         if (settleTimer !== null) clearTimeout(settleTimer);
         settleTimer = setTimeout(() => {
           settleTimer = null;
-          if (!motion && !mayHaveDropped) return;
+          if (!motion && !mayHaveDropped && !needsCrispStill) return;
           mayHaveDropped = false;
+          needsCrispStill = false;
           if (motion) {
             motion = false;
             recentFrames.length = 0;
@@ -2249,7 +2400,7 @@ const make = Effect.gen(function* () {
         }, SCREENCAST_SETTLE_MS);
         viewer.push({
           _tag: "frame",
-          data: Buffer.from(frame.data, "base64"),
+          data: frameBytes,
           ack: Effect.promise(() =>
             sleepUntil(arrivedAt + SCREENCAST_ACK_PACE_MS).then(() => {
               framesInFlight -= 1;

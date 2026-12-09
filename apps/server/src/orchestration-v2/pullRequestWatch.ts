@@ -65,16 +65,24 @@ export function evaluatePullRequestWatch(
     const gate = required.length > 0 ? required : detail.checks;
     const passedNow = gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
     const gateNames = gate.map((check) => check.name);
-    // A watch saved before passedChecks existed takes the current names, so it does not wake.
+    // A pass told on this head stays told through reruns until a gate check fails.
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
+    const gateFailed = gate.some(isFailedCheck);
     // A required job created and finished between two passes is never seen pending. Without
     // required checks, any check counts, and advisory bots keep adding passed ones: no wake.
     const gateGrew = required.length > 0 && gateNames.some((name) => !told.includes(name));
-    if (passedNow && (!passed || gateGrew)) {
+    if (passedNow && (told.length === 0 || gateGrew)) {
       changes.push({ kind: "checks-passed", count: gate.length, required: required.length > 0 });
     }
     passed = passedNow;
-    passedChecks = passedNow ? gateNames : [];
+    // Without required checks, told names add up, so a varying check list cannot wake twice.
+    passedChecks = gateFailed
+      ? []
+      : !passedNow
+        ? told
+        : required.length > 0
+          ? gateNames
+          : [...new Set([...told, ...gateNames])];
   }
 
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();

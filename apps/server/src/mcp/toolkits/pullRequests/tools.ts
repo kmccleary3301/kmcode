@@ -34,17 +34,13 @@ export const PullRequestTargetInput = Schema.Struct({
       description: "Thread. Default: this thread.",
     }),
   ),
-  url: Schema.optional(TrimmedNonEmptyString),
-  repository: Schema.optional(
+  url: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "With `number`, when no `url`.",
+      description: "Custom HTTP(S) URLs also need repository and number.",
     }),
   ),
-  number: Schema.optional(
-    PositiveInt.annotate({
-      description: "With `repository`, when no `url`.",
-    }),
-  ),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description: "Default: this project's host.",
@@ -58,7 +54,7 @@ export class PullRequestUrlInvalidError extends Schema.TaggedError<PullRequestUr
   {},
 ) {
   override get message(): string {
-    return "This is not a recognised pull request URL. Pass repository and number instead.";
+    return "This is not a recognised pull request URL. For other HTTP(S) URLs, also pass repository and number.";
   }
 }
 
@@ -230,8 +226,7 @@ export const ListThreadPullRequestsResult = Schema.Struct({
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
-  description:
-    "Link a PR to this thread. KM Code shows its status and settles the thread on merge.",
+  description: "Link a PR to this thread. KM Code shows its status.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,

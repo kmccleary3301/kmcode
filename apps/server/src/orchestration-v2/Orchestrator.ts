@@ -3414,7 +3414,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
-          const key = normalizeThreadPullRequestKey(command);
+          // A sync's url is the host's address for the link it names, not part of that key.
+          const key = normalizeThreadPullRequestKey(
+            command.type === "thread.pull-request-link.sync"
+              ? { host: command.host, repository: command.repository, number: command.number }
+              : command,
+          );
           const links = threadPullRequestsOf(thread);
           const existing = links.find((link) => threadPullRequestKeysEqual(link, key));
           let pullRequests = links;
@@ -3424,6 +3429,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               command.source !== "stack" &&
               command.source !== "stack-dismissed";
             if (existing && !undismisses) return thread;
+            // A synced link carries the host's URL, whose path can give another key for the
+            // same pull request (a forge served under a subpath).
+            if (
+              !existing &&
+              links.some((link) => link.source !== "stack-dismissed" && link.url === command.url)
+            )
+              return thread;
             const link = existing
               ? { ...existing, source: command.source, url: command.url }
               : {
@@ -3482,7 +3494,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (!existing) return thread;
             pullRequests = links.map((link) =>
               link === existing
-                ? { ...link, snapshot: command.snapshot, stack: command.stack }
+                ? {
+                    ...link,
+                    ...(command.url !== undefined && { url: command.url }),
+                    snapshot: command.snapshot,
+                    stack: command.stack,
+                  }
                 : link,
             );
           }

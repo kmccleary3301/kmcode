@@ -16,6 +16,8 @@ import {
   TrimmedNonEmptyString,
 } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
@@ -26,6 +28,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as GitManager from "../../../git/GitManager.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import {
   PullRequestHostRequiredError,
   PullRequestTargetIncompleteError,
@@ -42,7 +45,13 @@ const dependencies = [
   PullRequestService.PullRequestService,
   Crypto.Crypto,
 ];
-const createDependencies = [...dependencies, GitManager.GitManager];
+const createDependencies = [
+  ...dependencies,
+  GitManager.GitManager,
+  TaskFolders.TaskFolders,
+  FileSystem.FileSystem,
+  Path.Path,
+];
 
 export const AgentPullRequestTargetInput = Schema.Struct({
   threadId: Schema.optional(ThreadId.annotate({ description: "Default: this thread." })),
@@ -287,7 +296,11 @@ const MergePullRequestTool = Tool.make("pull_request_merge", {
   }),
   success: Schema.Struct({
     ...identity,
-    state: PullRequestState,
+    state: Schema.NullOr(PullRequestState).annotate({
+      description:
+        "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
+    }),
+    note: Schema.optional(Schema.String),
   }),
   failure: PullRequestAgentToolError,
   dependencies,

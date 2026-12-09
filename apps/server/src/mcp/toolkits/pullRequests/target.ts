@@ -4,6 +4,7 @@ import {
   type OrchestrationProjectShell,
 } from "@t3tools/contracts";
 import { changeRequestUrlFor, parseChangeRequestUrl } from "@t3tools/shared/changeRequestUrl";
+import { detectSourceControlProviderFromRemoteUrl } from "@t3tools/shared/sourceControl";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -33,6 +34,14 @@ const projectHostAndProvider = (project: OrchestrationProjectShell | undefined) 
   return { host: pullRequestHostOf(identity, identity.provider), kind: identity.provider };
 };
 
+// A known forge's change request URLs all parse, so anything else on its host is not one.
+function hasKnownForge(host: string, project: OrchestrationProjectShell | undefined): boolean {
+  const detected = detectSourceControlProviderFromRemoteUrl(`https://${host}`);
+  if (detected !== null && detected.kind !== "unknown") return true;
+  const projectHost = projectHostAndProvider(project);
+  return projectHost.kind !== null && projectHost.host?.toLowerCase() === host;
+}
+
 /** Resolve either the URL an agent was given or a repository/number against its project host. */
 export const resolvePullRequestTarget = Effect.fn("PullRequestsToolkit.resolveTarget")(function* (
   input: PullRequestTargetInput,
@@ -40,7 +49,24 @@ export const resolvePullRequestTarget = Effect.fn("PullRequestsToolkit.resolveTa
 ) {
   if (input.url !== undefined) {
     const parsed = parseChangeRequestUrl(input.url);
-    if (parsed === null) return yield* new PullRequestUrlInvalidError({});
+    if (parsed === null) {
+      const url = URL.parse(input.url);
+      if (
+        url === null ||
+        (url.protocol !== "https:" && url.protocol !== "http:") ||
+        hasKnownForge(url.host.toLowerCase(), project) ||
+        input.repository === undefined ||
+        input.number === undefined
+      ) {
+        return yield* new PullRequestUrlInvalidError({});
+      }
+      return {
+        host: url.host.toLowerCase(),
+        repository: input.repository.toLowerCase(),
+        number: input.number,
+        url: input.url,
+      } satisfies ResolvedPullRequestTarget;
+    }
     const host = parsed.host.toLowerCase();
     const repository = parsed.repository.toLowerCase();
     return {

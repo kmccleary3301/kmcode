@@ -145,6 +145,29 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(first.next, both, noRemarks).changes, []);
   });
 
+  it("reports a pass once per head through reruns until a gate check fails", () => {
+    const green = detail({ checks: [check("ci", "success")] });
+    const pending = detail({ checks: [check("ci", "pending")] });
+    const failed = detail({ checks: [check("ci", "failure")] });
+
+    const first = evaluatePullRequestWatch(watch(), green, noRemarks);
+    assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+
+    const rerunning = evaluatePullRequestWatch(first.next, pending, noRemarks);
+    assert.deepEqual(rerunning.changes, []);
+    assert.deepEqual(rerunning.next.passedChecks, ["ci"]);
+
+    const rerunPassed = evaluatePullRequestWatch(rerunning.next, green, noRemarks);
+    assert.deepEqual(rerunPassed.changes, []);
+
+    const rerunFailed = evaluatePullRequestWatch(rerunPassed.next, failed, noRemarks);
+    assert.deepEqual(rerunFailed.changes.map((c) => c.kind), ["checks-failed"]);
+    assert.deepEqual(rerunFailed.next.passedChecks, []);
+
+    const recovered = evaluatePullRequestWatch(rerunFailed.next, green, noRemarks);
+    assert.deepEqual(recovered.changes, [{ kind: "checks-passed", count: 1, required: false }]);
+  });
+
   it("does not wake a watch saved before passed checks were recorded", () => {
     const green = detail({ checks: [{ ...check("test", "success"), required: true }] });
     const told = watch({ headSha: "aaaaaaaaaa", passed: true });

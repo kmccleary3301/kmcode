@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
+  PullRequestOperationError,
   ThreadId,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   type OrchestrationProjectShell,
@@ -9,11 +10,14 @@ import {
   type PullRequestActivity,
   type PullRequestDetail,
   type PullRequestStack,
+  type PullRequestSummary,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -27,6 +31,7 @@ import {
 } from "../../../orchestration-v2/testkit/pullRequestFixtures.ts";
 import * as PullRequestService from "../../../pullRequest/PullRequestService.ts";
 import * as ProjectService from "../../../project/ProjectService.ts";
+import * as TaskFolders from "../../../workspace/TaskFolders.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as McpToolAccessTestkit from "../../McpToolAccess.testkit.ts";
@@ -193,11 +198,14 @@ const activity: PullRequestActivity = {
 };
 
 interface HarnessOptions {
+  readonly project?: OrchestrationProjectShell;
   readonly detail?: PullRequestDetail;
   readonly activity?: PullRequestActivity;
   readonly createdUrl?: string | undefined;
   readonly stack?: PullRequestStack | null;
   readonly thread?: PullRequestTestThread;
+  readonly runAction?: (input: PullRequestActionInput) => Effect.Effect<void, PullRequestOperationError>;
+  readonly summary?: () => Effect.Effect<PullRequestSummary, PullRequestOperationError>;
 }
 
 const makeHarness = Effect.fn("makeAgentPullRequestsToolkitHarness")(function* (
@@ -213,7 +221,7 @@ const makeHarness = Effect.fn("makeAgentPullRequestsToolkitHarness")(function* (
     });
   const dependencies = Layer.mergeAll(
     Layer.mock(ProjectService.ProjectService)({
-      getShell: () => Effect.succeed(Option.some(project)),
+      getShell: () => Effect.succeed(Option.some(options.project ?? project)),
     }),
     Layer.mock(Orchestrator.OrchestratorV2)({
       getThreadShell: (id) =>
@@ -224,23 +232,27 @@ const makeHarness = Effect.fn("makeAgentPullRequestsToolkitHarness")(function* (
       activity: () => Effect.succeed(options.activity ?? activity),
       stack: () => Effect.succeed(options.stack ?? null),
       runAction: (input) =>
-        Effect.sync(() => {
-          actions.push(input);
-        }),
+        options.runAction
+          ? options.runAction(input)
+          : Effect.sync(() => {
+              actions.push(input);
+            }),
       summary: () =>
-        Effect.succeed({
-          provider: "github",
-          projectId: PROJECT_ID,
-          repository: "acme/app",
-          number: 42,
-          title: "Fix the bug",
-          url: PR_URL,
-          state: "merged",
-          isDraft: false,
-          headBranch: "feature",
-          baseBranch: "main",
-          updatedAt: "2026-08-20T00:00:00.000Z",
-        }),
+        options.summary
+          ? options.summary()
+          : Effect.succeed({
+              provider: "github",
+              projectId: PROJECT_ID,
+              repository: "acme/app",
+              number: 42,
+              title: "Fix the bug",
+              url: PR_URL,
+              state: "merged",
+              isDraft: false,
+              headBranch: "feature",
+              baseBranch: "main",
+              updatedAt: "2026-08-20T00:00:00.000Z",
+            }),
     }),
     Layer.mock(GitManager.GitManager)({
       pullRequestDetail: () => Effect.succeed(options.detail ?? detail),
@@ -257,6 +269,10 @@ const makeHarness = Effect.fn("makeAgentPullRequestsToolkitHarness")(function* (
           };
         }),
     }),
+    Layer.mock(TaskFolders.TaskFolders)({
+      find: () => Effect.succeed(null),
+    }),
+    NodeServices.layer,
     Layer.succeed(Crypto.Crypto, testCrypto),
     McpToolAccessTestkit.liveThreadsLayer,
   );
@@ -376,6 +392,92 @@ describe("pull request agent handlers", () => {
           ],
         },
       ]);
+    }),
+  );
+
+  it.effect("a merge whose state cannot be read back is reported as done", () =>
+    Effect.gen(function* () {
+      const unreadable = new PullRequestOperationError({
+        operation: "summary",
+        detail: "GitHub returned an unreadable getPullRequestSummary response.",
+      });
+      const harness = yield* makeHarness({
+        thread: linkedThread,
+        summary: () => Effect.fail(unreadable),
+      });
+      const merged = yield* harness.call("pull_request_merge", { expectedHeadSha: "abcdef1" });
+      expect(merged).toMatchObject({ number: 42, state: null });
+      expect(merged.note).toContain("The host accepted the merge");
+      expect(merged.note).toContain(unreadable.message);
+      expect(merged.note).toContain("Do not merge again");
+
+      const auto = yield* harness.call("pull_request_merge", {
+        expectedHeadSha: "abcdef1",
+        auto: true,
+      });
+      expect(auto.note).toContain("Auto-merge is on");
+
+      const refused = yield* makeHarness({
+        thread: linkedThread,
+        runAction: () => Effect.fail(unreadable),
+        summary: () => Effect.die("a refused merge has nothing to read back"),
+      });
+      const error = yield* refused
+        .call("pull_request_merge", { expectedHeadSha: "abcdef1" })
+        .pipe(Effect.flip);
+      expect(error._tag).toBe("PullRequestAgentError");
+    }),
+  );
+
+  it.effect("opens a PR from the one repository inside a non-git project folder", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: {
+          ...project,
+          repositoryIdentity: null,
+          trackedFolders: [{ path: "/workspace/project/site", name: "site", discovered: true }],
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(harness.getCreateInput()?.cwd).toBe("/workspace/project/site");
+    }),
+  );
+
+  it.effect("opens a PR from a project folder that is a repository without a remote", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
+      yield* fs.makeDirectory(`${root}/.git`);
+      const harness = yield* makeHarness({
+        thread: { ...thread, worktreePath: null },
+        project: {
+          ...project,
+          workspaceRoot: root,
+          repositoryIdentity: null,
+          trackedFolders: [{ path: `${root}/site`, name: "site", discovered: true }],
+        },
+      });
+      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
+      expect(harness.getCreateInput()?.cwd).toBe(root);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("names the repositories when a non-git project folder holds several", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: {
+          ...project,
+          repositoryIdentity: null,
+          trackedFolders: [
+            { path: "/workspace/project/site", name: "site", discovered: true },
+            { path: "/workspace/project/api", name: "api", discovered: true },
+          ],
+        },
+      });
+      const error = yield* Effect.flip(
+        harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
+      );
+      expect(error.message).toContain("(site, api)");
     }),
   );
 });

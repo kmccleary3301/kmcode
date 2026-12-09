@@ -12,6 +12,10 @@ import {
   toJsonSchemaObject,
 } from "./TextGenerationUtils.ts";
 import { TextGenerationError } from "@t3tools/contracts";
+import {
+  conventionalCommitsTextGenerationPolicy,
+  customTextGenerationPolicy,
+} from "./TextGenerationPresets.ts";
 
 describe("buildCommitMessagePrompt", () => {
   it("includes staged patch and summary in the prompt", () => {
@@ -391,5 +395,30 @@ describe("normalizeCliError", () => {
 
     expect(result.detail).toBe("Failed to generate a commit message");
     expect(result.message).not.toContain("secret-token");
+  });
+});
+
+describe("buildPrContentPrompt custom instructions", () => {
+  const baseInput = {
+    baseBranch: "main",
+    headBranch: "feat/demo",
+    commitSummary: "feat: demo",
+    diffSummary: "1 file changed",
+    diffPatch: "diff --git a/a.ts b/a.ts\n+1",
+  };
+
+  it("lets custom changeRequestInstructions override the default body format", () => {
+    const custom = buildPrContentPrompt({
+      ...baseInput,
+      policy: customTextGenerationPolicy({ changeRequestInstructions: "Leave the body empty." }),
+    });
+    expect(custom.prompt).toContain("including asking for an empty body, they win");
+    expect(custom.prompt).not.toContain("- body must be markdown and include headings");
+
+    const preset = buildPrContentPrompt({
+      ...baseInput,
+      policy: conventionalCommitsTextGenerationPolicy,
+    });
+    expect(preset.prompt).toContain("- body must be markdown and include headings");
   });
 });

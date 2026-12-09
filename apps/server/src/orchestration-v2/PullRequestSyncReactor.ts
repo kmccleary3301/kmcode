@@ -1,4 +1,4 @@
-import { siblingPullRequestUrl } from "@t3tools/shared/changeRequestUrl";
+import { parseChangeRequestUrl, siblingPullRequestUrl } from "@t3tools/shared/changeRequestUrl";
 import {
   CommandId,
   type PullRequestSummary,
@@ -47,6 +47,13 @@ type SnapshotFields = Omit<ThreadPullRequestSnapshot, "syncedAt">;
 interface LinkEntry {
   readonly thread: ProjectionStore.ProjectionThreadPullRequests;
   readonly link: ThreadPullRequestLink;
+}
+
+/** The host's address for the pull request, when it differs from the one the link was given. */
+function hostUrlFor(link: ThreadPullRequestLink, summary: PullRequestSummary): string | null {
+  const url = summary.url;
+  if (url === link.url) return null;
+  return parseChangeRequestUrl(url)?.number === link.number ? url : null;
 }
 
 function snapshotFieldsOf(summary: PullRequestSummary): SnapshotFields {
@@ -220,10 +227,13 @@ export const make = Effect.gen(function* () {
       entry: LinkEntry,
       fields: SnapshotFields,
       fetchedStack: { readonly stack: ThreadPullRequestStack | null } | null,
+      summary: PullRequestSummary,
     ) {
       const { thread, link } = entry;
       const nextStack = fetchedStack === null ? link.stack : fetchedStack.stack;
+      const url = hostUrlFor(link, summary);
       const changed =
+        url !== null ||
         link.snapshot === null ||
         !snapshotFieldsEqual(link.snapshot, fields) ||
         !stacksEqual(link.stack, nextStack);
@@ -246,15 +256,15 @@ export const make = Effect.gen(function* () {
         ) {
           continue;
         }
-        const url = siblingPullRequestUrl(link.url, layer.number);
-        if (url === null) continue;
+        const layerUrl = siblingPullRequestUrl(url ?? link.url, layer.number);
+        if (layerUrl === null) continue;
         const uuid = yield* crypto.randomUUIDv4;
         yield* engine.dispatch({
           type: "thread.pull-request.link",
           commandId: CommandId.make(`server:pr-stack-link:${thread.id}:${uuid}`),
           threadId: thread.id,
           ...layerKey,
-          url,
+          url: layerUrl,
           source: "stack",
         });
         linkedThisSweep.add(dedupeKey);
@@ -268,6 +278,7 @@ export const make = Effect.gen(function* () {
           host: normalizeThreadPullRequestKey(link).host,
           repository: link.repository,
           number: link.number,
+          ...(url !== null && { url }),
           snapshot: { ...fields, syncedAt: nowIso },
           stack: nextStack,
         });
@@ -335,7 +346,7 @@ export const make = Effect.gen(function* () {
       yield* Effect.forEach(
         entries,
         (entry) =>
-          syncEntry(entry, fields, fetchedStack).pipe(
+          syncEntry(entry, fields, fetchedStack, summary).pipe(
             persistence.withPermits(1),
             Effect.catchCause((cause) => {
               if (!Cause.hasInterruptsOnly(cause)) retryStacks.add(key);

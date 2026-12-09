@@ -8249,12 +8249,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : [],
         )
         .at(-1) ??
-      (yield* projectionStore.getThreadRecords(command.threadId, ["runs"])).runs.find(
-        (row) => row.id === message.runId,
-      );
+      (
+        yield* projectionStore.getThreadRecords(command.threadId, ["runs"], {
+          runIds: [message.runId],
+        })
+      ).runs.find((row) => row.id === message.runId);
     if (run === undefined || run.delegatedTaskId !== undefined) return;
     const parent = yield* projectionStore
-      .getThreadRecords(parentThreadId, ["runs", "subagents", "providerTurns", "attempts"], {
+      .getThreadRecords(parentThreadId, ["runs", "subagents"], {
+        // Every run follow-up ownership can pick, so a long parent's history stays unread.
+        runStatuses: ["preparing", "starting", "running", "waiting"],
+        includeLatestExecutedRun: true,
         subagentIds: child.forkedFrom?.type === "node" ? [child.forkedFrom.nodeId] : [],
       })
       .pipe(mapDispatchError(command));
@@ -8269,6 +8274,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parent.runs.filter(isBlockingRun).toSorted((a, b) => b.ordinal - a.ordinal)[0] ??
       latestExecutedRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
+    let ownerProviderTurnId: ProviderTurnId | null = null;
+    if (owner.activeAttemptId !== null) {
+      const ownerRecords = yield* projectionStore
+        .getThreadRecords(parentThreadId, ["attempts", "providerTurns"], {
+          attemptIds: [owner.activeAttemptId],
+          providerTurnAttemptId: owner.activeAttemptId,
+        })
+        .pipe(mapDispatchError(command));
+      const direct = providerTurnForRun(ownerRecords, owner);
+      if (direct !== undefined) {
+        ownerProviderTurnId = direct.id;
+      } else {
+        const namedTurnId = ownerRecords.attempts.find(
+          (candidate) => candidate.id === owner.activeAttemptId,
+        )?.providerTurnId;
+        if (namedTurnId !== undefined && namedTurnId !== null) {
+          const named = yield* projectionStore
+            .getThreadRecords(parentThreadId, ["providerTurns"], {
+              providerTurnIds: [namedTurnId],
+            })
+            .pipe(mapDispatchError(command));
+          ownerProviderTurnId = named.providerTurns.find((turn) => turn.id === namedTurnId)?.id ?? null;
+        }
+      }
+    }
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
@@ -8317,7 +8347,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       runId: owner.id,
       nodeId: taskId,
       providerThreadId: owner.providerThreadId,
-      providerTurnId: providerTurnForRun(parent, owner)?.id ?? null,
+      providerTurnId: ownerProviderTurnId,
       nativeItemRef: null,
       parentItemId: null,
       ordinal: yield* nextTurnItemOrdinal(parent),

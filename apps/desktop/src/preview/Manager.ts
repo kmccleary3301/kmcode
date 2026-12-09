@@ -221,6 +221,7 @@ export const fitPictureInPictureContentSize = (
 };
 
 const MAX_PREVIEW_PDF_BYTES = 100 * 1024 * 1024;
+const MAX_PREVIEW_PDF_REDIRECTS = 20;
 
 export const isPdfContentType = (contentType: string | null | undefined): boolean => {
   if (!contentType) return false;
@@ -3545,7 +3546,20 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const tabs = yield* SynchronizedRef.get(tabsRef);
     const tab = tabs.get(input.tabId);
     const wc = tab?.webContentsId != null ? webContents.fromId(tab.webContentsId) : undefined;
-    const activeSession = wc && !wc.isDestroyed() ? wc.session : input.fallbackSession;
+    const activeWebContents = wc && !wc.isDestroyed() ? wc : undefined;
+    const pageUrl =
+      activeWebContents?.getURL() ||
+      (tab && tab.navStatus.kind !== "Idle" ? tab.navStatus.url : null);
+    const pageOrigin = pageUrl === null ? null : safeHttpOrigin(pageUrl);
+    if (pageOrigin === null || parsedUrl.origin !== pageOrigin) {
+      return yield* new PreviewOperationError({
+        operation: "fetchPdfDocument",
+        tabId: input.tabId,
+        cause: new Error("PDF URL must share the current tab's HTTP(S) origin."),
+      });
+    }
+
+    const activeSession = activeWebContents?.session ?? input.fallbackSession;
     const fetchFn = activeSession
       ? (url: string, init: RequestInit) => activeSession.fetch(url, init)
       : (url: string, init: RequestInit) => net.fetch(url, init);
@@ -3557,11 +3571,54 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         ...(wc && !wc.isDestroyed() ? { webContentsId: wc.id } : {}),
       },
       async (): Promise<DesktopPreviewFetchPdfResult> => {
-        const response = await fetchFn(parsedUrl.href, {
-          cache: "no-store",
-          credentials: "include",
-          redirect: "follow",
-        });
+        let currentUrl = parsedUrl;
+        let response: Response | undefined;
+        let redirectCount = 0;
+        while (response === undefined) {
+          const nextResponse = await fetchFn(currentUrl.href, {
+            cache: "no-store",
+            credentials: "include",
+            redirect: "manual",
+          });
+          const responseOrigin = nextResponse.url
+            ? safeHttpOrigin(nextResponse.url)
+            : currentUrl.origin;
+          if (responseOrigin !== pageOrigin) {
+            await nextResponse.body?.cancel();
+            throw new Error("PDF response redirected outside the current tab origin.");
+          }
+
+          const isRedirect =
+            nextResponse.status === 301 ||
+            nextResponse.status === 302 ||
+            nextResponse.status === 303 ||
+            nextResponse.status === 307 ||
+            nextResponse.status === 308;
+          const location = nextResponse.headers.get("location");
+          if (isRedirect && location !== null && location.length > 0) {
+            let redirectedUrl: URL;
+            try {
+              redirectedUrl = new URL(location, currentUrl);
+            } catch {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response contained an invalid redirect URL.");
+            }
+            if (safeHttpOrigin(redirectedUrl.href) !== pageOrigin) {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response redirected outside the current tab origin.");
+            }
+            if (redirectCount >= MAX_PREVIEW_PDF_REDIRECTS) {
+              await nextResponse.body?.cancel();
+              throw new Error("PDF response exceeded the redirect limit.");
+            }
+            await nextResponse.body?.cancel();
+            currentUrl = redirectedUrl;
+            redirectCount += 1;
+            continue;
+          }
+          response = nextResponse;
+        }
+
         const contentType = response.headers.get("content-type");
         if (!response.ok) {
           await response.body?.cancel();
@@ -3581,7 +3638,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         return {
           kind: "pdf",
           data: bytes,
-          finalUrl: response.url || parsedUrl.href,
+          finalUrl: response.url || currentUrl.href,
         };
       },
     );

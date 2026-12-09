@@ -442,6 +442,7 @@ export function ServerBrowserSurface(props: {
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
+            client.send({ type: "cursorState" });
           }
         },
         onConnectedChange: (connected) => {
@@ -811,7 +812,10 @@ export function ServerBrowserSurface(props: {
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}
           onPointerCancel={handlePointer}
-          onPointerLeave={() => setCursor("default")}
+          onPointerLeave={() => {
+            setCursor("default");
+            send({ type: "cursorState" });
+          }}
           // Keeps focus in the page input below and stops native text selection.
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}

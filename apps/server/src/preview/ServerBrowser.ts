@@ -2002,6 +2002,10 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (message.type === "cursorState") {
+      viewer.push({ _tag: "cursor", cursor: viewer.cursor });
+      return;
+    }
     viewer.inputAt = Date.now();
     const modifiers = modifiersOf(message);
     switch (message.type) {
@@ -2205,7 +2209,9 @@ const make = Effect.gen(function* () {
           // State a stalled viewer cannot miss compacts its backlog. It runs
           // synchronously so an older compaction can never land after a newer one.
           else if (
-            ["gone", "reconnect", "control", "viewport", "fileChooser"].includes(next._tag)
+            ["gone", "reconnect", "control", "viewport", "fileChooser", "cursor"].includes(
+              next._tag,
+            )
           ) {
             const dropped = Effect.runSyncExit(Queue.clear(output));
             if (dropped._tag === "Failure") return;
@@ -2216,10 +2222,15 @@ const make = Effect.gen(function* () {
             if (control) state.push(control);
             const viewport = items.findLast((item) => item._tag === "viewport");
             if (viewport) state.push(viewport);
+            const cursor = items.findLast((item) => item._tag === "cursor");
+            if (cursor) state.push(cursor);
             // Everything else is one-time; if it no longer fits, the oldest goes first.
             const rest = items.filter(
               (item) =>
-                item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+                item._tag !== "frame" &&
+                item._tag !== "control" &&
+                item._tag !== "viewport" &&
+                item._tag !== "cursor",
             );
             for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
               Queue.offerUnsafe(output, item);

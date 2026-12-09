@@ -546,7 +546,7 @@ it.live("applies any client's viewport, appearance, and zoom to a headless tab",
 );
 
 it.live(
-  "sizes fill tabs on attach, captures lossless stills, preserves zoom on resize, and reports hover cursors",
+  "sizes fill tabs on attach, preserves zoom, and replays cursor state after resets and queue pressure",
   () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -598,13 +598,17 @@ it.live(
         });
 
         // Emits CSS cursor changes on pointer hover.
-        const origViewerSend = viewerSession.send.getMockImplementation()!;
+        const originalViewerSend = viewerSession.send.getMockImplementation();
+        if (!originalViewerSend) throw new Error("Viewer CDP mock has no implementation.");
+        let currentCursor = "pointer";
         viewerSession.send.mockImplementation(async (method, input) => {
           if (method === "Runtime.evaluate") {
-            return { result: { value: "pointer" } };
+            return { result: { value: currentCursor } };
           }
-          return origViewerSend(method, input);
+          return originalViewerSend(method, input);
         });
+        const now = vi.spyOn(Date, "now").mockReturnValue(100_000);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
         yield* viewer.input({
           type: "mouse",
           action: "move",
@@ -617,6 +621,30 @@ it.live(
         });
         const hoverOutputs = yield* Queue.takeAll(viewer.output);
         expect(hoverOutputs).toContainEqual({ _tag: "cursor", cursor: "pointer" });
+        yield* viewer.input({ type: "cursorState" });
+        expect(yield* Queue.takeAll(viewer.output)).toContainEqual({
+          _tag: "cursor",
+          cursor: "pointer",
+        });
+
+        stallViewer(viewer, {
+          _tag: "frame",
+          data: new Uint8Array(),
+          ack: Effect.void,
+        });
+        currentCursor = "wait";
+        now.mockReturnValue(200_000);
+        yield* viewer.input({
+          type: "mouse",
+          action: "move",
+          x: 42,
+          y: 24,
+          button: "none",
+          buttons: 0,
+          clickCount: 0,
+          modifiers: 0,
+        });
+        expect(yield* Queue.takeAll(viewer.output)).toEqual([{ _tag: "cursor", cursor: "wait" }]);
       }),
     ).pipe(Effect.provide(layer)),
 );

@@ -164,4 +164,27 @@ describe("attachment HTML preview recovery", () => {
     expect(renderer.root.findByType("pre").props["data-word-wrap"]).toBe("false");
     expect(settings.wordWrap).toBe(true);
   });
+
+  it("renders local SVG attachments from a data URL instead of an object URL", async () => {
+    const createObjectURL = vi.spyOn(URL, "createObjectURL");
+    const svg = new Blob(['<svg xmlns="http://www.w3.org/2000/svg"></svg>'], {
+      type: "image/svg+xml",
+    });
+    await act(async () => {
+      renderer = create(
+        <AttachmentFilePreview
+          name="icon.svg"
+          mimeType="image/svg+xml"
+          sizeBytes={svg.size}
+          file={svg}
+        />,
+      );
+    });
+    await act(async () => {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    });
+
+    expect(createObjectURL).not.toHaveBeenCalled();
+    expect(renderer.root.findByType("img").props.src).toMatch(/^data:image\/svg\+xml;base64,/);
+  });
 });

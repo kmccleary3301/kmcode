@@ -874,7 +874,10 @@ describe("SQLite usage readers", () => {
       ];
       for (const [idx, modelId] of entries) {
         const usage = [...protoNumber(1, modelId), ...protoNumber(2, 30 + idx)];
-        db.prepare("INSERT INTO steps VALUES (?, ?)").run(idx, new Uint8Array(protoBytes(9, usage)));
+        db.prepare("INSERT INTO steps VALUES (?, ?)").run(
+          idx,
+          new Uint8Array(protoBytes(9, usage)),
+        );
       }
     } finally {
       db.close();

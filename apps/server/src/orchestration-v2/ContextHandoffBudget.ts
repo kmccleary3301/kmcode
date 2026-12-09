@@ -271,7 +271,8 @@ export function selectHistory(input: {
   };
   // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
   // tool activity, except the latest activity item, which holds the newest outcome.
-  const isTurn = (message: OrchestrationV2HistoricalMessage) => CONVERSATION_KINDS.has(message.kind);
+  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
+    CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));

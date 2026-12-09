@@ -475,11 +475,12 @@ export const make = Effect.fn("ProviderMaintenanceRunner.make")(function* () {
                 fresh.requireVerifiedLatestVersion === true;
               const candidateVersion =
                 targetVersion ??
-                (yield* (shouldInvalidate
-                  ? invalidateLatestProviderVersion(fresh).pipe(
-                      Effect.andThen(resolveLatestProviderVersion(fresh)),
-                    )
-                  : resolveLatestProviderVersion(fresh)
+                (yield* (
+                  shouldInvalidate
+                    ? invalidateLatestProviderVersion(fresh).pipe(
+                        Effect.andThen(resolveLatestProviderVersion(fresh)),
+                      )
+                    : resolveLatestProviderVersion(fresh)
                 ).pipe(
                   Effect.provideService(HttpClient.HttpClient, httpClient),
                   Effect.provideService(ProviderVersionCache, versionCache),

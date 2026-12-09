@@ -228,20 +228,22 @@ describe("applyAntigravityAcpModelSelection", () => {
     }),
   );
 
-  it.effect("passes a saved runtime 1.3 model ID through allowUnlistedValue and returns its family", () =>
-    Effect.gen(function* () {
-      const { runtime, selections, unlistedSelections } = makeModelRuntime();
-      const model = yield* applyAntigravityAcpModelSelection({
-        runtime,
-        model: "gemini-saved-high",
-        mapError: (cause) => cause,
-      });
-      expect(model).toBe("gemini-saved");
-      expect(selections).toEqual([]);
-      expect(unlistedSelections).toEqual([
-        { configId: "model", value: "gemini-saved-high", allowUnlistedValue: true },
-      ]);
-    }),
+  it.effect(
+    "passes a saved runtime 1.3 model ID through allowUnlistedValue and returns its family",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, selections, unlistedSelections } = makeModelRuntime();
+        const model = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-saved-high",
+          mapError: (cause) => cause,
+        });
+        expect(model).toBe("gemini-saved");
+        expect(selections).toEqual([]);
+        expect(unlistedSelections).toEqual([
+          { configId: "model", value: "gemini-saved-high", allowUnlistedValue: true },
+        ]);
+      }),
   );
 
   it.effect.each(["gemini-removed", "Gemini saved", "gemini-saved[reasoning=high]"])(

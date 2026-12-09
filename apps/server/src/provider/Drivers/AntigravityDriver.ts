@@ -529,10 +529,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         );
 
       const runtimeIncompatibility = Effect.fn("AntigravityDriver.runtimeIncompatibility")(
-        function* (
-          executable: AntigravityInstallation.AntigravityExecutable,
-          version: string,
-        ) {
+        function* (executable: AntigravityInstallation.AntigravityExecutable, version: string) {
           const manifest = yield* modelManifest.current;
           const advisory =
             resolveProviderCompatibility(manifest.compatibility, DRIVER, version) ??

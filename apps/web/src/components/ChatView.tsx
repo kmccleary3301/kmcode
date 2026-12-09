@@ -1469,6 +1469,41 @@ const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerminalDra
   );
 });
 
+/**
+ * Panel terminals behind another tab have no viewport to see their session end,
+ * so this drops the ones the server stops listing, as the drawer's reconcile does.
+ */
+function RightPanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const knownSessions = useKnownTerminalSessions({
+    environmentId: threadRef.environmentId,
+    threadId: threadRef.threadId,
+  });
+  const snapshotIdRef = useRef<{ environmentId: EnvironmentId; token: symbol } | null>(null);
+
+  useEffect(() => {
+    if (knownSessions === null) {
+      snapshotIdRef.current = null;
+      return;
+    }
+    if (
+      snapshotIdRef.current === null ||
+      snapshotIdRef.current.environmentId !== threadRef.environmentId
+    ) {
+      snapshotIdRef.current = {
+        environmentId: threadRef.environmentId,
+        token: Symbol("terminal-metadata-snapshot"),
+      };
+    }
+    useRightPanelStore.getState().reconcileTerminalSurfaces(
+      threadRef,
+      knownSessions.map((session) => session.target.terminalId),
+      snapshotIdRef.current.token,
+    );
+  }, [knownSessions, threadRef]);
+
+  return null;
+}
+
 interface PersistentThreadTerminalPanelProps {
   visible: boolean;
   threadRef: ScopedThreadRef;
@@ -12905,6 +12940,9 @@ export default function ChatView(props: ChatViewProps) {
         >
           {rightPanelContent}
         </RightPanelTabs>
+      ) : null}
+      {activeThreadRef && !embedded ? (
+        <RightPanelTerminalReconciler threadRef={activeThreadRef} />
       ) : null}
       {rightPanelPresent && shouldUsePlanSidebarSheet && activeThreadRef ? (
         <RightPanelSheet

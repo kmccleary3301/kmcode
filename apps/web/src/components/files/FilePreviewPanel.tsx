@@ -1790,7 +1790,18 @@ function WorkspaceLargeTextPreview(props: {
     [props.threadRef.threadId, props.absolutePath],
   );
   const copyContents = useRef<(() => Promise<string>) | null>(null);
-  const { copyToClipboard, isCopied } = useCopyToClipboard({ target: props.name });
+  const [copiedPath, setCopiedPath] = useState<string | null>(null);
+  const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
+    target: props.name,
+    onCopy: setCopiedPath,
+    onError: (error) =>
+      toastManager.add({
+        type: "error",
+        title: "Could not copy file",
+        description: error.message,
+      }),
+  });
+  const isCopied = hasCopied && copiedPath === props.absolutePath;
   const [saving, setSaving] = useState(false);
   const [revision, setRevision] = useState(0);
   const assetUrl = useAssetUrlState(props.environmentId, resource);
@@ -1840,8 +1851,9 @@ function WorkspaceLargeTextPreview(props: {
           onPress={() => {
             const copy = copyContents.current;
             if (!copy) return;
+            const path = props.absolutePath;
             void copy()
-              .then((text) => copyToClipboard(text, undefined))
+              .then((text) => copyToClipboard(text, path))
               .catch(showError);
           }}
         >

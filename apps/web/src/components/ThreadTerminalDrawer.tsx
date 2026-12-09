@@ -52,6 +52,10 @@ import { PortsView } from "./ports/PortsView";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
+import {
+  selectThreadTerminalUiState,
+  useTerminalUiStateStore,
+} from "~/terminalUiStateStore";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   observeSelectionActions,
@@ -948,7 +952,11 @@ export function TerminalViewport({
 
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = keybindingsRef.current;
-        const options = { context: { terminalFocus: true, terminalOpen: true } };
+        const terminalOpen = selectThreadTerminalUiState(
+          useTerminalUiStateStore.getState().terminalStateByThreadKey,
+          threadRef,
+        ).terminalOpen;
+        const options = { context: { terminalFocus: true, terminalOpen } };
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }

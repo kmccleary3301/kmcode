@@ -711,7 +711,12 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
   const sampleRoutineSpans = options.sampleRoutineSpans ?? false;
   return Tracer.make({
     span(spanOptions) {
-      return new LocalFileSpan(spanOptions, delegate.span(spanOptions), sink.push, sampleRoutineSpans);
+      return new LocalFileSpan(
+        spanOptions,
+        delegate.span(spanOptions),
+        sink.push,
+        sampleRoutineSpans,
+      );
     },
     ...(delegate.context ? { context: delegate.context } : {}),
   });

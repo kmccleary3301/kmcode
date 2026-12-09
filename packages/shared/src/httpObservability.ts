@@ -76,10 +76,8 @@ const redactingTracer = (tracer: Tracer.Tracer) =>
   makeRedactingTracer(tracer, redactUrlValue, redactUrlValue);
 
 const redactingEveryParamTracer = (tracer: Tracer.Tracer) =>
-  makeRedactingTracer(
-    tracer,
-    redactConfiguredUrl,
-    (query) => query.replace(ALL_QUERY_VALUES, "$1$2=REDACTED"),
+  makeRedactingTracer(tracer, redactConfiguredUrl, (query) =>
+    query.replace(ALL_QUERY_VALUES, "$1$2=REDACTED"),
   );
 
 /** Redacts every query value in the URLs of HTTP requests and spans `effect` makes. */

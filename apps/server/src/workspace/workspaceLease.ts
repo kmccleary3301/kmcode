@@ -14,14 +14,16 @@ const makeKeyedLease = () => {
       const lease = leases.get(cwd) ?? { semaphore: Semaphore.makeUnsafe(EXCLUSIVE), users: 0 };
       leases.set(cwd, lease);
       lease.users++;
-      return lease.semaphore.withPermits(permits)(effect).pipe(
-        Effect.ensuring(
-          Effect.sync(() => {
-            lease.users--;
-            if (lease.users === 0) leases.delete(cwd);
-          }),
-        ),
-      );
+      return lease.semaphore
+        .withPermits(permits)(effect)
+        .pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              lease.users--;
+              if (lease.users === 0) leases.delete(cwd);
+            }),
+          ),
+        );
     });
 };
 

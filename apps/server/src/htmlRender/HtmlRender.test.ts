@@ -181,9 +181,7 @@ describe("HtmlRender", () => {
       const png = path.join(directory, "shot.png");
       yield* fileSystem.writeFile(png, PNG_BYTES);
 
-      const error = yield* htmlRender
-        .prepare(`<img src="${png}">`, false)
-        .pipe(Effect.flip);
+      const error = yield* htmlRender.prepare(`<img src="${png}">`, false).pipe(Effect.flip);
       expect(error).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
       expect(error._tag === "HtmlRenderLocalImagesDeniedError" && error.paths).toEqual([png]);
 

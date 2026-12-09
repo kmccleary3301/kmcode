@@ -398,10 +398,7 @@ it.effect("reveals a file in File Explorer through PowerShell on Windows", () =>
     // explorer.exe expects `/select,"<path>"` with only the path quoted;
     // PowerShell 5.1's Start-Process passes the argument string verbatim.
     assert.include(decodedCommand, "$folderVerb = 'Directory', 'Folder'");
-    assert.include(
-      decodedCommand,
-      "Invoke-Item -LiteralPath 'C:\\workspace with spaces\\media'",
-    );
+    assert.include(decodedCommand, "Invoke-Item -LiteralPath 'C:\\workspace with spaces\\media'");
     assert.include(
       decodedCommand,
       "Start-Process 'explorer.exe' -ArgumentList ('/select,\"' + 'C:\\workspace with spaces\\media\\author''s clip.mp4' + '\"')",

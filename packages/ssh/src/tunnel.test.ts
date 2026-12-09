@@ -952,7 +952,9 @@ describe("ssh tunnel scripts", () => {
             NodeFS.writeFileSync(NodePath.join(stateDir, "managed"), "external\n", "utf8");
             NodeFS.writeFileSync(NodePath.join(stateDir, "port"), `${address.port}\n`, "utf8");
 
-            const launched = await runPosixScript(home, buildRemoteLaunchScript(runner), [stateKey]);
+            const launched = await runPosixScript(home, buildRemoteLaunchScript(runner), [
+              stateKey,
+            ]);
             assert.equal(launched.exitCode, 0, launched.stderr);
             const result = parseLaunchResult(launched.stdout);
             assert.equal(result.serverKind, "managed");

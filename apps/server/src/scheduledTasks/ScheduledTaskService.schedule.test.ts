@@ -400,68 +400,70 @@ it.effect("retries an interrupted fixed-time slot when no dispatch receipt was c
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-it.effect("resumes watching a pending scheduled run outcome after restart and clears held warnings", () =>
-  Effect.gen(function* () {
-    const sql = yield* SqlClient.SqlClient;
-    const now = "2026-07-01T09:00:00.000Z";
-    yield* TestClock.setTime(Date.parse(now));
-    const done = yield* Deferred.make<void>();
-    yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
-      task_id: "scheduled-task:pending-outcome",
-      title: "Resume outcome",
-      prompt: "Run",
-      enabled: 1,
-      schedule_json: JSON.stringify({ type: "interval", everyMs: 60_000 }),
-      project_id: "project-outcome",
-      thread_id: "thread-outcome",
-      workspace_strategy_json: JSON.stringify({ type: "root" }),
-      model_selection_json: JSON.stringify({ instanceId: "codex", model: "gpt-5.4" }),
-      runtime_mode: "full-access",
-      interaction_mode: "default",
-      created_by: "user",
-      creation_source: "web",
-      created_at: now,
-      updated_at: now,
-      next_run_at: "2026-07-01T09:01:00.000Z",
-      last_run_at: now,
-      last_run_status: "failed",
-      last_run_error:
-        "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.",
-      run_count: 1,
-      pending_outcome_thread_id: "thread-outcome",
-      pending_outcome_message_id: "msg-outcome",
-    })}`;
-    const layerDependencies = Layer.mergeAll(
-      NodeCrypto.layer,
-      Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
-      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
-      Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadShell: () => Effect.succeed({ projectId: "project-outcome" } as never),
-        getProjectThreadRecords: () =>
-          Effect.succeed({
-            runs: [{ id: "run-outcome", userMessageId: "msg-outcome", status: "running" }],
-          } as never),
-        waitForThread: () =>
-          Deferred.await(done).pipe(
-            Effect.as({ run: { id: "run-outcome", status: "completed" } } as never),
-          ),
-      }),
-      Layer.mock(SecretRequests.SecretRequests)({}),
-    );
-    yield* Effect.gen(function* () {
-      const service = yield* ScheduledTaskService.ScheduledTaskService;
-      yield* Deferred.succeed(done, undefined);
-      yield* Effect.yieldNow;
-      yield* Effect.yieldNow;
-      const [task] = (yield* service.list()).tasks;
-      expect(task?.lastRunStatus).toBe("succeeded");
-      expect(task?.lastRunError).toBeNull();
-      const rows = yield* sql<{ pending_outcome_message_id: string | null }>`
+it.effect(
+  "resumes watching a pending scheduled run outcome after restart and clears held warnings",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const now = "2026-07-01T09:00:00.000Z";
+      yield* TestClock.setTime(Date.parse(now));
+      const done = yield* Deferred.make<void>();
+      yield* sql`INSERT INTO scheduled_tasks ${sql.insert({
+        task_id: "scheduled-task:pending-outcome",
+        title: "Resume outcome",
+        prompt: "Run",
+        enabled: 1,
+        schedule_json: JSON.stringify({ type: "interval", everyMs: 60_000 }),
+        project_id: "project-outcome",
+        thread_id: "thread-outcome",
+        workspace_strategy_json: JSON.stringify({ type: "root" }),
+        model_selection_json: JSON.stringify({ instanceId: "codex", model: "gpt-5.4" }),
+        runtime_mode: "full-access",
+        interaction_mode: "default",
+        created_by: "user",
+        creation_source: "web",
+        created_at: now,
+        updated_at: now,
+        next_run_at: "2026-07-01T09:01:00.000Z",
+        last_run_at: now,
+        last_run_status: "failed",
+        last_run_error:
+          "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.",
+        run_count: 1,
+        pending_outcome_thread_id: "thread-outcome",
+        pending_outcome_message_id: "msg-outcome",
+      })}`;
+      const layerDependencies = Layer.mergeAll(
+        NodeCrypto.layer,
+        Layer.mock(Scheduler.Scheduler)({ register: () => Effect.void }),
+        Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+        Layer.mock(ThreadManagementService.ThreadManagementService)({
+          getThreadShell: () => Effect.succeed({ projectId: "project-outcome" } as never),
+          getProjectThreadRecords: () =>
+            Effect.succeed({
+              runs: [{ id: "run-outcome", userMessageId: "msg-outcome", status: "running" }],
+            } as never),
+          waitForThread: () =>
+            Deferred.await(done).pipe(
+              Effect.as({ run: { id: "run-outcome", status: "completed" } } as never),
+            ),
+        }),
+        Layer.mock(SecretRequests.SecretRequests)({}),
+      );
+      yield* Effect.gen(function* () {
+        const service = yield* ScheduledTaskService.ScheduledTaskService;
+        yield* Deferred.succeed(done, undefined);
+        yield* Effect.yieldNow;
+        yield* Effect.yieldNow;
+        const [task] = (yield* service.list()).tasks;
+        expect(task?.lastRunStatus).toBe("succeeded");
+        expect(task?.lastRunError).toBeNull();
+        const rows = yield* sql<{ pending_outcome_message_id: string | null }>`
         SELECT pending_outcome_message_id FROM scheduled_tasks WHERE task_id = 'scheduled-task:pending-outcome'
       `;
-      expect(rows[0]?.pending_outcome_message_id).toBeNull();
-    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
-  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+        expect(rows[0]?.pending_outcome_message_id).toBeNull();
+      }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+    }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 it.effect("skips a scheduled run while a previous occurrence awaits background work", () =>

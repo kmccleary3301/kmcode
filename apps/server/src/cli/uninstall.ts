@@ -127,7 +127,9 @@ export const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_
     const home = environment["HOME"]?.trim() || NodeOS.homedir();
     const candidates = [
       // Resolved as the installer resolves it.
-      path.resolve(environment["T3CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
+      path.resolve(
+        environment["T3CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin"),
+      ),
       // A relative PATH entry names a different folder in every working directory.
       ...(environment["PATH"] ?? environment["Path"] ?? "")
         .split(platform === "win32" ? ";" : ":")
@@ -276,8 +278,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
       .remove(launcher, { force: true })
       .pipe(
         Effect.mapError(
-          () =>
-            new CliUninstallError({ reason: `Could not remove the launcher at ${launcher}.` }),
+          () => new CliUninstallError({ reason: `Could not remove the launcher at ${launcher}.` }),
         ),
       );
     yield* Console.log(`Removed ${launcher}.`);

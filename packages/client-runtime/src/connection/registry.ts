@@ -340,17 +340,17 @@ export const make = Effect.gen(function* () {
         ),
     ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock", { attributes: routineSpan }));
 
-  const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(function* (
-    environmentId: EnvironmentId,
-  ) {
-    const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
-    if (entry === undefined) {
-      return yield* new EnvironmentNotRegisteredError({
-        environmentId,
-      });
-    }
-    return entry;
-  });
+  const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(
+    function* (environmentId: EnvironmentId) {
+      const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+      if (entry === undefined) {
+        return yield* new EnvironmentNotRegisteredError({
+          environmentId,
+        });
+      }
+      return entry;
+    },
+  );
 
   const closeServiceScope = Effect.fn("EnvironmentRegistry.closeServiceScope")(function* (
     environmentId: EnvironmentId,
@@ -412,9 +412,7 @@ export const make = Effect.gen(function* () {
 
   const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor", {
     attributes: routineSpan,
-  })(function* (
-    environmentId: EnvironmentId,
-  ) {
+  })(function* (environmentId: EnvironmentId) {
     return yield* withLeaseLock(
       environmentId,
       Effect.gen(function* () {

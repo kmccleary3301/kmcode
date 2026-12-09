@@ -29,10 +29,7 @@ import {
   cliReleaseDownloadBaseUrl,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
-import {
-  HostProcessEnvironment,
-  HostProcessPlatform,
-} from "@t3tools/shared/hostProcess";
+import { HostProcessEnvironment, HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./serviceProtocol.ts";
 import * as ProcessRunner from "../processRunner.ts";

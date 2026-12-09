@@ -3238,10 +3238,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const openLocked = (input: TerminalOpenInput) =>
-    withTerminalLease(
-      path.resolve(input.worktreePath ?? input.cwd),
-      openWithWorkspaceLease(input),
-    );
+    withTerminalLease(path.resolve(input.worktreePath ?? input.cwd), openWithWorkspaceLease(input));
 
   const open: TerminalManager["Service"]["open"] = (input, options) =>
     withThreadLock(
@@ -3607,8 +3604,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ).pipe(
         Effect.as(
           terminalOutputStream<TerminalAttachStreamEvent, TerminalError>(
-            (listener, registerCleanup) =>
-              attachStream(input, listener, registerCleanup, viewerId),
+            (listener, registerCleanup) => attachStream(input, listener, registerCleanup, viewerId),
             (listener, registerCleanup) =>
               Effect.suspend(() => resyncSession(input, listener, registerCleanup, delivered)),
           ).pipe(
@@ -3704,48 +3700,47 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   };
 
-  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(function* (
-    input,
-    viewerId,
-  ) {
-    const terminalId = input.terminalId;
-    const session = yield* requireSession(input.threadId, terminalId);
-    const process = session.process;
-    if (!process || session.status !== "running") {
-      if (session.status === "exited") return;
-      return yield* new TerminalNotRunningError({
-        threadId: input.threadId,
-        terminalId,
-      });
-    }
-    const sessionKey = toSessionKey(input.threadId, terminalId);
-    // Every viewer's emulator answers the queries it was handed, so any write retires them;
-    // a viewer that missed them must not answer again.
-    const delivered =
-      viewerId === undefined
-        ? undefined
-        : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
-    if (
-      delivered !== undefined &&
-      session.omittedQueries.length > 0 &&
-      (delivered.generation === null || delivered.generation === session.sessionGeneration)
-    ) {
-      session.omittedQueries = session.omittedQueries.filter(
-        (query) => query.sequence > delivered.sequence,
-      );
-    }
-    session.inputCount += 1;
-    yield* Effect.try({
-      try: () => process.write(input.data),
-      catch: (cause) =>
-        new TerminalWriteError({
+  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
+    function* (input, viewerId) {
+      const terminalId = input.terminalId;
+      const session = yield* requireSession(input.threadId, terminalId);
+      const process = session.process;
+      if (!process || session.status !== "running") {
+        if (session.status === "exited") return;
+        return yield* new TerminalNotRunningError({
           threadId: input.threadId,
           terminalId,
-          terminalPid: process.pid,
-          cause,
-        }),
-    });
-  });
+        });
+      }
+      const sessionKey = toSessionKey(input.threadId, terminalId);
+      // Every viewer's emulator answers the queries it was handed, so any write retires them;
+      // a viewer that missed them must not answer again.
+      const delivered =
+        viewerId === undefined
+          ? undefined
+          : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+      if (
+        delivered !== undefined &&
+        session.omittedQueries.length > 0 &&
+        (delivered.generation === null || delivered.generation === session.sessionGeneration)
+      ) {
+        session.omittedQueries = session.omittedQueries.filter(
+          (query) => query.sequence > delivered.sequence,
+        );
+      }
+      session.inputCount += 1;
+      yield* Effect.try({
+        try: () => process.write(input.data),
+        catch: (cause) =>
+          new TerminalWriteError({
+            threadId: input.threadId,
+            terminalId,
+            terminalPid: process.pid,
+            cause,
+          }),
+      });
+    },
+  );
 
   const resizeLocked = Effect.fn("terminal.resize")(function* (
     input: TerminalResizeInput,
@@ -3925,11 +3920,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               pendingKeys.push(key);
             }
           }
-          yield* Effect.forEach(
-            pendingKeys,
-            (key) => persistWorker.drainKey(key),
-            { discard: true },
-          );
+          yield* Effect.forEach(pendingKeys, (key) => persistWorker.drainKey(key), {
+            discard: true,
+          });
           for (const key of pendingKeys) {
             closedSessionKeys.delete(key);
           }

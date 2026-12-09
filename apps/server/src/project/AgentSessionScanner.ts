@@ -276,8 +276,7 @@ function stripClaudeScratchReminder(text: string): string {
 }
 
 function deriveImportedTitle(source: AgentSessionSource, text: string): string | undefined {
-  const request =
-    source === "claudeAgent" ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "") : text;
+  const request = source === "claudeAgent" ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "") : text;
   const line = request.trim().split("\n")[0]?.slice(0, 100).trim();
   return line && line.length > 0 ? line : undefined;
 }

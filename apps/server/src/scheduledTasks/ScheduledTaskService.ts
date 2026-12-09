@@ -1134,14 +1134,15 @@ export const layer = Layer.effect(
         missedRunAt: task.nextRunAt,
         rescheduledTo: next,
       });
-      yield* (error === undefined
-        ? sql`
+      yield* (
+        error === undefined
+          ? sql`
             UPDATE scheduled_tasks
             SET next_run_at = ${next},
                 updated_at = ${iso(now)}
             WHERE task_id = ${task.id}
           `
-        : sql`
+          : sql`
             UPDATE scheduled_tasks
             SET next_run_at = ${next},
                 updated_at = ${iso(now)},

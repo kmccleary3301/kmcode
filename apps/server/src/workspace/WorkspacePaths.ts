@@ -188,37 +188,39 @@ export const make = Effect.gen(function* () {
   });
 
   const resolveRelativePathWithinRoot: WorkspacePaths["Service"]["resolveRelativePathWithinRoot"] =
-    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot", { attributes: routineSpan })(function* (input) {
-      const normalizedInputPath = input.relativePath.trim();
-      if (path.isAbsolute(normalizedInputPath)) {
-        return yield* new WorkspacePathOutsideRootError({
-          workspaceRoot: input.workspaceRoot,
-          relativePath: input.relativePath,
-        });
-      }
+    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot", { attributes: routineSpan })(
+      function* (input) {
+        const normalizedInputPath = input.relativePath.trim();
+        if (path.isAbsolute(normalizedInputPath)) {
+          return yield* new WorkspacePathOutsideRootError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+          });
+        }
 
-      const absolutePath = path.resolve(input.workspaceRoot, normalizedInputPath);
-      const relativeToRoot = path
-        .relative(input.workspaceRoot, absolutePath)
-        .replaceAll(path.sep, "/");
-      if (
-        relativeToRoot.length === 0 ||
-        relativeToRoot === "." ||
-        relativeToRoot.startsWith("../") ||
-        relativeToRoot === ".." ||
-        path.isAbsolute(relativeToRoot)
-      ) {
-        return yield* new WorkspacePathOutsideRootError({
-          workspaceRoot: input.workspaceRoot,
-          relativePath: input.relativePath,
-        });
-      }
+        const absolutePath = path.resolve(input.workspaceRoot, normalizedInputPath);
+        const relativeToRoot = path
+          .relative(input.workspaceRoot, absolutePath)
+          .replaceAll(path.sep, "/");
+        if (
+          relativeToRoot.length === 0 ||
+          relativeToRoot === "." ||
+          relativeToRoot.startsWith("../") ||
+          relativeToRoot === ".." ||
+          path.isAbsolute(relativeToRoot)
+        ) {
+          return yield* new WorkspacePathOutsideRootError({
+            workspaceRoot: input.workspaceRoot,
+            relativePath: input.relativePath,
+          });
+        }
 
-      return {
-        absolutePath,
-        relativePath: relativeToRoot,
-      };
-    });
+        return {
+          absolutePath,
+          relativePath: relativeToRoot,
+        };
+      },
+    );
 
   return WorkspacePaths.of({ normalizeWorkspaceRoot, resolveRelativePathWithinRoot });
 });

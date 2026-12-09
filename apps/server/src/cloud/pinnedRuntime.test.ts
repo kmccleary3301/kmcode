@@ -582,10 +582,7 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         Effect.provideService(HostProcessPlatform, "darwin"),
         Effect.provideService(HostProcessEnvironment, env),
       );
-      assert.equal(
-        env["PATH"],
-        `${path.join(baseDir, "runtime", "versions", "2.0.0")}:/usr/bin`,
-      );
+      assert.equal(env["PATH"], `${path.join(baseDir, "runtime", "versions", "2.0.0")}:/usr/bin`);
     }).pipe(Effect.scoped),
   );
 });

@@ -925,8 +925,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/memory.pressure`);
     const localCpu =
       pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/cpu.pressure`);
-    const localIo =
-      pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/io.pressure`);
+    const localIo = pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/io.pressure`);
     const memoryPsi = localMemory || (linux ? yield* readFile("/proc/pressure/memory") : "");
     const cpuPsi = localCpu || (linux ? yield* readFile("/proc/pressure/cpu") : "");
     const ioPsi = localIo || (linux ? yield* readFile("/proc/pressure/io") : "");

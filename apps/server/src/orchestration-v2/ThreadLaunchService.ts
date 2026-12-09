@@ -584,8 +584,7 @@ const make = Effect.gen(function* () {
           .pipe(Effect.mapError(mapError(input, "update-thread", threadId)));
       }
       yield* setupTracker.stageStatus(threadId, "setup-script", "running");
-      const setupPermitted =
-        input.createdBy !== "agent" || input.runtimeMode === "full-access";
+      const setupPermitted = input.createdBy !== "agent" || input.runtimeMode === "full-access";
       const setup = !setupPermitted
         ? ({ status: "no-script" } as const)
         : yield* setupScripts

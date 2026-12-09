@@ -8,6 +8,9 @@ const AGENT_EMAILS = new Set([
   "noreply@github.com",
 ]);
 
+// GitHub writes Copilot's trailer with its bot account's numbered noreply address.
+const COPILOT_BOT_EMAIL = /^\d+\+copilot@users\.noreply\.github\.com$/;
+
 const GENERATED_BY_AGENT =
   /^(?:🤖\s*)?generated (?:with|by)\s+(?:claude(?: code)?|codex|cursor|github copilot|copilot|opencode|grok|antigravity)[.!]?$/i;
 
@@ -40,8 +43,9 @@ export function removeAgentCredits(message: string): string {
     const email = author?.[2]?.toLowerCase();
     const agentAuthor =
       email !== undefined &&
-      AGENT_EMAILS.has(email) &&
-      (email !== "noreply@github.com" || /^github copilot$|^copilot$/i.test(author![1]!));
+      (COPILOT_BOT_EMAIL.test(email) ||
+        (AGENT_EMAILS.has(email) &&
+          (email !== "noreply@github.com" || /^github copilot$|^copilot$/i.test(author?.[1] ?? ""))));
     const footer = text.replace(
       /\[([^\]]+)\]\(https:\/\/(?:claude\.ai|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)]*)?\)/gi,
       "$1",

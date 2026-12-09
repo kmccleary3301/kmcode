@@ -29,7 +29,12 @@ import {
   cliReleaseDownloadBaseUrl,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
+import {
+  HostProcessEnvironment,
+  HostProcessPlatform,
+} from "@t3tools/shared/hostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./serviceProtocol.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 const SAFE_PACKAGE_NAME = /^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/u;
@@ -727,3 +732,49 @@ const installPinnedRuntime = Effect.fn("cloud.pinned_runtime.ensure_installed")(
 
 export const ensurePinnedRuntimeInstalled = (input: PinnedRuntimeInstallInput) =>
   pinnedRuntimeInstallLock.withPermit(installPinnedRuntime(input));
+
+/** Whether a launcher target lives inside `<baseDir>/runtime/versions`. */
+export function launcherOwnsVersionsDir(
+  path: Path.Path,
+  versionsDir: string,
+  candidate: string,
+): boolean {
+  const relative = path.relative(versionsDir, path.resolve(candidate));
+  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
+}
+
+/**
+ * A launch agent's PATH names the runtime it was installed with, and a launcher started before an
+ * update keeps passing that on. Point it at this runtime so agent shells run this `t3`.
+ */
+export const pointServicePathAtRuntime = Effect.fn("pinnedRuntime.pointServicePathAtRuntime")(
+  function* (baseDir: string, version: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const platform = yield* HostProcessPlatform;
+    const environment = yield* HostProcessEnvironment;
+    const servicePath = environment["PATH"];
+    if (environment[SERVICE_LAUNCHER_CONTEXT_ENV] === undefined || servicePath === undefined) {
+      return;
+    }
+    const versionsDir = pinnedRuntimeVersionsDir(path, baseDir);
+    const realVersionsDir = yield* fs
+      .realPath(versionsDir)
+      .pipe(Effect.orElseSucceed(() => path.resolve(versionsDir)));
+    const { versionDir } = pinnedRuntimePaths(path, baseDir, version, platform);
+    const delimiter = platform === "win32" ? ";" : ":";
+    const directories = yield* Effect.forEach(servicePath.split(delimiter), (directory) => {
+      if (directory === "") return Effect.succeed(directory);
+      if (launcherOwnsVersionsDir(path, versionsDir, directory)) {
+        return Effect.succeed(versionDir);
+      }
+      return fs.realPath(directory).pipe(
+        Effect.orElseSucceed(() => path.resolve(directory)),
+        Effect.map((realDirectory) =>
+          launcherOwnsVersionsDir(path, realVersionsDir, realDirectory) ? versionDir : directory,
+        ),
+      );
+    });
+    environment["PATH"] = directories.join(delimiter);
+  },
+);

@@ -11,7 +11,9 @@ import * as Path from "effect/Path";
 import { HttpClient, HttpClientResponse } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { HostProcessEnvironment, HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import * as ProcessRunner from "../processRunner.ts";
+import { SERVICE_LAUNCHER_CONTEXT_ENV } from "./serviceProtocol.ts";
 import {
   ensurePinnedRuntimeInstalled,
   pinnedRuntimeCommand,

@@ -3,6 +3,7 @@
 // directory this executable runs from), which Effect's scoped ChildProcess
 // cannot express: it kills the child when the scope closes.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeOS from "node:os";
 
 import {
   HostProcessEnvironment,
@@ -39,8 +40,8 @@ export class CliUninstallError extends Schema.TaggedError<CliUninstallError>()(
 export interface UninstallPlan {
   /** The background service serves this home and will be stopped and removed. */
   readonly service: boolean;
-  /** The `t3` launcher (symlink or `.cmd` shim) that points into this home's runtime tree. */
-  readonly launcher: string | undefined;
+  /** Every `t3` launcher (symlink or `.cmd` shim) that points into this home's runtime tree. */
+  readonly launchers: ReadonlyArray<string>;
   /** `<home>/runtime`, holding every downloaded version, when it exists. */
   readonly runtimeDir: string | undefined;
   /** `<home>/userdata`, which is never removed; shown so the user knows where it is. */
@@ -72,8 +73,76 @@ export const findOwnedLauncher = Effect.fn("cli.uninstall.find_launcher")(functi
   const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
   if (Option.isNone(linkTarget)) return undefined;
   const resolved = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-  return launcherOwnsVersionsDir(path, input.versionsDir, resolved) ? input.launchedAs : undefined;
+  const realVersionsDir = yield* fs
+    .realPath(input.versionsDir)
+    .pipe(Effect.orElseSucceed(() => path.resolve(input.versionsDir)));
+  const realResolved = yield* fs
+    .realPath(resolved)
+    .pipe(Effect.orElseSucceed(() => path.resolve(resolved)));
+  return launcherOwnsVersionsDir(path, input.versionsDir, resolved) ||
+    launcherOwnsVersionsDir(path, realVersionsDir, realResolved)
+    ? input.launchedAs
+    : undefined;
 });
+
+const ownsLauncherCandidate = Effect.fn("cli.uninstall.owns_launcher")(function* (
+  launcher: string,
+  versionsDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const platform = yield* HostProcessPlatform;
+  const realVersionsDir = yield* fs
+    .realPath(versionsDir)
+    .pipe(Effect.orElseSucceed(() => path.resolve(versionsDir)));
+  const ownsTarget = (target: string) =>
+    fs.realPath(target).pipe(
+      Effect.orElseSucceed(() => path.resolve(target)),
+      Effect.map(
+        (realTarget) =>
+          launcherOwnsVersionsDir(path, versionsDir, target) ||
+          launcherOwnsVersionsDir(path, realVersionsDir, realTarget),
+      ),
+    );
+  if (platform === "win32") {
+    const contents = yield* fs.readFileString(launcher).pipe(Effect.option);
+    const target = Option.isSome(contents) ? /^"([^"]+)"/m.exec(contents.value)?.[1] : undefined;
+    return target !== undefined ? yield* ownsTarget(target) : false;
+  }
+  const linkTarget = yield* fs.readLink(launcher).pipe(Effect.option);
+  if (Option.isNone(linkTarget)) return false;
+  const resolved = path.resolve(path.dirname(launcher), linkTarget.value);
+  return yield* ownsTarget(resolved);
+});
+
+/**
+ * The `t3` launchers in the install bin dir and on PATH that point into this home's
+ * runtime/versions. Installs from before launchers were recorded left them unrecorded.
+ */
+export const findUnrecordedLaunchers = Effect.fn("cli.uninstall.find_unrecorded_launchers")(
+  function* (versionsDir: string) {
+    const path = yield* Path.Path;
+    const platform = yield* HostProcessPlatform;
+    const environment = yield* HostProcessEnvironment;
+    const home = environment["HOME"]?.trim() || NodeOS.homedir();
+    const candidates = [
+      // Resolved as the installer resolves it.
+      path.resolve(environment["T3CODE_INSTALL_BIN_DIR"]?.trim() || path.join(home, ".local", "bin")),
+      // A relative PATH entry names a different folder in every working directory.
+      ...(environment["PATH"] ?? environment["Path"] ?? "")
+        .split(platform === "win32" ? ";" : ":")
+        .filter((directory) => path.isAbsolute(directory)),
+    ]
+      .map((directory) => path.join(directory, platform === "win32" ? "t3.cmd" : "t3"))
+      // A version's own entry on PATH goes with the runtime directory.
+      .filter((candidate) => !launcherOwnsVersionsDir(path, versionsDir, candidate));
+    const owned: Array<string> = [];
+    for (const launcher of new Set(candidates)) {
+      if (yield* ownsLauncherCandidate(launcher, versionsDir)) owned.push(launcher);
+    }
+    return owned;
+  },
+);
 
 // cmd.exe needs verbatim quoting and a literal path, with delayed expansion disabled.
 export function spawnWindowsRemoval(comspec: string, dir: string) {
@@ -109,9 +178,15 @@ const planUninstall = Effect.fn("cli.uninstall.plan")(function* (input: {
   const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
   const runtimeDir = path.dirname(versionsDir);
   const launchedAs = (yield* HostProcessIsExecutable) ? yield* resolveLauncherPath : undefined;
+  const launchedFrom = yield* findOwnedLauncher({ launchedAs, versionsDir });
   const plan: UninstallPlan = {
     service: status.supported && status.installed && servesThisHome,
-    launcher: yield* findOwnedLauncher({ launchedAs, versionsDir }),
+    launchers: [
+      ...new Set([
+        ...(launchedFrom === undefined ? [] : [launchedFrom]),
+        ...(yield* findUnrecordedLaunchers(versionsDir)),
+      ]),
+    ],
     runtimeDir: (yield* fs.exists(runtimeDir).pipe(Effect.orElseSucceed(() => false)))
       ? runtimeDir
       : undefined,
@@ -154,7 +229,7 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
   const service = yield* BootService.BootService;
   const plan = yield* planUninstall({ baseDir: input.baseDir });
 
-  if (!plan.service && plan.launcher === undefined && plan.runtimeDir === undefined) {
+  if (!plan.service && plan.launchers.length === 0 && plan.runtimeDir === undefined) {
     yield* Console.log(`Nothing to remove: t3 is not installed for ${input.baseDir}.`);
     if (!(yield* HostProcessIsExecutable)) {
       yield* Console.log(
@@ -166,7 +241,9 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
 
   yield* Console.log("This will remove:");
   if (plan.service) yield* Console.log("  the background service (stopping it first)");
-  if (plan.launcher !== undefined) yield* Console.log(`  the launcher at ${plan.launcher}`);
+  for (const launcher of plan.launchers) {
+    yield* Console.log(`  the launcher at ${launcher}`);
+  }
   if (plan.runtimeDir !== undefined) {
     yield* Console.log(`  every downloaded version under ${plan.runtimeDir}`);
   }
@@ -194,16 +271,16 @@ const runUninstall = Effect.fn("cli.uninstall.run")(function* (input: {
     yield* service.uninstall;
     yield* Console.log("Removed the background service.");
   }
-  if (plan.launcher !== undefined) {
+  for (const launcher of plan.launchers) {
     yield* fs
-      .remove(plan.launcher, { force: true })
+      .remove(launcher, { force: true })
       .pipe(
         Effect.mapError(
           () =>
-            new CliUninstallError({ reason: `Could not remove the launcher at ${plan.launcher}.` }),
+            new CliUninstallError({ reason: `Could not remove the launcher at ${launcher}.` }),
         ),
       );
-    yield* Console.log(`Removed ${plan.launcher}.`);
+    yield* Console.log(`Removed ${launcher}.`);
   }
   if (plan.runtimeDir !== undefined) {
     // This process runs from inside runtimeDir. POSIX unlinks a running

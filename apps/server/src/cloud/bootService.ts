@@ -27,8 +27,10 @@ import { CLI_RELEASE_BASE_URL_ENV } from "@t3tools/shared/cliRelease";
 import * as ProcessRunner from "../processRunner.ts";
 import {
   ensurePinnedRuntimeInstalled,
+  launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
+  pinnedRuntimeVersionsDir,
   resolveRuntimeProductProfile,
   PinnedRuntimeInstallError,
 } from "./pinnedRuntime.ts";
@@ -628,8 +630,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
         return code >= 0x20 || code === 0x09 || code === 0x0a || code === 0x0d;
       }),
   );
-  const environmentPath = Array.from(
-    new Set([
+  const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
+  const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+  const canonicalPath = (dir: string) =>
+    fs.realPath(dir).pipe(Effect.orElseSucceed(() => path.resolve(dir)));
+  // During an update, the running CLI and a PATH inherited from the service name the runtime
+  // being replaced, possibly through another spelling of a symlinked T3 home. The service and
+  // its agent shells should find the runtime it starts.
+  const realVersionsDir = yield* canonicalPath(versionsDir);
+  const pathDirectories = yield* Effect.forEach(
+    [
       ...xmlSafeInstallerDirectories,
       path.dirname(host.execPath),
       "/opt/homebrew/bin",
@@ -638,8 +648,16 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       "/bin",
       "/usr/sbin",
       "/sbin",
-    ]),
-  ).join(":");
+    ],
+    (directory) =>
+      Effect.map(canonicalPath(directory), (realDirectory) =>
+        launcherOwnsVersionsDir(path, versionsDir, directory) ||
+        launcherOwnsVersionsDir(path, realVersionsDir, realDirectory)
+          ? runtimePaths.versionDir
+          : directory,
+      ),
+  );
+  const environmentPath = Array.from(new Set(pathDirectories)).join(":");
 
   const runtimeProfile = resolveRuntimeProductProfile();
   const runtimeIdentity = resolveProductIdentity(runtimeProfile);
@@ -655,7 +673,6 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
   const logPath = path.join(input.logsDir, BOOT_SERVICE_LOG_FILE);
   const statePath = path.join(input.baseDir, "runtime", SERVICE_STATE_FILE);
   const restartPendingPath = path.join(input.baseDir, "runtime", SERVICE_RESTART_PENDING_FILE);
-  const runtimePaths = pinnedRuntimePaths(path, input.baseDir, input.cliVersion, platform);
   const writeDurably = (filePath: string, contents: string) =>
     Effect.scoped(
       Effect.gen(function* () {

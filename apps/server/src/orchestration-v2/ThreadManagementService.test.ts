@@ -800,12 +800,14 @@ it.effect("waitForThread reads the run again only when the run updates", () =>
             restartContinuationPending: () => Effect.succeed(false),
             // Only the run.updated stream carries events in this test.
             streamStoredEventsFrom: (input) =>
-              input?.eventType === "run.updated"
-                ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-                    Stream.drain,
-                    Stream.concat(Stream.fromQueue(events)),
-                  )
-                : Stream.never,
+              input?.throughSequence !== undefined
+                ? Stream.empty
+                : input?.eventType === "run.updated"
+                  ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                      Stream.drain,
+                      Stream.concat(Stream.fromQueue(events)),
+                    )
+                  : Stream.never,
             getThreadRecords: () =>
               Effect.sync(() => {
                 reads += 1;
@@ -1053,12 +1055,14 @@ it.effect("defers settlement from its own active turn and settles only after com
             getThreadEventSequence: () => Effect.succeed(0),
             restartContinuationPending: () => Effect.succeed(false),
             streamStoredEventsFrom: (input) =>
-              input?.eventType === "run.updated"
-                ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
-                    Stream.drain,
-                    Stream.concat(Stream.fromQueue(events)),
-                  )
-                : Stream.never,
+              input?.throughSequence !== undefined
+                ? Stream.empty
+                : input?.eventType === "run.updated"
+                  ? Stream.fromEffect(Deferred.succeed(subscribed, undefined)).pipe(
+                      Stream.drain,
+                      Stream.concat(Stream.fromQueue(events)),
+                    )
+                  : Stream.never,
             getThreadRecords: () => Effect.sync(projection),
             dispatch: (command) =>
               Effect.succeed(command).pipe(

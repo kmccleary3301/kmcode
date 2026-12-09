@@ -186,6 +186,8 @@ export interface EventSinkV2Shape {
   readonly stream: (input?: {
     readonly threadId?: ThreadId;
     readonly afterSequence?: number;
+    /** Ends at this sequence instead of following live events. */
+    readonly throughSequence?: number;
     /** Filter before queuing live events so a busy worker retains only the events it handles. */
     readonly eventType?: OrchestrationV2DomainEvent["type"];
     /** Bound RPC subscribers; internal workers must not drop their subscription under load. */
@@ -1172,6 +1174,17 @@ const layerBase: Layer.Layer<
           ...(input?.threadId === undefined ? {} : { threadId: input.threadId }),
           ...(input?.eventType === undefined ? {} : { eventType: input.eventType }),
         }).pipe(Stream.filter(matches));
+      if (input?.throughSequence !== undefined) {
+        const replayed = replay(input.throughSequence);
+        return input.bounded === true
+          ? replayed.pipe(
+              Stream.map((stored) => ({
+                ...stored,
+                event: projectDomainEventForWire(stored.event),
+              })),
+            )
+          : replayed;
+      }
       return Stream.unwrap(
         Effect.gen(function* () {
           let pubsub = liveEvents;

@@ -1178,8 +1178,28 @@ const make = Effect.gen(function* () {
   const settleAfterRun: ThreadManagementServiceShape["settleAfterRun"] = Effect.fn(
     "orchestrationV2.threadManagement.settleAfterRun",
   )(function* (input) {
+    const requestedSequence = yield* orchestrator.getThreadEventSequence(input.threadId);
     const { run } = yield* waitForThread({ ...input, timeoutMs: SETTLE_AFTER_RUN_WAIT_MS });
     if (run?.status !== "completed") return;
+    const sequence = yield* orchestrator.getThreadEventSequence(input.threadId);
+    // An explicit unsettle after the request cancels it, even on an active thread. A new run's
+    // dispatch also emits thread.unsettled, but clears the override instead of pinning it active.
+    const unsettled = yield* orchestrator
+      .streamStoredEventsFrom({
+        threadId: input.threadId,
+        afterSequence: requestedSequence,
+        throughSequence: sequence,
+        eventType: "thread.unsettled",
+      })
+      .pipe(
+        Stream.filter(
+          (stored) =>
+            stored.event.type === "thread.unsettled" &&
+            stored.event.payload.settledOverride === "active",
+        ),
+        Stream.runHead,
+      );
+    if (Option.isSome(unsettled)) return;
     yield* dispatch({
       type: "thread.settle",
       commandId: CommandId.make(`server:settle-after-run:${input.runId}`),
@@ -1316,6 +1336,7 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             runId: target.id,
             reason: FORCE_STOP_REASON,
+            allowAlreadySettled: true,
           });
         } else if (providerTurn !== undefined) {
           yield* orchestrator.dispatch({

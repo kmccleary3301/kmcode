@@ -1,6 +1,8 @@
 import {
   CheckpointId,
   CheckpointScopeId,
+  findProviderHandoffAtRewindBoundary,
+  isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   ProviderThreadId,
@@ -121,6 +123,7 @@ export const layer: Layer.Layer<
         "nodes",
         "providerTurns",
         "plans",
+        "contextHandoffs",
       ]);
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
@@ -136,6 +139,29 @@ export const layer: Layer.Layer<
         scope === undefined ||
         checkpoint.scopeId !== scope.id ||
         (checkpoint.status !== "ready" && input.restoreFiles !== false)
+      ) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: "rollback-target-invalid",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
+      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
+      const targetOrdinal =
+        checkpoint.appRunOrdinal ?? (scope.advancesAppRunCount ? checkpoint.ordinalWithinScope : 0);
+      const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
+      const rewindHandoff =
+        intermediateBaseline && scope.advancesAppRunCount
+          ? findProviderHandoffAtRewindBoundary(
+              providerThread,
+              projection.runs.find((run) => run.ordinal === targetOrdinal),
+              projection.contextHandoffs ?? [],
+            )
+          : undefined;
+      if (
+        intermediateBaseline &&
+        (input.restoreFiles !== false || rewindHandoff?.delivery?.status !== "inline")
       ) {
         return yield* new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
@@ -197,9 +223,6 @@ export const layer: Layer.Layer<
             }),
       });
 
-      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
-      const targetOrdinal =
-        checkpoint.appRunOrdinal ?? (scope.advancesAppRunCount ? checkpoint.ordinalWithinScope : 0);
       // Stopped and failed runs after the target leave the provider
       // conversation too, so they must not stay visible.
       const runsToRollback = projection.runs.filter(
@@ -226,7 +249,7 @@ export const layer: Layer.Layer<
           (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
       );
       const rollbackTarget: ProviderAdapterV2RollbackTarget =
-        targetOrdinal === 0
+        targetOrdinal === 0 || intermediateBaseline
           ? {
               type: "thread_start",
               checkpointId: checkpoint.id,
@@ -297,11 +320,42 @@ export const layer: Layer.Layer<
           occurredAt: now,
           payload: {
             ...snapshot.providerThread,
+            ...(intermediateBaseline ? { firstRunOrdinal: providerThread.firstRunOrdinal } : {}),
             lastRunOrdinal: targetOrdinal === 0 ? null : targetOrdinal,
             updatedAt: now,
           },
         }),
       );
+      const rolledBackRunIdSet = new Set(runsToRollback.map((run) => run.id));
+      const discardedInlineHandoffs = (projection.contextHandoffs ?? []).filter(
+        (handoff) =>
+          handoff.toProviderThreadId === providerThread.id &&
+          handoff.delivery?.status === "inline" &&
+          (handoff.delivery.runId !== undefined
+            ? rolledBackRunIdSet.has(handoff.delivery.runId)
+            : rolledBackRunIdSet.has(handoff.targetRunId)),
+      );
+      const handoffsToClear = [
+        ...(rewindHandoff === undefined ? [] : [rewindHandoff]),
+        ...discardedInlineHandoffs.filter((candidate) => candidate.id !== rewindHandoff?.id),
+      ];
+      for (const discarded of handoffsToClear) {
+        // Inline history was part of the discarded prompt, even if the native session kept its id.
+        const { delivery: _discarded, ...handoff } = discarded;
+        events.push(
+          yield* makeEvent({
+            type: "context-handoff.updated",
+            threadId: input.threadId,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...handoff,
+              toProviderThreadId: snapshot.providerThread.id,
+              updatedAt: now,
+            },
+          }),
+        );
+      }
       for (const staleCheckpoint of staleCheckpoints) {
         events.push(
           yield* makeEvent({
@@ -315,7 +369,6 @@ export const layer: Layer.Layer<
           }),
         );
       }
-      const rolledBackRunIdSet = new Set(runsToRollback.map((run) => run.id));
       const discardedPlans = (projection.plans ?? []).filter(
         (plan) =>
           plan.status !== "superseded" && plan.runId !== null && rolledBackRunIdSet.has(plan.runId),

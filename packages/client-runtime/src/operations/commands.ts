@@ -36,6 +36,7 @@ import * as Effect from "effect/Effect";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 
 import { EnvironmentRpcUnavailableError, getInitialServerConfig, request } from "../rpc/client.ts";
+import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
 interface CommandMetadata {
   readonly commandId?: CommandId;
   readonly createdAt?: string;
@@ -919,19 +920,17 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
     }
     const projection = yield* getProjection(input.threadId);
     const checkpoint =
-      projection.checkpoints.find(
-        (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
-      ) ??
-      projection.checkpoints.findLast(
-        (candidate) =>
-          candidate.ordinalWithinScope === input.turnCount &&
-          projection.checkpointScopes.some(
-            (scope) => scope.id === candidate.scopeId && scope.advancesAppRunCount,
-          ),
-      );
+      (input.checkpointId !== undefined && input.scopeId !== undefined
+        ? projection.checkpoints.find(
+            (candidate) =>
+              candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
+          )
+        : undefined) ?? findRevertCheckpoint(projection, input.turnCount);
     if (
       checkpoint === undefined ||
-      (checkpoint.status !== "ready" && input.restoreFiles !== false)
+      (checkpoint.conversationOnly && input.restoreFiles !== false) ||
+      (checkpoint.status !== "ready" &&
+        !(input.restoreFiles === false && checkpoint.status !== "stale"))
     ) {
       const target =
         input.checkpointId === undefined

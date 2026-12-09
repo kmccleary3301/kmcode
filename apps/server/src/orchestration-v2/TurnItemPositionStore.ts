@@ -22,6 +22,7 @@ export interface TurnItemPositionStoreV2Shape {
     readonly turnItemId: TurnItemId;
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
+    readonly placement?: "run_start";
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
   readonly normalize: (
     item: OrchestrationV2TurnItem,
@@ -44,15 +45,21 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
       turnItemId,
       runId,
       runOrdinal: suppliedRunOrdinal,
+      placement,
     }) =>
       Effect.gen(function* () {
-        const existing = yield* sql<{ readonly ordinal: number }>`
-          SELECT ordinal
+        const existing = yield* sql<{ readonly run_id: RunId | null; readonly ordinal: number }>`
+          SELECT run_id, ordinal
           FROM orchestration_v2_turn_item_positions
           WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
           LIMIT 1
         `;
-        if (existing[0] !== undefined) return existing[0].ordinal;
+        if (
+          existing[0] !== undefined &&
+          (placement !== "run_start" || runId === null || existing[0].run_id === runId)
+        ) {
+          return existing[0].ordinal;
+        }
         // Each run owns a block of 1,000,000 positions and keeps the block its first item
         // got. That first item opens a block after every block in use, so runs read in the
         // order they started even when a later message starts ahead of queued ones.
@@ -89,19 +96,38 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
         }
         const lowerBound = block * 1_000_000;
         const upperBound = lowerBound + 999_999;
-        yield* sql`
-          INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, run_id, ordinal)
-          SELECT
-            ${threadId},
-            ${turnItemId},
-            ${runId},
-            COALESCE(MAX(ordinal), ${lowerBound}) + 1
-          FROM orchestration_v2_turn_item_positions
-          WHERE thread_id = ${threadId}
-            AND ordinal >= ${lowerBound}
-            AND ordinal <= ${upperBound}
-          ON CONFLICT(thread_id, turn_item_id) DO NOTHING
-        `;
+        const nextPosition =
+          placement === "run_start"
+            ? sql`CASE WHEN COALESCE(MIN(ordinal), ${upperBound}) > ${lowerBound} THEN ${lowerBound} ELSE MAX(ordinal) + 1 END`
+            : sql`COALESCE(MAX(ordinal), ${lowerBound}) + 1`;
+        if (existing[0] !== undefined) {
+          yield* sql`
+            UPDATE orchestration_v2_turn_item_positions
+            SET run_id = ${runId},
+                ordinal = (
+                  SELECT ${nextPosition}
+                  FROM orchestration_v2_turn_item_positions
+                  WHERE thread_id = ${threadId}
+                    AND ordinal >= ${lowerBound}
+                    AND ordinal <= ${upperBound}
+                )
+            WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
+          `;
+        } else {
+          yield* sql`
+            INSERT INTO orchestration_v2_turn_item_positions (thread_id, turn_item_id, run_id, ordinal)
+            SELECT
+              ${threadId},
+              ${turnItemId},
+              ${runId},
+              ${nextPosition}
+            FROM orchestration_v2_turn_item_positions
+            WHERE thread_id = ${threadId}
+              AND ordinal >= ${lowerBound}
+              AND ordinal <= ${upperBound}
+            ON CONFLICT(thread_id, turn_item_id) DO NOTHING
+          `;
+        }
         const rows = yield* sql<{ readonly ordinal: number }>`
           SELECT ordinal
           FROM orchestration_v2_turn_item_positions
@@ -133,6 +159,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId: item.id,
           runId: item.runId,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
+          ...(item.type === "handoff" ? { placement: "run_start" as const } : {}),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal }))),
     });
   }),

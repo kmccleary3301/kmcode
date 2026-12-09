@@ -46,6 +46,8 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2RemoteTaskChild,
   type OrchestrationV2TurnItem,
+  findProviderHandoffAtRewindBoundary,
+  isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
   orchestrationV2RunWorkStartedAt,
   orchestrationV2RunWorkCompletedAt,
@@ -11796,7 +11798,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.gen(function* () {
       const projection = yield* loadProjectionForCommand(
         command,
-        ["providerThreads", "checkpoints", "checkpointScopes", "runs", "providerTurns", "attempts"],
+        [
+          "providerThreads",
+          "checkpoints",
+          "checkpointScopes",
+          "runs",
+          "providerTurns",
+          "attempts",
+          "contextHandoffs",
+        ],
         { turnItemTypes: [], messageRoles: ["user"] },
       );
       const providerThread = projection.providerThreads.find(
@@ -11872,6 +11882,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} belongs to scope ${targetScope.id}, not ${command.scopeId}.`,
         });
       }
+      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
+      const targetOrdinal =
+        targetCheckpoint.appRunOrdinal ??
+        (targetScope.advancesAppRunCount ? targetCheckpoint.ordinalWithinScope : 0);
+      const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
+      if (intermediateBaseline) {
+        if (command.restoreFiles !== false) {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause:
+              "The preceding run has no file checkpoint. Rewind the conversation and keep file changes.",
+          });
+        }
+        const rewindHandoff = targetScope.advancesAppRunCount
+          ? findProviderHandoffAtRewindBoundary(
+              providerThread,
+              projection.runs.find((run) => run.ordinal === targetOrdinal),
+              projection.contextHandoffs ?? [],
+            )
+          : undefined;
+        if (rewindHandoff?.delivery?.status !== "inline") {
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The provider conversation cannot be restored to the start of this handoff.",
+          });
+        }
+      }
       if (command.restoreFiles !== false) {
         const isolated = yield* isCheckpointRestoreIsolated(projection.thread, targetScope, {
           projects,
@@ -11896,11 +11935,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
       }
 
-      // A root scope's ordinal is the app run ordinal; older rows can lack the run binding.
-      const targetOrdinal =
-        targetCheckpoint.appRunOrdinal ??
-        (targetScope.advancesAppRunCount ? targetCheckpoint.ordinalWithinScope : 0);
-      if (targetOrdinal > 0) {
+      if (!intermediateBaseline && targetOrdinal > 0) {
         const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
         const targetProviderTurn =
           targetRun === undefined ? undefined : providerTurnForRun(projection, targetRun);

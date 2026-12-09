@@ -1,5 +1,6 @@
-import type {
-  OrchestrationV2DomainEvent,
+import {
+  isIntermediateCheckpointBaseline,
+  type OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
   OrchestrationV2Checkpoint,
   OrchestrationV2ThreadProjection,
@@ -106,6 +107,15 @@ function capCheckpoint(checkpoint: OrchestrationV2Checkpoint): OrchestrationV2Ch
   const capped = capCheckpointFiles(checkpoint);
   if (capped !== checkpoint) cappedCheckpoints.set(checkpoint, capped);
   return capped;
+}
+
+// Older servers interpret every runless checkpoint as ordinal zero. Only advertise a
+// positive baseline to clients when this server honors its conversation boundary.
+function projectRewindCheckpoint(checkpoint: OrchestrationV2Checkpoint): OrchestrationV2Checkpoint {
+  const capped = capCheckpoint(checkpoint);
+  return isIntermediateCheckpointBaseline(capped) && !capped.conversationOnly
+    ? { ...capped, conversationOnly: true as const }
+    : capped;
 }
 
 function capCheckpointItem(item: CheckpointTurnItem): CheckpointTurnItem {
@@ -268,8 +278,21 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
 export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
-  const { history: _history, delivery: _delivery, ...projected } = handoff;
-  return { ...projected, summaryText: "" };
+  const { history: _history, delivery, ...projected } = handoff;
+  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  return {
+    ...projected,
+    summaryText: "",
+    ...(delivery === undefined
+      ? {}
+      : {
+          delivery: {
+            nativeThreadId: delivery.nativeThreadId,
+            status: delivery.status,
+            itemIds: [],
+          },
+        }),
+  };
 }
 
 export function projectThreadProjectionForWire(
@@ -286,7 +309,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
-    checkpoints: projection.checkpoints.map(capCheckpoint),
+    checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     turnItems: projection.turnItems.map(project),
     visibleTurnItems: projection.visibleTurnItems.map((row) => ({
@@ -304,6 +327,6 @@ export function projectDomainEventForWire(
     : event.type === "context-handoff.updated"
       ? { ...event, payload: projectContextHandoffForWire(event.payload) }
       : event.type === "checkpoint.captured"
-        ? { ...event, payload: capCheckpoint(event.payload) }
+        ? { ...event, payload: projectRewindCheckpoint(event.payload) }
         : event;
 }

@@ -3,11 +3,36 @@ import type {
   CheckpointRef,
   CheckpointScopeId,
   MessageId,
+  OrchestrationV2Checkpoint,
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2ThreadProjection,
   RunId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+
+export function findRevertCheckpoint(
+  projection:
+    | Pick<OrchestrationV2ThreadProjection, "checkpoints" | "checkpointScopes">
+    | null
+    | undefined,
+  turnCount: number | undefined,
+): OrchestrationV2Checkpoint | undefined {
+  if (projection == null || turnCount === undefined) return undefined;
+  const appRunScopeIds = new Set(
+    projection.checkpointScopes
+      .filter((scope) => scope.advancesAppRunCount)
+      .map((scope) => scope.id),
+  );
+  return projection.checkpoints.findLast(
+    (checkpoint) =>
+      appRunScopeIds.has(checkpoint.scopeId) &&
+      checkpoint.status !== "stale" &&
+      (checkpoint.appRunOrdinal === turnCount ||
+        (checkpoint.appRunOrdinal === null &&
+          checkpoint.ordinalWithinScope === turnCount &&
+          (turnCount === 0 || checkpoint.conversationOnly === true))),
+  );
+}
 
 export interface ThreadCheckpointSummary {
   readonly checkpointId?: CheckpointId;

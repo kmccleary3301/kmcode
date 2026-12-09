@@ -16,7 +16,7 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Projection } from "./orchestrationV2TestFixtures.ts";
-import { deriveThreadCheckpointSummaries } from "./threadCheckpoints.ts";
+import { deriveThreadCheckpointSummaries, findRevertCheckpoint } from "./threadCheckpoints.ts";
 
 function checkpoint(
   run: string,
@@ -323,4 +323,65 @@ describe("deriveThreadCheckpointSummaries", () => {
       expect(metadataVisits).toBeLessThanOrEqual(messages.length);
     },
   );
+});
+
+describe("findRevertCheckpoint", () => {
+  it("matches ordinary, thread-start, and conversation-only intermediate baseline checkpoints", () => {
+    const scopeId = CheckpointScopeId.make("scope-root");
+    const nonAdvancingScopeId = CheckpointScopeId.make("scope-side");
+    const projection = {
+      checkpointScopes: [
+        { id: scopeId, advancesAppRunCount: true },
+        { id: nonAdvancingScopeId, advancesAppRunCount: false },
+      ],
+      checkpoints: [
+        checkpoint("base-0", {
+          scopeId,
+          runId: null,
+          ordinalWithinScope: 0,
+          appRunOrdinal: null,
+        }),
+        checkpoint("base-1-unmarked", {
+          scopeId,
+          runId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: null,
+        }),
+        checkpoint("base-1-conv-only", {
+          scopeId,
+          runId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: null,
+          conversationOnly: true,
+        }),
+        checkpoint("run-2-stale", {
+          scopeId,
+          ordinalWithinScope: 2,
+          appRunOrdinal: 2,
+          status: "stale",
+        }),
+        checkpoint("run-3-side", {
+          scopeId: nonAdvancingScopeId,
+          ordinalWithinScope: 3,
+          appRunOrdinal: 3,
+        }),
+        checkpoint("run-3-ready", {
+          scopeId,
+          ordinalWithinScope: 3,
+          appRunOrdinal: 3,
+        }),
+      ],
+    } as unknown as Parameters<typeof findRevertCheckpoint>[0];
+
+    expect(findRevertCheckpoint(projection, 0)?.id).toBe("checkpoint-base-0");
+    expect(findRevertCheckpoint(projection, 1)?.id).toBe("checkpoint-base-1-conv-only");
+    expect(findRevertCheckpoint(projection, 2)).toBeUndefined();
+    expect(findRevertCheckpoint(projection, 3)?.id).toBe("checkpoint-run-3-ready");
+
+    const withoutConversationOnly = {
+      ...projection,
+      checkpoints: projection!.checkpoints.filter((c) => !c.conversationOnly),
+    };
+    expect(findRevertCheckpoint(withoutConversationOnly, 1)).toBeUndefined();
+  });
 });

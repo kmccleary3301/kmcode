@@ -24,6 +24,7 @@ import {
 import { useLoadBalancedEnvironment } from "../hooks/useLoadBalancedEnvironment";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   resolveThreadCurrentPullRequestLink,
   visibleThreadPullRequests,
@@ -8952,18 +8953,13 @@ export default function ChatView(props: ChatViewProps) {
         return;
       }
       if (restoreFiles === undefined) {
-        const targetCheckpoint = serverProjection?.checkpoints.findLast(
-          (checkpoint) =>
-            checkpoint.ordinalWithinScope === turnCount &&
-            serverProjection?.checkpointScopes.some(
-              (scope) => scope.id === checkpoint.scopeId && scope.advancesAppRunCount,
-            ) === true,
-        );
+        const targetCheckpoint = findRevertCheckpoint(serverProjection, turnCount);
         setPendingRevert({
           turnCount,
           messageId,
           routeThreadKey,
-          restoreFilesAvailable: targetCheckpoint?.status === "ready",
+          restoreFilesAvailable:
+            targetCheckpoint?.status === "ready" && !targetCheckpoint.conversationOnly,
         });
         return;
       }

@@ -3,7 +3,9 @@ import { projectComposerContextForProvider } from "@t3tools/shared/composerConte
 import {
   CommandId,
   CheckpointId,
+  findProviderHandoffAtRewindBoundary,
   latestProviderTurnForAttempt,
+  type OrchestrationV2ConversationMessage,
   MessageId,
   type OrchestrationV2ContextHandoff,
   type OrchestrationV2DomainEvent,
@@ -359,6 +361,72 @@ export const layer: Layer.Layer<
           .map((transfer) => transfer.id),
       );
       const contextBoundary = contextBoundaryOrdinal(projection);
+      const deliveredAttemptIds = new Set(
+        (projection.providerTurns ?? []).map((turn) => turn.runAttemptId),
+      );
+      const isSlashCommandForRun = (
+        sourceProviderThreadId: ProviderThreadId | null,
+        candidate: OrchestrationV2ConversationMessage,
+      ) =>
+        (candidate.attachments.length === 0 &&
+          candidate.text.trim().toLowerCase() === "/compact") ||
+        (sourceProviderThreadId !== null &&
+          nativeGoalProviderThreadIds.has(sourceProviderThreadId) &&
+          isGoalCommandMessage(candidate));
+      const keptAcceptedRunsAfter = (ordinal: number) => {
+        const deliveredRunIds = new Set(
+          projection.attempts
+            .filter((candidate) => deliveredAttemptIds.has(candidate.id))
+            .map((candidate) => candidate.runId),
+        );
+        return projection.runs.filter(
+          (source) =>
+            source.providerThreadId === run.providerThreadId &&
+            source.ordinal > ordinal &&
+            source.ordinal < run.ordinal &&
+            source.status !== "rolled_back" &&
+            (source.status === "completed" || deliveredRunIds.has(source.id)),
+        );
+      };
+      const firstDestination = providerThread?.firstRunOrdinal;
+      const firstHandoff =
+        run.freshContext !== true &&
+        firstDestination != null &&
+        firstDestination > Math.max(1, contextBoundary) &&
+        providerThread !== undefined &&
+        projection.contextHandoffs.length > 0
+          ? findProviderHandoffAtRewindBoundary(
+              providerThread,
+              projection.runs.find((source) => source.ordinal === firstDestination - 1),
+              projection.contextHandoffs,
+            )
+          : undefined;
+      const isRewoundBoundaryHandoff =
+        firstHandoff !== undefined &&
+        (firstHandoff.delivery === undefined || firstHandoff.delivery.status === "pending") &&
+        projection.runs.some(
+          (source) => source.id === firstHandoff.targetRunId && source.status === "rolled_back",
+        );
+      const keptAcceptedAfterFirstHandoff = isRewoundBoundaryHandoff
+        ? keptAcceptedRunsAfter(firstHandoff.coveredRunOrdinals.to)
+        : [];
+      const rewoundHandoff =
+        isRewoundBoundaryHandoff && keptAcceptedAfterFirstHandoff.length === 0
+          ? firstHandoff
+          : undefined;
+      // Slash commands defer inline delivery, so keep the rewound handoff pending until a prompt consumes it.
+      const deferredRewoundHandoff =
+        isRewoundBoundaryHandoff &&
+        firstHandoff.delivery === undefined &&
+        keptAcceptedAfterFirstHandoff.every((source) =>
+          projection.messages.some(
+            (candidate) =>
+              candidate.id === source.userMessageId &&
+              isSlashCommandForRun(source.providerThreadId, candidate),
+          ),
+        )
+          ? firstHandoff
+          : undefined;
       // Rewinding a fork to its start can swap in an empty native session, losing the turn that
       // carried the source thread's history. Delivery skips a session that already holds it, and
       // a later fresh-context run starts without it.
@@ -376,6 +444,8 @@ export const layer: Layer.Layer<
         (handoff) =>
           handoff.status === "ready" &&
           (handoff.targetRunId === run.id ||
+            handoff === rewoundHandoff ||
+            handoff === deferredRewoundHandoff ||
             isForkHistoryOfRewoundRun(handoff) ||
             (handoff.toProviderThreadId === run.providerThreadId &&
               projection.runs.some(
@@ -395,13 +465,9 @@ export const layer: Layer.Layer<
                     (source.status === "completed" &&
                       handoff.delivery === undefined &&
                       projection.messages.some(
-                        (message) =>
-                          message.id === source.userMessageId &&
-                          ((message.attachments.length === 0 &&
-                            message.text.trim().toLowerCase() === "/compact") ||
-                            (source.providerThreadId !== null &&
-                              nativeGoalProviderThreadIds.has(source.providerThreadId) &&
-                              isGoalCommandMessage(message))),
+                        (candidate) =>
+                          candidate.id === source.userMessageId &&
+                          isSlashCommandForRun(source.providerThreadId, candidate),
                       ))),
               ))),
       );
@@ -911,6 +977,7 @@ export const layer: Layer.Layer<
           }),
         );
         if (replacement === undefined) return undefined;
+        if (rewoundHandoff !== undefined) return replacement;
         const transferId = yield* idAllocator.allocate.contextTransfer({
           sourceThreadId: projection.thread.id,
           targetThreadId: projection.thread.id,
@@ -1042,6 +1109,7 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
+        ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: now,
       };
@@ -1137,6 +1205,34 @@ export const layer: Layer.Layer<
           payload: runningRootNode,
         },
       ];
+      if (rewoundHandoff !== undefined) {
+        const prior = yield* projectionStore.getTurnItem({
+          threadId: projection.thread.id,
+          itemId: idAllocator.derive.runSignalTurnItem({
+            runId: rewoundHandoff.targetRunId,
+            signal: `context-handoff:${rewoundHandoff.id}`,
+          }),
+        });
+        if (prior?.type === "handoff") {
+          events.push({
+            id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
+            type: "turn-item.updated",
+            threadId: projection.thread.id,
+            runId: run.id,
+            occurredAt: now,
+            providerInstanceId: run.providerInstanceId,
+            payload: {
+              ...prior,
+              runId: run.id,
+              nodeId: rootNode.id,
+              providerThreadId: providerThread.id,
+              toProviderThreadId: providerThread.id,
+              toModel: run.modelSelection.model,
+              updatedAt: now,
+            },
+          });
+        }
+      }
       const runningWrite = yield* eventSink.writeIfRunCurrent({
         threadId: projection.thread.id,
         runId: run.id,
@@ -1210,9 +1306,6 @@ export const layer: Layer.Layer<
         ...deliveredItemIds,
         ...settledHandoffIds.flatMap((ids) => ids.omittedItemIds),
       ]);
-      const deliveredAttemptIds = new Set(
-        projection.providerTurns.map((turn) => turn.runAttemptId),
-      );
       const acceptedAttempts = projection.attempts.filter(
         (source) =>
           source.providerThreadId === providerThread.id && deliveredAttemptIds.has(source.id),
@@ -1344,6 +1437,7 @@ export const layer: Layer.Layer<
             handoffs: [...effectiveHandoffs, ...retryHandoff],
             deferInline: compact || goalCommand,
             providerThread: runningProviderThread,
+            runId: run.id,
             budget: Effect.gen(function* () {
               return handoffBudget({
                 tokenCap,

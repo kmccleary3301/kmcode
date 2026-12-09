@@ -33,8 +33,8 @@ const compressGzipBody = Effect.fnUntraced(function* (
     return request;
   }
   const body = request.body;
-  const compressed = yield* Effect.tryPromise({
-    try: async () => {
+  const compressed = yield* Effect.promise(async () => {
+    try {
       const stream = new CompressionStream("gzip");
       const writer = stream.writable.getWriter();
       const chunksPromise = (async () => {
@@ -58,9 +58,10 @@ const compressGzipBody = Effect.fnUntraced(function* (
       await writer.write(new Uint8Array(body.body));
       await writer.close();
       return await chunksPromise;
-    },
-    catch: (cause) => cause,
-  }).pipe(Effect.orElseSucceed(() => null));
+    } catch {
+      return null;
+    }
+  });
   if (compressed === null) return request;
   return request.pipe(
     HttpClientRequest.setHeader("content-encoding", "gzip"),
@@ -101,7 +102,7 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
 
   const uploadLock = yield* Semaphore.make(1);
   // Effect reruns request preprocessing on retry. A dropped connection can race an in-flight batch.
-  const baseClient = (yield* HttpClient.HttpClient).pipe(
+  const client = (yield* HttpClient.HttpClient).pipe(
     HttpClient.mapRequestEffect(
       Effect.fnUntraced(function* (request: HttpClientRequest.HttpClientRequest) {
         const current = yield* whenReady;
@@ -111,13 +112,7 @@ export const makeBrowserTraceExporter = Effect.fnUntraced(function* (options: {
         return (yield* whenReady).gzip ? compressed : request;
       }),
     ),
-  );
-  const client = HttpClient.makeWith(
-    (requestEffect) =>
-      uploadLock.withPermits(1)(
-        Effect.flatMap(requestEffect, (request) => baseClient.execute(request)),
-      ),
-    Effect.succeed,
+    HttpClient.transformResponse(uploadLock.withPermits(1)),
   );
   const otlp = yield* OtlpTracer.make({
     url: options.url,

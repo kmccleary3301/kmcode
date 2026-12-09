@@ -25,7 +25,7 @@ import * as HttpPlatform from "effect/http/HttpPlatform";
 import * as HttpRouter from "effect/http/HttpRouter";
 import * as HttpApi from "effect/http-api/HttpApi";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
-import * as SqlClient from "effect/sql/SqlClient";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
@@ -104,6 +104,7 @@ function makeThreadProjection(
       updatedAt: NOW,
       archivedAt: null,
       deletedAt: null,
+      lastVisitedAt: null,
       settledOverride: null,
       settledAt: null,
     },
@@ -144,6 +145,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadSnapshotWindow: (_threadId, options) =>
               Effect.succeed({
+                schemaVersion: 1,
                 snapshotSequence,
                 projection: makeThreadProjection(rows),
                 hasOlderTimelineRows: false,
@@ -153,7 +155,7 @@ it.effect("returns weak ETag and 304 Not Modified for unchanged bounded thread s
               }),
           }),
         ),
-        Layer.provide(Layer.mock(SqlClient.SqlClient)({})),
+        Layer.provide(NodeSqliteClient.layer({ filename: ":memory:" })),
         Layer.provide(Layer.mock(OrchestrationEventStore.OrchestrationEventStore)({})),
         Layer.provide(Layer.mock(ProjectionStore.ProjectionStoreV2)({})),
         Layer.provide(Layer.mock(ProjectStore.ProjectStoreV2)({})),

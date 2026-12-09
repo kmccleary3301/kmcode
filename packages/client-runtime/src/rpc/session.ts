@@ -186,7 +186,8 @@ function withIdleOnlyClientPings(
         if (filtered.length !== chunks.length) {
           pendingInternalPong.openUnsafe();
         }
-        return filtered.length === 0 ? Effect.void : writer.writeAll(filtered);
+        const [first, ...rest] = filtered;
+        return first === undefined ? Effect.void : writer.writeAll([first, ...rest]);
       },
     })),
   });

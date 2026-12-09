@@ -1,4 +1,5 @@
-import * as NodeCrypto from "node:crypto";
+import * as Crypto from "effect/Crypto";
+import * as Hex from "effect/encoding/Hex";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
@@ -84,6 +85,7 @@ export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "orchestration",
   Effect.fnUntraced(function* (handlers) {
+    const crypto = yield* Crypto.Crypto;
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -264,7 +266,9 @@ export const layer = HttpApiBuilder.group(
           const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
             Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
           );
-          const hash = NodeCrypto.createHash("sha256").update(json).digest("hex");
+          const hash = Hex.encode(
+            yield* crypto.digest("SHA-256", new TextEncoder().encode(json)).pipe(Effect.orDie),
+          );
           const etag = `W/"tbs-${hash.slice(0, 32)}"`;
           if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
             return HttpServerResponse.empty({

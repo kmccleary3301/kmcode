@@ -486,12 +486,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       };
     }, lock.withPermits(1));
 
-    const subscribe = lease.session.subscribeServerConfig().pipe(
+    const subscribe = lease.session.subscribeServerConfig({}).pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
-      Stream.filter(
-        (reported): reported is ReadonlyArray<ReportedEndpoint> => reported !== undefined,
-      ),
+      Stream.filter((reported) => reported !== undefined),
       Stream.runForEach((reported) =>
         applyReport(reported, { requestUpgrade: true, requestHttpOriginCheck: false }),
       ),

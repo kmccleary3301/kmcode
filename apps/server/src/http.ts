@@ -1,4 +1,5 @@
-import * as NodeCrypto from "node:crypto";
+import * as Crypto from "effect/Crypto";
+import * as Hex from "effect/encoding/Hex";
 import * as NodeZlib from "node:zlib";
 import * as Mime from "effect/http/Mime";
 import {
@@ -433,10 +434,12 @@ const readOtlpTracesBodyJson = Effect.fnUntraced(function* (
     }
     jsonBytes = raw;
   }
-  return yield* Effect.try({
-    try: () => cast<unknown, OtlpTracer.TraceData>(JSON.parse(new TextDecoder().decode(jsonBytes))),
-    catch: (cause) => new OtlpTracesInvalidBodyError({ cause }),
-  });
+  return yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(
+    new TextDecoder().decode(jsonBytes),
+  ).pipe(
+    Effect.map((parsed) => cast<unknown, OtlpTracer.TraceData>(parsed)),
+    Effect.mapError((cause) => new OtlpTracesInvalidBodyError({ cause })),
+  );
 });
 
 // Renderers export up to once a second while they have spans buffered, so
@@ -567,7 +570,8 @@ export const layerAssetRoute = HttpRouter.add(
       });
     }
     if (asset.kind === "bytes") {
-      const hash = NodeCrypto.createHash("sha256").update(asset.bytes).digest("hex");
+      const crypto = yield* Crypto.Crypto;
+      const hash = Hex.encode(yield* crypto.digest("SHA-256", asset.bytes).pipe(Effect.orDie));
       const etag = `W/"b-${hash.slice(0, 32)}"`;
       const headers = {
         "cache-control": "private, max-age=3600",

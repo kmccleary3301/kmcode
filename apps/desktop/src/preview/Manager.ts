@@ -83,6 +83,7 @@ import {
 } from "./GuestProtocol.ts";
 import { isPreviewAnnotationPayload } from "./PickedElementPayload.ts";
 import { captureFavicon, safeHttpOrigin, selectFaviconCandidates } from "./FaviconCapture.ts";
+import { flattenBitmapOntoWhite } from "./flattenOntoWhite.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS, type RecordingInputOptions } from "./RecordingInput.ts";
 
 export type PreviewNavStatus =
@@ -288,6 +289,20 @@ const normalizeCaptureRect = (value: unknown): PreviewAnnotationRect | null => {
   };
 };
 
+// Guest webviews render onto a transparent surface when a page sets no background;
+// Chromium only paints white behind it on screen, not in captured PNGs.
+const flattenOntoWhite = (image: Electron.NativeImage): Electron.NativeImage => {
+  const bitmap = image.toBitmap();
+  if (!flattenBitmapOntoWhite(bitmap)) return image;
+  return nativeImage.createFromBitmap(bitmap, { ...image.getSize(), scaleFactor: 1 });
+};
+
+const flattenScreenshotOntoWhite = (pngBase64: string): string => {
+  const image = nativeImage.createFromBuffer(Buffer.from(pngBase64, "base64"));
+  const flattened = flattenOntoWhite(image);
+  return flattened === image ? pngBase64 : flattened.toPNG().toString("base64");
+};
+
 /** `capturePage` never settles when the guest's compositor is wedged. */
 const ANNOTATION_SCREENSHOT_TIMEOUT = "5 seconds";
 
@@ -325,9 +340,10 @@ const captureAnnotationScreenshot = (
       }),
   }).pipe(
     Effect.map((image): PreviewAnnotationPayload["screenshot"] => {
-      const size = image.getSize();
+      const flattened = flattenOntoWhite(image);
+      const size = flattened.getSize();
       return {
-        dataUrl: image.toDataURL(),
+        dataUrl: flattened.toDataURL(),
         width: size.width,
         height: size.height,
         cropRect: cropRect ?? { x: 0, y: 0, width: size.width, height: size.height },
@@ -2413,7 +2429,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       }
       if (afterAttach.serverTab) {
         yield* listenForAgentPointers;
-        browserHost.attach(afterAttach.serverTab, { webContents: wc, debugger: control.debugger });
+        browserHost.attach(afterAttach.serverTab, {
+          webContents: wc,
+          debugger: control.debugger,
+          flattenScreenshot: flattenScreenshotOntoWhite,
+        });
       }
       if (afterAttach.colorScheme !== "system") {
         yield* attemptPromise({ operation: "applyColorScheme", tabId, webContentsId: wc.id }, () =>
@@ -2505,7 +2525,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const uuid = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
     const id = `browser-screenshot-${artifactSiteSlug(wc.getURL())}-${millis.toString(36)}-${uuid.slice(0, 8)}`;
     const artifactPath = path.join(resolvedArtifactDirectory, `${id}.png`);
-    const data = image.toPNG();
+    const data = flattenOntoWhite(image).toPNG();
     yield* fileSystem.makeDirectory(resolvedArtifactDirectory, { recursive: true }).pipe(
       Effect.mapError(
         (cause) =>

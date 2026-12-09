@@ -1,6 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
+  BrowserImportInput,
+  BrowserImportSource,
+  DesktopPreviewImportCookiesInputSchema,
+} from "@t3tools/contracts";
+import {
   HostProcessEnvironment,
   HostProcessExecutablePath,
   HostProcessPlatform,
@@ -10,6 +15,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 
 import * as BrowserSession from "../BrowserSession.ts";
 import * as BrowserImport from "./BrowserImport.ts";
@@ -209,4 +215,42 @@ describe("BrowserImport.writeCookies", () => {
       assert.isTrue(yield* Ref.get(interrupted));
     }),
   );
+});
+
+describe("BrowserImport contracts", () => {
+  it("preserves literal edge whitespace in source profile directories", () => {
+    const directory = " Whitespace profile ";
+    const encoded = Schema.encodeSync(BrowserImportSource)({
+      id: "chrome",
+      name: "Chrome",
+      profiles: [{ directory, name: "Personal", cookieCount: 1 }],
+    });
+    assert.equal(encoded.profiles[0]?.directory, directory);
+
+    const decodedSource = Schema.decodeSync(BrowserImportSource)(encoded);
+    assert.equal(decodedSource.profiles[0]?.directory, directory);
+
+    const decodedInput = Schema.decodeSync(BrowserImportInput)({
+      sourceId: "chrome",
+      sourceProfileDirectory: directory,
+      targetProfileId: "default",
+    });
+    assert.equal(decodedInput.sourceProfileDirectory, directory);
+
+    const decodedIpc = Schema.decodeSync(DesktopPreviewImportCookiesInputSchema)({
+      environmentId: "env1",
+      sourceId: "chrome",
+      sourceProfileDirectory: directory,
+      targetProfileId: "default",
+    });
+    assert.equal(decodedIpc.sourceProfileDirectory, directory);
+
+    assert.throws(() =>
+      Schema.decodeSync(BrowserImportInput)({
+        sourceId: "chrome",
+        sourceProfileDirectory: "   ",
+        targetProfileId: "default",
+      }),
+    );
+  });
 });

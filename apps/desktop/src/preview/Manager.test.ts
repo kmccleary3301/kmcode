@@ -2352,7 +2352,10 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const png = Buffer.from("preview-png");
-        const capturePage = vi.fn(async () => ({ toPNG: () => png }));
+        const capturePage = vi.fn(async () => ({
+          toPNG: () => png,
+          toBitmap: () => Buffer.alloc(0),
+        }));
         const listeners = new Map<string, (...args: never[]) => void>();
         fromId.mockReturnValue({
           id: 42,
@@ -2453,6 +2456,7 @@ describe("PreviewManager", () => {
         const secondPng = Buffer.from("second-preview-png");
         const pngImage = (png: Buffer) => ({
           toPNG: () => png,
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => png,
           getSize: () => ({ width: 1280, height: 720 }),
         });
@@ -2814,6 +2818,7 @@ describe("PreviewManager", () => {
       );
       const capturePage = vi.fn(async () => ({
         toPNG: () => Buffer.from("png"),
+        toBitmap: () => Buffer.alloc(0),
         toJPEG: () => Buffer.from("jpeg"),
         getSize: () => ({ width: 100, height: 80 }),
       }));
@@ -2838,6 +2843,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const capturePage = vi.fn(async () => ({
           toPNG: () => Buffer.from("png"),
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("jpeg"),
           getSize: () => ({ width: 100, height: 80 }),
         }));
@@ -2869,6 +2875,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const image = {
           toPNG: () => Buffer.from("stale-png"),
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("stale-jpeg"),
           getSize: () => ({ width: 100, height: 80 }),
         };
@@ -3991,6 +3998,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const picked = new Map<number, (event: unknown, ...args: unknown[]) => void>();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("annotation"),
           toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
           getSize: () => ({ width: 10, height: 10 }),

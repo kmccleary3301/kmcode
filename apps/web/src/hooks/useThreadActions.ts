@@ -47,6 +47,7 @@ import {
   readEnvironmentThreadRefs,
   readProject,
   readThreadShell,
+  waitForThreadShell,
   readThreadShells,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
@@ -359,6 +360,7 @@ export function useThreadActions() {
   const unarchiveThread = useCallback(
     async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
       ThreadUndo.invalidate("archive", scopedThreadKey(target));
+      const requestingRouteHref = router.state.location.href;
       const result = await unarchiveThreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
@@ -368,6 +370,9 @@ export function useThreadActions() {
       }
       refreshArchivedThreadsForEnvironment(target.environmentId);
       if (opts.navigate) {
+        // The reply arrives before the shell stream, and the route sends an unlisted thread home.
+        await waitForThreadShell(target);
+        if (router.state.location.href !== requestingRouteHref) return result;
         return settlePromise(() =>
           router.navigate({
             to: "/$environmentId/$threadId",
@@ -396,16 +401,21 @@ export function useThreadActions() {
         );
       }
 
-      const requestingRouteHref = router.state.location.href;
       const currentRouteThreadRef = getCurrentRouteThreadRef();
       const shouldNavigateToDraft =
         currentRouteThreadRef?.threadId === threadRef.threadId &&
         currentRouteThreadRef.environmentId === threadRef.environmentId;
+      let navigatedDuringArchive = false;
+      // The missing-thread redirect can replace this entry before the reply arrives; any other
+      // history action while the archive is pending is the user's own choice, which must win.
+      const stopWatchingHistory = router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") navigatedDuringArchive = true;
+      });
       const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
       const archiveResult = await archiveThreadMutation({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
-      });
+      }).finally(stopWatchingHistory);
       if (archiveResult._tag === "Failure") {
         action.finish();
         return archiveResult;
@@ -426,7 +436,7 @@ export function useThreadActions() {
         failureTitle: "Failed to undo archive",
       });
 
-      if (shouldNavigateToDraft && router.state.location.href === requestingRouteHref) {
+      if (shouldNavigateToDraft && !navigatedDuringArchive) {
         const navigationResult = await settlePromise(() =>
           handleNewThreadRef.current(scopeProjectRef(thread.environmentId, thread.projectId)),
         );

@@ -19,10 +19,21 @@ const commands = vi.hoisted(() => ({
   snooze: vi.fn(),
   unsnooze: vi.fn(),
 }));
-const router = vi.hoisted(() => ({
-  navigate: vi.fn(async () => {}),
-  state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
-}));
+const router = vi.hoisted(() => {
+  const listeners = new Set<(event: { action: { type: string } }) => void>();
+  return {
+    navigate: vi.fn(async () => {}),
+    history: {
+      listeners,
+      subscribe: (listener: (event: { action: { type: string } }) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+    state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
+  };
+});
+const waitForThreadShell = vi.hoisted(() => vi.fn(async () => true));
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -68,6 +79,7 @@ vi.mock("../state/entities", async (original) => ({
   readEnvironmentSupportsSettlement: () => true,
   readEnvironmentSupportsSnooze: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
+  waitForThreadShell,
 }));
 vi.mock("../state/use-atom-command", () => ({
   useAtomCommand: (command: unknown) => {
@@ -113,6 +125,9 @@ beforeEach(() => {
   for (const command of Object.values(commands)) {
     command.mockReset().mockResolvedValue({ _tag: "Success", value: undefined });
   }
+  router.navigate.mockReset().mockResolvedValue(undefined);
+  router.history.listeners.clear();
+  waitForThreadShell.mockReset().mockResolvedValue(true);
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
@@ -336,12 +351,52 @@ describe("archive and delete Undo expiry", () => {
   );
 });
 
+describe("archive Undo", () => {
+  it.each([
+    { leaves: false, label: "reopens after the shell arrives" },
+    { leaves: true, label: "does not reopen if the user leaves while waiting" },
+  ])("$label", async ({ leaves }) => {
+    router.state.location.href = "/undo-env/thread";
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    await useThreadActions().archiveThread(target);
+    let listThread: () => void = () => {};
+    waitForThreadShell.mockReturnValueOnce(
+      new Promise((resolve) => {
+        listThread = () => resolve(true);
+      }),
+    );
+    const undone = currentUndo()();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(commands.unarchive).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
+    expect(router.navigate).not.toHaveBeenCalled();
+    if (leaves) router.state.location.href = "/settings";
+    listThread();
+    await undone;
+    if (leaves) {
+      expect(router.navigate).not.toHaveBeenCalled();
+    } else {
+      expect(router.navigate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: "/$environmentId/$threadId",
+          params: { environmentId: target.environmentId, threadId: target.threadId },
+        }),
+      );
+    }
+  });
+});
+
 describe("archive navigation", () => {
   it.each([
-    { destination: "/undo-env/thread", expected: "/draft/project" },
-    { destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
-    { destination: "/settings", expected: "/settings" },
-  ])("ends at $expected after opening $destination while archiving", async (route) => {
+    { type: "REPLACE", destination: "/", expected: "/draft/project" },
+    { type: "PUSH", destination: "/undo-env/other-thread", expected: "/undo-env/other-thread" },
+    { type: "PUSH", destination: "/settings", expected: "/settings" },
+  ])("ends at $expected after a $type to $destination while archiving", async (route) => {
     router.state.location.href = "/undo-env/thread";
     router.state.matches[0]!.params = {
       environmentId: target.environmentId,
@@ -354,6 +409,7 @@ describe("archive navigation", () => {
     commands.archive.mockReturnValue(archivePromise);
     const archived = useThreadActions().archiveThread(target);
     router.state.location.href = route.destination;
+    for (const listener of router.history.listeners) listener({ action: { type: route.type } });
     finishArchive({ _tag: "Success", value: undefined });
     expect((await archived)._tag).toBe("Success");
     expect(useThreadUndoNotice.getState().notice).toMatchObject({ action: "Archived" });

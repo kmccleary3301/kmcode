@@ -3974,6 +3974,15 @@ describe("PreviewManager", () => {
         expect(pick.pollUnsafe()).toBeUndefined();
 
         listeners.get("did-start-navigation")?.({
+          url: "https://example.com/#section",
+          isSameDocument: true,
+          isMainFrame: true,
+          frame: null,
+        });
+        yield* Effect.yieldNow;
+        expect(pick.pollUnsafe()).toBeUndefined();
+
+        listeners.get("did-start-navigation")?.({
           url: "https://example.com/next",
           isSameDocument: false,
           isMainFrame: true,

@@ -1779,6 +1779,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
             existing: {
               url: "https://existing.test/mcp",
               headers: { Authorization: "Bearer existing-token" },
+              oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
             },
           },
         });
@@ -1790,8 +1791,19 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           existing?.type === "http" ? existing.headers[0]?.value : undefined,
           "Bearer existing-token",
         );
-        assert.equal(existing?.type === "http" ? existing.headers[0]?.sensitive : undefined, false);
+        assert.equal(existing?.type === "http" ? existing.headers[0]?.sensitive : undefined, true);
+        assert.equal(
+          existing?.type === "http" ? existing.oauth?.clientSecret?.value : undefined,
+          "hand-edited-secret",
+        );
+        assert.equal(
+          existing?.type === "http" ? existing.oauth?.clientSecret?.sensitive : undefined,
+          true,
+        );
         assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), original);
+        const existingForClient = ServerSettingsModule.redactServerSettingsForClient(loaded);
+        assert.notInclude(JSON.stringify(existingForClient.mcpServers), "Bearer existing-token");
+        assert.notInclude(JSON.stringify(existingForClient.mcpServers), "hand-edited-secret");
 
         const saved = yield* serverSettings.updateSettings({
           mcpServers: {

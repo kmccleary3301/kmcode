@@ -97,9 +97,9 @@ const textDecoder = new TextDecoder();
 
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown) =>
+  const variables = (values: unknown, sensitive = false) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive: false }))
+      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -119,7 +119,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
   const transport = {
     type: "http",
     url,
-    headers: variables(entry.headers),
+    headers: variables(entry.headers, true),
     oauth:
       Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
         ? {
@@ -127,7 +127,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
             clientSecret: {
               name: "clientSecret",
               value: oauth.clientSecret,
-              sensitive: false,
+              sensitive: true,
             },
           }
         : oauth,

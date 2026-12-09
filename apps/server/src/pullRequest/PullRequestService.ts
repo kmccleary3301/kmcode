@@ -433,7 +433,6 @@ interface WorkspaceProjects {
     {
       readonly kind: SourceControlProviderKind;
       readonly projectCount: number;
-      readonly projectIds: ReadonlyArray<ProjectId>;
     }
   >;
   /**
@@ -1590,12 +1589,12 @@ export const make = Effect.gen(function* () {
           configured: result.viewer !== null,
           detail: result.error === null ? null : providerDetail(result.error),
         })),
-        ...[...unimplemented].map(([host, { kind, projectCount, projectIds }]) => ({
+        ...[...unimplemented].map(([host, { kind, projectCount }]) => ({
           host,
           kind,
           searchesOnHost: false,
           projectCount,
-          projectIds: hostProjectIds.get(host) ?? projectIds,
+          projectIds: hostProjectIds.get(host) ?? [],
           configured: false,
           detail: "This host cannot be browsed here yet.",
         })),

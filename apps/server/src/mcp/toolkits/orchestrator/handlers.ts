@@ -199,6 +199,7 @@ const handlers = {
         };
       }),
   ),
+  t3_workflow_stop: McpToolAccess.writesThreads(
     (input) => [input.threadId],
     (input) =>
       Effect.gen(function* () {

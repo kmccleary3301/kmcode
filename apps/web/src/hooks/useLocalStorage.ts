@@ -91,8 +91,14 @@ export function subscribeLocalStorageKey(key: string, onChange: () => void): () 
     }
   };
   const handleLocalChange = (event: Event) => {
-    const detail = (event as CustomEvent<LocalStorageChangeDetail>).detail;
-    if (detail?.key === key) {
+    if (!(event instanceof CustomEvent)) return;
+    const detail: unknown = event.detail;
+    if (
+      detail !== null &&
+      typeof detail === "object" &&
+      "key" in detail &&
+      detail.key === key
+    ) {
       onChange();
     }
   };
@@ -117,25 +123,6 @@ function dispatchLocalStorageChange(key: string) {
   }
 }
 
-export function subscribeLocalStorageKey(key: string, onChange: () => void): () => void {
-  const handleStorageChange = (event: StorageEvent) => {
-    if (event.key === key || event.key === null) {
-      onChange();
-    }
-  };
-  const handleLocalChange = (event: CustomEvent<LocalStorageChangeDetail>) => {
-    if (event.detail.key === key) {
-      onChange();
-    }
-  };
-
-  window.addEventListener("storage", handleStorageChange);
-  window.addEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
-  return () => {
-    window.removeEventListener("storage", handleStorageChange);
-    window.removeEventListener(LOCAL_STORAGE_CHANGE_EVENT, handleLocalChange as EventListener);
-  };
-}
 
 export function useLocalStorage<T, E>(
   key: string,

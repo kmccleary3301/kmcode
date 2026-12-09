@@ -55,6 +55,7 @@ it.effect.each([false, true, "interrupt"] as const)(
           IdAllocator.layer,
           Layer.mock(CheckpointStore.CheckpointStore)({
             isGitRepository: () => Effect.succeed(true),
+            copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
             hasCheckpointRef,
             captureCheckpoint: () => Effect.succeed("captured"),
           }),

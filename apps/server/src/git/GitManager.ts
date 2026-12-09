@@ -1570,27 +1570,85 @@ export const make = Effect.gen(function* () {
   const readConfigValueNullable = (cwd: string, key: string) =>
     gitCore.readConfigValue(cwd, key).pipe(Effect.orElseSucceed(() => null));
 
+  const HOSTING_PROVIDER_CACHE_CAPACITY = 512;
+  const hostingProviderCache = new Map<
+    string,
+    { readonly configStamp: string; readonly provider: VcsStatusResult["sourceControlProvider"] | null }
+  >();
+  const readGitConfigStamp = (cwd: string) =>
+    Effect.gen(function* () {
+      const dotGitPath = path.join(cwd, ".git");
+      const dotGitStat = yield* fileSystem.stat(dotGitPath).pipe(Effect.orElseSucceed(() => null));
+      if (dotGitStat === null) return null;
+      let configPath: string | null = null;
+      if (dotGitStat.type === "Directory") {
+        configPath = path.join(dotGitPath, "config");
+      } else if (dotGitStat.type === "File") {
+        const content = yield* fileSystem
+          .readFileString(dotGitPath)
+          .pipe(Effect.orElseSucceed(() => null));
+        const match = content?.match(/^gitdir:\s*(.+)\s*$/m);
+        if (match?.[1]) {
+          const gitDir = path.resolve(cwd, match[1].trim());
+          const commonDirRaw = yield* fileSystem
+            .readFileString(path.join(gitDir, "commondir"))
+            .pipe(Effect.orElseSucceed(() => null));
+          const commonDir =
+            commonDirRaw !== null && commonDirRaw.trim().length > 0
+              ? path.resolve(gitDir, commonDirRaw.trim())
+              : gitDir;
+          configPath = path.join(commonDir, "config");
+        }
+      }
+      if (configPath === null) return null;
+      const info = yield* fileSystem.stat(configPath).pipe(Effect.orElseSucceed(() => null));
+      if (info === null) return null;
+      const mtimeMs = Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0;
+      const ino = Option.isSome(info.ino) ? info.ino.value : -1;
+      return `${configPath}:${info.dev}:${ino}:${info.size}:${mtimeMs}`;
+    });
+
   const resolveHostingProvider = Effect.fn("resolveHostingProvider")(function* (
     cwd: string,
     branch: string | null,
   ) {
+    const configStamp = yield* readGitConfigStamp(cwd);
+    const cacheKey = `${cwd}\0${branch ?? ""}`;
+    if (configStamp !== null) {
+      const cached = hostingProviderCache.get(cacheKey);
+      if (cached !== undefined && cached.configStamp === configStamp) {
+        return cached.provider;
+      }
+    }
     const preferredRemoteName =
       branch === null
         ? "origin"
         : ((yield* readConfigValueNullable(cwd, `branch.${branch}.remote`)) ?? "origin");
     const remoteUrl =
       (yield* readConfigValueNullable(cwd, `remote.${preferredRemoteName}.url`)) ??
-      (yield* readConfigValueNullable(cwd, "remote.origin.url"));
+      (preferredRemoteName === "origin"
+        ? null
+        : yield* readConfigValueNullable(cwd, "remote.origin.url"));
 
     const provider = remoteUrl ? detectSourceControlProviderFromGitRemoteUrl(remoteUrl) : null;
-    if (!remoteUrl || provider?.kind !== "unknown") return provider;
-    const handle = yield* sourceControlProviders
-      .resolveHandle({
-        cwd,
-        context: { provider, remoteName: preferredRemoteName, remoteUrl },
-      })
-      .pipe(Effect.orElseSucceed(() => null));
-    return handle?.context?.provider ?? provider;
+    const resolved =
+      !remoteUrl || provider?.kind !== "unknown"
+        ? provider
+        : ((yield* sourceControlProviders
+            .resolveHandle({
+              cwd,
+              context: { provider, remoteName: preferredRemoteName, remoteUrl },
+            })
+            .pipe(Effect.orElseSucceed(() => null)))?.context?.provider ?? provider);
+    if (configStamp !== null) {
+      hostingProviderCache.delete(cacheKey);
+      if (hostingProviderCache.size >= HOSTING_PROVIDER_CACHE_CAPACITY) {
+        const oldest = hostingProviderCache.keys().next().value;
+        if (oldest !== undefined) hostingProviderCache.delete(oldest);
+      }
+      hostingProviderCache.set(cacheKey, { configStamp, provider: resolved });
+    }
+    return resolved;
   });
 
   const resolveRemoteRepositoryContext = Effect.fn("resolveRemoteRepositoryContext")(function* (

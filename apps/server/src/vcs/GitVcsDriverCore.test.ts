@@ -7,6 +7,7 @@ import { assert, it, describe } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Tracer from "effect/Tracer";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -5641,6 +5642,53 @@ it.layer(layerTest)("srv-plat-10 automatic Git refresh SSH settings (#49273)", (
           assert.isUndefined(command.options.env?.GIT_SSH_COMMAND);
           assert.isUndefined(command.options.env?.GIT_SSH_VARIANT);
         }
+      }),
+  );
+
+  it.effect(
+    "statusDetailsLocal skips untracked listing when clean and caches indexPath, baseBranch, and index refresh",
+    () =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTmpDir();
+        yield* initRepoWithCommit(repoDir);
+
+        const core = yield* makeGitVcsDriverCore();
+        const operations: Array<string> = [];
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            const end = span.end.bind(span);
+            span.end = (endTime, exit) => {
+              end(endTime, exit);
+              const op = span.attributes.get("git.operation");
+              if (typeof op === "string") operations.push(op);
+            };
+            return span;
+          },
+        });
+
+        const first = yield* core
+          .statusDetailsLocal(repoDir, { includeDivergence: false, includeBranchChanges: true })
+          .pipe(Effect.withTracer(tracer));
+        assert.strictEqual(first.isRepo, true);
+        assert.deepStrictEqual(first.branchChanges, {
+          baseRef: null,
+          insertions: 0,
+          deletions: 0,
+        });
+        assert.notInclude(operations, "GitVcsDriver.review.listUntracked");
+        assert.notInclude(operations, "GitVcsDriver.readBranchChangeTotals");
+
+        operations.length = 0;
+        const second = yield* core
+          .statusDetailsLocal(repoDir, { includeDivergence: false, includeBranchChanges: true })
+          .pipe(Effect.withTracer(tracer));
+        assert.strictEqual(second.isRepo, true);
+        assert.notInclude(operations, "GitVcsDriver.statusDetails.indexPath");
+        assert.notInclude(operations, "GitVcsDriver.statusDetails.refreshIndex");
+        assert.notInclude(operations, "GitVcsDriver.resolveBaseBranchForNoUpstream.config");
+        assert.notInclude(operations, "GitVcsDriver.review.listUntracked");
+        assert.isAtMost(operations.length, 2, operations.join(", "));
       }),
   );
 });

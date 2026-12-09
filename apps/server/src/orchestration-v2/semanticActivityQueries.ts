@@ -15,6 +15,7 @@ import {
   selectRetainedTurnFoldAssistantIdsForItems,
   type TurnFoldClassifiableItem,
 } from "@t3tools/shared/turnFoldReplies";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -908,8 +909,7 @@ export const getSemanticActivityPage = (
   sql: SqlClient.SqlClient,
   input: SemanticActivityPageInput,
 ): Effect.Effect<OrchestrationV2ThreadActivityPage, SemanticActivityQueryError> =>
-  sql
-    .withTransaction(
+  NodeSqliteClient.withReadSnapshot(sql)(
       Effect.gen(function* () {
         if (input.cursor !== undefined && input.anchorItemId !== undefined) {
           return yield* Effect.fail({

@@ -2812,7 +2812,7 @@ const layerWsRpc = (
         "ws.orchestrationV2.getArchivedShellSnapshot",
       )(
         function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
-          const snapshot = yield* sql.withTransaction(
+          const snapshot = yield* NodeSqliteClient.withReadSnapshot(sql)(
             Effect.gen(function* () {
               const threads = yield* threadManagement.getShellSnapshot({ location: "archive" });
               return {

@@ -5111,8 +5111,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     // Startup needs execution metadata, not the transcript or inherited fork history.
     const getTurnStartContext: ProjectionStoreV2Shape["getTurnStartContext"] = (threadId, runId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const thread = yield* getThread(threadId);
             const runs = yield* sql<PayloadRow>`
@@ -5238,8 +5237,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       runIds,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const threads = yield* sql<{ readonly thread_id: string }>`
               SELECT thread_id FROM orchestration_v2_projection_threads
@@ -5295,8 +5293,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
 
     const getInheritedBackgroundTurnItems: ProjectionStoreV2Shape["getInheritedBackgroundTurnItems"] =
       (input) =>
-        sql
-          .withTransaction(
+        NodeSqliteClient.withReadSnapshot(sql)(
             Effect.gen(function* () {
               const threads = yield* sql<{ readonly thread_id: string }>`
                 SELECT thread_id FROM orchestration_v2_projection_threads
@@ -5876,8 +5873,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       providerTurnId,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const rows = yield* sql<PayloadRow>`
           SELECT payload_json FROM orchestration_v2_projection_runtime_requests
@@ -5914,8 +5910,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getPlan: ProjectionStoreV2Shape["getPlan"] = (threadId, planId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const rows =
@@ -5953,8 +5948,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       }).pipe(Effect.mapError(controlReadError(node.threadId)));
 
     const getRuntimeRequest: ProjectionStoreV2Shape["getRuntimeRequest"] = (threadId, requestId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const rows = yield* sql<PayloadRow>`
@@ -5972,8 +5966,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       target,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             // Match the full projection's ownership scope, but fetch only the target
@@ -6027,8 +6020,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getRunningTurnContext: ProjectionStoreV2Shape["getRunningTurnContext"] = (threadId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const rows =
@@ -6065,8 +6057,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       targetInstanceId,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const thread = yield* getThread(threadId);
             const sessionRows = yield* sql<PayloadRow>`
@@ -6106,8 +6097,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       requestId,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const request = yield* getRuntimeRequest(threadId, requestId);
@@ -6149,8 +6139,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getCheckpointContext: ProjectionStoreV2Shape["getCheckpointContext"] = (threadId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const threads = yield* sql<{ readonly thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads
@@ -6211,8 +6200,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       runId,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const threads = yield* sql<{
               readonly thread_id: string;
@@ -6272,8 +6260,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       target,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const runRows = yield* sql<PayloadRow>`
@@ -6324,8 +6311,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(controlReadError(threadId)));
 
     const getRunMessage: ProjectionStoreV2Shape["getRunMessage"] = (threadId, runId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const rows = yield* sql<PayloadRow>`
@@ -6342,8 +6328,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         .pipe(Effect.mapError(controlReadError(threadId)));
 
     const canStartQueuedRun: ProjectionStoreV2Shape["canStartQueuedRun"] = (threadId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             yield* requireThread(threadId);
             const rows = yield* sql<{ readonly ready: number }>`
@@ -6484,7 +6469,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       fields,
       filter,
     ) =>
-      sql.withTransaction(readCanonicalProjection(threadId, undefined, fields, filter)).pipe(
+      NodeSqliteClient.withReadSnapshot(sql)(readCanonicalProjection(threadId, undefined, fields, filter)).pipe(
         Effect.map(
           (projection) =>
             Object.fromEntries([
@@ -6496,8 +6481,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       );
 
     const getThreadSnapshot: ProjectionStoreV2Shape["getThreadSnapshot"] = (threadId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const projection = yield* getThreadProjection(threadId);
             const rows = yield* sql<{ readonly snapshot_sequence: number | null }>`
@@ -6897,8 +6881,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       readTimelineIndex(threadId, new Set()).pipe(Effect.map((index) => index.visible)),
     );
     const getTimelinePage: ProjectionStoreV2Shape["getTimelinePage"] = (threadId, options) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const local =
               Number.isSafeInteger(options.limit) &&
@@ -7122,8 +7105,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       threadId,
       options,
     ) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const anchorTarget =
               options.anchorItemId !== undefined
@@ -7689,8 +7671,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
       });
 
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
-      sql
-        .withTransaction(
+      NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             // Settlement needs activity timestamps, not item counts, run history,
             // provider sessions or inherited fork rows. Reject parked and busy

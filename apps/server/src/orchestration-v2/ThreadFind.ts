@@ -12,6 +12,7 @@ import {
   searchableMessageSegments,
   searchablePlanSegments,
 } from "@t3tools/shared/paletteSearch";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -342,7 +343,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       }
       return { payloads, sequence, cacheKey, sourceThreadIds };
     },
-    sql.withTransaction,
+    NodeSqliteClient.withReadSnapshot(sql),
     (effect, input) =>
       effect.pipe(
         Effect.mapError((cause) =>

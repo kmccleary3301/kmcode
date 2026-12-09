@@ -9,6 +9,7 @@ import {
   type OrchestrationProjectShell,
   type OrchestrationV2ProjectedTurnItem,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -119,7 +120,7 @@ export const layer = HttpApiBuilder.group(
 
     const loadShellSnapshot = Effect.fn("http.orchestration.loadShellSnapshot")(
       function* (options: { readonly compactShell: boolean; readonly compactIds: boolean }) {
-        const base = yield* sql.withTransaction(
+        const base = yield* NodeSqliteClient.withReadSnapshot(sql)(
           Effect.gen(function* () {
             const threads = yield* threadManagement.getShellSnapshot({ location: "active" });
             return buildActiveShellSnapshot({

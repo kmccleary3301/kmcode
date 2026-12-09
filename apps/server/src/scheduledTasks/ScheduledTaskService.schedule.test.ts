@@ -16,6 +16,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import { threadLaunchResult } from "./ScheduledTaskService.testFixtures.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -146,10 +147,54 @@ it.effect("routes bound scheduled runs through automatic thread admission", () =
 
       yield* service.runNow({ id: task.id });
 
-      expect(yield* Ref.get(sent)).toMatchObject({
+      const sentInput = yield* Ref.get(sent);
+      expect(sentInput).toMatchObject({
         mode: "auto",
         scheduledTaskId: task.id,
         text: "Review the latest changes.",
+      });
+      // Bound schedules must not pass their snapshotted modelSelection, or they
+      // would revert threads whose model was switched after the task was created.
+      expect(sentInput?.modelSelection).toBeUndefined();
+      expect("modelSelection" in (sentInput ?? {})).toBe(false);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("passes the configured modelSelection when launching unbound tasks", () =>
+  Effect.gen(function* () {
+    const launched = yield* Ref.make<ThreadLaunchService.ThreadLaunchInput | null>(null);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      Scheduler.layer,
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        launch: (input) => Ref.set(launched, input).pipe(Effect.as(threadLaunchResult)),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* decodeUpsertInput({
+          id: "scheduled-task:unbound-model",
+          title: "Unbound automation",
+          prompt: "Audit the repository.",
+          enabled: true,
+          schedule: { type: "interval", everyMs: 60_000 },
+          projectId: "project-scheduled-unbound",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+
+      yield* service.runNow({ id: task.id });
+
+      expect((yield* Ref.get(launched))?.modelSelection).toEqual({
+        instanceId: "codex",
+        model: "gpt-5.4",
       });
     }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),

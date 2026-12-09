@@ -1603,6 +1603,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (queuedRun === undefined) {
         return;
       }
+      // Runs queued without an explicit modelSelection (e.g. bound scheduled tasks,
+      // notifications, automatic sends) follow the thread's current model at start time
+      // so switching models while queued never reverts the thread back.
+      const effectiveModelSelection =
+        queuedRun.followThreadModelSelection === true
+          ? projection.thread.modelSelection
+          : queuedRun.modelSelection;
+      const effectiveProviderInstanceId = effectiveModelSelection.instanceId;
       // A provider that just failed will likely fail the next message too.
       // Hold the queue so the user decides when to resume it. Validation
       // failures (setup, unsupported handoff) belong to that message alone,
@@ -1618,7 +1626,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         failure !== null &&
         failure.class !== "validation_error" &&
         failure.code !== UNSETTLED_RUN_FAILURE_CODE &&
-        failedRun?.providerInstanceId === queuedRun.providerInstanceId
+        failedRun?.providerInstanceId === effectiveProviderInstanceId
       ) {
         const now = yield* DateTime.now;
         yield* writeSystemEvents(
@@ -1659,7 +1667,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           candidate.runId === queuedRun.id &&
           candidate.messageId === queuedRun.userMessageId,
       );
-      const queuedProviderThread = projection.providerThreads.find(
+      const storedQueuedProviderThread = projection.providerThreads.find(
         (candidate) => candidate.id === providerThreadId,
       );
       const storedCheckpointScope = projection.checkpointScopes.find(
@@ -1669,7 +1677,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         rootNode === undefined ||
         attempt === undefined ||
         queuedMessage === undefined ||
-        queuedProviderThread === undefined ||
+        storedQueuedProviderThread === undefined ||
         (rootNode.checkpointScopeId !== null && storedCheckpointScope === undefined)
       ) {
         return yield* new OrchestratorDispatchError({
@@ -1683,7 +1691,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const now = yield* DateTime.now;
       const selectionChanged = !modelSelectionsEqual(
         projection.thread.modelSelection,
-        queuedRun.modelSelection,
+        effectiveModelSelection,
       );
       const activeProviderThreadBeforeSwitch = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
@@ -1692,9 +1700,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // reads the whole history before planning the handoff.
       if (
         (activeProviderThreadBeforeSwitch !== undefined &&
-          activeProviderThreadBeforeSwitch.providerInstanceId !== queuedRun.providerInstanceId) ||
+          activeProviderThreadBeforeSwitch.providerInstanceId !== effectiveProviderInstanceId) ||
         (selectionChanged &&
-          projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
+          projection.thread.modelSelection.instanceId !== effectiveProviderInstanceId)
       ) {
         projection = yield* readCommandProjection(
           threadId,
@@ -1702,23 +1710,77 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           dispatchProviderThreadFilter,
         );
       }
-      const switchPlan = selectionChanged
-        ? yield* providerSwitchService
-            .plan({ projection, targetModelSelection: queuedRun.modelSelection })
-            .pipe(
-              Effect.mapError(
-                (cause) =>
-                  new OrchestratorDispatchError({
-                    commandId,
-                    commandType: "message.dispatch",
-                    cause,
-                  }),
-              ),
-            )
-        : null;
       const activeProviderThread = projection.providerThreads.find(
         (candidate) => candidate.id === projection.thread.activeProviderThreadId,
       );
+      const providerInstanceDiffersFromActive =
+        activeProviderThread !== undefined &&
+        activeProviderThread.providerInstanceId !== effectiveProviderInstanceId;
+      const switchPlan =
+        selectionChanged || providerInstanceDiffersFromActive
+          ? yield* providerSwitchService
+              .plan({
+                projection: providerInstanceDiffersFromActive
+                  ? {
+                      ...projection,
+                      thread: {
+                        ...projection.thread,
+                        modelSelection: {
+                          ...projection.thread.modelSelection,
+                          instanceId: activeProviderThread.providerInstanceId,
+                        },
+                      },
+                    }
+                  : projection,
+                targetModelSelection: effectiveModelSelection,
+              })
+              .pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestratorDispatchError({
+                      commandId,
+                      commandType: "message.dispatch",
+                      cause,
+                    }),
+                ),
+              )
+          : null;
+      const targetAdapter = yield* providerAdapters.get(effectiveProviderInstanceId).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestratorDispatchError({
+              commandId,
+              commandType: "message.dispatch",
+              cause,
+            }),
+        ),
+      );
+      const queuedProviderThread: OrchestrationV2ProviderThread =
+        effectiveProviderInstanceId === storedQueuedProviderThread.providerInstanceId
+          ? storedQueuedProviderThread
+          : ((activeProviderThread?.providerInstanceId === effectiveProviderInstanceId
+              ? activeProviderThread
+              : undefined) ??
+            rootProviderThreadsForProvider(projection, effectiveProviderInstanceId)[0] ?? {
+              id: idAllocator.derive.providerThread({
+                driver: targetAdapter.driver,
+                nativeThreadId: `pending:${queuedRun.id}`,
+              }),
+              driver: targetAdapter.driver,
+              providerInstanceId: effectiveProviderInstanceId,
+              providerSessionId: null,
+              appThreadId: threadId,
+              ownerNodeId: null,
+              nativeThreadRef: null,
+              nativeConversationHeadRef: null,
+              status: "not_loaded",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+            });
       const canResumeAcrossInstances =
         switchPlan?.instanceChanged === true &&
         switchPlan.transition.type === "restart_and_resume" &&
@@ -1733,16 +1795,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               nativeMetadata: activeProviderThread.nativeMetadata,
             }
           : queuedProviderThread;
-      const targetAdapter = yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestratorDispatchError({
-              commandId,
-              commandType: "message.dispatch",
-              cause,
-            }),
-        ),
-      );
       const targetCapabilities = yield* targetAdapter.getCapabilities().pipe(
         Effect.mapError(
           (cause) =>
@@ -1762,7 +1814,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const coveredRuns =
         canResumeAcrossInstances ||
         latestHandoffRun === undefined ||
-        latestHandoffRun.providerInstanceId === queuedRun.providerInstanceId
+        latestHandoffRun.providerInstanceId === effectiveProviderInstanceId
           ? []
           : projection.runs.filter(
               (run) =>
@@ -1801,7 +1853,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         yield* commandPolicy.ensureContextHandoff({
           commandId,
           threadId,
-          providerInstanceId: queuedRun.providerInstanceId,
+          providerInstanceId: effectiveProviderInstanceId,
           capabilities: targetCapabilities,
           strategy: needsFullContext ? "full_thread_summary" : "delta_context",
         });
@@ -1823,7 +1875,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 ),
                 toProviderThreadId: queuedProviderThread.id,
                 fromProviderInstanceId: latestHandoffRun.providerInstanceId,
-                toProviderInstanceId: queuedRun.providerInstanceId,
+                toProviderInstanceId: effectiveProviderInstanceId,
                 coveredRunOrdinals: {
                   from: coveredRuns[0]!.ordinal,
                   to: coveredRuns.at(-1)!.ordinal,
@@ -1858,7 +1910,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 threadId,
                 targetRunId: queuedRun.id,
                 toProviderThreadId: queuedProviderThread.id,
-                toProviderInstanceId: queuedRun.providerInstanceId,
+                toProviderInstanceId: effectiveProviderInstanceId,
                 items: legacyImportItems,
                 createdAt: now,
               })
@@ -1874,10 +1926,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               )
           : null;
       const activeHandoff = handoff ?? legacyImportRecoveryHandoff;
+      const reusableCheckpointScope =
+        storedCheckpointScope !== undefined &&
+        storedCheckpointScope.providerThreadId === queuedProviderThread.id
+          ? storedCheckpointScope
+          : undefined;
       const checkpointScope =
-        storedCheckpointScope ??
+        reusableCheckpointScope ??
         (yield* runtimePolicy
-          .resolve({ thread: projection.thread, modelSelection: queuedRun.modelSelection })
+          .resolve({ thread: projection.thread, modelSelection: effectiveModelSelection })
           .pipe(
             Effect.flatMap((resolvedRuntimePolicy) =>
               checkpointService.prepareRootRunScope({
@@ -1904,14 +1961,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         !switchPlan?.releaseProviderSessionIds.includes(queuedProviderThread.providerSessionId)
           ? queuedProviderThread.providerSessionId
           : null) ??
-        (yield* providerAdapters.get(queuedRun.providerInstanceId).pipe(
-          Effect.flatMap((adapter) =>
-            providerSessionIdFor({
-              adapter,
-              providerInstanceId: queuedRun.providerInstanceId,
-              threadId,
-            }),
-          ),
+        (yield* providerSessionIdFor({
+          adapter: targetAdapter,
+          providerInstanceId: effectiveProviderInstanceId,
+          threadId,
+        }).pipe(
           Effect.mapError(
             (cause) =>
               new OrchestratorDispatchError({
@@ -1935,6 +1989,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       };
       const startingRun: OrchestrationV2Run = {
         ...queuedRun,
+        providerInstanceId: effectiveProviderInstanceId,
+        modelSelection: effectiveModelSelection,
+        providerThreadId: queuedProviderThread.id,
         status: "starting",
         queuePosition: null,
         startedAt: null,
@@ -1972,6 +2029,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? {}
             : { senderThreadId: queuedMessage.senderThreadId }),
         }),
+        providerThreadId: queuedProviderThread.id,
         inputIntent: "queued_turn",
         status: "completed",
         startedAt: now,
@@ -2006,7 +2064,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               fromProviderInstanceIds: Array.from(
                 new Set(coveredRuns.map((run) => run.providerInstanceId)),
               ),
-              toProviderInstanceId: queuedRun.providerInstanceId,
+              toProviderInstanceId: effectiveProviderInstanceId,
               fromModelSelections: Array.from(
                 new Map(
                   coveredRuns.map((run) => [
@@ -2015,19 +2073,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ]),
                 ).values(),
               ),
-              toModel: queuedRun.modelSelection.model,
+              toModel: effectiveModelSelection.model,
               strategy: activeHandoff.strategy,
               summary: activeHandoff.summaryText,
             };
       const checkpointEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
-        storedCheckpointScope === undefined
+        reusableCheckpointScope === undefined
           ? [
               {
                 type: "checkpoint-scope.created",
                 threadId,
                 runId: queuedRun.id,
                 nodeId: rootNode.id,
-                providerInstanceId: queuedRun.providerInstanceId,
+                providerInstanceId: effectiveProviderInstanceId,
                 occurredAt: now,
                 payload: checkpointScope,
               },
@@ -2036,9 +2094,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 threadId,
                 runId: queuedRun.id,
                 nodeId: rootNode.id,
-                providerInstanceId: queuedRun.providerInstanceId,
+                providerInstanceId: effectiveProviderInstanceId,
                 occurredAt: now,
-                payload: { ...rootNode, checkpointScopeId: checkpointScope.id },
+                payload: {
+                  ...rootNode,
+                  providerThreadId: queuedProviderThread.id,
+                  checkpointScopeId: checkpointScope.id,
+                },
+              },
+            ]
+          : [];
+      const retargetedAttemptEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> =
+        attempt.providerInstanceId !== effectiveProviderInstanceId ||
+        attempt.providerThreadId !== queuedProviderThread.id
+          ? [
+              {
+                type: "run-attempt.updated",
+                threadId,
+                runId: queuedRun.id,
+                nodeId: rootNodeId,
+                providerInstanceId: effectiveProviderInstanceId,
+                occurredAt: now,
+                payload: {
+                  ...attempt,
+                  providerInstanceId: effectiveProviderInstanceId,
+                  providerThreadId: queuedProviderThread.id,
+                },
               },
             ]
           : [];
@@ -2054,16 +2135,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ? [
                 {
                   type:
-                    queuedRun.providerInstanceId === projection.thread.providerInstanceId
+                    effectiveProviderInstanceId === projection.thread.providerInstanceId
                       ? ("thread.model-selection-updated" as const)
                       : ("thread.provider-switched" as const),
                   threadId,
-                  providerInstanceId: queuedRun.providerInstanceId,
+                  providerInstanceId: effectiveProviderInstanceId,
                   occurredAt: now,
                   payload: {
                     ...projection.thread,
-                    providerInstanceId: queuedRun.providerInstanceId,
-                    modelSelection: queuedRun.modelSelection,
+                    providerInstanceId: effectiveProviderInstanceId,
+                    modelSelection: effectiveModelSelection,
                     updatedAt: now,
                   },
                 },
@@ -2076,7 +2157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   type: "context-transfer.created" as const,
                   threadId,
                   runId: queuedRun.id,
-                  providerInstanceId: queuedRun.providerInstanceId,
+                  providerInstanceId: effectiveProviderInstanceId,
                   occurredAt: now,
                   payload: {
                     id: transferId,
@@ -2089,7 +2170,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         ? null
                         : contextSourcePointForRun(projection, targetLastCompletedRun),
                     sourceProviderInstanceId: latestHandoffRun.providerInstanceId,
-                    targetProviderInstanceId: queuedRun.providerInstanceId,
+                    targetProviderInstanceId: effectiveProviderInstanceId,
                     targetRunId: queuedRun.id,
                     status: "consumed" as const,
                     resolution: {
@@ -2109,7 +2190,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   type: "context-handoff.updated" as const,
                   threadId,
                   runId: queuedRun.id,
-                  providerInstanceId: queuedRun.providerInstanceId,
+                  providerInstanceId: effectiveProviderInstanceId,
                   occurredAt: now,
                   payload: handoff,
                 },
@@ -2121,7 +2202,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   type: "context-handoff.updated" as const,
                   threadId,
                   runId: queuedRun.id,
-                  providerInstanceId: queuedRun.providerInstanceId,
+                  providerInstanceId: effectiveProviderInstanceId,
                   occurredAt: now,
                   payload: legacyImportRecoveryHandoff,
                 },
@@ -2134,7 +2215,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   threadId,
                   runId: queuedRun.id,
                   nodeId: rootNodeId,
-                  providerInstanceId: queuedRun.providerInstanceId,
+                  providerInstanceId: effectiveProviderInstanceId,
                   occurredAt: now,
                   payload: handoffTurnItem,
                 },
@@ -2152,10 +2233,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             },
           })),
           ...checkpointEvents,
+          ...retargetedAttemptEvents,
           {
             type: "provider-thread.updated",
             threadId,
-            providerInstanceId: queuedRun.providerInstanceId,
+            providerInstanceId: effectiveProviderInstanceId,
             occurredAt: now,
             payload: providerThread,
           },
@@ -2164,7 +2246,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId,
             runId: queuedRun.id,
             nodeId: rootNodeId,
-            providerInstanceId: queuedRun.providerInstanceId,
+            providerInstanceId: effectiveProviderInstanceId,
             occurredAt: now,
             payload: notificationTurnItem(
               userTurnItem,
@@ -2177,7 +2259,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId,
             runId: queuedRun.id,
             nodeId: rootNodeId,
-            providerInstanceId: queuedRun.providerInstanceId,
+            providerInstanceId: effectiveProviderInstanceId,
             occurredAt: now,
             payload: startingRun,
           },
@@ -6093,10 +6175,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         const ordinal = nextRunOrdinal(projection);
         const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
+        const followThreadModelSelection =
+          command.modelSelection === undefined && steerOnStartOfAttemptId === undefined;
+        const queuedModelSelection = followThreadModelSelection
+          ? (queuedRunsInDeliveryOrder(projection).at(-1)?.modelSelection ?? modelSelection)
+          : modelSelection;
         const targetProviderThread =
-          modelSelection.instanceId === queueProviderThread.providerInstanceId
+          queuedModelSelection.instanceId === queueProviderThread.providerInstanceId
             ? queueProviderThread
-            : rootProviderThreadsForProvider(projection, modelSelection.instanceId)[0];
+            : rootProviderThreadsForProvider(projection, queuedModelSelection.instanceId)[0];
         const queueIsHeld = projection.runs.some(
           (candidate) => candidate.status === "queued" && candidate.queueHeld === true,
         );
@@ -6107,7 +6194,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           command.creationSource === "provider" &&
           !(yield* stopReachedRun(command, command.threadId, activeRun.id));
         const queuedAdapter = yield* providerAdapters
-          .get(modelSelection.instanceId)
+          .get(queuedModelSelection.instanceId)
           .pipe(mapDispatchError(command));
         const selectedProviderSession =
           targetProviderThread?.providerSessionId === null ||
@@ -6123,7 +6210,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           commandPolicy.ensureQueuedMessages({
             commandId: command.commandId,
             threadId: command.threadId,
-            providerInstanceId: modelSelection.instanceId,
+            providerInstanceId: queuedModelSelection.instanceId,
             capabilities: queuedCapabilities,
           }),
         );
@@ -6133,7 +6220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             nativeThreadId: `pending:${runId}`,
           }),
           driver: queuedAdapter.driver,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           providerSessionId: null,
           appThreadId: command.threadId,
           ownerNodeId: null,
@@ -6152,36 +6239,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const checkpointScope =
           activeRun.status === "preparing"
             ? null
-            : yield* runtimePolicy.resolve({ thread: projection.thread, modelSelection }).pipe(
-                Effect.flatMap((resolvedRuntimePolicy) =>
-                  checkpointService.prepareRootRunScope({
-                    threadId: command.threadId,
-                    runId,
-                    rootNodeId,
-                    providerThreadId: queuedProviderThread.id,
-                    cwd:
-                      resolvedRuntimePolicy.cwd ??
-                      selectedProviderSession?.cwd ??
-                      projection.thread.worktreePath ??
-                      process.cwd(),
-                    createdAt: now,
-                  }),
-                ),
-                Effect.mapError(
-                  (cause) =>
-                    new OrchestratorDispatchError({
-                      commandId: command.commandId,
-                      commandType: command.type,
-                      cause,
+            : yield* runtimePolicy
+                .resolve({ thread: projection.thread, modelSelection: queuedModelSelection })
+                .pipe(
+                  Effect.flatMap((resolvedRuntimePolicy) =>
+                    checkpointService.prepareRootRunScope({
+                      threadId: command.threadId,
+                      runId,
+                      rootNodeId,
+                      providerThreadId: queuedProviderThread.id,
+                      cwd:
+                        resolvedRuntimePolicy.cwd ??
+                        selectedProviderSession?.cwd ??
+                        projection.thread.worktreePath ??
+                        process.cwd(),
+                      createdAt: now,
                     }),
-                ),
-              );
+                  ),
+                  Effect.mapError(
+                    (cause) =>
+                      new OrchestratorDispatchError({
+                        commandId: command.commandId,
+                        commandType: command.type,
+                        cause,
+                      }),
+                  ),
+                );
         const run: OrchestrationV2Run = {
           id: runId,
           threadId: command.threadId,
           ordinal,
-          providerInstanceId: modelSelection.instanceId,
-          modelSelection,
+          providerInstanceId: queuedModelSelection.instanceId,
+          modelSelection: queuedModelSelection,
           providerThreadId: queuedProviderThread.id,
           userMessageId: command.messageId,
           ...(isClearContextCommand(command.text) ? { freshContext: true } : {}),
@@ -6193,6 +6282,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             command.notification !== undefined ||
             delegatedCompletion !== undefined ||
             command.scheduledTaskId !== undefined,
+          ...(followThreadModelSelection ? { followThreadModelSelection: true } : {}),
           ...(queueIsHeld && !wakeSkipsHold ? { queueHeld: true } : {}),
           queuePosition:
             Math.max(
@@ -6220,7 +6310,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           runId,
           attemptOrdinal: 1,
           rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           providerThreadId: queuedProviderThread.id,
           providerTurnId: null,
           reason: "initial",
@@ -6273,7 +6363,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           yield* emitEvent({
             type: "provider-thread.updated",
             threadId: command.threadId,
-            providerInstanceId: modelSelection.instanceId,
+            providerInstanceId: queuedModelSelection.instanceId,
             occurredAt: now,
             payload: queuedProviderThread,
           });
@@ -6283,7 +6373,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           runId,
           nodeId: rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           occurredAt: now,
           payload: run,
         });
@@ -6293,7 +6383,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           runId,
           nodeId: rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           occurredAt: now,
           payload: attempt,
         });
@@ -6302,7 +6392,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           runId,
           nodeId: rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           occurredAt: now,
           payload: rootNode,
         });
@@ -6312,7 +6402,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             runId,
             nodeId: rootNodeId,
-            providerInstanceId: modelSelection.instanceId,
+            providerInstanceId: queuedModelSelection.instanceId,
             occurredAt: now,
             payload: yield* checkpointService.ensureScope(checkpointScope).pipe(
               Effect.mapError(
@@ -6331,7 +6421,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           runId,
           nodeId: rootNodeId,
-          providerInstanceId: modelSelection.instanceId,
+          providerInstanceId: queuedModelSelection.instanceId,
           occurredAt: now,
           payload: message,
         });
@@ -6344,7 +6434,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             threadId: command.threadId,
             runId,
             nodeId: rootNodeId,
-            providerInstanceId: modelSelection.instanceId,
+            providerInstanceId: queuedModelSelection.instanceId,
             occurredAt: now,
             payload: {
               ...existingItem,

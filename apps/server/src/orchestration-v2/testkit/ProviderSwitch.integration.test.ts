@@ -3666,4 +3666,261 @@ describe("orchestration v2 provider switching", () => {
       }),
     ),
   );
+
+  it.live(
+    "keeps queued unspecified-model runs on the thread's updated model after a mid-run model switch",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* checkpointWorkspace("queued-follow-thread-model-switch");
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              driver: CODEX_DRIVER,
+              capabilities: CodexProviderCapabilitiesV2,
+              modelSelection: CODEX_MODEL_SELECTION,
+              responseByRunOrdinal: { 1: "Codex active response" },
+              capturedTurns,
+              holdFirstTurn: started,
+              releaseFirstTurn: release,
+            }),
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: { 2: "Claude queued response" },
+              capturedTurns,
+            }),
+          ]);
+          const targetThreadId = ThreadId.make("thread:queued-follow-thread-model-switch");
+          const projection = yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:queued-follow-switch:create"),
+              threadId: targetThreadId,
+              projectId: ProjectId.make("project:queued-follow-switch"),
+              title: "Queued follow thread model switch",
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: cwd,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:queued-follow-switch:run1"),
+              threadId: targetThreadId,
+              messageId: MessageId.make("message:queued-follow-switch:run1"),
+              text: "First prompt on Codex",
+              attachments: [],
+              modelSelection: CODEX_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* Deferred.await(started);
+            yield* worker.drain();
+            // Queue an unspecified-model run (like a bound scheduled task) while Codex is active.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make("command:queued-follow-switch:run2"),
+              threadId: targetThreadId,
+              messageId: MessageId.make("message:queued-follow-switch:run2"),
+              text: "Scheduled check-in",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              deliveryIntent: "auto",
+            });
+            // Switch the thread's model to Claude while run 1 is still active and run 2 is queued.
+            yield* orchestrator.dispatch({
+              type: "thread.model-selection.set",
+              commandId: CommandId.make("command:queued-follow-switch:switch"),
+              threadId: targetThreadId,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+            });
+            yield* Deferred.succeed(release, undefined);
+            yield* waitForIdle(targetThreadId);
+            return yield* orchestrator.getThreadProjection(targetThreadId);
+          }).pipe(
+            Effect.provide(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: "queued-follow-thread-model-switch",
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: {
+                      type: "readOnly",
+                      access: { type: "fullAccess" },
+                      networkAccess: false,
+                    },
+                  },
+                },
+                layerRegistry,
+              ),
+            ),
+          );
+
+          assert.equal(projection.thread.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+          assert.deepEqual(projection.thread.modelSelection, CLAUDE_MODEL_SELECTION);
+          assert.equal(projection.runs[0]?.providerInstanceId, CODEX_MODEL_SELECTION.instanceId);
+          assert.equal(projection.runs[1]?.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+          assert.deepEqual(projection.runs[1]?.modelSelection, CLAUDE_MODEL_SELECTION);
+          const turns = yield* Ref.get(capturedTurns);
+          assert.deepEqual(
+            turns.map((turn) => turn.driver),
+            [CODEX_DRIVER, CLAUDE_DRIVER],
+          );
+          assert.equal(turns[0]?.text, "First prompt on Codex");
+          assert.include(turns[1]?.text ?? "", "Context handoff");
+          assert.include(turns[1]?.text ?? "", "Scheduled check-in");
+        }),
+      ),
+  );
+
+  it.live(
+    "keeps queued unspecified-model runs on the model selected by an earlier queued run",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const cwd = yield* checkpointWorkspace("queued-follow-earlier-queued-switch");
+          const capturedTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+          const started = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
+            makeTestAdapter({
+              instanceId: CODEX_MODEL_SELECTION.instanceId,
+              driver: CODEX_DRIVER,
+              capabilities: CodexProviderCapabilitiesV2,
+              modelSelection: CODEX_MODEL_SELECTION,
+              responseByRunOrdinal: { 1: "Codex active response" },
+              capturedTurns,
+              holdFirstTurn: started,
+              releaseFirstTurn: release,
+            }),
+            makeTestAdapter({
+              instanceId: CLAUDE_MODEL_SELECTION.instanceId,
+              driver: CLAUDE_DRIVER,
+              capabilities: ClaudeProviderCapabilitiesV2,
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              responseByRunOrdinal: {
+                2: "Claude explicit queued response",
+                3: "Claude scheduled response",
+              },
+              capturedTurns,
+            }),
+          ]);
+          const targetThreadId = ThreadId.make("thread:queued-follow-earlier-queued-switch");
+          const projection = yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:queued-follow-earlier:create"),
+              threadId: targetThreadId,
+              projectId: ProjectId.make("project:queued-follow-earlier"),
+              title: "Queued follow earlier queued switch",
+              modelSelection: CODEX_MODEL_SELECTION,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: cwd,
+            });
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:queued-follow-earlier:run1"),
+              threadId: targetThreadId,
+              messageId: MessageId.make("message:queued-follow-earlier:run1"),
+              text: "First prompt on Codex",
+              attachments: [],
+              modelSelection: CODEX_MODEL_SELECTION,
+              dispatchMode: { type: "start_immediately" },
+            });
+            yield* Deferred.await(started);
+            yield* worker.drain();
+            // User queues a switch to Claude behind the active Codex run.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "user",
+              creationSource: "web",
+              commandId: CommandId.make("command:queued-follow-earlier:run2"),
+              threadId: targetThreadId,
+              messageId: MessageId.make("message:queued-follow-earlier:run2"),
+              text: "Switch to Claude next",
+              attachments: [],
+              modelSelection: CLAUDE_MODEL_SELECTION,
+              dispatchMode: { type: "queue_after_active" },
+            });
+            // Bound scheduled task fires without an explicit modelSelection and queues behind run 2.
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              createdBy: "agent",
+              creationSource: "mcp",
+              commandId: CommandId.make("command:queued-follow-earlier:run3"),
+              threadId: targetThreadId,
+              messageId: MessageId.make("message:queued-follow-earlier:run3"),
+              text: "Scheduled check-in",
+              attachments: [],
+              dispatchMode: { type: "queue_after_active" },
+              deliveryIntent: "auto",
+            });
+            yield* Deferred.succeed(release, undefined);
+            yield* waitForIdle(targetThreadId);
+            return yield* orchestrator.getThreadProjection(targetThreadId);
+          }).pipe(
+            Effect.provide(
+              ProviderReplayHarness.layerWithRegistry(
+                {
+                  name: "queued-follow-earlier-queued-switch",
+                  runtimePolicyOverride: {
+                    cwd,
+                    approvalPolicy: "never",
+                    sandboxPolicy: {
+                      type: "readOnly",
+                      access: { type: "fullAccess" },
+                      networkAccess: false,
+                    },
+                  },
+                },
+                layerRegistry,
+              ),
+            ),
+          );
+
+          assert.equal(projection.thread.providerInstanceId, CLAUDE_MODEL_SELECTION.instanceId);
+          assert.deepEqual(projection.thread.modelSelection, CLAUDE_MODEL_SELECTION);
+          assert.deepEqual(
+            projection.runs.map((run) => run.providerInstanceId),
+            [
+              CODEX_MODEL_SELECTION.instanceId,
+              CLAUDE_MODEL_SELECTION.instanceId,
+              CLAUDE_MODEL_SELECTION.instanceId,
+            ],
+          );
+          const turns = yield* Ref.get(capturedTurns);
+          assert.deepEqual(
+            turns.map((turn) => turn.driver),
+            [CODEX_DRIVER, CLAUDE_DRIVER, CLAUDE_DRIVER],
+          );
+          assert.equal(turns[0]?.text, "First prompt on Codex");
+          assert.include(turns[1]?.text ?? "", "Context handoff");
+          assert.include(turns[1]?.text ?? "", "Switch to Claude next");
+          assert.equal(turns[2]?.text, "Scheduled check-in");
+        }),
+      ),
+  );
 });

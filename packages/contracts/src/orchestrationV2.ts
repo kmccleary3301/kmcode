@@ -733,6 +733,8 @@ export const OrchestrationV2Run = Schema.Struct({
   automaticDelivery: Schema.optional(Schema.Boolean),
   /** Starts a fresh provider session at this run's history boundary. */
   freshContext: Schema.optional(Schema.Boolean),
+  /** Queued without an explicit modelSelection; follow the thread's current model when starting. */
+  followThreadModelSelection: Schema.optional(Schema.Boolean),
   requestedAt: Schema.DateTimeUtc,
   startedAt: Schema.NullOr(Schema.DateTimeUtc),
   completedAt: Schema.NullOr(Schema.DateTimeUtc),

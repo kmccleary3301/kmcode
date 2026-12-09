@@ -21,6 +21,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import { threadManagementSendResult } from "./ScheduledTaskService.testFixtures.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -941,4 +942,41 @@ it.effect("counts each handled request by what happened to it", () =>
       assert.equal((yield* deliveriesCounted("duplicate", "relay")) - before.duplicate, 1);
     }),
   ),
+);
+
+it.effect("bound webhook tasks continue the thread without overriding its current model", () =>
+  Effect.gen(function* () {
+    const sent = yield* Queue.unbounded<ThreadManagementService.ThreadManagementSendInput>();
+    const layerDependencies = Layer.mergeAll(
+      NodePlatformCrypto.layer,
+      Scheduler.layer,
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({
+        sendToThread: (input) =>
+          Queue.offer(sent, input).pipe(Effect.as(threadManagementSendResult)),
+      }),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+      Layer.succeed(
+        ScheduledTaskService.ScheduledTaskWebhookOrigin,
+        Effect.succeed({ relayHookBaseUrl: null }),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const { task } = yield* service.upsert(
+        yield* webhookTaskInput({
+          id: "scheduled-task:bound-hook",
+          threadId: "thread-bound-hook",
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+        }),
+      );
+      const result = yield* service.triggerWebhook(requestFor(task));
+      assert.equal(result._tag, "accepted");
+      const dispatched = yield* Queue.take(sent);
+      assert.equal(dispatched.threadId, "thread-bound-hook");
+      assert.equal(dispatched.mode, "auto");
+      assert.isUndefined(dispatched.modelSelection);
+      assert.isFalse("modelSelection" in dispatched);
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

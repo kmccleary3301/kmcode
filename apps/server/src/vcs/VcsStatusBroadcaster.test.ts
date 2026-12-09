@@ -1453,4 +1453,127 @@ describe("VcsStatusBroadcaster", () => {
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped, Effect.provide(layerTest));
   });
+
+  it.effect("refreshStatus skips duplicate localStatus when remote divergence did not change", () => {
+    const currentRemoteStatus: VcsStatusRemoteResult | null = baseRemoteStatus;
+    const state = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+    const layerTest = layerTestFor(state);
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      // Prime cached remote status with the same divergence counts.
+      yield* broadcaster.refreshStatus("/repo");
+      state.localStatusCalls = 0;
+      state.remoteStatusCalls = 0;
+
+      const result = yield* broadcaster.refreshStatus("/repo");
+      assert.equal(result.refName, baseLocalStatus.refName);
+      assert.equal(state.remoteStatusCalls, 1);
+      assert.equal(state.localStatusCalls, 1);
+    }).pipe(Effect.provide(layerTest));
+  });
+
+  it.effect("refreshStatus short-circuits remote checks for non-repository folders", () => {
+    const currentRemoteStatus: VcsStatusRemoteResult | null = baseRemoteStatus;
+    const state = {
+      currentLocalStatus: {
+        ...baseLocalStatus,
+        isRepo: false,
+        refName: null,
+      },
+      currentRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+    const layerTest = layerTestFor(state);
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const result = yield* broadcaster.refreshStatus("/not-a-repo");
+      assert.equal(result.isRepo, false);
+      assert.equal(state.localStatusCalls, 1);
+      assert.equal(state.remoteStatusCalls, 0);
+    }).pipe(Effect.provide(layerTest));
+  });
+
+  it.effect("refreshStatus coalesces queued overlapping callers for the same cwd", () => {
+    return Effect.gen(function* () {
+      const firstEntered = yield* Deferred.make<void>();
+      const releaseFirst = yield* Deferred.make<void>();
+      const localGate0 = yield* Deferred.make<void>();
+      const localGate1 = yield* Deferred.make<void>();
+      const localGate2 = yield* Deferred.make<void>();
+      const localGate3 = yield* Deferred.make<void>();
+      const localGates = [localGate0, localGate1, localGate2, localGate3];
+      let enteredOnce = false;
+      const beforeRemoteStatus: Effect.Effect<void> = Effect.suspend(() => {
+        if (!enteredOnce) {
+          enteredOnce = true;
+          return Deferred.succeed(firstEntered, undefined).pipe(
+            Effect.andThen(Deferred.await(releaseFirst)),
+          );
+        }
+        return Effect.void;
+      });
+      const currentRemoteStatus: VcsStatusRemoteResult | null = baseRemoteStatus;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        beforeRemoteStatus,
+        beforeLocalStatus: Effect.suspend(() => {
+          const gate = localGates[state.localStatusCalls - 1];
+          return gate ? Deferred.succeed(gate, undefined).pipe(Effect.asVoid) : Effect.void;
+        }),
+      };
+      const layerTest = layerTestFor(state);
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const first = yield* broadcaster
+          .refreshStatus("/repo")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(firstEntered);
+
+        const second = yield* broadcaster
+          .refreshStatus("/repo")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(localGate1);
+
+        const third = yield* broadcaster
+          .refreshStatus("/repo")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(localGate2);
+
+        const fourth = yield* broadcaster
+          .refreshStatus("/repo")
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(localGate3);
+        yield* Effect.yieldNow;
+
+        yield* Deferred.succeed(releaseFirst, undefined);
+        const results = yield* Effect.all([
+          Fiber.join(first),
+          Fiber.join(second),
+          Fiber.join(third),
+          Fiber.join(fourth),
+        ]);
+        assert.equal(results.length, 4);
+        // 1 initial refresh + 1 coalesced trailing refresh for all 3 queued callers (not 4).
+        assert.equal(state.remoteStatusCalls, 2);
+      }).pipe(Effect.provide(layerTest));
+    });
+  });
 });

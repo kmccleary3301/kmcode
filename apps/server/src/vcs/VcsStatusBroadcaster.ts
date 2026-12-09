@@ -530,8 +530,10 @@ export const make = Effect.gen(function* () {
     cwd: string,
     options?: Parameters<GitWorkflowService.GitWorkflowService["Service"]["remoteStatus"]>[1],
     invalidateCachedRemoteStatus = false,
+    knownBranch?: string | null,
   ) {
-    const branch = yield* workflow.currentBranch(cwd);
+    const branch =
+      knownBranch !== undefined ? knownBranch : yield* workflow.currentBranch(cwd);
     if (invalidateCachedRemoteStatus) yield* workflow.invalidateRemoteStatus(cwd);
     const value = yield* workflow.remoteStatus({ cwd }, options);
     const currentBranch = yield* workflow.currentBranch(cwd);
@@ -636,24 +638,76 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // Coalesce overlapping full refreshes per cwd: a refresh started after a caller arrived
+  // already reflects any local/remote change visible when that caller asked.
+  const fullRefreshRequests = new Map<string, number>();
+  const fullRefreshResults = new Map<
+    string,
+    { readonly startedAt: number; readonly status: VcsStatusResult }
+  >();
+  const FULL_REFRESH_CACHE_CAPACITY = 512;
+  const recordFullRefreshResult = (cwd: string, startedAt: number, status: VcsStatusResult) => {
+    fullRefreshResults.delete(cwd);
+    if (fullRefreshResults.size >= FULL_REFRESH_CACHE_CAPACITY) {
+      const oldest = fullRefreshResults.keys().next().value;
+      if (oldest !== undefined) fullRefreshResults.delete(oldest);
+    }
+    fullRefreshResults.set(cwd, { startedAt, status });
+  };
+
   const refreshStatus: VcsStatusBroadcaster["Service"]["refreshStatus"] = Effect.fn(
     "VcsStatusBroadcaster.refreshStatus",
   )(function* (rawCwd) {
     const cwd = yield* withFileSystem(normalizeCwd(rawCwd));
-    yield* refreshLocalStatusCore(cwd);
+    const requestedAt = (fullRefreshRequests.get(cwd) ?? 0) + 1;
+    fullRefreshRequests.set(cwd, requestedAt);
+    const initialLocal = yield* refreshLocalStatusCore(cwd);
+    if (!initialLocal.isRepo) {
+      yield* updateCachedRemoteStatus(cwd, null, { publish: true });
+      const nonRepoStatus = mergeGitStatusParts(initialLocal, null);
+      recordFullRefreshResult(cwd, requestedAt, nonRepoStatus);
+      return nonRepoStatus;
+    }
     return yield* withRemoteWriteLock(
       cwd,
       Effect.gen(function* () {
+        const shared = fullRefreshResults.get(cwd);
+        if (shared !== undefined && shared.startedAt >= requestedAt) {
+          return shared.status;
+        }
+        const startedAt = fullRefreshRequests.get(cwd) ?? requestedAt;
+        const previousRemote = (yield* getCachedStatus(cwd))?.remote?.value;
         const refreshUpstream = !Duration.isZero(yield* automaticFetchInterval);
-        yield* workflow.invalidateStatus(cwd);
-        const remoteRead = yield* readRemoteStatus(cwd, { refreshUpstream });
-        const local = yield* workflow.localStatus({ cwd });
-        yield* updateCachedLocalStatus(cwd, local, { publish: true });
+        yield* workflow.invalidateRemoteStatus(cwd);
+        const remoteRead = yield* readRemoteStatus(
+          cwd,
+          { refreshUpstream },
+          false,
+          initialLocal.refName,
+        );
         const pulled = refreshUpstream ? yield* maybeAutoPull(cwd, remoteRead, [rawCwd]) : null;
-        if (pulled !== null) return mergeGitStatusParts(pulled.local, pulled.remote);
+        if (pulled !== null) {
+          const pulledStatus = mergeGitStatusParts(pulled.local, pulled.remote);
+          recordFullRefreshResult(cwd, startedAt, pulledStatus);
+          return pulledStatus;
+        }
+        const remote = remoteRead?.value ?? null;
+        // Local status was already refreshed above; only reread it if upstream fetch moved
+        // divergence (which can change branchChanges base totals).
+        if (
+          remote !== null &&
+          (!previousRemote ||
+            previousRemote.aheadCount !== remote.aheadCount ||
+            previousRemote.behindCount !== remote.behindCount ||
+            previousRemote.aheadOfDefaultCount !== remote.aheadOfDefaultCount)
+        ) {
+          yield* refreshLocalStatusCore(cwd);
+        }
         yield* updateCachedRemoteStatus(cwd, remoteRead, { publish: true });
         const parts = yield* getStatusParts(cwd);
-        return mergeGitStatusParts(parts.local, parts.remote);
+        const result = mergeGitStatusParts(parts.local, parts.remote);
+        recordFullRefreshResult(cwd, startedAt, result);
+        return result;
       }),
     );
   });

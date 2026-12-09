@@ -1522,6 +1522,7 @@ export interface ChatComposerHandle {
   toggleModelPicker: () => void;
   openControl: (command: KeybindingCommand) => void;
   isModelPickerOpen: () => boolean;
+  isVoiceInputActive: () => boolean;
   /** True when a collapsed caret sits before everything in the draft, including when it is empty. */
   isCaretAtStart: () => boolean;
   compactContext: () => void;
@@ -3657,28 +3658,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // ------------------------------------------------------------------
   // Composer menu highlight sync
   // ------------------------------------------------------------------
+  // Never stamp the default top-row fallback into state, or stale kept results stick after a new search resolves.
   useEffect(() => {
-    if (!composerMenuOpen) {
+    const keepComposerHighlight =
+      composerMenuOpen &&
+      composerHighlightedItemId !== null &&
+      composerHighlightedSearchKey === composerMenuSearchKey &&
+      activeComposerMenuItem?.id === composerHighlightedItemId;
+    if (
+      !keepComposerHighlight &&
+      (composerHighlightedItemId !== null || composerHighlightedSearchKey !== null)
+    ) {
       setComposerHighlightedItemId(null);
       setComposerHighlightedSearchKey(null);
-      return;
     }
-    const nextActiveItemId = resolveComposerMenuActiveItemId({
-      items: composerMenuItems,
-      highlightedItemId: composerHighlightedItemId,
-      currentSearchKey: composerMenuSearchKey,
-      highlightedSearchKey: composerHighlightedSearchKey,
-    });
-    setComposerHighlightedItemId((existing) =>
-      existing === nextActiveItemId ? existing : nextActiveItemId,
-    );
-    setComposerHighlightedSearchKey((existing) =>
-      existing === composerMenuSearchKey ? existing : composerMenuSearchKey,
-    );
   }, [
+    activeComposerMenuItem,
     composerHighlightedItemId,
     composerHighlightedSearchKey,
-    composerMenuItems,
     composerMenuOpen,
     composerMenuSearchKey,
   ]);
@@ -4429,9 +4426,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const nudgeComposerMenuHighlight = useCallback(
     (key: "ArrowDown" | "ArrowUp") => {
       if (composerMenuItems.length === 0) return;
-      const highlightedIndex = composerMenuItems.findIndex(
-        (item) => item.id === composerHighlightedItemId,
-      );
+      const activeItemId = activeComposerMenuItem?.id ?? null;
+      const highlightedIndex = composerMenuItems.findIndex((item) => item.id === activeItemId);
       const normalizedIndex =
         highlightedIndex >= 0 ? highlightedIndex : key === "ArrowDown" ? -1 : 0;
       const offset = key === "ArrowDown" ? 1 : -1;
@@ -4439,8 +4435,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         (normalizedIndex + offset + composerMenuItems.length) % composerMenuItems.length;
       const nextItem = composerMenuItems[nextIndex];
       setComposerHighlightedItemId(nextItem?.id ?? null);
+      setComposerHighlightedSearchKey(composerMenuSearchKey);
     },
-    [composerHighlightedItemId, composerMenuItems],
+    [activeComposerMenuItem, composerMenuItems, composerMenuSearchKey],
   );
 
   const blurMobileComposerAfterSend = useCallback(() => {
@@ -4756,12 +4753,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (menuIsActive && (submissionIntent === null || submissionIntent === "foreground")) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
-      if (key === "ArrowDown" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowDown");
-        return true;
-      }
-      if (key === "ArrowUp" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowUp");
+      if (
+        (key === "ArrowDown" || key === "ArrowUp") &&
+        currentItems.length > 0 &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        nudgeComposerMenuHighlight(key);
         return true;
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {
@@ -6911,6 +6910,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       compactContext: compactThreadContext,
       isModelPickerOpen: () => isComposerModelPickerOpen,
+      isVoiceInputActive: () => appleSpeechInput.blocksSubmission,
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
@@ -7039,6 +7039,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       isEditingQueuedMessage,
       projectSelectionRequired,
       applyPromptReplacement,
+      appleSpeechInput.blocksSubmission,
       isComposerModelPickerOpen,
       openModelPicker,
       readComposerSnapshot,

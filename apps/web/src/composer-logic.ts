@@ -65,7 +65,12 @@ function composerRequiresModifier(
 }
 
 export function composerSubmissionIntentForKey(input: {
-  event: ShortcutEventLike & { isComposing?: boolean; keyCode?: number; repeat?: boolean };
+  event: ShortcutEventLike & {
+    code?: string;
+    isComposing?: boolean;
+    keyCode?: number;
+    repeat?: boolean;
+  };
   keybindings: ResolvedKeybindingsConfig;
   platform?: string;
   isMobileViewport: boolean;
@@ -75,12 +80,18 @@ export function composerSubmissionIntentForKey(input: {
   prompt?: string;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
-  if (input.isMobileViewport || event.isComposing || event.keyCode === 229 || event.repeat)
+  if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+  // A software keyboard's Enter has no physical key behind it, so its `code` is empty.
+  // Android resizes both viewports for the keyboard, which viewport checks miss.
+  const isSoftwareKeyboardEnter = input.isMobileViewport || event.code === "";
+  if (isSoftwareKeyboardEnter && event.key === "Enter" && !event.metaKey && !event.ctrlKey)
     return null;
+  if (input.isMobileViewport) return null;
   const command = resolveShortcutCommand(event, input.keybindings, {
     ...(input.platform === undefined ? {} : { platform: input.platform }),
     context: {
       composerFocus: true,
+      editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
     },
@@ -88,7 +99,15 @@ export function composerSubmissionIntentForKey(input: {
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
-  if (command !== null || event.key !== "Enter" || event.shiftKey || event.altKey) return null;
+  // ChatView consumes `thread.steerQueuedMessage` whenever a queued message exists,
+  // so reaching here means the queue is empty.
+  if (
+    (command !== null && command !== "thread.steerQueuedMessage") ||
+    event.key !== "Enter" ||
+    event.shiftKey ||
+    event.altKey
+  )
+    return null;
   if (
     composerRequiresModifier(input.sendShortcut, input.prompt ?? "") &&
     !event.metaKey &&

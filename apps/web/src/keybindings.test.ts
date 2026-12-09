@@ -1764,4 +1764,36 @@ describe("Usage shortcuts", () => {
       }),
     );
   });
+
+  it("binds ctrl+enter to thread.steerQueuedMessage across platforms and respects editable/composer context", () => {
+    const ctrlEnter = event({ key: "Enter", ctrlKey: true });
+    assert.strictEqual(
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { composerFocus: true, editableFocus: true },
+      }),
+      "thread.steerQueuedMessage",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+        context: { editableFocus: true, composerFocus: false },
+      }),
+      null,
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { composerFocus: true, editableFocus: true, composerEmpty: true },
+      }),
+      "thread.steerQueuedMessage",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(ctrlEnter, DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "Linux",
+        context: { composerFocus: true, editableFocus: true, composerEmpty: false },
+      }),
+      null,
+    );
+  });
 });

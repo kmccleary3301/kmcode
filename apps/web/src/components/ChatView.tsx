@@ -321,7 +321,12 @@ import { BranchToolbar, type BranchToolbarHandle } from "./BranchToolbar";
 import { makeWorkspaceFileDropHandlers } from "./chat/workspaceFileDrop";
 import { isEditableFocused } from "../lib/editableFocus";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
-import { resolveChatShortcutCommand, shortcutLabelForCommand } from "../keybindings";
+import {
+  effectiveShortcutsForCommand,
+  resolveChatShortcutCommand,
+  shortcutLabelForCommand,
+} from "../keybindings";
+import { closeOpenPopups } from "./ui/open-popups";
 import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import {
   AlarmClockIcon,
@@ -857,6 +862,18 @@ function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   return Number.isInteger(optionCount) && Number.parseInt(event.key, 10) <= optionCount;
 }
 
+function isKeyClaimedInPath(event: KeyboardEvent): boolean {
+  const base = event.key === " " ? "Space" : event.key.toUpperCase();
+  const key = event.shiftKey ? `Shift+${base}` : base;
+  return event
+    .composedPath()
+    .some(
+      (target) =>
+        target instanceof Element &&
+        target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key),
+    );
+}
+
 function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
@@ -864,6 +881,7 @@ function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
   if (isPendingUserInputOptionKey(event)) return false;
+  if (isKeyClaimedInPath(event)) return false;
 
   return true;
 }
@@ -8381,10 +8399,25 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
+      composerEmpty:
+        editingQueuedRun === null &&
+        activePendingUserInput === null &&
+        !composerHasNonPromptContent &&
+        !(composerRef.current?.isVoiceInputActive() ?? false) &&
+        promptRef.current.trim().length === 0,
       isWeb: !isElectron,
       isDesktop: isElectron,
     }),
-    [composerRef, previewPanelOpen, terminalUiState.terminalOpen, routeKind, phase],
+    [
+      activePendingUserInput,
+      composerHasNonPromptContent,
+      composerRef,
+      editingQueuedRun,
+      phase,
+      previewPanelOpen,
+      routeKind,
+      terminalUiState.terminalOpen,
+    ],
   );
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -8445,10 +8478,11 @@ export default function ChatView(props: ChatViewProps) {
         command === "rightPanel.close" ||
         command === "rightPanel.toggle" ||
         command === "rightPanel.toggleMaximized";
+      if (isRightPanelShortcut && isContextMenuOpen()) return;
+      const isBlockedByOpenLayer = isRightPanelShortcut || command === "terminal.toggle";
       if (
-        isRightPanelShortcut &&
-        (isContextMenuOpen() ||
-          document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null)
+        isBlockedByOpenLayer &&
+        document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
       )
         return;
       if (command === "chat.find" && isServerThread && serverConfig?.threadFind === true) {
@@ -8644,7 +8678,9 @@ export default function ChatView(props: ChatViewProps) {
       if (command === "modelPicker.toggle") {
         event.preventDefault();
         event.stopPropagation();
-        if (!event.repeat) composerRef.current?.toggleModelPicker();
+        if (event.repeat || !composerRef.current) return;
+        if (!composerRef.current.isModelPickerOpen()) closeOpenPopups();
+        composerRef.current.toggleModelPicker();
         return;
       }
 
@@ -8699,7 +8735,18 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       if (command === "thread.steerQueuedMessage") {
-        if (routeKind === "draft") return;
+        if (routeKind === "draft" || event.isComposing || event.keyCode === 229) return;
+        if (
+          composerRef.current?.isVoiceInputActive() &&
+          event.key === "Enter" &&
+          event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          !isMacPlatform(navigator.platform)
+        ) {
+          return;
+        }
         if (!queuedRunsControlRef.current?.steerNext(event.repeat)) return;
         event.preventDefault();
         event.stopPropagation();
@@ -8718,6 +8765,12 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       if (command === "thread.stop") {
+        // Escape dismisses any open layer (media preview, dialogs, narrow right panel sheet) before stopping.
+        if (
+          event.key === "Escape" &&
+          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+        )
+          return;
         // An unavailable command should not shadow contextual shortcuts such as Escape to close a dialog.
         if (!canInterruptRunningThread) return;
         event.preventDefault();
@@ -12454,11 +12507,32 @@ export default function ChatView(props: ChatViewProps) {
                                 isServerThread && activeThread ? (
                                   <QueuedRunsControl
                                     ref={queuedRunsControlRef}
-                                    steerShortcutLabel={shortcutLabelForCommand(
-                                      keybindings,
-                                      "thread.steerQueuedMessage",
-                                      { context: { terminalFocus: false } },
-                                    )}
+                                    steerShortcut={(() => {
+                                      const steerShortcuts = effectiveShortcutsForCommand(
+                                        keybindings,
+                                        "thread.steerQueuedMessage",
+                                        { context: { terminalFocus: false } },
+                                      );
+                                      return (
+                                        (steerShortcuts[0]?.key === "enter" &&
+                                        steerShortcuts[0].modKey &&
+                                        steerShortcuts[0].shiftKey &&
+                                        !steerShortcuts[0].altKey &&
+                                        !steerShortcuts[0].ctrlKey &&
+                                        !steerShortcuts[0].metaKey
+                                          ? steerShortcuts.find(
+                                              (shortcut) =>
+                                                shortcut.key === "enter" &&
+                                                shortcut.ctrlKey &&
+                                                !shortcut.metaKey &&
+                                                !shortcut.shiftKey &&
+                                                !shortcut.altKey,
+                                            )
+                                          : undefined) ??
+                                        steerShortcuts[0] ??
+                                        null
+                                      );
+                                    })()}
                                     editShortcutLabel={shortcutLabelForCommand(
                                       keybindings,
                                       "thread.editQueuedMessage",

@@ -114,6 +114,12 @@ function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): bool
 // each rule once per config, only next to the untouched earlier default
 // (`alongside`), and records its id. Customized commands and later removals
 // stay as the user set them.
+function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
+  const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
+  if (!rule) throw new Error(`Missing default keybinding ${command} (${key})`);
+  return rule;
+}
+
 const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
   readonly id: string;
   readonly alongside: KeybindingRule;
@@ -121,16 +127,13 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
 }> = [
   {
     id: "composer.sendBackground:mod+enter",
-    alongside: {
-      key: "mod+alt+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
-    rule: {
-      key: "mod+enter",
-      command: "composer.sendBackground",
-      when: "composerFocus && draftThreadRoute",
-    },
+    alongside: defaultKeybinding("composer.sendBackground", "mod+alt+enter"),
+    rule: defaultKeybinding("composer.sendBackground", "mod+enter"),
+  },
+  {
+    id: "thread.steerQueuedMessage:ctrl+enter",
+    alongside: defaultKeybinding("thread.steerQueuedMessage", "mod+shift+enter"),
+    rule: defaultKeybinding("thread.steerQueuedMessage", "ctrl+enter"),
   },
 ];
 
@@ -139,7 +142,9 @@ function keybindingShortcutContext(rule: KeybindingRule): string | null {
   if (!parsed) return null;
   const encoded = encodeShortcut(parsed);
   if (!encoded) return null;
-  return `${encoded}\u0000${rule.when ?? ""}`;
+  if (rule.when === undefined) return `${encoded}\u0000`;
+  const whenAst = parseKeybindingWhenExpression(rule.when);
+  return `${encoded}\u0000${whenAst ? encodeWhenAst(whenAst) : rule.when}`;
 }
 
 function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): boolean {

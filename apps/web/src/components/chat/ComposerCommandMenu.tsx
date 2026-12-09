@@ -162,23 +162,37 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const listRef = useRef<HTMLDivElement>(null);
+  const pointerHighlightedItemIdRef = useRef<string | null>(null);
+
+  const onPointerHighlight = (itemId: string) => {
+    pointerHighlightedItemIdRef.current = itemId;
+    props.onHighlightedItemChange(itemId);
+  };
 
   useLayoutEffect(() => {
+    const pointerHighlightedItemId = pointerHighlightedItemIdRef.current;
+    pointerHighlightedItemIdRef.current = null;
     if (!props.activeItemId || !listRef.current) return;
     const el = listRef.current.querySelector<HTMLElement>(
       `[data-composer-item-id="${CSS.escape(props.activeItemId)}"]`,
     );
-    el?.scrollIntoView({ block: "nearest" });
+    if (pointerHighlightedItemId !== props.activeItemId) {
+      el?.scrollIntoView({ block: "nearest" });
+    }
   }, [props.activeItemId]);
 
   return (
     <Command
       autoHighlight={false}
       mode="none"
-      onItemHighlighted={(highlightedValue) => {
-        props.onHighlightedItemChange(
-          typeof highlightedValue === "string" ? highlightedValue : null,
-        );
+      onItemHighlighted={(highlightedValue, { reason }) => {
+        const itemId = typeof highlightedValue === "string" ? highlightedValue : null;
+        if (reason === "pointer" && itemId !== null && itemId !== props.activeItemId) {
+          onPointerHighlight(itemId);
+          return;
+        }
+        pointerHighlightedItemIdRef.current = null;
+        props.onHighlightedItemChange(itemId);
       }}
     >
       <ComposerBanner.Surface
@@ -202,7 +216,7 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   triggerKind={props.triggerKind}
                   resolvedTheme={props.resolvedTheme}
                   isActive={props.activeItemId === item.id}
-                  onHighlight={props.onHighlightedItemChange}
+                  onPointerHighlight={onPointerHighlight}
                   onSelect={props.onSelect}
                 />
               ))}
@@ -239,7 +253,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   triggerKind: ComposerTriggerKind | null;
   resolvedTheme: "light" | "dark";
   isActive: boolean;
-  onHighlight: (itemId: string | null) => void;
+  onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
   const skillSourceKind =
@@ -261,7 +275,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
       data-composer-item-id={props.item.id}
       active={props.isActive}
       onMouseMove={() => {
-        if (!props.isActive) props.onHighlight(props.item.id);
+        if (!props.isActive) props.onPointerHighlight(props.item.id);
       }}
       onMouseDown={(event) => {
         event.preventDefault();

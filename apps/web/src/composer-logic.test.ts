@@ -266,11 +266,30 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     { isMobileViewport: true },
+    { event: { ...enter, code: "" } },
     { event: { ...enter, isComposing: true } },
     { event: { ...enter, keyCode: 229 } },
     { event: { ...enter, repeat: true } },
   ])("does not submit with %j", (override) => {
     expect(composerSubmissionIntentForKey({ ...input, event: enter, ...override })).toBeNull();
+  });
+
+  it("lets Ctrl+Enter submit the composer when no queued message consumes thread.steerQueuedMessage", () => {
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "MacIntel",
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("foreground");
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        platform: "Linux",
+        isRunning: true,
+        event: { ...enter, ctrlKey: true },
+      }),
+    ).toBe("alternate");
   });
 });
 

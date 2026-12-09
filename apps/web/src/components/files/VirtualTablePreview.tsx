@@ -434,6 +434,7 @@ function ScaledRows(props: Omit<Parameters<typeof RowPage>[0], "page">) {
     <div
       ref={ref}
       tabIndex={0}
+      aria-keyshortcuts="Space Shift+Space"
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
         const node = event.currentTarget;

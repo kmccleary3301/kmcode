@@ -4620,7 +4620,9 @@ export default function ChatView(props: ChatViewProps) {
             })
             .toSorted((a, b) => {
               if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-              return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
+              return (
+                a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId)
+              );
             })
             .map((candidate) => candidate.environmentId)
         : [],

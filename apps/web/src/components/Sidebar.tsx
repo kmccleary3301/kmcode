@@ -3484,11 +3484,7 @@ export default function Sidebar() {
   // was the last active one. Callers snapshot the plan BEFORE the command
   // mutates the partition; background parks never navigate (null plan).
   const planForwardNavigation = useCallback(
-    (
-      threadKey: string,
-      coParkingKeys?: ReadonlySet<string>,
-      wrap = true,
-    ): (() => void) | null => {
+    (threadKey: string, coParkingKeys?: ReadonlySet<string>, wrap = true): (() => void) | null => {
       if (routeThreadKeyRef.current !== threadKey) return null;
       const shell = threadByKeyRef.current.get(threadKey);
       const orderedKeys = orderedThreadKeysRef.current;

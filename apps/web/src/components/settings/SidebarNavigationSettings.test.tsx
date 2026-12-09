@@ -8,13 +8,14 @@ import { SettingResetButton } from "./settingsLayout";
 
 const store = vi.hoisted(() => ({
   hidden: [] as OptionalNavigationEntry[],
-  setHidden: vi.fn<
-    (
-      next:
-        | OptionalNavigationEntry[]
-        | ((current: OptionalNavigationEntry[]) => OptionalNavigationEntry[]),
-    ) => void
-  >(),
+  setHidden:
+    vi.fn<
+      (
+        next:
+          | OptionalNavigationEntry[]
+          | ((current: OptionalNavigationEntry[]) => OptionalNavigationEntry[]),
+      ) => void
+    >(),
 }));
 
 vi.mock("../../hooks/useHiddenNavigationEntries", () => ({

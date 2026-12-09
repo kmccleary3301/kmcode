@@ -54,7 +54,11 @@ describe("readT3ProjectFile", () => {
   const cached = t3Json('{"defaultThreadEnvMode":"worktree"}');
 
   it.each([
-    ["takes a refresh that finds an empty file", AsyncResult.success({ ...cached, contents: "" }), null],
+    [
+      "takes a refresh that finds an empty file",
+      AsyncResult.success({ ...cached, contents: "" }),
+      null,
+    ],
     [
       "keeps the last file when a refresh fails",
       AsyncResult.failure<ProjectReadFileResult, never>(Cause.die("read failed"), {

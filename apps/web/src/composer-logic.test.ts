@@ -881,7 +881,10 @@ describe("parseComposerGoalCommand", () => {
       kind: "set",
       objective: "Ship the\nrelease",
     });
-    expect(parseComposerGoalCommand("/goal Ship it")).toEqual({ kind: "set", objective: "Ship it" });
+    expect(parseComposerGoalCommand("/goal Ship it")).toEqual({
+      kind: "set",
+      objective: "Ship it",
+    });
   });
 
   it("has nothing to set until `/goal set` gets an objective", () => {

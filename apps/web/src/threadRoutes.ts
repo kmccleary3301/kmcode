@@ -27,19 +27,21 @@ export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "failed";
  * Returns true only when the shell query has resolved authoritative live metadata.
  * Cached or synchronizing snapshots cannot establish that a thread does not exist.
  */
-export function isThreadRouteBootstrapComplete(shell: {
-  readonly isPending?: boolean;
-  readonly data: {
-    readonly status: EnvironmentShellStatus;
-    readonly snapshot: Option.Option<unknown>;
-  } | null;
-} | null): boolean {
+export function isThreadRouteBootstrapComplete(
+  shell: {
+    readonly isPending?: boolean;
+    readonly data: {
+      readonly status: EnvironmentShellStatus;
+      readonly snapshot: Option.Option<unknown>;
+    } | null;
+  } | null,
+): boolean {
   return Boolean(
     shell &&
-      !shell.isPending &&
-      shell.data &&
-      shell.data.status === "live" &&
-      Option.isSome(shell.data.snapshot),
+    !shell.isPending &&
+    shell.data &&
+    shell.data.status === "live" &&
+    Option.isSome(shell.data.snapshot),
   );
 }
 

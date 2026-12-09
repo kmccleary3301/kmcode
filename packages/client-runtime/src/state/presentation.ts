@@ -157,7 +157,9 @@ export function createEnvironmentSummaryAtoms(input: {
   ) => Atom.Atom<EnvironmentPresentation | null>;
 }) {
   const environmentIdsAtom = Atom.make((get) => {
-    const next = orderedCatalogEntries(get(input.catalogValueAtom).entries).map(([environmentId]) => environmentId);
+    const next = orderedCatalogEntries(get(input.catalogValueAtom).entries).map(
+      ([environmentId]) => environmentId,
+    );
     const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
     return previous !== null &&
       previous.length === next.length &&

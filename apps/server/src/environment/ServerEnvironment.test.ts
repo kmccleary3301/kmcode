@@ -234,37 +234,39 @@ it.layer(NodeServices.layer)("ServerEnvironmentLive", (it) => {
     }),
   );
 
-  it.effect("uses settings.environmentName as the descriptor label when set, falling back to the machine name", () =>
-    Effect.gen(function* () {
-      const fileSystem = yield* FileSystem.FileSystem;
-      const baseDir = yield* fileSystem.makeTempDirectoryScoped({
-        prefix: "t3-server-environment-name-test-",
-      });
-      const layerSettings = ServerSettings.layerTest();
-      const layerTest = Layer.mergeAll(
-        ServerEnvironment.layer.pipe(
-          Layer.provide(ServerSecretStore.layer),
-          Layer.provide(layerSettings),
-        ),
-        layerSettings,
-      ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
+  it.effect(
+    "uses settings.environmentName as the descriptor label when set, falling back to the machine name",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const baseDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-server-environment-name-test-",
+        });
+        const layerSettings = ServerSettings.layerTest();
+        const layerTest = Layer.mergeAll(
+          ServerEnvironment.layer.pipe(
+            Layer.provide(ServerSecretStore.layer),
+            Layer.provide(layerSettings),
+          ),
+          layerSettings,
+        ).pipe(Layer.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
 
-      yield* Effect.gen(function* () {
-        const settings = yield* ServerSettings.ServerSettingsService;
-        const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
+        yield* Effect.gen(function* () {
+          const settings = yield* ServerSettings.ServerSettingsService;
+          const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
 
-        const initial = yield* serverEnvironment.getDescriptor;
-        expect(initial.capabilities.environmentName).toBe(true);
+          const initial = yield* serverEnvironment.getDescriptor;
+          expect(initial.capabilities.environmentName).toBe(true);
 
-        yield* settings.updateSettings({ environmentName: "Build Box" });
-        const renamed = yield* serverEnvironment.getDescriptor;
-        expect(renamed.label).toBe("Build Box");
+          yield* settings.updateSettings({ environmentName: "Build Box" });
+          const renamed = yield* serverEnvironment.getDescriptor;
+          expect(renamed.label).toBe("Build Box");
 
-        yield* settings.updateSettings({ environmentName: "" });
-        const restored = yield* serverEnvironment.getDescriptor;
-        expect(restored.label).toBe(initial.label);
-      }).pipe(Effect.provide(layerTest));
-    }),
+          yield* settings.updateSettings({ environmentName: "" });
+          const restored = yield* serverEnvironment.getDescriptor;
+          expect(restored.label).toBe(initial.label);
+        }).pipe(Effect.provide(layerTest));
+      }),
   );
 
   it.effect("reports agent activity publishing from the current secret state", () =>

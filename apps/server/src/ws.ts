@@ -3355,7 +3355,9 @@ const layerWsRpc = (
                   {
                     resolveTargets: () => remoteOpenTargets.resolveSettledTargets(),
                   },
-                  serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                  serverEnvironment.getDescriptor.pipe(
+                    Effect.map((descriptor) => descriptor.label),
+                  ),
                 ),
               );
             }),

@@ -293,8 +293,7 @@ export function planPinnedReorder(input: {
   const beforeUsable = beforeId === null || beforeKey != null;
   const afterUsable = afterId === null || afterKey != null;
   const between = (before: string | null, after: string | null) => {
-    const lower =
-      before === null && topKey && (after === null || topKey < after) ? topKey : before;
+    const lower = before === null && topKey && (after === null || topKey < after) ? topKey : before;
     let key = pinOrderKeyBetween(lower, after);
     while (key !== null && reservedKeys.has(key)) key = pinOrderKeyBetween(key, after);
     return key;

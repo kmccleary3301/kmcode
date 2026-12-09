@@ -2605,11 +2605,11 @@ function OpenCommandPaletteDialog(props: {
         ? addProjectEnvironmentGroups
         : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
           ? portForwardItem.groups
-        : currentView?.groups[0]?.value === "themes"
-          ? changeThemeItem.groups
-          : currentView?.groups[0]?.value === "appearance"
-            ? changeAppearanceItem.groups
-            : (currentView?.groups ?? rootGroups);
+          : currentView?.groups[0]?.value === "themes"
+            ? changeThemeItem.groups
+            : currentView?.groups[0]?.value === "appearance"
+              ? changeAppearanceItem.groups
+              : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2656,107 +2656,123 @@ function OpenCommandPaletteDialog(props: {
       addProjectSubmissionRef.current = submission;
       const isLatest = () => addProjectSubmissionRef.current === submission;
       try {
-      const environment = environments.find(
-        (candidate) => candidate.environmentId === input.environmentId,
-      );
-      if (!canCreateProjectInEnvironment(environment?.connection.phase)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Environment unavailable",
-            description: `${environment?.label ?? "The selected environment"} is not connected.`,
-          }),
+        const environment = environments.find(
+          (candidate) => candidate.environmentId === input.environmentId,
         );
-        return;
-      }
-      const rawCwd = input.rawCwd;
-
-      if (isUnsupportedWindowsProjectPath(rawCwd.trim(), input.platform)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: "Windows-style paths are only supported on Windows.",
-          }),
-        );
-        return;
-      }
-
-      if (isExplicitRelativeProjectPath(rawCwd.trim()) && !input.currentProjectCwd) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: "Relative paths require an active project.",
-          }),
-        );
-        return;
-      }
-
-      const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd);
-      if (cwd.length === 0) return;
-
-      const existing = findProjectByPath(
-        projects.filter((project) => project.environmentId === input.environmentId),
-        cwd,
-      );
-      if (existing) {
-        const latestThread = getLatestThreadForProject(
-          threads.filter((thread) => thread.environmentId === existing.environmentId),
-          existing.id,
-          clientSettings.sidebarThreadSortOrder,
-        );
-        if (latestThread && latestThread.settledOverride !== "settled") {
-          await navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(latestThread.environmentId, latestThread.id),
-            ),
-          });
-        } else {
-          const navigationResult = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+        if (!canCreateProjectInEnvironment(environment?.connection.phase)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Environment unavailable",
+              description: `${environment?.label ?? "The selected environment"} is not connected.`,
+            }),
           );
-          if (navigationResult._tag === "Failure") {
-            const error = squashAtomCommandFailure(navigationResult);
+          return;
+        }
+        const rawCwd = input.rawCwd;
+
+        if (isUnsupportedWindowsProjectPath(rawCwd.trim(), input.platform)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to add project",
+              description: "Windows-style paths are only supported on Windows.",
+            }),
+          );
+          return;
+        }
+
+        if (isExplicitRelativeProjectPath(rawCwd.trim()) && !input.currentProjectCwd) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to add project",
+              description: "Relative paths require an active project.",
+            }),
+          );
+          return;
+        }
+
+        const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd);
+        if (cwd.length === 0) return;
+
+        const existing = findProjectByPath(
+          projects.filter((project) => project.environmentId === input.environmentId),
+          cwd,
+        );
+        if (existing) {
+          const latestThread = getLatestThreadForProject(
+            threads.filter((thread) => thread.environmentId === existing.environmentId),
+            existing.id,
+            clientSettings.sidebarThreadSortOrder,
+          );
+          if (latestThread && latestThread.settledOverride !== "settled") {
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(
+                scopeThreadRef(latestThread.environmentId, latestThread.id),
+              ),
+            });
+          } else {
+            const navigationResult = await settlePromise(() =>
+              handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+            );
+            if (navigationResult._tag === "Failure") {
+              const error = squashAtomCommandFailure(navigationResult);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Failed to open project",
+                  description: error instanceof Error ? error.message : "An error occurred.",
+                }),
+              );
+              return;
+            }
+          }
+          if (isLatest()) setOpen(false);
+          return;
+        }
+
+        if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Cannot add project",
+              description: "This connection cannot add projects.",
+            }),
+          );
+          return;
+        }
+        const projectId = newProjectId();
+        const createResult = await createProject({
+          environmentId: input.environmentId,
+          input: {
+            projectId,
+            title: inferProjectTitleFromPath(cwd),
+            workspaceRoot: cwd,
+            createWorkspaceRootIfMissing: true,
+            defaultModelSelection: null,
+          },
+        });
+        if (createResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(createResult)) {
+            const error = squashAtomCommandFailure(createResult);
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: "Failed to open project",
+                title: "Failed to add project",
                 description: error instanceof Error ? error.message : "An error occurred.",
               }),
             );
-            return;
           }
+          return;
         }
-        if (isLatest()) setOpen(false);
-        return;
-      }
 
-      if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Cannot add project",
-            description: "This connection cannot add projects.",
-          }),
+        const navigationResult = await settlePromise(() =>
+          handleNewThread(scopeProjectRef(input.environmentId, projectId)),
         );
-        return;
-      }
-      const projectId = newProjectId();
-      const createResult = await createProject({
-        environmentId: input.environmentId,
-        input: {
-          projectId,
-          title: inferProjectTitleFromPath(cwd),
-          workspaceRoot: cwd,
-          createWorkspaceRootIfMissing: true,
-          defaultModelSelection: null,
-        },
-      });
-      if (createResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(createResult)) {
-          const error = squashAtomCommandFailure(createResult);
+        if (navigationResult._tag === "Failure") {
+          const error = squashAtomCommandFailure(navigationResult);
           toastManager.add(
             stackedThreadToast({
               type: "error",
@@ -2764,25 +2780,9 @@ function OpenCommandPaletteDialog(props: {
               description: error instanceof Error ? error.message : "An error occurred.",
             }),
           );
+          return;
         }
-        return;
-      }
-
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(input.environmentId, projectId)),
-      );
-      if (navigationResult._tag === "Failure") {
-        const error = squashAtomCommandFailure(navigationResult);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: error instanceof Error ? error.message : "An error occurred.",
-          }),
-        );
-        return;
-      }
-      if (isLatest()) setOpen(false);
+        if (isLatest()) setOpen(false);
       } finally {
         if (isLatest()) addProjectSubmissionRef.current = null;
       }

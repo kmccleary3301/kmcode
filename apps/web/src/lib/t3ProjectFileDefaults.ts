@@ -20,12 +20,7 @@ function toT3ProjectFile(
   workspaceRoot: string,
   raw: ProjectReadFileResult | null,
 ): T3ProjectFile | null {
-  const data = resolveProjectFileQueryData(
-    environmentId,
-    workspaceRoot,
-    T3_PROJECT_FILE_NAME,
-    raw,
-  );
+  const data = resolveProjectFileQueryData(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME, raw);
   if (data === null || data.truncated) return null;
   return parseT3ProjectFile(data.contents);
 }

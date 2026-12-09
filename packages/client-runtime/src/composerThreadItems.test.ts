@@ -56,18 +56,14 @@ describe("matchComposerThreadItems", () => {
           lineage: {
             rootThreadId: ThreadId.make("top"),
             parentThreadId: ThreadId.make("top"),
-            depth: 1,
             relationshipToParent: "subagent",
-            origin: "provider_subagent",
           },
         }),
         shell("wf", "Login workflow", {
           lineage: {
             rootThreadId: ThreadId.make("top"),
             parentThreadId: ThreadId.make("top"),
-            depth: 1,
-            relationshipToParent: "child",
-            origin: "user",
+            relationshipToParent: null,
             workflowStep: true,
           },
         }),
@@ -75,16 +71,16 @@ describe("matchComposerThreadItems", () => {
           delegatedFrom: {
             environmentId: otherEnv,
             threadId: ThreadId.make("caller"),
-            taskId: "task-1",
+            title: "Caller thread",
           },
         }),
         shell("dep", "Login departed", {
           handoff: {
             state: "departed",
-            peerEnvironmentId: otherEnv,
-            peerThreadId: ThreadId.make("remote"),
-            peerProjectId: "p-1" as never,
-            updatedAt: "2026-01-01T00:00:00.000Z" as never,
+            handoffId: "h-1",
+            environmentId: otherEnv,
+            label: "Remote",
+            threadId: ThreadId.make("remote"),
           },
         }),
       ],

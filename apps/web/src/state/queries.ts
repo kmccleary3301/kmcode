@@ -104,7 +104,8 @@ export function useThreadSearch(
   if (settledKey !== null && settledKey !== searchKey) {
     setSettledKey(null);
   }
-  const hasVisibleResults = searchKey !== null && !isDebouncing && (!result.isLoading || result.matches.length > 0);
+  const hasVisibleResults =
+    searchKey !== null && !isDebouncing && (!result.isLoading || result.matches.length > 0);
   // Lock lags by one macrotask after loading ends (so the final environment
   // ranks unlocked first) or after the settle window once any match has arrived.
   const settleDelayMs =

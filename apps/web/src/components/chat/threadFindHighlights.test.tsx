@@ -286,9 +286,9 @@ describe("collectThreadFindRanges CRLF and collapsed-space mapping", () => {
     scope.innerHTML =
       '<div data-timeline-row-id="crlf"><p data-thread-find-text><span class="whitespace-pre-wrap"></span></p></div>';
     scope.querySelector("span")!.textContent = "first\r\nneedle";
-    expect(
-      collectThreadFindRanges(scope, "needle").map((match) => match.range.toString()),
-    ).toEqual(["needle"]);
+    expect(collectThreadFindRanges(scope, "needle").map((match) => match.range.toString())).toEqual(
+      ["needle"],
+    );
     expect(
       collectThreadFindRanges(scope, "first needle").map((match) => match.range.toString()),
     ).toEqual(["first\r\nneedle"]);

@@ -65,8 +65,8 @@ export interface ThreadSearchResultsState {
 
 /**
  * Filters a thread list to top-level searchable conversations: excludes archived
- * threads, subagents, remote delegates (`delegatedFrom`), side chats, workflow
- * steps, and departed handoff copies.
+ * threads, subagents, remote delegates (`delegatedFrom`), workflow steps, and
+ * departed handoff copies.
  */
 export function filterSearchableThreads<
   T extends Pick<EnvironmentThreadShell, "archivedAt" | "lineage"> & {
@@ -80,7 +80,6 @@ export function filterSearchableThreads<
       thread.handoff?.state !== "departed" &&
       thread.delegatedFrom == null &&
       thread.lineage.relationshipToParent !== "subagent" &&
-      thread.lineage.sideChat !== true &&
       thread.lineage.workflowStep !== true,
   );
 }
@@ -162,11 +161,7 @@ export type ThreadSearchShell = Pick<
   Partial<
     Pick<
       EnvironmentThreadShell,
-      | "settledOverride"
-      | "pinnedAt"
-      | "pullRequests"
-      | "linkedPullRequest"
-      | "branchPullRequest"
+      "settledOverride" | "pinnedAt" | "pullRequests" | "linkedPullRequest" | "branchPullRequest"
     >
   >;
 

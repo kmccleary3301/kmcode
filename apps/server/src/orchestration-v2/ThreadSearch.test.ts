@@ -738,10 +738,7 @@ it("builds snippets without splitting flags, joined emoji, or Katakana marks and
     snippet("Remember: **always run the formatter before the needle change** ok", "needle"),
     "…formatter before the needle change ok",
   );
-  assert.equal(
-    snippet(`\`f(**a, ${"x".repeat(40)} needle **b)\` ok`, "needle"),
-    "…needle **b) ok",
-  );
+  assert.equal(snippet(`\`f(**a, ${"x".repeat(40)} needle **b)\` ok`, "needle"), "…needle **b) ok");
 });
 
 it.layer(layerTest)("ThreadSearch Unicode narrowing", (it) => {
@@ -889,44 +886,46 @@ it.layer(layerTest)("ThreadSearch exclusion and ranking", (it) => {
       }),
   );
 
-  it.effect("ranks user-authored matches above assistant mentions and demotes untouched scheduled runs", () =>
-    Effect.gen(function* () {
-      const search = yield* ThreadSearch.ThreadSearch;
-      const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const sql = yield* SqlClient.SqlClient;
-      const project = ProjectId.make("project-rank");
-      yield* createProject(project);
+  it.effect(
+    "ranks user-authored matches above assistant mentions and demotes untouched scheduled runs",
+    () =>
+      Effect.gen(function* () {
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project-rank");
+        yield* createProject(project);
 
-      const userAsked = ThreadId.make("user-asked-thread");
-      const assistantVerbose = ThreadId.make("assistant-verbose-thread");
-      const scheduledRun = ThreadId.make("scheduled-run-thread");
+        const userAsked = ThreadId.make("user-asked-thread");
+        const assistantVerbose = ThreadId.make("assistant-verbose-thread");
+        const scheduledRun = ThreadId.make("scheduled-run-thread");
 
-      yield* Effect.forEach(
-        [
-          thread(userAsked, project),
-          message(userAsked, "m-u1", "user", "explain nebulous routing", { minute: 1 }),
-          thread(assistantVerbose, project),
-          message(assistantVerbose, "m-a1", "user", "start tour", { minute: 1 }),
-          message(assistantVerbose, "m-a2", "assistant", "nebulous design notes", { minute: 2 }),
-          message(assistantVerbose, "m-a3", "assistant", "more nebulous details", { minute: 3 }),
-          thread(scheduledRun, project),
-          message(scheduledRun, "m-s1", "user", "nightly nebulous digest", { minute: 10 }),
-        ],
-        projections.apply,
-        { discard: true },
-      );
+        yield* Effect.forEach(
+          [
+            thread(userAsked, project),
+            message(userAsked, "m-u1", "user", "explain nebulous routing", { minute: 1 }),
+            thread(assistantVerbose, project),
+            message(assistantVerbose, "m-a1", "user", "start tour", { minute: 1 }),
+            message(assistantVerbose, "m-a2", "assistant", "nebulous design notes", { minute: 2 }),
+            message(assistantVerbose, "m-a3", "assistant", "more nebulous details", { minute: 3 }),
+            thread(scheduledRun, project),
+            message(scheduledRun, "m-s1", "user", "nightly nebulous digest", { minute: 10 }),
+          ],
+          projections.apply,
+          { discard: true },
+        );
 
-      yield* sql`
+        yield* sql`
         UPDATE orchestration_v2_projection_messages
         SET payload_json = json_set(payload_json, '$.scheduledTaskId', 'sched-1')
         WHERE message_id = 'm-s1'
       `;
 
-      const result = yield* search.search({ query: "nebulous" });
-      assert.deepStrictEqual(
-        result.matches.map((m) => m.threadId),
-        [userAsked, assistantVerbose, scheduledRun],
-      );
-    }),
+        const result = yield* search.search({ query: "nebulous" });
+        assert.deepStrictEqual(
+          result.matches.map((m) => m.threadId),
+          [userAsked, assistantVerbose, scheduledRun],
+        );
+      }),
   );
 });

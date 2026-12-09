@@ -46,9 +46,7 @@ export function matchComposerThreadItems(input: {
         shell.delegatedFrom == null &&
         (shell.lineage === undefined ||
           (shell.lineage.relationshipToParent !== "subagent" &&
-            shell.lineage.workflowStep !== true &&
-            (shell.lineage.sideChat !== true ||
-              shell.lineage.parentThreadId === input.excludeThreadId))) &&
+            shell.lineage.workflowStep !== true)) &&
         shell.title.toLowerCase().includes(query),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

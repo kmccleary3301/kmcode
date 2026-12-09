@@ -8,6 +8,7 @@ import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { expect, it } from "vite-plus/test";
 
+import type { EnvironmentThreadShell } from "./models.ts";
 import {
   claimThreadOpen,
   filterSearchableThreads,
@@ -236,25 +237,48 @@ it("dedupes repeated opens of the open thread but sends a switch back within ten
   expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
 });
 
-it("filters out archived, subagent, delegated, side-chat, workflow-step, and departed threads", () => {
-  const baseLineage = {
+it("filters out archived, subagent, delegated, workflow-step, and departed threads", () => {
+  type SearchableCandidate = Pick<
+    EnvironmentThreadShell,
+    "archivedAt" | "lineage" | "delegatedFrom" | "handoff"
+  > & { readonly id: string };
+  const baseLineage: EnvironmentThreadShell["lineage"] = {
     rootThreadId: ThreadId.make("root"),
     parentThreadId: null,
-    depth: 0,
     relationshipToParent: null,
-    origin: "user" as const,
   };
-  const kept = filterSearchableThreads([
+  const candidates: ReadonlyArray<SearchableCandidate> = [
     { id: "top", archivedAt: null, lineage: baseLineage, delegatedFrom: null, handoff: null },
-    { id: "archived", archivedAt: "2026-01-01T00:00:00.000Z", lineage: baseLineage, delegatedFrom: null, handoff: null },
-    { id: "sub", archivedAt: null, lineage: { ...baseLineage, relationshipToParent: "subagent" as const }, delegatedFrom: null, handoff: null },
-    { id: "side", archivedAt: null, lineage: { ...baseLineage, sideChat: true }, delegatedFrom: null, handoff: null },
-    { id: "wf", archivedAt: null, lineage: { ...baseLineage, workflowStep: true }, delegatedFrom: null, handoff: null },
+    {
+      id: "archived",
+      archivedAt: "2026-01-01T00:00:00.000Z",
+      lineage: baseLineage,
+      delegatedFrom: null,
+      handoff: null,
+    },
+    {
+      id: "sub",
+      archivedAt: null,
+      lineage: { ...baseLineage, relationshipToParent: "subagent" },
+      delegatedFrom: null,
+      handoff: null,
+    },
+    {
+      id: "wf",
+      archivedAt: null,
+      lineage: { ...baseLineage, workflowStep: true },
+      delegatedFrom: null,
+      handoff: null,
+    },
     {
       id: "del",
       archivedAt: null,
       lineage: baseLineage,
-      delegatedFrom: { environmentId: envB, threadId: ThreadId.make("parent"), taskId: "t-1" },
+      delegatedFrom: {
+        environmentId: envB,
+        threadId: ThreadId.make("parent"),
+        title: "Parent thread",
+      },
       handoff: null,
     },
     {
@@ -263,14 +287,15 @@ it("filters out archived, subagent, delegated, side-chat, workflow-step, and dep
       lineage: baseLineage,
       delegatedFrom: null,
       handoff: {
-        state: "departed" as const,
-        peerEnvironmentId: envB,
-        peerThreadId: ThreadId.make("dest"),
-        peerProjectId: "proj-1" as never,
-        updatedAt: "2026-01-01T00:00:00.000Z" as never,
+        state: "departed",
+        handoffId: "h-1",
+        environmentId: envB,
+        label: "Remote",
+        threadId: ThreadId.make("dest"),
       },
     },
-  ]);
+  ];
+  const kept = filterSearchableThreads(candidates);
   expect(kept.map((item) => item.id)).toEqual(["top"]);
 });
 
@@ -280,7 +305,9 @@ it("re-ranks freely while unlocked and locks once locked is true", () => {
   const unlocked = nextShownOrder(first, "rust", ["b0", "a0", "a1"], 10, { locked: false });
   expect(unlocked.keys).toEqual(["b0", "a0", "a1"]);
   // Same order while unlocked reuses the previous object.
-  expect(nextShownOrder(unlocked, "rust", ["b0", "a0", "a1"], 10, { locked: false })).toBe(unlocked);
+  expect(nextShownOrder(unlocked, "rust", ["b0", "a0", "a1"], 10, { locked: false })).toBe(
+    unlocked,
+  );
   // Once locked, newly arrived higher-ranked items append below already shown ones.
   const locked = nextShownOrder(unlocked, "rust", ["c0", "b0", "a0", "a1"], 10, { locked: true });
   expect(locked.keys.slice(0, locked.shown)).toEqual(["b0", "a0", "a1", "c0"]);

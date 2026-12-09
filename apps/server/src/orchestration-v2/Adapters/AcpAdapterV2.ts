@@ -6521,33 +6521,8 @@ export function makeAcpAdapterV2(
           runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
         ) {
           const requestedModel = flavor.resolveModelId?.(modelSelection) ?? modelSelection.model;
-          let appliedModel: string | undefined;
-          if (flavor.applyModelSelection !== undefined) {
-            appliedModel = yield* flavor.applyModelSelection({
-              runtime,
-              startResult,
-              modelSelection,
-            });
-          } else if (
-            requestedModel.length > 0 &&
-            requestedModel !== "auto" &&
-            requestedModel !== "default"
-          ) {
-            const hasModelConfig =
-              startResult.sessionSetupResult.configOptions?.some(
-                (option) => option.category === "model",
-              ) === true;
-            if (hasModelConfig) {
-              yield* runtime.setModel(requestedModel);
-            }
-          }
-          // Same-runtime switches compare against this stored setup, so keep
-          // its model metadata in sync with what the session now runs on;
-          // otherwise switching A -> B -> A would see the stale setup-time A
-          // and skip the final switch.
-          if (appliedModel !== undefined) {
-            const applied = appliedModel;
-            yield* Ref.update(activeSessionSetup, (setup) => {
+          const recordAppliedModel = (applied: string) =>
+            Ref.update(activeSessionSetup, (setup) => {
               if (setup === null) {
                 return setup;
               }
@@ -6563,6 +6538,66 @@ export function makeAcpAdapterV2(
                 },
               };
             });
+          // Returns false when the live catalog does not offer the model yet.
+          const applyCatalogModel = Effect.fnUntraced(function* () {
+            const isCustomModel = flavor.customModels?.includes(requestedModel) === true;
+            const liveOptions = yield* runtime.getConfigOptions;
+            const modelOption = liveOptions.find((option) => option.category === "model");
+            if (modelOption?.type === "select") {
+              const choices = modelOption.options.flatMap((entry) =>
+                "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+              );
+              if (!isCustomModel && !choices.includes(requestedModel)) {
+                return false;
+              }
+              yield* runtime.setModel(requestedModel);
+              yield* recordAppliedModel(requestedModel);
+              return true;
+            }
+            const modelState = startResult.sessionSetupResult.models;
+            if (
+              modelState != null &&
+              (isCustomModel ||
+                modelState.availableModels.some((choice) => choice.modelId === requestedModel))
+            ) {
+              if (modelState.currentModelId !== requestedModel) {
+                yield* runtime.setSessionModel(requestedModel);
+              }
+              yield* recordAppliedModel(requestedModel);
+              return true;
+            }
+            return modelOption === undefined && modelState == null;
+          });
+          let modelPending = false;
+          if (flavor.applyModelSelection !== undefined) {
+            const applied = yield* flavor.applyModelSelection({
+              runtime,
+              startResult,
+              modelSelection,
+            });
+            if (applied !== undefined) {
+              yield* recordAppliedModel(applied);
+            }
+          } else if (
+            requestedModel.length > 0 &&
+            requestedModel !== "auto" &&
+            requestedModel !== "default" &&
+            !(yield* applyCatalogModel())
+          ) {
+            // The catalog can follow another picked option (a provider switch), so retry the
+            // model after those apply. Without one, reject before changing the agent's settings.
+            const liveOptions = yield* runtime.getConfigOptions;
+            modelPending = (modelSelection.options ?? []).some((selection) =>
+              liveOptions.some(
+                (option) =>
+                  option.id === selection.id &&
+                  option.category !== "mode" &&
+                  option.category !== "collaboration_mode",
+              ),
+            );
+            if (!modelPending) {
+              yield* validateModelSelection(modelSelection, startResult);
+            }
           }
           const optionSelections = modelSelection.options ?? [];
           const configOptions = yield* runtime.getConfigOptions;
@@ -6625,6 +6660,10 @@ export function makeAcpAdapterV2(
                   }),
               }),
             );
+          }
+          // An option such as a provider switch can change which models the agent offers.
+          if (modelPending && !(yield* applyCatalogModel())) {
+            yield* validateModelSelection(modelSelection, startResult);
           }
           const policyMode = flavor.sessionModeForPolicy?.(runtimePolicy);
           if (policyMode !== undefined) {
@@ -7035,6 +7074,14 @@ export function makeAcpAdapterV2(
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: acpMcpServers(turnInput.threadId, self).length > 0,
+            hasBrowserTools: (() => {
+              const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+              return (
+                mcpSession?.capabilities?.has("preview") ??
+                mcpSession?.browserToolsAvailable ??
+                false
+              );
+            })(),
           } satisfies T3AcpInstructionState;
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
           const messageText = providerMessageTextWithAttachmentPaths({

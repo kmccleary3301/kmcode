@@ -170,17 +170,18 @@ function makeRegistry(
     const setProviderMaintenanceActionState = Effect.fn(
       "providerMaintenanceRunner.test.setProviderMaintenanceActionState",
     )(function* (input: {
-      readonly instanceId: ProviderInstanceId;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly action: "update";
       readonly state: ServerProviderUpdateState | null;
     }) {
+      const targetIds = new Set(input.instanceIds);
       const updateState = input.state;
       if (updateState) {
         yield* Ref.update(updateStatesRef, (states) => [...states, updateState]);
       }
       return yield* Ref.updateAndGet(providersRef, (providers) =>
         providers.map((candidate) => {
-          if (candidate.instanceId !== input.instanceId) {
+          if (!targetIds.has(candidate.instanceId)) {
             return candidate;
           }
           if (!updateState) {
@@ -733,12 +734,10 @@ it.layer(NodeServices.layer)("providerMaintenanceRunner", (it) => {
             makeProviderMaintenanceCapabilities({
               provider,
               packageName: "@openai/codex-instance-test",
-              updateExecutable: "vp",
+              updateExecutable: instanceId === personalInstanceId ? "vp" : "/custom/bin/vp",
               updateArgs: ["i", "-g", "@openai/codex"],
               updateLockKey: "vite-plus-global",
             }),
-          ).pipe(
-            Effect.tap(() => Effect.sync(() => assert.strictEqual(instanceId, personalInstanceId))),
           ),
         refreshInstance: (instanceId) =>
           registry.refreshInstance(instanceId).pipe(
@@ -1194,4 +1193,38 @@ it.layer(NodeServices.layer)("providerMaintenanceRunner", (it) => {
       ),
     );
   });
+
+  it.effect("shares update state across enabled sibling instances on the same installation", () =>
+    Effect.gen(function* () {
+      const siblingEnabled = {
+        ...baseProvider,
+        instanceId: ProviderInstanceId.make("codex-work"),
+      };
+      const siblingDisabled = {
+        ...baseProvider,
+        instanceId: ProviderInstanceId.make("codex-disabled"),
+        enabled: false,
+      };
+      const { registry } = yield* makeRegistry([baseProvider, siblingEnabled, siblingDisabled]);
+      const updater = yield* makeTestRunner(registry);
+      const result = yield* updater.updateProvider({
+        provider: CODEX_DRIVER,
+        instanceId: ProviderInstanceId.make("codex"),
+      });
+      const primary = result.providers.find((p) => p.instanceId === "codex");
+      const work = result.providers.find((p) => p.instanceId === "codex-work");
+      const disabled = result.providers.find((p) => p.instanceId === "codex-disabled");
+      assert.strictEqual(primary?.updateState?.status, "succeeded");
+      assert.strictEqual(work?.updateState?.status, "succeeded");
+      assert.isUndefined(disabled?.updateState);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          layerNonWindowsPlatform,
+          layerLatestVersionHttpClient("0.0.0"),
+          layerMockSpawner(() => ({ stdout: "updated" })),
+        ),
+      ),
+    ),
+  );
 });

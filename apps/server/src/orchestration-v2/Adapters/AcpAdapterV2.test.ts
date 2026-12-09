@@ -1077,7 +1077,7 @@ describe("AcpAdapterV2", () => {
         providerInstanceId: instanceId,
         endpoint: "http://127.0.0.1:43123/mcp",
         authorizationHeader: "Bearer instruction-transition-token",
-        browserToolsAvailable: false,
+        browserToolsAvailable: true,
       });
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => McpProviderSession.clearMcpProviderSession(threadId)),
@@ -2088,7 +2088,7 @@ describe("AcpAdapterV2", () => {
       }
       assert.include(
         error.cause.errorMessage,
-        'Invalid value "unadvertised" for session config option "model"',
+        "The requested model is not available in this session.",
       );
     }).pipe(Effect.provide(layerTest), Effect.scoped),
   );

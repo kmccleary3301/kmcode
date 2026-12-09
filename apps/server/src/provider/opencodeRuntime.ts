@@ -1,6 +1,15 @@
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ProviderApprovalDecision, RuntimeMode } from "@t3tools/contracts";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  ProviderApprovalDecision,
+  RuntimeMode,
+} from "@t3tools/contracts";
+import {
+  DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionStringOptionValue,
+} from "@t3tools/shared/model";
 import {
   createOpencodeClient,
   type Agent,
@@ -543,13 +552,19 @@ export function buildOpenCodePermissionRules(runtimeMode: RuntimeMode): Permissi
   ];
 }
 
+export function openCodeVariant(selection: ModelSelection): string | undefined {
+  const variant = getModelSelectionStringOptionValue(selection, "variant");
+  return variant === DEFAULT_VARIANT_CHOICE_ID ? undefined : variant;
+}
+
 export function toOpenCodePermissionReply(
   decision: ProviderApprovalDecision,
 ): "once" | "always" | "reject" {
   switch (decision) {
+    // OpenCode 1.x keeps an "always" reply for every session of the project, not just this one.
     case "accept":
-      return "once";
     case "acceptForSession":
+      return "once";
     case "acceptAlways":
       return "always";
     case "decline":

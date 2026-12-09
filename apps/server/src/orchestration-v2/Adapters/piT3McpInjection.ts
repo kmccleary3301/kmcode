@@ -7,6 +7,7 @@ import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,
   T3_MCP_BEARER_ENV,
+  T3_MCP_BROWSER_TOOLS_ENV,
   T3_MCP_URL_ENV,
   T3_PI_RUNTIME_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
@@ -67,6 +68,7 @@ const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
   "-nc",
   "--no-extensions",
   "-ne",
+  "--no-mcp",
   "--no-prompt-templates",
   "-np",
   "--no-skills",
@@ -294,6 +296,7 @@ export function buildPiRpcLaunch(input: {
   // credentials inherited from the server or a parent provider process.
   delete environment[T3_MCP_URL_ENV];
   delete environment[T3_MCP_BEARER_ENV];
+  delete environment[T3_MCP_BROWSER_TOOLS_ENV];
 
   return {
     args,
@@ -311,6 +314,11 @@ export function buildPiRpcLaunch(input: {
       ...(hasT3Mcp && input.mcpSession !== undefined
         ? {
             [T3_MCP_URL_ENV]: input.mcpSession.endpoint,
+            [T3_MCP_BROWSER_TOOLS_ENV]:
+              (input.mcpSession.capabilities?.has("preview") ??
+              input.mcpSession.browserToolsAvailable)
+                ? "1"
+                : "0",
             [T3_MCP_BEARER_ENV]: bearerTokenFromAuthorizationHeader(
               input.mcpSession.authorizationHeader,
             ),

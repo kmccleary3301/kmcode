@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { trimMessageText } from "@t3tools/shared/model";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -311,9 +312,13 @@ export function QueuedRunsControl({
             {items.map((item) => {
               const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
                 ? ""
-                : replaceComposerContextReferences(item.text, (reference) =>
-                    reference.kind === "image" && item.thumbnails.length > 0 ? "" : reference.label,
-                  ).trim();
+                : trimMessageText(
+                    replaceComposerContextReferences(item.text, (reference) =>
+                      reference.kind === "image" && item.thumbnails.length > 0
+                        ? ""
+                        : reference.label,
+                    ),
+                  );
               const rowRunId = item.runId;
               const rowServerIndex = item.serverIndex;
               const isEditing = rowRunId !== null && rowRunId === props.editingRunId;

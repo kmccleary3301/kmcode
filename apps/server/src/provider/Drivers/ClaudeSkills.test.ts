@@ -782,4 +782,44 @@ it.layer(NodeServices.layer)("discoverClaudeSkills", (it) => {
       assert.deepEqual(skills, []);
     }),
   );
+
+  it.effect(
+    "discovers claude.ai synced organization skills and respects syncClaudeAiSkills: false",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-claude-skills-synced-" });
+        const configDir = path.join(tempDir, "claude-home");
+        const orgId = "11111111-2222-3333-4444-555555555555";
+        const accountId = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee";
+        const bucket = `${orgId}_${accountId}`;
+        const syncedDir = path.join(configDir, "skills", "synced");
+        yield* fs.makeDirectory(configDir, { recursive: true });
+        yield* fs.writeFileString(
+          path.join(configDir, ".claude.json"),
+          JSON.stringify({ oauthAccount: { organizationUuid: orgId, accountUuid: accountId } }),
+        );
+        yield* fs.makeDirectory(syncedDir, { recursive: true });
+        yield* fs.writeFileString(path.join(syncedDir, `.bucket-${bucket}`), "");
+        yield* writeSkill(
+          path.join(syncedDir, bucket),
+          "org-review",
+          ["---", "description: Organization review checklist.", "---", "", "# Body"].join("\n"),
+        );
+
+        const discovered = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {});
+        assert.deepEqual(
+          discovered.map((skill) => [skill.name, skill.scope, skill.description]),
+          [["anthropic-skills:org-review", "user", "Organization review checklist."]],
+        );
+
+        yield* fs.writeFileString(
+          path.join(configDir, "settings.json"),
+          JSON.stringify({ syncClaudeAiSkills: false }),
+        );
+        const hidden = yield* discoverClaudeSkills({ homePath: configDir }, undefined, {});
+        assert.deepEqual(hidden, []);
+      }),
+  );
 });

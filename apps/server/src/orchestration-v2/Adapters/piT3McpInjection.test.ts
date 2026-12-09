@@ -165,3 +165,10 @@ describe("pi T3 MCP injection", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
+
+describe("Pi --no-mcp launch argument validation (#48836)", () => {
+  it("rejects a positional prompt immediately after --no-mcp", () => {
+    const result = resolvePiLaunchArgs("--no-mcp hello");
+    assert.strictEqual(result.ok, false);
+  });
+});

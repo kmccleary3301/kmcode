@@ -55,6 +55,9 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
         models: [],
         setup,
         runtimePaths,
+        ...(draft.slashCommands
+          ? { slashCommands: draft.slashCommands.filter((command) => command.name !== "feedback") }
+          : {}),
       }),
     ),
   );

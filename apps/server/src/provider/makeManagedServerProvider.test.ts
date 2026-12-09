@@ -822,4 +822,74 @@ describe("makeManagedServerProvider", () => {
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect(
+    "preserves known latestVersion across probe and awaits enrichment on explicit refresh",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const releaseRefreshEnrichment = yield* Deferred.make<void>();
+          let enrichCalls = 0;
+          const provider = yield* makeManagedServerProvider({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Effect.succeed({
+              ...refreshedSnapshot,
+              version: "1.0.0",
+              versionAdvisory: {
+                status: "unknown",
+                currentVersion: "1.0.0",
+                latestVersion: null,
+                checkedAt: "2026-04-10T00:00:01.000Z",
+                updateCommand: null,
+                canUpdate: false,
+                message: null,
+              },
+            }),
+            awaitEnrichmentOnRefresh: true,
+            enrichSnapshot: ({ snapshot, publishSnapshot }) => {
+              enrichCalls += 1;
+              const currentCall = enrichCalls;
+              const wait =
+                currentCall === 1 ? Effect.void : Deferred.await(releaseRefreshEnrichment);
+              return wait.pipe(
+                Effect.andThen(
+                  publishSnapshot({
+                    ...snapshot,
+                    versionAdvisory: {
+                      status: "behind_latest",
+                      currentVersion: "1.0.0",
+                      latestVersion: currentCall === 1 ? "2.0.0" : "2.1.0",
+                      checkedAt: "2026-04-10T00:00:02.000Z",
+                      updateCommand: null,
+                      canUpdate: false,
+                      message: null,
+                    },
+                  }),
+                ),
+              );
+            },
+            refreshInterval: "1 hour",
+          });
+          // Wait for startup probe + enrichment to land.
+          yield* Stream.take(provider.streamChanges, 2).pipe(Stream.runDrain);
+          const beforeRefresh = yield* provider.getSnapshot;
+          assert.strictEqual(beforeRefresh.versionAdvisory?.latestVersion, "2.0.0");
+
+          // Explicit refresh keeps known latestVersion while awaiting enrichment, then returns 2.1.0.
+          const refreshFiber = yield* provider.refresh.pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Effect.yieldNow;
+          const midRefresh = yield* provider.getSnapshot;
+          assert.strictEqual(midRefresh.versionAdvisory?.latestVersion, "2.0.0");
+          yield* Deferred.succeed(releaseRefreshEnrichment, undefined);
+          const afterRefresh = yield* Fiber.join(refreshFiber);
+          assert.strictEqual(afterRefresh.versionAdvisory?.latestVersion, "2.1.0");
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

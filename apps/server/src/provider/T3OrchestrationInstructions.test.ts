@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import {
+  T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
   T3_CODE_ORCHESTRATION_INSTRUCTIONS,
   t3AcpPromptWithInstructions,
   t3OrchestrationPromptForFirstRun,
@@ -43,10 +44,21 @@ describe("T3 orchestration provider instructions", () => {
       prompt,
       runOrdinal: 1,
       hasT3Mcp: true,
+      hasBrowserTools: true,
     });
 
     assert.include(injected, "<t3_code_orchestration_instructions>");
+    assert.include(injected, "## KM Code browser");
     assert.include(injected, `<user_request>\n${prompt}\n</user_request>`);
+    assert.notInclude(
+      t3OrchestrationPromptForFirstRun({
+        prompt,
+        runOrdinal: 1,
+        hasT3Mcp: true,
+        hasBrowserTools: false,
+      }),
+      "## KM Code browser",
+    );
     assert.equal(
       t3OrchestrationPromptForFirstRun({ prompt, runOrdinal: 2, hasT3Mcp: true }),
       prompt,
@@ -60,12 +72,16 @@ describe("T3 orchestration provider instructions", () => {
   it("only exposes the system prompt when the T3 MCP server is attached", () => {
     assert.equal(t3OrchestrationSystemPrompt(false), undefined);
     assert.equal(t3OrchestrationSystemPrompt(true), T3_CODE_ORCHESTRATION_INSTRUCTIONS);
+    assert.equal(
+      t3OrchestrationSystemPrompt(true, true),
+      `${T3_CODE_ORCHESTRATION_INSTRUCTIONS}\n${T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim()}\n`,
+    );
   });
 
   it("gives ACP sessions provider-neutral mode, browser, and orchestration guidance", () => {
     const injected = t3AcpPromptWithInstructions({
       prompt: "Inspect the repository.",
-      state: { interactionMode: "default", hasT3Mcp: true },
+      state: { interactionMode: "default", hasT3Mcp: true, hasBrowserTools: true },
     });
 
     assert.include(injected, "KM Code interaction mode: Default");
@@ -77,11 +93,23 @@ describe("T3 orchestration provider instructions", () => {
 
   it("reinjects ACP guidance only when mode or tool availability changes", () => {
     const prompt = "Continue.";
-    const defaultState = { interactionMode: "default", hasT3Mcp: true } as const;
+    const defaultState = {
+      interactionMode: "default",
+      hasT3Mcp: true,
+      hasBrowserTools: false,
+    } as const;
 
     assert.equal(
       t3AcpPromptWithInstructions({ prompt, state: defaultState, previousState: defaultState }),
       prompt,
+    );
+    assert.include(
+      t3AcpPromptWithInstructions({
+        prompt,
+        state: { ...defaultState, hasBrowserTools: true },
+        previousState: defaultState,
+      }),
+      "## KM Code browser",
     );
     assert.include(
       t3AcpPromptWithInstructions({
@@ -93,7 +121,7 @@ describe("T3 orchestration provider instructions", () => {
     );
     const withoutMcp = t3AcpPromptWithInstructions({
       prompt,
-      state: { interactionMode: "default", hasT3Mcp: false },
+      state: { interactionMode: "default", hasT3Mcp: false, hasBrowserTools: false },
     });
     assert.include(withoutMcp, "KM Code interaction mode: Default");
     assert.notInclude(withoutMcp, "## KM Code browser");

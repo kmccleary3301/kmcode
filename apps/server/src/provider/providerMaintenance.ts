@@ -152,6 +152,7 @@ export interface PackageManagedProviderMaintenanceDefinition {
 export interface ProviderVersionCacheEntry {
   readonly expiresAt: number;
   readonly version: string | null;
+  readonly lastKnownVersion?: string | null;
   readonly inFlight?: Deferred.Deferred<Option.Option<string | null>>;
 }
 type ProviderVersionLookupServices =
@@ -917,19 +918,34 @@ export function latestProviderVersionCacheKeys(
 const cachedLatestVersionLookup = Effect.fn("cachedLatestVersionLookup")(function* (
   cacheKey: string,
   lookup: Effect.Effect<string | null, never, ProviderVersionLookupServices>,
+  options?: {
+    readonly fallbackToStale?: boolean | undefined;
+  },
 ): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
   const latestVersionCache = yield* ProviderVersionCache;
   const now = DateTime.toEpochMillis(yield* DateTime.now);
   const cached = latestVersionCache.get(cacheKey);
   if (cached && cached.expiresAt > now && !cached.inFlight) {
-    return cached.version;
+    if (cached.version !== null || options?.fallbackToStale !== true) {
+      return cached.version;
+    }
+    return cached.lastKnownVersion ?? null;
   }
   const inFlight = yield* Deferred.make<Option.Option<string | null>>();
-  const pending: ProviderVersionCacheEntry = { version: null, expiresAt: 0, inFlight };
-  return yield* Effect.acquireUseRelease(
+  let pending: ProviderVersionCacheEntry = { version: null, expiresAt: 0, inFlight };
+  const resolved = yield* Effect.acquireUseRelease(
     Effect.sync(() => {
       const entry = latestVersionCache.get(cacheKey);
       if (entry && (entry.expiresAt > now || entry.inFlight)) return entry;
+      // Retain the last non-null version across expirations and transient null lookups so
+      // advisory refreshes do not flicker known updates out on a timeout or network blip.
+      const lastKnownVersion = entry?.lastKnownVersion ?? entry?.version ?? null;
+      pending = {
+        version: null,
+        expiresAt: 0,
+        ...(lastKnownVersion !== null ? { lastKnownVersion } : {}),
+        inFlight,
+      };
       latestVersionCache.set(cacheKey, pending);
       return undefined;
     }),
@@ -939,7 +955,7 @@ const cachedLatestVersionLookup = Effect.fn("cachedLatestVersionLookup")(functio
       return Deferred.await(existing.inFlight).pipe(
         Effect.flatMap((shared) =>
           Option.match(shared, {
-            onNone: () => cachedLatestVersionLookup(cacheKey, lookup),
+            onNone: () => cachedLatestVersionLookup(cacheKey, lookup, options),
             onSome: Effect.succeed,
           }),
         ),
@@ -949,22 +965,37 @@ const cachedLatestVersionLookup = Effect.fn("cachedLatestVersionLookup")(functio
       if (existing !== undefined) return Effect.void;
       const version = Exit.isSuccess(exit) ? Option.some(exit.value) : Option.none();
       if (latestVersionCache.get(cacheKey) === pending) {
+        const previousLastKnown = pending.lastKnownVersion ?? null;
         if (Option.isNone(version)) {
-          latestVersionCache.delete(cacheKey);
+          if (previousLastKnown !== null) {
+            latestVersionCache.set(cacheKey, {
+              version: null,
+              expiresAt: 0,
+              lastKnownVersion: previousLastKnown,
+            });
+          } else {
+            latestVersionCache.delete(cacheKey);
+          }
         } else {
           const ttl =
             version.value === null
               ? Duration.minutes(1)
               : Duration.millis(LATEST_VERSION_CACHE_TTL_MS);
+          const nextLastKnown = version.value ?? previousLastKnown;
           latestVersionCache.set(cacheKey, {
             version: version.value,
             expiresAt: now + Duration.toMillis(ttl),
+            ...(nextLastKnown !== null ? { lastKnownVersion: nextLastKnown } : {}),
           });
         }
       }
       return Deferred.succeed(inFlight, version).pipe(Effect.asVoid);
     },
   );
+  if (resolved !== null || options?.fallbackToStale !== true) {
+    return resolved;
+  }
+  return latestVersionCache.get(cacheKey)?.lastKnownVersion ?? null;
 });
 
 export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProviderVersion")(
@@ -978,12 +1009,16 @@ export const invalidateLatestProviderVersion = Effect.fn("invalidateLatestProvid
 
 export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVersion")(function* (
   maintenanceCapabilities: ProviderMaintenanceCapabilities,
+  options?: {
+    readonly fallbackToStale?: boolean | undefined;
+  },
 ): Effect.fn.Return<string | null, never, ProviderVersionLookupServices> {
   const installerKey = installerLatestVersionKey(maintenanceCapabilities);
   if (installerKey && maintenanceCapabilities.lookupLatestVersion) {
     const installable = yield* cachedLatestVersionLookup(
       installerKey,
       maintenanceCapabilities.lookupLatestVersion,
+      options,
     );
     if (installable !== null) return installable;
   }
@@ -997,6 +1032,7 @@ export const resolveLatestProviderVersion = Effect.fn("resolveLatestProviderVers
   return yield* cachedLatestVersionLookup(
     packageName,
     fetchConfiguredNpmLatestVersion(packageName, maintenanceCapabilities),
+    options,
   );
 });
 
@@ -1006,7 +1042,8 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
   snapshot: ServerProvider,
   maintenanceCapabilities?: ProviderMaintenanceCapabilities,
   options?: {
-    readonly enableProviderUpdateChecks: boolean | undefined;
+    readonly enableProviderUpdateChecks?: boolean | undefined;
+    readonly fallbackToStale?: boolean | undefined;
   },
 ): Effect.fn.Return<ServerProvider, never, ProviderVersionLookupServices> {
   const capabilities =
@@ -1028,7 +1065,9 @@ export const enrichProviderSnapshotWithVersionAdvisory = Effect.fn(
     };
   }
 
-  const latestVersion = yield* resolveLatestProviderVersion(capabilities);
+  const latestVersion = yield* resolveLatestProviderVersion(capabilities, {
+    fallbackToStale: options?.fallbackToStale !== false,
+  });
   return {
     ...snapshot,
     versionAdvisory: createProviderVersionAdvisory({

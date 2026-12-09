@@ -789,7 +789,7 @@ export const layer: Layer.Layer<
         if (nativeForkTransfer !== undefined) {
           const sourceProjection = yield* projectionStore.getThreadRecords(
             nativeForkTransfer.sourceThreadId,
-            ["runs", "providerThreads", "attempts", "providerTurns"],
+            ["runs", "providerThreads", "attempts", "providerTurns", "messages"],
           );
           const sourceRun = sourceProjection.runs.find(
             (candidate) => candidate.id === nativeForkTransfer.sourcePoint.runId,
@@ -811,6 +811,9 @@ export const layer: Layer.Layer<
               cause: `Native fork transfer ${nativeForkTransfer.id} has no source provider execution.`,
             });
           }
+          const sourceMessage = sourceProjection.messages.find(
+            (message) => message.id === sourceRun.userMessageId,
+          );
           return yield* loadFromProvider(
             session.forkThread({
               sourceProviderThread,
@@ -821,6 +824,7 @@ export const layer: Layer.Layer<
               ...(sourceProviderTurn === undefined
                 ? {}
                 : { providerTurnId: sourceProviderTurn.id }),
+              ...(sourceMessage === undefined ? {} : { message: sourceMessage }),
             }),
           );
         }

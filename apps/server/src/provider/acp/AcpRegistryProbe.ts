@@ -1,7 +1,7 @@
 import {
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
-  AcpRegistryListSessionsResult,
+  type AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
   AcpRegistrySettings,
   type AcpRegistryProbeAuthMethod,
@@ -48,6 +48,9 @@ const boundedText = (value: string, maximumLength: number): string =>
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
+
+const boundedNonBlankPath = (value: string, maximumLength: number): string | undefined =>
+  value.length <= maximumLength && value.trim().length > 0 ? value : undefined;
 
 export function normalizeAcpRegistryWebUrl(value: string): string | undefined {
   if (value.length > 2_048 || !URL.canParse(value)) return undefined;
@@ -584,9 +587,9 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     const runtime = yield* makeAcpRegistryManagementRuntime(input);
     const initialized = yield* runtime.initialize();
     const listed = yield* runtime.listSessions(input.cursor);
-    const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
+    const sessions = listed.sessions.flatMap((session) => {
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
-      const cwd = boundedOpaqueValue(session.cwd, 4_096);
+      const cwd = boundedNonBlankPath(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
       return [
         {
@@ -594,8 +597,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
           cwd,
           additionalDirectories: (session.additionalDirectories ?? [])
             .flatMap((directory) => {
-              const normalized = boundedOpaqueValue(directory, 4_096);
-              return normalized === undefined ? [] : [normalized];
+              const path = boundedNonBlankPath(directory, 4_096);
+              return path === undefined ? [] : [path];
             })
             .slice(0, 32),
           title:
@@ -610,7 +613,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
         },
       ];
     });
-    return AcpRegistryListSessionsResult.make({
+    // Uncapped: the driver's session pages split a large agent page into list results.
+    const result: AcpRegistryListSessionsResult = {
       sessions,
       nextCursor:
         listed.nextCursor === undefined || listed.nextCursor === null
@@ -619,7 +623,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
-    });
+    };
+    return result;
   },
   (effect) =>
     effect.pipe(

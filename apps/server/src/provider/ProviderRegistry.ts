@@ -143,7 +143,7 @@ export class ProviderRegistry extends Context.Service<
      * extend this action map without adding driver-scoped APIs.
      */
     readonly setProviderMaintenanceActionState: (input: {
-      readonly instanceId: ProviderInstanceId;
+      readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
       readonly action: ProviderMaintenanceActionKind;
       readonly state: ServerProviderUpdateState | null;
     }) => Effect.Effect<ReadonlyArray<ServerProvider>>;
@@ -709,38 +709,45 @@ export const layer = Layer.effect(
 
     const setProviderMaintenanceActionState = Effect.fn("setProviderMaintenanceActionState")(
       function* (input: {
-        readonly instanceId: ProviderInstanceId;
+        readonly instanceIds: ReadonlyArray<ProviderInstanceId>;
         readonly action: "update";
         readonly state: ServerProviderUpdateState | null;
       }) {
+        const targetIds = new Set(input.instanceIds);
+        if (targetIds.size === 0) {
+          return yield* Ref.get(providersRef);
+        }
         yield* Ref.update(maintenanceActionStatesRef, (previous) => {
-          const previousActions = previous.get(input.instanceId);
-          const nextActions = { ...previousActions };
-          if (input.state === null || input.state.status === "idle") {
-            delete nextActions[input.action];
-          } else {
-            nextActions[input.action] = input.state;
-          }
-
           const next = new Map(previous);
-          if (Object.keys(nextActions).length === 0) {
-            next.delete(input.instanceId);
-          } else {
-            next.set(input.instanceId, nextActions);
+          for (const instanceId of targetIds) {
+            const previousActions = next.get(instanceId);
+            const nextActions = { ...previousActions };
+            if (input.state === null || input.state.status === "idle") {
+              delete nextActions[input.action];
+            } else {
+              nextActions[input.action] = input.state;
+            }
+            if (Object.keys(nextActions).length === 0) {
+              next.delete(instanceId);
+            } else {
+              next.set(instanceId, nextActions);
+            }
           }
           return next;
         });
 
         const existingProviders = yield* Ref.get(providersRef);
-        const matchingProvider = existingProviders.find(
-          (candidate) => candidate.instanceId === input.instanceId,
+        const matchingProviders = existingProviders.filter((candidate) =>
+          targetIds.has(candidate.instanceId),
         );
-        if (!matchingProvider) {
+        if (matchingProviders.length === 0) {
           return existingProviders;
         }
 
-        const nextProvider = yield* applyProviderUpdateState(matchingProvider);
-        return yield* upsertProviders([nextProvider], {
+        const nextProviders = yield* Effect.forEach(matchingProviders, applyProviderUpdateState, {
+          concurrency: "unbounded",
+        });
+        return yield* upsertProviders(nextProviders, {
           persist: false,
         });
       },

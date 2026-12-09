@@ -10,7 +10,7 @@ import type {
   ToolPart,
 } from "@opencode-ai/sdk/v2";
 import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import { getModelSelectionStringOptionValue, trimMessageText } from "@t3tools/shared/model";
 import { causeErrorTag } from "@t3tools/shared/observability";
 import {
   defaultInstanceIdForDriver,
@@ -395,6 +395,7 @@ interface OpenCodeThreadState {
   readonly messageRoles: Map<string, "user" | "assistant">;
   readonly userMessageIds: Array<string>;
   parentSubagent: OpenCodeSubagentContext | null;
+  inheritedPermission?: PermissionRuleset;
   nextChildTurnOrdinal: number;
   nextAdmissionGeneration: number;
 }
@@ -742,25 +743,58 @@ function permissionRuleEquals(
 }
 
 /**
+ * Separates the parent rules T3 writes into a child from the child's own rules, so a restarted
+ * server can drop stale parent rules. OpenCode names tools with `[A-Za-z0-9_-]` only, so no tool
+ * has this permission, and an `ask` is neither forwarded to grandchildren nor an allow config adds.
+ */
+const OPENCODE_CHILD_RULES_MARKER = {
+  permission: "t3code/child-rules",
+  pattern: "*",
+  action: "ask",
+} as const;
+
+/** The denies T3 writes for any policy below full access; in a child they came from its parent. */
+const OPENCODE_POLICY_DENIES: PermissionRuleset = [
+  { permission: "*", pattern: "*", action: "deny" },
+  ...OPENCODE_RESTRICTED_PERMISSIONS.map((permission) => ({
+    permission,
+    pattern: "*",
+    action: "deny" as const,
+  })),
+  { permission: "read", pattern: "*.env", action: "deny" },
+  { permission: "read", pattern: "*.env.*", action: "deny" },
+];
+
+/**
  * OpenCode task sessions inherit only the parent's deny/external-directory
  * rules and then add agent-specific restrictions such as disabling nested
- * tasks. Install the complete parent policy while retaining only rules that
- * were added specifically for the selected child agent.
+ * tasks. Install the complete parent policy while retaining only child-specific
+ * deny rules so a child cannot widen the parent policy.
  */
 export function openCodeChildPermissionRules(
   runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy,
   nativeChildRules: PermissionRuleset,
   disabledSkills: ReadonlyArray<string> = [],
+  previousParentRules: PermissionRuleset = [],
 ): PermissionRuleset {
   const parentRules = openCodePermissionRules(runtimePolicy, disabledSkills);
-  const inheritedRules = parentRules.filter(
-    (rule) => rule.permission === "external_directory" || rule.action === "deny",
+  const marker = nativeChildRules.findLastIndex((rule) =>
+    permissionRuleEquals(rule, OPENCODE_CHILD_RULES_MARKER),
   );
-  const childSpecificRules = nativeChildRules.filter(
-    (childRule) =>
-      !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
-  );
-  return [...parentRules, ...childSpecificRules];
+  const inheritedRules = [
+    ...parentRules.filter(
+      (rule) => rule.permission === "external_directory" || rule.action === "deny",
+    ),
+    ...(marker === -1 ? previousParentRules : []),
+  ];
+  const childSpecificRules = nativeChildRules
+    .slice(marker + 1)
+    .filter(
+      (childRule) =>
+        childRule.action === "deny" &&
+        !inheritedRules.some((inheritedRule) => permissionRuleEquals(childRule, inheritedRule)),
+    );
+  return [...parentRules, OPENCODE_CHILD_RULES_MARKER, ...childSpecificRules];
 }
 
 /**
@@ -994,7 +1028,10 @@ export function makeOpenCodeAdapterV2(
 
         const mcpSession = McpProviderSession.readMcpProviderSession(input.threadId);
         const hasT3Mcp = mcpSession !== undefined && !connection.external;
-        const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(hasT3Mcp);
+        const orchestrationSystemPrompt = t3OrchestrationSystemPrompt(
+          hasT3Mcp,
+          mcpSession?.capabilities?.has("preview") ?? mcpSession?.browserToolsAvailable ?? false,
+        );
         if (hasT3Mcp) {
           yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
@@ -1474,10 +1511,18 @@ export function makeOpenCodeAdapterV2(
             const nativeChildSession = unwrapData("session.get", childSessionResponse);
             const disabledSkills =
               McpProviderSession.readMcpProviderSession(turn.threadId)?.disabledSkills ?? [];
+            const knownChild = threads.get(childSessionId);
+            const resumedChild = knownChild?.parentSubagent == null ? undefined : knownChild;
+            const resumingUnknownChild =
+              resumedChild === undefined && recordString(input, "task_id") === childSessionId;
+            // A child T3 wrote before the marker existed holds parent rules T3 no longer knows.
+            const parentRules = openCodePermissionRules(turn.runtimePolicy, disabledSkills);
             const childPermission = openCodeChildPermissionRules(
               turn.runtimePolicy,
               nativeChildSession.permission ?? [],
               disabledSkills,
+              resumedChild?.inheritedPermission ??
+                (resumingUnknownChild ? OPENCODE_POLICY_DENIES : []),
             );
             yield* sdkCall(
               "session.update",
@@ -1499,6 +1544,7 @@ export function makeOpenCodeAdapterV2(
               messageRoles: new Map(),
               userMessageIds: [],
               parentSubagent: context,
+              inheritedPermission: parentRules,
               nextChildTurnOrdinal: 1,
               nextAdmissionGeneration: 1,
             });
@@ -2917,11 +2963,13 @@ export function makeOpenCodeAdapterV2(
         };
 
         const resolvePromptParts = (turnInput: ProviderAdapter.ProviderAdapterV2TurnInput) => {
-          const text = providerMessageTextWithAttachmentPaths({
-            text: turnInput.message.text,
-            attachments: turnInput.message.attachments,
-            attachmentsDir: serverConfig.attachmentsDir,
-          }).trim();
+          const text = trimMessageText(
+            providerMessageTextWithAttachmentPaths({
+              text: turnInput.message.text,
+              attachments: turnInput.message.attachments,
+              attachmentsDir: serverConfig.attachmentsDir,
+            }),
+          );
           const files = OpenCodeRuntime.toOpenCodeFileParts({
             attachments: turnInput.message.attachments,
             resolveAttachmentPath: (attachment) =>
@@ -3344,10 +3392,7 @@ export function makeOpenCodeAdapterV2(
               const agent =
                 getModelSelectionStringOptionValue(turnInput.modelSelection, "agent") ??
                 (turnInput.runtimePolicy.interactionMode === "plan" ? "plan" : undefined);
-              const variant = getModelSelectionStringOptionValue(
-                turnInput.modelSelection,
-                "variant",
-              );
+              const variant = OpenCodeRuntime.openCodeVariant(turnInput.modelSelection);
               yield* submitPrompt(
                 state,
                 turn,
@@ -3423,11 +3468,13 @@ export function makeOpenCodeAdapterV2(
                   `OpenCode model '${turn.modelSelection.model}' must use provider/model format`,
                 );
               }
-              const text = providerMessageTextWithAttachmentPaths({
-                text: steerInput.message.text,
-                attachments: steerInput.message.attachments,
-                attachmentsDir: serverConfig.attachmentsDir,
-              }).trim();
+              const text = trimMessageText(
+                providerMessageTextWithAttachmentPaths({
+                  text: steerInput.message.text,
+                  attachments: steerInput.message.attachments,
+                  attachmentsDir: serverConfig.attachmentsDir,
+                }),
+              );
               const files = OpenCodeRuntime.toOpenCodeFileParts({
                 attachments: steerInput.message.attachments,
                 resolveAttachmentPath: (attachment) =>

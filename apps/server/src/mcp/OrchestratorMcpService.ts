@@ -1322,9 +1322,29 @@ const make = Effect.gen(function* () {
           `Provider ${instanceId} has no model available for inheritance.`,
         );
       }
+      const requestedOptions = input.target?.options;
+      const optionCatalogModel =
+        requestedModel !== undefined &&
+        provider.driver === "acpRegistry" &&
+        requestedOptions !== undefined &&
+        !provider.models.some((candidate) => candidate.slug === requestedModel)
+          ? provider.models.find((candidate) =>
+              requestedOptions.some((selection) => {
+                const descriptor = candidate.capabilities?.optionDescriptors?.find(
+                  (entry) => entry.id === selection.id,
+                );
+                return (
+                  descriptor?.type === "select" &&
+                  descriptor.role === undefined &&
+                  descriptor.currentValue !== selection.value &&
+                  descriptor.options.some((choice) => choice.id === selection.value)
+                );
+              }),
+            )
+          : undefined;
       if (
         requestedModel !== undefined &&
-        provider !== undefined &&
+        optionCatalogModel === undefined &&
         provider.models.length > 0 &&
         !provider.models.some((candidate) => candidate.slug === requestedModel)
       ) {
@@ -1334,11 +1354,11 @@ const make = Effect.gen(function* () {
         );
       }
 
-      const requestedOptions = input.target?.options;
+      const descriptorModel =
+        provider.models.find((candidate) => candidate.slug === model) ?? optionCatalogModel;
+      const optionDescriptors = descriptorModel?.capabilities?.optionDescriptors;
       if (requestedOptions !== undefined) {
-        const descriptors = provider.models.find((candidate) => candidate.slug === model)
-          ?.capabilities?.optionDescriptors;
-        const invalid = invalidOptionSelections(requestedOptions, descriptors);
+        const invalid = invalidOptionSelections(requestedOptions, optionDescriptors);
         if (invalid.length > 0) {
           return yield* failure(
             "invalid_request",
@@ -1346,8 +1366,6 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      const optionDescriptors = provider.models.find((candidate) => candidate.slug === model)
-        ?.capabilities?.optionDescriptors;
       yield* refuseAgentModePick({
         callerRuntimeMode: input.parent.thread.runtimeMode,
         picked: requestedOptions,

@@ -4,10 +4,12 @@ import {
   ServerSettingsError,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -23,7 +25,12 @@ import type { ServerProviderShape } from "./ServerProvider.ts";
 interface ProviderSnapshotState {
   readonly snapshot: ServerProvider;
   readonly enrichmentGeneration: number;
+  // False while an explicit refresh holds publication for its one-shot enrichment.
+  readonly published: boolean;
 }
+
+// Bounds `provider.refresh` so a stalled enrichment cannot wedge callers indefinitely.
+const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
 
 function withUsageLimits(
   snapshot: ServerProvider,
@@ -34,6 +41,17 @@ function withUsageLimits(
   }
   const { usageLimits: _previous, ...rest } = snapshot;
   return usageLimits ? { ...rest, usageLimits } : rest;
+}
+
+function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
+  const known = previous.versionAdvisory;
+  return probed.enabled &&
+    probed.installed &&
+    known?.latestVersion &&
+    !probed.versionAdvisory?.latestVersion &&
+    known.currentVersion === probed.version
+    ? { ...probed, versionAdvisory: known }
+    : probed;
 }
 
 export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(function* <
@@ -51,7 +69,17 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     readonly snapshot: ServerProvider;
     readonly getSnapshot: Effect.Effect<ServerProvider>;
     readonly publishSnapshot: (snapshot: ServerProvider) => Effect.Effect<void>;
+    /**
+     * Releases explicit `refresh` callers waiting for this enrichment pass without exiting the
+     * fiber. Use when `enrichSnapshot` also keeps a long-lived stream open after initial work.
+     */
+    readonly signalEnriched: Effect.Effect<void>;
   }) => Effect.Effect<void>;
+  /**
+   * Set true when `enrichSnapshot` performs bounded one-shot work (such as version-advisory
+   * lookup) that explicit `refresh` callers should wait for before publishing.
+   */
+  readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
@@ -73,10 +101,28 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const snapshotStateRef = yield* Ref.make<ProviderSnapshotState>({
     snapshot: initialSnapshot,
     enrichmentGeneration: 0,
+    published: true,
   });
   const settingsRef = yield* Ref.make(initialSettings);
   const enrichmentFiberRef = yield* Ref.make<Fiber.Fiber<void, unknown> | null>(null);
+  const enrichmentBarrierRef = yield* Ref.make<{
+    readonly generation: number;
+    readonly done: Deferred.Deferred<void>;
+  } | null>(null);
   const scope = yield* Effect.scope;
+  const awaitEnrichmentOnRefresh =
+    input.enrichSnapshot !== undefined && input.awaitEnrichmentOnRefresh === true;
+
+  const publishPendingSnapshot = (generation: number) =>
+    Ref.modify(snapshotStateRef, (state) =>
+      state.enrichmentGeneration === generation && !state.published
+        ? ([state.snapshot, { ...state, published: true }] as const)
+        : ([null, state] as const),
+    ).pipe(
+      Effect.flatMap((snapshot) =>
+        snapshot === null ? Effect.void : PubSub.publish(changesPubSub, snapshot),
+      ),
+    );
 
   const publishEnrichedSnapshot = Effect.fn("publishEnrichedSnapshot")(function* (
     generation: number,
@@ -89,10 +135,10 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       // Enrichment derives from the snapshot it was handed; a runtime usage
       // update that landed since must not be reverted by it.
       const merged = withUsageLimits(nextSnapshot, state.snapshot.usageLimits);
-      if (Equal.equals(state.snapshot, merged)) {
+      if (state.published && Equal.equals(state.snapshot, merged)) {
         return [null, state] as const;
       }
-      return [merged, { ...state, snapshot: merged }] as const;
+      return [merged, { ...state, snapshot: merged, published: true }] as const;
     });
     if (snapshotToPublish === null) {
       return;
@@ -105,30 +151,60 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     snapshot: ServerProvider,
     generation: number,
   ): Effect.fn.Return<void> {
-    const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
-    if (previousFiber) {
-      yield* Fiber.interrupt(previousFiber).pipe(Effect.ignore);
-    }
+    const barrier =
+      input.enrichSnapshot && snapshot.enabled
+        ? { generation, done: yield* Deferred.make<void>() }
+        : null;
+    yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const previousBarrier = yield* Ref.getAndSet(enrichmentBarrierRef, barrier);
+        const releasePrevious =
+          previousBarrier === null
+            ? Effect.void
+            : Deferred.succeed(previousBarrier.done, undefined).pipe(Effect.asVoid);
+        const previousFiber = yield* Ref.getAndSet(enrichmentFiberRef, null);
+        if (previousFiber) {
+          yield* restore(Fiber.interrupt(previousFiber).pipe(Effect.ignore)).pipe(
+            Effect.ensuring(releasePrevious),
+          );
+        } else {
+          yield* releasePrevious;
+        }
 
-    if (!input.enrichSnapshot) {
-      return;
-    }
+        if (!input.enrichSnapshot) {
+          return;
+        }
 
-    const fiber = yield* input
-      .enrichSnapshot({
-        settings,
-        snapshot,
-        getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
-        publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
-      })
-      .pipe(Effect.ignoreCause({ log: true }), Effect.forkIn(scope));
+        const releaseBarrier =
+          barrier === null
+            ? Effect.void
+            : Deferred.succeed(barrier.done, undefined).pipe(Effect.asVoid);
+        const signalEnriched = publishPendingSnapshot(generation).pipe(
+          Effect.andThen(releaseBarrier),
+        );
 
-    yield* Ref.set(enrichmentFiberRef, fiber);
+        const fiber = yield* input
+          .enrichSnapshot({
+            settings,
+            snapshot,
+            getSnapshot: Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot)),
+            publishSnapshot: (nextSnapshot) => publishEnrichedSnapshot(generation, nextSnapshot),
+            signalEnriched,
+          })
+          .pipe(
+            Effect.ignoreCause({ log: true }),
+            Effect.ensuring(signalEnriched),
+            Effect.forkIn(scope),
+          );
+
+        yield* Ref.set(enrichmentFiberRef, fiber);
+      }),
+    );
   });
 
   const applySnapshotBase = Effect.fn("applySnapshot")(function* (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean },
+    options?: { readonly forceRefresh?: boolean; readonly deferPublish?: boolean },
   ): Effect.fn.Return<ServerProvider, ServerSettingsError> {
     const forceRefresh = options?.forceRefresh === true;
     const previousSettings = yield* Ref.get(settingsRef);
@@ -153,33 +229,50 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     const probedSnapshot = yield* input.checkProvider;
-    const { snapshot: nextSnapshot, generation: nextGeneration } = yield* Ref.modify(
-      snapshotStateRef,
-      (state) => {
-        const generation = input.enrichSnapshot
-          ? state.enrichmentGeneration + 1
-          : state.enrichmentGeneration;
-        const snapshot = withUsageLimits(
-          probedSnapshot,
-          resolveUsageLimitsAfterProbe({
-            published: state.snapshot.usageLimits,
-            probed: probedSnapshot.usageLimits,
-          }),
+    const deferPublish =
+      options?.deferPublish === true &&
+      input.enrichSnapshot !== undefined &&
+      probedSnapshot.enabled;
+    const nextSnapshot = yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const { snapshot, generation } = yield* Ref.modify(snapshotStateRef, (state) => {
+          const nextGeneration = input.enrichSnapshot
+            ? state.enrichmentGeneration + 1
+            : state.enrichmentGeneration;
+          const usageSnapshot = withUsageLimits(
+            probedSnapshot,
+            resolveUsageLimitsAfterProbe({
+              published: state.snapshot.usageLimits,
+              probed: probedSnapshot.usageLimits,
+            }),
+          );
+          const next = input.enrichSnapshot
+            ? keepKnownLatestVersion(state.snapshot, usageSnapshot)
+            : usageSnapshot;
+          return [
+            { snapshot: next, generation: nextGeneration },
+            {
+              snapshot: next,
+              enrichmentGeneration: nextGeneration,
+              published: !deferPublish,
+            },
+          ] as const;
+        });
+        yield* Ref.set(settingsRef, nextSettings);
+        if (!deferPublish) {
+          yield* PubSub.publish(changesPubSub, snapshot);
+        }
+        yield* restore(restartSnapshotEnrichment(nextSettings, snapshot, generation)).pipe(
+          Effect.onInterrupt(() => publishPendingSnapshot(generation)),
         );
-        return [
-          { snapshot, generation },
-          { snapshot, enrichmentGeneration: generation },
-        ] as const;
-      },
+        return snapshot;
+      }),
     );
-    yield* Ref.set(settingsRef, nextSettings);
-    yield* PubSub.publish(changesPubSub, nextSnapshot);
-    yield* restartSnapshotEnrichment(nextSettings, nextSnapshot, nextGeneration);
     return nextSnapshot;
   });
   const applySnapshot = (
     nextSettings: Settings,
-    options?: { readonly forceRefresh?: boolean },
+    options?: { readonly forceRefresh?: boolean; readonly deferPublish?: boolean },
   ): Effect.Effect<ServerProvider, ServerSettingsError> =>
     refreshSemaphore.withPermits(1)(applySnapshotBase(nextSettings, options));
 
@@ -202,19 +295,46 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           return [null, state] as const;
         }
         const snapshot = withUsageLimits(state.snapshot, usageLimits);
-        return [snapshot, { ...state, snapshot }] as const;
+        return [state.published ? snapshot : null, { ...state, snapshot }] as const;
       });
       if (snapshotToPublish !== null) {
         yield* PubSub.publish(changesPubSub, snapshotToPublish);
       }
     });
 
+  const awaitEnrichment = Effect.fn("ManagedServerProvider.awaitEnrichment")(function* () {
+    while (true) {
+      const barrier = yield* Ref.get(enrichmentBarrierRef);
+      if (barrier === null) return;
+      const completed = yield* Deferred.await(barrier.done).pipe(
+        Effect.timeoutOption(ENRICHMENT_REFRESH_TIMEOUT),
+      );
+      const current = yield* Ref.get(enrichmentBarrierRef);
+      if (Option.isNone(completed)) {
+        // Only publish if this exact generation is still active; if a newer refresh already
+        // replaced it, wait on the replacement with its own deadline instead of flushing its probe.
+        if (current !== barrier) continue;
+        yield* publishPendingSnapshot(barrier.generation);
+        return;
+      }
+      if (current === barrier) return;
+    }
+  });
+
   const refreshSnapshot = Effect.fn("refreshSnapshot")(function* (): Effect.fn.Return<
     ServerProvider,
     ServerSettingsError
   > {
     const nextSettings = yield* input.getSettings;
-    return yield* applySnapshot(nextSettings, { forceRefresh: true });
+    const probed = yield* applySnapshot(nextSettings, {
+      forceRefresh: true,
+      deferPublish: awaitEnrichmentOnRefresh,
+    });
+    if (!awaitEnrichmentOnRefresh) {
+      return probed;
+    }
+    yield* awaitEnrichment();
+    return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
   });
   const refreshUsage = Effect.fn("ManagedServerProvider.refreshUsage")(
     function* (): Effect.fn.Return<void, ServerSettingsError> {

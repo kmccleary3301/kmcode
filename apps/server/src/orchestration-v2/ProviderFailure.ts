@@ -28,6 +28,10 @@ export const UNSETTLED_RUN_FAILURE_CODE = "run_unsettled";
 
 const DEFAULT_PROVIDER_FAILURE_MESSAGE = "Provider turn failed.";
 
+// codex_config::ConstraintError::InvalidValue for a managed requirements.toml or cloud policy.
+const CODEX_ACCESS_REQUIREMENT_REJECTION =
+  /invalid value for `(approval_policy|sandbox_mode)`: `([A-Za-z]{1,32})(?:\([^`]{0,512}\)| \{[^`]{0,512}\})?` is not in the allowed set /u;
+
 /** Translate known categories without exposing arbitrary provider defect text. */
 function causeMessage(cause: unknown): string | undefined {
   const seen = new Set<unknown>();
@@ -63,6 +67,15 @@ function causeMessage(cause: unknown): string | undefined {
           message =
             "The provider conversation could not be resumed. Retry the turn; if it keeps failing, check the provider and server logs.";
           break;
+        case "CodexAppServerRequestError": {
+          const rejection = stringField(cause, "message");
+          const access =
+            rejection === undefined ? null : CODEX_ACCESS_REQUIREMENT_REJECTION.exec(rejection);
+          if (access !== null) {
+            return `Codex's managed requirements do not allow \`${access[1]}\` \`${access[2]}\`, which this thread's access mode uses. Switch the thread to an access mode the policy allows.`;
+          }
+          break;
+        }
       }
       cause = (cause as Record<string, unknown>).cause;
     } catch {

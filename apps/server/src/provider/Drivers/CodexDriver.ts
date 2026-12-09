@@ -23,10 +23,15 @@
  */
 import { CodexSettings, ProviderDriverKind } from "@t3tools/contracts";
 import * as Crypto from "effect/Crypto";
+import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { HttpClient } from "effect/http";
 import { ChildProcessSpawner } from "effect/process";
 
@@ -49,6 +54,10 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "../makeManagedServerProvider.ts";
 import * as ModelManifest from "../ModelManifest.ts";
 import type { ProviderDriver, ProviderInstance } from "../ProviderDriver.ts";
@@ -253,6 +262,7 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
               stampIdentity(ModelManifest.applyModelManifest(draft, manifest, DRIVER_KIND)),
           ),
         checkProvider,
+        awaitEnrichmentOnRefresh: true,
         enrichSnapshot: ({ settings, snapshot, publishSnapshot }) =>
           resolveMaintenance().pipe(
             Effect.flatMap((maintenanceCapabilities) =>
@@ -375,6 +385,53 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
               }),
             ),
           );
+
+      // `codex login` and `codex logout` rewrite auth.json outside T3.
+      // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
+      // is ready: a login written before then produces no event.
+      const authChanges = (
+        recheckWhenReady: boolean,
+      ): Stream.Stream<unknown, PlatformError.PlatformError> =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const ready = yield* Deferred.make<void>();
+            const changes = watchDirectoryEntry(pathService.join(accountKey, "auth.json"), ready);
+            return recheckWhenReady
+              ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+              : changes;
+          }),
+        ).pipe(
+          Stream.catchReason("PlatformError", "NotFound", () =>
+            Stream.fromEffect(
+              fileSystem
+                .exists(accountKey)
+                .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
+            ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
+          ),
+        );
+      // A watch follows the folder it opened, so when the home is replaced, watch the new one.
+      let homeWatched = false;
+      const homeChanges = watchDirectoryReplacements(
+        (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+        Stream.suspend(() => {
+          const replaced = homeWatched;
+          homeWatched = true;
+          return authChanges(replaced).pipe(
+            Stream.as(undefined),
+            Stream.ignoreCause({ log: true }),
+          );
+        }),
+      );
+      if (effectiveConfig.enabled) {
+        yield* homeChanges.pipe(
+          Stream.debounce(Duration.millis(250)),
+          Stream.runForEach(() =>
+            snapshot.refresh.pipe(Effect.asVoid, Effect.ignoreCause({ log: true })),
+          ),
+          Effect.ignoreCause({ log: true }),
+          Effect.forkScoped,
+        );
+      }
 
       return {
         instanceId,

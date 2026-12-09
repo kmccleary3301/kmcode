@@ -1,4 +1,8 @@
 import * as NodeModule from "node:module";
+import * as NodeOS from "node:os";
+// @effect-diagnostics-next-line nodeBuiltinImport:off
+import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as NodeVM from "node:vm";
 import { assert, describe, it } from "@effect/vitest";
 
@@ -12,7 +16,7 @@ import { T3_CODE_ORCHESTRATION_INSTRUCTIONS } from "../../provider/T3Orchestrati
 
 // The shipped extension, runnable in a VM: Typebox is only needed for MCP tools.
 const RUNNABLE_SOURCE = NodeModule.stripTypeScriptTypes(
-  PI_T3_MCP_EXTENSION_SOURCE.replace('import { Type } from "typebox";', "").replace(
+  PI_T3_MCP_EXTENSION_SOURCE.replace(/^import .*$/gm, "").replace(
     "export default async function",
     "async function",
   ),
@@ -189,5 +193,67 @@ describe("Pi MCP tool results", () => {
       { type: "text", text: JSON.stringify(metadata) },
       screenshot,
     ]);
+  });
+});
+
+describe("Pi workspace edit verification (#49258)", () => {
+  it("auto-accepts only built-in edits with a verified workspace destination", async () => {
+    const cwd = NodePath.resolve("fixture-workspace");
+    const existing = NodePath.join(cwd, "existing.ts");
+    const outside = NodePath.resolve("fixture-outside", "file.ts");
+    const missing = () => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    const tools = [
+      { name: "edit", sourceInfo: { source: "builtin", path: "<builtin:edit>" } },
+      { name: "write", sourceInfo: { source: "builtin", path: "builtin:write" } },
+      { name: "read", sourceInfo: { source: "builtin", path: "builtin:read" } },
+    ];
+    const handlers = new Map<string, (event: unknown, ctx: unknown) => Promise<unknown>>();
+    await NodeVM.runInNewContext(`${RUNNABLE_SOURCE}\nt3McpExtension(pi)`, {
+      process: {
+        env: { T3_PI_RUNTIME_MODE: "auto-accept-edits" },
+        argv: [],
+        platform: process.platform,
+        cwd: () => cwd,
+      },
+      NodeFSP: {
+        realpath: async (target: string) => {
+          if (target === cwd || target === existing) return target;
+          if (target === NodePath.join(cwd, "escape.ts")) return outside;
+          throw missing();
+        },
+        lstat: async () => {
+          throw missing();
+        },
+        stat: async () => ({ isFile: () => true, nlink: 1, isDirectory: () => true }),
+      },
+      NodeOS,
+      NodePath,
+      NodeURL,
+      pi: {
+        on: (name: string, handler: (event: unknown, ctx: unknown) => Promise<unknown>) =>
+          handlers.set(name, handler),
+        getAllTools: () => tools,
+      },
+    });
+    const toolCall = handlers.get("tool_call");
+    assert.isDefined(toolCall);
+    let confirms = 0;
+    const ctx = {
+      cwd,
+      ui: {
+        confirm: async () => {
+          confirms += 1;
+          return false;
+        },
+      },
+    };
+    assert.isUndefined(await toolCall!({ toolName: "edit", input: { path: "existing.ts" } }, ctx));
+    assert.strictEqual(confirms, 0);
+    const blocked = await toolCall!({ toolName: "edit", input: { path: "escape.ts" } }, ctx);
+    assert.deepEqual(blocked, { block: true, reason: "edit was declined in KM Code." });
+    assert.strictEqual(confirms, 1);
+    const nonBuiltin = await toolCall!({ toolName: "bash", input: { command: "ls" } }, ctx);
+    assert.deepEqual(nonBuiltin, { block: true, reason: "bash was declined in KM Code." });
+    assert.strictEqual(confirms, 2);
   });
 });

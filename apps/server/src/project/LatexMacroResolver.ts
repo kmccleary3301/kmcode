@@ -282,10 +282,11 @@ export function resolveProjectLatexMacros(
       return indexed;
     });
 
-    const discoverProjectTexFiles = (rootCwd: string) =>
+    const discoverProjectTexFiles = (rootCwd: string, rootReal: string | null) =>
       Effect.gen(function* () {
         const discovered: DiscoveredTexFile[] = [];
         const visitedDirs = new Set<string>();
+        if (rootReal === null) return discovered;
 
         const walk = (dirPath: string, depth: number): Effect.Effect<void> =>
           Effect.gen(function* () {
@@ -293,7 +294,13 @@ export function resolveProjectLatexMacros(
               return;
             }
             const real = yield* safeRealPath(dirPath);
-            if (real === null || visitedDirs.has(real)) return;
+            if (
+              real === null ||
+              !isWithinRoot(pathService, real, rootReal) ||
+              visitedDirs.has(real)
+            ) {
+              return;
+            }
             visitedDirs.add(real);
 
             const entries = yield* safeReadDir(dirPath);
@@ -301,11 +308,13 @@ export function resolveProjectLatexMacros(
               if (discovered.length >= MAX_PROJECT_TEX_FILES) return;
               if (name.startsWith(".") || IGNORED_DIRS.has(name)) continue;
               const fullPath = pathService.join(dirPath, name);
-              const info = yield* safeStat(fullPath);
+              const realPath = yield* safeRealPath(fullPath);
+              if (realPath === null || !isWithinRoot(pathService, realPath, rootReal)) continue;
+              const info = yield* safeStat(realPath);
               if (info === null) continue;
               if (info.type === "Directory") {
                 if (depth < MAX_PROJECT_WALK_DEPTH) {
-                  yield* walk(fullPath, depth + 1);
+                  yield* walk(realPath, depth + 1);
                 }
                 continue;
               }
@@ -316,7 +325,7 @@ export function resolveProjectLatexMacros(
                   onSome: (date) => date.getTime(),
                 });
                 discovered.push({
-                  filePath: fullPath,
+                  filePath: realPath,
                   ext: name.endsWith(".sty") ? ".sty" : ".tex",
                   mtimeMs,
                 });
@@ -408,7 +417,7 @@ export function resolveProjectLatexMacros(
 
     // Then scan .sty / .tex files in cwd so project-specific macros override/extend the baseline.
     if (normalizedCwd) {
-      const projectFiles = yield* discoverProjectTexFiles(normalizedCwd);
+      const projectFiles = yield* discoverProjectTexFiles(normalizedCwd, resolvedCwdReal);
       for (const file of projectFiles) {
         yield* loadLatexFile(file.filePath, 0);
       }

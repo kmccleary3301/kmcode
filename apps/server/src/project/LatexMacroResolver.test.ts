@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
@@ -144,5 +145,50 @@ $\E[X]$
       }).pipe(Effect.provideService(FileSystem.FileSystem, gatedFs));
       expect(second["\\Sfar"]).toBe("S_{\\mathrm{far}}");
     }),
+  );
+  it.effect.skipIf(!symlinksSupported)(
+    "does not discover project macros through symlinks outside the project root",
+    () =>
+      Effect.gen(function* () {
+        clearLatexMacroCache();
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+
+        const projectDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "latex-project-symlink-",
+        });
+        const outsideDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "latex-outside-symlink-",
+        });
+        const outsideSubdir = pathService.join(outsideDir, "nested");
+        yield* fileSystem.makeDirectory(outsideSubdir);
+
+        const outsideFile = pathService.join(outsideDir, "outside-file.tex");
+        yield* fileSystem.writeFileString(
+          outsideFile,
+          String.raw`\newcommand{\OutsideFile}{outside file}`,
+        );
+        const outsideDirectoryFile = pathService.join(outsideSubdir, "outside-directory.tex");
+        yield* fileSystem.writeFileString(
+          outsideDirectoryFile,
+          String.raw`\newcommand{\OutsideDirectory}{outside directory}`,
+        );
+
+        yield* fileSystem.writeFileString(
+          pathService.join(projectDir, "paper.tex"),
+          String.raw`\newcommand{\Inside}{inside}`,
+        );
+        yield* fileSystem.symlink(outsideFile, pathService.join(projectDir, "outside-file.tex"));
+        yield* fileSystem.symlink(outsideSubdir, pathService.join(projectDir, "outside-directory"));
+
+        const macros = yield* resolveProjectLatexMacros(projectDir, {
+          texmfRoots: [],
+          bypassCache: true,
+        });
+
+        expect(macros["\\Inside"]).toBe("inside");
+        expect(macros["\\OutsideFile"]).toBeUndefined();
+        expect(macros["\\OutsideDirectory"]).toBeUndefined();
+      }),
   );
 });

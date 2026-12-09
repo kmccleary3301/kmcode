@@ -1,8 +1,17 @@
-import type { EnvironmentId, PullRequestLinkedThreadsResult } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  PullRequestLinkedThreadsResult,
+  ScopedThreadRef,
+} from "@t3tools/contracts";
 
 export interface CommandPaletteLinkedThreads {
   readonly environmentId: EnvironmentId;
   readonly threads: PullRequestLinkedThreadsResult["threads"];
+}
+
+export interface WorkspaceFolderPickerTarget {
+  readonly thread: ScopedThreadRef;
+  readonly mode: "directory" | "project-directory";
 }
 
 // Tiny event bus allowing components to programmatically open the command palette
@@ -13,6 +22,7 @@ export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
+  readonly workspaceFolder?: WorkspaceFolderPickerTarget;
 }
 
 export function openCommandPalette(detail?: CommandPaletteOpenDetail): void {

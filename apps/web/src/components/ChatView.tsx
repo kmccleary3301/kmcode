@@ -533,6 +533,11 @@ import {
   threadHandoffSendBlockReason,
   useThreadHandoffBannerItem,
 } from "./chat/ThreadHandoffBanner";
+import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
+import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { missingWorkspacePath } from "@t3tools/contracts";
+import { filesystemEnvironment } from "../state/filesystem";
+import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import type { ComposerBackgroundWorkStatus, ComposerGoalStatus } from "./chat/ComposerStatusBumps";
 import { readNativeTodoPlan } from "./chat/todoPlan";
 import { ThreadStatusLine } from "./chat/ThreadStatusLine";
@@ -2447,11 +2452,14 @@ export default function ChatView(props: ChatViewProps) {
     widthStorageKey: `t3code:preview-panel-width:${activeThreadKey}`,
   });
   const activeThreadShell = useThreadShell(isServerThread ? activeThreadRef : null);
+  const missingPath = missingWorkspacePath(serverRuntime?.lastError);
+  const workspaceError = missingPath !== undefined;
   const timelineThreadError =
-    serverRuntime?.status === "failed" &&
-    serverRuntime.lastErrorClass === "usage_limit" &&
-    activeThreadShell?.latestRun &&
-    visibleThreadError === serverRuntime.lastError
+    (workspaceError && localServerError === null && visibleThreadError === serverRuntime?.lastError) ||
+    (serverRuntime?.status === "failed" &&
+      serverRuntime.lastErrorClass === "usage_limit" &&
+      activeThreadShell?.latestRun &&
+      visibleThreadError === serverRuntime.lastError)
       ? null
       : visibleThreadError;
 
@@ -2937,6 +2945,38 @@ export default function ChatView(props: ChatViewProps) {
       activeProject,
       environmentById.get(activeProject.environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
     );
+  const canMoveWorkspace = useAtomValue(canMoveThreadWorkspaceAtom(environmentId));
+  const workspacePath = activeThread?.worktreePath ?? activeProject?.workspaceRoot;
+  const workspaceRecovery = useEnvironmentQuery(
+    isServerThread && workspacePath !== undefined && missingPath === workspacePath
+      ? filesystemEnvironment.workspaceRecovery({
+          environmentId,
+          input: {
+            path: workspacePath,
+            failureKey: activeLatestRun?.runId ?? serverRuntime?.updatedAt ?? routeThreadKey,
+          },
+        })
+      : null,
+  );
+  const missingWorkspace =
+    isServerThread &&
+    workspacePath !== undefined &&
+    missingPath === workspacePath &&
+    // A failed check, such as on a connection without filesystem read, must not block sending.
+    workspaceRecovery.error === null &&
+    workspaceRecovery.data?.isDirectory !== true
+      ? {
+          path: workspacePath,
+          changeProject: !activeThread?.worktreePath && !activeProjectIsScratch,
+          canMove:
+            canMoveWorkspace &&
+            canOperateThread &&
+            activeThreadShell != null &&
+            activeThreadShell.archivedAt === null &&
+            activeThreadShell.lineage.relationshipToParent !== "subagent" &&
+            threadCanStartHandoff(activeThreadShell.handoff),
+        }
+      : null;
   const logicalProjectEnvironments = useMemo(() => {
     if (!activeProject) return [];
     const envs: EnvironmentOption[] = [];
@@ -8176,7 +8216,7 @@ export default function ChatView(props: ChatViewProps) {
     pendingApprovals.length > 0 ||
     pendingUserInputs.length > 0 ||
     showPlanFollowUpPrompt;
-  const compactDisabled = compactThreadUnavailable;
+  const compactDisabled = compactThreadUnavailable || missingWorkspace !== null;
   const compactDisabledReason = compactDisabled
     ? !canOperateThread
       ? "This connection cannot change threads."
@@ -9197,6 +9237,7 @@ export default function ChatView(props: ChatViewProps) {
   const onResume = async () => {
     if (
       !activeThread ||
+      missingWorkspace !== null ||
       (resumableRunId === null && !hasHeldQueuedRuns) ||
       isSendBusy ||
       isResuming ||
@@ -9354,6 +9395,9 @@ export default function ChatView(props: ChatViewProps) {
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       !activeThread ||
+      // Saving a queued edit is fine; steering or restarting with it starts a turn.
+      (missingWorkspace !== null &&
+        (editingQueuedRun === null || dispatchMode === "steer" || dispatchMode === "restart")) ||
       isConnecting ||
       isRevertingCheckpoint ||
       !clientSettingsHydrated ||
@@ -12314,6 +12358,14 @@ export default function ChatView(props: ChatViewProps) {
                       </div>
                     </div>
                   ) : null}
+                  {missingWorkspace !== null && activeThreadRef !== null ? (
+                    <MissingWorkspaceWarning
+                      thread={activeThreadRef}
+                      {...missingWorkspace}
+                      checking={workspaceRecovery.isPending}
+                      onCheck={workspaceRecovery.refresh}
+                    />
+                  ) : null}
                   <div
                     ref={draftHeroTransition.composerAnchorRef}
                     className="relative z-10"
@@ -12403,7 +12455,10 @@ export default function ChatView(props: ChatViewProps) {
                               onForceStop={onForceStop}
                               isConnecting={isConnecting}
                               isSendBusy={isSendBusy || isSavingQueuedEdit || isResuming}
-                              canResume={resumableRunId !== null || hasHeldQueuedRuns}
+                              canResume={
+                                (resumableRunId !== null || hasHeldQueuedRuns) &&
+                                missingWorkspace === null
+                              }
                               isRevertingCheckpoint={isRevertingCheckpoint}
                               sendDisabledReason={
                                 !canOperateThread
@@ -12418,7 +12473,10 @@ export default function ChatView(props: ChatViewProps) {
                                           ? "Messages loading"
                                           : worktreeSetupBlocksSend
                                             ? "Preparing worktree"
-                                            : (projectCloneSendBlockReason ??
+                                            : ((missingWorkspace && editingQueuedRun === null
+                                                ? "Workspace folder missing"
+                                                : null) ??
+                                              projectCloneSendBlockReason ??
                                               threadHandoffSendBlockReason(activeThreadShell))
                               }
                               isPreparingWorktree={isPreparingWorktree}
@@ -12440,6 +12498,7 @@ export default function ChatView(props: ChatViewProps) {
                                     threadId={activeThread.id}
                                     optimisticMessages={optimisticUserMessages}
                                     editingRunId={editingQueuedRun?.runId ?? null}
+                                    workspaceMissing={missingWorkspace !== null}
                                     editBlockedReason={
                                       activePendingUserInput !== null
                                         ? "Answer the question to edit queued messages"

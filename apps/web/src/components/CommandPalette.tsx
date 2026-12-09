@@ -145,7 +145,7 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
-import { onOpenCommandPalette } from "../commandPaletteBus";
+import { onOpenCommandPalette, type WorkspaceFolderPickerTarget } from "../commandPaletteBus";
 import { findForMessageMatch, requestThreadFindQuery } from "./chat/threadFindActionBus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import {
@@ -634,6 +634,8 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           openNewThreadIn();
         } else if (detail.open === "add-project") {
           openAddProject();
+        } else if (detail.workspaceFolder !== undefined) {
+          dispatch({ _tag: "OpenWorkspaceFolder", target: detail.workspaceFolder });
         } else if (detail.query !== undefined) {
           dispatch({
             _tag: "OpenSearch",
@@ -753,6 +755,15 @@ function OpenCommandPaletteDialog(props: {
   const createProject = useAtomCommand(projectEnvironment.create, {
     reportFailure: false,
   });
+  const moveWorkspace = useAtomCommand(projectEnvironment.moveThreadWorkspace, {
+    reportFailure: false,
+  });
+  const [workspaceFolder, setWorkspaceFolder] = useState<WorkspaceFolderPickerTarget | null>(() =>
+    openIntent?.kind === "change-workspace-folder" ? openIntent.target : null,
+  );
+  const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
+  const [workspaceFolderError, setWorkspaceFolderError] = useState<string | null>(null);
+  const workspaceFolderSubmittingRef = useRef(false);
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -1160,7 +1171,10 @@ function OpenCommandPaletteDialog(props: {
       }) ?? null,
     [addProjectEnvironmentOptions, environments],
   );
-  const browseEnvironmentId = addProjectEnvironmentId ?? defaultAddProjectEnvironmentId;
+  const browseEnvironmentId =
+    workspaceFolder?.thread.environmentId ??
+    addProjectEnvironmentId ??
+    defaultAddProjectEnvironmentId;
   const canCreateProject = useEnvironmentScope(browseEnvironmentId, AuthOrchestrationOperateScope);
   const browseEnvironment =
     environments.find((environment) => environment.environmentId === browseEnvironmentId) ?? null;
@@ -1264,7 +1278,9 @@ function OpenCommandPaletteDialog(props: {
     projectCwd: currentProjectCwd,
   });
   const currentProjectCwdForBrowse =
-    browseEnvironmentId && currentProjectEnvironmentId === browseEnvironmentId
+    workspaceFolder === null &&
+    browseEnvironmentId &&
+    currentProjectEnvironmentId === browseEnvironmentId
       ? currentProjectCwd
       : null;
   const getBrowseCwdForEnvironment = useCallback(
@@ -2044,7 +2060,27 @@ function OpenCommandPaletteDialog(props: {
   };
 
   useLayoutEffect(() => {
+    if (openIntent?.kind !== "change-workspace-folder") return;
+    browseNavigation.invalidate();
+    cloneLookupGeneration.current += 1;
+    setIsRemoteProjectLookingUp(false);
+    setAddProjectCloneFlow(null);
+    setNewProjectFlow(null);
+    setViewStack([]);
+    setLinkedThreadSearch(null);
+    setWorkspaceFolder(openIntent.target);
+    setWorkspaceFolderError(null);
+    const initialPath = getAddProjectInitialQueryForEnvironment(
+      openIntent.target.thread.environmentId,
+    );
+    setQuery(isExplicitRelativeProjectPath(initialPath) ? "~/" : initialPath);
+    clearOpenIntent();
+  }, [browseNavigation, clearOpenIntent, getAddProjectInitialQueryForEnvironment, openIntent]);
+
+  useLayoutEffect(() => {
     if (openIntent?.kind !== "search") return;
+    setWorkspaceFolder(null);
+    setWorkspaceFolderError(null);
     browseNavigation.invalidate();
     cloneLookupGeneration.current += 1;
     setIsRemoteProjectLookingUp(false);
@@ -2060,6 +2096,8 @@ function OpenCommandPaletteDialog(props: {
     if (openIntent?.kind !== "add-project") {
       return;
     }
+    setWorkspaceFolder(null);
+    setWorkspaceFolderError(null);
     clearOpenIntent();
     openAddProjectFlow();
   }, [clearOpenIntent, openAddProjectFlow, openIntent]);
@@ -2068,6 +2106,8 @@ function OpenCommandPaletteDialog(props: {
     if (openIntent?.kind !== "new-thread-in" || projectThreadItems.length === 0) {
       return;
     }
+    setWorkspaceFolder(null);
+    setWorkspaceFolderError(null);
     clearOpenIntent();
     browseNavigation.invalidate();
     setAddProjectCloneFlow(null);
@@ -2730,9 +2770,45 @@ function OpenCommandPaletteDialog(props: {
     ],
   );
 
-  const handleAddProject = useCallback(
+  const submitBrowseFolder = useCallback(
     async (rawCwd: string) => {
       if (!browseEnvironmentId) return;
+      if (workspaceFolder !== null) {
+        if (workspaceFolderSubmittingRef.current || !rawCwd.trim()) return;
+        const path = resolveProjectPathForDispatch(
+          rawCwd,
+          currentProjectCwdForBrowse,
+        );
+        if (path.length === 0) return;
+        workspaceFolderSubmittingRef.current = true;
+        setWorkspaceFolderPending(true);
+        setWorkspaceFolderError(null);
+        const result = await moveWorkspace({
+          environmentId: workspaceFolder.thread.environmentId,
+          input: {
+            threadId: workspaceFolder.thread.threadId,
+            target: { type: workspaceFolder.mode, path },
+          },
+        });
+        workspaceFolderSubmittingRef.current = false;
+        setWorkspaceFolderPending(false);
+        if (result._tag === "Failure") {
+          const failure = squashAtomCommandFailure(result);
+          setWorkspaceFolderError(
+            failure instanceof Error ? failure.message : "Could not change the workspace.",
+          );
+          return;
+        }
+        toastManager.add({
+          type: "success",
+          title:
+            workspaceFolder.mode === "project-directory"
+              ? "Project folder updated"
+              : "Thread workspace updated",
+        });
+        setOpen(false);
+        return;
+      }
       await handleAddProjectForEnvironment({
         environmentId: browseEnvironmentId,
         rawCwd,
@@ -2745,6 +2821,9 @@ function OpenCommandPaletteDialog(props: {
       browseEnvironmentPlatform,
       currentProjectCwdForBrowse,
       handleAddProjectForEnvironment,
+      moveWorkspace,
+      setOpen,
+      workspaceFolder,
     ],
   );
 
@@ -2933,7 +3012,7 @@ function OpenCommandPaletteDialog(props: {
         }
         return;
       }
-      await handleAddProject(cloneResult.value.cwd);
+      await submitBrowseFolder(cloneResult.value.cwd);
       return;
     }
 
@@ -3202,18 +3281,20 @@ function OpenCommandPaletteDialog(props: {
     displayedGroups = [];
   } else if (addProjectCloneFlow?.step === "confirm") {
     displayedGroups = relativePathNeedsActiveProject ? [] : cloneDestinationBrowseGroups;
-  } else if (isBrowsing) {
-    displayedGroups = relativePathNeedsActiveProject ? [] : browseGroups;
+  } else if (isBrowsing || workspaceFolder !== null) {
+    displayedGroups = isBrowsing && !relativePathNeedsActiveProject ? browseGroups : [];
   }
   const resultRows = buildCommandPaletteRows(displayedGroups);
   const autoHighlightsFirstRow =
     !isBrowsing && !isRemoteProjectCloneFlow && newProjectFlow === null;
 
   const inputPlaceholder =
-    newProjectFlow !== null
-      ? "Project name"
-      : (remoteProjectInputPlaceholder(addProjectCloneFlow) ??
-        getCommandPaletteInputPlaceholder(paletteMode));
+    workspaceFolder !== null
+      ? "Choose a workspace folder"
+      : newProjectFlow !== null
+        ? "Project name"
+        : (remoteProjectInputPlaceholder(addProjectCloneFlow) ??
+          getCommandPaletteInputPlaceholder(paletteMode));
   const isSubmenu = paletteMode === "submenu" || paletteMode === "submenu-browse";
   const hasHighlightedBrowseItem = highlightedItemValue?.startsWith("browse:") ?? false;
   const canWriteSourceControl = useEnvironmentScope(
@@ -3230,9 +3311,11 @@ function OpenCommandPaletteDialog(props: {
     isBrowsing &&
     !relativePathNeedsActiveProject &&
     canCreateProject &&
+    (workspaceFolder === null || (!workspaceFolderPending && query.trim().length > 0)) &&
     (!isCloneDestinationStep || canCloneProject) &&
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase);
   const willCreateProjectPath =
+    workspaceFolder === null &&
     canSubmitBrowsePath &&
     !isBrowsePending &&
     browseAccessError === null &&
@@ -3241,13 +3324,16 @@ function OpenCommandPaletteDialog(props: {
     (hasTrailingPathSeparator(query) ? !browseResult : exactBrowseEntry === null);
   const useMetaForMod = isMacPlatform(navigator.platform);
   const submitModifierLabel = useMetaForMod ? "\u2318" : "Ctrl";
-  const submitActionLabel = isCloneDestinationStep
-    ? willCreateProjectPath
-      ? "Create & Clone"
-      : "Clone"
-    : willCreateProjectPath
-      ? "Create & Add"
-      : "Add";
+  const submitActionLabel =
+    workspaceFolder !== null
+      ? "Use folder"
+      : isCloneDestinationStep
+        ? willCreateProjectPath
+          ? "Create & Clone"
+          : "Clone"
+        : willCreateProjectPath
+          ? "Create & Add"
+          : "Add";
   const addShortcutLabel = hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter";
   const remoteProjectButtonLabel = addProjectCloneFlow
     ? addProjectCloneFlow.source === "url"
@@ -3261,6 +3347,11 @@ function OpenCommandPaletteDialog(props: {
     canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
     !isRemoteProjectPending;
   const fileManagerName = getLocalFileManagerName(navigator.platform);
+  // The native WSL picker can strip the distro name when it converts a UNC path.
+  const workspaceCanUseFileManager =
+    (browseEnvironmentId === primaryEnvironmentId || browseEnvironmentIsDesktopLocal) &&
+    !(isWindowsPlatform(navigator.platform) && browseEnvironmentPlatform === "Linux") &&
+    (browseEnvironmentId === primaryEnvironmentId || browseDesktopInstanceId !== null);
   const canOpenProjectFromFileManager =
     isBrowsing &&
     browseEnvironmentId !== null &&
@@ -3269,8 +3360,10 @@ function OpenCommandPaletteDialog(props: {
     // WSL filesystem and would open the primary (Windows) picker, then add the
     // chosen Windows path against the WSL env -- a wrong-path footgun. Stay
     // hidden until the bootstrap mapping is available rather than mis-routing.
-    (browseEnvironmentId === primaryEnvironmentId ||
-      (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)) &&
+    (workspaceFolder === null
+      ? browseEnvironmentId === primaryEnvironmentId ||
+        (browseEnvironmentIsDesktopLocal && browseDesktopInstanceId !== null)
+      : workspaceCanUseFileManager) &&
     typeof window !== "undefined" &&
     window.desktopBridge !== undefined;
   const fileManagerInitialPath = useMemo(() => {
@@ -3365,7 +3458,7 @@ function OpenCommandPaletteDialog(props: {
       if (isCloneDestinationStep) {
         void submitAddProjectCloneFlow(resolvedAddProjectPath);
       } else {
-        void handleAddProject(resolvedAddProjectPath);
+        void submitBrowseFolder(resolvedAddProjectPath);
       }
       return;
     }
@@ -3520,6 +3613,10 @@ function OpenCommandPaletteDialog(props: {
         ),
       );
       if (!selection) {
+        if (workspaceFolder !== null) {
+          setWorkspaceFolderError("Choose a folder on the thread's machine.");
+          return;
+        }
         toastManager.add(
           stackedThreadToast({
             type: "error",
@@ -3527,6 +3624,14 @@ function OpenCommandPaletteDialog(props: {
             description: "Start the matching WSL backend, then choose the folder again.",
           }),
         );
+        return;
+      }
+      if (workspaceFolder !== null) {
+        if (selection.environmentId !== workspaceFolder.thread.environmentId) {
+          setWorkspaceFolderError("Choose a folder on the thread's machine.");
+        } else {
+          await submitBrowseFolder(selection.linuxPath);
+        }
         return;
       }
       await handleAddProjectForEnvironment({
@@ -3537,7 +3642,7 @@ function OpenCommandPaletteDialog(props: {
       });
       return;
     }
-    await handleAddProject(pickedPath);
+    await submitBrowseFolder(pickedPath);
   }, [
     browseDesktopInstanceId,
     browseEnvironmentId,
@@ -3546,10 +3651,11 @@ function OpenCommandPaletteDialog(props: {
     desktopLocalBootstraps,
     environments,
     fileManagerInitialPath,
-    handleAddProject,
     handleAddProjectForEnvironment,
     isPickingProjectFolder,
     primaryEnvironmentId,
+    submitBrowseFolder,
+    workspaceFolder,
   ]);
 
   const inputAccessory =
@@ -3621,7 +3727,8 @@ function OpenCommandPaletteDialog(props: {
                 !canCreateProject ||
                 !canCreateProjectInEnvironment(browseEnvironment?.connection.phase) ||
                 relativePathNeedsActiveProject ||
-                (isCloneDestinationStep && (!canCloneProject || isRemoteProjectPending))
+                (isCloneDestinationStep && (!canCloneProject || isRemoteProjectPending)) ||
+                (workspaceFolder !== null && !canSubmitBrowsePath)
               }
               onMouseDown={(event) => {
                 event.preventDefault();
@@ -3633,14 +3740,18 @@ function OpenCommandPaletteDialog(props: {
                 if (isCloneDestinationStep) {
                   void submitAddProjectCloneFlow(resolvedAddProjectPath);
                 } else {
-                  void handleAddProject(resolvedAddProjectPath);
+                  void submitBrowseFolder(resolvedAddProjectPath);
                 }
               }}
             />
           }
         >
           <span>
-            {isCloneDestinationStep && isRemoteProjectPending ? "Cloning" : submitActionLabel}
+            {workspaceFolderPending
+              ? "Saving…"
+              : isCloneDestinationStep && isRemoteProjectPending
+                ? "Cloning"
+                : submitActionLabel}
           </span>
           <KbdGroup className="pointer-events-none -me-0.5">
             <Kbd>{hasHighlightedBrowseItem ? `${submitModifierLabel} Enter` : "Enter"}</Kbd>
@@ -3651,7 +3762,9 @@ function OpenCommandPaletteDialog(props: {
             ? "This connection needs permission to write source control and add projects."
             : canCreateProject
               ? `${submitActionLabel} (${addShortcutLabel})`
-              : "This connection cannot add projects."}
+              : workspaceFolder !== null
+                ? "This connection cannot change threads."
+                : "This connection cannot add projects."}
         </TooltipPopup>
       </Tooltip>
     ) : null;
@@ -3671,7 +3784,7 @@ function OpenCommandPaletteDialog(props: {
 
   const footerTrailing = canOpenProjectFromFileManager ? (
     <CommandFooterAction
-      disabled={isPickingProjectFolder}
+      disabled={isPickingProjectFolder || workspaceFolderPending}
       onClick={() => {
         void handleOpenProjectFromFileManager();
       }}
@@ -3693,14 +3806,16 @@ function OpenCommandPaletteDialog(props: {
         // The submit button is absolutely positioned over the field, so the
         // inner input must reserve enough room for the full action label.
         className:
-          addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
-            ? "*:data-[slot=autocomplete-input]:pe-32!"
-            : isBrowsing
-              ? browseInputEndPaddingClass({
-                  willCreateProjectPath,
-                  hasHighlightedBrowseItem,
-                })
-              : undefined,
+          workspaceFolder !== null
+            ? "*:data-[slot=autocomplete-input]:pe-38!"
+            : addProjectCloneFlow?.step === "repository" || newProjectFlow !== null
+              ? "*:data-[slot=autocomplete-input]:pe-32!"
+              : isBrowsing
+                ? browseInputEndPaddingClass({
+                    willCreateProjectPath,
+                    hasHighlightedBrowseItem,
+                  })
+                : undefined,
         placeholder: inputPlaceholder,
         ...(isSubmenu
           ? {
@@ -3716,7 +3831,7 @@ function OpenCommandPaletteDialog(props: {
               ),
             }
           : isBrowsing
-            ? { startAddon: <FolderPlusIcon /> }
+            ? { startAddon: workspaceFolder === null ? <FolderPlusIcon /> : <FolderIcon /> }
             : {}),
         onKeyDown: handleKeyDown,
       }}
@@ -3766,6 +3881,11 @@ function OpenCommandPaletteDialog(props: {
               </span>
             </span>
           </div>
+        </div>
+      ) : null}
+      {workspaceFolderError ? (
+        <div role="alert" className="px-4 py-3 text-sm text-destructive">
+          {workspaceFolderError}
         </div>
       ) : null}
       {browseAccessError ? (

@@ -1780,6 +1780,9 @@ export function threadShellFromProjection(
     ...(projection.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: projection.thread.activeOrderKey }),
+    ...(projection.thread.activeOrderKey == null
+      ? {}
+      : { activeOrderAt: projection.thread.activeOrderAt ?? null }),
     ...(projection.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: projection.thread.toolOverrides }),
@@ -2077,6 +2080,9 @@ function shellFromState(input: {
     ...(input.state.thread.activeOrderKey === undefined
       ? {}
       : { activeOrderKey: input.state.thread.activeOrderKey }),
+    ...(input.state.thread.activeOrderKey == null
+      ? {}
+      : { activeOrderAt: input.state.thread.activeOrderAt ?? null }),
     ...(input.state.thread.toolOverrides === undefined
       ? {}
       : { toolOverrides: input.state.thread.toolOverrides }),

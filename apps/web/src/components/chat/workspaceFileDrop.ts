@@ -9,6 +9,7 @@ export interface WorkspaceFileDragEvent {
     }>;
     dropEffect: string;
   };
+  readonly target?: EventTarget | null;
   readonly relatedTarget: EventTarget | null;
   readonly currentTarget: {
     contains(target: Node | null): boolean;
@@ -22,8 +23,15 @@ export interface WorkspaceFileDropHost {
   addFolders(folders: File[]): void;
 }
 
+// React bubbles events from portals (an open menu, a dialog) through drop zones
+// even though they sit outside the zone on screen, so ignore drags whose target
+// is a DOM node outside the drop target.
 function isFileDrag(event: WorkspaceFileDragEvent): boolean {
-  return event.dataTransfer.types.includes("Files");
+  if (!event.dataTransfer.types.includes("Files")) return false;
+  if (typeof Node !== "undefined" && event.target instanceof Node) {
+    return event.currentTarget.contains(event.target);
+  }
+  return true;
 }
 
 function movedWithinDropTarget(event: WorkspaceFileDragEvent): boolean {

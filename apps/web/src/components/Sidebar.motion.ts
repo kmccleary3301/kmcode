@@ -248,9 +248,11 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
      * transforms. Takes every row's visual top, including the lifted row
      * under the pointer and the peers holding the label gaps open, so the
      * next update glides each of them into its committed slot. */
-    release() {
+    release(labelHeight = 0) {
       suspend();
-      const origin = parent.getBoundingClientRect().top;
+      const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
+      const origin = parent.getBoundingClientRect().top + offset;
       released = new Map(
         Array.from(parent.children)
           .filter((node): node is HTMLElement => node instanceof HTMLElement && !exiting.has(node))

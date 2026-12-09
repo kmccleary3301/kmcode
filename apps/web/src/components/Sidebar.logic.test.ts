@@ -2440,40 +2440,30 @@ describe("Working shelf (beta)", () => {
       expect(plan.assignments.map(({ id }) => id)).toEqual(["p2", "p1"]);
     });
 
-    it("only changes lifecycle when the inbox is time-ordered", () => {
-      const base = {
-        pinnedOrder: ["p1"],
-        pinnedKeysById: new Map([["p1", "m"]]),
-        activeOrder: ["a1", "a2"],
-        activeKeysById: new Map([
-          ["a1", "f"],
-          ["a2", "t"],
+    it("splits matching pin keys without writing to an offline environment", () => {
+      const plan = planSidebarThreadDrop({
+        activeKey: "moved",
+        activeSection: "pinned",
+        target: {
+          section: "pinned",
+          pinnedOrder: ["offline", "moved", "online"],
+          activeOrder: [],
+        },
+        pinnedOrder: ["offline", "online", "moved"],
+        pinnedKeysById: new Map([
+          ["offline", "m"],
+          ["online", "m"],
+          ["moved", "z"],
         ]),
-        activeTimeOrdered: true,
-      };
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "a1",
-          activeSection: "active",
-          target: { section: "active", pinnedOrder: ["p1"], activeOrder: ["a2", "a1"] },
-        }),
-      ).toEqual({ kind: "none" });
-      expect(
-        planSidebarThreadDrop({
-          ...base,
-          activeKey: "p1",
-          activeSection: "pinned",
-          target: { section: "active", pinnedOrder: [], activeOrder: ["a1", "p1", "a2"] },
-        }),
-      ).toEqual({
-        kind: "move-active",
-        order: null,
-        assignments: [],
-        unpin: true,
-        unsettle: false,
-        unsnooze: false,
+        reorderableKeys: new Set(["online", "moved"]),
+        activeOrder: [],
+        activeKeysById: new Map(),
       });
+      expect(plan.kind).toBe("reorder-pinned");
+      if (plan.kind !== "reorder-pinned") return;
+      expect(plan.assignments.map(({ id }) => id)).toEqual(["moved", "online"]);
+      expect(plan.assignments[0]!.orderKey > "m").toBe(true);
+      expect(plan.assignments[1]!.orderKey > plan.assignments[0]!.orderKey).toBe(true);
     });
   });
 });

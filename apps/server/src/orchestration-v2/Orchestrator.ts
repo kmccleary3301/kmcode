@@ -3220,6 +3220,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             pinnedAt: null,
             pinOrderKey: null,
             activeOrderKey: null,
+            activeOrderAt: null,
             updatedAt: alreadySettled ? thread.updatedAt : now,
           };
         }
@@ -3314,6 +3315,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return {
             ...thread,
             activeOrderKey: command.orderKey,
+            activeOrderAt: now,
             // Arranging the active list is not thread activity.
             updatedAt: thread.updatedAt,
           };

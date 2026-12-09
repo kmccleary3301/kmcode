@@ -112,6 +112,7 @@ export const THREAD_SHELL_WIRE_POLICY = {
   autoSettleDisabledAt: "null",
   pinOrderKey: "null",
   activeOrderKey: "keep",
+  activeOrderAt: "keep",
   lastVisitedAt: "null",
   opens: "null",
   titleRegeneration: "null",

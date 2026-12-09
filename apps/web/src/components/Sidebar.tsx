@@ -33,8 +33,12 @@ import {
   effectiveSnoozed,
   threadWokeAt,
 } from "@t3tools/client-runtime/state/thread-settled";
-import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  createInboxReturnTracker,
+  inboxThreadSortKey,
+} from "@t3tools/client-runtime/state/thread-inbox";
+import {
+  activeThreadSortKey,
   resolveSettledThreadTimestamp,
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
@@ -161,7 +165,11 @@ import { threadEnvironment } from "../state/threads";
 import { useEnvironmentQuery } from "../state/query";
 import { useThreadSearch } from "../state/queries";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentsWithScope,
+} from "../state/session";
 import {
   buildThreadRouteParams,
   resolveActiveThreadRouteRef,
@@ -789,7 +797,7 @@ function SidebarDragBoundary(props: {
     <SortableSidebarMarker
       marker={props.marker}
       data-testid={`sidebar-${props.marker}`}
-      className="pointer-events-none relative mx-0.5 -mb-px h-0"
+      className={cn("pointer-events-none relative mx-0.5 -mb-px", props.visible ? "h-6" : "h-0")}
     >
       {props.visible ? (
         <div className="sidebar-drag-boundary-label absolute inset-x-2 top-1 flex h-4 items-center gap-2">
@@ -3639,12 +3647,23 @@ export default function Sidebar() {
   const dragTargetSection = isContextDrag ? null : (dragState?.targetSection ?? null);
   const dragSensorRef = useRef<SidebarPointerSensor | null>(null);
   const contextDragKeyRef = useRef<string | null>(null);
+  const dragScrollRef = useRef<{
+    readonly viewport: Element;
+    readonly top: number;
+    readonly labelHeight: number;
+    outside: boolean;
+  } | null>(null);
   const finishThreadDrag = useCallback((started: boolean) => {
     dragSensorRef.current = null;
     contextDragKeyRef.current = null;
+    const scroll = dragScrollRef.current;
+    dragScrollRef.current = null;
     endThreadContextDrag();
     if (started) {
-      listMotionRef.current?.release();
+      listMotionRef.current?.release(scroll?.labelHeight ?? 0);
+      if (scroll && !scroll.outside) {
+        scroll.viewport.scrollTop = Math.max(0, scroll.viewport.scrollTop - scroll.labelHeight);
+      }
       setDragState(null);
     }
   }, []);
@@ -3678,8 +3697,18 @@ export default function Sidebar() {
           : { ...current, contextDrag },
       );
       if (!contextDrag) {
+        const scroll = dragScrollRef.current;
+        if (scroll?.outside) {
+          scroll.outside = false;
+          scroll.viewport.scrollTop = scroll.top + scroll.labelHeight;
+        }
         endThreadContextDrag();
         return false;
+      }
+      const scroll = dragScrollRef.current;
+      if (scroll && !scroll.outside) {
+        scroll.outside = true;
+        scroll.viewport.scrollTop = scroll.top;
       }
       const threads = contextDragThreads();
       const title =
@@ -3705,6 +3734,7 @@ export default function Sidebar() {
       onFinish: finishThreadDrag,
       onMove: moveThreadContextDrag,
       onDrop: dropThreadContextDrag,
+      commitReleasePosition: true,
     }),
   );
   const sectionByThreadKey = useMemo(() => {
@@ -3925,12 +3955,28 @@ export default function Sidebar() {
       // Stop normal section motion before dnd-kit measures the picked-up row.
       listMotionRef.current?.suspend();
       const list = threadListRef.current;
+      const viewport = list?.closest('[data-slot="scroll-area-viewport"]');
+      // The labels are sized in rem, and the interface font size setting changes the root size.
+      const labelHeight =
+        (SIDEBAR_DRAG_LABEL_HEIGHT *
+          Number.parseFloat(getComputedStyle(document.documentElement).fontSize)) /
+        16;
+      // dnd-kit compensates for the headers above the lifted row once, on pickup.
+      dragScrollRef.current =
+        viewport && activeSection !== "working"
+          ? {
+              viewport,
+              top: viewport.scrollTop,
+              labelHeight: labelHeight * (activeSection === "pinned" ? 1 : 2),
+              outside: false,
+            }
+          : null;
       const header = list?.querySelector<HTMLElement>('[data-testid="sidebar-pinned-header"]');
       if (list && header) {
         const listRect = list.getBoundingClientRect();
         const scale = list.offsetWidth > 0 ? listRect.width / list.offsetWidth : 1;
         dragLabelOffsetRef.current =
-          header.getBoundingClientRect().top - listRect.top + SIDEBAR_DRAG_LABEL_HEIGHT * scale;
+          header.getBoundingClientRect().top - listRect.top + labelHeight * scale;
       } else {
         dragLabelOffsetRef.current = 0;
       }
@@ -4038,7 +4084,9 @@ export default function Sidebar() {
         ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
         : null;
       setDragState((current) =>
-        current === null || current.activeKey !== String(event.active.id)
+        current === null ||
+        current.activeKey !== String(event.active.id) ||
+        current.targetSection === (target?.section ?? null)
           ? current
           : { ...current, targetSection: target?.section ?? null },
       );
@@ -4056,36 +4104,18 @@ export default function Sidebar() {
       applySidebarThreadDrop(thread, "settled", dragState.occurredAt),
     ]).map(key);
   }, [dragState, settledThreads, threadByKey]);
-  // Working beta: the inbox is time-ordered too, so the preview shows the
-  // slot a drop will land in, not the slot under the pointer.
-  const draggedActiveOrder = useMemo(() => {
-    const thread = dragState === null ? undefined : threadByKey.get(dragState.activeKey);
-    if (!workingShelfEnabled || dragState === null || thread === undefined) return undefined;
-    const key = (candidate: EnvironmentThreadShell) =>
-      scopedThreadKey(scopeThreadRef(candidate.environmentId, candidate.id));
-    return sortInboxThreadsByReturn(
-      [
-        ...activeThreads.filter((candidate) => key(candidate) !== dragState.activeKey),
-        applySidebarThreadDrop(thread, "active", dragState.occurredAt),
-      ],
-      inboxReturns.returnedAt,
-    ).map(key);
-  }, [activeThreads, dragState, threadByKey, workingShelfEnabled]);
   const sidebarSortingStrategy = useMemo(
     () =>
       createSidebarSortingStrategy({
         items: sidebarListItems,
         enabled: !isContextDrag,
-        boundaryLabelHeight: SIDEBAR_DRAG_LABEL_HEIGHT,
         settledOrder: draggedSettledOrder,
-        ...(draggedActiveOrder === undefined ? {} : { activeOrder: draggedActiveOrder }),
         settledExpanded: settledShelfExpanded,
         settledVisibleCount,
         routeThreadKey,
         snoozedThreadCount: snoozedThreads.length,
       }),
     [
-      draggedActiveOrder,
       draggedSettledOrder,
       isContextDrag,
       routeThreadKey,
@@ -4094,6 +4124,30 @@ export default function Sidebar() {
       sidebarListItems,
       snoozedThreads.length,
     ],
+  );
+  const operableEnvironments = useEnvironmentsWithScope(
+    connectedEnvironmentIds.map((environmentId) => ({ environmentId })),
+    AuthOrchestrationOperateScope,
+  );
+  const reorderableKeys = useMemo(
+    () =>
+      new Set(
+        [...draggableThreadKeys].filter((key) => {
+          const thread = threadByKey.get(key);
+          return thread !== undefined && operableEnvironments.has(thread.environmentId);
+        }),
+      ),
+    [draggableThreadKeys, operableEnvironments, threadByKey],
+  );
+  const activeReorderableKeys = useMemo(
+    () =>
+      new Set(
+        [...activeReorderableThreadKeys].filter((key) => {
+          const thread = threadByKey.get(key);
+          return thread !== undefined && operableEnvironments.has(thread.environmentId);
+        }),
+      ),
+    [activeReorderableThreadKeys, operableEnvironments, threadByKey],
   );
   // Hidden and filtered threads keep their keys. Reserve those slots without
   // including the rows in the visible drop order or writing to them.
@@ -4105,14 +4159,26 @@ export default function Sidebar() {
           thread.pinOrderKey ?? null,
         ]),
       ),
-      activeKeysById: new Map(
-        threads.map((thread) => [
-          scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
-          thread.activeOrderKey ?? null,
-        ]),
-      ),
+      activeKeysById: new Map([
+        ...threads.map(
+          (thread) =>
+            [
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+              thread.activeOrderKey ?? null,
+            ] as const,
+        ),
+        ...activeThreads.map(
+          (thread) =>
+            [
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+              workingShelfEnabled
+                ? inboxThreadSortKey(thread, inboxReturns.returnedAt(thread))
+                : activeThreadSortKey(thread),
+            ] as const,
+        ),
+      ]),
     }),
-    [threads],
+    [activeThreads, threads, workingShelfEnabled],
   );
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
@@ -4138,11 +4204,10 @@ export default function Sidebar() {
             target,
             pinnedOrder: pinnedKeys,
             pinnedKeysById,
-            reorderableKeys: draggableThreadKeys,
+            reorderableKeys,
             activeOrder: activeKeys,
             activeKeysById,
-            activeReorderableKeys: activeReorderableThreadKeys,
-            activeTimeOrdered: workingShelfEnabled,
+            activeReorderableKeys,
           }).kind !== "none"
         );
       },
@@ -4156,24 +4221,25 @@ export default function Sidebar() {
     pinnedKeysById,
     serverConfigs,
     activeKeys,
-    activeReorderableThreadKeys,
+    activeReorderableKeys,
     draggedThreadKey,
     draggedFromSection,
     dragActivationY,
-    draggableThreadKeys,
+    reorderableKeys,
     pinnedKeys,
     sidebarListItems,
     threadByKey,
-    workingShelfEnabled,
   ]);
   const handleThreadDragEnd = useCallback(
     (event: DragEndEvent) => {
       const activeKey = String(event.active.id);
       const activeSection = sectionByThreadKey.get(activeKey);
+      // dnd-kit publishes `over` in an effect, one commit behind the measured collisions.
+      const overId = event.collisions?.[0]?.id ?? event.over?.id;
       const target =
-        event.over === null
+        overId === undefined
           ? null
-          : resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id));
+          : resolveSidebarDropTarget(sidebarListItems, activeKey, String(overId));
       const activeThread = threadByKey.get(activeKey);
       if (activeSection === undefined || target === null || activeThread === undefined) return;
       const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
@@ -4188,11 +4254,10 @@ export default function Sidebar() {
         target,
         pinnedOrder: pinnedKeys,
         pinnedKeysById,
-        reorderableKeys: draggableThreadKeys,
+        reorderableKeys,
         activeOrder: activeKeys,
         activeKeysById,
-        activeReorderableKeys: activeReorderableThreadKeys,
-        activeTimeOrdered: workingShelfEnabled,
+        activeReorderableKeys,
       });
       if (plan.kind === "none") return;
       if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;

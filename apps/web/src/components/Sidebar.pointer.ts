@@ -1,4 +1,5 @@
 import { useLayoutEffect, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { type SensorProps } from "@dnd-kit/core";
 import { getOwnerDocument, getWindow } from "@dnd-kit/utilities";
 
@@ -16,6 +17,7 @@ type Options = {
   onMove?: (point: { x: number; y: number }) => boolean;
   /** Return true when the release was consumed elsewhere, so the sort is cancelled. */
   onDrop?: (point: { x: number; y: number }) => boolean;
+  commitReleasePosition?: boolean;
 };
 
 /** A sidebar gesture ends on release, cancellation, or loss of its window.
@@ -68,10 +70,15 @@ export class SidebarPointerSensor {
 
   private move = (event: PointerEvent) => {
     if (this.phase === "finished" || event.pointerId !== this.pointer.pointerId) return;
-    // A release outside the window can be missed. Never activate or continue
-    // a drag when the initiating button is no longer held.
-    if ((event.buttons & 1) === 0) return this.cancel();
     const coordinates = { x: event.clientX, y: event.clientY };
+    // Desktop can report release on the final move. A missed release must not apply a sweep.
+    if ((event.buttons & 1) === 0) {
+      if (this.phase === "pending" || this.props.options.commitReleasePosition) {
+        return this.end(event);
+      }
+      this.props.options.onDrop?.(coordinates);
+      return this.cancel();
+    }
     if (this.phase === "pending") {
       const offset = {
         x: event.clientX - this.pointer.clientX,
@@ -103,10 +110,13 @@ export class SidebarPointerSensor {
 
   private end = (event: PointerEvent) => {
     if (event.pointerId !== this.pointer.pointerId) return;
-    const dropped =
-      this.phase === "dragging" &&
-      this.props.options.onDrop?.({ x: event.clientX, y: event.clientY }) === true;
-    this.finish(dropped);
+    if (this.phase === "dragging") {
+      const point = { x: event.clientX, y: event.clientY };
+      if (this.props.options.onDrop?.(point)) return this.cancel();
+      // A fast release can beat React's last pointermove commit. Measure the release before dnd-kit ends.
+      if (this.props.options.commitReleasePosition) flushSync(() => this.props.onMove(point));
+    }
+    this.finish(false);
   };
   private pointerCancel = (event: PointerEvent) => {
     if (event.pointerId === this.pointer.pointerId) this.cancel();

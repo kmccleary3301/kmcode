@@ -7273,6 +7273,9 @@ export default function ChatView(props: ChatViewProps) {
   useEffect(() => {
     if (!activeThread?.id || terminalUiState.terminalOpen) return;
     const frame = window.requestAnimationFrame(() => {
+      // Keep focus on a sidebar rename input or the draft project picker trigger.
+      const active = document.activeElement;
+      if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
       focusComposer();
     });
     return () => {

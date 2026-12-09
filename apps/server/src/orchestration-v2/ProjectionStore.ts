@@ -8483,12 +8483,15 @@ const summarizeMemoryActivityGroup = (
   runs: ReadonlyArray<OrchestrationV2Run>,
 ): OrchestrationV2ThreadActivitySummary => {
   const [head] = group;
-  // Mirrors SQL `activityItem`: user and assistant messages are conversation, not activity.
+  // Mirrors SQL `activityItem`: conversation and provider handoff dividers are not activity.
   const activityRows = group.filter(
-    (row) => row.item.type !== "user_message" && row.item.type !== "assistant_message",
+    (row) =>
+      row.item.type !== "user_message" &&
+      row.item.type !== "assistant_message" &&
+      row.item.type !== "handoff",
   );
   const first = activityRows[0] ?? head;
-  const last = activityRows.at(-1) ?? group.at(-1) ?? head;
+  const last = activityRows.at(-1) ?? group.findLast((row) => row.item.type !== "handoff") ?? head;
   const filesEdited = new Set<string>();
   let stepCount = 0;
   let added = 0;
@@ -8510,8 +8513,9 @@ const summarizeMemoryActivityGroup = (
       removed += item.deletions ?? 0;
     }
   }
-  // Timestamps come from activity rows when there are any, else from the whole group.
-  const timedRows = activityRows.length > 0 ? activityRows : group;
+  // Conversation rows can supply a fallback duration, but handoff dividers cannot.
+  const timedRows =
+    activityRows.length > 0 ? activityRows : group.filter((row) => row.item.type !== "handoff");
   const runId = head.item.runId;
   return {
     sourceThreadId: head.sourceThreadId,

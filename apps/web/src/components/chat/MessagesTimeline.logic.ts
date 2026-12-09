@@ -1213,6 +1213,11 @@ function timelineEntryFoldRunId(entry: TimelineEntry, runlessKey: RunId | null):
     return entry.entry.runId ?? runlessKey;
   }
   if (entry.kind === "event") {
+    // A provider handoff precedes the user message that starts its run; it is a
+    // visible boundary divider, never a turn-fold step or fold anchor.
+    if (entry.projectedItem.item.type === "handoff") {
+      return null;
+    }
     return entry.projectedItem.item.runId ?? runlessKey;
   }
   return null;
@@ -1396,7 +1401,7 @@ function projectedItemForTimelineEntry(
 
 function activityGroupContainsEntry(entry: TimelineEntry, group: TimelineActivityGroup): boolean {
   const projectedItem = projectedItemForTimelineEntry(entry);
-  if (projectedItem === undefined) return false;
+  if (projectedItem === undefined || projectedItem.item.type === "handoff") return false;
   const sourceThreadId = projectedItem.orderKey?.sourceThreadId ?? projectedItem.sourceThreadId;
   const ordinal = projectedItem.orderKey?.ordinal ?? projectedItem.item.ordinal;
   return (

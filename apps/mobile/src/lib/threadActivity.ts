@@ -1078,6 +1078,9 @@ function deriveThreadFeedRunFolds(
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
       continue;
     }
+    if (entry.type === "activity-group" && isContextHandoffActivityGroup(entry)) {
+      continue;
+    }
     const runId =
       entry.type === "message" && entry.message.role === "assistant"
         ? (entry.message.runId ?? runlessKey)

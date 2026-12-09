@@ -2,9 +2,11 @@ import { ThreadId, PlanId, type WorktreeSetupSnapshot } from "@t3tools/contracts
 import { deriveTimelineActivityDecisions } from "./timelineActivityPolicy";
 import {
   CheckpointRef,
+  ContextHandoffId,
   NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
   ProviderTurnId,
   RunAttemptId,
   TurnItemId,
@@ -8388,6 +8390,299 @@ describe("summary-backed activity folds", () => {
         direction: "next",
         request: { cursor: "next-cursor", direction: "next" },
       },
+    ]);
+  });
+});
+
+describe("provider handoff before user message", () => {
+  it("keeps consecutive turn folds aligned after each turn's user message when handoffs precede user prompts", () => {
+    const threadId = ThreadId.make("thread-handoff-folds");
+    const run1 = RunId.make("run:1");
+    const run2 = RunId.make("run:2");
+    const run3 = RunId.make("run:3");
+    const makeProjected = (
+      item: OrchestrationV2TurnItem,
+      position: number,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+      orderKey: { sourceThreadId: threadId, ordinal: item.ordinal, itemId: item.id },
+    });
+    const makeHandoff = (
+      id: string,
+      runId: RunId,
+      ordinal: number,
+      createdAt: string,
+      position: number,
+    ): TimelineEntry => ({
+      kind: "event",
+      id,
+      createdAt,
+      projectedItem: makeProjected(
+        {
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: "Provider handoff",
+          startedAt: DateTime.makeUnsafe(createdAt),
+          completedAt: DateTime.makeUnsafe(createdAt),
+          updatedAt: DateTime.makeUnsafe(createdAt),
+          type: "handoff",
+          contextHandoffId: ContextHandoffId.make(id),
+          fromProviderThreadIds: [],
+          toProviderThreadId: ProviderThreadId.make("target-thread"),
+          fromProviderInstanceIds: [],
+          toProviderInstanceId: ProviderInstanceId.make("target-provider"),
+          strategy: "full_thread_summary",
+        },
+        position,
+      ),
+    });
+    const makeUser = (
+      id: string,
+      runId: RunId,
+      ordinal: number,
+      createdAt: string,
+      position: number,
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt,
+      message: {
+        id: MessageId.make(id),
+        role: "user",
+        text: `prompt ${id}`,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+        runId,
+        inputIntent: "turn_start",
+      },
+      projectedItem: makeProjected(
+        {
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: DateTime.makeUnsafe(createdAt),
+          completedAt: DateTime.makeUnsafe(createdAt),
+          updatedAt: DateTime.makeUnsafe(createdAt),
+          type: "user_message",
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(id),
+          inputIntent: "turn_start",
+          text: `prompt ${id}`,
+          attachments: [],
+        },
+        position,
+      ),
+    });
+    const makeTool = (
+      id: string,
+      runId: RunId,
+      ordinal: number,
+      createdAt: string,
+      position: number,
+    ): TimelineEntry => ({
+      kind: "work",
+      id,
+      createdAt,
+      entry: {
+        id,
+        createdAt,
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        command: "ls -la",
+        runId,
+        toolLifecycleStatus: "completed",
+        projectedItem: makeProjected(
+          {
+            id: TurnItemId.make(id),
+            threadId,
+            runId,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: "Ran command",
+            startedAt: DateTime.makeUnsafe(createdAt),
+            completedAt: DateTime.makeUnsafe(createdAt),
+            updatedAt: DateTime.makeUnsafe(createdAt),
+            type: "command_execution",
+            input: "ls -la",
+          },
+          position,
+        ),
+      },
+    });
+    const makeAssistant = (
+      id: string,
+      runId: RunId,
+      ordinal: number,
+      createdAt: string,
+      position: number,
+    ): TimelineEntry => ({
+      kind: "message",
+      id,
+      createdAt,
+      message: {
+        id: MessageId.make(id),
+        role: "assistant",
+        text: `answer ${id}`,
+        createdAt,
+        updatedAt: createdAt,
+        streaming: false,
+        runId,
+      },
+      projectedItem: makeProjected(
+        {
+          id: TurnItemId.make(id),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal,
+          status: "completed",
+          title: null,
+          startedAt: DateTime.makeUnsafe(createdAt),
+          completedAt: DateTime.makeUnsafe(createdAt),
+          updatedAt: DateTime.makeUnsafe(createdAt),
+          type: "assistant_message",
+          messageId: MessageId.make(id),
+          text: `answer ${id}`,
+          streaming: false,
+        },
+        position,
+      ),
+    });
+    const makeSummaryGroup = (
+      groupStartItemId: string,
+      runId: RunId,
+      firstOrdinal: number,
+      lastOrdinal: number,
+      stepCount: number,
+    ): TimelineActivityGroup => {
+      const groupStart = TurnItemId.make(groupStartItemId);
+      const lastItem = TurnItemId.make(`${groupStartItemId}-last`);
+      const initialRequest = {
+        sourceThreadId: threadId,
+        groupStartItemId: groupStart,
+        anchorItemId: lastItem,
+      };
+      return {
+        key: `${threadId}:${groupStartItemId}`,
+        summary: {
+          sourceThreadId: threadId,
+          groupStartItemId: groupStart,
+          turnStartItemId: groupStart,
+          runId,
+          firstItemId: groupStart,
+          firstOrdinal,
+          lastItemId: lastItem,
+          lastOrdinal,
+          activityCount: lastOrdinal - firstOrdinal + 1,
+          countsByType: [{ type: "command_execution", count: 2 }],
+          statusCounts: [{ status: "completed", count: 2 }],
+          runStatus: "completed",
+          stepCount,
+          filesEditedCount: 0,
+          diffStats: { added: 0, removed: 0 },
+          hasFailure: false,
+          labelPreview: "Ran command",
+          intentPreview: null,
+          startedAt: DateTime.makeUnsafe("2026-06-20T00:00:00.000Z"),
+          endedAt: DateTime.makeUnsafe("2026-06-20T00:00:05.000Z"),
+        },
+        loadedCount: 0,
+        loadedFirstOrdinal: null,
+        loadedFirstItemId: null,
+        loadedLastOrdinal: null,
+        loadedLastItemId: null,
+        initialRequest,
+        previousRequest: initialRequest,
+        nextRequest: null,
+        loading: false,
+        error: null,
+      };
+    };
+
+    const timelineEntries: TimelineEntry[] = [
+      makeUser("u1", run1, 101, "2026-06-20T00:00:00.000Z", 0),
+      makeTool("t1", run1, 102, "2026-06-20T00:00:01.000Z", 1),
+      makeAssistant("a1", run1, 103, "2026-06-20T00:00:02.000Z", 2),
+      makeHandoff("h2", run2, 201, "2026-06-20T00:01:00.000Z", 3),
+      makeUser("u2", run2, 202, "2026-06-20T00:01:01.000Z", 4),
+      makeTool("t2a", run2, 203, "2026-06-20T00:01:02.000Z", 5),
+      makeTool("t2b", run2, 204, "2026-06-20T00:01:03.000Z", 6),
+      makeAssistant("a2", run2, 205, "2026-06-20T00:01:04.000Z", 7),
+      makeHandoff("h3", run3, 301, "2026-06-20T00:02:00.000Z", 8),
+      makeUser("u3", run3, 302, "2026-06-20T00:02:01.000Z", 9),
+      makeTool("t3", run3, 303, "2026-06-20T00:02:02.000Z", 10),
+      makeAssistant("a3", run3, 304, "2026-06-20T00:02:03.000Z", 11),
+    ];
+
+    const rows = deriveMessagesTimelineRows({
+      timelineEntries,
+      isWorking: false,
+      activeTurnStartedAt: null,
+      supportsConversationRollback: false,
+      turnDiffSummaries: [],
+      activityGroups: [
+        makeSummaryGroup("u1", run1, 102, 201, 1),
+        makeSummaryGroup("u2", run2, 203, 301, 2),
+        makeSummaryGroup("u3", run3, 303, 303, 1),
+      ],
+    });
+
+    const shape = rows
+      .filter((row) => row.kind !== "assistant-meta")
+      .map((row) =>
+        row.kind === "turn-fold"
+          ? `fold:${row.runId}:${row.label}`
+          : row.kind === "message"
+            ? `${row.message.role}:${row.message.id}`
+            : row.kind === "event"
+              ? `event:${row.projectedItem.item.type}:${row.id}`
+              : `${row.kind}:${row.id}`,
+      );
+
+    expect(shape).toEqual([
+      "user:u1",
+      "fold:run:1:Worked for 5s · 1 step",
+      "assistant:a1",
+      "event:handoff:h2",
+      "user:u2",
+      "fold:run:2:Worked for 5s · 2 steps",
+      "assistant:a2",
+      "event:handoff:h3",
+      "user:u3",
+      "fold:run:3:Worked for 5s · 1 step",
+      "assistant:a3",
     ]);
   });
 });

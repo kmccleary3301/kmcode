@@ -154,7 +154,7 @@ const isTurnStartRow = (row: ItemRow): boolean =>
   (row.input_intent === "turn_start" || row.input_intent === "queued_turn");
 
 const isActivityRow = (row: ItemRow): boolean =>
-  row.type !== "user_message" && row.type !== "assistant_message";
+  row.type !== "user_message" && row.type !== "assistant_message" && row.type !== "handoff";
 
 const preview = (text: string | null | undefined): string | null => {
   const trimmed = text?.trim() ?? "";
@@ -211,7 +211,7 @@ const visibleItem = (sql: SqlClient.SqlClient) =>
   )`);
 
 const activityItem = (sql: SqlClient.SqlClient) =>
-  sql.literal(`(item.type NOT IN ('user_message', 'assistant_message'))`);
+  sql.literal(`(item.type NOT IN ('user_message', 'assistant_message', 'handoff'))`);
 
 const turnStartItem = (sql: SqlClient.SqlClient) =>
   sql.literal(`(
@@ -412,8 +412,8 @@ const summarizeGroup = (
           THEN 1 ELSE 0 END), 0) AS has_failure,
         MIN(CASE WHEN ${activityItem(sql)} THEN json_extract(item.payload_json, '$.startedAt') END) AS started_activity,
         MAX(CASE WHEN ${activityItem(sql)} THEN json_extract(item.payload_json, '$.completedAt') END) AS completed_activity,
-        MIN(json_extract(item.payload_json, '$.startedAt')) AS started_all,
-        MAX(json_extract(item.payload_json, '$.completedAt')) AS completed_all
+        MIN(CASE WHEN item.type <> 'handoff' THEN json_extract(item.payload_json, '$.startedAt') END) AS started_all,
+        MAX(CASE WHEN item.type <> 'handoff' THEN json_extract(item.payload_json, '$.completedAt') END) AS completed_all
       FROM orchestration_v2_projection_turn_items AS item
       WHERE ${groupScope(sql, group)}
     `.pipe(Effect.mapError(readError));
@@ -462,6 +462,7 @@ const summarizeGroup = (
         SELECT ${itemColumns(sql)}
         FROM orchestration_v2_projection_turn_items AS item
         WHERE ${groupScope(sql, group)}
+          AND item.type <> 'handoff'
         ORDER BY item.ordinal DESC
         LIMIT 1
       `.pipe(Effect.mapError(readError));

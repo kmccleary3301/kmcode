@@ -62,6 +62,7 @@ import { MediaVideoPlayer } from "~/components/media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "~/components/media/MediaActions";
 import { MorphIcon } from "~/components/MorphIcon";
 import { useRemoteOpenState } from "~/remoteOpen";
+import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useTheme } from "~/hooks/useTheme";
@@ -161,7 +162,7 @@ interface FilePreviewPanelProps {
   availableEditors: ReadonlyArray<EditorId>;
   revealLine: number | null;
   revealRequestId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
@@ -1093,6 +1094,13 @@ export default function FilePreviewPanel({
   selectedFilePending,
   workspaceMutationId,
 }: FilePreviewPanelProps) {
+  const handlePendingChange = useCallback(
+    (path: string, pending: boolean) => {
+      if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
+      onPendingChange(path, pending);
+    },
+    [onPendingChange, threadRef],
+  );
   const threadEnvironmentId = threadRef.environmentId;
   const threadId = threadRef.threadId;
   const draft = typeof composerDraftTarget === "string";
@@ -1721,7 +1729,7 @@ export default function FilePreviewPanel({
                 threadRef={threadRef}
                 contents={file.data.contents}
                 readOnly={file.data.truncated || isHostFile || !canWriteFiles}
-                onPendingChange={onPendingChange}
+                onPendingChange={handlePendingChange}
               />
             ) : tableDelimiter && renderTable ? (
               <DelimitedTablePreview
@@ -1751,7 +1759,7 @@ export default function FilePreviewPanel({
                   revealRequestId={revealRequestId}
                   wordWrap={wordWrap}
                   onPostRender={onFilePostRender}
-                  onPendingChange={onPendingChange}
+                  onPendingChange={handlePendingChange}
                 />
               </DiffWorkerPoolProvider>
             )
@@ -1766,8 +1774,8 @@ export default function FilePreviewPanel({
               projectName={hostDirectoryRoot.split(/[\\/]/).at(-1) || hostDirectoryRoot}
               selectedPath={null}
               selectedPathRevealId={revealRequestId}
-              onOpenFile={(path) =>
-                onOpenFile(`${hostDirectoryRoot.replace(/[\\/]$/, "")}/${path}`)
+              onOpenFile={(path, tabMode) =>
+                onOpenFile(`${hostDirectoryRoot.replace(/[\\/]$/, "")}/${path}`, tabMode)
               }
               workspaceMutationId={workspaceMutationId}
             />

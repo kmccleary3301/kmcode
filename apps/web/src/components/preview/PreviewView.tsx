@@ -61,6 +61,7 @@ import {
 } from "~/browser/browserViewportActions";
 import { browserResponsiveViewportForToggle, useBrowserDefaults } from "~/browser/browserDefaults";
 import { BrowserDeviceToolbar } from "~/browser/BrowserDeviceToolbar";
+import { lockedViewportAspectRatio } from "~/browser/browserDeviceToolbarState";
 import { BROWSER_DEVICE_TOOLBAR_HEIGHT } from "~/browser/browserViewportLayout";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { BrowserSettingsReadError } from "~/browser/openFileInPreview";
@@ -243,7 +244,7 @@ export function PreviewView({
   /** The server owns this tab's appearance, zoom, and size, whoever renders it. */
   const serverOwnsRendering = snapshot?.runtime === "server";
   const serverSurfaceRef = useRef<ServerBrowserHandle | null>(null);
-  const [serverAspectRatioLocked, setServerAspectRatioLocked] = useState(false);
+  const [serverAspectRatio, setServerAspectRatio] = useState<number | null>(null);
   const serverBodyRef = useRef<HTMLDivElement | null>(null);
   const [serverToolbarWidth, setServerToolbarWidth] = useState(0);
   // The streamed tab's device toolbar spans the panel; only measured while it shows.
@@ -276,6 +277,10 @@ export function PreviewView({
     isServerTab && !showEmptyState && !isUnreachable && serverFrameTabId !== runtimeTabId;
   const controller = desktopOverlay?.controller ?? "none";
   const viewport = snapshot?.viewport ?? FILL_PREVIEW_VIEWPORT;
+  const serverLockedAspectRatio = lockedViewportAspectRatio(serverAspectRatio, viewport);
+  if (viewport._tag !== "fill" && serverLockedAspectRatio !== serverAspectRatio) {
+    setServerAspectRatio(serverLockedAspectRatio);
+  }
   const browserDefaults = useBrowserDefaults();
   // A tab created before profiles existed carries no profile of its own. It
   // runs in the built-in `default` partition — the scope the browser used
@@ -1106,8 +1111,8 @@ export function PreviewView({
                 <BrowserDeviceToolbar
                   setting={viewport}
                   width={serverToolbarWidth}
-                  aspectRatio={serverAspectRatioLocked ? viewport.width / viewport.height : null}
-                  onAspectRatioChange={(ratio) => setServerAspectRatioLocked(ratio !== null)}
+                  aspectRatio={serverLockedAspectRatio}
+                  onAspectRatioChange={setServerAspectRatio}
                   onChange={(setting) => commitBrowserViewportChange(runtimeTabId, setting)}
                 />
               </div>

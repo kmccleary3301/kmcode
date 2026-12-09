@@ -1,7 +1,10 @@
 import type { PreviewViewportSetting } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { commitViewportAndAspectRatio } from "./browserDeviceToolbarState";
+import {
+  commitViewportAndAspectRatio,
+  lockedViewportAspectRatio,
+} from "./browserDeviceToolbarState";
 
 describe("commitViewportAndAspectRatio", () => {
   it("commits the aspect ratio only after the viewport succeeds", async () => {
@@ -34,5 +37,19 @@ describe("commitViewportAndAspectRatio", () => {
       ),
     ).rejects.toThrow("resize failed");
     expect(onAspectRatioChange).not.toHaveBeenCalled();
+  });
+});
+
+describe("lockedViewportAspectRatio", () => {
+  it("preserves the original locked ratio across rounded viewport sizes", () => {
+    const ratio = 16 / 9;
+    expect(lockedViewportAspectRatio(ratio, { _tag: "freeform", width: 1000, height: 563 })).toBe(
+      ratio,
+    );
+    expect(lockedViewportAspectRatio(ratio, { _tag: "freeform", width: 800, height: 600 })).toBe(
+      800 / 600,
+    );
+    expect(lockedViewportAspectRatio(ratio, { _tag: "fill" })).toBeNull();
+    expect(lockedViewportAspectRatio(null, { _tag: "freeform", width: 800, height: 600 })).toBeNull();
   });
 });

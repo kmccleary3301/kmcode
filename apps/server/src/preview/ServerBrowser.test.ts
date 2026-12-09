@@ -789,7 +789,11 @@ it.live("a popup becomes the agent's own tab and keeps its opener page", () =>
       }
       const popupTab = sessions.find((session) => session.tabId !== tabId)!;
       const opened = sessions.find((session) => session.tabId === tabId)!;
-      expect(popupTab).toMatchObject({ automationOwner: opened.automationOwner, reveal: false });
+      expect(popupTab).toMatchObject({
+        automationOwner: opened.automationOwner,
+        openerTabId: tabId,
+        reveal: false,
+      });
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,

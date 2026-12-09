@@ -66,7 +66,7 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import type { RightPanelSurface } from "~/rightPanelStore";
+import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
 import { cn } from "~/lib/utils";
 import { resolveShortcutCommand, type ShortcutMatchContext } from "~/keybindings";
 import { isContextMenuOpen } from "~/contextMenuFallback";
@@ -143,6 +143,7 @@ interface RightPanelTabsProps {
   previewRuntimeTabId?: ((tabId: string) => string) | undefined;
   terminalLabelsById: ReadonlyMap<string, string>;
   onActivate: (surface: RightPanelSurface) => void;
+  onKeepFile?: (relativePath: string) => void;
   onRenameDevice?: (surfaceId: string, title: string) => void;
   onCloseSurface: (surface: RightPanelSurface) => void;
   onCloseOtherSurfaces: (surface: RightPanelSurface) => void;
@@ -233,6 +234,7 @@ const SURFACE_UNAVAILABLE_HINTS = {
 
 type TabContextMenuAction =
   | "close-selected"
+  | "keep-open"
   | "rename"
   | "copy-path"
   | "toggle-mute"
@@ -1226,6 +1228,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       if (surfaceIndex < 0) return;
 
       const items: ContextMenuItem<TabContextMenuAction>[] = [];
+      if (isPreviewFileSurface(surface) && props.onKeepFile) {
+        items.push({ id: "keep-open", label: "Keep open" });
+      }
       if (surface.kind === "device" && props.onRenameDevice)
         items.push({ id: "rename", label: "Rename" });
       if (surface.kind === "file" && surface.attachment === undefined) {
@@ -1273,6 +1278,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
 
       const action = await api.contextMenu.show(items, { x: event.clientX, y: event.clientY });
       switch (action) {
+        case "keep-open":
+          if (isPreviewFileSurface(surface)) {
+            props.onKeepFile?.(surface.relativePath);
+          }
+          break;
         case "rename":
           setRenamingDevice(surface.id);
           break;
@@ -1541,6 +1551,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                             <button
                               type="button"
                               onDoubleClick={(event) => {
+                                if (!event.shiftKey && isPreviewFileSurface(surface)) {
+                                  props.onKeepFile?.(surface.relativePath);
+                                }
                                 if (
                                   !event.shiftKey &&
                                   surface.kind === "device" &&
@@ -1553,7 +1566,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                               aria-pressed={active || selected}
                               onClick={(event) => onActivateTab(surface, event.shiftKey)}
                             >
-                              <span className="truncate">{title}</span>
+                              <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+                                {title}
+                              </span>
                             </button>
                           }
                         />

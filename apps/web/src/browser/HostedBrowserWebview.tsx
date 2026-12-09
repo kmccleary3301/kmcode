@@ -21,6 +21,7 @@ import {
   resolveFittedBrowserViewport,
 } from "./browserViewportLayout";
 import { BrowserDeviceToolbar } from "./BrowserDeviceToolbar";
+import { lockedViewportAspectRatio } from "./browserDeviceToolbarState";
 import { BrowserViewportResizeHandles } from "./BrowserViewportResizeHandles";
 import { acquireDesktopTab, type AcquiredDesktopTab, withDesktopTab } from "./desktopTabLifetime";
 import { resolveHostedBrowserWebviewWrapperStyle } from "./hostedBrowserWebviewStyle";
@@ -90,7 +91,7 @@ export function HostedBrowserWebview(props: {
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<ElectronWebview | null>(null);
   const crashRecoveryRef = useRef<WebviewCrashRecoveryState>(INITIAL_WEBVIEW_CRASH_RECOVERY_STATE);
-  const [aspectRatioLocked, setAspectRatioLocked] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<number | null>(null);
   const presentation = useBrowserSurfaceStore(
     useShallow((state) => {
       const current = state.byTabId[runtimeTabId];
@@ -216,15 +217,10 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const lastRect = presentation.rect;
   const normalizedZoomFactor = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
-  const viewportWidth = viewport._tag === "fill" ? null : viewport.width;
-  const viewportHeight = viewport._tag === "fill" ? null : viewport.height;
-  const viewportAspectRatio =
-    viewportWidth === null || viewportHeight === null ? null : viewportWidth / viewportHeight;
-  const lockedAspectRatio =
-    aspectRatioLocked && viewportAspectRatio !== null ? viewportAspectRatio : null;
-  const handleAspectRatioChange = useCallback((aspectRatio: number | null) => {
-    setAspectRatioLocked(aspectRatio !== null);
-  }, []);
+  const lockedAspectRatio = lockedViewportAspectRatio(aspectRatio, viewport);
+  if (viewport._tag !== "fill" && lockedAspectRatio !== aspectRatio) {
+    setAspectRatio(lockedAspectRatio);
+  }
   const hiddenContentSize = presentation.content
     ? {
         width: presentation.content.width / presentation.content.scale,
@@ -327,7 +323,7 @@ export function HostedBrowserWebview(props: {
             setting={effectiveViewport}
             width={Math.max(1, Math.round(containerSize.width))}
             aspectRatio={lockedAspectRatio}
-            onAspectRatioChange={handleAspectRatioChange}
+            onAspectRatioChange={setAspectRatio}
             onChange={commitViewportChange}
           />
         ) : null}

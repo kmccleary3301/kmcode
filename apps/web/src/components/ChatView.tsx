@@ -275,6 +275,7 @@ import { PopoverCreateHandle } from "./ui/popover";
 import {
   pullRequestSurface,
   selectActiveRightPanel,
+  type FileTabMode,
   selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   selectThreadRightPanelState,
@@ -2657,21 +2658,59 @@ export default function ChatView(props: ChatViewProps) {
     ),
   );
 
+  const previousPreviewSessionsRef = useRef<{
+    threadKey: string;
+    sessions: typeof activePreviewState.sessions;
+  } | null>(null);
+
   useEffect(() => {
     if (!activeThreadRef || !previewSessionsReady) return;
+    const openerTabIds = new Map<string, string>();
+    const previous = previousPreviewSessionsRef.current;
+    if (previous?.threadKey === routeThreadKey) {
+      // A closed popup returns to the tab that opened it, while that tab is still open.
+      for (const closed of Object.values(previous.sessions)) {
+        if (
+          closed.openerTabId &&
+          !activePreviewState.sessions[closed.tabId] &&
+          activePreviewState.sessions[closed.openerTabId]
+        ) {
+          openerTabIds.set(closed.tabId, closed.openerTabId);
+        }
+      }
+    }
+    previousPreviewSessionsRef.current = {
+      threadKey: routeThreadKey,
+      sessions: activePreviewState.sessions,
+    };
     const hiddenTabIds = new Set(
       Object.values(activePreviewState.sessions)
         .filter((session) => session.runtime === "server" && session.reveal === false)
         .map((session) => session.tabId),
     );
+    const panelSurface = selectActiveRightPanelSurface(
+      useRightPanelStore.getState().byThreadKey,
+      activeThreadRef,
+    );
+    const panelTabId = panelSurface?.kind === "preview" ? panelSurface.resourceId : null;
     useRightPanelStore
       .getState()
       .reconcileBrowserSurfaces(
         activeThreadRef,
         Object.keys(activePreviewState.sessions),
         hiddenTabIds,
+        openerTabIds,
       );
-  }, [activePreviewState.sessions, activeThreadRef, previewSessionsReady]);
+    const panelOpenerTabId = panelTabId ? openerTabIds.get(panelTabId) : undefined;
+    if (panelOpenerTabId) setActivePreviewTab(activeThreadRef, panelOpenerTabId);
+    const miniPlayer = usePreviewMiniPlayerStore.getState();
+    const source = miniPlayer.byThreadKey[scopedThreadKey(activeThreadRef)]?.source;
+    if (source?.kind === "browser" && !activePreviewState.sessions[source.tabId]) {
+      const openerTabId = openerTabIds.get(source.tabId);
+      if (openerTabId) miniPlayer.open(activeThreadRef, browserMiniPlayerSource(openerTabId));
+      else miniPlayer.close(activeThreadRef);
+    }
+  }, [activePreviewState.sessions, activeThreadRef, previewSessionsReady, routeThreadKey]);
 
   useEffect(() => {
     const source = activePreviewMiniPlayer?.source;
@@ -6037,11 +6076,18 @@ export default function ChatView(props: ChatViewProps) {
     if (!sessionStillExists) usePreviewMiniPlayerStore.getState().close(activeThreadRef);
   }, [activePreviewMiniPlayer, activeThreadRef, deviceState.sessions, deviceStateLoaded]);
   const openFileSurface = useCallback(
-    (relativePath: string) => {
+    (relativePath: string, tabMode?: FileTabMode) => {
       if (!activeThreadRef || !activeProject) return;
-      useRightPanelStore.getState().openFile(activeThreadRef, relativePath);
+      useRightPanelStore.getState().openFile(activeThreadRef, relativePath, undefined, tabMode);
     },
     [activeProject, activeThreadRef],
+  );
+  const keepFileSurface = useCallback(
+    (relativePath: string) => {
+      if (!activeThreadRef) return;
+      useRightPanelStore.getState().keepFile(activeThreadRef, relativePath);
+    },
+    [activeThreadRef],
   );
   // The thread's own change request, placed against the project it belongs to. Without a
   // project there is nothing to resolve it against, so the caller falls back to the browser.
@@ -12907,6 +12953,7 @@ export default function ChatView(props: ChatViewProps) {
           terminalLabelsById={activeTerminalLabelsById}
           onCloseSelectedSurfaces={closeRightPanelSurfaces}
           onActivate={activateRightPanelSurface}
+          onKeepFile={keepFileSurface}
           onCloseSurface={closeRightPanelSurface}
           onRenameDevice={(surfaceId, title) => {
             if (activeThreadRef)
@@ -12976,6 +13023,7 @@ export default function ChatView(props: ChatViewProps) {
             previewRuntimeTabId={resolvePreviewRuntimeTabId}
             terminalLabelsById={activeTerminalLabelsById}
             onActivate={activateRightPanelSurface}
+            onKeepFile={keepFileSurface}
             onCloseSurface={closeRightPanelSurface}
             onRenameDevice={(surfaceId, title) => {
               if (activeThreadRef)

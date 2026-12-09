@@ -29,6 +29,7 @@ import { buildFileTreePathUpdates } from "./fileTreePathReconciliation";
 import { useFileDownload } from "./useFileDownload";
 import { useDirectoryEntries } from "./useDirectoryEntries";
 import { useProjectPathSearch } from "~/state/queries";
+import type { FileTabMode } from "~/rightPanelStore";
 
 interface FileBrowserPanelProps {
   environmentId: EnvironmentId;
@@ -38,7 +39,7 @@ interface FileBrowserPanelProps {
   selectedPath: string | null;
   /** Bumped when the same path should be revealed again (e.g. re-opened from search). */
   selectedPathRevealId: number;
-  onOpenFile: (relativePath: string) => void;
+  onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
 }
@@ -285,7 +286,7 @@ export default function FileBrowserPanel({
       const selectedPath = selectedPaths.at(-1)?.replace(/\/$/, "");
       if (selectedPath && entryKindsRef.current.get(selectedPath) === "file") {
         treeSelectionPathRef.current = selectedPath;
-        onOpenFile(selectedPath);
+        onOpenFile(selectedPath, "preview");
       }
     },
     paths: [],
@@ -559,6 +560,32 @@ export default function FileBrowserPanel({
         model={model}
         aria-label={`${projectName} files`}
         className="min-h-0 flex-1 overflow-hidden"
+        onClickCapture={(event) => {
+          if (
+            event.defaultPrevented ||
+            event.button !== 0 ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.altKey ||
+            dragMention.isDragInProgress()
+          ) {
+            return;
+          }
+          // Pierre emits no change for its sole selected row; read before the click to avoid double opens.
+          const selected = model.getSelectedPaths();
+          const path = selected.length === 1 ? selected[0] : undefined;
+          if (!path || entryKindsRef.current.get(path) !== "file") return;
+          const clickedSelectedRow = event.nativeEvent
+            .composedPath()
+            .some(
+              (node) =>
+                node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+            );
+          if (!clickedSelectedRow) return;
+          treeSelectionPathRef.current = path;
+          onOpenFile(path, event.detail >= 2 ? "kept" : "preview");
+        }}
         style={pierreTreeStyle(resolvedTheme)}
       />
     </div>

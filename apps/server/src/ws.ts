@@ -336,12 +336,17 @@ const resolveEditorConfig = <E, R>(
 const sameRemoteOpenTargets = (
   left: ClientServerConfig["remoteOpenTargets"],
   right: ClientServerConfig["remoteOpenTargets"],
-) =>
-  left.length === right.length &&
-  left.every((target, index) => {
-    const other = right[index];
-    return other !== undefined && target.kind === other.kind && target.host === other.host;
-  });
+) => {
+  const leftTargets = left ?? [];
+  const rightTargets = right ?? [];
+  return (
+    leftTargets.length === rightTargets.length &&
+    leftTargets.every((target, index) => {
+      const other = rightTargets[index];
+      return other !== undefined && target.kind === other.kind && target.host === other.host;
+    })
+  );
+};
 
 export const withLateEditorConfig = <E, R>(
   config: ClientServerConfig,

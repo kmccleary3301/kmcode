@@ -8,7 +8,6 @@ import {
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -84,7 +83,11 @@ describe("sharedCheckoutGuard", () => {
       if (cwd === "/missing-repo") return null;
       return input.repositoryRoot;
     };
-    const defaultProjects = [
+    const defaultProjects: ReadonlyArray<{
+      readonly id: ProjectId;
+      readonly workspaceRoot: string;
+      readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+    }> = [
       { id: projectId, workspaceRoot: "/repo", trackedFolders: [] },
       { id: nestedProjectId, workspaceRoot: "/repo/packages/web", trackedFolders: [] },
       { id: otherProjectId, workspaceRoot: "/other", trackedFolders: [] },
@@ -128,7 +131,7 @@ describe("sharedCheckoutGuard", () => {
       }),
       Layer.mock(ProjectService.ProjectService)({
         snapshot: Effect.succeed({
-          updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+          updatedAt: "2026-01-01T00:00:00.000Z",
           projects: (input.projects ?? defaultProjects).map((p) => ({
             id: p.id,
             title: p.id,
@@ -136,8 +139,8 @@ describe("sharedCheckoutGuard", () => {
             trackedFolders: [...(p.trackedFolders ?? [])],
             scripts: [],
             defaultModelSelection: null,
-            createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
-            updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
             deletedAt: null,
           })),
         }),

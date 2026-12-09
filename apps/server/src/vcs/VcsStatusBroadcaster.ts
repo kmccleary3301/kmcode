@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -203,6 +204,7 @@ interface ActiveRemotePoller {
 
 interface ActiveGitInitWatcher {
   readonly fiber: Fiber.Fiber<void, never>;
+  readonly ready: Deferred.Deferred<void>;
   readonly subscriberCount: number;
 }
 
@@ -858,7 +860,7 @@ export const make = Effect.gen(function* () {
   // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
   // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, so each
   // `.git` event probes until Git reports `isRepo: true`, then refreshes and publishes local status.
-  const watchGitInit = Effect.fnUntraced(function* (cwd: string) {
+  const watchGitInit = Effect.fnUntraced(function* (cwd: string, ready: Deferred.Deferred<void>) {
     const gitMarkerPath = cwd.endsWith("/") || cwd.endsWith("\\") ? `${cwd}.git` : `${cwd}/.git`;
     const probeUntilRepo = (times: number) =>
       workflow.invalidateLocalStatus(cwd).pipe(
@@ -871,32 +873,43 @@ export const make = Effect.gen(function* () {
           until: (isRepo) => isRepo,
         }),
       );
-    const initialized = yield* fs.watch(cwd).pipe(
-      // On Windows a watch can outlive its deleted directory; stop as soon as cwd disappears.
-      Stream.takeUntilEffect((event) =>
-        event._tag === "Remove"
-          ? fs.exists(cwd).pipe(
-              Effect.map((exists) => !exists),
-              Effect.orElseSucceed(() => true),
-            )
-          : Effect.succeed(false),
-      ),
-      Stream.filter((event) => basenameOf(event.path) === ".git" && event._tag !== "Remove"),
-      Stream.map(() => GIT_INIT_PROBE_RETRY),
-      (events) =>
-        Stream.merge(
-          Stream.fromEffect(
-            fs.exists(gitMarkerPath).pipe(
-              Effect.orElseSucceed(() => false),
-              Effect.map((exists) => (exists ? GIT_INIT_PROBE_RETRY : 0)),
+    const initialized = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // Attach the OS watcher before checking `.git` or releasing subscribers so an init
+        // right after subscription cannot land between the check and watch registration.
+        const watchQueue = yield* fs.watch(cwd).pipe(Stream.toQueue({ capacity: "unbounded" }));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(ready, undefined);
+        return yield* Stream.fromQueue(watchQueue).pipe(
+          // On Windows a watch can outlive its deleted directory; stop as soon as cwd disappears.
+          Stream.takeUntilEffect((event) =>
+            event._tag === "Remove"
+              ? fs.exists(cwd).pipe(
+                  Effect.map((exists) => !exists),
+                  Effect.orElseSucceed(() => true),
+                )
+              : Effect.succeed(false),
+          ),
+          Stream.filter((event) => basenameOf(event.path) === ".git" && event._tag !== "Remove"),
+          Stream.map(() => GIT_INIT_PROBE_RETRY),
+          (events) =>
+            Stream.merge(
+              Stream.fromEffect(
+                fs.exists(gitMarkerPath).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.map((exists) => (exists ? GIT_INIT_PROBE_RETRY : 0)),
+                ),
+              ).pipe(Stream.filter((times) => times > 0)),
+              events,
             ),
-          ).pipe(Stream.filter((times) => times > 0)),
-          events,
-        ),
-      Stream.mapEffect(probeUntilRepo),
-      Stream.filter((isRepo) => isRepo),
-      Stream.runHead,
-      Effect.map(Option.isSome),
+          Stream.mapEffect(probeUntilRepo),
+          Stream.filter((isRepo) => isRepo),
+          Stream.runHead,
+          Effect.map(Option.isSome),
+        );
+      }),
+    ).pipe(
+      Effect.ensuring(Deferred.succeed(ready, undefined)),
       Effect.catchIf(
         (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
         () => Effect.succeed(false),
@@ -916,37 +929,40 @@ export const make = Effect.gen(function* () {
   const retainGitInitWatcher = Effect.fn("VcsStatusBroadcaster.retainGitInitWatcher")(function* (
     cwd: string,
   ) {
-    yield* SynchronizedRef.modifyEffect(gitInitWatchersRef, (activeWatchers) => {
+    const ready = yield* SynchronizedRef.modifyEffect(gitInitWatchersRef, (activeWatchers) => {
       const existing = activeWatchers.get(cwd);
       if (existing && existing.fiber.pollUnsafe() === undefined) {
         return Effect.succeed([
-          undefined,
+          existing.ready,
           new Map(activeWatchers).set(cwd, {
             ...existing,
             subscriberCount: existing.subscriberCount + 1,
           }),
         ] as const);
       }
-      return watchGitInit(cwd).pipe(
-        Effect.catchCause((cause) =>
-          Effect.logWarning("VCS git-init watch failed", {
-            cwdLength: cwd.length,
-            ...remoteRefreshFailureDiagnostics(cause),
+      return Effect.gen(function* () {
+        const nextReady = yield* Deferred.make<void>();
+        const fiber = yield* watchGitInit(cwd, nextReady).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("VCS git-init watch failed", {
+              cwdLength: cwd.length,
+              ...remoteRefreshFailureDiagnostics(cause),
+            }),
+          ),
+          Effect.ensuring(Deferred.succeed(nextReady, undefined)),
+          Effect.forkIn(broadcasterScope),
+        );
+        return [
+          nextReady,
+          new Map(activeWatchers).set(cwd, {
+            fiber,
+            ready: nextReady,
+            subscriberCount: (existing?.subscriberCount ?? 0) + 1,
           }),
-        ),
-        Effect.forkIn(broadcasterScope),
-        Effect.map(
-          (fiber) =>
-            [
-              undefined,
-              new Map(activeWatchers).set(cwd, {
-                fiber,
-                subscriberCount: (existing?.subscriberCount ?? 0) + 1,
-              }),
-            ] as const,
-        ),
-      );
+        ] as const;
+      });
     });
+    yield* Deferred.await(ready);
   });
 
   const releaseGitInitWatcher = Effect.fn("VcsStatusBroadcaster.releaseGitInitWatcher")(function* (

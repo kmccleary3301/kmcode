@@ -4,6 +4,7 @@ import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { assert, it, describe } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -5295,155 +5296,173 @@ it.layer(layerTest)("srv-plat-05 bare-repository worktree removal regressions", 
   );
 });
 
-it.layer(layerTest)("srv-plat-07 passive status and fetch overhead regressions", (it) => {
-  it.effect("isolates passive status reads from core.fsmonitor hooks (#49270)", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const cwd = yield* makeTmpDir("git-fsmonitor-");
-      yield* initRepoWithCommit(cwd);
-      const marker = path.join(cwd, ".fsmonitor-ran");
-      yield* git(cwd, ["config", "core.fsmonitor", `echo ran > ${JSON.stringify(marker)}; exit 1`]);
-
-      const driver = yield* GitVcsDriver.GitVcsDriver;
-      const details = yield* driver.statusDetails(cwd, {
-        refreshRemote: false,
-        includeBranchChanges: true,
-      });
-      assert.isTrue(details.isRepo);
-      assert.isFalse(yield* fs.exists(marker));
-    }),
-  );
-
-  it.effect(
-    "saves stale index stat refreshes without rewriting an already-fresh index (#49875, #49958)",
-    () =>
+it.layer(layerTest, { excludeTestServices: true })(
+  "srv-plat-07 passive status and fetch overhead regressions",
+  (it) => {
+    it.effect("isolates passive status reads from core.fsmonitor hooks (#49270)", () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const cwd = yield* makeTmpDir("git-index-refresh-");
+        const cwd = yield* makeTmpDir("git-fsmonitor-");
         yield* initRepoWithCommit(cwd);
-        const filePath = path.join(cwd, "README.md");
-        const indexPath = path.join(cwd, ".git", "index");
-
-        // Make the index stat-stale by shifting file mtime into the past without changing content.
-        const pastSeconds = Math.floor(Date.now() / 1000) - 60;
-        yield* fs.utimes(filePath, pastSeconds, pastSeconds);
-        const beforeBytes = yield* fs.readFile(indexPath);
-
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* driver.statusDetails(cwd, { refreshRemote: false });
-
-        const afterFirstBytes = yield* fs.readFile(indexPath);
-        const afterFirstStat = yield* fs.stat(indexPath);
-        // First status read refreshes the stale stat entry on disk.
-        assert.isFalse(
-          beforeBytes.byteLength === afterFirstBytes.byteLength &&
-            beforeBytes.every((byte, idx) => byte === afterFirstBytes[idx]),
-        );
-
-        // Second status read sees a fresh index and must NOT rewrite or replace its inode.
-        yield* driver.statusDetails(cwd, { refreshRemote: false });
-        const afterSecondStat = yield* fs.stat(indexPath);
-        assert.deepStrictEqual(afterSecondStat.ino, afterFirstStat.ino);
-        assert.deepStrictEqual(afterSecondStat.mtime, afterFirstStat.mtime);
-      }),
-  );
-
-  it.effect(
-    "refreshRemoteHead does not rewrite unchanged remote HEAD reflog and updates on change (#51270)",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* makeTmpDir("git-remote-head-");
-        const remoteDir = path.join(root, "remote.git");
-        const localDir = path.join(root, "local");
-        yield* fs.makeDirectory(remoteDir, { recursive: true });
-        yield* git(remoteDir, ["init", "--bare"]);
-        yield* fs.makeDirectory(localDir, { recursive: true });
-        const { initialBranch } = yield* initRepoWithCommit(localDir);
-        yield* git(localDir, ["remote", "add", "origin", remoteDir]);
-        yield* git(localDir, ["push", "-u", "origin", initialBranch]);
-        yield* git(remoteDir, ["symbolic-ref", "HEAD", `refs/heads/${initialBranch}`]);
-        yield* git(localDir, ["remote", "set-head", "origin", initialBranch]);
-
-        const reflogPath = path.join(localDir, ".git", "logs", "refs", "remotes", "origin", "HEAD");
-        const reflogBefore = (yield* fs.exists(reflogPath))
-          ? yield* fs.readFileString(reflogPath)
-          : "";
+        const marker = path.join(cwd, ".fsmonitor-ran");
+        yield* git(cwd, [
+          "config",
+          "core.fsmonitor",
+          `echo ran > ${JSON.stringify(marker)}; exit 1`,
+        ]);
 
         const driver = yield* GitVcsDriver.GitVcsDriver;
-        yield* driver.fetchRemote({ cwd: localDir, remoteName: "origin" });
-        const reflogAfterUnchanged = (yield* fs.exists(reflogPath))
-          ? yield* fs.readFileString(reflogPath)
-          : "";
-        assert.strictEqual(reflogAfterUnchanged, reflogBefore);
-
-        // Now change the remote default branch and fetch again.
-        yield* git(localDir, ["checkout", "-b", "trunk"]);
-        yield* git(localDir, ["push", "-u", "origin", "trunk"]);
-        yield* git(remoteDir, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
-        yield* driver.fetchRemote({ cwd: localDir, remoteName: "origin" });
-        const headRef = (yield* git(localDir, ["symbolic-ref", "refs/remotes/origin/HEAD"])).trim();
-        assert.strictEqual(headRef, "refs/remotes/origin/trunk");
-      }),
-  );
-
-  it.effect(
-    "schedules background geometric repack after status fetch when pack count exceeds limit (#49648, #49955)",
-    () =>
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const root = yield* makeTmpDir("git-repack-");
-        const remoteDir = path.join(root, "remote.git");
-        const localDir = path.join(root, "local");
-        yield* fs.makeDirectory(remoteDir, { recursive: true });
-        yield* git(remoteDir, ["init", "--bare"]);
-        yield* fs.makeDirectory(localDir, { recursive: true });
-        const { initialBranch } = yield* initRepoWithCommit(localDir);
-        yield* git(localDir, ["remote", "add", "origin", remoteDir]);
-        yield* git(localDir, ["push", "-u", "origin", initialBranch]);
-
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-        // Create 52 distinct small packfiles in localDir so packs > 50 triggers geometric repack.
-        for (let i = 0; i < 52; i++) {
-          const blob = (yield* driver.execute({
-            operation: "GitVcsDriver.test.hashObject",
-            cwd: localDir,
-            args: ["hash-object", "-w", "--stdin"],
-            stdin: `pack-payload-${i}\n`,
-          })).stdout.trim();
-          yield* driver.execute({
-            operation: "GitVcsDriver.test.packObjects",
-            cwd: localDir,
-            args: [
-              "pack-objects",
-              "-q",
-              path.join(localDir, ".git", "objects", "pack", `pack-extra-${i}`),
-            ],
-            stdin: `${blob}\n`,
-          });
-        }
-        const countBefore = yield* git(localDir, ["count-objects", "-v"]);
-        const packsBefore = Number(/^packs: (\d+)$/m.exec(countBefore)?.[1] ?? 0);
-        assert.isAbove(packsBefore, 50);
-        const details = yield* driver.statusDetails(localDir, { refreshRemote: true });
+        const details = yield* driver.statusDetailsLocal(cwd, {
+          includeBranchChanges: true,
+        });
         assert.isTrue(details.isRepo);
-
-        // Poll briefly for the forked background repack to complete.
-        let packsAfter = packsBefore;
-        for (let attempt = 0; attempt < 40; attempt++) {
-          const countNow = yield* git(localDir, ["count-objects", "-v"]);
-          packsAfter = Number(/^packs: (\d+)$/m.exec(countNow)?.[1] ?? 0);
-          if (packsAfter < packsBefore) break;
-          yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 100)));
-        }
-        assert.isBelow(packsAfter, packsBefore);
+        assert.isFalse(yield* fs.exists(marker));
       }),
-  );
-});
+    );
+
+    it.effect(
+      "saves stale index stat refreshes without rewriting an already-fresh index (#49875, #49958)",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const cwd = yield* makeTmpDir("git-index-refresh-");
+          yield* initRepoWithCommit(cwd);
+          const filePath = path.join(cwd, "README.md");
+          const indexPath = path.join(cwd, ".git", "index");
+
+          // Make the index stat-stale by shifting file mtime into the past without changing content.
+          const nowMs = yield* Clock.currentTimeMillis;
+          const pastSeconds = Math.floor(nowMs / 1000) - 60;
+          yield* fs.utimes(filePath, pastSeconds, pastSeconds);
+          const beforeBytes = yield* fs.readFile(indexPath);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.statusDetailsLocal(cwd);
+
+          const afterFirstBytes = yield* fs.readFile(indexPath);
+          const afterFirstStat = yield* fs.stat(indexPath);
+          // First status read refreshes the stale stat entry on disk.
+          assert.isFalse(
+            beforeBytes.byteLength === afterFirstBytes.byteLength &&
+              beforeBytes.every((byte, idx) => byte === afterFirstBytes[idx]),
+          );
+
+          // Second status read sees a fresh index and must NOT rewrite or replace its inode.
+          yield* driver.statusDetailsLocal(cwd);
+          const afterSecondStat = yield* fs.stat(indexPath);
+          assert.deepStrictEqual(afterSecondStat.ino, afterFirstStat.ino);
+          assert.deepStrictEqual(afterSecondStat.mtime, afterFirstStat.mtime);
+        }),
+    );
+
+    it.effect(
+      "refreshRemoteHead does not rewrite unchanged remote HEAD reflog and updates on change (#51270)",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* makeTmpDir("git-remote-head-");
+          const remoteDir = path.join(root, "remote.git");
+          const localDir = path.join(root, "local");
+          yield* fs.makeDirectory(remoteDir, { recursive: true });
+          yield* git(remoteDir, ["init", "--bare"]);
+          yield* fs.makeDirectory(localDir, { recursive: true });
+          const { initialBranch } = yield* initRepoWithCommit(localDir);
+          yield* git(localDir, ["remote", "add", "origin", remoteDir]);
+          yield* git(localDir, ["push", "-u", "origin", initialBranch]);
+          yield* git(remoteDir, ["symbolic-ref", "HEAD", `refs/heads/${initialBranch}`]);
+          yield* git(localDir, ["remote", "set-head", "origin", initialBranch]);
+
+          const reflogPath = path.join(
+            localDir,
+            ".git",
+            "logs",
+            "refs",
+            "remotes",
+            "origin",
+            "HEAD",
+          );
+          const reflogBefore = (yield* fs.exists(reflogPath))
+            ? yield* fs.readFileString(reflogPath)
+            : "";
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* driver.fetchRemote({ cwd: localDir, remoteName: "origin" });
+          const reflogAfterUnchanged = (yield* fs.exists(reflogPath))
+            ? yield* fs.readFileString(reflogPath)
+            : "";
+          assert.strictEqual(reflogAfterUnchanged, reflogBefore);
+
+          // Now change the remote default branch and fetch again.
+          yield* git(localDir, ["checkout", "-b", "trunk"]);
+          yield* git(localDir, ["push", "-u", "origin", "trunk"]);
+          yield* git(remoteDir, ["symbolic-ref", "HEAD", "refs/heads/trunk"]);
+          yield* driver.fetchRemote({ cwd: localDir, remoteName: "origin" });
+          const headRef = (yield* git(localDir, [
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+          ])).trim();
+          assert.strictEqual(headRef, "refs/remotes/origin/trunk");
+        }),
+    );
+
+    it.effect(
+      "schedules background geometric repack after status fetch when pack count exceeds limit (#49648, #49955)",
+      () =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const root = yield* makeTmpDir("git-repack-");
+          const remoteDir = path.join(root, "remote.git");
+          const localDir = path.join(root, "local");
+          yield* fs.makeDirectory(remoteDir, { recursive: true });
+          yield* git(remoteDir, ["init", "--bare"]);
+          yield* fs.makeDirectory(localDir, { recursive: true });
+          const { initialBranch } = yield* initRepoWithCommit(localDir);
+          yield* git(localDir, ["remote", "add", "origin", remoteDir]);
+          yield* git(localDir, ["push", "-u", "origin", initialBranch]);
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          // Create 52 distinct small packfiles in localDir so packs > 50 triggers geometric repack.
+          for (let i = 0; i < 52; i++) {
+            const blob = (yield* driver.execute({
+              operation: "GitVcsDriver.test.hashObject",
+              cwd: localDir,
+              args: ["hash-object", "-w", "--stdin"],
+              stdin: `pack-payload-${i}\n`,
+            })).stdout.trim();
+            yield* driver.execute({
+              operation: "GitVcsDriver.test.packObjects",
+              cwd: localDir,
+              args: [
+                "pack-objects",
+                "-q",
+                path.join(localDir, ".git", "objects", "pack", `pack-extra-${i}`),
+              ],
+              stdin: `${blob}\n`,
+            });
+          }
+          const countBefore = yield* git(localDir, ["count-objects", "-v"]);
+          const packsBefore = Number(/^packs: (\d+)$/m.exec(countBefore)?.[1] ?? 0);
+          assert.isAbove(packsBefore, 50);
+          const details = yield* driver.statusDetails(localDir);
+          assert.isTrue(details.isRepo);
+
+          // Poll briefly for the forked background repack to complete.
+          let packsAfter = packsBefore;
+          for (let attempt = 0; attempt < 40; attempt++) {
+            const countNow = yield* git(localDir, ["count-objects", "-v"]);
+            packsAfter = Number(/^packs: (\d+)$/m.exec(countNow)?.[1] ?? 0);
+            if (packsAfter < packsBefore) break;
+            yield* Effect.sleep("100 millis");
+          }
+          assert.isBelow(packsAfter, packsBefore);
+        }),
+    );
+  },
+);
 
 describe("Windows long path configuration", () => {
   const readGitConfig = Effect.fn("readGitConfig")(function* (
@@ -5562,6 +5581,7 @@ it.layer(layerTest)("srv-plat-10 automatic Git refresh SSH settings (#49273)", (
             all: Stream.encodeText(Stream.make(stdout)),
             getInputFd: () => Sink.drain,
             getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
           });
         const spawner = ChildProcessSpawner.make((command) => {
           if (ChildProcess.isStandardCommand(command)) {

@@ -1402,7 +1402,11 @@ describe("VcsStatusBroadcaster", () => {
 
   it.effect("notices a Git repository initialized in a watched plain folder (#47624)", () => {
     const state = {
-      currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+      currentLocalStatus: {
+        ...baseLocalStatus,
+        isRepo: false,
+        refName: null as string | null,
+      },
       currentRemoteStatus: null as VcsStatusRemoteResult | null,
       localStatusCalls: 0,
       remoteStatusCalls: 0,

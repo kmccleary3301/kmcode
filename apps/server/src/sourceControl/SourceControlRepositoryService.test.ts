@@ -840,10 +840,13 @@ it.effect("reports both failures and setup guidance when the GitHub SSH retry fa
     );
 
     assert.strictEqual(calls.length, 2);
-    assert.strictEqual(
-      error.detail,
-      "fatal: could not read Username for 'https://github.com': terminal prompts disabled. Cloning over SSH instead also failed: git@github.com: Permission denied (publickey). Run `gh auth setup-git` on the server or add an SSH key to your GitHub account, then retry.",
-    );
+    assert.strictEqual(error._tag, "SourceControlRepositoryError");
+    if (error._tag === "SourceControlRepositoryError") {
+      assert.strictEqual(
+        error.detail,
+        "fatal: could not read Username for 'https://github.com': terminal prompts disabled. Cloning over SSH instead also failed: git@github.com: Permission denied (publickey). Run `gh auth setup-git` on the server or add an SSH key to your GitHub account, then retry.",
+      );
+    }
   }),
 );
 

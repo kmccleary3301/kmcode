@@ -75,7 +75,7 @@ it.effect("retries beforeCommit after a failure and skips it once the command co
     const beforeCommit = Effect.suspend(() => {
       attempts += 1;
       if (attempts === 1) {
-        return Effect.fail(new Error("transient write failure"));
+        return Effect.fail("transient write failure" as const);
       }
       return Effect.void;
     });

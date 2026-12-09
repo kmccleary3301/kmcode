@@ -6687,6 +6687,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["branch", "other"]);
         yield* fs.writeFileString(NodePath.join(repoDir, "dirty.txt"), "dirty\n");
 
+        const git = yield* GitVcsDriver.GitVcsDriver;
         const { manager } = yield* makeManager();
         const failure = yield* manager
           .runStackedAction(
@@ -6698,7 +6699,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               commitMessage: "feat: race test",
             },
             {
-              beforeCheckout: runGit(repoDir, ["switch", "other"]).pipe(Effect.asVoid),
+              beforeCheckout: runGit(repoDir, ["switch", "other"]).pipe(
+                Effect.asVoid,
+                Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+              ),
             },
           )
           .pipe(Effect.flip);

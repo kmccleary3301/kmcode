@@ -21,6 +21,7 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import { threadManagementSendResult } from "./ScheduledTaskService.testFixtures.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -951,7 +952,8 @@ it.effect("bound webhook tasks continue the thread without overriding its curren
       Scheduler.layer,
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
-        sendToThread: (input) => Queue.offer(sent, input).pipe(Effect.as({} as never)),
+        sendToThread: (input) =>
+          Queue.offer(sent, input).pipe(Effect.as(threadManagementSendResult)),
       }),
       Layer.mock(SecretRequests.SecretRequests)({}),
       Layer.succeed(

@@ -15,6 +15,7 @@ import * as ThreadManagementService from "../orchestration-v2/ThreadManagementSe
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import { threadLaunchResult } from "./ScheduledTaskService.testFixtures.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
@@ -166,10 +167,7 @@ it.effect("passes the configured modelSelection when launching unbound tasks", (
       NodeCrypto.layer,
       Scheduler.layer,
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
-        launch: (input) =>
-          Ref.set(launched, input).pipe(
-            Effect.as({ threadId: "thread-unbound", resumed: false } as never),
-          ),
+        launch: (input) => Ref.set(launched, input).pipe(Effect.as(threadLaunchResult)),
       }),
       Layer.mock(ThreadManagementService.ThreadManagementService)({}),
       Layer.mock(SecretRequests.SecretRequests)({}),

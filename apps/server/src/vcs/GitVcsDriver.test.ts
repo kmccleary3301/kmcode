@@ -249,6 +249,8 @@ it.effect.each(["committed", "unborn"] as const)(
             "--git-common-dir",
             "--git-path",
             "index",
+            "--show-toplevel",
+            "--show-prefix",
             "--verify",
             "--quiet",
             "HEAD",
@@ -282,6 +284,8 @@ it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
             "--git-common-dir",
             "--git-path",
             "index",
+            "--show-toplevel",
+            "--show-prefix",
             "--verify",
             "--quiet",
             "HEAD",
@@ -1539,4 +1543,82 @@ it.effect("reports when core.worktree redirects the work tree away from cwd (#48
     // Inside .git metadata itself still reads as null (not a redirected work tree error).
     assert.isNull(yield* driver.detectRepository(path.join(repoDir, ".git")));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "copyCheckpointRefIfUnchanged reuses previous snapshot when repo is untouched and rejects edits, HEAD moves, and ignore changes (#48231)",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unchanged-" });
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      const ref0 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/0");
+      const ref1 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/1");
+      const ref2 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/2");
+      const ref3 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/3");
+      const ref4 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/4");
+
+      // Dirty working tree (tracked modification + untracked file) captured as ref0.
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "dirty\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "note.txt"), "untracked\n");
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref0 }),
+        "captured",
+      );
+
+      // Untouched working tree: copyCheckpointRefIfUnchanged succeeds and reuses exact commit.
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref0,
+          toCheckpointRef: ref1,
+        }),
+      );
+      assert.strictEqual(
+        (yield* git(["rev-parse", ref0])).stdout.trim(),
+        (yield* git(["rev-parse", ref1])).stdout.trim(),
+      );
+
+      // Editing an existing file invalidates reuse.
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "edited again\n");
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref1,
+          toCheckpointRef: ref2,
+        }),
+      );
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref2 }));
+
+      // Re-capture ref2, then verify ignoring previously captured untracked file invalidates reuse.
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref2 }),
+        "captured",
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "note.txt\n");
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref2,
+          toCheckpointRef: ref3,
+        }),
+      );
+
+      // Re-capture ref3, then verify HEAD movement invalidates reuse.
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref3 }),
+        "captured",
+      );
+      yield* git(["add", "file.txt"]);
+      yield* git(["commit", "-m", "advance head"]);
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref3,
+          toCheckpointRef: ref4,
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

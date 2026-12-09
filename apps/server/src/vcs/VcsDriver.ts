@@ -82,6 +82,19 @@ export interface VcsCheckpointOps {
     readonly fromCheckpointRef: CheckpointRef;
     readonly toCheckpointRef: CheckpointRef;
   }) => Effect.Effect<boolean, VcsError>;
+  /**
+   * Names `fromCheckpointRef`'s commit `toCheckpointRef` too when a capture of the folder would
+   * record the files that commit holds, for the price of one status instead of staging them all.
+   * False, copying nothing, when a file, HEAD or a submodule changed, or when that cannot be told
+   * without a capture.
+   */
+  readonly copyCheckpointRefIfUnchanged: (input: {
+    readonly cwd: string;
+    readonly fromCheckpointRef: CheckpointRef;
+    readonly toCheckpointRef: CheckpointRef;
+    /** Folders below `cwd` left out, as in a capture. */
+    readonly excludePaths?: ReadonlyArray<string>;
+  }) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;

@@ -94,6 +94,8 @@ export class CheckpointStore extends Context.Service<
     ) => Effect.Effect<boolean, CheckpointStoreError>;
     readonly copyCheckpointRef: VcsCheckpointOps["copyCheckpointRef"];
 
+    readonly copyCheckpointRefIfUnchanged: VcsCheckpointOps["copyCheckpointRefIfUnchanged"];
+
     /**
      * Restore workspace and staging state to a checkpoint.
      *
@@ -185,6 +187,15 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.copyCheckpointRef(input);
   });
 
+  const copyCheckpointRefIfUnchanged: CheckpointStore["Service"]["copyCheckpointRefIfUnchanged"] =
+    Effect.fn("CheckpointStore.copyCheckpointRefIfUnchanged")(function* (input) {
+      const checkpoints = yield* resolveCheckpoints(
+        "CheckpointStore.copyCheckpointRefIfUnchanged",
+        input.cwd,
+      );
+      return yield* checkpoints.copyCheckpointRefIfUnchanged(input);
+    });
+
   const restoreCheckpoint: CheckpointStore["Service"]["restoreCheckpoint"] = Effect.fn(
     "restoreCheckpoint",
   )(function* (input) {
@@ -216,6 +227,7 @@ export const make = Effect.gen(function* () {
     captureCheckpoint,
     hasCheckpointRef,
     copyCheckpointRef,
+    copyCheckpointRefIfUnchanged,
     restoreCheckpoint,
     diffCheckpoints,
     deleteCheckpointRefs,

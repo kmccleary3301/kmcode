@@ -478,6 +478,33 @@ export const layer: Layer.Layer<
             });
           }
 
+          // Uncommitted or clean state the turn left alone is the previous checkpoint's snapshot
+          // again, so copy its ref instead of staging every file and diffing two identical trees.
+          if (
+            input.ordinalWithinScope > 0 &&
+            (yield* checkpointStore
+              .copyCheckpointRefIfUnchanged({
+                cwd: input.scope.cwd,
+                fromCheckpointRef: previousCheckpointRef,
+                toCheckpointRef: checkpointRef,
+              })
+              .pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            return makeCheckpoint({
+              id: checkpointId,
+              scope: input.scope,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              parentCheckpointId,
+              ordinalWithinScope: input.ordinalWithinScope,
+              appRunOrdinal: input.appRunOrdinal,
+              ref: checkpointRef,
+              status: "ready",
+              files: [],
+              capturedAt: input.capturedAt,
+            });
+          }
+
           const outcome = yield* checkpointStore
             .captureCheckpoint({
               cwd: input.scope.cwd,

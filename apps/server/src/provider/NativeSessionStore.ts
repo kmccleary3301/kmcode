@@ -303,7 +303,11 @@ export async function readNativeSessionFile(
 function sessionFileNames(entries: ReadonlyArray<NodeFS.Dirent>): Record<string, true> {
   const names: Record<string, true> = {};
   for (const entry of entries) {
-    if (entry.isFile() && entry.name.endsWith(".jsonl")) names[entry.name] = true;
+    // A transcript moved to other storage is left as a link at its old path;
+    // reading it follows the link, and a link to nothing is skipped there.
+    if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith(".jsonl")) {
+      names[entry.name] = true;
+    }
   }
   return names;
 }

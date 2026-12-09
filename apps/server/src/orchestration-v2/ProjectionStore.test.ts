@@ -7180,6 +7180,70 @@ it.effect("single-run turn item reads seek the run instead of walking the thread
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect(
+  "shell and limit recovery last_error subqueries seek bindings by thread instead of scanning provider sessions",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const shellTrace = traceProjectionSql();
+      yield* store
+        .getShellSnapshot({ location: "active" })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, shellTrace.transformer));
+      const shellStatement = shellTrace.statements.find(([query]) =>
+        query.includes("AS last_error"),
+      );
+      assert.isDefined(shellStatement);
+      if (shellStatement === undefined) return;
+      const shellPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${shellStatement[0]}`,
+        shellStatement[1],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        shellPlan,
+        "orchestration_v2_projection_provider_session_bindings_thread_idx (thread_id=?)",
+      );
+      assert.notInclude(
+        shellPlan,
+        "orchestration_v2_projection_provider_sessions_instance_status_idx",
+      );
+
+      const recoveryTrace = traceProjectionSql();
+      yield* store
+        .getLimitRecoveryCandidates({
+          now: DateTime.makeUnsafe("2026-12-09T00:00:00.000Z"),
+          autoResume: true,
+          snooze: false,
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, recoveryTrace.transformer));
+      const recoveryStatement = recoveryTrace.statements.find(([query]) =>
+        query.includes("AS last_error"),
+      );
+      assert.isDefined(recoveryStatement);
+      if (recoveryStatement === undefined) return;
+      const recoveryPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${recoveryStatement[0]}`,
+        recoveryStatement[1],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        recoveryPlan,
+        "orchestration_v2_projection_provider_session_bindings_thread_idx (thread_id=?)",
+      );
+      assert.notInclude(
+        recoveryPlan,
+        "orchestration_v2_projection_provider_sessions_instance_status_idx",
+      );
+      assert.include(
+        recoveryPlan,
+        "orchestration_v2_projection_turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("runtime recovery candidate selection scans only indexed unfinished rows", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

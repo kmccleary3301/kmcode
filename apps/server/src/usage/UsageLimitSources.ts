@@ -12,7 +12,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type ServerSettings,
   type UsageLimitSourceConfig,
-  type UsageLimitSourceId,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -110,7 +110,7 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const reads = entries.map(([id, config]) => readSource(id as UsageLimitSourceId, config));
+    const reads = entries.map(([id, config]) => readSource(UsageLimitSourceId.make(id), config));
     const snapshots = yield* Effect.all([...reads, ...(yield* instanceSources)], {
       concurrency: 4,
     });

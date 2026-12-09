@@ -33,6 +33,10 @@ export function WorktreeBaseBranchPicker({
 }) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  if (disabled && open) {
+    setOpen(false);
+    setQuery("");
+  }
   const deferredQuery = useDeferredValue(query.trim());
   const branches = usePaginatedBranches({
     environmentId,
@@ -84,7 +88,7 @@ export function WorktreeBaseBranchPicker({
       query={query}
       resultsQuery={deferredQuery}
       onQueryChange={setQuery}
-      open={open && !disabled}
+      open={open}
       onOpenChange={handleOpenChange}
       onSelectItem={(name) => {
         onValueChange(name);

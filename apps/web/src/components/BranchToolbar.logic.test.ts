@@ -142,6 +142,28 @@ describe("resolveDraftEnvModeAfterBranchChange", () => {
   });
 });
 
+describe("resolveBranchToolbarValue detached HEAD", () => {
+  it.each([
+    ["local", null, null, null],
+    ["worktree", "/repo/wt", null, null],
+    ["local", null, undefined, "main"],
+    ["worktree", "/repo/wt", undefined, "main"],
+    ["worktree", null, null, "main"],
+  ] as const)(
+    "returns %s -> %s for currentGitBranch=%s",
+    (envMode, activeWorktreePath, currentGitBranch, expected) => {
+      expect(
+        resolveBranchToolbarValue({
+          envMode,
+          activeWorktreePath,
+          activeThreadBranch: "main",
+          currentGitBranch,
+        }),
+      ).toBe(expected);
+    },
+  );
+});
+
 describe("resolveBranchToolbarValue", () => {
   it("defaults new-worktree mode to current git ref when no explicit base ref is set", () => {
     expect(

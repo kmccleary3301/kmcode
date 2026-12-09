@@ -2618,6 +2618,9 @@ function OpenCommandPaletteDialog(props: {
     now: searchNow,
   });
 
+  // A held Enter submits the same folder again before the first add replies; a second
+  // create would take over the draft's project pick from the add that succeeds.
+  const addProjectSubmissionRef = useRef<{ readonly key: string } | null>(null);
   const handleAddProjectForEnvironment = useCallback(
     async (input: {
       readonly environmentId: EnvironmentId;
@@ -2625,6 +2628,15 @@ function OpenCommandPaletteDialog(props: {
       readonly platform: string;
       readonly currentProjectCwd: string | null;
     }) => {
+      const submissionKey = `${input.environmentId}\0${resolveProjectPathForDispatch(
+        input.rawCwd,
+        input.currentProjectCwd,
+      )}`;
+      if (addProjectSubmissionRef.current?.key === submissionKey) return;
+      const submission = { key: submissionKey };
+      addProjectSubmissionRef.current = submission;
+      const isLatest = () => addProjectSubmissionRef.current === submission;
+      try {
       const environment = environments.find(
         (candidate) => candidate.environmentId === input.environmentId,
       );
@@ -2698,7 +2710,7 @@ function OpenCommandPaletteDialog(props: {
             return;
           }
         }
-        setOpen(false);
+        if (isLatest()) setOpen(false);
         return;
       }
 
@@ -2751,7 +2763,10 @@ function OpenCommandPaletteDialog(props: {
         );
         return;
       }
-      setOpen(false);
+      if (isLatest()) setOpen(false);
+      } finally {
+        if (isLatest()) addProjectSubmissionRef.current = null;
+      }
     },
     [
       handleNewThread,

@@ -27,6 +27,7 @@ export type ThreadActionMenuId =
   | "copy-path"
   | "copy-branch"
   | "copy-thread-id"
+  | "move-workspace"
   | "continue-elsewhere"
   | "archive"
   | "delete";
@@ -104,6 +105,7 @@ export interface ThreadActionMenuState {
   readonly snoozePresets: ReadonlyArray<SnoozePreset>;
   /** The thread can move to a linked machine and has no move in progress. */
   readonly canContinueElsewhere?: boolean;
+  readonly canMoveWorkspace?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -193,6 +195,16 @@ export function buildThreadActionMenuItems(
             label: state.isRegeneratingTitle ? "Regenerating…" : "Regenerate title",
             icon: "refresh-cw",
             disabled: state.isRegeneratingTitle,
+          },
+        ]
+      : []),
+    ...(state.canMoveWorkspace
+      ? [
+          {
+            id: "move-workspace" as const,
+            label: "Move to project…",
+            icon: "folder",
+            disabled: state.isRunning,
           },
         ]
       : []),

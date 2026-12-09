@@ -398,6 +398,14 @@ const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
   Schema.catchDecoding(() => Effect.succeedSome(null)),
 );
 
+/** The git work a move sent with its import, so a retry confirms that import as sent. */
+const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+
 /** State for a thread moving to or from a linked environment. */
 export const OrchestrationV2ThreadHandoff = Schema.Union([
   Schema.Struct({
@@ -417,6 +425,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -477,6 +486,23 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
 
+export const WORKSPACE_MISSING_ERROR_CODE = "t3_workspace_missing";
+
+const MISSING_WORKSPACE_MESSAGE_PREFIX =
+  "This thread's workspace folder no longer exists or is not a directory: ";
+const LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX =
+  ". Restore the folder at this path before retrying.";
+
+export const missingWorkspaceMessage = (cwd: string) => MISSING_WORKSPACE_MESSAGE_PREFIX + cwd;
+
+export function missingWorkspacePath(message: string | null | undefined): string | undefined {
+  if (!message?.startsWith(MISSING_WORKSPACE_MESSAGE_PREFIX)) return undefined;
+  const cwd = message.slice(MISSING_WORKSPACE_MESSAGE_PREFIX.length);
+  return cwd.endsWith(LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX)
+    ? cwd.slice(0, -LEGACY_MISSING_WORKSPACE_MESSAGE_SUFFIX.length)
+    : cwd;
+}
+
 export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
@@ -503,6 +529,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Durable workflow run that owns this thread as an agent step. */
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** Local branches from a previous move. The original child threads stay on the source. */
+  movedSubagentBranches: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([
@@ -3403,6 +3431,8 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     ...ThreadPullRequestKey.fields,
+    /** The host's own address for the pull request, when it differs from the link's. */
+    url: Schema.optional(TrimmedNonEmptyString),
     snapshot: ThreadPullRequestSnapshot,
     stack: Schema.NullOr(ThreadPullRequestStack),
   }),
@@ -3778,6 +3808,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
     threadId: ThreadId,
+    stopDelegatedTasks: Schema.optional(Schema.Boolean),
     reason: Schema.optional(Schema.String),
   }),
   /**
@@ -3917,6 +3948,22 @@ const OrchestrationV2InternalCommand = Schema.Union([
         notification: OrchestrationV2Notification,
       }),
     ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.workspace.move"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
+    worktreePath: Schema.NullOr(TrimmedNonEmptyString),
+    expectedProjectId: ProjectId,
+    expectedWorktreePath: Schema.NullOr(TrimmedNonEmptyString),
+  }),
+  /** Moves a thread to a project rooted at the folder it already works in, so its cwd never changes. */
+  Schema.Struct({
+    type: Schema.Literal("thread.project.adopt-folder"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    projectId: ProjectId,
   }),
 ]);
 export type OrchestrationV2InternalCommand = typeof OrchestrationV2InternalCommand.Type;

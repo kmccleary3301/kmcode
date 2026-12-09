@@ -10,7 +10,10 @@ import {
   filterSearchableThreads,
   threadSearchSubject,
 } from "@t3tools/client-runtime/state/thread-search";
-import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
+import type {
+  CommandPaletteLinkedThreads,
+  WorkspaceFolderPickerTarget,
+} from "../commandPaletteBus";
 import {
   type EnvironmentId,
   type ProjectId,
@@ -77,6 +80,7 @@ export type SearchOverlayMode = "command" | "files" | "content";
 
 export type CommandPaletteOpenIntent =
   | { readonly kind: "add-project" | "new-thread-in" | "change-theme" }
+  | { readonly kind: "change-workspace-folder"; readonly target: WorkspaceFolderPickerTarget }
   | {
       readonly kind: "search";
       readonly query: string;
@@ -99,6 +103,7 @@ export type CommandPaletteUiAction =
     }
   | { readonly _tag: "OpenAddProject" }
   | { readonly _tag: "OpenNewThreadIn" }
+  | { readonly _tag: "OpenWorkspaceFolder"; readonly target: WorkspaceFolderPickerTarget }
   | { readonly _tag: "OpenChangeTheme" }
   | { readonly _tag: "ClearOpenIntent" };
 
@@ -129,6 +134,12 @@ export function reduceCommandPaletteUiState(
       return { open: true, mode: "command", openIntent: { kind: "add-project" } };
     case "OpenNewThreadIn":
       return { open: true, mode: "command", openIntent: { kind: "new-thread-in" } };
+    case "OpenWorkspaceFolder":
+      return {
+        open: true,
+        mode: "command",
+        openIntent: { kind: "change-workspace-folder", target: action.target },
+      };
     case "OpenChangeTheme":
       return { open: true, mode: "command", openIntent: { kind: "change-theme" } };
     case "ClearOpenIntent":

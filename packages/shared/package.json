@@ -71,6 +71,10 @@
       "types": "./src/observability.ts",
       "import": "./src/observability.ts"
     },
+    "./routineSpan": {
+      "types": "./src/routineSpan.ts",
+      "import": "./src/routineSpan.ts"
+    },
     "./otelEnvironment": {
       "types": "./src/otelEnvironment.ts",
       "import": "./src/otelEnvironment.ts"
@@ -86,6 +90,10 @@
     "./shell": {
       "types": "./src/shell.ts",
       "import": "./src/shell.ts"
+    },
+    "./socketFrameParts": {
+      "types": "./src/socketFrameParts.ts",
+      "import": "./src/socketFrameParts.ts"
     },
     "./semver": {
       "types": "./src/semver.ts",

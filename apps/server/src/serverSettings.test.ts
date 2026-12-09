@@ -338,6 +338,44 @@ it.layer(NodeServices.layer)("server settings", (it) => {
     }).pipe(Effect.provide(layerSettings));
   });
 
+  it.effect("drops a removed custom instance's per-project overrides only", () =>
+    Effect.sync(() => {
+      const gone = ProviderInstanceId.make("codex_work");
+      const kept = ProviderInstanceId.make("codex_home");
+      const project = ProjectId.make("project-a");
+      const next = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [gone]: { driver: ProviderDriverKind.make("codex") } },
+          projectSettingsOverrides: {
+            [project]: {
+              providerInstances: { [gone]: { enabled: false }, [kept]: { enabled: false } },
+            },
+          },
+        },
+        { operation: "remove", instanceId: gone },
+      );
+      assert.deepEqual(next.projectSettingsOverrides[project]?.providerInstances, {
+        [kept]: { enabled: false },
+      });
+
+      const builtIn = ProviderInstanceId.make("codex");
+      const reset = ServerSettingsModule.applyProviderInstanceMutation(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          providerInstances: { [builtIn]: { driver: ProviderDriverKind.make("codex") } },
+          projectSettingsOverrides: {
+            [project]: { providerInstances: { [builtIn]: { enabled: false } } },
+          },
+        },
+        { operation: "remove", instanceId: builtIn },
+      );
+      assert.deepEqual(reset.projectSettingsOverrides[project]?.providerInstances, {
+        [builtIn]: { enabled: false },
+      });
+    }),
+  );
+
   it.effect("identifies provider history query failures", () =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -1779,6 +1817,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
             existing: {
               url: "https://existing.test/mcp",
               headers: { Authorization: "Bearer existing-token" },
+              oauth: { clientId: "client-id", clientSecret: "hand-edited-secret" },
             },
           },
         });
@@ -1790,8 +1829,19 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           existing?.type === "http" ? existing.headers[0]?.value : undefined,
           "Bearer existing-token",
         );
-        assert.equal(existing?.type === "http" ? existing.headers[0]?.sensitive : undefined, false);
+        assert.equal(existing?.type === "http" ? existing.headers[0]?.sensitive : undefined, true);
+        assert.equal(
+          existing?.type === "http" ? existing.oauth?.clientSecret?.value : undefined,
+          "hand-edited-secret",
+        );
+        assert.equal(
+          existing?.type === "http" ? existing.oauth?.clientSecret?.sensitive : undefined,
+          true,
+        );
         assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), original);
+        const existingForClient = ServerSettingsModule.redactServerSettingsForClient(loaded);
+        assert.notInclude(JSON.stringify(existingForClient.mcpServers), "Bearer existing-token");
+        assert.notInclude(JSON.stringify(existingForClient.mcpServers), "hand-edited-secret");
 
         const saved = yield* serverSettings.updateSettings({
           mcpServers: {

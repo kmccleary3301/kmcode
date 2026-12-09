@@ -196,7 +196,11 @@ const resolveInstallLauncher = Effect.gen(function* () {
  * the package runner this process came from, or else the absolute path of the
  * launcher for this install, such as the one the desktop app installs.
  */
-const resolveHostCliCommand = (subcommand: string, args: ReadonlyArray<string> = []) =>
+const resolveHostCliCommand = (
+  subcommand: string,
+  args: ReadonlyArray<string> = [],
+  systemPathOnly = false,
+) =>
   Effect.gen(function* () {
     const command = yield* resolveCliCommand(subcommand);
     const withArgs = (value: string) =>
@@ -208,10 +212,19 @@ const resolveHostCliCommand = (subcommand: string, args: ReadonlyArray<string> =
     if (onPath !== null) {
       const shim = (yield* HostProcessEnvironment).T3CODE_CLI_PATH?.trim();
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
       const shimReal = shim ? yield* real(shim) : null;
       if (shimReal === null || shimReal === (yield* real(onPath))) {
-        return { command: withArgs(command), launcher: false };
+        const outsideSystemPath =
+          systemPathOnly && !ROOT_PATH_DIRECTORIES.includes(path.dirname(onPath));
+        if (!outsideSystemPath) {
+          return { command: withArgs(command), launcher: false };
+        }
+        return {
+          command: withArgs(`${shellWord(path.resolve(onPath))} ${subcommand}`),
+          launcher: false,
+        };
       }
     }
     const launcher = yield* resolveInstallLauncher;
@@ -229,13 +242,12 @@ const resolveHostCliCommand = (subcommand: string, args: ReadonlyArray<string> =
  */
 export const resolveRootCliCommand = (subcommand: string, args: ReadonlyArray<string> = []) =>
   Effect.gen(function* () {
-    const { command, launcher } = yield* resolveHostCliCommand(subcommand, args);
-    if (launcher) return `sudo ${command}`;
     const executablePath = yield* HostProcessExecutablePath;
     const systemNode = ROOT_PATH_DIRECTORIES.some((directory) =>
       executablePath.startsWith(`${directory}/`),
     );
-    return systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
+    const { command, launcher } = yield* resolveHostCliCommand(subcommand, args, systemNode);
+    return launcher || systemNode ? `sudo ${command}` : `sudo env "PATH=$PATH" ${command}`;
   });
 
 /** Debian and Ubuntu's sudo `secure_path`, minus snap. */

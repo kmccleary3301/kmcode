@@ -86,7 +86,7 @@ describe("AzureDevOpsCli.layer", () => {
           "json",
         ],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -182,7 +182,7 @@ describe("AzureDevOpsCli.layer", () => {
           "json",
         ],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -254,6 +254,46 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect.each([
+    "https://dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme@dev.azure.com/acme/my%20project/_git/repo",
+    "https://acme.visualstudio.com/my%20project/_git/repo",
+    "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+  ])("looks up the organization, project and repository a pasted URL names: %s", (repository) =>
+    Effect.gen(function* () {
+      mockRun.mockReturnValueOnce(
+        Effect.succeed(
+          processOutput(
+            JSON.stringify({
+              name: "repo",
+              webUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              remoteUrl: "https://dev.azure.com/acme/my%20project/_git/repo",
+              sshUrl: "git@ssh.dev.azure.com:v3/acme/my%20project/repo",
+              project: { name: "my project" },
+            }),
+          ),
+        ),
+      );
+
+      const az = yield* AzureDevOpsCli.AzureDevOpsCli;
+      yield* az.getRepositoryCloneUrls({ cwd: "/somewhere", repository });
+
+      const args = mockRun.mock.calls.at(-1)?.[0].args ?? [];
+      const orgFlag = args.findIndex((arg) => /^--org(?:anization)?$/u.test(arg));
+      expect({
+        organization: orgFlag === -1 ? null : args[orgFlag + 1],
+        project: args.find((arg) => arg.startsWith("--project=")),
+        repository: args.find((arg) => arg.startsWith("--repository=")),
+      }).toEqual({
+        organization: expect.stringMatching(
+          /^https:\/\/(?:dev\.azure\.com\/acme|acme\.visualstudio\.com)$/u,
+        ),
+        project: "--project=my project",
+        repository: "--repository=repo",
+      });
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("creates repositories through Azure Repos", () =>
     Effect.gen(function* () {
       mockRun.mockReturnValueOnce(
@@ -301,7 +341,7 @@ describe("AzureDevOpsCli.layer", () => {
           "json",
         ],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -360,7 +400,7 @@ describe("AzureDevOpsCli.layer", () => {
           "origin",
         ],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
       });
     }).pipe(Effect.provide(layer)),
   );
@@ -381,7 +421,7 @@ describe("AzureDevOpsCli.layer", () => {
         command: "az",
         args: ["repos", "pr", "list"],
         cwd: "/repo",
-        timeoutMs: 30_000,
+        timeoutMs: AzureDevOpsCli.AZ_TIMEOUT_MS,
         maxOutputBytes: 16 * 1024 * 1024,
       });
     }).pipe(Effect.provide(layer)),

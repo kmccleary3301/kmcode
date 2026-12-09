@@ -17,6 +17,7 @@ import type {
   ThreadHandoffProjectChoice,
 } from "@t3tools/contracts";
 import { AuthOrchestrationOperateScope, AuthSourceControlWriteScope } from "@t3tools/contracts";
+import { withoutRemoteUrlCredentials } from "@t3tools/shared/git";
 import { useEffect, useRef, useState } from "react";
 
 import { newProjectId } from "~/lib/utils";
@@ -28,11 +29,6 @@ import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useProject, useProjects, useThreadShell } from "~/state/entities";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
-
-function withoutRemoteUrlCredentials(url: string): string {
-  if (!/^https?:\/\//i.test(url)) return url;
-  return url.replace(/^(https?:\/\/)[^/?#]*@/i, "$1").replace(/\?[^#]*/, "");
-}
 
 function waitForProjectClone(environmentId: EnvironmentId, projectId: ProjectId) {
   return new Promise<ProjectCloneSnapshot | null>((resolve) => {

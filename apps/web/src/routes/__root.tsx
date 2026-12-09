@@ -20,6 +20,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { HostHealthSubscriptionKeeper } from "../components/HostHealthSubscriptionKeeper";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/LazyRootDialogs";
+import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { KeybindingsConfigWarning } from "../components/KeybindingsConfigWarning";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -245,6 +246,7 @@ function RootRouteView() {
             <ReopenClosedViewShortcut />
             <ConfirmDialogHost />
             <CustomSnoozeDialogHost />
+            <ThreadWorkspaceDialogHost />
             <SlowRpcRequestToastCoordinator />
             <PermissionUpdateNotice />
             {primaryEnvironmentAuthenticated ? <LegacyThreadMigrationToast /> : null}

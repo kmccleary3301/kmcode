@@ -178,6 +178,7 @@ import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffDialogHost } from "./chat/ThreadHandoffDialog";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
+import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
 import { AsciiLoader } from "./ui/ascii-loader";
 import { ShimmerLayers } from "./ui/shimmer";
 import { ProjectEnvironmentBadge } from "./ProjectEnvironmentBadge";
@@ -4810,6 +4811,10 @@ export default function Sidebar() {
                 titleRegeneration: supportsTitleRegeneration,
               },
               snoozePresets,
+              canMoveWorkspace:
+                thread.lineage.relationshipToParent !== "subagent" &&
+                threadCanStartHandoff(thread.handoff) &&
+                readCanMoveThreadWorkspace(threadRef.environmentId),
               canContinueElsewhere:
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
@@ -4921,6 +4926,9 @@ export default function Sidebar() {
           }
           case "mark-unread":
             markThreadUnread(threadRef);
+            return;
+          case "move-workspace":
+            openThreadWorkspaceDialog(threadRef, "project");
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);

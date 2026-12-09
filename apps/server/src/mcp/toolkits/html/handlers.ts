@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { loadCaller } from "../../threadAccess.ts";
 import { HtmlPreviewToolkit, HtmlRenderToolkit, type HtmlToolkit } from "./tools.ts";
 
 const INVALID_PAGE_ERRORS = new Set([
@@ -15,17 +16,30 @@ const INVALID_PAGE_ERRORS = new Set([
 // Every HTML render error message is built on the server and tells the agent what to do next.
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code: INVALID_PAGE_ERRORS.has(error._tag) ? "invalid_request" : "orchestration_error",
+    code:
+      error._tag === "HtmlRenderLocalImagesDeniedError"
+        ? "capability_denied"
+        : INVALID_PAGE_ERRORS.has(error._tag)
+          ? "invalid_request"
+          : "orchestration_error",
     message: error.message,
   });
+
+const callerAllowsLocalImages = Effect.map(
+  loadCaller(),
+  ({ limits }) => limits.runtimeMode === "full-access",
+);
 
 const handlers = {
   // The headless browser runs on the host and can open local files, so only
   // agents T3 launched, which already work on this machine, get it.
   html_preview: McpToolAccess.readsAsCaller((input) =>
     Effect.gen(function* () {
+      const localImages = yield* callerAllowsLocalImages;
       const htmlRender = yield* HtmlRender.HtmlRender;
-      const { png, ...preview } = yield* htmlRender.preview(input).pipe(Effect.mapError(toFailure));
+      const { png, ...preview } = yield* htmlRender
+        .preview({ ...input, localImages })
+        .pipe(Effect.mapError(toFailure));
       return {
         ...preview,
         screenshot: {
@@ -42,9 +56,10 @@ const handlers = {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const { thread } = yield* McpInvocationContext.requireThreadScope(scope, "html_render");
+      const localImages = yield* callerAllowsLocalImages;
       const htmlRender = yield* HtmlRender.HtmlRender;
       const reference = yield* htmlRender
-        .publish({ threadId: thread.threadId, ...input })
+        .publish({ threadId: thread.threadId, ...input, localImages })
         .pipe(Effect.mapError(toFailure));
       return {
         htmlRender: reference,

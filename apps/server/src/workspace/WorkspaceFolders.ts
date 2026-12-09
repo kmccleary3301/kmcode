@@ -131,6 +131,17 @@ export const mergeProjectFolders = (
   return [...byPath.values()].slice(0, PROJECT_TRACKED_FOLDERS_MAX);
 };
 
+export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (project: {
+  readonly workspaceRoot: string;
+  readonly trackedFolders: ReadonlyArray<ProjectTrackedFolder>;
+}): Effect.fn.Return<
+  ReadonlyArray<ProjectTrackedFolder>,
+  never,
+  FileSystem.FileSystem | Path.Path
+> {
+  return mergeProjectFolders(yield* discoverFolders(project.workspaceRoot), project.trackedFolders);
+});
+
 /** Server-held entries that may be sent back as a complete list from Settings. */
 export const addedFolders = (folders: ReadonlyArray<ProjectTrackedFolder>) =>
   folders.filter((folder) => !folder.discovered).map(({ path, name }) => ({ path, name }));

@@ -140,6 +140,12 @@ it.effect("registers the device tools and returns the screenshot as image conten
         .callTool({ name: "device_list", arguments: {} })
         .pipe(callWith(["preview"]), Effect.provideService(McpSchema.McpServerClient, client));
       expect(denied.isError).toBe(true);
+      expect(denied.content).toEqual([
+        {
+          type: "text",
+          text: "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices in the T3 Code desktop or web app (the mobile app does not have this setting); it applies when the agent session next starts, such as in a new thread.",
+        },
+      ]);
     }),
   ).pipe(Effect.provide(layerTest)),
 );
@@ -196,25 +202,26 @@ it.effect("rejects unavailable agent access before booting or opening a device",
       ),
     open: () => Effect.die("Must not boot or register a device when agent access fails"),
   });
-  return Effect.gen(function* () {
-    const server = yield* McpServer.McpServer;
-    const result = yield* server
-      .callTool({ name: "device_open", arguments: { platform: "ios" } })
-      .pipe(
-        Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
-        Effect.provideService(McpSchema.McpServerClient, client),
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const result = yield* server
+        .callTool({ name: "device_open", arguments: { platform: "ios" } })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation(["device"])),
+          Effect.provideService(McpSchema.McpServerClient, client),
+        );
+      expect(result.isError).toBe(true);
+      expect(result.content).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            type: "text",
+            text: expect.stringContaining("Agent access is disabled."),
+          }),
+        ]),
       );
-    expect(result.isError).toBe(true);
-    expect(result.content).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          type: "text",
-          text: expect.stringContaining("Agent access is disabled."),
-        }),
-      ]),
-    );
-  }).pipe(
-    Effect.scoped,
+    }),
+  ).pipe(
     Effect.provide(
       McpHttpServer.layerDeviceToolkit.pipe(
         Layer.provideMerge(McpServer.McpServer.layer),

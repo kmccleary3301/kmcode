@@ -4420,8 +4420,167 @@ it.effect("close and reopen notify subscribed readers after invalidating their c
         );
       }
       assert.strictEqual(hostCalls, 3);
+
+      state = "closed";
+      yield* service.invalidate({}, { notifyReaders: true });
+      assert.strictEqual((yield* service.summary(reference)).state, "closed");
     }),
   ),
+);
+
+it.effect("keeps a continuation cursor when a repository read fails and retries on next load", () =>
+  Effect.gen(function* () {
+    let failWeb = true;
+    let webReads = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "web",
+          workspaceRoot: "/a",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+        project({
+          id: "p2",
+          title: "docs",
+          workspaceRoot: "/b",
+          repository: "acme/docs",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [
+        fakeProvider("gitlab", {
+          listChangeRequests: (input) => {
+            if (input.repository === "acme/web") {
+              webReads += 1;
+              if (failWeb) {
+                return Effect.fail(
+                  new PullRequestProviderError({
+                    provider: "gitlab",
+                    operation: "listChangeRequests",
+                    reason: "failed",
+                    detail: "HTTP 503",
+                  }),
+                );
+              }
+              return Effect.succeed({
+                items: [changeRequest(4, "2026-07-01T00:00:00Z")],
+                truncated: false,
+                continues: false,
+              });
+            }
+            return Effect.succeed({
+              items: [changeRequest(5, "2026-07-01T00:00:00Z")],
+              truncated: false,
+              continues: false,
+            });
+          },
+        }),
+      ],
+    });
+
+    const cursors = {
+      "gitlab.com acme/web": "2026-07-02T00:00:00Z|1|6",
+      "gitlab.com acme/docs": "2026-07-02T00:00:00Z|1|3",
+    };
+    const first = yield* service.list({ state: "open", cursors });
+    assert.isTrue(first.truncated);
+    assert.deepStrictEqual(first.nextCursors, {
+      "gitlab.com acme/web": "2026-07-02T00:00:00Z|1|6",
+    });
+
+    failWeb = false;
+    const retry = yield* service.list({ state: "open", cursors: first.nextCursors });
+    assert.strictEqual(webReads, 2);
+    assert.deepStrictEqual(
+      retry.entries.map((entry) => entry.number),
+      [4],
+    );
+    assert.deepStrictEqual(retry.nextCursors, {});
+  }),
+);
+
+it.effect(
+  "refreshes readers after a write the host rejects partway, but not a pre-host refusal",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        let labels = ["documentation", "needs review"];
+        let listReads = 0;
+        const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+        const service = yield* makeService({
+          projects: [
+            project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+          ],
+          providers: [
+            fakeProvider("github", {
+              capabilities: { ...fakeProvider("github").capabilities, labels: true },
+              getChangeRequest: () =>
+                Effect.succeed({
+                  ...hostedChangeRequest(""),
+                  labels: labels.map((name) => ({ name, color: null })),
+                }),
+              listChangeRequests: () =>
+                Effect.sync(() => {
+                  listReads += 1;
+                  return {
+                    items: [changeRequest(1, "2026-07-02T00:00:00Z")],
+                    truncated: false,
+                    continues: false,
+                  };
+                }),
+              setLabels: (input) =>
+                Effect.suspend(() => {
+                  labels = labels.filter((name) => name !== input.labels[0]);
+                  return Effect.fail(
+                    new PullRequestProviderError({
+                      provider: "github",
+                      operation: "setLabels",
+                      reason: "failed",
+                      detail: "Temporarily unavailable",
+                    }),
+                  );
+                }),
+            }),
+          ],
+        });
+
+        assert.lengthOf((yield* service.detail(reference)).labels, 2);
+        const refreshed = yield* service.subscribeRefreshes.pipe(
+          Stream.take(1),
+          Stream.mapEffect(() => service.detail(reference)),
+          Stream.runHead,
+          Effect.forkChild({ startImmediately: true }),
+        );
+        yield* Effect.flip(
+          service.setLabels({
+            ...reference,
+            labels: ["documentation", "needs review"],
+            applied: false,
+          }),
+        );
+        assert.deepStrictEqual(
+          Option.getOrThrow(yield* Fiber.join(refreshed)).labels.map((label) => label.name),
+          ["needs review"],
+        );
+
+        // A call refused before reaching the host keeps the cached listing.
+        yield* service.list({ state: "open" });
+        assert.strictEqual(listReads, 1);
+        yield* Effect.flip(
+          service.setLabels({
+            projectId: "missing" as ProjectId,
+            repository: "acme/web",
+            number: 1,
+            labels: ["documentation"],
+            applied: false,
+          }),
+        );
+        yield* service.list({ state: "open" });
+        assert.strictEqual(listReads, 1);
+      }),
+    ),
 );
 
 it.effect("explicit invalidation refreshes origin readers after a routed host mutation", () =>

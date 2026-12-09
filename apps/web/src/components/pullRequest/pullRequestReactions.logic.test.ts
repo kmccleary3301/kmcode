@@ -7,6 +7,8 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionTooltip,
+  retainPendingPullRequestReactions,
+  type PendingPullRequestReaction,
 } from "./pullRequestReactions.logic";
 
 function reaction(overrides: Partial<PullRequestReaction> = {}): PullRequestReaction {
@@ -144,7 +146,7 @@ describe("reaction tooltip, with a reaction in flight", () => {
     // sentence should use it rather than reading as a non-compliant host.
     const applied = applyPendingPullRequestReactions(
       [reaction({ count: 2, actors: ["a", "b"], viewerHasReacted: false })],
-      new Map([["heart", true] as const]),
+      new Map([["heart", { reacted: true }] as const]),
     );
     expect(pullRequestReactionTooltip(applied[0]!)).toBe("You, a, and b reacted with heart emoji");
   });
@@ -152,7 +154,7 @@ describe("reaction tooltip, with a reaction in flight", () => {
   it("drops You after an optimistic un-react, without treating the host as non-compliant", () => {
     const applied = applyPendingPullRequestReactions(
       [reaction({ count: 2, actors: ["octocat"], viewerHasReacted: true })],
-      new Map([["heart", false] as const]),
+      new Map([["heart", { reacted: false }] as const]),
     );
     expect(pullRequestReactionTooltip(applied[0]!)).toBe("octocat reacted with heart emoji");
   });
@@ -161,7 +163,8 @@ describe("reaction tooltip, with a reaction in flight", () => {
 describe("pending reactions", () => {
   const pending = (
     entries: ReadonlyArray<readonly [PullRequestReactionContent, boolean]>,
-  ): ReadonlyMap<PullRequestReactionContent, boolean> => new Map(entries);
+  ): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =>
+    new Map(entries.map(([content, reacted]) => [content, { reacted }]));
 
   it("returns the host's list untouched while nothing is in flight", () => {
     const reactions = [reaction()];
@@ -206,5 +209,18 @@ describe("pending reactions", () => {
       reactions,
     );
     expect(applyPendingPullRequestReactions([], pending([["heart", false]]))).toEqual([]);
+  });
+
+  it("keeps only unsaved toggles the host has not reported yet", () => {
+    const retained = retainPendingPullRequestReactions(
+      [reaction({ viewerHasReacted: true }), reaction({ content: "rocket" })],
+      new Map([
+        ["heart", { reacted: true }],
+        ["rocket", { reacted: true }],
+        ["eyes", { reacted: true, saved: true }],
+        ["laugh", { reacted: false }],
+      ]),
+    );
+    expect([...retained]).toEqual([["rocket", { reacted: true }]]);
   });
 });

@@ -16,7 +16,9 @@ import type {
 
 import { resolveAnnotationSubmission } from "./AnnotationKeyboard.ts";
 import { previewAnnotationStyles } from "./AnnotationStyles.generated.ts";
+import { withoutPreviewAssetToken } from "./PreviewAssetUrl.ts";
 import { installRecordingCursor } from "./RecordingCursor.ts";
+import { createSvg } from "./SvgIcon.ts";
 import { DEFAULT_RECORDING_INPUT_OPTIONS } from "./RecordingInput.ts";
 import {
   ANNOTATION_CAPTURED_CHANNEL,
@@ -124,7 +126,9 @@ interface SelectedElement {
   element: Element;
   outline: HTMLDivElement;
   label: HTMLDivElement;
-  baselineStyles: Map<string, string>;
+  // Inline style before the first edit; null until something is edited.
+  baselineCssText: string | null;
+  editedProperties: Set<string>;
 }
 
 interface AnnotationSession {
@@ -350,6 +354,10 @@ function updateSelectedVisual(target: SelectedElement): void {
   target.label.style.transform = `translate(${Math.max(4, rect.left)}px, ${Math.max(4, rect.top - 22)}px)`;
 }
 
+function sanitizePageText(value: string | null | undefined): string | null {
+  return typeof value === "string" ? withoutPreviewAssetToken(value, location.origin) : null;
+}
+
 function toStackFrame(frame: {
   functionName?: string;
   fileName?: string;
@@ -358,7 +366,7 @@ function toStackFrame(frame: {
 }): PickedElementStackFrame {
   return {
     functionName: frame.functionName ?? null,
-    fileName: frame.fileName ?? null,
+    fileName: sanitizePageText(frame.fileName),
     lineNumber: frame.lineNumber ?? null,
     columnNumber: frame.columnNumber ?? null,
   };
@@ -391,7 +399,7 @@ const HTML_PREVIEW_MAX_CHARS = 500;
  */
 async function captureElement(element: Element): Promise<PickedElementPayload> {
   const base = {
-    pageUrl: location.href,
+    pageUrl: withoutPreviewAssetToken(location.href, location.origin),
     pageTitle: document.title?.trim() || null,
     tagName: element.tagName.toLowerCase(),
     pickedAt: new Date().toISOString(),
@@ -405,21 +413,25 @@ async function captureElement(element: Element): Promise<PickedElementPayload> {
       const stack = (context.stack ?? []).map(toStackFrame);
       return {
         ...base,
-        selector: context.selector,
-        htmlPreview: context.htmlPreview ?? "",
+        selector: sanitizePageText(context.selector),
+        htmlPreview: sanitizePageText(context.htmlPreview) ?? "",
         componentName: context.componentName,
         source: stack[0] ?? null,
         stack,
-        styles: context.styles ?? "",
+        styles: sanitizePageText(context.styles) ?? "",
       };
     }
   } catch {
     // Fall through to the DOM-only payload.
   }
+  const html = withoutPreviewAssetToken(element.outerHTML, location.origin);
+  const before = html.charCodeAt(HTML_PREVIEW_MAX_CHARS - 1);
+  const after = html.charCodeAt(HTML_PREVIEW_MAX_CHARS);
+  const splitPair = before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
   return {
     ...base,
     selector: null,
-    htmlPreview: element.outerHTML.slice(0, HTML_PREVIEW_MAX_CHARS),
+    htmlPreview: html.slice(0, splitPair ? HTML_PREVIEW_MAX_CHARS - 1 : HTML_PREVIEW_MAX_CHARS),
     componentName: null,
     source: null,
     stack: [],
@@ -544,7 +556,6 @@ function startAnnotation(sendEnabled: boolean): void {
   svg.setAttribute(OVERLAY_ATTRIBUTE, "");
   svg.setAttribute("width", "100%");
   svg.setAttribute("height", "100%");
-  svg.setAttribute("viewBox", `0 0 ${window.innerWidth} ${window.innerHeight}`);
   svg.style.cssText = "position:fixed;inset:0;overflow:visible;pointer-events:none";
   svg.style.zIndex = String(CONTENT_LAYER_Z_INDEX);
   root.appendChild(svg);
@@ -571,8 +582,24 @@ function startAnnotation(sendEnabled: boolean): void {
   adjust.setAttribute("aria-expanded", "false");
   adjust.className +=
     " h-8 w-8 shrink-0 bg-muted p-0 text-muted-foreground hover:bg-accent hover:text-accent-foreground";
-  adjust.innerHTML =
-    '<svg viewBox="0 0 20 20" width="15" height="15" aria-hidden="true"><path d="M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+  adjust.appendChild(
+    createSvg(document, [
+      "svg",
+      { viewBox: "0 0 20 20", width: "15", height: "15", "aria-hidden": "true" },
+      [
+        [
+          "path",
+          {
+            d: "M4 5h12M4 10h12M4 15h12M7 3v4M13 8v4M9 13v4",
+            fill: "none",
+            stroke: "currentColor",
+            "stroke-width": "1.6",
+            "stroke-linecap": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   composerRow.appendChild(adjust);
 
   const comment = document.createElement("textarea");
@@ -658,13 +685,32 @@ function startAnnotation(sendEnabled: boolean): void {
     document.documentElement.setAttribute("data-t3code-annotation-tool", tool);
   };
 
-  const removeSelected = (target: SelectedElement): void => {
-    if (target.element instanceof HTMLElement || target.element instanceof SVGElement) {
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
+  const longhandsOf = (property: string): string[] => {
+    const scratch = document.createElement("div").style;
+    scratch.setProperty(property, "initial");
+    return scratch.length > 0 ? Array.from(scratch) : [property];
+  };
+
+  // Per-property snapshots lose shorthands: one reads back as "" when its inline longhands are
+  // partial or mixed-priority, and its longhands read back as "" when it holds a var(). So clear
+  // the edited longhands and replay every baseline declaration that overlaps them.
+  const restoreBaseline = (target: SelectedElement): void => {
+    if (target.baselineCssText === null) return;
+    if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement)) return;
+    const { style } = target.element;
+    const baseline = document.createElement("div").style;
+    baseline.cssText = target.baselineCssText;
+    const edited = new Set(Array.from(target.editedProperties).flatMap(longhandsOf));
+    for (const longhand of edited) style.removeProperty(longhand);
+    for (const [, property = ""] of baseline.cssText.matchAll(/(?:^|;\s*)(-?-?[a-z][\w-]*):/gi)) {
+      const value = baseline.getPropertyValue(property);
+      if (!value || !longhandsOf(property).some((longhand) => edited.has(longhand))) continue;
+      style.setProperty(property, value, baseline.getPropertyPriority(property));
     }
+  };
+
+  const removeSelected = (target: SelectedElement): void => {
+    restoreBaseline(target);
     selected.delete(target.element);
     target.outline.remove();
     target.label.remove();
@@ -681,7 +727,8 @@ function startAnnotation(sendEnabled: boolean): void {
       element,
       outline: createBox(PRIMARY, PRIMARY_FILL),
       label: createLabel(),
-      baselineStyles: new Map(),
+      baselineCssText: null,
+      editedProperties: new Set(),
     };
     selected.set(element, target);
     root.append(target.outline, target.label);
@@ -709,9 +756,8 @@ function startAnnotation(sendEnabled: boolean): void {
     for (const target of selected.values()) {
       if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
         continue;
-      if (!target.baselineStyles.has(property)) {
-        target.baselineStyles.set(property, target.element.style.getPropertyValue(property));
-      }
+      target.baselineCssText ??= target.element.style.cssText;
+      target.editedProperties.add(property);
       const key = `${target.id}:${property}`;
       const previousValue =
         styleChanges.get(key)?.previousValue ??
@@ -848,7 +894,11 @@ function startAnnotation(sendEnabled: boolean): void {
     "display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;align-items:center";
   const dimensionLabel = document.createElement("div");
   dimensionLabel.className = "grid gap-2 font-sans text-xs font-medium text-muted-foreground";
-  dimensionLabel.innerHTML = "<span>Width</span><span>Height</span>";
+  for (const text of ["Width", "Height"]) {
+    const span = document.createElement("span");
+    span.textContent = text;
+    dimensionLabel.appendChild(span);
+  }
   const dimensionControls = document.createElement("div");
   dimensionControls.style.cssText = "position:relative;display:grid;gap:3px;padding-left:22px";
   const widthInput = createUnitInput("px", "auto");
@@ -871,9 +921,26 @@ function startAnnotation(sendEnabled: boolean): void {
   let aspectLocked = true;
   let aspectRatio = 1;
   const refreshAspectButton = (): void => {
-    aspectLock.innerHTML = aspectLocked
-      ? '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>'
-      : '<svg viewBox="0 0 20 20" width="14" height="14" aria-hidden="true"><path d="m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>';
+    aspectLock.replaceChildren(
+      createSvg(document, [
+        "svg",
+        { viewBox: "0 0 20 20", width: "14", height: "14", "aria-hidden": "true" },
+        [
+          [
+            "path",
+            {
+              d: aspectLocked
+                ? "M8 6.5 9.5 5A3.5 3.5 0 0 1 14.5 10l-1.5 1.5M12 13.5 10.5 15A3.5 3.5 0 0 1 5.5 10L7 8.5M7.5 12.5l5-5"
+                : "m6 6 8 8M8 6.5 9.5 5A3.5 3.5 0 0 1 14 9M12 13.5 10.5 15A3.5 3.5 0 0 1 6 11",
+              fill: "none",
+              stroke: "currentColor",
+              "stroke-width": "1.7",
+              "stroke-linecap": "round",
+            },
+          ],
+        ],
+      ]),
+    );
     aspectLock.setAttribute("aria-pressed", String(aspectLocked));
     aspectLock.classList.toggle("bg-primary/10", aspectLocked);
     aspectLock.classList.toggle("text-primary", aspectLocked);
@@ -1298,12 +1365,7 @@ function startAnnotation(sendEnabled: boolean): void {
 
   const restoreStyles = (): void => {
     for (const target of selected.values()) {
-      if (!(target.element instanceof HTMLElement || target.element instanceof SVGElement))
-        continue;
-      for (const [property, baseline] of target.baselineStyles) {
-        if (baseline) target.element.style.setProperty(property, baseline);
-        else target.element.style.removeProperty(property);
-      }
+      restoreBaseline(target);
     }
   };
 
@@ -1387,7 +1449,7 @@ function startAnnotation(sendEnabled: boolean): void {
         if (finished) return;
         const annotation: PreviewAnnotationPayload = {
           id: nextId("annotation"),
-          pageUrl: location.href,
+          pageUrl: withoutPreviewAssetToken(location.href, location.origin),
           pageTitle: document.title?.trim() || null,
           comment: submittedComment,
           elements,

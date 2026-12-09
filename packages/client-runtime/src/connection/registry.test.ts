@@ -445,6 +445,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
           check === "answered" ? "ready" : check,
         ),
       ),
+    checkHost: () => Effect.succeed("answered"),
   });
 
   const layerCache = Layer.succeed(Persistence.EnvironmentCacheStore, cacheStore);

@@ -20,12 +20,15 @@ import {
   pullRequestReactionEmoji,
   pullRequestReactionName,
   pullRequestReactionTooltip,
+  retainPendingPullRequestReactions,
+  type PendingPullRequestReaction,
 } from "./pullRequestReactions.logic";
 
 const PILL_CLASS =
   "inline-flex h-6 shrink-0 items-center gap-1 rounded-full border px-2 text-xs outline-none transition-colors focus-visible:ring-2 focus-visible:ring-ring";
 
-const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, boolean> = new Map();
+const EMPTY_PENDING: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> =
+  new Map();
 
 /** What the host last said, so a press in flight is forgotten the moment the real counts land. */
 function reactionsSignature(reactions: ReadonlyArray<PullRequestReaction>): string {
@@ -56,18 +59,23 @@ export function PullRequestReactionBar({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pending, setPending] = useState<{
     readonly signature: string;
-    readonly values: ReadonlyMap<PullRequestReactionContent, boolean>;
+    readonly values: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>;
   }>({ signature: "", values: EMPTY_PENDING });
   const setReaction = useAtomCommand(pullRequestEnvironment.setReaction, {
     reportFailure: false,
   });
 
   const signature = reactionsSignature(reactions);
-  const values = pending.signature === signature ? pending.values : EMPTY_PENDING;
+  let values = pending.values;
+  if (pending.signature !== signature && values.size > 0) {
+    values = retainPendingPullRequestReactions(reactions, values);
+    setPending({ signature, values });
+  }
   const shown = applyPendingPullRequestReactions(reactions, values);
 
   const toggle = async (content: PullRequestReactionContent, reacted: boolean) => {
-    setPending({ signature, values: new Map([...values, [content, reacted]]) });
+    const entry: PendingPullRequestReaction = { reacted };
+    setPending({ signature, values: new Map([...values, [content, entry]]) });
     const result = await setReaction({
       environmentId,
       input: {
@@ -77,12 +85,15 @@ export function PullRequestReactionBar({
         reacted,
       },
     });
-    if (result._tag === "Failure") {
-      setPending((current) => {
-        const next = new Map(current.values);
-        next.delete(content);
-        return { signature: current.signature, values: next };
-      });
+    const saved = result._tag !== "Failure";
+    setPending((current) => {
+      if (current.values.get(content) !== entry) return current;
+      const next = new Map(current.values);
+      if (saved) next.set(content, { ...entry, saved });
+      else next.delete(content);
+      return { signature: current.signature, values: next };
+    });
+    if (!saved) {
       toastManager.add({ type: "error", title: "The reaction could not be saved" });
       return;
     }

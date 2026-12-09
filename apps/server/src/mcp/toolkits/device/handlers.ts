@@ -55,8 +55,9 @@ export function agentDeviceQuickStart(
     "Typical loop:",
     `  ${executable} open <bundle-or-package-id> ${target}     # or: open <app> <deep-link-url>`,
     `  ${executable} snapshot -i ${target}                     # accessibility tree with @eN refs`,
-    `  ${executable} click @e3 ${target}`,
-    `  ${executable} fill @e5 "text" ${target}`,
+    // Refs are quoted because PowerShell reads a bare @e3 as a splat and passes no argument.
+    `  ${executable} click "@e3" ${target}`,
+    `  ${executable} fill "@e5" "text" ${target}`,
     `  ${executable} screenshot /tmp/shot.png ${target}        # or call device_screenshot`,
     `  ${executable} install <app> <path-to-.app-or-.apk> ${target}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help for workflow guides and ${executable} <command> --help for flags.`,
@@ -71,7 +72,8 @@ const requireDeviceAccess = McpInvocationContext.requireThreadMcpCapability("dev
   Effect.mapError(
     () =>
       new DeviceToolUnavailableError({
-        reason: "Agent device access is turned off for this environment.",
+        reason:
+          "Agent device access is turned off for this environment. Ask the user to turn on the Device hub and Agent device access in Settings > Integrations > Devices in the T3 Code desktop or web app (the mobile app does not have this setting); it applies when the agent session next starts, such as in a new thread.",
       }),
   ),
 );

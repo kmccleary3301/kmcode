@@ -23,6 +23,7 @@ import {
 import { canonicalRepositoryKey } from "@t3tools/shared/sourceControl";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -1151,6 +1152,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
                 ]
               : value.labels.filter((label) => !names.has(label.name)),
           }));
+        }),
+      // The host may have applied part of a change it then rejected.
+      onSettled: (target, registry, exit) =>
+        Effect.sync(() => {
+          if (Exit.isFailure(exit)) registry.refresh(labelCandidates(target));
         }),
     }),
     setThreadResolution: createEnvironmentRpcCommand(runtime, {

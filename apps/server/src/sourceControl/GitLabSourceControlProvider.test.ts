@@ -113,6 +113,7 @@ it.effect("lists GitLab MRs through provider-neutral input names", () =>
       headSelector: "feature/provider",
       state: "all",
       limit: 10,
+      repository: "you/repo",
     });
 
     assert.deepStrictEqual(listInput, {
@@ -120,7 +121,42 @@ it.effect("lists GitLab MRs through provider-neutral input names", () =>
       headSelector: "feature/provider",
       state: "all",
       limit: 10,
+      repository: "you/repo",
     });
+  }),
+);
+
+it.effect("reports when glab targets a different repository than the remote", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      execute: (input) =>
+        Effect.succeed({
+          exitCode: ChildProcessSpawner.ExitCode(0),
+          stdout:
+            input.args[0] === "api" && input.args[1] === "projects/:fullpath"
+              ? JSON.stringify({ id: 100, path_with_namespace: "group/repo" })
+              : input.args[1] === "projects/you%2Frepo"
+                ? JSON.stringify({ id: 200, path_with_namespace: "you/repo" })
+                : JSON.stringify({ id: 100, path_with_namespace: "group/repo" }),
+          stderr: "",
+          stdoutTruncated: false,
+          stderrTruncated: false,
+        }),
+    });
+    const createsChangeRequestsIn = provider.createsChangeRequestsIn;
+    assert.isDefined(createsChangeRequestsIn);
+    assert.strictEqual(
+      yield* createsChangeRequestsIn({ cwd: "/repo", repository: "you/repo" }),
+      false,
+    );
+    assert.strictEqual(
+      yield* createsChangeRequestsIn({ cwd: "/repo", repository: "GROUP/Repo" }),
+      true,
+    );
+    assert.strictEqual(
+      yield* createsChangeRequestsIn({ cwd: "/repo", repository: "old-group/repo" }),
+      true,
+    );
   }),
 );
 

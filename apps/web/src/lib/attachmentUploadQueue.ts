@@ -12,6 +12,7 @@ import {
   verifyPersistedAttachmentUpload,
   type PersistedAttachmentVerification,
 } from "@t3tools/client-runtime/state/attachments";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { create } from "zustand";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -153,6 +154,7 @@ function uploadBytes(input: {
   readonly file: File;
   readonly mimeType: string;
   readonly onProgress: (progress: number) => void;
+  readonly onTransportFailure?: () => void;
 }): { readonly done: Promise<void>; readonly abort: () => void } {
   const xhr = new XMLHttpRequest();
   const done = new Promise<void>((resolve, reject) => {
@@ -171,8 +173,14 @@ function uploadBytes(input: {
         reject(new Error(`Upload rejected (${xhr.status})`));
       }
     });
-    xhr.addEventListener("error", () => reject(new Error("Upload failed")));
-    xhr.addEventListener("timeout", () => reject(new Error("Upload timed out")));
+    xhr.addEventListener("error", () => {
+      input.onTransportFailure?.();
+      reject(new Error("Upload failed"));
+    });
+    xhr.addEventListener("timeout", () => {
+      input.onTransportFailure?.();
+      reject(new Error("Upload timed out"));
+    });
     xhr.addEventListener("abort", () => reject(new Error("Upload cancelled")));
     xhr.send(input.file);
   });
@@ -271,6 +279,7 @@ async function runUpload(job: UploadJob): Promise<void> {
   }
 
   let lastStep = -1;
+  let transportFailed = false;
   if (!readEnvironmentScope(job.environmentId, AuthOrchestrationOperateScope)) {
     setUploadState(job.image.id, {
       status: "failed",
@@ -306,6 +315,9 @@ async function runUpload(job: UploadJob): Promise<void> {
         url,
         file,
         mimeType,
+        onTransportFailure: () => {
+          transportFailed = true;
+        },
         onProgress: (progress) => {
           const step = Math.floor(progress * 20);
           if (step === lastStep || job.cancelled) {
@@ -363,6 +375,12 @@ async function runUpload(job: UploadJob): Promise<void> {
     ...(result.attachmentId ? { attachmentId: result.attachmentId } : {}),
     ...(job.previous ? { previous: job.previous } : {}),
   });
+  if (transportFailed) {
+    void runAtomCommand(appAtomRegistry, environmentCatalog.checkHttpOrigin, job.environmentId, {
+      reportFailure: false,
+      reportDefect: false,
+    });
+  }
 }
 
 function pumpUploads(): void {

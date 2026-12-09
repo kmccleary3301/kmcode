@@ -89,6 +89,22 @@ describe("decodePipelineStageChecksJson", () => {
                             detailedStatus: { label: "Allowed to fail" },
                           },
                           {
+                            id: "gid://gitlab/Ci::Build/18",
+                            name: "slow",
+                            status: "CANCELED",
+                            allowFailure: false,
+                            retried: false,
+                            webPath: "/acme/web/-/jobs/18",
+                          },
+                          {
+                            id: "gid://gitlab/Ci::Build/19",
+                            name: "flaky",
+                            status: "CANCELED",
+                            allowFailure: true,
+                            retried: false,
+                            webPath: "/acme/web/-/jobs/19",
+                          },
+                          {
                             id: "gid://gitlab/Ci::Build/14",
                             name: "retried",
                             status: "SUCCESS",
@@ -132,6 +148,20 @@ describe("decodePipelineStageChecksJson", () => {
         description: "Allowed to fail",
         url: "https://gitlab.com/acme/web/-/jobs/16",
         nativeId: "7/16",
+      },
+      {
+        name: "test / slow",
+        status: "cancelled",
+        description: null,
+        url: "https://gitlab.com/acme/web/-/jobs/18",
+        nativeId: "7/18",
+      },
+      {
+        name: "test / flaky",
+        status: "neutral",
+        description: null,
+        url: "https://gitlab.com/acme/web/-/jobs/19",
+        nativeId: "7/19",
       },
       {
         name: "test / bridge",

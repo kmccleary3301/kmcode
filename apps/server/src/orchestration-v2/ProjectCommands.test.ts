@@ -98,6 +98,26 @@ describe("planProjectCommand", () => {
     });
   });
 
+  it("persists an explicit defaultModelSelection on project.create", () => {
+    const selection: ModelSelection = {
+      instanceId: ProviderInstanceId.make("codex"),
+      model: "gpt-5.6-sol",
+    };
+    assert.deepEqual(
+      payloadOf(
+        plan({
+          type: "project.create",
+          commandId: CommandId.make("cmd-create-model"),
+          projectId,
+          title: "With Model",
+          workspaceRoot: "/tmp/with-model",
+          defaultModelSelection: selection,
+        }),
+      ).defaultModelSelection,
+      selection,
+    );
+  });
+
   it("only treats metadata updates as explicit model defaults", () => {
     const selection: ModelSelection = {
       instanceId: ProviderInstanceId.make("codex"),

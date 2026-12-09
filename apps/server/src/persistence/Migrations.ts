@@ -105,6 +105,7 @@ import Migration0344 from "./Migrations/344_DropCommandReceiptSequenceIndex.ts";
 import Migration0400 from "./Migrations/400_WorkflowRunReferenceLookup.ts";
 import Migration0401 from "./Migrations/401_WorkflowRunResultPreviews.ts";
 import Migration0430 from "./Migrations/430_CleanMessageSearchIndex.ts";
+import Migration0440 from "./Migrations/440_ScheduledTaskPendingOutcome.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -209,6 +210,7 @@ export const migrationEntries = [
   [400, "WorkflowRunReferenceLookup", Migration0400],
   [401, "WorkflowRunResultPreviews", Migration0401],
   [430, "CleanMessageSearchIndex", Migration0430],
+  [440, "ScheduledTaskPendingOutcome", Migration0440],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

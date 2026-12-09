@@ -199,6 +199,7 @@ const isHeadSha = (head: string, expected: string) => {
 };
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
+const EVERY_READ_SCOPE = "all";
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
 const DIFF_CACHE_CAPACITY = 128;
@@ -429,7 +430,11 @@ interface WorkspaceProjects {
   /** Keyed by host, as the readable ones are: an unimplemented host is its own switcher entry. */
   readonly unimplemented: ReadonlyMap<
     string,
-    { readonly kind: SourceControlProviderKind; readonly projectCount: number }
+    {
+      readonly kind: SourceControlProviderKind;
+      readonly projectCount: number;
+      readonly projectIds: ReadonlyArray<ProjectId>;
+    }
   >;
   /**
    * Every checkout on a host, including the ones the listing de-duplicated away. Asking who is
@@ -440,6 +445,7 @@ interface WorkspaceProjects {
   readonly viewerRoots: ReadonlyMap<string, ReadonlyArray<string>>;
   readonly projectIdsByRepoKey: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
   readonly reposByProjectId: ReadonlyMap<ProjectId, ReadonlyArray<IndexedProjectRepo>>;
+  readonly hostProjectIds: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
 }
 
 // Inherited by fibers forked inside the scope, so it is closed, not just dropped, when the scope ends.
@@ -566,6 +572,17 @@ function isProviderUnusable(error: PullRequestProviderError): boolean {
  * says so in the same words the whole-page state uses, rather than repeating whatever its tool
  * printed — "HTTP 401" names the symptom, not the fix.
  */
+/**
+ * Whether a write may have changed the change request: a host can apply part of a write it then
+ * rejects, while a refusal before any host call carries no provider error.
+ */
+function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+    isPullRequestProviderError(error.cause),
+  );
+}
+
 function providerDetail(error: PullRequestProviderError): string {
   if (!isProviderUnusable(error)) return error.detail;
   return (
@@ -1050,6 +1067,7 @@ export const make = Effect.gen(function* () {
       string,
       { kind: SourceControlProviderKind; projectCount: number }
     >();
+    const hostProjectIds = new Map<string, ProjectId[]>();
     const viewerRoots = new Map<string, string[]>();
     const projectIdsByRepoKey = new Map<string, ProjectId[]>();
     const reposByProjectId = new Map<ProjectId, IndexedProjectRepo[]>();
@@ -1080,6 +1098,9 @@ export const make = Effect.gen(function* () {
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
+      const idsForHost = hostProjectIds.get(host);
+      if (idsForHost === undefined) hostProjectIds.set(host, [project.id]);
+      else if (!idsForHost.includes(project.id)) idsForHost.push(project.id);
       const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
       // Recorded before the de-duplication below, so the viewer lookup keeps the alternates
@@ -1182,6 +1203,7 @@ export const make = Effect.gen(function* () {
       supported,
       unimplemented,
       viewerRoots,
+      hostProjectIds,
       projectIdsByRepoKey,
       reposByProjectId,
     };
@@ -1541,6 +1563,7 @@ export const make = Effect.gen(function* () {
         supported: projects,
         unimplemented,
         viewerRoots,
+        hostProjectIds,
       } = yield* listWorkspaceProjects(input);
       const projectCounts = new Map<string, number>();
       for (const { host } of projects) {
@@ -1563,14 +1586,16 @@ export const make = Effect.gen(function* () {
             projects.find((project) => project.host === result.host)?.api.capabilities.search ??
             false,
           projectCount: projectCounts.get(result.host) ?? 1,
+          projectIds: hostProjectIds.get(result.host) ?? [],
           configured: result.viewer !== null,
           detail: result.error === null ? null : providerDetail(result.error),
         })),
-        ...[...unimplemented].map(([host, { kind, projectCount }]) => ({
+        ...[...unimplemented].map(([host, { kind, projectCount, projectIds }]) => ({
           host,
           kind,
           searchesOnHost: false,
           projectCount,
+          projectIds: hostProjectIds.get(host) ?? projectIds,
           configured: false,
           detail: "This host cannot be browsed here yet.",
         })),
@@ -1700,8 +1725,9 @@ export const make = Effect.gen(function* () {
                           : `${project.repository} could not be read. ${error.accessHint}`,
                     },
                   ],
-                  truncated: false,
-                  nextCursor: null,
+                  // A continuation keeps its cursor so the next load retries the slice that failed.
+                  truncated: cursor !== undefined,
+                  nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
                 }),
               ),
             );
@@ -1846,6 +1872,11 @@ export const make = Effect.gen(function* () {
       const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
 
       const nextCursors: Record<string, string> = {};
+      // A repository whose host could not be read this time is retried from where it stopped.
+      for (const { host, cursorKey } of selected) {
+        const cursor = input.cursors?.[cursorKey];
+        if (viewers[host] === undefined && cursor !== undefined) nextCursors[cursorKey] = cursor;
+      }
       for (const batch of batches) {
         if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
       }
@@ -1857,7 +1888,7 @@ export const make = Effect.gen(function* () {
           .flatMap((batch) => batch.entries)
           .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
         errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-        truncated: batches.some((batch) => batch.truncated),
+        truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
         nextCursors,
       };
     });
@@ -3357,6 +3388,7 @@ export const make = Effect.gen(function* () {
       repository: project.repository,
     });
     const payload = yield* readCache.get(key, encodedRead, [
+      EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
       ...(repoRef === null ? [] : [repoRef]),
@@ -3439,7 +3471,13 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
@@ -4361,12 +4399,14 @@ export const make = Effect.gen(function* () {
           Effect.andThen(method(input)),
           Effect.ensuring(Cache.invalidate(traceCache, refCacheKey(ref))),
           Effect.ensuring(invalidateRefCache(ref)),
-          Effect.tap(() =>
-            invalidateRefAndEmit(ref, "mutation", {
-              bumpListings: true,
-              project,
-              inputRef: input,
-            }),
+          Effect.onExit((exit) =>
+            mayHaveWritten(exit)
+              ? invalidateRefAndEmit(ref, "mutation", {
+                  bumpListings: true,
+                  project,
+                  inputRef: input,
+                })
+              : Effect.void,
           ),
         );
       });

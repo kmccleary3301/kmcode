@@ -3,7 +3,13 @@ import * as NodeUtil from "node:util";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
-import { ScheduledTaskError } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ProviderInstanceId,
+  ScheduledTaskError,
+  ScheduledTaskId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,10 +17,12 @@ import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -350,4 +358,98 @@ it.effect(
         }),
       );
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect.each([
+  {
+    name: "disables a scheduled task after its bound thread finishes moving",
+    state: "departed" as const,
+    retarget: false,
+    enabled: false,
+  },
+  {
+    name: "keeps a scheduled task enabled while its bound thread is still departing",
+    state: "departing" as const,
+    retarget: false,
+    enabled: true,
+  },
+  {
+    name: "keeps a scheduled task enabled if retargeted mid-run before move failure completes",
+    state: "departed" as const,
+    retarget: true,
+    enabled: true,
+  },
+])("$name", (move) =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:moved");
+    const sending = yield* Deferred.make<void>();
+    const retargeted = yield* Deferred.make<void>();
+    const layer = ScheduledTaskService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
+          Layer.mock(ThreadManagementService.ThreadManagementService)({
+            getThreadShell: () =>
+              Effect.succeed({
+                projectId,
+                archivedAt: null,
+                deletedAt: null,
+              } as never),
+            sendToThread: (input) =>
+              (move.retarget
+                ? Deferred.succeed(sending, undefined).pipe(
+                    Effect.andThen(Deferred.await(retargeted)),
+                  )
+                : Effect.void
+              ).pipe(
+                Effect.andThen(
+                  Effect.fail(
+                    new Orchestrator.OrchestratorThreadMovedError({
+                      commandId: input.commandId,
+                      threadId: input.threadId,
+                      label: "Work laptop",
+                      state: move.state,
+                    }),
+                  ),
+                ),
+              ),
+          }),
+          Layer.mock(SecretRequests.SecretRequests)({}),
+          NodeCrypto.layer,
+          Layer.succeed(Scheduler.Scheduler, { register: () => Effect.void }),
+        ),
+      ),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      const input = {
+        id: ScheduledTaskId.make("task:moved"),
+        title: "Claim credits",
+        prompt: "Claim the emailed credits",
+        enabled: true,
+        schedule: { type: "interval", everyMs: 60_000 },
+        projectId,
+        threadId: ThreadId.make("thread:moved"),
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      } as const;
+      const { task } = yield* service.upsert(input);
+      const run = yield* service.runNow({ id: task.id }).pipe(Effect.forkChild);
+      if (move.retarget) {
+        yield* Deferred.await(sending);
+        yield* service.upsert({ ...input, threadId: ThreadId.make("thread:here") });
+        yield* Deferred.succeed(retargeted, undefined);
+      }
+      yield* Fiber.join(run);
+
+      const [stored] = (yield* service.list()).tasks;
+      assert.equal(stored?.lastRunStatus, "failed");
+      assert.match(stored?.lastRunError ?? "", /Work laptop/);
+      assert.equal(stored?.threadId, move.retarget ? "thread:here" : "thread:moved");
+      assert.equal(stored?.enabled, move.enabled);
+      assert.equal(stored?.nextRunAt === null, !move.enabled);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );

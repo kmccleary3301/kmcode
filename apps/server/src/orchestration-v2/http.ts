@@ -1,6 +1,9 @@
+import * as Crypto from "effect/Crypto";
+import * as Hex from "effect/encoding/Hex";
 import {
   AuthOrchestrationReadScope,
   EnvironmentHttpApi,
+  OrchestrationV2ThreadBoundedSnapshot,
   ThreadId,
   TurnItemId,
   type OrchestrationProjectShell,
@@ -8,7 +11,10 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import { HttpServerResponse } from "effect/http";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
+import { HttpApiSchemaError } from "effect/http-api/HttpApiError";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -19,6 +25,7 @@ import {
   requireEnvironmentScope,
 } from "../auth/http.ts";
 import { traceLocalHandlerWork } from "../cloud/traceRelayRequest.ts";
+import { matchesIfNoneMatch } from "../httpConditional.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectEnrichmentService from "../project/ProjectEnrichmentService.ts";
 import {
@@ -40,6 +47,10 @@ import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import { buildActiveShellSnapshot } from "./ShellStream.ts";
 import { projectThreadProjectionForWire } from "./WireProjection.ts";
+
+const encodeBoundedThreadSnapshotJson = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.toCodecJson(OrchestrationV2ThreadBoundedSnapshot)),
+);
 
 function isThreadNotFound(error: unknown): boolean {
   return (
@@ -79,6 +90,7 @@ export const layer = HttpApiBuilder.group(
   EnvironmentHttpApi,
   "orchestration",
   Effect.fnUntraced(function* (handlers) {
+    const crypto = yield* Crypto.Crypto;
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
@@ -257,7 +269,7 @@ export const layer = HttpApiBuilder.group(
                   activitySummaries: bounded.activitySummaries ?? summarySummaries,
                 }
               : {};
-          return {
+          const payload = {
             snapshotSequence: snapshot.snapshotSequence,
             projection: bounded.projection,
             historyCursor: bounded.historyCursor,
@@ -266,6 +278,30 @@ export const layer = HttpApiBuilder.group(
             payloadBudgetExceeded: bounded.payloadBudgetExceeded,
             ...compact,
           };
+          const json = yield* encodeBoundedThreadSnapshotJson(payload).pipe(
+            Effect.catch((cause) => Effect.die(new HttpApiSchemaError({ kind: "Body", cause }))),
+          );
+          const hash = Hex.encode(
+            yield* crypto.digest("SHA-256", new TextEncoder().encode(json)).pipe(Effect.orDie),
+          );
+          const etag = `W/"tbs-${hash.slice(0, 32)}"`;
+          if (matchesIfNoneMatch(args.request.headers["if-none-match"], etag)) {
+            return HttpServerResponse.empty({
+              status: 304,
+              headers: {
+                etag,
+                "cache-control": "private, no-cache",
+                vary: "Accept-Encoding",
+              },
+            });
+          }
+          return HttpServerResponse.text(json, {
+            contentType: "application/json",
+            headers: {
+              etag,
+              "cache-control": "private, no-cache",
+            },
+          });
         }),
       )
       .handle(

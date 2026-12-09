@@ -146,6 +146,34 @@ export const make = Effect.gen(function* () {
     readonly number: number;
   }) => JSON.stringify([input.cwd, input.repository, input.number, input.host]);
 
+  const forgetChangeRequestReads = (scope?: {
+    readonly repository: string;
+    readonly number?: number;
+    readonly host?: string;
+  }) =>
+    Cache.keys(mergeRequestDetails).pipe(
+      Effect.flatMap((keys) =>
+        Effect.forEach(
+          Array.from(keys).filter((key) => {
+            if (scope === undefined) return true;
+            const [, repository, number, host] = JSON.parse(key) as [
+              string,
+              string,
+              number,
+              string,
+            ];
+            return (
+              repository.toLowerCase() === scope.repository.toLowerCase() &&
+              (scope.number === undefined || number === scope.number) &&
+              (scope.host === undefined || host.toLowerCase() === scope.host.toLowerCase())
+            );
+          }),
+          (key) => Cache.invalidate(mergeRequestDetails, key),
+          { discard: true },
+        ),
+      ),
+    );
+
   const writing =
     <
       I extends {
@@ -160,7 +188,7 @@ export const make = Effect.gen(function* () {
       write: (input: I) => Effect.Effect<A, E>,
     ) =>
     (input: I): Effect.Effect<A, E> => {
-      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      const invalidate = forgetChangeRequestReads(input);
       return invalidate.pipe(Effect.andThen(write(input)), Effect.ensuring(invalidate));
     };
 
@@ -368,7 +396,7 @@ export const make = Effect.gen(function* () {
         .pipe(Effect.mapError(fail("getCheckLogs"))),
 
     rerunChecks: (input) => {
-      const invalidate = Cache.invalidate(mergeRequestDetails, detailKey(input));
+      const invalidate = forgetChangeRequestReads(input);
       return invalidate.pipe(
         Effect.andThen(
           cli
@@ -383,23 +411,7 @@ export const make = Effect.gen(function* () {
       );
     },
 
-    forgetChangeRequestReads: (scope) =>
-      Cache.keys(mergeRequestDetails).pipe(
-        Effect.flatMap((keys) =>
-          Effect.forEach(
-            Array.from(keys).filter((key) => {
-              if (scope === undefined) return true;
-              const [, repository, number] = JSON.parse(key) as [string, string, number];
-              return (
-                repository.toLowerCase() === scope.repository.toLowerCase() &&
-                (scope.number === undefined || number === scope.number)
-              );
-            }),
-            (key) => Cache.invalidate(mergeRequestDetails, key),
-            { discard: true },
-          ),
-        ),
-      ),
+    forgetChangeRequestReads,
 
     getDiff: (input) => cli.getMergeRequestDiff(input).pipe(Effect.mapError(fail("getDiff"))),
 

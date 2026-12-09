@@ -101,6 +101,8 @@ export class ManagedProjectFolders extends Context.Service<
     readonly settledScratchRoot: Effect.Effect<Option.Option<string>>;
     /** Finds or creates the Scratch project and (re)creates its folder. */
     readonly ensureScratchProject: Effect.Effect<{ readonly projectId: ProjectId }, ScratchError>;
+    /** True when the project id refers to this environment's Scratch project. */
+    readonly isScratchProject: (projectId: ProjectId) => Effect.Effect<boolean>;
     /**
      * Claims a fresh folder for a new thread in the Scratch project, named from
      * the date, its first message, and its id. None for every other project.
@@ -521,10 +523,21 @@ const make = Effect.gen(function* () {
     };
   });
 
+  const checkScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
+    scratchRoot.pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.succeed(false),
+          onSome: (root) => isScratchProject(projectId, root),
+        }),
+      ),
+    );
+
   return ManagedProjectFolders.of({
     scratchRoot,
     settledScratchRoot,
     ensureScratchProject,
+    isScratchProject: checkScratchProject,
     folderForThread,
     namedProjectsRoot,
     createNamedProject,

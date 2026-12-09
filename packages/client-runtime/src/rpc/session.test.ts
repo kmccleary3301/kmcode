@@ -10,9 +10,12 @@ import {
   WS_METHODS,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
+import { DEFAULT_SOCKET_ACK_WINDOW } from "@t3tools/shared/socketFrameParts";
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -159,8 +162,17 @@ const RpcRequest = Schema.TaggedStruct("Request", {
   payload: Schema.Unknown,
   tag: Schema.String,
 });
+const RpcAck = Schema.TaggedStruct("Ack", {
+  requestId: Schema.Union([Schema.String, Schema.Number]),
+});
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const isRpcRequest = Schema.is(RpcRequest);
+const isRpcAck = Schema.is(RpcAck);
+const sentAcks = (socket: TestWebSocket, requestId: string | number) =>
+  socket.sent
+    .map((message) => decodeJson(message))
+    .filter(isRpcAck)
+    .filter((ack) => String(ack.requestId) === String(requestId));
 const isPing = Schema.is(Schema.TaggedStruct("Ping", {}));
 const encodeJson = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const encodeServerConfig = Schema.encodeSync(ServerConfig);
@@ -295,7 +307,9 @@ describe("RpcSessionFactory", () => {
       const readyFiber = yield* Effect.forkChild(session.ready);
       const socket = yield* awaitSocket(sockets);
 
-      expect(socket.url).toBe(PREPARED.socketUrl);
+      expect(socket.url).toBe(
+        `${PREPARED.socketUrl}&frameParts=1&ackWindow=${DEFAULT_SOCKET_ACK_WINDOW}`,
+      );
       socket.open();
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
@@ -1097,15 +1111,14 @@ describe("RpcSessionFactory", () => {
       yield* completeInitialConfig(socket);
       yield* Fiber.join(readyFiber);
 
-      yield* TestClock.adjust("15 seconds");
+      yield* TestClock.adjust("14 seconds");
       expect(closedFiber.pollUnsafe()).toBeUndefined();
       expect(socket.sent.map((message) => decodeJson(message)).filter(isPing)).toEqual([
         { _tag: "Ping" },
         { _tag: "Ping" },
-        { _tag: "Ping" },
       ]);
 
-      yield* TestClock.adjust("5 seconds");
+      yield* TestClock.adjust("1 second");
       const error = yield* Fiber.join(closedFiber);
       expect(error).toBeInstanceOf(ConnectionTransientError);
       expect(error).toMatchObject({
@@ -1267,5 +1280,291 @@ describe("RpcSessionFactory", () => {
       });
       expect(sockets[0]?.readyState).toBe(TestWebSocket.CLOSED);
     }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "suppresses client Ping frames during active traffic while preserving idle pings and timeout",
+    () =>
+      Effect.gen(function* () {
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        yield* TestClock.adjust(0);
+
+        const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+        for (let tick = 0; tick < 5; tick++) {
+          yield* TestClock.adjust("4 seconds");
+          socket.serverMessage(encodeJson({ _tag: "Pong" }));
+          yield* TestClock.adjust(0);
+        }
+        expect(sentPings()).toHaveLength(0);
+
+        yield* TestClock.adjust("5 seconds");
+        expect(sentPings()).toHaveLength(1);
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("15 seconds");
+        expect(yield* Fiber.join(closedFiber)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Test environment stopped responding.",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "probes instead of timing out when timer throttling delays a suppressed 10s ping tick",
+    () =>
+      Effect.gen(function* () {
+        const baseClock = yield* Clock.Clock;
+        let extraSleepDelayMs = 0;
+        const throttledClock: Clock.Clock = {
+          ...baseClock,
+          sleep: (duration) => {
+            const millis = Duration.toMillis(duration);
+            // Delay the idle-ping loop's remaining 7s sleep (not Effect's internal 5s pinger).
+            if (extraSleepDelayMs > 0 && Number.isFinite(millis) && millis > 5_000) {
+              const extra = extraSleepDelayMs;
+              extraSleepDelayMs = 0;
+              return baseClock.sleep(Duration.millis(millis + extra));
+            }
+            return baseClock.sleep(duration);
+          },
+        };
+
+        const { factory, sockets } = yield* makeFactory({ pingInterval: "10 seconds" });
+        const session = yield* factory
+          .connect(PREPARED)
+          .pipe(Effect.provideService(Clock.Clock, throttledClock));
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const closedFiber = yield* Effect.forkChild(Effect.flip(session.closed));
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket);
+        yield* Fiber.join(readyFiber);
+        yield* TestClock.adjust(0);
+
+        const sentPings = () => socket.sent.filter((frame) => frame === '{"_tag":"Ping"}');
+
+        // Suppress the 10s tick with an inbound frame at 7s, then throttle the next wake by +16s.
+        yield* TestClock.adjust("7 seconds");
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+        extraSleepDelayMs = 16_000;
+        yield* TestClock.adjust("3 seconds");
+        expect(sentPings()).toHaveLength(0);
+
+        // Waking 26s after the last frame with no ping sent yet must probe, not drop the socket.
+        yield* TestClock.adjust("23 seconds");
+        expect(sentPings()).toHaveLength(1);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        socket.serverMessage(encodeJson({ _tag: "Pong" }));
+        yield* TestClock.adjust(0);
+
+        // Active suppression covers the full 10s interval before probing again.
+        yield* TestClock.adjust("9 seconds");
+        expect(sentPings()).toHaveLength(1);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("1 second");
+        expect(sentPings()).toHaveLength(2);
+        expect(closedFiber.pollUnsafe()).toBeUndefined();
+
+        yield* TestClock.adjust("10 seconds");
+        expect(yield* Fiber.join(closedFiber)).toMatchObject({
+          _tag: "ConnectionTransientError",
+          reason: "transport",
+          detail: "Test environment stopped responding.",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "coalesces count-windowed stream Acks when wsAckWindow is advertised while keeping byte-windowed terminal streams 1-for-1",
+    () =>
+      Effect.gen(function* () {
+        const ackWindowConfig = {
+          ...ENCODED_SERVER_CONFIG,
+          environment: {
+            ...ENCODED_SERVER_CONFIG.environment,
+            capabilities: {
+              ...ENCODED_SERVER_CONFIG.environment.capabilities,
+              wsAckWindow: 4,
+            },
+          },
+        };
+        const { factory, sockets } = yield* makeFactory();
+        const session = yield* factory.connect(PREPARED);
+        const readyFiber = yield* Effect.forkChild(session.ready);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, ackWindowConfig);
+        yield* Fiber.join(readyFiber);
+
+        const receivedConfig = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        const configFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
+          environmentThemes: true,
+        }).pipe(
+          Stream.runForEach((event) => Queue.offer(receivedConfig, event)),
+          Effect.forkChild,
+        );
+        const configRequest = yield* awaitRequest(socket, 1);
+        for (let index = 0; index < 16; index++) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: configRequest.id,
+              values: [
+                {
+                  version: 1,
+                  type: "keybindingsUpdated",
+                  payload: { keybindings: [], issues: [] },
+                },
+              ],
+            }),
+          );
+          yield* Queue.take(receivedConfig);
+        }
+        yield* TestClock.adjust(0);
+        expect(sentAcks(socket, configRequest.id)).toHaveLength(4);
+        yield* Fiber.interrupt(configFiber);
+
+        let requestIndex = 2;
+        for (const terminalStream of [
+          session.client[WS_METHODS.terminalAttach]({
+            threadId: "thread-1",
+            terminalId: "default",
+          }),
+          session.client[WS_METHODS.terminalObserve]({
+            threadId: "thread-1",
+            terminalId: "default",
+          }),
+        ]) {
+          const receivedTerminal = yield* Queue.unbounded<unknown>();
+          const terminalFiber = yield* terminalStream.pipe(
+            Stream.runForEach((event) => Queue.offer(receivedTerminal, event)),
+            Effect.forkChild,
+          );
+          const terminalRequest = yield* awaitRequest(socket, requestIndex++);
+          for (const [index, data] of ["hello", "x".repeat(40 * 1024)].entries()) {
+            socket.serverMessage(
+              encodeJson({
+                _tag: "Chunk",
+                requestId: terminalRequest.id,
+                values: [
+                  {
+                    type: "output",
+                    threadId: "thread-1",
+                    terminalId: "default",
+                    data,
+                  },
+                ],
+              }),
+            );
+            yield* Queue.take(receivedTerminal);
+            yield* TestClock.adjust(0);
+            expect(sentAcks(socket, terminalRequest.id)).toHaveLength(index + 1);
+          }
+          yield* Fiber.interrupt(terminalFiber);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("activates Ack batching from chunk 1 when descriptor advertises wsAckWindow", () =>
+    Effect.gen(function* () {
+      const ackWindowDescriptor = {
+        ...SERVER_CONFIG.environment,
+        capabilities: {
+          ...SERVER_CONFIG.environment.capabilities,
+          wsAckWindow: 4,
+        },
+      };
+      const ackWindowConfig = {
+        ...ENCODED_SERVER_CONFIG,
+        environment: {
+          ...ENCODED_SERVER_CONFIG.environment,
+          capabilities: {
+            ...ENCODED_SERVER_CONFIG.environment.capabilities,
+            wsAckWindow: 4,
+          },
+        },
+      };
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect({ ...PREPARED, descriptor: ackWindowDescriptor });
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket, ackWindowConfig);
+      yield* Fiber.join(readyFiber);
+      yield* TestClock.adjust(0);
+
+      const request0 = yield* awaitRequest(socket, 0);
+      expect(sentAcks(socket, request0.id)).toHaveLength(0);
+
+      const observed = yield* Queue.unbounded<ServerConfigStreamEventType>();
+      const subscriber = yield* session.subscribeServerConfig({}).pipe(
+        Stream.runForEach((event) => Queue.offer(observed, event)),
+        Effect.forkChild,
+      );
+      expect((yield* Queue.take(observed)).type).toBe("snapshot");
+
+      for (let index = 0; index < 3; index++) {
+        yield* publishConfigEvents(socket, [
+          { version: 1, type: "keybindingsUpdated", payload: { keybindings: [], issues: [] } },
+        ]);
+        yield* Queue.take(observed);
+      }
+      yield* TestClock.adjust(0);
+      expect(sentAcks(socket, request0.id)).toHaveLength(1);
+      yield* Fiber.interrupt(subscriber);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends one Ack per chunk for legacy servers without wsAckWindow", () =>
+    Effect.gen(function* () {
+      const { factory, sockets } = yield* makeFactory();
+      const session = yield* factory.connect(PREPARED);
+      const readyFiber = yield* Effect.forkChild(session.ready);
+      const socket = yield* awaitSocket(sockets);
+      socket.open();
+      yield* completeInitialConfig(socket);
+      yield* Fiber.join(readyFiber);
+
+      const received = yield* Queue.unbounded<ServerConfigStreamEventType>();
+      const streamFiber = yield* session.client[WS_METHODS.subscribeServerConfig]({
+        environmentThemes: true,
+      }).pipe(
+        Stream.runForEach((event) => Queue.offer(received, event)),
+        Effect.forkChild,
+      );
+      const streamRequest = yield* awaitRequest(socket, 1);
+      for (let index = 0; index < 4; index++) {
+        socket.serverMessage(
+          encodeJson({
+            _tag: "Chunk",
+            requestId: streamRequest.id,
+            values: [
+              {
+                version: 1,
+                type: "keybindingsUpdated",
+                payload: { keybindings: [], issues: [] },
+              },
+            ],
+          }),
+        );
+        yield* Queue.take(received);
+      }
+      yield* TestClock.adjust(0);
+      expect(sentAcks(socket, streamRequest.id)).toHaveLength(4);
+      yield* Fiber.interrupt(streamFiber);
+    }).pipe(Effect.scoped),
   );
 });

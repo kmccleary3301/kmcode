@@ -8,6 +8,8 @@
  * short-circuits without loading Effect or the CLI. Everything else defers to
  * the real CLI in ./binCli.ts.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- The service launcher starts before the CLI runtime.
+import * as NodeFS from "node:fs";
 import { isEntrypoint } from "./entrypoint.ts";
 import { attachConsoleStdin } from "./cli/consoleStdin.ts";
 
@@ -18,6 +20,16 @@ if (
     runtimeMain: import.meta.main,
   })
 ) {
+  if (process.platform === "linux") {
+    // Write /proc/self/comm instead of setting process.title so /proc/self/cmdline and
+    // `ps -ww -o args=` keep the full command line for SSH tunnel checks and monitors.
+    try {
+      NodeFS.writeFileSync("/proc/self/comm", "t3");
+    } catch {}
+  }
+
+  attachConsoleStdin();
+
   const command = process.argv[2];
   if (process.argv.length === 3 && (command === "--version" || command === "-v")) {
     const { printCliVersion } = await import("./cliVersion.ts");

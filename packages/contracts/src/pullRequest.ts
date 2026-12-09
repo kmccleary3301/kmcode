@@ -615,6 +615,8 @@ export const PullRequestProviderSummary = Schema.Struct({
   /** False where a search has to be applied to the rows after they arrive. */
   searchesOnHost: Schema.Boolean,
   projectCount: PositiveInt,
+  /** SSH checkouts can resolve to an HTTP authority different from their stored identity. */
+  projectIds: Schema.optional(Schema.Array(ProjectId)),
   /** False when the provider's CLI or credentials are missing, with `detail` saying which. */
   configured: Schema.Boolean,
   detail: Schema.NullOr(TrimmedNonEmptyString),

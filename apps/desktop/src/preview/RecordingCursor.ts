@@ -10,6 +10,7 @@ import {
   type RecordingInputOptions,
   type RecordingKeyPress,
 } from "./RecordingInput.ts";
+import { createSvg } from "./SvgIcon.ts";
 
 /**
  * Chromium's capture cursor uses native window bounds, which do not follow a
@@ -30,16 +31,53 @@ export function installRecordingCursor(
   cursor.setAttribute("data-t3code-recording-cursor", "");
   cursor.style.cssText =
     "position:fixed;left:0;top:0;width:16px;height:24px;pointer-events:none;z-index:2147483647;display:none;";
-  cursor.innerHTML =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="24" viewBox="0 0 16 24"><path d="M1 1v18l4-4 4 8 3-1.5-4-8H15Z" fill="black" stroke="white" stroke-width="1.5" stroke-linejoin="round"/></svg>';
+  cursor.appendChild(
+    createSvg(document, [
+      "svg",
+      { width: "16", height: "24", viewBox: "0 0 16 24" },
+      [
+        [
+          "path",
+          {
+            d: "M1 1v18l4-4 4 8 3-1.5-4-8H15Z",
+            fill: "black",
+            stroke: "white",
+            "stroke-width": "1.5",
+            "stroke-linejoin": "round",
+          },
+        ],
+      ],
+    ]),
+  );
   const agentCursor = document.createElement("div");
   agentCursor.setAttribute("aria-hidden", "true");
   agentCursor.setAttribute("data-t3code-recording-agent-cursor", "");
   agentCursor.style.cssText =
     "position:fixed;left:0;top:0;width:20px;height:20px;pointer-events:none;z-index:2147483647;display:none;filter:drop-shadow(0 1px 2px #0003);transition:transform 150ms ease-out,opacity 150ms ease-out;";
   // Match the MousePointer2 icon used by the live AgentBrowserCursor.
-  agentCursor.innerHTML =
-    '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="var(--recording-cursor-background,white)" stroke="var(--recording-cursor-primary,#2563eb)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform:translate(-2px,-2px)"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/></svg>';
+  const agentArrow = createSvg(document, [
+    "svg",
+    {
+      width: "20",
+      height: "20",
+      viewBox: "0 0 24 24",
+      fill: "var(--recording-cursor-background,white)",
+      stroke: "var(--recording-cursor-primary,#2563eb)",
+      "stroke-width": "2",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round",
+    },
+    [
+      [
+        "path",
+        {
+          d: "M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z",
+        },
+      ],
+    ],
+  ]);
+  agentArrow.style.transform = "translate(-2px,-2px)";
+  agentCursor.appendChild(agentArrow);
   document.documentElement.append(style, cursor, agentCursor);
   let controller: "human" | "agent" | "none" = "none";
   let humanPoint: { readonly x: number; readonly y: number } | null = null;

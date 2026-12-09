@@ -1,3 +1,4 @@
+import * as FileSystem from "effect/FileSystem";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -316,7 +317,7 @@ describe("DesktopShellEnvironment", () => {
       });
 
       assert.isFalse(prepared);
-      assert.equal(env.PATH, "/home/test/.local/bin:/usr/bin");
+      assert.deepEqual(env.PATH?.split(":").slice(0, 2), ["/home/test/.local/bin", "/usr/bin"]);
     }),
   );
   it.effect("loads PowerShell profile environment on Windows", () =>
@@ -456,4 +457,24 @@ describe("DesktopShellEnvironment", () => {
       Effect.provide(Logger.layer([logger], { mergeWithExisting: false })),
     );
   });
+
+  it.effect("falls back to existing CLI dirs when POSIX PATH probes return nothing", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const home = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(`${home}/.local/bin`, { recursive: true });
+      const env: NodeJS.ProcessEnv = {
+        HOME: home,
+        SHELL: "/bin/zsh",
+        PATH: `${home}/.nvm/bin:/usr/local/bin:/usr/bin:/home/linuxbrew/.linuxbrew/bin:/usr/bin`,
+      };
+
+      yield* runShellEnvironment({ env, platform: "linux", handler: () => "" });
+
+      assert.equal(
+        env.PATH,
+        `${home}/.nvm/bin:/usr/local/bin:/usr/bin:/home/linuxbrew/.linuxbrew/bin:${home}/.local/bin`,
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

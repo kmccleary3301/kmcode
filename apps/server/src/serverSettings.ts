@@ -26,6 +26,7 @@ import {
   type ProviderInstanceEnvironmentVariable,
   type UsageLimitSourceConfig,
   type ProviderInstanceMutation,
+  defaultInstanceIdForDriver,
   ProviderDriverKind,
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -97,9 +98,9 @@ const textDecoder = new TextDecoder();
 
 function readMcpServerSnippet(entry: unknown): unknown {
   if (!Predicate.isObject(entry) || "transport" in entry) return entry;
-  const variables = (values: unknown) =>
+  const variables = (values: unknown, sensitive = false) =>
     Predicate.isObject(values)
-      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive: false }))
+      ? Object.entries(values).map(([name, value]) => ({ name, value, sensitive }))
       : values;
   const enabled = "enabled" in entry ? { enabled: entry.enabled } : {};
   if (typeof entry.command === "string") {
@@ -119,7 +120,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
   const transport = {
     type: "http",
     url,
-    headers: variables(entry.headers),
+    headers: variables(entry.headers, true),
     oauth:
       Predicate.isObject(oauth) && typeof oauth.clientSecret === "string"
         ? {
@@ -127,7 +128,7 @@ function readMcpServerSnippet(entry: unknown): unknown {
             clientSecret: {
               name: "clientSecret",
               value: oauth.clientSecret,
-              sensitive: false,
+              sensitive: true,
             },
           }
         : oauth,
@@ -473,10 +474,22 @@ export function applyProviderInstanceMutation(
   const providerInstances = { ...settings.providerInstances };
   if (mutation.operation === "upsert" || mutation.operation === "create") {
     providerInstances[mutation.instanceId] = mutation.instance;
-  } else {
-    delete providerInstances[mutation.instanceId];
+    return { ...settings, providerInstances };
   }
-  return { ...settings, providerInstances };
+  const driver = providerInstances[mutation.instanceId]?.driver;
+  delete providerInstances[mutation.instanceId];
+  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
+  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
+    return { ...settings, providerInstances };
+  }
+  // A new instance given the same id must not inherit the removed one's per-project switch.
+  const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
+  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
+    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
+    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
+    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
+  }
+  return { ...settings, providerInstances, projectSettingsOverrides };
 }
 function updateProjectMcpServerSettings(
   settings: ServerSettings,

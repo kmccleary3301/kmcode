@@ -528,6 +528,7 @@ export interface PullRequestProviderApi {
   readonly forgetChangeRequestReads?: (scope?: {
     readonly repository: string;
     readonly number?: number;
+    readonly host?: string;
   }) => Effect.Effect<void>;
 
   /** Hosts without a narrow read use their existing detail response for hover cards. */

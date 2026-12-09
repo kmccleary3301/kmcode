@@ -279,6 +279,8 @@ export class GitLabCli extends Context.Service<
       readonly source?: SourceControlProvider.SourceControlRefSelector;
       readonly state: "open" | "closed" | "merged" | "all";
       readonly limit?: number;
+      /** `group/project` to list from instead of the project glab resolves for the checkout. */
+      readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<GitLabMergeRequestSummary>, GitLabCliError>;
 
     readonly getMergeRequest: (input: {
@@ -461,17 +463,32 @@ export const make = Effect.gen(function* () {
     listMergeRequests: (input) =>
       execute({
         cwd: input.cwd,
-        args: [
-          "mr",
-          "list",
-          "--source-branch",
-          sourceRefName(input),
-          ...stateArgs(input.state),
-          "--per-page",
-          String(input.limit ?? 20),
-          "--output",
-          "json",
-        ],
+        // `glab mr list --repo` resolves a bare path on glab's default host; `glab api` keeps
+        // the checkout's host, and lists the same JSON.
+        args:
+          input.repository === undefined
+            ? [
+                "mr",
+                "list",
+                "--source-branch",
+                sourceRefName(input),
+                ...stateArgs(input.state),
+                "--per-page",
+                String(input.limit ?? 20),
+                "--output",
+                "json",
+              ]
+            : [
+                "api",
+                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
+                  {
+                    source_branch: sourceRefName(input),
+                    state: input.state === "open" ? "opened" : input.state,
+                    per_page: String(input.limit ?? 20),
+                    page: "1",
+                  },
+                )}`,
+              ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
         Effect.flatMap((raw) =>

@@ -1,15 +1,24 @@
 import { useEffect, useId, useRef, useState, type ComponentProps } from "react";
 
+import { LRUCache } from "~/lib/lruCache";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 
+// Right-panel tabs unmount when switched away, so expansion outlives the component.
+const expandedComments = new LRUCache<boolean>(256, 64 * 1024);
+
 /** Keep the complete markdown intact while limiting long reports to a readable preview. */
 export function PullRequestCommentBody({
   className,
+  expandedKey,
   ...props
-}: ComponentProps<typeof PullRequestMarkdown>) {
-  const [expanded, setExpanded] = useState(false);
+}: ComponentProps<typeof PullRequestMarkdown> & { expandedKey: string }) {
+  const [expanded, setExpandedState] = useState(() => expandedComments.get(expandedKey) ?? false);
+  const setExpanded = (next: boolean) => {
+    expandedComments.set(expandedKey, next, 8 + expandedKey.length * 2);
+    setExpandedState(next);
+  };
   const [overflowing, setOverflowing] = useState(false);
   const content = useRef<HTMLDivElement>(null);
   const id = useId();

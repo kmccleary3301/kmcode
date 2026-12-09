@@ -91,6 +91,7 @@ export function PullRequestCandidatePicker<T>({
 
   return (
     <Combobox
+      modal
       items={keys}
       // The caller narrows the list, so the combobox does no filtering of its own.
       filteredItems={keys}

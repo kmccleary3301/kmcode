@@ -29,6 +29,7 @@ import { Argument, Command, Flag, GlobalFlag } from "effect/cli";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts";
+import { isNativeMaintenanceCommand } from "../orchestration-v2/Orchestrator.ts";
 import { expandHomePathWith } from "../pathExpansion.ts";
 import { readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
@@ -546,12 +547,22 @@ const finishRun = Effect.fn("cli.thread.finishRun")(function* (
   }
 });
 
-const titleFromMessage = (message: string) => {
+export const titleFromMessage = (message: string) => {
   const firstLine = message.trim().split("\n")[0]?.trim() ?? "";
   return firstLine.length > TITLE_MAX_CHARS
     ? `${firstLine.slice(0, TITLE_MAX_CHARS - 1).trimEnd()}…`
     : firstLine;
 };
+
+/** A title read off a `/compact` message was not chosen, so the next real message names the thread. */
+export const launchTitle = (title: Option.Option<string>, message: string) =>
+  Option.match(title, {
+    onSome: (title) => ({ title, generateTitle: false }),
+    onNone: () => ({
+      title: titleFromMessage(message),
+      generateTitle: isNativeMaintenanceCommand({ text: message, attachments: [] }),
+    }),
+  });
 
 const launchWorkspaceStrategy = (input: {
   readonly worktree: Option.Option<string>;
@@ -673,9 +684,10 @@ const threadStartCommand = Command.make("start", {
       if (Option.isSome(flags.provider) !== Option.isSome(flags.model)) {
         return yield* new ThreadUsageError({ detail: "--provider and --model go together." });
       }
-      const title = yield* decodeTitle(
-        Option.getOrElse(flags.title, () => titleFromMessage(message)),
-      ).pipe(Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })));
+      const launch = launchTitle(flags.title, message);
+      const title = yield* decodeTitle(launch.title).pipe(
+        Effect.mapError(() => new ThreadUsageError({ detail: "The title is empty." })),
+      );
       yield* withThreadTools(
         flags,
         Effect.fn("cli.thread.start")(function* (tools) {
@@ -685,6 +697,7 @@ const threadStartCommand = Command.make("start", {
             {
               projectId: project.id,
               title,
+              ...(launch.generateTitle ? { generateTitle: true } : {}),
               message,
               ...(outputSchema === undefined ? {} : { outputSchema }),
               ...(workspaceStrategy === undefined ? {} : { workspaceStrategy }),

@@ -36,6 +36,17 @@ export interface CdpRelayConnection {
   readonly event: (method: string, params: unknown, sessionId: string | undefined) => void;
 }
 
+const EXTRA_PAGE_NETWORK_EVENTS: ReadonlySet<string> = new Set([
+  "Network.requestWillBeSent",
+  "Network.responseReceived",
+  "Network.requestWillBeSentExtraInfo",
+  "Network.responseReceivedExtraInfo",
+  "Network.dataReceived",
+  "Network.loadingFinished",
+  "Network.loadingFailed",
+]);
+const EXTRA_PAGE_RUNTIME_EVENTS: ReadonlySet<string> = new Set(["Runtime.consoleAPICalled"]);
+
 interface CdpCommand {
   readonly id: number;
   readonly method: string;
@@ -115,6 +126,8 @@ export function createCdpRelayConnection(
    * page's events; other ids are the page's own child sessions, such as iframes.
    */
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
+  const extraNetworkEnabled = new Set<string>();
+  const extraRuntimeEnabled = new Set<string>();
   let sessionSequence = 0;
   const newSession = (kind: "browser" | "page") => {
     const sessionId = `t3-preview-${kind}-${++sessionSequence}`;
@@ -176,8 +189,11 @@ export function createCdpRelayConnection(
       }
       case "Target.detachFromTarget": {
         const sessionId = command.params?.["sessionId"];
-        if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID)
+        if (typeof sessionId === "string" && sessionId !== PAGE_SESSION_ID) {
           sessions.delete(sessionId);
+          extraNetworkEnabled.delete(sessionId);
+          extraRuntimeEnabled.delete(sessionId);
+        }
         return {};
       }
       case "Target.setAutoAttach": {
@@ -199,6 +215,12 @@ export function createCdpRelayConnection(
 
   const pageCommand = (command: CdpCommand): Promise<unknown> => {
     const child = sessions.get(command.sessionId!) === "page" ? undefined : command.sessionId;
+    const owner =
+      child === undefined && command.sessionId !== PAGE_SESSION_ID ? command.sessionId : undefined;
+    if (owner !== undefined) {
+      if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
+      else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
+    }
     // The page itself is already running, but its child frames are not:
     // Playwright auto-attaches with waitForDebuggerOnStart, so Chromium pauses
     // every new cross-site iframe and worker until this reaches it. Swallowing
@@ -258,8 +280,14 @@ export function createCdpRelayConnection(
         send({ method, params, sessionId });
         return;
       }
-      for (const [id, kind] of sessions)
-        if (kind === "page") send({ method, params, sessionId: id });
+      for (const [id, kind] of sessions) {
+        if (kind !== "page") continue;
+        if (id !== PAGE_SESSION_ID) {
+          if (EXTRA_PAGE_NETWORK_EVENTS.has(method) && !extraNetworkEnabled.has(id)) continue;
+          if (EXTRA_PAGE_RUNTIME_EVENTS.has(method) && !extraRuntimeEnabled.has(id)) continue;
+        }
+        send({ method, params, sessionId: id });
+      }
     },
   };
 }

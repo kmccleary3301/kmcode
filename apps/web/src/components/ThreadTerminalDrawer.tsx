@@ -579,7 +579,9 @@ export function TerminalViewport({
   });
   const canResizeTerminal =
     canOperateTerminal && terminalSession.version > 0 && terminalSession.status === "running";
-  const resizeSessionGeneration = canResizeTerminal ? terminalSession.output.generation : null;
+  const resizeSessionGeneration = canResizeTerminal
+    ? `${terminalSession.output.generation}:${terminalSession.attachGeneration}`
+    : null;
   const writeTerminal = useEffectEvent((data: string) =>
     runTerminalWrite({
       environmentId,
@@ -1156,6 +1158,14 @@ export function TerminalViewport({
     }
 
     const previous = previousSessionRef.current;
+    if (
+      previous.version > 0 &&
+      current.version === 0 &&
+      current.error === null &&
+      current.status !== "error"
+    ) {
+      return;
+    }
     terminal.setSharedGrid(current.grid);
     synchronizeTerminalStatus(terminal, current.status, current.version);
     if (current.version === previous.version && current.output === previous.output) {

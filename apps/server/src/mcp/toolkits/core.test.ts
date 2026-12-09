@@ -38,6 +38,7 @@ import * as ThreadLaunchService from "../../orchestration-v2/ThreadLaunchService
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as GitManager from "../../git/GitManager.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PullRequestService from "../../pullRequest/PullRequestService.ts";
 import * as McpHttpServer from "../McpHttpServer.ts";
 import * as McpInvocationContext from "../McpInvocationContext.ts";
@@ -56,12 +57,15 @@ import { ThreadToolkit } from "./thread/tools.ts";
 import { WorktreeToolkit } from "./worktree/tools.ts";
 import { DeviceToolkit } from "./device/tools.ts";
 
+import * as HandoffTestkit from "../../peer/handoff/ThreadHandoff.testkit.ts";
+
 const layerOrchestratorToolkit = McpHttpServer.layerOrchestratorToolkit.pipe(
   Layer.provide(
     Layer.mergeAll(
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(GitVcsDriver.GitVcsDriver)({}),
       Layer.mock(RemoteDelegation.RemoteDelegation)({}),
+      HandoffTestkit.layerUnused,
     ),
   ),
 );
@@ -175,6 +179,8 @@ it.effect("registers PR agent tools behind the pull-requests capability", () =>
             Layer.mock(ProjectService.ProjectService)({}),
             Layer.mock(PullRequestService.PullRequestService)({}),
             Layer.mock(GitManager.GitManager)({}),
+            Layer.mock(TaskFolders.TaskFolders)({}),
+            NodeServices.layer,
           ),
         ),
       ),

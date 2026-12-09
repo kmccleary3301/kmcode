@@ -123,6 +123,7 @@ type WatchEndReason =
   | "unreadable"
   | "comment-limit"
   | "settled"
+  | "moved"
   | "subagent"
   | "stopped";
 
@@ -437,11 +438,13 @@ export const make = Effect.gen(function* () {
     // cannot start one; a watch left from before those rules ends here.
     link.snapshot?.state === "merged"
       ? "merged"
-      : thread.settledOverride === "settled" || thread.settledAt !== null
-        ? "settled"
-        : thread.lineage.relationshipToParent === "subagent"
-          ? "subagent"
-          : undefined;
+      : thread.handoff?.state === "departed"
+        ? "moved"
+        : thread.settledOverride === "settled" || thread.settledAt !== null
+          ? "settled"
+          : thread.lineage.relationshipToParent === "subagent"
+            ? "subagent"
+            : undefined;
 
   /**
    * Runs one thread's step for each thread in a group, so one refusal does not skip the rest.
@@ -617,6 +620,8 @@ export const make = Effect.gen(function* () {
         ending.push([target, reason]);
         continue;
       }
+      // The watch must survive a failed handoff, but it cannot wake the source during the move.
+      if (target.thread.handoff?.state === "departing") continue;
       // Grouped per project too: each project reads through its own checkout, so one that cannot
       // read the pull request must not end another project's watches.
       const key = `${target.thread.projectId} ${threadPullRequestKeyOf(target.link)}`;

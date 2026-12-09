@@ -1198,4 +1198,39 @@ describe("PullRequestSyncReactor", () => {
       }),
     ),
   );
+
+  it.effect("syncs the host PR url when it differs from the stored link url", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const hostUrl = "https://git.example.com/subpath/acme/app/-/merge_requests/7";
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("t-url", {
+              pullRequests: [
+                makeLink(
+                  7,
+                  {},
+                  {
+                    host: "git.example.com",
+                    repository: "acme/app",
+                    url: "https://git.example.com/acme/app/-/merge_requests/7",
+                  },
+                ),
+              ],
+            }),
+          ]),
+          summary: (ref) => Effect.succeed(makeSummary(ref, { url: hostUrl })),
+        });
+        yield* Effect.gen(function* () {
+          yield* startAndSweep(fixture);
+          const syncs = yield* Ref.get(fixture.syncCommands);
+          assert.deepStrictEqual(
+            syncs.map((command) => [command.number, command.url]),
+            [[7, hostUrl]],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+      }),
+    ),
+  );
 });

@@ -69,6 +69,7 @@ export function QueuedRunsControl({
   >;
   /** The saved queue entry stays visible while its draft is edited in the composer. */
   readonly editingRunId: RunId | null;
+  readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
   readonly onCancelEdit: () => void;
@@ -204,7 +205,13 @@ export function QueuedRunsControl({
 
   const steerInFlightRef = useRef(false);
   const steer = async (queuedRunId: RunId) => {
-    if (activeRun === null || !workflow?.canPromoteToSteer || steerInFlightRef.current) return;
+    if (
+      props.workspaceMissing ||
+      activeRun === null ||
+      !workflow?.canPromoteToSteer ||
+      steerInFlightRef.current
+    )
+      return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     try {
@@ -221,7 +228,7 @@ export function QueuedRunsControl({
   // With no active run there is nothing to steer: Stop holds the queue, so
   // sending means moving this message to the front and releasing the queue.
   const sendNow = async (queuedRunId: RunId) => {
-    if (activeRun !== null || busyRunId !== null) return;
+    if (props.workspaceMissing || activeRun !== null || busyRunId !== null) return;
     const first = queued[0];
     if (first === undefined) return;
     setBusyRunId(queuedRunId);
@@ -245,6 +252,7 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
+      if (props.workspaceMissing) return false;
       if (!next) return optimisticQueued.length > 0;
       // Keep the chord whenever a queued head exists, even if blocked or being edited,
       // so it cannot fall through to submit the composer draft or insert a line break.
@@ -523,7 +531,11 @@ export function QueuedRunsControl({
                               <Button
                                 size="xs"
                                 variant="ghost-muted"
-                                disabled={item.runId === null || busyRunId !== null}
+                                disabled={
+                                  props.workspaceMissing ||
+                                  item.runId === null ||
+                                  busyRunId !== null
+                                }
                                 onClick={() => {
                                   if (item.runId !== null) {
                                     void sendNow(item.runId);
@@ -564,6 +576,7 @@ export function QueuedRunsControl({
                                 size="xs"
                                 variant="ghost-muted"
                                 disabled={
+                                  props.workspaceMissing ||
                                   item.runId === null ||
                                   busyRunId !== null ||
                                   !workflow?.canPromoteToSteer

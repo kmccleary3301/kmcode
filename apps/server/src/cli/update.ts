@@ -29,10 +29,13 @@ import packageJson from "../../package.json" with { type: "json" };
 import * as BootService from "../cloud/bootService.ts";
 import {
   ensurePinnedRuntimeInstalled,
+  launcherOwnsVersionsDir,
   pinnedRuntimeCommand,
   PinnedRuntimeInstallError,
   pinnedRuntimePaths,
 } from "../cloud/pinnedRuntime.ts";
+
+export { launcherOwnsVersionsDir };
 import { compareExactServiceVersions, isExactServiceVersion } from "../cloud/serviceProtocol.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
@@ -95,22 +98,13 @@ const resolveNewestVersion = Effect.fn("cli.update.resolve_newest")(function* (
   return yield* new CliUpdateError({ reason: `No published ${channel} release was found.` });
 });
 
-/** Whether a launcher target lives inside `<baseDir>/runtime/versions`. */
-export function launcherOwnsVersionsDir(
-  path: Path.Path,
-  versionsDir: string,
-  candidate: string,
-): boolean {
-  const relative = path.relative(versionsDir, path.resolve(candidate));
-  return relative.length > 0 && !relative.startsWith("..") && !path.isAbsolute(relative);
-}
-
 /**
- * The launcher the install scripts leave behind: a symlink at `<bin>/t3` on
- * POSIX, a `t3.cmd` shim on Windows. `t3 update` repoints it so the next `t3`
- * invocation is the new version. Only a launcher that already points into
- * this home's `runtime/versions` tree is touched; a plain copy of the
- * executable, or a launcher for some other install, is left alone.
+ * The launchers the install scripts leave behind: symlinks at `<bin>/t3` on
+ * POSIX, `t3.cmd` shims on Windows. `t3 update` repoints every one that runs
+ * the old runtime so the next `t3` invocation is the new version. Only a
+ * launcher that already points into this home's `runtime/versions` tree is
+ * touched; a plain copy of the executable, or a launcher for some other
+ * install, is left alone.
  */
 export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function* (input: {
   /** Path the current process was started through, if known. */
@@ -122,43 +116,94 @@ export const repointLauncher = Effect.fn("cli.update.repoint_launcher")(function
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcessPlatform;
+  const environment = yield* HostProcessEnvironment;
   if (input.launchedAs === undefined) return Option.none<string>();
+  const realVersionsDir = yield* fs
+    .realPath(input.versionsDir)
+    .pipe(Effect.orElseSucceed(() => path.resolve(input.versionsDir)));
   const ownsTarget = (candidate: string) =>
-    launcherOwnsVersionsDir(path, input.versionsDir, candidate);
+    fs.realPath(candidate).pipe(
+      Effect.orElseSucceed(() => path.resolve(candidate)),
+      Effect.map(
+        (realCandidate) =>
+          launcherOwnsVersionsDir(path, input.versionsDir, candidate) ||
+          launcherOwnsVersionsDir(path, realVersionsDir, realCandidate),
+      ),
+    );
 
   if (platform === "win32") {
     // The shim runs the executable by absolute path, so the executable sees
-    // itself as argv0; the shim is the `t3.cmd` next to it only when launched
-    // from an install script's bin directory. Find it by searching the
-    // directories that would resolve `t3` on this shell's PATH.
-    const shimPath = yield* findWindowsShim(input.launchedAs);
-    if (shimPath === undefined) return Option.none<string>();
-    const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
-    const quoted = Option.isSome(current) ? /^"([^"]+)"/m.exec(current.value)?.[1] : undefined;
-    if (quoted === undefined || !ownsTarget(quoted)) return Option.none<string>();
-    yield* fs
-      .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
-      .pipe(
-        Effect.mapError(
-          () => new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
-        ),
-      );
-    return Option.some(shimPath);
+    // itself as argv0; locate every matching `t3.cmd` shim on PATH / install dir.
+    const shims = yield* findWindowsShims(input.launchedAs);
+    const updated: Array<string> = [];
+    for (const shimPath of shims) {
+      const current = yield* fs.readFileString(shimPath).pipe(Effect.option);
+      const quoted = Option.isSome(current) ? /^"([^"]+)"/m.exec(current.value)?.[1] : undefined;
+      if (quoted === undefined || !(yield* ownsTarget(quoted))) continue;
+      yield* fs
+        .writeFileString(shimPath, `@echo off\r\n"${input.targetEntryPath}" %*`)
+        .pipe(
+          Effect.mapError(
+            () =>
+              new CliUpdateError({ reason: `Could not rewrite the t3 launcher at ${shimPath}.` }),
+          ),
+        );
+      updated.push(shimPath);
+    }
+    return Option.fromNullishOr(updated[0]);
   }
 
-  const linkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
-  if (Option.isNone(linkTarget)) return Option.none<string>();
-  const resolvedTarget = path.resolve(path.dirname(input.launchedAs), linkTarget.value);
-  if (!ownsTarget(resolvedTarget)) return Option.none<string>();
-  const tempLink = `${input.launchedAs}.${process.pid}.tmp`;
-  yield* fs.symlink(input.targetEntryPath, tempLink).pipe(
-    Effect.andThen(fs.rename(tempLink, input.launchedAs)),
-    Effect.mapError(
-      () =>
-        new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${input.launchedAs}.` }),
-    ),
-  );
-  return Option.some(input.launchedAs);
+  const launchedLinkTarget = yield* fs.readLink(input.launchedAs).pipe(Effect.option);
+  const launchedExecutable = yield* fs
+    .realPath(
+      Option.isSome(launchedLinkTarget)
+        ? path.resolve(path.dirname(input.launchedAs), launchedLinkTarget.value)
+        : input.launchedAs,
+    )
+    .pipe(Effect.orElseSucceed(() => undefined));
+
+  const candidateLaunchers: Array<string> = [input.launchedAs];
+  const installBinDir = environment["T3CODE_INSTALL_BIN_DIR"]?.trim();
+  const homeDir = environment["HOME"]?.trim();
+  const searchDirs = [
+    ...(installBinDir ? [path.resolve(installBinDir)] : []),
+    ...(homeDir ? [path.join(homeDir, ".local", "bin")] : []),
+    ...(environment["PATH"] ?? "").split(":").filter((dir) => path.isAbsolute(dir)),
+  ];
+  for (const dir of searchDirs) {
+    candidateLaunchers.push(path.join(dir, "t3"));
+  }
+
+  const launchers: Array<string> = [];
+  const seen = new Set<string>();
+  for (const candidate of candidateLaunchers) {
+    const resolvedCandidate = path.resolve(candidate);
+    if (seen.has(resolvedCandidate)) continue;
+    const linkTarget = yield* fs.readLink(candidate).pipe(Effect.option);
+    if (Option.isNone(linkTarget)) continue;
+    const resolvedTarget = path.resolve(path.dirname(candidate), linkTarget.value);
+    if (!(yield* ownsTarget(resolvedTarget))) continue;
+    if (candidate !== input.launchedAs) {
+      if (launchedExecutable === undefined) continue;
+      const candidateExecutable = yield* fs
+        .realPath(resolvedTarget)
+        .pipe(Effect.orElseSucceed(() => undefined));
+      if (candidateExecutable !== launchedExecutable) continue;
+    }
+    seen.add(resolvedCandidate);
+    launchers.push(candidate);
+  }
+
+  for (const launcher of launchers) {
+    const tempLink = `${launcher}.${process.pid}.tmp`;
+    yield* fs.symlink(input.targetEntryPath, tempLink).pipe(
+      Effect.andThen(fs.rename(tempLink, launcher)),
+      Effect.mapError(
+        () => new CliUpdateError({ reason: `Could not repoint the t3 launcher at ${launcher}.` }),
+      ),
+    );
+  }
+  return Option.fromNullishOr(launchers[0]);
 });
 
 /**
@@ -193,7 +238,7 @@ export const resolveLauncherPath = Effect.gen(function* () {
  * only ever sees its own path. Walk PATH for a `t3.cmd` whose target is the
  * running executable; that is the launcher the install script wrote.
  */
-export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(function* (
+const findWindowsShims = Effect.fn("cli.update.find_windows_shims")(function* (
   executablePath: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -203,8 +248,12 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
     ...(environment["T3CODE_INSTALL_BIN_DIR"] ? [environment["T3CODE_INSTALL_BIN_DIR"]] : []),
     ...(environment["PATH"] ?? environment["Path"] ?? "").split(";"),
   ].filter((entry) => entry.trim().length > 0);
+  const shims: Array<string> = [];
+  const seen = new Set<string>();
   for (const directory of candidates) {
     const shimPath = path.join(directory, "t3.cmd");
+    const key = path.resolve(shimPath).toLowerCase();
+    if (seen.has(key)) continue;
     const contents = yield* fs.readFileString(shimPath).pipe(Effect.option);
     if (Option.isNone(contents)) continue;
     const target = /^"([^"]+)"/m.exec(contents.value)?.[1];
@@ -212,11 +261,16 @@ export const findWindowsShim = Effect.fn("cli.update.find_windows_shim")(functio
       target !== undefined &&
       path.resolve(target).toLowerCase() === path.resolve(executablePath).toLowerCase()
     ) {
-      return shimPath;
+      seen.add(key);
+      shims.push(shimPath);
     }
   }
-  return undefined;
+  return shims;
 });
+
+/** The first of {@link findWindowsShims}: the shim a user most likely ran. */
+export const findWindowsShim = (executablePath: string) =>
+  findWindowsShims(executablePath).pipe(Effect.map((shims) => shims[0]));
 
 const updateFlags = {
   ...projectLocationFlags,

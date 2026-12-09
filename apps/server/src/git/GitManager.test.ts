@@ -4302,6 +4302,34 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           "gitlab",
         ),
       ).toBe("group/maria/project");
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "https://dev.azure.com/Acme/My Project/_git/My Repo",
+        ),
+      ).toBe("Acme/My Project/_git/My Repo");
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "git@ssh.dev.azure.com:v3/Acme/My Project/My Repo",
+        ),
+      ).toBe("v3/Acme/My Project/My Repo");
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "ssh://git@git.example.test/Team Repos/My App.git",
+        ),
+      ).toBe("Team Repos/My App");
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl("https://dev azure.com/Acme/Repo"),
+      ).toBeNull();
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "https://dev.azure.com/Acme/My\tProject/_git/My Repo",
+        ),
+      ).toBeNull();
+      expect(
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "https://dev.azure.com/Acme/ /My Repo",
+        ),
+      ).toBeNull();
     }),
   );
 

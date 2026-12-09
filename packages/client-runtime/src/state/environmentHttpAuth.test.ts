@@ -16,23 +16,32 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as Tracer from "effect/Tracer";
 import { TestClock } from "effect/testing";
 import type { HttpClient } from "effect/http";
 
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
+  AVAILABLE_CONNECTION_STATE,
   ConnectionTransientError,
   RelayConnectionTarget,
   type PreparedConnection,
   type PreparedHttpAuthorization,
 } from "../connection/model.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type * as RpcSession from "../rpc/session.ts";
 import * as ManagedRelay from "../relay/managedRelay.ts";
 import { type RemoteEnvironmentRequestError } from "../rpc/http.ts";
 import * as RpcHttp from "../rpc/http.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
-import { withOrchestrationProtocolHeader } from "./environmentHttpAuth.ts";
+import {
+  executeAuthenticatedEnvironmentHttpRequest,
+  withOrchestrationProtocolHeader,
+} from "./environmentHttpAuth.ts";
 import { fetchEnvironmentSessionState } from "./session.ts";
 import { fetchEnvironmentShellSnapshot } from "./shellSnapshotHttp.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -683,6 +692,107 @@ describe("relay request tracing", () => {
       });
       expect(productSpans.map((span) => span.name)).not.toContain("mobile.screen.local");
     }),
+  );
+
+  it.effect(
+    "checks the live HTTP origin on transport failure and timeout, not on HTTP error responses or stalled DPoP renewal",
+    () =>
+      Effect.gen(function* () {
+        const checks = yield* Ref.make(0);
+        const prepared: PreparedConnection = {
+          ...PREPARED,
+          httpAuthorization: { _tag: "Bearer", token: "bearer-token" },
+        };
+        const preparedRef = yield* SubscriptionRef.make(Option.some(prepared));
+        const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          target: PREPARED.target,
+          state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+          session: yield* SubscriptionRef.make<Option.Option<RpcSession.RpcSession>>(Option.none()),
+          prepared: preparedRef,
+          connect: Effect.void,
+          disconnect: Effect.void,
+          retryNow: Effect.void,
+          checkHttpOrigin: Ref.update(checks, (count) => count + 1),
+        });
+        const runSession = (respond: () => Response | Promise<Response>) =>
+          fetchEnvironmentSessionState({
+            prepared,
+            signer: Option.none(),
+            timeoutMs: 1_000,
+          }).pipe(
+            Effect.provide(RpcHttp.layerRemoteHttpClient(async () => respond())),
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.flip,
+          );
+
+        // An HTTP 500 proves the origin answered: do not trigger failover.
+        yield* runSession(() => Response.json({ message: "boom" }, { status: 500 }));
+        expect(yield* Ref.get(checks)).toBe(0);
+
+        // A network/DNS transport failure triggers an HTTP origin check.
+        yield* runSession(() => Promise.reject(new TypeError("Failed to fetch")));
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        // A stalled DPoP renewal hitting the outer timeout never reached the environment origin.
+        const renewalHarness = makeHarness(() => Response.json(SESSION));
+        const stalledAuthorization =
+          RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+            ...renewalHarness.remoteAuthorization,
+            authorizeDpopHttp: () => Effect.never,
+          });
+        const dpopPreparedRef = yield* SubscriptionRef.make(Option.some(PREPARED));
+        const dpopSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          ...supervisor,
+          prepared: dpopPreparedRef,
+        });
+        const renewalFiber = yield* fetchEnvironmentSessionState({
+          prepared: PREPARED,
+          signer: renewalHarness.input.signer,
+          remoteAuthorization: Option.some(stalledAuthorization),
+          timeoutMs: 1_000,
+        }).pipe(
+          Effect.provide(renewalHarness.httpLayer),
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, dpopSupervisor),
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const renewalTimeout = yield* Fiber.join(renewalFiber);
+        expect(renewalTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        expect(renewalHarness.calls).toEqual([]);
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        // A blocked registry lease lock must not delay the caller's timeout, and the detached lookup is bounded.
+        const lookupStarted = yield* Deferred.make<void>();
+        const lookupInterrupted = yield* Deferred.make<void>();
+        const blockedRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+          run: () =>
+            Deferred.succeed(lookupStarted, undefined).pipe(
+              Effect.andThen(Effect.never),
+              Effect.onInterrupt(() => Deferred.succeed(lookupInterrupted, undefined)),
+            ),
+        } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+        const blockedTimeoutFiber = yield* executeAuthenticatedEnvironmentHttpRequest({
+          prepared,
+          signer: Option.none(),
+          method: "GET",
+          url: (httpBaseUrl) => `${httpBaseUrl}/api/auth/session`,
+          timeoutMs: 1_000,
+          group: "auth",
+          request: ({ client, headers }) => client.session({ headers }),
+        }).pipe(
+          Effect.provide(RpcHttp.layerRemoteHttpClient(() => new Promise<Response>(() => {}))),
+          Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, blockedRegistry),
+          Effect.flip,
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const blockedTimeout = yield* Fiber.join(blockedTimeoutFiber);
+        expect(blockedTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        yield* Deferred.await(lookupStarted);
+        yield* TestClock.adjust("5 seconds");
+        yield* Deferred.await(lookupInterrupted);
+      }).pipe(Effect.provide(TestClock.layer())),
   );
 });
 

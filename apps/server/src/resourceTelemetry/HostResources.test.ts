@@ -1,6 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ThreadId } from "@t3tools/contracts";
+import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import { ChildProcessSpawner } from "effect/process";
 
+import * as Config from "../config.ts";
 import * as HostResources from "./HostResources.ts";
 
 const sample = (
@@ -19,6 +25,33 @@ const sample = (
   diskTotalBytes: null,
   ...overrides,
 });
+
+const GiB = 1024 ** 3;
+
+function linuxHostLayer(
+  files: Readonly<Record<string, string>>,
+  existingPaths: ReadonlySet<string> = new Set(),
+) {
+  return HostResources.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        Layer.succeed(HostProcessPlatform, "linux"),
+        FileSystem.layerNoop({
+          readFileString: (path) =>
+            Object.hasOwn(files, path)
+              ? Effect.succeed(files[path]!)
+              : Effect.fail(new Error(`ENOENT: ${path}`) as never),
+          exists: (path) => Effect.succeed(existingPaths.has(path) || Object.hasOwn(files, path)),
+        }),
+        Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({}),
+        Layer.succeed(Config.ServerConfig, {
+          baseDir: "/tmp/t3-host-resources-test",
+          worktreesDir: "/tmp/t3-host-resources-test/worktrees",
+        } as Config.ServerConfig["Service"]),
+      ),
+    ),
+  );
+}
 
 describe("host resource pressure", () => {
   it("parses PSI averages and ignores missing or malformed values", () => {
@@ -83,6 +116,70 @@ describe("host resource pressure", () => {
     expect(rounded).toBeGreaterThanOrEqual(50_000_000_000);
     expect(rounded).toBeLessThan(100_000_000_000);
   });
+
+  it("skips the server leaf cgroup when a sibling agents leaf exists", () => {
+    const unit = "/sys/fs/cgroup/user.slice/t3-server.service";
+    expect(HostResources.capacityCgroupPaths(`${unit}/server`, true)).toEqual([
+      unit,
+      "/sys/fs/cgroup/user.slice",
+      "/sys/fs/cgroup",
+    ]);
+    expect(HostResources.capacityCgroupPaths(`${unit}/server`, false)).toEqual([
+      `${unit}/server`,
+      unit,
+      "/sys/fs/cgroup/user.slice",
+      "/sys/fs/cgroup",
+    ]);
+  });
+
+  it.live(
+    "keeps host memory when agents run in a sibling agents leaf beside a capped server leaf",
+    () => {
+      const unit = "/sys/fs/cgroup/user.slice/t3-server.service";
+      return Effect.gen(function* () {
+        const snapshot = yield* (yield* HostResources.HostResources).read;
+        expect(snapshot.totalMemoryBytes).toBe(4 * GiB);
+        expect(snapshot.availableMemoryBytes).toBe(2 * GiB);
+      }).pipe(
+        Effect.provide(
+          linuxHostLayer(
+            {
+              "/proc/self/cgroup": "0::/user.slice/t3-server.service/server\n",
+              "/proc/meminfo": `MemTotal:       ${4 * 1024 * 1024} kB\nMemAvailable:   ${2 * 1024 * 1024} kB\n`,
+              [`${unit}/server/memory.max`]: `${GiB}\n`,
+              [`${unit}/server/memory.current`]: `${512 * 1024 ** 2}\n`,
+              [`${unit}/memory.max`]: "max\n",
+              "/sys/fs/cgroup/user.slice/memory.max": "max\n",
+              "/sys/fs/cgroup/memory.max": "max\n",
+            },
+            new Set([`${unit}/agents`]),
+          ),
+        ),
+      );
+    },
+  );
+
+  it.live("grades a container's own cgroup memory pressure instead of host PSI", () =>
+    Effect.gen(function* () {
+      const pressure = yield* (yield* HostResources.HostResources).readPressure;
+      expect(pressure.memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHostLayer({
+          "/proc/self/cgroup": "0::/\n",
+          "/proc/meminfo": `MemTotal:       ${192 * 1024 * 1024} kB\nMemAvailable:   ${174 * 1024 * 1024} kB\n`,
+          "/proc/pressure/memory": "some avg10=4.70 avg60=4.00\nfull avg10=2.80 avg60=2.40\n",
+          "/proc/pressure/cpu": "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          "/proc/pressure/io": "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          "/sys/fs/cgroup/memory.pressure":
+            "some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n",
+          "/sys/fs/cgroup/memory.max": `${192 * GiB}\n`,
+          "/sys/fs/cgroup/memory.current": `${18 * GiB}\n`,
+        }),
+      ),
+    ),
+  );
+
   it("attributes tracked processes and parses Linux proc and cgroup counters", () => {
     const fields = Array.from({ length: 20 }, () => "0");
     fields[1] = "7";

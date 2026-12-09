@@ -253,6 +253,44 @@ export type PullRequestHandoffDetail = Pick<
  */
 const lastHandoffPromptByDraft = new Map<DraftId, string>();
 
+type CancelableCheckoutResult<T> = T | { readonly _tag: "Cancelled" };
+
+/**
+ * Awaits a pull request checkout while honoring toast dismissal. A worktree checkout resolves as
+ * Cancelled immediately on abort so the draft is freed without waiting for the server; a local
+ * checkout still waits for the server because it moves the project's own branch ref.
+ */
+export function awaitCancelableCheckout<T>(
+  mode: "worktree" | "local",
+  checkout: Promise<T>,
+  signal?: AbortSignal,
+): Promise<CancelableCheckoutResult<T>> {
+  return new Promise<CancelableCheckoutResult<T>>((resolve, reject) => {
+    const onAbort = () => resolve({ _tag: "Cancelled" });
+    if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
+    checkout
+      .then(
+        (prepared) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (signal?.aborted) {
+            resolve({ _tag: "Cancelled" });
+            return;
+          }
+          resolve(prepared);
+        },
+        (error) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (signal?.aborted) {
+            resolve({ _tag: "Cancelled" });
+            return;
+          }
+          reject(error);
+        },
+      )
+      .catch(reject);
+  });
+}
+
 /**
  * The hand-offs from a pull request into a thread: a question that needs nothing checked out, and
  * a task that needs the branch under the agent's feet first. One `handoff` key holds them all to
@@ -359,12 +397,17 @@ export function usePullRequestHandoffs({
   ) => {
     if (!detail || handoff !== null) return;
     setHandoff(kind);
+    // Dismissing the loading toast cancels the handoff before it touches a draft.
+    const cancel = new AbortController();
+    const onDismiss = () => cancel.abort();
     // The menu closes on the press and takes its "Preparing..." label with it, so this is the
     // only thing answering for the checkout. It carries no timeout of its own: a loading toast
     // never expires, and an explicit one would survive the update and pin the result on screen.
     const toastId = toastManager.add({
       type: "loading",
       title: "Preparing the pull request checkout...",
+      onClose: onDismiss,
+      data: { onClose: onDismiss },
     });
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
     // The thread is opened before the checkout rather than after it, because the project's setup
@@ -374,6 +417,10 @@ export function usePullRequestHandoffs({
       (session) => session,
       () => null,
     );
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
     if (opened === null) {
       setHandoff(null);
       // Without a thread there is nowhere for the checkout to belong: its setup script would not
@@ -386,11 +433,21 @@ export function usePullRequestHandoffs({
       });
       return;
     }
-    const prepared = await prepareThread.run({
+    const checkout = prepareThread.run({
       reference: detail.url,
       mode,
       threadId: opened.threadId,
     });
+    const prepared = await awaitCancelableCheckout(mode, checkout, cancel.signal);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
+      return;
+    }
     if (prepared._tag === "Failure") {
       setHandoff(null);
       // The server says what to do about it — that the branch is already checked out in the main
@@ -414,6 +471,10 @@ export function usePullRequestHandoffs({
       (session) => session !== null,
       () => false,
     );
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
     if (!pointed) {
       setHandoff(null);
       // The checkout is on disk; only the thread failed to move onto it. Writing the task now

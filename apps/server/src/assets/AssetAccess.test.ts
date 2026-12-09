@@ -204,6 +204,59 @@ describe("AssetAccess", () => {
     );
   });
 
+  it.effect("forwards conditional headers and passes through 304 for GitHub media", () => {
+    const receivedHeaders: Array<Record<string, string | undefined>> = [];
+    return Effect.gen(function* () {
+      const asset = {
+        url: "https://raw.githubusercontent.com/owner/repo/main/shot.png",
+        cwd: "/repo",
+        expiresAt: Number.MAX_SAFE_INTEGER,
+      };
+      const response = yield* githubMediaResponse(asset, {
+        "if-none-match": 'W/"gh-1"',
+        "if-modified-since": "Mon, 01 Dec 2026 00:00:00 GMT",
+      });
+      expect(response.status).toBe(304);
+      expect(response.headers.etag).toBe('W/"gh-1"');
+      expect(response.headers["last-modified"]).toBe("Mon, 01 Dec 2026 00:00:00 GMT");
+      expect(response.headers["cache-control"]).toMatch(/^private, max-age=/);
+      expect(receivedHeaders).toEqual([
+        {
+          "if-none-match": 'W/"gh-1"',
+          "if-modified-since": "Mon, 01 Dec 2026 00:00:00 GMT",
+        },
+      ]);
+    }).pipe(
+      Effect.provide(
+        Layer.mock(GitHubCredentials.GitHubCredentials)({
+          get: (host) => Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+        }),
+      ),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make((request) => {
+          receivedHeaders.push({
+            "if-none-match": request.headers["if-none-match"],
+            "if-modified-since": request.headers["if-modified-since"],
+          });
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              new Response(null, {
+                status: 304,
+                headers: {
+                  etag: 'W/"gh-1"',
+                  "last-modified": "Mon, 01 Dec 2026 00:00:00 GMT",
+                },
+              }),
+            ),
+          );
+        }),
+      ),
+      Effect.scoped,
+    );
+  });
+
   it.effect("serves an image a tool returned inline from the stored item", () =>
     Effect.gen(function* () {
       const resource = {

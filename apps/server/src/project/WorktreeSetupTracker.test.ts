@@ -223,4 +223,17 @@ describe("WorktreeSetupTracker", () => {
       expect(Schema.is(WorktreeSetupSnapshot)(snapshot)).toBe(true);
     }),
   );
+
+  it("cutGraphemes keeps flags, joined emoji, and combining marks intact", () => {
+    // Regional indicator flag (4 UTF-16 units)
+    expect(WorktreeSetupTracker.cutGraphemes("abc🇺🇸def", 5)).toBe("abc");
+    expect(WorktreeSetupTracker.cutGraphemes("abc🇺🇸def", 7)).toBe("abc🇺🇸");
+    // ZWJ emoji sequence
+    const family = "👨‍👩‍👧‍👦";
+    expect(WorktreeSetupTracker.cutGraphemes(`a${family}b`, 5)).toBe("a");
+    expect(WorktreeSetupTracker.cutGraphemes(`a${family}b`, 1 + family.length)).toBe(`a${family}`);
+    // Combining mark (Myanmar dependent vowel sign ါ U+102B)
+    expect(WorktreeSetupTracker.cutGraphemes("abကါc", 3)).toBe("ab");
+    expect(WorktreeSetupTracker.cutGraphemes("abကါc", 4)).toBe("abကါ");
+  });
 });

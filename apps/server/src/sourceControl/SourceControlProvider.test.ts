@@ -17,3 +17,14 @@ it("normalizes control characters and bounds error transport values", () => {
     `owner/repo ${"x".repeat(245)}`,
   );
 });
+
+it("keeps clipped repository error details valid Unicode across surrogate boundaries", () => {
+  const straddling = `team/${"a".repeat(250)}🚀`;
+  const clipped = transportSafeSourceControlErrorValue(straddling);
+  assert.strictEqual(clipped, `team/${"a".repeat(250)}`);
+  assert.isTrue(clipped.isWellFormed());
+
+  const exactFit = `team/${"a".repeat(249)}🚀`;
+  assert.strictEqual(transportSafeSourceControlErrorValue(exactFit), exactFit);
+  assert.strictEqual(transportSafeSourceControlErrorValue(`${exactFit}x`), exactFit);
+});

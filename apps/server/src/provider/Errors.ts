@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import type { ProviderNativeSessionError } from "@t3tools/contracts";
+import { missingWorkspaceMessage, type ProviderNativeSessionError } from "@t3tools/contracts";
 
 /**
  * ProviderInstanceNotFoundError - Lookup against the instance registry failed.
@@ -53,6 +53,6 @@ export class ProviderWorkspaceMissingError extends Schema.TaggedError<ProviderWo
   },
 ) {
   override get message(): string {
-    return `This thread's workspace folder no longer exists or is not a directory: ${this.cwd}. Restore the folder at this path before retrying.`;
+    return missingWorkspaceMessage(this.cwd);
   }
 }

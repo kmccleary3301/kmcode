@@ -20,6 +20,7 @@ import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload"
 import { cn } from "~/lib/utils";
 import { useShortcutModifierState } from "~/shortcutModifierState";
 import { useProjects, useServerConfigs, useThreadShell } from "~/state/entities";
+import { useSharedPullRequestSummary } from "~/state/pullRequests";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
@@ -45,6 +46,7 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { linkedPullRequestRowDetails } from "./pullRequestList.logic";
 import { PullRequestSpeedActions } from "./PullRequestSpeedActions";
 
 const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
@@ -103,12 +105,26 @@ function LinkRow({
   );
   const { link, depth, stack } = line;
   const snapshot = link.snapshot;
-  const open = snapshot === null || snapshot.state === "open";
+  const reference =
+    projectId !== null
+      ? {
+          projectId,
+          host: link.host,
+          repository: link.repository,
+          number: link.number,
+        }
+      : null;
+  const summary = useSharedPullRequestSummary(threadRef.environmentId, reference, null);
+  const status = summary ?? snapshot;
+  const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
+  const open = status === null || status.state === "open";
+  const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
+    linkedPullRequestRowDetails(summary, snapshot);
   const watching = link.watch !== undefined;
   const actionEntry =
     projectId !== null &&
-    snapshot !== null &&
-    snapshot.state !== "merged" &&
+    status !== null &&
+    status.state !== "merged" &&
     detectSourceControlProviderFromRemoteUrl(link.url)?.kind === "github"
       ? {
           environmentId: threadRef.environmentId,
@@ -116,8 +132,8 @@ function LinkRow({
           host: link.host,
           repository: link.repository,
           number: link.number,
-          state: snapshot.state,
-          isDraft: snapshot.isDraft,
+          state: status.state,
+          isDraft,
           ...(link.stack === null ? {} : { stack: link.stack }),
         }
       : null;
@@ -136,17 +152,17 @@ function LinkRow({
       style={{ paddingLeft: `${0.5 + Math.min(depth, 3) * 1.25}rem` }}
     >
       {depth > 0 ? <span aria-hidden className="-ml-2 h-6 w-px shrink-0 bg-border/70" /> : null}
-      {snapshot === null ? (
+      {status === null ? (
         <PullRequestGlyph.pullRequest
           aria-label="Waiting for host state"
           className="size-4 shrink-0 text-muted-foreground"
         />
       ) : (
         <PullRequestRowGlyph
-          state={snapshot.state}
-          isDraft={snapshot.isDraft}
-          mergeability={snapshot.mergeability}
-          baseBranch={snapshot.baseBranch}
+          state={status.state}
+          isDraft={isDraft}
+          mergeability={status.mergeability}
+          baseBranch={status.baseBranch}
         />
       )}
       <a
@@ -167,7 +183,7 @@ function LinkRow({
               </TooltipPopup>
             </Tooltip>
           }
-          title={snapshot?.title ?? link.repository}
+          title={status?.title ?? link.repository}
           signals={
             open ? (
               <>
@@ -182,9 +198,9 @@ function LinkRow({
                     </TooltipPopup>
                   </Tooltip>
                 ) : null}
-                {snapshot?.checksState ? <ChecksGlyph state={snapshot.checksState} /> : null}
-                {snapshot?.reviewDecision ? (
-                  <PullRequestReviewDecisionGlyph decision={snapshot.reviewDecision} />
+                {checksState ? <ChecksGlyph state={checksState} /> : null}
+                {reviewDecision ? (
+                  <PullRequestReviewDecisionGlyph decision={reviewDecision} />
                 ) : null}
               </>
             ) : null
@@ -194,8 +210,8 @@ function LinkRow({
           // nothing, so a row without them reads as unknown, not as fine.
           status={
             <PullRequestDiffStat
-              additions={snapshot?.additions ?? 0}
-              deletions={snapshot?.deletions ?? 0}
+              additions={additions}
+              deletions={deletions}
               className="font-mono"
             />
           }
@@ -218,14 +234,14 @@ function LinkRow({
                   </TooltipPopup>
                 </Tooltip>
               ) : null}
-              {snapshot?.author ? (
+              {author ? (
                 <PullRequestRowAuthor
-                  actor={snapshot.author}
+                  actor={author}
                   className="shrink-0"
                   labelClassName="max-w-28"
                 />
               ) : null}
-              {snapshot !== null ? (
+              {status !== null ? (
                 <>
                   {/* Cut in the middle: rows from one owner differ in the repository name at the
                       end, which a tail cut would hide. */}
@@ -235,7 +251,7 @@ function LinkRow({
                     </TooltipTrigger>
                     <TooltipPopup>{link.repository}</TooltipPopup>
                   </Tooltip>
-                  <PullRequestRowBranches head={snapshot.headBranch} base={snapshot.baseBranch} />
+                  <PullRequestRowBranches head={status.headBranch} base={status.baseBranch} />
                 </>
               ) : (
                 <span className="truncate font-mono">
@@ -244,7 +260,7 @@ function LinkRow({
               )}
             </>
           }
-          updatedAt={snapshot?.updatedAt}
+          updatedAt={updatedAt}
         />
       </a>
       {actionEntry !== null ? (

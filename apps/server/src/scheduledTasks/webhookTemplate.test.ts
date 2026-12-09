@@ -167,6 +167,38 @@ describe("renderWebhookPrompt", () => {
     assert.deepEqual(plain.missing, ["body.field"]);
   });
 
+  it("resolves a repeated query or form parameter to its first value everywhere", () => {
+    const rendered = renderWebhookPrompt(
+      "{{query.event}} | {{query}} | {{body.event}}",
+      {
+        ...githubPullRequest,
+        query: "event=push&event=ping",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        bodyText: "event=push&event=ping",
+      },
+      "id",
+    );
+    assert.equal(
+      rendered.prompt,
+      `<webhook-data-id>push</webhook-data-id> | <webhook-data-id>{\n  "event": "push"\n}</webhook-data-id> | <webhook-data-id>push</webhook-data-id>${NOTE}`,
+    );
+
+    const proto = renderWebhookPrompt(
+      "{{query}}|{{body.__proto__}}",
+      {
+        ...githubPullRequest,
+        query: "__proto__=a&__proto__=b",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        bodyText: "__proto__=a",
+      },
+      "id",
+    );
+    assert.equal(
+      proto.prompt,
+      `<webhook-data-id>{\n  "__proto__": "a"\n}</webhook-data-id>|<webhook-data-id>a</webhook-data-id>${NOTE}`,
+    );
+  });
+
   it("redacts credentials in whole-request placeholders but not named ones", () => {
     const request: WebhookRequest = {
       ...githubPullRequest,

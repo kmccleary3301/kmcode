@@ -82,6 +82,7 @@ describe("HtmlRender", () => {
           ...kept.map((src) => `<img src="${src}">`),
           "</body></html>",
         ].join(""),
+        true,
       );
 
       const pngUri = `data:image/png;base64,${Base64.encode(PNG_BYTES)}`;
@@ -112,7 +113,7 @@ describe("HtmlRender", () => {
       ].join("\n");
       yield* fileSystem.writeFileString(svg, source);
 
-      const prepared = yield* htmlRender.prepare(`<img src="${svg}">`);
+      const prepared = yield* htmlRender.prepare(`<img src="${svg}">`, true);
 
       expect(prepared).toContain(`data:image/svg+xml;base64,${Base64.encode(source)}`);
     }).pipe(Effect.provide(layerTest)),
@@ -151,6 +152,7 @@ describe("HtmlRender", () => {
       const error = yield* htmlRender
         .prepare(
           `<img src="${missing}"><img src='${folder}'><img src="C:\\nope\\shot.webp"><img src="${secret}"><img src="${report}"><img src="${config}"><img src="${stalling}"><img src="${unclosed}"><img src="${upper}"><img src="${longer}">`,
+          true,
         )
         .pipe(Effect.flip);
 
@@ -170,6 +172,27 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("refuses local image paths when localImages is false", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-denied-" });
+      const png = path.join(directory, "shot.png");
+      yield* fileSystem.writeFile(png, PNG_BYTES);
+
+      const error = yield* htmlRender.prepare(`<img src="${png}">`, false).pipe(Effect.flip);
+      expect(error).toBeInstanceOf(HtmlRender.HtmlRenderLocalImagesDeniedError);
+      expect(error._tag === "HtmlRenderLocalImagesDeniedError" && error.paths).toEqual([png]);
+
+      const allowed = yield* htmlRender.prepare(
+        `<img src="data:image/png;base64,${Base64.encode(PNG_BYTES)}">`,
+        false,
+      );
+      expect(allowed).toContain("data:image/png;base64,");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("publishes the prepared page as an html thread attachment", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -181,6 +204,7 @@ describe("HtmlRender", () => {
         html: "<p>Quarterly revenue</p>",
         title: "  Revenue  ",
         height: 9_000,
+        localImages: true,
       });
 
       // Without an installed preview browser the page publishes unmeasured.
@@ -219,6 +243,7 @@ describe("HtmlRender", () => {
             html: "<p>x</p>",
             title: "X",
             height: 200,
+            localImages: true,
           })
           .pipe(Effect.forkChild);
         yield* Deferred.await(measuring);
@@ -258,6 +283,7 @@ describe("HtmlRender", () => {
             ].join(""),
             width: 400,
             appearance: "dark",
+            localImages: true,
           });
 
           const png = Buffer.from(preview.png, "base64");
@@ -311,6 +337,7 @@ describe("HtmlRender", () => {
               `<iframe src="${secretUrl}" onload="console.log('frame loaded')"></iframe>`,
               '<script>addEventListener("load", () => console.log("secret:", window.secret ?? "none"));</script>',
             ].join(""),
+            localImages: true,
           });
 
           const texts = preview.consoleMessages.map((message) => message.text);
@@ -371,6 +398,7 @@ describe("HtmlRender", () => {
               `} catch {}`,
               `window.open("${origin}/popup"); location.href = "${origin}/navigate";</script>`,
             ].join(""),
+            localImages: true,
           });
         }).pipe(Effect.provide(layerHtmlRender(executable)));
         expect(requests).toEqual([]);
@@ -393,6 +421,7 @@ describe("HtmlRender", () => {
             html: '<div id="chart"></div><script>document.getElementById("chart").style.height = innerWidth / 2 + "px";</script>',
             title: "Chart",
             height: 600,
+            localImages: true,
           });
 
           expect(reference.heights).toEqual(
@@ -440,7 +469,7 @@ fs.createReadStream(null, { fd: 3 }).on("end", quit).on("data", (chunk) => {
         );
 
         yield* HtmlRender.HtmlRender.use((htmlRender) =>
-          htmlRender.preview({ html: "<p>x</p>" }),
+          htmlRender.preview({ html: "<p>x</p>", localImages: true }),
         ).pipe(Effect.provide(layerHtmlRender(executable)));
 
         const exitedBy = yield* fileSystem.readFileString(exitRecord).pipe(Effect.option);

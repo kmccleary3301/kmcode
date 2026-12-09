@@ -581,4 +581,56 @@ describe("VcsProcess.run", () => {
       expect(error).toBeInstanceOf(VcsProcessTimeoutError);
     }).pipe(provideLive),
   );
+
+  it.effect("background non-git calls do not block foreground non-git reads", () =>
+    Effect.gen(function* () {
+      const gate = yield* Deferred.make<void>();
+      const started = yield* Queue.unbounded<string>();
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: (input) =>
+              Effect.gen(function* () {
+                const label = input.args[0] ?? "unknown";
+                yield* Queue.offer(started, label);
+                if (label.startsWith("bg-")) {
+                  yield* Deferred.await(gate);
+                }
+                return {
+                  stdout: "",
+                  stderr: "",
+                  code: ChildProcessSpawner.ExitCode(0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+
+      const bgFibers = yield* Effect.forEach(["bg-1", "bg-2", "bg-3", "bg-4"], (label) =>
+        service
+          .run({ ...baseInput, command: "glab", args: [label] })
+          .pipe(Effect.provideService(VcsProcess.Background, true), Effect.forkScoped),
+      );
+      // Background pool holds 3 permits.
+      const startedBg = yield* Queue.takeN(started, 3);
+      expect(startedBg).toHaveLength(3);
+
+      // Foreground non-git reads still have all 4 foreground permits free.
+      const fgFibers = yield* Effect.forEach(["fg-1", "fg-2", "fg-3", "fg-4"], (label) =>
+        service.run({ ...baseInput, command: "glab", args: [label] }).pipe(Effect.forkScoped),
+      );
+      const startedFg = yield* Queue.takeN(started, 4);
+      expect([...startedFg].toSorted()).toEqual(["fg-1", "fg-2", "fg-3", "fg-4"]);
+
+      yield* Deferred.succeed(gate, undefined);
+      yield* Effect.forEach(fgFibers, Fiber.join);
+      yield* Effect.forEach(bgFibers, Fiber.join);
+    }),
+  );
 });

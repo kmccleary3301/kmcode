@@ -36,6 +36,7 @@ import { ThreadTitleRegeneration } from "./threadTitle.ts";
 import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
+  ThreadGroup,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -373,6 +374,7 @@ export const OrchestratorMcpThreadListItem = Schema.Struct({
   snoozed: Schema.Boolean,
   /** When a snoozed thread wakes; null when it is not snoozed. */
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  group: Schema.optional(ThreadGroup),
   parentThreadId: Schema.NullOr(ThreadId),
   relationshipToParent: Schema.NullOr(Schema.Literals(["fork", "subagent"])),
   itemCount: NonNegativeInt,
@@ -438,6 +440,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
   snoozed: Schema.Boolean,
   /** When a snoozed thread wakes; null when it is not snoozed. */
   snoozedUntil: Schema.NullOr(IsoDateTime),
+  group: Schema.optional(ThreadGroup),
   createdAt: IsoDateTime,
   updatedAt: IsoDateTime,
 });
@@ -641,6 +644,7 @@ export type OrchestratorMcpImportedMessage = typeof OrchestratorMcpImportedMessa
 export const MAX_HANDOFF_SUBAGENT_BRANCHES = 500;
 
 export const OrchestratorMcpThreadImportInput = Schema.Struct({
+  group: Schema.optional(ThreadGroup),
   source: Schema.Struct({
     environmentId: EnvironmentId,
     threadId: ThreadId,

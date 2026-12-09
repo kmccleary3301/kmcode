@@ -2,6 +2,7 @@ import { MessageCircle, Trash2 } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
+import { isMacPlatform } from "~/lib/utils";
 import { Textarea } from "~/components/ui/textarea";
 
 import { isCommentSubmitShortcut } from "./commentSubmitShortcut";
@@ -47,6 +48,7 @@ export function DiffCommentAnnotation({
   const displayedText = kind === "draft" && !onTextChange ? localDraftText : text;
   const trimmedText = displayedText.trim();
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const shortcut = `${typeof navigator !== "undefined" && isMacPlatform(navigator.platform) ? "⌘" : "Ctrl"} + Enter`;
 
   useLayoutEffect(() => {
     if (kind !== "draft" || !focusOnMount) return;
@@ -122,7 +124,7 @@ export function DiffCommentAnnotation({
         }}
       />
       <div className="mt-1.5 flex items-center gap-1">
-        <span className="mr-auto text-3xs text-muted-foreground/70">⌘/Ctrl Enter to send</span>
+        <span className="mr-auto text-3xs text-muted-foreground/70">{`${shortcut} to send`}</span>
         <Button variant="ghost-muted" size="xs" onClick={onCancel}>
           Cancel
         </Button>

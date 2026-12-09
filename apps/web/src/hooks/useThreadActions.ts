@@ -47,6 +47,7 @@ import {
   readEnvironmentThreadRefs,
   readProject,
   readThreadShell,
+  waitForThreadShell,
   readThreadShells,
 } from "../state/entities";
 import { useUiStateStore } from "../uiStateStore";
@@ -169,24 +170,27 @@ export class ThreadActiveReorderUnsupportedError extends Schema.TaggedError<Thre
   }
 }
 
-export async function requestThreadUnpinConfirmation(input: {
-  enabled: boolean;
-  title: string;
-  confirm: ((message: string) => Promise<boolean>) | null;
-}) {
+export async function requestThreadUnpinConfirmation(
+  input: (
+    | { readonly title: string; readonly message?: undefined }
+    | { readonly message: string; readonly title?: undefined }
+  ) & {
+    readonly enabled: boolean;
+    readonly confirm: ((message: string) => Promise<boolean>) | null;
+  },
+) {
   const { confirm } = input;
   if (!input.enabled || confirm === null) {
     return AsyncResult.success(true);
   }
 
-  return settlePromise(() =>
-    confirm(
-      [
-        `Unpin thread "${input.title}"?`,
-        "This will move the thread out of your pinned section.",
-      ].join("\n"),
-    ),
-  );
+  const message =
+    input.message ??
+    [
+      `Unpin thread "${input.title}"?`,
+      "This will move the thread out of your pinned section.",
+    ].join("\n");
+  return settlePromise(() => confirm(message));
 }
 
 /** Report navigation separately so a completed deletion can still finish worktree cleanup. */
@@ -359,6 +363,7 @@ export function useThreadActions() {
   const unarchiveThread = useCallback(
     async (target: ScopedThreadRef, opts: { navigate?: boolean } = {}) => {
       ThreadUndo.invalidate("archive", scopedThreadKey(target));
+      const requestingRouteHref = router.state.location.href;
       const result = await unarchiveThreadMutation({
         environmentId: target.environmentId,
         input: { threadId: target.threadId },
@@ -368,6 +373,9 @@ export function useThreadActions() {
       }
       refreshArchivedThreadsForEnvironment(target.environmentId);
       if (opts.navigate) {
+        // The reply arrives before the shell stream, and the route sends an unlisted thread home.
+        await waitForThreadShell(target);
+        if (router.state.location.href !== requestingRouteHref) return result;
         return settlePromise(() =>
           router.navigate({
             to: "/$environmentId/$threadId",
@@ -396,16 +404,21 @@ export function useThreadActions() {
         );
       }
 
-      const requestingRouteHref = router.state.location.href;
       const currentRouteThreadRef = getCurrentRouteThreadRef();
       const shouldNavigateToDraft =
         currentRouteThreadRef?.threadId === threadRef.threadId &&
         currentRouteThreadRef.environmentId === threadRef.environmentId;
+      let navigatedDuringArchive = false;
+      // The missing-thread redirect can replace this entry before the reply arrives; any other
+      // history action while the archive is pending is the user's own choice, which must win.
+      const stopWatchingHistory = router.history.subscribe(({ action }) => {
+        if (action.type !== "REPLACE") navigatedDuringArchive = true;
+      });
       const action = ThreadUndo.begin("archive", scopedThreadKey(threadRef));
       const archiveResult = await archiveThreadMutation({
         environmentId: threadRef.environmentId,
         input: { threadId: threadRef.threadId },
-      });
+      }).finally(stopWatchingHistory);
       if (archiveResult._tag === "Failure") {
         action.finish();
         return archiveResult;
@@ -426,7 +439,7 @@ export function useThreadActions() {
         failureTitle: "Failed to undo archive",
       });
 
-      if (shouldNavigateToDraft && router.state.location.href === requestingRouteHref) {
+      if (shouldNavigateToDraft && !navigatedDuringArchive) {
         const navigationResult = await settlePromise(() =>
           handleNewThreadRef.current(scopeProjectRef(thread.environmentId, thread.projectId)),
         );
@@ -777,6 +790,26 @@ export function useThreadActions() {
     [pinThread, unpinThreadMutation],
   );
 
+  const reorderActiveThread = useCallback(
+    async (target: ScopedThreadRef, orderKey: string) => {
+      if (!readEnvironmentSupportsActiveReorder(target.environmentId)) {
+        return AsyncResult.failure(
+          Cause.fail(
+            new ThreadActiveReorderUnsupportedError({
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+            }),
+          ),
+        );
+      }
+      return reorderActiveThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, orderKey },
+      });
+    },
+    [reorderActiveThreadMutation],
+  );
+
   const settleThread = useCallback(
     async (target: ScopedThreadRef) => {
       // Version skew: never send the command to a server that predates it —
@@ -795,10 +828,12 @@ export function useThreadActions() {
       const wokeAt = resolved
         ? threadWokeAt(resolved.thread, { now: new Date().toISOString() })
         : null;
-      // Settling also drops the pin and the snooze server-side, so Undo
-      // has to put those back as well.
+      // Settling also drops the pin, active order, and snooze server-side, so
+      // Undo has to put those back as well. The server rejects active reorders
+      // while pinned, so the active order goes first.
       const pinOrderKey = resolved?.thread.pinnedAt != null ? resolved.thread.pinOrderKey : null;
       const wasPinned = resolved?.thread.pinnedAt != null;
+      const activeOrderKey = resolved?.thread.activeOrderKey ?? null;
       const snoozedUntil = resolved?.thread.snoozedUntil ?? null;
       // An older unpin/snooze Undo would re-pin or re-snooze, and the server
       // treats either as a promotion that un-settles; settling supersedes them.
@@ -822,6 +857,10 @@ export function useThreadActions() {
         undo: async () => {
           const unsettled = await unsettleThread(target);
           if (unsettled._tag !== "Success") return unsettled;
+          if (activeOrderKey !== null) {
+            const reordered = await reorderActiveThread(target, activeOrderKey);
+            if (reordered._tag !== "Success") return reordered;
+          }
           if (wasPinned) {
             const pinned = await pinThread(
               target,
@@ -844,6 +883,7 @@ export function useThreadActions() {
     [
       markThreadVisited,
       pinThread,
+      reorderActiveThread,
       resolveThreadTarget,
       settleThreadMutation,
       snoozeThreadMutation,
@@ -851,17 +891,42 @@ export function useThreadActions() {
     ],
   );
 
+  const requestUnpinConfirmation = useCallback(
+    (message: string) => {
+      const localApi = readLocalApi();
+      return requestThreadUnpinConfirmation({
+        enabled: confirmThreadUnpin,
+        message,
+        confirm: localApi ? (text) => localApi.dialogs.confirm(text) : null,
+      });
+    },
+    [confirmThreadUnpin],
+  );
+
+  /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
+  const requestThreadGroupUnpinConfirmation = useCallback(
+    (groupName: string) =>
+      requestUnpinConfirmation(
+        [
+          `Unpin group "${groupName}"?`,
+          "This will move the group's threads out of your pinned section.",
+        ].join("\n"),
+      ),
+    [requestUnpinConfirmation],
+  );
+
   const confirmAndUnpinThread = useCallback(
-    async (target: ScopedThreadRef) => {
+    async (target: ScopedThreadRef, confirmation?: ReturnType<typeof requestUnpinConfirmation>) => {
       const permissionFailure = threadOperationFailure(target);
       if (permissionFailure) return permissionFailure;
-      const localApi = readLocalApi();
-      const resolved = resolveThreadTarget(target);
-      const confirmationResult = await requestThreadUnpinConfirmation({
-        enabled: confirmThreadUnpin,
-        title: resolved?.thread.title ?? "this thread",
-        confirm: localApi ? (message) => localApi.dialogs.confirm(message) : null,
-      });
+      const title = resolveThreadTarget(target)?.thread.title ?? "this thread";
+      const confirmationResult = await (confirmation ??
+        requestUnpinConfirmation(
+          [
+            `Unpin thread "${title}"?`,
+            "This will move the thread out of your pinned section.",
+          ].join("\n"),
+        ));
       if (confirmationResult._tag === "Failure") {
         return confirmationResult;
       }
@@ -870,7 +935,7 @@ export function useThreadActions() {
       }
       return unpinThread(target);
     },
-    [confirmThreadUnpin, resolveThreadTarget, unpinThread],
+    [requestUnpinConfirmation, resolveThreadTarget, unpinThread],
   );
 
   const reorderPinnedThread = useCallback(
@@ -895,26 +960,6 @@ export function useThreadActions() {
       });
     },
     [reorderPinnedThreadMutation],
-  );
-
-  const reorderActiveThread = useCallback(
-    async (target: ScopedThreadRef, orderKey: string) => {
-      if (!readEnvironmentSupportsActiveReorder(target.environmentId)) {
-        return AsyncResult.failure(
-          Cause.fail(
-            new ThreadActiveReorderUnsupportedError({
-              environmentId: target.environmentId,
-              threadId: target.threadId,
-            }),
-          ),
-        );
-      }
-      return reorderActiveThreadMutation({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, orderKey },
-      });
-    },
-    [reorderActiveThreadMutation],
   );
 
   const unsnoozeThread = useCallback(
@@ -1030,6 +1075,7 @@ export function useThreadActions() {
       pinThread,
       unpinThread,
       confirmAndUnpinThread,
+      requestThreadGroupUnpinConfirmation,
       reorderPinnedThread,
       reorderActiveThread,
       markThreadUnread,
@@ -1039,6 +1085,7 @@ export function useThreadActions() {
       archiveThread,
       confirmAndDeleteThread,
       confirmAndUnpinThread,
+      requestThreadGroupUnpinConfirmation,
       deleteThread,
       markThreadUnread,
       pinThread,

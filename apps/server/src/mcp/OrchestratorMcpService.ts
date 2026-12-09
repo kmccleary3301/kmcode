@@ -112,6 +112,7 @@ import {
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as SpawnGroup from "./spawnGroup.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { refuseAgentModePick } from "./delegatedTaskModes.ts";
 import {
@@ -753,7 +754,10 @@ function threadPullRequests(
   return pullRequests;
 }
 /** Where and when a thread is shown: the environment for its link, and the time for snooze state. */
-interface ThreadViewContext extends Pick<McpInvocationScope, "environmentId" | "client"> {
+interface ThreadViewContext extends Pick<
+  McpInvocationScope,
+  "environmentId" | "client" | "threadGroups"
+> {
   readonly nowMs: number;
 }
 
@@ -778,6 +782,7 @@ function listItemFromShell(
     pullRequests: threadPullRequests(shell),
     ...threadSettlement(shell),
     ...threadSnooze(shell, context.nowMs),
+    ...(context.threadGroups === true && shell.group ? { group: shell.group } : {}),
     parentThreadId: shell.lineage.parentThreadId,
     relationshipToParent: shell.lineage.relationshipToParent,
     itemCount: shell.visibleItemCount,
@@ -831,6 +836,7 @@ function threadDetail(
     ...threadSettlement(projection.thread),
     // From the shell, like the list, so read and list agree on snooze state.
     ...threadSnooze(shell, context.nowMs),
+    ...(context.threadGroups === true && shell.group ? { group: shell.group } : {}),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
     updatedAt: DateTime.formatIso(projection.thread.updatedAt),
   };
@@ -2811,7 +2817,7 @@ const make = Effect.gen(function* () {
                 title: request.title,
                 index,
               });
-              yield* threadManagement
+              const createdThread = yield* threadManagement
                 .dispatch({
                   type: "thread.create",
                   createdBy: "agent",
@@ -2898,6 +2904,15 @@ const make = Effect.gen(function* () {
                     ),
                   ),
                 );
+              // A retry leaves the thread's group to the user. One that raced the first call
+              // only shows as a replay.
+              if (!createdThread.replayed)
+                yield* SpawnGroup.groupSpawnedThread(
+                  scope,
+                  threadManagement,
+                  scope.thread.threadId,
+                  (group) => SpawnGroup.joinSpawnGroup(threadManagement, threadId, group),
+                );
               return {
                 threadId,
                 runId: run?.id ?? null,
@@ -2964,6 +2979,7 @@ const make = Effect.gen(function* () {
             listItemFromShell(shell, {
               environmentId: scope.environmentId,
               client: scope.client,
+              ...(scope.threadGroups === undefined ? {} : { threadGroups: scope.threadGroups }),
               nowMs,
             }),
           ),
@@ -3066,6 +3082,7 @@ const make = Effect.gen(function* () {
           thread: threadDetail(target, timeline.totalItems, shell, {
             environmentId: scope.environmentId,
             client: scope.client,
+            ...(scope.threadGroups === undefined ? {} : { threadGroups: scope.threadGroups }),
             nowMs: yield* Clock.currentTimeMillis,
           }),
           recentRuns: target.runs

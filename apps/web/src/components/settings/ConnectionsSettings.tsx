@@ -2,6 +2,9 @@ import {
   ChevronRightIcon,
   ChevronsLeftRightEllipsisIcon,
   EllipsisIcon,
+  PencilIcon,
+  PinIcon,
+  PinOffIcon,
   PlusIcon,
   QrCodeIcon,
   RouteIcon,
@@ -10,6 +13,7 @@ import {
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
+  Fragment,
   type KeyboardEvent,
   type ReactNode,
   memo,
@@ -87,6 +91,9 @@ import {
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { searchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
+import { isPinnedSectionBoundary, useSetEnvironmentPinned } from "~/hooks/useEnvironmentPin";
+import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { usePreparedConnection } from "~/state/session";
 import {
@@ -1536,6 +1543,7 @@ type SavedBackendListRowProps = {
   environment: EnvironmentPresentation;
   removingEnvironmentId: EnvironmentId | null;
   onSetEnabled: (environmentId: EnvironmentId, enabled: boolean) => void;
+  onSetPinned: (environmentId: EnvironmentId, pinned: boolean) => void;
   onRemove: (environment: EnvironmentPresentation) => void;
   onAddRoute: (environment: EnvironmentPresentation) => void;
 };
@@ -1586,10 +1594,12 @@ function SavedBackendListRow({
   environment,
   removingEnvironmentId,
   onSetEnabled,
+  onSetPinned,
   onRemove,
   onAddRoute,
 }: SavedBackendListRowProps) {
   const [routesOpen, setRoutesOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const enabled = environment.entry.enabled && !unsupported;
@@ -1783,6 +1793,7 @@ function SavedBackendListRow({
           serverLabel={`${environment.label} server`}
           fromVersion={lastDescriptor?.serverVersion}
           targetVersion={APP_VERSION}
+          switchedOn={environment.entry.enabled}
           label={serverUpdateState.status === "failed" ? "Retry update" : "Update"}
         />
       ) : null}
@@ -1799,6 +1810,33 @@ function SavedBackendListRow({
           appearance="icon"
         />
       ) : null}
+      <span className="group/pin inline-flex">
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost-muted"
+                size="icon-xs"
+                disabled={isRemoving}
+                aria-pressed={environment.pinned}
+                aria-label={`${environment.pinned ? "Unpin" : "Pin"} ${environment.label}`}
+                onClick={() => onSetPinned(environmentId, !environment.pinned)}
+              />
+            }
+          >
+            {environment.pinned ? (
+              <>
+                <PinIcon className="size-3.5 fill-current text-foreground group-hover/pin:hidden" />
+                <PinOffIcon className="hidden size-3.5 group-hover/pin:block" />
+              </>
+            ) : (
+              <PinIcon className="size-3.5 text-muted-foreground/55 group-hover/env-row:text-muted-foreground group-hover/pin:text-foreground" />
+            )}
+          </TooltipTrigger>
+          <TooltipPopup side="top">{environment.pinned ? "Unpin" : "Pin"}</TooltipPopup>
+        </Tooltip>
+      </span>
       <Tooltip>
         <TooltipTrigger
           render={
@@ -1830,10 +1868,18 @@ function SavedBackendListRow({
           <EllipsisIcon className="size-3.5" />
         </MenuTrigger>
         <MenuPopup align="end">
+          <MenuItem onClick={() => onSetPinned(environmentId, !environment.pinned)}>
+            {environment.pinned ? <PinOffIcon /> : <PinIcon />}
+            {environment.pinned ? "Unpin" : "Pin"}
+          </MenuItem>
           <EnvironmentIconMenu
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
+          <MenuItem onClick={() => setRenameOpen(true)}>
+            <PencilIcon />
+            Rename…
+          </MenuItem>
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
             <RouteIcon />
             {routesOpen ? "Hide routes" : "Routes"}
@@ -1850,6 +1896,15 @@ function SavedBackendListRow({
           </MenuItem>
         </MenuPopup>
       </Menu>
+      <RenameEnvironmentDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        target={{
+          environmentId,
+          label: environment.label,
+          serverConfig: isConnected ? environment.serverConfig : null,
+        }}
+      />
     </EnvironmentRow>
   );
 }
@@ -2111,7 +2166,9 @@ export function ConnectionsSettings() {
   const setEnvironmentEnabled = useAtomCommand(environmentCatalog.setEnabled, {
     reportFailure: false,
   });
+  const handleSetEnvironmentPinned = useSetEnvironmentPinned();
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+  const [renamePrimaryOpen, setRenamePrimaryOpen] = useState(false);
   const primarySessionState = usePrimarySessionState();
   const currentSessionScopes = primarySessionState.data?.authenticated
     ? (primarySessionState.data.permissions ?? primarySessionState.data.scopes ?? null)
@@ -2135,6 +2192,7 @@ export function ConnectionsSettings() {
       ),
     [savedEnvironments],
   );
+  const hasPinnedListedEnvironments = listedEnvironments.some((environment) => environment.pinned);
   // Machines "Update all" can reach: switched on, connected, behind the client
   // version, remotely updatable, and not already mid-update. The button only
   // renders when this list is non-empty.
@@ -2188,10 +2246,14 @@ export function ConnectionsSettings() {
   // the Environments list but does take threads, so it stays in here. This
   // machine leads the list.
   const loadBalancingEnvironments = useMemo(
-    () => [
-      ...(primaryEnvironment ? [primaryEnvironment] : []),
-      ...savedEnvironments.filter((environment) => environment.entry.enabled),
-    ],
+    () =>
+      orderPinnedEnvironmentsFirst(
+        [
+          ...(primaryEnvironment ? [primaryEnvironment] : []),
+          ...savedEnvironments.filter((environment) => environment.entry.enabled),
+        ],
+        (environment) => environment.pinned,
+      ),
     [primaryEnvironment, savedEnvironments],
   );
   const savedDesktopSshEnvironmentKeys = useMemo(() => {
@@ -3706,6 +3768,20 @@ export function ConnectionsSettings() {
     <>
       {primaryEnvironmentId !== null ? (
         <>
+          {primaryEnvironment !== null ? (
+            <RenameEnvironmentDialog
+              open={renamePrimaryOpen}
+              onOpenChange={setRenamePrimaryOpen}
+              target={{
+                environmentId: primaryEnvironment.environmentId,
+                label: primaryEnvironment.label,
+                serverConfig:
+                  primaryEnvironment.connection.phase === "connected"
+                    ? primaryEnvironment.serverConfig
+                    : null,
+              }}
+            />
+          ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
@@ -3738,10 +3814,27 @@ export function ConnectionsSettings() {
                     <EllipsisIcon className="size-3.5" />
                   </MenuTrigger>
                   <MenuPopup align="end">
+                    {primaryEnvironment ? (
+                      <MenuItem
+                        onClick={() =>
+                          handleSetEnvironmentPinned(
+                            primaryEnvironment.environmentId,
+                            !primaryEnvironment.pinned,
+                          )
+                        }
+                      >
+                        {primaryEnvironment.pinned ? <PinOffIcon /> : <PinIcon />}
+                        {primaryEnvironment.pinned ? "Unpin" : "Pin"}
+                      </MenuItem>
+                    ) : null}
                     <EnvironmentIconMenu
                       environmentId={primaryEnvironmentId}
                       serverConfig={primaryServerConfig}
                     />
+                    <MenuItem onClick={() => setRenamePrimaryOpen(true)}>
+                      <PencilIcon />
+                      Rename…
+                    </MenuItem>
                   </MenuPopup>
                 </Menu>
               ) : null
@@ -4216,20 +4309,38 @@ export function ConnectionsSettings() {
           </div>
         }
       >
-        {listedEnvironments.map((environment) => (
-          <SavedBackendListRow
-            key={environment.environmentId}
-            environment={environment}
-            removingEnvironmentId={removingSavedEnvironmentId}
-            onSetEnabled={handleSetSavedBackendEnabled}
-            onRemove={handleRemoveSavedBackend}
-            onAddRoute={(target) => {
-              setRouteTarget(target);
-              setSavedBackendError(null);
-              setAddBackendDialogOpen(true);
-            }}
-          />
-        ))}
+        {listedEnvironments.map((environment, index) => {
+          const showPinnedHeading = hasPinnedListedEnvironments && index === 0;
+          const showOtherHeading =
+            hasPinnedListedEnvironments &&
+            isPinnedSectionBoundary(listedEnvironments, index, (candidate) => candidate.pinned);
+          return (
+            <Fragment key={environment.environmentId}>
+              {showPinnedHeading ? (
+                <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
+                  Pinned
+                </div>
+              ) : null}
+              {showOtherHeading ? (
+                <div className="bg-muted/20 px-3 py-1.5 text-xs font-medium text-muted-foreground sm:px-4">
+                  Other environments
+                </div>
+              ) : null}
+              <SavedBackendListRow
+                environment={environment}
+                removingEnvironmentId={removingSavedEnvironmentId}
+                onSetEnabled={handleSetSavedBackendEnabled}
+                onSetPinned={handleSetEnvironmentPinned}
+                onRemove={handleRemoveSavedBackend}
+                onAddRoute={(target) => {
+                  setRouteTarget(target);
+                  setSavedBackendError(null);
+                  setAddBackendDialogOpen(true);
+                }}
+              />
+            </Fragment>
+          );
+        })}
         <CloudRemoteEnvironmentRows
           primaryEnvironmentId={primaryEnvironmentId}
           savedEnvironments={savedEnvironments}

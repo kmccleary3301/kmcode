@@ -21,6 +21,7 @@ function environment(id: string, cost: number | null, hostId = id): EnvironmentU
   return {
     environmentId: EnvironmentId.make(id),
     label: id,
+    pinned: false,
     isPending: cost === null,
     canReadDiagnostics: true,
     error: null,

@@ -61,6 +61,7 @@ import {
 } from "@t3tools/client-runtime/work-log/presentation";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import {
+  turnItemDetailRevision,
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "@t3tools/client-runtime/work-log/item-detail";
@@ -314,7 +315,7 @@ import {
   formatDayAwareTimestamp,
   formatUpcomingTimestamp,
 } from "../../timestampFormat";
-import { FetchedToolOutput, V2ItemInspector } from "./V2ItemInspector";
+import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
 import { ToolWorkEntryCard } from "./ToolWorkEntryCard";
 import {
   ActivityDisclosurePanel,
@@ -329,6 +330,7 @@ import {
   useSmoothHeight,
 } from "~/lib/motion";
 import { useEndFollow } from "~/lib/endFollow";
+import { useTurnItemDetail } from "../../state/queries";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { useStreamingReveal } from "@t3tools/client-runtime/streaming-reveal/react";
 import {
@@ -6887,13 +6889,33 @@ function ReasoningEntryContent(props: {
 }) {
   const ctx = use(TimelineRowCtx);
   const streamWordFade = use(TranscriptStyleCtx) !== "terminal";
-  const text = props.entry.detail ?? "";
+  const projected = props.entry.projectedItem;
+  const fetches =
+    projected !== undefined &&
+    projected.item.type === "reasoning" &&
+    turnItemNeedsDetailFetch(projected.item);
+  const detail = useTurnItemDetail(
+    fetches
+      ? {
+          environmentId: ctx.activeThreadEnvironmentId,
+          threadId: projected.sourceThreadId,
+          itemId: projected.sourceItemId,
+          revision: turnItemDetailRevision(projected.item),
+        }
+      : null,
+  );
+  const fetchedItem = detail.data?.item;
+  const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
+  const text = fetchedReasoning !== null ? fetchedReasoning.text : (props.entry.detail ?? "");
+  const pending = fetches && fetchedReasoning === null && detail.isPending;
+  const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
+  const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
   const visibleText = useStreamingReveal(text, {
     identity: props.entry.id,
     streaming: props.isStreaming,
     reducedMotion: props.reducedMotion,
   });
-  const markdown = (
+  const markdown = visibleText ? (
     <ChatMarkdown
       key={props.entry.id}
       text={visibleText}
@@ -6907,14 +6929,19 @@ function ReasoningEntryContent(props: {
       onImageExpand={ctx.onImageExpand}
       lineBreaks
     />
-  );
+  ) : null;
   // Keep the scroller mounted across completion so the markdown subtree is reused.
   return (
     <div
       className="cursor-thinking-scroller"
       data-streaming={props.isStreaming ? "true" : undefined}
     >
-      <BottomStickScrollArea live={props.isStreaming}>{markdown}</BottomStickScrollArea>
+      <BottomStickScrollArea live={props.isStreaming}>
+        {markdown}
+        {pending || error || unavailable ? (
+          <TurnItemDetailStatus pending={pending} error={error} unavailable={unavailable} />
+        ) : null}
+      </BottomStickScrollArea>
     </div>
   );
 }
@@ -7360,9 +7387,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // when it has something to show, even if that output still has to load.
   // Reads and skills still fetch the output the timeline withheld.
   const projectedItem = workEntry.projectedItem?.item;
-  const plainBody = expandedBody ? (
-    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
-  ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&
     projectedItem !== undefined &&
@@ -7375,7 +7399,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : workEntry.projectedItem === undefined
         ? canExpand
         : isReasoning
-          ? Boolean(workEntry.detail?.trim())
+          ? Boolean(
+              workEntry.detail?.trim() ||
+              (workEntry.projectedItem.item.type === "reasoning" &&
+                workEntry.projectedItem.item.textOmitted === true),
+            )
           : Boolean(
               viewedImage ||
               workEntry.questionAnswer ||
@@ -7633,12 +7661,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               fileRead={fileRead}
               cwd={ctx.markdownCwd ?? workspaceRoot}
               workspaceRoot={workspaceRoot}
-              fallbackBody={plainBody}
               onImageExpand={onImageExpand}
               showsViewedImage={Boolean(viewedImage)}
             />
           ) : (
-            plainBody
+            <>
+              {expandedBody ? (
+                <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+              ) : null}
+            </>
           )}
         </WorkLogDetails>
       ) : null}

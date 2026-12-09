@@ -83,7 +83,9 @@ import {
   readThemePreference,
   useTheme,
 } from "../../hooks/useTheme";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -544,6 +546,7 @@ function AboutVersionSection() {
 }
 
 export function useSettingsRestore(onRestored?: () => void) {
+  const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const {
     theme,
     setTheme,
@@ -566,6 +569,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 
   const changedSettingLabels = useMemo(
     () => [
+      ...(hiddenNavigationEntries.length > 0 ? ["Navigation entries"] : []),
       ...(theme !== "system" ? ["Theme"] : []),
       ...(!followSystem ? ["Follow system"] : []),
       ...(themeHalves !== null ? ["Theme mix"] : []),
@@ -772,6 +776,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.notificationMode,
       settings.inAppNotificationsEnabled,
       settings.wordWrap,
+      hiddenNavigationEntries.length,
       followSystem,
       theme,
       themeHalves,
@@ -915,12 +920,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       // rather than discovering it later.
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
+    setHiddenNavigationEntries([]);
     onRestored?.();
   }, [
     changedSettingLabels,
     clearThemeHalves,
     onRestored,
     setFollowSystem,
+    setHiddenNavigationEntries,
     setTheme,
     setThemeHalf,
     theme,
@@ -937,9 +944,11 @@ export function useSettingsRestore(onRestored?: () => void) {
 function BackgroundActivityAdvancedDialog({
   open,
   onOpenChange,
+  finalFocus,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly finalFocus: () => HTMLElement | null;
 }) {
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const settings = useScopedSettings();
@@ -961,7 +970,7 @@ function BackgroundActivityAdvancedDialog({
 
   return (
     <Dialog open={open && canWriteSettings} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Background Activity</DialogTitle>
           <DialogDescription>
@@ -2450,6 +2459,8 @@ export function GeneralSettingsPanel() {
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const [backgroundActivityDialogOpen, setBackgroundActivityDialogOpen] = useState(false);
+  const backgroundActivityProfileTriggerRef = useRef<HTMLButtonElement>(null);
+  const backgroundActivityConfigureButtonRef = useRef<HTMLButtonElement>(null);
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
@@ -2528,6 +2539,22 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="labs" title="Labs">
         <SettingsRow
           serverScoped
+          {...searchableSetting("thread-groups")}
+          settingKeys={["threadGroupsEnabled"]}
+          description="Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them."
+          control={
+            <ScopedSwitch
+              settingKeys={["threadGroupsEnabled"]}
+              checked={settings.threadGroupsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ threadGroupsEnabled: Boolean(checked) })
+              }
+              aria-label="Thread groups"
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           {...searchableSetting("workflows-beta")}
           settingKeys={["workflowsEnabled"]}
           description="Run multi-step workflows from files in this server's workflows folder. While off, existing runs wait and new runs do not start."
@@ -2542,6 +2569,7 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
       <SettingsSection id="organization" title="Organization">
+        <SidebarNavigationSettings />
         <SettingsRow
           {...searchableSetting("project-grouping")}
           description="Combine matching repositories across environments."
@@ -3309,6 +3337,7 @@ export function GeneralSettingsPanel() {
                 }}
               >
                 <SelectTrigger
+                  ref={backgroundActivityProfileTriggerRef}
                   size="sm"
                   className="w-full sm:w-40"
                   aria-label="Background activity profile"
@@ -3341,6 +3370,7 @@ export function GeneralSettingsPanel() {
                   <TooltipTrigger
                     render={
                       <Button
+                        ref={backgroundActivityConfigureButtonRef}
                         size="icon-sm"
                         variant="outline"
                         aria-label="Configure advanced background activity"
@@ -3356,6 +3386,10 @@ export function GeneralSettingsPanel() {
               <BackgroundActivityAdvancedDialog
                 open={backgroundActivityDialogOpen && isEnvironmentScope}
                 onOpenChange={setBackgroundActivityDialogOpen}
+                finalFocus={() =>
+                  backgroundActivityConfigureButtonRef.current ??
+                  backgroundActivityProfileTriggerRef.current
+                }
               />
             </>
           }

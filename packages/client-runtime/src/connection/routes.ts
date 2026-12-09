@@ -11,7 +11,13 @@ import {
   type ConnectionCatalogEntry,
   type ConnectionRoute,
 } from "./catalog.ts";
-import { BearerConnectionTarget, type ConnectionTarget } from "./model.ts";
+import {
+  BearerConnectionTarget,
+  type ConnectionTarget,
+  PrimaryConnectionTarget,
+  RelayConnectionTarget,
+  SshConnectionTarget,
+} from "./model.ts";
 
 /**
  * A saved environment can hold several routes: T3 Connect, direct URLs (LAN,
@@ -66,6 +72,36 @@ export function routeEntry(
   route: ConnectionRoute,
 ): ConnectionCatalogEntry {
   return entryWithRoutes(entry, [route]);
+}
+
+function targetWithLabel(target: ConnectionTarget, label: string): ConnectionTarget {
+  switch (target._tag) {
+    case "PrimaryConnectionTarget":
+      return new PrimaryConnectionTarget({ ...target, label });
+    case "BearerConnectionTarget":
+      return new BearerConnectionTarget({ ...target, label });
+    case "RelayConnectionTarget":
+      return new RelayConnectionTarget({ ...target, label });
+    case "SshConnectionTarget":
+      return new SshConnectionTarget({ ...target, label });
+  }
+}
+
+/** Every route of an environment shows the name its server reports; null when all already do. */
+export function routesWithLabel(
+  routes: ReadonlyArray<ConnectionRoute>,
+  label: string,
+): ReadonlyArray<ConnectionRoute> | null {
+  if (routes.every(({ target }) => target.label === label)) return null;
+  return routes.map((route) => ({ ...route, target: targetWithLabel(route.target, label) }));
+}
+
+export function entryWithLabel(
+  entry: ConnectionCatalogEntry,
+  label: string,
+): ConnectionCatalogEntry {
+  const routes = routesWithLabel(connectionRoutes(entry), label);
+  return routes === null ? entry : entryWithRoutes(entry, routes);
 }
 
 /** The base URL of a direct route, or null for T3 Connect and SSH. */

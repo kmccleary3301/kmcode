@@ -1,11 +1,13 @@
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
@@ -35,6 +37,9 @@ const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
 const VCS_STATUS_REFRESH_FAILURE_MAX_DELAY = Duration.minutes(15);
 const MAX_FAILURE_DIAGNOSTIC_VALUES = 8;
 const MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH = 128;
+const GIT_INIT_PROBE_INTERVAL = Duration.millis(100);
+const GIT_INIT_PROBE_RETRY = 50;
+const MAX_PENDING_CHANGES = 16;
 
 function boundedDiagnosticValue(value: string): string {
   return value.slice(0, MAX_FAILURE_DIAGNOSTIC_VALUE_LENGTH);
@@ -121,8 +126,61 @@ export function remoteRefreshFailureDiagnostics(cause: Cause.Cause<unknown>) {
 
 interface VcsStatusChange {
   readonly cwd: string;
+  readonly revision: number;
   readonly event: VcsStatusStreamEvent;
 }
+
+interface PendingChanges<C, S> {
+  readonly recent: ReadonlyArray<C>;
+  readonly droppedRevision: number;
+  readonly latest: S;
+}
+
+// Each subscription is drained into a one-slot buffer from the stream's first pull, before the
+// reader takes `first`, so a connection that stops reading keeps a bounded backlog. A reader
+// that keeps up gets every change; one more than MAX_PENDING_CHANGES behind gets `catchUp`.
+const withBoundedBacklog = <C extends { readonly revision: number }, S, A>(
+  changes: Stream.Stream<C>,
+  options: {
+    readonly first: ReadonlyArray<A>;
+    readonly sinceRevision: number;
+    readonly initial: S;
+    readonly apply: (latest: S, change: C) => S;
+    readonly toEvent: (change: C) => A;
+    readonly catchUp: (latest: S) => ReadonlyArray<A>;
+  },
+): Stream.Stream<A> =>
+  changes.pipe(
+    Stream.scan(
+      (): PendingChanges<C, S> => ({ recent: [], droppedRevision: 0, latest: options.initial }),
+      (pending, change) => {
+        const recent = [...pending.recent, change];
+        const dropped = recent.length > MAX_PENDING_CHANGES ? recent.shift() : undefined;
+        return {
+          recent,
+          droppedRevision: dropped?.revision ?? pending.droppedRevision,
+          latest: options.apply(pending.latest, change),
+        };
+      },
+    ),
+    Stream.buffer({ capacity: 1, strategy: "sliding" }),
+    Stream.mapAccum(
+      (): number | null => null,
+      (previousRevision, pending) => {
+        const sentRevision = previousRevision ?? options.sinceRevision;
+        const unsent =
+          pending.droppedRevision > sentRevision
+            ? options.catchUp(pending.latest)
+            : pending.recent
+                .filter((change) => change.revision > sentRevision)
+                .map(options.toEvent);
+        return [
+          Math.max(sentRevision, pending.recent.at(-1)?.revision ?? sentRevision),
+          previousRevision === null ? [...options.first, ...unsent] : unsent,
+        ] as const;
+      },
+    ),
+  );
 
 interface CachedValue<T> {
   readonly fingerprint: string;
@@ -142,6 +200,12 @@ interface ActiveRemotePoller {
   readonly fiber: Fiber.Fiber<void, never>;
   readonly subscriberCount: number;
   readonly demandCwds: Ref.Ref<ReadonlyMap<string, number>>;
+}
+
+interface ActiveGitInitWatcher {
+  readonly fiber: Fiber.Fiber<void, never>;
+  readonly ready: Deferred.Deferred<void>;
+  readonly subscriberCount: number;
 }
 
 interface StreamStatusOptions {
@@ -216,6 +280,72 @@ function fingerprintStatusPart(status: unknown): string {
   return JSON.stringify(status);
 }
 
+function workingTreeFilesDigest(
+  files: ReadonlyArray<VcsStatusLocalResult["workingTree"]["files"][number]>,
+): string {
+  const bytes = new TextEncoder().encode(
+    JSON.stringify(files.map((file) => [file.path, file.insertions, file.deletions])),
+  );
+  // Four independent 32-bit FNV-1a lanes give a deterministic 128-bit hex digest without Node crypto.
+  let h0 = 0x811c9dc5;
+  let h1 = 0x050c5d1f;
+  let h2 = 0x3b8c9d43;
+  let h3 = 0x9e3779b1;
+  for (let i = 0; i < bytes.length; i++) {
+    const b = bytes[i]!;
+    h0 = Math.imul(h0 ^ b, 0x01000193) >>> 0;
+    h1 = Math.imul(h1 ^ ((b + i) & 0xff), 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ ((b ^ 0xa5) & 0xff), 0x01000193) >>> 0;
+    h3 = Math.imul(h3 ^ (((b << 3) | (b >>> 5)) & 0xff), 0x01000193) >>> 0;
+  }
+  return [h0, h1, h2, h3].map((lane) => lane.toString(16).padStart(8, "0")).join("");
+}
+
+function projectLocalStatusForSubscriber(
+  local: VcsStatusLocalResult,
+  omitWorkingTreeFiles: boolean,
+): VcsStatusLocalResult {
+  if (!omitWorkingTreeFiles) return local;
+  const { files } = local.workingTree;
+  return {
+    ...local,
+    workingTree: {
+      ...local.workingTree,
+      files: [],
+      filesOmitted: true,
+      fileCount: files.length,
+      ...(files.length === 0 ? {} : { filesDigest: workingTreeFilesDigest(files) }),
+    },
+  };
+}
+
+function projectStatusEventForSubscriber(
+  event: VcsStatusStreamEvent,
+  omitWorkingTreeFiles: boolean,
+): VcsStatusStreamEvent {
+  if (!omitWorkingTreeFiles) return event;
+  switch (event._tag) {
+    case "snapshot":
+      return {
+        ...event,
+        local: projectLocalStatusForSubscriber(event.local, true),
+      };
+    case "localUpdated":
+      return {
+        ...event,
+        local: projectLocalStatusForSubscriber(event.local, true),
+      };
+    case "remoteUpdated":
+      return event;
+  }
+}
+
+function basenameOf(filePath: string): string {
+  const trimmed = filePath.replace(/[\\/]+$/, "");
+  const index = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  return index >= 0 ? trimmed.slice(index + 1) : trimmed;
+}
+
 const normalizeCwd = (cwd: string) =>
   Effect.service(FileSystem.FileSystem).pipe(
     Effect.flatMap((fs) => fs.realPath(cwd)),
@@ -243,7 +373,9 @@ export const make = Effect.gen(function* () {
   const remoteWriteLocks = yield* KeyedLock.make<string>();
   const withRemoteWriteLock = <A, E, R>(cwd: string, effect: Effect.Effect<A, E, R>) =>
     remoteWriteLocks.withLock(cwd, effect);
+  let statusRevision = 0;
   const pollersRef = yield* SynchronizedRef.make(new Map<string, ActiveRemotePoller>());
+  const gitInitWatchersRef = yield* SynchronizedRef.make(new Map<string, ActiveGitInitWatcher>());
 
   const getCachedStatus = Effect.fn("VcsStatusBroadcaster.getCachedStatus")(function* (
     cwd: string,
@@ -257,25 +389,30 @@ export const make = Effect.gen(function* () {
         fingerprint: fingerprintStatusPart(local),
         value: local,
       } satisfies CachedValue<VcsStatusLocalResult>;
-      const [localChanged, remoteCleared] = yield* Ref.modify(cacheRef, (cache) => {
+      const pendingChanges = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const remote = previous.remote?.branch === local.refName ? previous.remote : null;
-        return [
-          [previous.local?.fingerprint !== nextLocal.fingerprint, previous.remote !== remote],
-          new Map(cache).set(cwd, { local: nextLocal, remote }),
-        ] as const;
+        const localChanged = previous.local?.fingerprint !== nextLocal.fingerprint;
+        const remoteCleared = previous.remote !== remote;
+        const changes: Array<VcsStatusChange> = [];
+        if (options?.publish && remoteCleared) {
+          changes.push({
+            cwd,
+            revision: ++statusRevision,
+            event: { _tag: "remoteUpdated", remote: null },
+          });
+        }
+        if (options?.publish && localChanged) {
+          changes.push({
+            cwd,
+            revision: ++statusRevision,
+            event: { _tag: "localUpdated", local },
+          });
+        }
+        return [changes, new Map(cache).set(cwd, { local: nextLocal, remote })] as const;
       });
-      if (options?.publish && remoteCleared) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: null },
-        });
-      }
-      if (options?.publish && localChanged) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "localUpdated", local },
-        });
+      for (const change of pendingChanges) {
+        yield* PubSub.publish(changesPubSub, change);
       }
       return local;
     },
@@ -283,19 +420,26 @@ export const make = Effect.gen(function* () {
 
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
     function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
-      const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
+      const [change, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const next = remote?.branch === previous.local?.value.refName ? remote : null;
+        const changed = previous.remote?.fingerprint !== next?.fingerprint;
+        const nextValue = next?.value ?? null;
+        const published: VcsStatusChange | null =
+          options?.publish && changed
+            ? {
+                cwd,
+                revision: ++statusRevision,
+                event: { _tag: "remoteUpdated", remote: nextValue },
+              }
+            : null;
         return [
-          [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
+          [published, nextValue],
           new Map(cache).set(cwd, { ...previous, remote: next }),
         ] as const;
       });
-      if (options?.publish && changed) {
-        yield* PubSub.publish(changesPubSub, {
-          cwd,
-          event: { _tag: "remoteUpdated", remote: value },
-        });
+      if (change !== null) {
+        yield* PubSub.publish(changesPubSub, change);
       }
       return value;
     },
@@ -560,17 +704,15 @@ export const make = Effect.gen(function* () {
         }
 
         const demandCwds = yield* Ref.get(demandCwdsRef);
-        const shouldRun =
-          needsInitialRefresh ||
-          (yield* Effect.forEach(
-            [...demandCwds.keys()],
-            (demandCwd) =>
-              backgroundPolicy.shouldRunScopeWork({
-                type: "vcs-status",
-                cwd: demandCwd,
-              }),
-            { concurrency: "unbounded" },
-          )).some(Boolean);
+        const shouldRun = (yield* Effect.forEach(
+          [...demandCwds.keys()],
+          (demandCwd) =>
+            backgroundPolicy.shouldRunScopeWork({
+              type: "vcs-status",
+              cwd: demandCwd,
+            }),
+          { concurrency: "unbounded" },
+        )).some(Boolean);
         if (!shouldRun) {
           return activeInterval;
         }
@@ -715,14 +857,159 @@ export const make = Effect.gen(function* () {
     }
   });
 
+  // `git init` in the terminal calls no RPC, so a plain folder waits for its `.git` to appear.
+  // Git recognizes the repository only once its HEAD and refs (or reftable/) are written, so each
+  // `.git` event probes until Git reports `isRepo: true`, then refreshes and publishes local status.
+  const watchGitInit = Effect.fnUntraced(function* (cwd: string, ready: Deferred.Deferred<void>) {
+    const gitMarkerPath = cwd.endsWith("/") || cwd.endsWith("\\") ? `${cwd}.git` : `${cwd}/.git`;
+    const probeUntilRepo = (times: number) =>
+      workflow.invalidateLocalStatus(cwd).pipe(
+        Effect.andThen(workflow.localStatus({ cwd })),
+        Effect.map((local) => local.isRepo),
+        Effect.orElseSucceed(() => false),
+        Effect.repeat({
+          schedule: Schedule.spaced(GIT_INIT_PROBE_INTERVAL),
+          times,
+          until: (isRepo) => isRepo,
+        }),
+      );
+    const initialized = yield* Effect.scoped(
+      Effect.gen(function* () {
+        // Attach the OS watcher before checking `.git` or releasing subscribers so an init
+        // right after subscription cannot land between the check and watch registration.
+        const watchQueue = yield* fs.watch(cwd).pipe(Stream.toQueue({ capacity: "unbounded" }));
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(ready, undefined);
+        return yield* Stream.fromQueue(watchQueue).pipe(
+          // On Windows a watch can outlive its deleted directory; stop as soon as cwd disappears.
+          Stream.takeUntilEffect((event) =>
+            event._tag === "Remove"
+              ? fs.exists(cwd).pipe(
+                  Effect.map((exists) => !exists),
+                  Effect.orElseSucceed(() => true),
+                )
+              : Effect.succeed(false),
+          ),
+          Stream.filter((event) => basenameOf(event.path) === ".git" && event._tag !== "Remove"),
+          Stream.map(() => GIT_INIT_PROBE_RETRY),
+          (events) =>
+            Stream.merge(
+              Stream.fromEffect(
+                fs.exists(gitMarkerPath).pipe(
+                  Effect.orElseSucceed(() => false),
+                  Effect.map((exists) => (exists ? GIT_INIT_PROBE_RETRY : 0)),
+                ),
+              ).pipe(Stream.filter((times) => times > 0)),
+              events,
+            ),
+          Stream.mapEffect(probeUntilRepo),
+          Stream.filter((isRepo) => isRepo),
+          Stream.runHead,
+          Effect.map(Option.isSome),
+        );
+      }),
+    ).pipe(
+      Effect.ensuring(Deferred.succeed(ready, undefined)),
+      Effect.catchIf(
+        (error) => error._tag === "PlatformError" && error.reason._tag === "NotFound",
+        () => Effect.succeed(false),
+      ),
+      Effect.orElseSucceed(() => false),
+    );
+    if (!initialized) return;
+    const latest = yield* workflow.invalidateLocalStatus(cwd).pipe(
+      Effect.andThen(workflow.localStatus({ cwd })),
+      Effect.orElseSucceed(() => null),
+    );
+    if (latest?.isRepo) {
+      yield* refreshLocalStatusCore(cwd).pipe(Effect.ignore);
+    }
+  });
+
+  const retainGitInitWatcher = Effect.fn("VcsStatusBroadcaster.retainGitInitWatcher")(function* (
+    cwd: string,
+  ) {
+    const ready = yield* SynchronizedRef.modifyEffect(gitInitWatchersRef, (activeWatchers) => {
+      const existing = activeWatchers.get(cwd);
+      if (existing && existing.fiber.pollUnsafe() === undefined) {
+        return Effect.succeed([
+          existing.ready,
+          new Map(activeWatchers).set(cwd, {
+            ...existing,
+            subscriberCount: existing.subscriberCount + 1,
+          }),
+        ] as const);
+      }
+      return Effect.gen(function* () {
+        const nextReady = yield* Deferred.make<void>();
+        const fiber = yield* watchGitInit(cwd, nextReady).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("VCS git-init watch failed", {
+              cwdLength: cwd.length,
+              ...remoteRefreshFailureDiagnostics(cause),
+            }),
+          ),
+          Effect.ensuring(Deferred.succeed(nextReady, undefined)),
+          Effect.forkIn(broadcasterScope),
+        );
+        return [
+          nextReady,
+          new Map(activeWatchers).set(cwd, {
+            fiber,
+            ready: nextReady,
+            subscriberCount: (existing?.subscriberCount ?? 0) + 1,
+          }),
+        ] as const;
+      });
+    });
+    yield* Deferred.await(ready);
+  });
+
+  const releaseGitInitWatcher = Effect.fn("VcsStatusBroadcaster.releaseGitInitWatcher")(function* (
+    cwd: string,
+  ) {
+    const fiberToInterrupt = yield* SynchronizedRef.modify(gitInitWatchersRef, (activeWatchers) => {
+      const existing = activeWatchers.get(cwd);
+      if (!existing) {
+        return [null, activeWatchers] as const;
+      }
+      if (existing.subscriberCount > 1) {
+        return [
+          null,
+          new Map(activeWatchers).set(cwd, {
+            ...existing,
+            subscriberCount: existing.subscriberCount - 1,
+          }),
+        ] as const;
+      }
+      return [
+        existing.fiber,
+        new Map([...activeWatchers].filter(([activeCwd]) => activeCwd !== cwd)),
+      ] as const;
+    });
+    if (fiberToInterrupt) {
+      yield* Fiber.interrupt(fiberToInterrupt).pipe(Effect.ignore);
+    }
+  });
+
   const streamStatus: VcsStatusBroadcaster["Service"]["streamStatus"] = (input, options) =>
     Stream.unwrap(
       Effect.gen(function* () {
         const cwd = yield* withFileSystem(normalizeCwd(input.cwd));
         const subscription = yield* PubSub.subscribe(changesPubSub);
-        const initialLocal = yield* getOrLoadLocalStatus(cwd);
-        const cachedStatus = yield* getCachedStatus(cwd);
+        const loadedLocal = yield* getOrLoadLocalStatus(cwd);
+        // Read the snapshot and the last published revision together: every earlier change is
+        // already in this cache, so replaying it could only roll the snapshot back (#49526).
+        const [snapshotRevision, cachedStatus] = yield* Ref.modify(cacheRef, (cache) => [
+          [statusRevision, cache.get(cwd) ?? null] as const,
+          cache,
+        ]);
+        const initialLocal = cachedStatus?.local?.value ?? loadedLocal;
         const initialRemote = cachedStatus?.remote?.value ?? null;
+        const watchForGitInit = !initialLocal.isRepo;
+        if (watchForGitInit) {
+          yield* retainGitInitWatcher(cwd);
+        }
         if (input.includeRemote !== false) {
           yield* retainRemotePoller(
             cwd,
@@ -732,22 +1019,47 @@ export const make = Effect.gen(function* () {
             cachedStatus?.remote === null || cachedStatus?.remote === undefined,
           );
         }
-        const release =
-          input.includeRemote === false
-            ? Effect.void
-            : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid);
+        const release = Effect.all(
+          [
+            input.includeRemote === false
+              ? Effect.void
+              : releaseRemotePoller(cwd, input.cwd).pipe(Effect.ignore, Effect.asVoid),
+            watchForGitInit
+              ? releaseGitInitWatcher(cwd).pipe(Effect.ignore, Effect.asVoid)
+              : Effect.void,
+          ],
+          { concurrency: "unbounded", discard: true },
+        );
 
-        return Stream.concat(
-          Stream.make({
-            _tag: "snapshot" as const,
-            local: initialLocal,
-            remote: initialRemote,
-          }),
+        const omitWorkingTreeFiles = input.omitWorkingTreeFiles === true;
+        const initial = { local: initialLocal, remote: initialRemote };
+        return withBoundedBacklog(
           Stream.fromSubscription(subscription).pipe(
-            Stream.filter((event) => event.cwd === cwd),
-            Stream.map((event) => event.event),
+            Stream.filter((change) => change.cwd === cwd && change.revision > snapshotRevision),
           ),
-        ).pipe(Stream.ensuring(release));
+          {
+            first: [{ _tag: "snapshot", ...initial } satisfies VcsStatusStreamEvent],
+            sinceRevision: snapshotRevision,
+            initial,
+            apply: (latest, { event }) =>
+              event._tag === "localUpdated"
+                ? { ...latest, local: event.local }
+                : event._tag === "remoteUpdated"
+                  ? { ...latest, remote: event.remote }
+                  : latest,
+            toEvent: ({ event }) => event,
+            // Cleared first, as a checkout publishes, so no state pairs one branch's local status
+            // with another branch's remote (#50772).
+            catchUp: ({ local, remote }): ReadonlyArray<VcsStatusStreamEvent> => [
+              { _tag: "remoteUpdated", remote: null },
+              { _tag: "localUpdated", local },
+              ...(remote ? [{ _tag: "remoteUpdated" as const, remote }] : []),
+            ],
+          },
+        ).pipe(
+          Stream.map((event) => projectStatusEventForSubscriber(event, omitWorkingTreeFiles)),
+          Stream.ensuring(release),
+        );
       }),
     );
 

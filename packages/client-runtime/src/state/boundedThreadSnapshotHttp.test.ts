@@ -119,6 +119,7 @@ describe("boundedThreadSnapshotLoader", () => {
     const fetchFn = ((input: RequestInfo | URL) => {
       const url = String(input);
       expect(url).toContain(`/api/orchestration/threads/${THREAD_ID}/bounded`);
+      expect(url).toContain("compactItemBodies=1");
       return Promise.resolve(
         Response.json(
           {

@@ -14,7 +14,10 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import {
+  hasThreadOccupyingWorktree,
+  isWslSharePath,
   resolveCleanFilesRoot,
+  statusHasNonNestedChanges,
   storageCleanupActivityAt,
   storageCleanupPullRequestMerged,
   storageCleanupSessionStopShouldSweep,
@@ -336,3 +339,65 @@ it.skipIf(!symlinksSupported)("allows symlinked parents but rejects a symlinked 
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   ),
 );
+
+describe("srv-plat-05 storage cleanup safety helpers", () => {
+  it("detects Windows WSL UNC shares only on win32 (#49928)", () => {
+    expect(isWslSharePath("\\\\wsl.localhost\\Ubuntu\\home\\dev", "win32")).toBe(true);
+    expect(isWslSharePath("\\\\wsl$\\Ubuntu\\home\\dev", "win32")).toBe(true);
+    expect(isWslSharePath("C:\\Users\\dev\\repo", "win32")).toBe(false);
+    expect(isWslSharePath("\\\\wsl.localhost\\Ubuntu\\home\\dev", "linux")).toBe(false);
+  });
+
+  it("keeps a worktree or task folder occupied by another thread inside it (#49939, #50790)", () => {
+    const inside = (root: string, target: string) =>
+      target.startsWith(`${root}/`) && target.length > root.length + 1;
+    const pathKey = (value: string) => value;
+
+    expect(
+      hasThreadOccupyingWorktree({
+        threadId: "thread-a",
+        guardedPaths: ["/wt/task-1", "/wt/task-1/packages/api"],
+        threads: [
+          { id: ThreadId.make("thread-a"), worktreePath: "/wt/task-1" },
+          { id: ThreadId.make("thread-b"), worktreePath: "/wt/task-1/packages/api" },
+        ],
+        pathKey,
+        inside,
+      }),
+    ).toBe(true);
+
+    expect(
+      hasThreadOccupyingWorktree({
+        threadId: "thread-a",
+        guardedPaths: ["/wt/task-1"],
+        threads: [
+          { id: ThreadId.make("thread-a"), worktreePath: "/wt/task-1" },
+          { id: ThreadId.make("thread-b"), worktreePath: "/wt/task-1/subdir" },
+        ],
+        pathKey,
+        inside,
+      }),
+    ).toBe(true);
+
+    expect(
+      hasThreadOccupyingWorktree({
+        threadId: "thread-a",
+        guardedPaths: ["/wt/task-1"],
+        threads: [
+          { id: ThreadId.make("thread-a"), worktreePath: "/wt/task-1" },
+          { id: ThreadId.make("thread-b"), worktreePath: "/wt/task-2" },
+        ],
+        pathKey,
+        inside,
+      }),
+    ).toBe(false);
+  });
+
+  it("ignores unstaged gitlink entries for tracked nested checkouts (#50153)", () => {
+    const nested = new Set(["packages/api"]);
+    expect(statusHasNonNestedChanges(" M packages/api\0", nested)).toBe(false);
+    expect(statusHasNonNestedChanges("M  packages/api\0", nested)).toBe(true);
+    expect(statusHasNonNestedChanges(" M packages/api\0 M src/index.ts\0", nested)).toBe(true);
+    expect(statusHasNonNestedChanges("?? untracked.txt\0", nested)).toBe(true);
+  });
+});

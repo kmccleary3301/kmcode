@@ -261,9 +261,83 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         expect(result.truncated).toBe(false);
       }),
     );
+
+    it.effect(
+      "marks ignored files under bracketed folders when a glob-matching path is tracked",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTempDir({ git: true });
+          yield* writeTextFile(cwd, ".gitignore", "\\[id\\]/\n");
+          for (const relativePath of [
+            "i/page.tsx",
+            "[id]/page.tsx",
+            "[id]/kept.tsx",
+            "[id]/vendored/index.js",
+          ]) {
+            yield* writeTextFile(cwd, relativePath);
+          }
+          yield* git(cwd, [
+            "--literal-pathspecs",
+            "add",
+            "-f",
+            "i/page.tsx",
+            "[id]/kept.tsx",
+            "[id]/vendored/index.js",
+          ]);
+          // Labels must not depend on how the user's git config shows untracked files.
+          yield* git(cwd, ["config", "status.showUntrackedFiles", "no"]);
+
+          const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+          const listed = yield* workspaceEntries.list({ cwd, directoryPath: "[id]" });
+          expect(listed.entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+            { path: "[id]/kept.tsx", kind: "file" },
+            { path: "[id]/page.tsx", kind: "file", ignored: true },
+            { path: "[id]/vendored", kind: "directory" },
+          ]);
+        }),
+    );
+
+    it.effect("labels bracketed paths in a workspace opened below the repository root", () =>
+      Effect.gen(function* () {
+        const repo = yield* makeTempDir({ git: true });
+        yield* writeTextFile(repo, "app/.gitignore", "\\[id\\]/\n\\[slug\\].log\n");
+        yield* writeTextFile(repo, "app/[id]/page.tsx");
+        yield* writeTextFile(repo, "app/[slug].log");
+        yield* writeTextFile(repo, "app/[keep].ts");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        const { entries } = yield* workspaceEntries.list({ cwd: `${repo}/app`, directoryPath: "" });
+        expect(entries.toSorted((a, b) => a.path.localeCompare(b.path))).toEqual([
+          { path: ".gitignore", kind: "file" },
+          { path: "[id]", kind: "directory", ignored: true },
+          { path: "[keep].ts", kind: "file" },
+          { path: "[slug].log", kind: "file", ignored: true },
+        ]);
+      }),
+    );
   });
 
   describe("search", () => {
+    it.effect("keeps the leading dot of a dotfile query", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-dotfile-", git: true });
+        yield* writeTextFile(cwd, "gitattributes-help.md");
+        yield* writeTextFile(cwd, ".gitattributes");
+        yield* writeTextFile(cwd, "src/githubClient.ts");
+        yield* writeTextFile(cwd, ".github/workflows/ci.yml");
+        yield* git(cwd, ["add", "-A"]);
+
+        const first = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 5, kind: "file" }).pipe(
+            Effect.map((result) => result.entries[0]?.path),
+          );
+
+        expect(yield* first(".gitattributes")).toBe(".gitattributes");
+        expect(yield* first(".github")).toBe(".github/workflows/ci.yml");
+        expect(yield* first("@.gitattributes")).toBe(".gitattributes");
+        expect(yield* first("./.gitattributes")).toBe(".gitattributes");
+      }),
+    );
     it.effect("returns files and directories relative to cwd", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir();

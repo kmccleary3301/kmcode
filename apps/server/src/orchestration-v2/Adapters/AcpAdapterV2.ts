@@ -35,6 +35,7 @@ import {
   type ThreadId,
   type TurnTokenUsage,
 } from "@t3tools/contracts";
+import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
 import { modelSelectionsEqual } from "@t3tools/shared/model";
 import { type SelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -3683,12 +3684,14 @@ export function makeAcpAdapterV2(
             };
           } else {
             switch (toolCall.kind) {
-              case "read":
+              case "read": {
+                const viewedImagePath = viewedImagePreviewPath(path);
                 turnItem = {
                   ...base,
                   title: path ? formatReadToolLabel(path) : (title ?? "Read file"),
                   type: "dynamic_tool",
                   toolName: "Read",
+                  ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
                   input:
                     path === undefined ||
                     ["path", "filePath", "file_path"].some((key) => rawInputRecord?.[key] === path)
@@ -3697,6 +3700,7 @@ export function makeAcpAdapterV2(
                   ...(rawOutput === undefined ? {} : { output: rawOutput }),
                 };
                 break;
+              }
               case "search": {
                 const backendSearch = acpBackendWebSearch(rawInputRecord, rawOutputRecord);
                 if (backendSearch !== undefined) {

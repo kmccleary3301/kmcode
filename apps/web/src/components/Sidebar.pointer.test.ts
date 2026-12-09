@@ -97,9 +97,26 @@ describe("sidebar pointer lifecycle", () => {
     resize: () => window.dispatchEvent(new Event("resize")),
     escape: () => document.dispatchEvent(Object.assign(new Event("keydown"), { code: "Escape" })),
     pointercancel: () => document.dispatchEvent(pointer("pointercancel")),
-    "missed release": () =>
-      document.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 100 })),
   };
+  it("treats buttons=0 while pending as release, and while dragging cancels without commitReleasePosition", () => {
+    const pending = gesture();
+    document.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 100 }));
+    expect(pending.onAbort).toHaveBeenCalledOnce();
+    expect(pending.onCancel).not.toHaveBeenCalled();
+
+    const sweep = gesture();
+    document.dispatchEvent(pointer("pointermove", { clientY: 20 }));
+    document.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 100 }));
+    expect(sweep.onCancel).toHaveBeenCalledOnce();
+    expect(sweep.onEnd).not.toHaveBeenCalled();
+
+    const sort = gesture({ commitReleasePosition: true });
+    document.dispatchEvent(pointer("pointermove", { clientY: 20 }));
+    document.dispatchEvent(pointer("pointermove", { buttons: 0, clientY: 100 }));
+    expect(sort.onEnd).toHaveBeenCalledOnce();
+    expect(sort.onCancel).not.toHaveBeenCalled();
+  });
+
   for (const [name, interrupt] of Object.entries(interruptions)) {
     it.each([false, true])(`cancels on ${name}, started=%s, and ignores late events`, (started) => {
       const drag = gesture();

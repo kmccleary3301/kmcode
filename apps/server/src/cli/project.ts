@@ -7,6 +7,7 @@ import {
   type ProjectSnapshot,
   ProjectId,
 } from "@t3tools/contracts";
+import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Console from "effect/Console";
 import * as Crypto from "effect/Crypto";
 import * as Duration from "effect/Duration";
@@ -250,6 +251,18 @@ const normalizeWorkspaceRootForProjectCommand = Effect.fn(
   return yield* workspacePaths.normalizeWorkspaceRoot(workspaceRoot);
 });
 
+// An exact match wins; otherwise Windows paths match in any letter case, as the server does.
+const findByWorkspaceRoot = <P extends { readonly workspaceRoot: string }>(
+  projects: ReadonlyArray<P>,
+  workspaceRoot: string,
+) =>
+  projects.find((project) => project.workspaceRoot === workspaceRoot) ??
+  projects.find(
+    (project) =>
+      normalizeProjectPathForComparison(project.workspaceRoot) ===
+      normalizeProjectPathForComparison(workspaceRoot),
+  );
+
 const resolveProjectTitle = Effect.fn("resolveProjectTitle")(function* (
   workspaceRoot: string,
   explicitTitle?: string,
@@ -299,8 +312,9 @@ const findActiveProjectTarget = Effect.fn("findActiveProjectTarget")(function* (
     normalizedWorkspaceRootResult._tag === "Success" ? normalizedWorkspaceRootResult.success : null;
 
   // A stored workspace path still identifies its project after the directory is gone.
-  const exactWorkspaceMatch = activeProjects.find(
-    (project) => project.workspaceRoot === (normalizedWorkspaceRoot ?? trimmedIdentifier),
+  const exactWorkspaceMatch = findByWorkspaceRoot(
+    activeProjects,
+    normalizedWorkspaceRoot ?? trimmedIdentifier,
   );
 
   // Stored roots keep the path the project was added with, which may pass through a
@@ -505,8 +519,9 @@ const projectAddCommand = Command.make("add", {
         ) => Effect.Effect<void, Error, FileSystem.FileSystem | HttpClient.HttpClient | Path.Path>;
       }) {
         const workspaceRoot = yield* normalizeWorkspaceRootForProjectCommand(flags.workspaceRoot);
-        const existingProject = snapshot.projects.find(
-          (project) => project.deletedAt === null && project.workspaceRoot === workspaceRoot,
+        const existingProject = findByWorkspaceRoot(
+          snapshot.projects.filter((project) => project.deletedAt === null),
+          workspaceRoot,
         );
         if (existingProject) {
           return yield* new ProjectAlreadyExistsError({

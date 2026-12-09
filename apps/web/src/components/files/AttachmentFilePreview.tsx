@@ -3,6 +3,7 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+import * as Base64 from "effect/encoding/Base64";
 import {
   ChevronRightIcon,
   DownloadIcon,
@@ -38,6 +39,23 @@ import {
 
 const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
 const LargeTextViewer = lazy(() => import("./LargeTextViewer"));
+
+function isSvgFile(file: Blob, name: string): boolean {
+  const mimeType = file.type.split(";")[0]?.trim().toLowerCase() ?? "";
+  return mimeType === "image/svg+xml" || name.trim().toLowerCase().endsWith(".svg");
+}
+
+async function localFileUrl(
+  file: Blob,
+  name: string,
+): Promise<{ readonly url: string; readonly revoke: () => void }> {
+  if (isSvgFile(file, name)) {
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    return { url: `data:image/svg+xml;base64,${Base64.encode(bytes)}`, revoke: () => undefined };
+  }
+  const url = URL.createObjectURL(file);
+  return { url, revoke: () => URL.revokeObjectURL(url) };
+}
 
 /** Signed asset URLs live for an hour; treat anything older than this as worth re-minting. */
 const STALE_URL_MS = 5 * 60_000;
@@ -107,7 +125,7 @@ export function AttachmentFilePreview(props: {
   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
   const [saving, setSaving] = useState(false);
   const [attaching, setAttaching] = useState(false);
-  const [localUrl, setLocalUrl] = useState<string | null>(null);
+  const [localUrl, setLocalUrl] = useState<{ file: Blob; url: string } | null>(null);
   const [remoteUrl, setRemoteUrl] = useState<string | null>(null);
   const [rendered, setRendered] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -119,12 +137,32 @@ export function AttachmentFilePreview(props: {
   const copyContents = useRef<(() => Promise<string>) | null>(null);
   const authorizedAt = useRef(0);
   useEffect(() => {
-    if (!props.file) return;
-    const url = URL.createObjectURL(props.file);
-    // oxlint-disable-next-line react/set-state-in-effect -- Publish an object URL only after its cleanup is registered for this Blob.
-    setLocalUrl(url);
-    return () => URL.revokeObjectURL(url);
-  }, [props.file]);
+    const file = props.file;
+    if (!file) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- A new local file clears a failed read of the previous one.
+    setError(null);
+    let revoke: (() => void) | undefined;
+    let disposed = false;
+    void localFileUrl(file, props.name).then(
+      (local) => {
+        if (disposed) {
+          local.revoke();
+          return;
+        }
+        revoke = local.revoke;
+        setLocalUrl({ file, url: local.url });
+      },
+      () => {
+        if (!disposed) setError("The attachment is unavailable.");
+      },
+    );
+    return () => {
+      disposed = true;
+      revoke?.();
+      setLocalUrl(null);
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must read the local file again.
+  }, [props.file, props.name, revision]);
   useEffect(() => {
     if (props.file) return;
     let cancelled = false;
@@ -148,7 +186,7 @@ export function AttachmentFilePreview(props: {
     };
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
   }, [props.file, refresh, revision]);
-  const url = props.file ? localUrl : remoteUrl;
+  const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
   const streamsText =
     kind === "text" &&
     (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||

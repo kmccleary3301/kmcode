@@ -2,7 +2,12 @@ import { ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { v2Project, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
-import { applyShellStreamEvent, mergeShellSnapshotProjects } from "./shellReducer.ts";
+import {
+  applyShellStreamEvent,
+  applyShellStreamEventsWithStatus,
+  applyShellStreamThreadPatch,
+  mergeShellSnapshotProjects,
+} from "./shellReducer.ts";
 
 const repositoryIdentity = {
   canonicalKey: "github.com/example/repo",
@@ -461,5 +466,67 @@ describe("applyShellStreamEvent", () => {
     } as never);
 
     expect(next).toBe(v2ShellSnapshot);
+  });
+});
+
+describe("shell stream patches and cursors", () => {
+  it("applies cursor heartbeats and sparse thread.patched updates", () => {
+    const afterCursor = applyShellStreamEvent(v2ShellSnapshot, {
+      kind: "cursor",
+      sequence: 10,
+    });
+    expect(afterCursor.snapshotSequence).toBe(10);
+    expect(afterCursor.threads).toBe(v2ShellSnapshot.threads);
+
+    const patched = applyShellStreamEvent(afterCursor, {
+      kind: "thread.patched",
+      sequence: 11,
+      location: "active",
+      threadId: v2ThreadShell.id,
+      patch: { title: "Patched Title" },
+    });
+    expect(patched.snapshotSequence).toBe(11);
+    expect(patched.threads[0]?.title).toBe("Patched Title");
+    expect(applyShellStreamThreadPatch(v2ThreadShell, { title: v2ThreadShell.title })).toBe(
+      v2ThreadShell,
+    );
+  });
+
+  it("reports missingPatchTarget only for fresh active patches targeting absent threads", () => {
+    const missingId = ThreadId.make("thread-missing");
+    const stale = applyShellStreamEventsWithStatus(v2ShellSnapshot, [
+      {
+        kind: "thread.patched",
+        sequence: v2ShellSnapshot.snapshotSequence,
+        location: "active",
+        threadId: missingId,
+        patch: { title: "Stale" },
+      },
+    ]);
+    expect(stale.missingPatchTarget).toBe(false);
+
+    const freshMissing = applyShellStreamEventsWithStatus(v2ShellSnapshot, [
+      {
+        kind: "thread.patched",
+        sequence: v2ShellSnapshot.snapshotSequence + 1,
+        location: "active",
+        threadId: missingId,
+        patch: { title: "Ghost" },
+      },
+    ]);
+    expect(freshMissing.missingPatchTarget).toBe(true);
+    expect(freshMissing.snapshot.snapshotSequence).toBe(v2ShellSnapshot.snapshotSequence);
+
+    const archivedMissing = applyShellStreamEventsWithStatus(v2ShellSnapshot, [
+      {
+        kind: "thread.patched",
+        sequence: v2ShellSnapshot.snapshotSequence + 1,
+        location: "archive",
+        threadId: missingId,
+        patch: { title: "Archived" },
+      },
+    ]);
+    expect(archivedMissing.missingPatchTarget).toBe(false);
+    expect(archivedMissing.snapshot.snapshotSequence).toBe(v2ShellSnapshot.snapshotSequence + 1);
   });
 });

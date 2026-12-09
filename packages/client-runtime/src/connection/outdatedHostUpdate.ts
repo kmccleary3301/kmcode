@@ -32,6 +32,27 @@ import { connectionRoutes, hasRelayRoute, routeEntry, routeHttpBaseUrl } from ".
 const OUTDATED_HOST_RESTART_TIMEOUT = Duration.minutes(4);
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
+function makeOutdatedHostSocketLayer(
+  url: string,
+  headers: Readonly<Record<string, string>> | undefined,
+): Layer.Layer<Socket.Socket, never, Socket.WebSocketConstructor> {
+  if (headers === undefined) {
+    return Socket.layerWebSocket(url, { openTimeout: SOCKET_OPEN_TIMEOUT });
+  }
+  return Layer.effect(
+    Socket.Socket,
+    Socket.WebSocketConstructor.use((makeWs) =>
+      Socket.fromWebSocket(
+        Effect.acquireRelease(
+          Effect.sync(() => makeWs(url, { headers })),
+          (ws) => Effect.sync(() => ws.close(1000)),
+        ),
+        { openTimeout: SOCKET_OPEN_TIMEOUT },
+      ),
+    ),
+  );
+}
+
 export class OutdatedHostUpdateError extends Schema.TaggedError<OutdatedHostUpdateError>()(
   "OutdatedHostUpdateError",
   {
@@ -48,7 +69,8 @@ export type OutdatedHostUpdateStage = "downloading" | "installing" | "resuming";
  * The normal session refuses to open against such a host, so this opens a
  * bare socket and calls only the self-update RPCs, whose wire shape has not
  * changed across protocol versions. Once the host relaunches on a compatible
- * protocol the environment is switched back on and connects normally.
+ * protocol the compatibility block is cleared; switched-off environments stay
+ * off.
  */
 export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutdatedHost")(
   function* (
@@ -69,6 +91,16 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
     const { prepared, descriptor } = yield* Effect.firstSuccessOf(
       connectionRoutes(entry).map((route) => resolver.prepareForUpdate(routeEntry(entry, route))),
     );
+    // Discovery still holds the old relay descriptor and would re-block the
+    // environment from it, so replace that before clearing the block.
+    const clearBlock = Effect.gen(function* () {
+      if (hasRelayRoute(entry)) {
+        const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+        yield* discovery.refresh;
+      }
+      yield* registry.setCompatibility(environmentId, null);
+    });
+
     const capabilities = descriptor.capabilities;
     if (
       capabilities.serverSelfUpdate === undefined ||
@@ -93,9 +125,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
           ).pipe(
             Layer.provide(
               Layer.mergeAll(
-                Socket.layerWebSocket(prepared.socketUrl, {
-                  openTimeout: SOCKET_OPEN_TIMEOUT,
-                }).pipe(
+                makeOutdatedHostSocketLayer(prepared.socketUrl, prepared.socketHeaders).pipe(
                   Layer.provide(Layer.succeed(Socket.WebSocketConstructor, webSocketConstructor)),
                 ),
                 RpcSerialization.layerJson,
@@ -203,14 +233,7 @@ export const updateOutdatedHost = Effect.fn("clientRuntime.connection.updateOutd
       });
     }
 
-    // Discovery still holds the old relay descriptor and would re-block the
-    // environment from it, so replace that before clearing the block.
-    if (hasRelayRoute(entry)) {
-      const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-      yield* discovery.refresh;
-    }
-    yield* registry.setCompatibility(environmentId, null);
-    yield* registry.setEnabled(environmentId, true);
+    yield* clearBlock;
     return { ...result, targetVersion: resumed.value.serverVersion };
   },
 );

@@ -119,8 +119,8 @@ function strip(
  * Tools that read or capture an image return the whole file as base64, and a
  * turn item is stored twice: in the event log and in the projection. Only the
  * blocks `toolOutputImageBlocks` finds, within the asset size limit, are ever
- * read back; previews of a read file load from `viewedImagePath`, and context
- * handoff skips tool items.
+ * read back; a `viewedImagePath` previews the file itself, so its item serves
+ * none, and context handoff skips tool items.
  * Strings that are not a base64 body are kept, so identifiers and inline SVG
  * under the same keys survive. Containers are copied only when a descendant
  * changes; an item without such bytes is returned by reference.

@@ -109,6 +109,8 @@ export interface McpInvocationScope {
   readonly client: McpClientCaller | undefined;
   /** Whether linked-environment calls are enabled on this machine. */
   readonly linkedEnvironments?: boolean;
+  /** True while Labs → Thread groups is on here; `/mcp` reads it per request. Unset is off. */
+  readonly threadGroups?: boolean;
 }
 
 /**
@@ -175,6 +177,13 @@ export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope === undefined || scope.thread === undefined;
+};
+
+/** `McpSchema.EnabledWhen` for thread group tools. Discovery only: the handler refuses the call too. */
+export const hiddenWhileThreadGroupsOff = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.threadGroups === true;
 };
 
 /** `McpSchema.EnabledWhen` for tools only offered to authenticated linked peers. */

@@ -7,6 +7,7 @@ import {
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
+  TrimmedString,
 } from "./baseSchemas.ts";
 
 /** Wire version for orchestration snapshots, streams, commands, and RPC payloads. */
@@ -43,6 +44,10 @@ export const ENVIRONMENT_MACHINE_KINDS = [
 export const EnvironmentMachineKind = Schema.Literals(ENVIRONMENT_MACHINE_KINDS);
 export type EnvironmentMachineKind = typeof EnvironmentMachineKind.Type;
 export const isEnvironmentMachineKind = Schema.is(EnvironmentMachineKind);
+
+export const ENVIRONMENT_NAME_MAX_LENGTH = 64;
+/** The name a server gives itself in settings; empty means its machine name. */
+export const EnvironmentName = TrimmedString.check(Schema.isMaxLength(ENVIRONMENT_NAME_MAX_LENGTH));
 
 export const ExecutionEnvironmentPlatform = Schema.Struct({
   os: ExecutionEnvironmentPlatformOs,
@@ -210,6 +215,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       setting. Older servers drop the key on write, so clients show the
       picker inert rather than offering a choice that would never stick. */
   environmentIcon: Schema.optionalKey(Schema.Boolean),
+  /** Settings accept `environmentName`, and the descriptor's label follows it live. */
+  environmentName: Schema.optionalKey(Schema.Boolean),
   /** The desktop app supervising this server can be driven over RPC:
       server.updateServer runs its check -> download -> relaunch. Absent on
       desktop servers whose app predates the remote trigger, where clients
@@ -223,6 +230,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   localServerStop: Schema.optionalKey(Schema.Boolean),
   /** Server can link to other KM environments through direct URLs and use their MCP tools. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
+  /** Server can group threads across projects and machines (gated by Labs → Thread groups). */
+  threadGroups: Schema.optionalKey(Schema.Boolean),
   /** MCP sessions from linked environments carry caller mode ceilings. */
   mcpModeLimitHeader: Schema.optionalKey(Schema.Boolean),
   /** Server fences work started by a linked MCP session to that session's access. */

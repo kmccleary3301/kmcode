@@ -14,6 +14,7 @@ import { WeightedShardSequencer } from "./src/testUtils/weightedShardSequencer.t
 //
 // Inverted here — bundle everything except the packages that genuinely cannot be
 // inlined. See scripts/lib/cli-external-packages.ts for what earns an exemption.
+import { escapeNonAsciiJavaScript } from "../../scripts/lib/cli-ascii-output.ts";
 import {
   isExternalCliDependency,
   shouldBundleCliDependency,
@@ -81,7 +82,27 @@ export default mergeConfig(
       entry: packExecutable ? ["src/bin.ts"] : ["src/bin.ts", "src/claude-history-worker.ts"],
       outDir: packExecutable ? "dist-exe" : "dist",
       sourcemap: !packExecutable,
+      // V8 keeps every loaded module's source resident.
+      minify: true,
       clean: true,
+      outputOptions: {
+        keepNames: true,
+      },
+      // One non-ASCII character makes V8 store a chunk's whole source as UTF-16.
+      // KM's pinned vite-plus (rolldown@1.0.0-rc.17) does not yet support
+      // outputOptions.charset, so escape non-ASCII tokens after minification.
+      plugins: [
+        {
+          name: "ascii-output",
+          generateBundle(_options, bundle) {
+            for (const output of Object.values(bundle)) {
+              if (output.type === "chunk" && typeof output.code === "string") {
+                output.code = escapeNonAsciiJavaScript(output.code);
+              }
+            }
+          },
+        },
+      ],
       ...(packExecutable
         ? {
             exe: {

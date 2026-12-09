@@ -404,6 +404,12 @@ export const resolveServerConfig = (
         normalizedFlags.host,
         Option.fromUndefinedOr(env.host),
         Option.fromUndefinedOr(bootstrap?.host),
+      ).pipe(
+        Option.map((value) =>
+          // `localhost` resolves to either loopback family, and another OS account can hold this
+          // port on the other one. Bind and announce one address so pairing URLs reach this server.
+          value.trim().toLowerCase() === "localhost" ? "127.0.0.1" : value,
+        ),
       ),
       () => (mode === "desktop" ? "127.0.0.1" : undefined),
     );

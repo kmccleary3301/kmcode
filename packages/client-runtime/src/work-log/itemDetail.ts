@@ -1,7 +1,7 @@
 import type { AssetResource, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import { viewedImagePreviewPath } from "@t3tools/shared/filePreview";
 import { collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import { readToolOutputImage, toolOutputImages } from "@t3tools/shared/toolOutput";
+import { toolOutputImageBlocks, toolOutputImages } from "@t3tools/shared/toolOutput";
 import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
@@ -15,11 +15,15 @@ function isSummarizedValue(value: unknown): boolean {
   return isRecord(value) && value.truncated === true && typeof value.summary === "string";
 }
 
-function textFromBlocks(value: unknown, depth: number): string | null {
+function textFromBlocks(
+  value: unknown,
+  depth: number,
+  imageBlocks: ReadonlyArray<unknown>,
+): string | null {
   if (depth > MAX_TEXT_BLOCK_DEPTH) return null;
   if (typeof value === "string") return value;
   if (Array.isArray(value)) {
-    const parts = value.map((block) => textFromBlocks(block, depth + 1));
+    const parts = value.map((block) => textFromBlocks(block, depth + 1, imageBlocks));
     return parts.every((part) => part !== null)
       ? parts.filter((part) => part !== "").join("\n")
       : null;
@@ -28,10 +32,10 @@ function textFromBlocks(value: unknown, depth: number): string | null {
   if (value.type === "text" && typeof value.text === "string") return value.text;
   // ACP tool calls wrap each content block in a `content` entry.
   if (value.type === "content" && isRecord(value.content)) {
-    return textFromBlocks(value.content, depth + 1);
+    return textFromBlocks(value.content, depth + 1, imageBlocks);
   }
-  // Images clients can show render on their own (see turnItemOutputImages).
-  if (value.type === "image") return readToolOutputImage(value) ? "" : "[image]";
+  // Images clients can show render on their own (see turnItemOutputImages / viewedImagePath).
+  if (value.type === "image") return imageBlocks.includes(value) ? "" : "[image]";
   if (value.type === "resource_link" && typeof value.uri === "string") return value.uri;
   if (value.type === "resource" && isRecord(value.resource)) {
     const resource = value.resource;
@@ -42,9 +46,11 @@ function textFromBlocks(value: unknown, depth: number): string | null {
   // MCP results and provider tool results wrap their text in `content`.
   // `structuredContent` usually repeats it as data, so it only shows when the
   // text is empty.
-  if (keys.length === 1 && keys[0] === "content") return textFromBlocks(value.content, depth + 1);
+  if (keys.length === 1 && keys[0] === "content") {
+    return textFromBlocks(value.content, depth + 1, imageBlocks);
+  }
   if (keys.length === 2 && keys.includes("content") && keys.includes("structuredContent")) {
-    const text = textFromBlocks(value.content, depth + 1);
+    const text = textFromBlocks(value.content, depth + 1, imageBlocks);
     return text?.trim() ? text : null;
   }
   return null;
@@ -71,9 +77,20 @@ function prettyJsonText(text: string): string {
 }
 
 /** Formats a tool input or output for display: text blocks as text, the rest as JSON. */
-function formatToolValue(value: unknown): string | null {
+function formatToolValue(
+  value: unknown,
+  hasImagePreview = false,
+  previewedImageBlocks = toolOutputImageBlocks(value),
+): string | null {
   if (value === undefined || value === null) return null;
-  const text = textFromBlocks(value, 0);
+  if (hasImagePreview && isRecord(value)) {
+    if (value.type === "image") return null;
+    // Claude pairs a structured Read image with the tool_result blocks it came from.
+    if (isRecord(value.structuredContent) && value.structuredContent.type === "image") {
+      return formatToolValue(value.content, true, previewedImageBlocks);
+    }
+  }
+  const text = textFromBlocks(value, 0, previewedImageBlocks);
   if (text !== null) return text.trim() ? prettyJsonText(text) : null;
   let json: string | undefined;
   try {
@@ -145,6 +162,12 @@ export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
 /** True when the timeline item withholds content that `getTurnItem` returns. */
 export function turnItemNeedsDetailFetch(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
+    case "reasoning":
+      return item.textOmitted === true;
+    case "subagent":
+      return item.promptOmitted === true || item.resultOmitted === true;
+    case "checkpoint":
+      return item.filesOmitted === true;
     case "command_execution":
       return item.outputOmitted === true;
     case "dynamic_tool":
@@ -281,7 +304,7 @@ export function fileReadExcerpt(item: OrchestrationV2TurnItem): FileReadExcerpt 
     return lines ? { path, startLine: null, lines } : null;
   }
 
-  const raw = textFromBlocks(item.output, 0);
+  const raw = textFromBlocks(item.output, 0, toolOutputImageBlocks(item.output));
   const envelope =
     /^<file name="([^"\r\n]+)"(?: language="[^"\r\n]+")?[ \t]*>\r?\n<content>\r?\n([\s\S]*)\r?\n<\/content>\r?\n<\/file>\r?\n?$/.exec(
       typeof output?.message === "string" ? output.message : (raw ?? ""),
@@ -359,7 +382,9 @@ export function turnItemOutputText(item: OrchestrationV2TurnItem): string | null
     case "command_execution":
       return item.output?.trim() ? commandOutputText(item.output) || null : null;
     case "dynamic_tool":
-      return item.outputOmitted === true ? null : formatToolValue(item.output);
+      return item.outputOmitted === true
+        ? null
+        : formatToolValue(item.output, viewedImagePreviewPath(item.viewedImagePath) !== undefined);
     case "file_search":
       return item.results?.length
         ? item.results
@@ -421,7 +446,7 @@ export function turnItemOutputImages(
 export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
   switch (item.type) {
     case "reasoning":
-      return item.text.trim().length > 0;
+      return item.text.trim().length > 0 || item.textOmitted === true;
     case "command_execution":
       return (
         toolCallLines({ command: item.input }).command !== null ||
@@ -455,7 +480,9 @@ export function turnItemHasDetail(item: OrchestrationV2TurnItem): boolean {
     case "todo_list":
       return item.steps.length > 0;
     case "subagent":
-      return item.childThreadId !== null;
+      return (
+        item.childThreadId !== null || item.promptOmitted === true || item.resultOmitted === true
+      );
     default:
       return false;
   }

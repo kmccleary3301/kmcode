@@ -21,6 +21,7 @@ const COMMAND_PALETTE_RETAIN_WORKSPACE_FOLDER_EVENT = "t3code:retain-command-pal
 
 export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
+  readonly draftId?: import("./composerDraftStore").DraftId;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
   readonly workspaceFolder?: WorkspaceFolderPickerTarget;

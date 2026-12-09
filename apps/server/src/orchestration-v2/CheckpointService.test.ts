@@ -224,3 +224,54 @@ it.effect.each([true, false] as const)(
     }).pipe(Effect.provide(layerTest));
   },
 );
+
+it.effect("capture skips re-snapshotting and diffing when repository is unchanged (#48231)", () => {
+  const scope = {
+    id: CheckpointScopeId.make("scope:unchanged-1"),
+    threadId: ThreadId.make("thread:unchanged-1"),
+    runId: RunId.make("run:unchanged-1"),
+    nodeId: NodeId.make("node:unchanged-1"),
+    parentScopeId: null,
+    providerThreadId: ProviderThreadId.make("pthread:unchanged-1"),
+    kind: "root_run" as const,
+    ordinalWithinParent: 0,
+    advancesAppRunCount: true,
+    cwd: "/tmp/repo",
+    createdAt: DateTime.makeUnsafe("2026-07-01T00:00:00.000Z"),
+  };
+  const copyCheckpointRefIfUnchanged = vi.fn(() => Effect.succeed(true));
+  const captureCheckpoint = vi.fn(() => Effect.succeed("captured" as const));
+  const diffCheckpoints = vi.fn(() => Effect.succeed(""));
+
+  const layerTest = CheckpointService.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        IdAllocator.layer,
+        Layer.mock(CheckpointStore.CheckpointStore)({
+          isGitRepository: () => Effect.succeed(true),
+          copyCheckpointRefIfUnchanged,
+          captureCheckpoint,
+          diffCheckpoints,
+        }),
+      ),
+    ),
+    Layer.provideMerge(NodeCrypto.layer),
+  );
+
+  return Effect.gen(function* () {
+    const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+    const captured = yield* checkpoints.capture({
+      scope,
+      runId: scope.runId,
+      nodeId: scope.nodeId,
+      ordinalWithinScope: 1,
+      appRunOrdinal: 1,
+      capturedAt: DateTime.makeUnsafe("2026-07-01T00:01:00.000Z"),
+    });
+    assert.equal(captured.status, "ready");
+    assert.deepEqual(captured.files, []);
+    assert.equal(copyCheckpointRefIfUnchanged.mock.calls.length, 1);
+    assert.equal(captureCheckpoint.mock.calls.length, 0);
+    assert.equal(diffCheckpoints.mock.calls.length, 0);
+  }).pipe(Effect.provide(layerTest));
+});

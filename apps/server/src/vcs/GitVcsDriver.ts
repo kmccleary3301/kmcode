@@ -17,6 +17,7 @@ import {
   GitCommandError,
   VcsProcessExitError,
   VcsProcessSpawnError,
+  VcsRepositoryDetectionError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
   type VcsCreateRefInput,
@@ -33,6 +34,7 @@ import {
   type VcsPullResult,
   type VcsRemoveWorktreeInput,
   type VcsStatusInput,
+  type VcsError,
   type VcsStatusResult,
   type WorktreeSubmodules,
 } from "@t3tools/contracts";
@@ -41,6 +43,7 @@ import {
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
+import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -71,6 +74,19 @@ export interface ExecuteGitResult {
   readonly stderr: string;
   readonly stdoutTruncated: boolean;
   readonly stderrTruncated: boolean;
+}
+
+export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToCommitError>()(
+  "GitNothingToCommitError",
+  {
+    operation: Schema.String,
+    cwd: Schema.String,
+    detail: Schema.String,
+  },
+) {
+  override get message(): string {
+    return `Nothing to commit in ${this.operation} (${this.cwd}): ${this.detail}`;
+  }
 }
 
 export interface GitStatusDetails {
@@ -183,7 +199,13 @@ export interface GitCommitOptions {
   readonly timeoutMs?: number;
   readonly progress?: GitCommitProgress;
   /** Stage the current working tree immediately before committing. */
-  readonly stage?: { readonly filePaths?: readonly string[] };
+  readonly stage?: {
+    readonly filePaths?: readonly string[];
+    /** Check whether staging would commit anything before touching the real index. */
+    readonly unverified?: boolean;
+  };
+  /** Fails before committing when the checkout is no longer on this branch. */
+  readonly expectedBranch?: string;
 }
 
 export interface GitDeleteLocalBranchInput {
@@ -240,6 +262,8 @@ export interface GitResolveCommitResult {
 export interface GitRefreshCheckedOutBranchInput {
   cwd: string;
   targetCommit: string;
+  /** Branch the caller expects checked out; another branch switched in meanwhile is left alone. */
+  branch?: string | undefined;
   /**
    * Commit the checkout is allowed to be hard-reset away from: the upstream commit read before
    * the fetch. HEAD sitting there means the checkout holds no work of its own.
@@ -326,13 +350,21 @@ export class GitVcsDriver extends Context.Service<
     readonly prepareCommitContext: (
       cwd: string,
       filePaths?: readonly string[],
+      options?: { readonly includePatch?: boolean },
     ) => Effect.Effect<GitPreparedCommitContext | null, GitCommandError>;
     readonly commit: (
       cwd: string,
       subject: string,
       body: string,
       options?: GitCommitOptions,
-    ) => Effect.Effect<{ commitSha: string }, GitCommandError>;
+    ) => Effect.Effect<
+      {
+        commitSha: string;
+        /** Git recorded the commit, but the real index still holds the pre-commit selection. */
+        indexSyncFailed?: boolean;
+      },
+      GitCommandError | GitNothingToCommitError
+    >;
     readonly pushCurrentBranch: (
       cwd: string,
       fallbackBranch: string | null,
@@ -359,11 +391,20 @@ export class GitVcsDriver extends Context.Service<
     readonly listRefs: (
       input: VcsListRefsInput,
     ) => Effect.Effect<VcsListRefsResult, GitCommandError>;
+    readonly readRefSnapshot: (cwd: string) => Effect.Effect<string | null, never>;
     readonly pullCurrentBranch: (cwd: string) => Effect.Effect<VcsPullResult, GitCommandError>;
     readonly createWorktree: (
       input: VcsCreateWorktreeInput,
       options?: CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    /**
+     * Checks out a worktree's submodules as worktree creation does, honoring the same setting.
+     * Best effort: a failure is logged and leaves them incomplete.
+     */
+    readonly updateWorktreeSubmodules: (
+      worktreePath: string,
+      options?: Pick<CreateWorktreeOptions, "progress" | "submodules">,
+    ) => Effect.Effect<void>;
     readonly fetchPullRequestBranch: (
       input: GitFetchPullRequestBranchInput,
     ) => Effect.Effect<void, GitCommandError>;
@@ -419,8 +460,14 @@ export class GitVcsDriver extends Context.Service<
     readonly renameBranch: (
       input: GitRenameBranchInput,
     ) => Effect.Effect<GitRenameBranchResult, GitCommandError>;
+    readonly createBranch: (input: {
+      readonly cwd: string;
+      readonly branch: string;
+      readonly startPoint: string;
+    }) => Effect.Effect<void, GitCommandError>;
+    readonly readCurrentBranch: (cwd: string) => Effect.Effect<string | null, GitCommandError>;
     readonly createRef: (
-      input: VcsCreateRefInput,
+      input: VcsCreateRefInput & { readonly startPoint?: string },
     ) => Effect.Effect<VcsCreateRefResult, GitCommandError>;
     readonly switchRef: (
       input: VcsSwitchRefInput,
@@ -442,13 +489,6 @@ const GIT_CHECK_IGNORE_MAX_STDIN_BYTES = 256 * 1024;
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
-const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
-  "-c",
-  "core.fsmonitor=false",
-  "-c",
-  "core.untrackedCache=false",
-] as const;
-
 const nowFreshness = Effect.fn("GitVcsDriver.nowFreshness")(function* () {
   const now = yield* DateTime.now;
   return {
@@ -578,18 +618,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     ignoreClassifier: "native" as const,
   };
 
+  // Shares detectRepository's answer, so a work tree Git redirects elsewhere fails here too.
   const isInsideWorkTree: VcsDriver.VcsDriver["Service"]["isInsideWorkTree"] = (cwd) =>
-    gitCommand(
-      vcsProcess,
-      "GitVcsDriver.isInsideWorkTree",
-      cwd,
-      ["rev-parse", "--is-inside-work-tree"],
-      {
-        allowNonZeroExit: true,
-        timeoutMs: 5_000,
-        maxOutputBytes: 4_096,
-      },
-    ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.trim() === "true"));
+    detectRepository(cwd).pipe(Effect.map((repository) => repository !== null));
 
   const execute: VcsDriver.VcsDriver["Service"]["execute"] = (input) =>
     gitCommand(vcsProcess, input.operation, input.cwd, input.args, {
@@ -620,7 +651,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     ).pipe(Effect.catchIf(isMissingExecutable, () => Effect.succeed(null)));
     if (result === null || result.exitCode !== 0) return null;
     const lines = result.stdout.replace(/\r?\n$/u, "").split(/\r?\n/u);
-    if (lines[0]?.trim() !== "true") return null;
+    if (lines[0]?.trim() !== "true") {
+      const gitDir = yield* gitCommand(vcsProcess, "GitVcsDriver.detectRepository", cwd, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ]);
+      const metadata = gitDir.stdout.replace(/\r?\n$/u, "");
+      const metadataReal = yield* fileSystem
+        .realPath(metadata)
+        .pipe(Effect.orElseSucceed(() => metadata));
+      const cwdReal = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+      const relative = path.relative(metadataReal, cwdReal);
+      if (
+        relative === "" ||
+        (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      ) {
+        return null;
+      }
+      return yield* new VcsRepositoryDetectionError({
+        operation: "GitVcsDriver.detectRepository",
+        cwd,
+        detail:
+          "Git reports that this directory is outside its work tree. Check core.worktree and the GIT_WORK_TREE environment variable.",
+      });
+    }
     // A newline inside a path breaks the line framing; ask for each path on its own.
     if (lines.length !== 3) {
       const root = yield* gitCommand(vcsProcess, "GitVcsDriver.detectRepository", cwd, [
@@ -653,7 +707,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       "GitVcsDriver.listWorkspaceFiles",
       cwd,
       [
-        ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+        ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
         "ls-files",
         "--cached",
         "--others",
@@ -752,7 +806,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         vcsProcess,
         "GitVcsDriver.filterIgnoredPaths",
         cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "check-ignore", "--no-index", "-z", "--stdin"],
+        [
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "check-ignore",
+          "--no-index",
+          "-z",
+          "--stdin",
+        ],
         {
           stdin: `${chunk.join("\0")}\0`,
           allowNonZeroExit: true,
@@ -853,6 +913,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         "--git-common-dir",
         "--git-path",
         "index",
+        "--show-toplevel",
+        "--show-prefix",
         "--verify",
         "--quiet",
         "HEAD",
@@ -862,11 +924,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     const headExists = result.exitCode === 0;
     const headChecked = headExists || result.exitCode === 1;
     const lines = result.stdout.split("\n");
-    const [gitCommonDir = "", indexPath = "", head = ""] = lines;
-    if (headChecked && lines.length === (headExists ? 4 : 3) && lines.at(-1) === "") {
+    const [gitCommonDir = "", indexPath = "", topLevel = "", prefix = "", head = ""] = lines;
+    if (headChecked && lines.length === (headExists ? 6 : 5) && lines.at(-1) === "") {
       return {
         gitCommonDir: gitCommonDir.trim(),
         indexPath: indexPath.trim(),
+        topLevel: topLevel.trim(),
+        prefix,
         headExists,
         ...(headExists && head.trim().length > 0 ? { head: head.trim() } : {}),
       };
@@ -877,9 +941,50 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     return {
       gitCommonDir: yield* resolveGitCommonDir(cwd),
       indexPath: undefined,
+      topLevel: undefined,
+      prefix: "",
       headExists: headChecked ? headExists : fallbackHead !== null,
       ...(fallbackHead === null ? {} : { head: fallbackHead }),
     };
+  });
+
+  const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
+  // Scratch split-index writes can expire sharedindex files still used by the real index.
+  const captureIndexConfig = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "sparse.expectFilesOutsideOfPatterns=false",
+    "-c",
+    "core.splitIndex=false",
+    "-c",
+    "splitIndex.sharedIndexExpire=never",
+    // ignorestat marks entries update-index or add writes assume-unchanged, so a kept index
+    // would hide later edits of them from add -A.
+    "-c",
+    "core.ignorestat=false",
+  ] as const;
+
+  const readCaptureConfig = (cwd: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+      ],
+      allowNonZeroExit: true,
+    });
+
+  // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
+  // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
+  const isWorkspaceIgnored = Effect.fnUntraced(function* (cwd: string, prefix: string) {
+    return (
+      prefix !== "" &&
+      (yield* filterIgnoredPaths(cwd, [`../${prefix.slice(0, -1).split("/").at(-1)}`])).length === 0
+    );
   });
 
   // Git renames loose objects and refs into place without fsync by default, so
@@ -1023,454 +1128,524 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     captureCheckpoint: Effect.fn("GitVcsDriver.checkpoints.captureCheckpoint")(function* (input) {
-      const pausedUntil = pausedCheckpointWorkspaces.get(input.cwd);
-      if (pausedUntil !== undefined) {
-        if ((yield* Clock.currentTimeMillis) < pausedUntil) return "skipped";
-        pausedCheckpointWorkspaces.delete(input.cwd);
-      }
-      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
-      const indexConfig = [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "sparse.expectFilesOutsideOfPatterns=false",
-      ];
-      const { gitCommonDir, indexPath, headExists, head } = yield* resolveCaptureRepository(
-        input.cwd,
-      );
-      const { headMoves, sparseConfig } = yield* Effect.all(
-        {
-          headMoves: head === undefined ? Effect.succeed([]) : readHeadMoves(input.cwd),
-          sparseConfig: execute({
-            operation,
-            cwd: input.cwd,
-            args: ["config", "--bool", "core.sparseCheckout"],
-            allowNonZeroExit: true,
-          }),
-        },
-        { concurrency: "unbounded" },
-      );
-      const lastMove = headMoves.at(0);
-      const headMark =
-        lastMove !== undefined && lastMove.to === head
-          ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
-          : undefined;
-      const indexId = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
-      const tempIndexPath = path.join(gitCommonDir, `t3-checkpoint-index-${indexId}`);
-      const commitEnv: NodeJS.ProcessEnv = {
-        ...process.env,
-        GIT_INDEX_FILE: tempIndexPath,
-        GIT_AUTHOR_NAME: "KM Code",
-        GIT_AUTHOR_EMAIL: "t3code@users.noreply.github.com",
-        GIT_COMMITTER_NAME: "KM Code",
-        GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
-      };
+      const runCapture = (
+        rebuildIndex: boolean,
+      ): Effect.Effect<
+        "captured" | "skipped",
+        VcsError | CheckpointCaptureIndex.StaleCaptureIndex
+      > =>
+        Effect.gen(function* () {
+          const pausedUntil = pausedCheckpointWorkspaces.get(input.cwd);
+          if (pausedUntil !== undefined) {
+            if ((yield* Clock.currentTimeMillis) < pausedUntil) return "skipped";
+            pausedCheckpointWorkspaces.delete(input.cwd);
+          }
+          const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+          const indexConfig = [...captureIndexConfig];
+          const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
+            yield* resolveCaptureRepository(input.cwd);
+          const headMoves = head === undefined ? [] : yield* readHeadMoves(input.cwd);
+          const lastMove = headMoves.at(0);
+          const headMark =
+            lastMove !== undefined && lastMove.to === head
+              ? `${lastMove.at} ${headMoves.filter((move) => move.at === lastMove.at).length}`
+              : undefined;
+          const indexId = yield* crypto.randomUUIDv4.pipe(Effect.orDie);
+          const tempIndexPath = path.join(gitCommonDir, `t3-checkpoint-index-${indexId}`);
+          const keptIndexPath = path.join(gitCommonDir, `t3-checkpoint-kept-index-${indexId}`);
+          const commitEnv: NodeJS.ProcessEnv = {
+            ...process.env,
+            GIT_INDEX_FILE: tempIndexPath,
+            GIT_AUTHOR_NAME: "KM Code",
+            GIT_AUTHOR_EMAIL: "t3code@users.noreply.github.com",
+            GIT_COMMITTER_NAME: "KM Code",
+            GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
+          };
 
-      // Forced process termination can leave Git's private index lock behind.
-      const cleanupTempIndex = Effect.forEach(
-        [tempIndexPath, `${tempIndexPath}.lock`],
-        (indexFile) => fileSystem.remove(indexFile, { force: true }).pipe(Effect.ignore),
-        { discard: true },
-      );
 
-      return yield* Effect.gen(function* () {
-        let sparseCheckout = sparseConfig.stdout.trim() === "true";
-        if (sparseCheckout) {
-          const help = yield* execute({
-            operation,
-            cwd: input.cwd,
-            args: ["add", "-h"],
-            allowNonZeroExit: true,
-          });
-          sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
-        }
-        if (headExists) {
-          const reusedIndex = yield* Effect.gen(function* () {
-            const userIndexPath =
-              indexPath ??
-              (yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
-              })).stdout.trim();
-            const { mtime } = yield* fileSystem.stat(userIndexPath);
-            if (Option.isNone(mtime)) return false;
-            // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
-            const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
-            if (indexTime <= 0) return false;
-            yield* fileSystem.copyFile(userIndexPath, tempIndexPath);
-            // Retain stat data only where the copied index already matches HEAD.
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              args: [...indexConfig, "read-tree", "--reset", "HEAD"],
-              env: commitEnv,
-            });
-            // read-tree can rewrite the index, so restore its racy timestamp afterward.
-            yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
-            let specialFlags = false;
-            let recordStart = true;
-            let skipped = false;
-            let skippedRecord: Uint8Array[] = [];
-            const skippedPaths: string[] = [];
-            yield* vcsProcess.run({
-              operation,
-              command: "git",
-              cwd: input.cwd,
-              args: [...indexConfig, "ls-files", "--full-name", "--sparse", "-v", "-z"],
-              env: commitEnv,
-              maxOutputBytes: 4_096,
-              outputMode: "truncate",
-              // Only tags and sparse skip-worktree paths matter; scan NUL-delimited records.
-              onStdoutChunk: (chunk) => {
-                let start = 0;
-                while (start < chunk.length) {
-                  const end = chunk.indexOf(0, start);
-                  if (recordStart) {
-                    const tag = chunk[start]!;
-                    skipped = tag === 83;
-                    if ((tag >= 97 && tag <= 122) || (!sparseCheckout && tag === 83)) {
-                      specialFlags = true;
-                    }
-                  }
-                  if (skipped && sparseCheckout) {
-                    skippedRecord.push(
-                      Buffer.from(chunk.subarray(start, end === -1 ? undefined : end)),
-                    );
-                    if (end !== -1) {
-                      const record = Buffer.concat(skippedRecord);
-                      if (record.at(-1) !== 47) {
-                        const name = record.subarray(2);
-                        if (!NodeBuffer.isUtf8(name)) specialFlags = true;
-                        else skippedPaths.push(name.toString("utf8"));
-                      }
-                      skippedRecord = [];
-                    }
-                  }
-                  recordStart = end !== -1;
-                  if (!recordStart) break;
-                  start = end + 1;
-                }
-              },
-            });
-            if (skippedPaths.length > 0 && !specialFlags) {
-              const selected = yield* execute({
-                operation,
-                cwd: input.cwd,
-                args: [...indexConfig, "sparse-checkout", "check-rules", "-z"],
-                stdin: skippedPaths.join("\0") + "\0",
-                env: commitEnv,
-                maxOutputBytes: 1,
-                outputMode: "truncate",
-              });
-              // Any selected skipped file has a manual flag, not a sparse exclusion.
-              specialFlags = selected.stdout.length > 0 || selected.stdoutTruncated;
-            }
-            // Sparse Git clears skip-worktree for present files. Manual flags still need a reset.
-            return !specialFlags;
-          }).pipe(Effect.orElseSucceed(() => false));
-          if (!reusedIndex) {
+          // Forced process termination can leave Git's private index lock behind.
+          const cleanupTempIndex = Effect.forEach(
+            [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath],
+            (indexFile) => fileSystem.remove(indexFile, { force: true }).pipe(Effect.ignore),
+            { discard: true },
+          );
+
+          return yield* Effect.gen(function* () {
+            const config = yield* readCaptureConfig(input.cwd);
+            const sparseValue = CheckpointCaptureIndex.lastConfigValue(
+              config.stdout,
+              "core.sparsecheckout",
+            );
+            let sparseCheckout =
+              sparseValue !== undefined && CheckpointCaptureIndex.gitBool(sparseValue);
             if (sparseCheckout) {
-              const cone = yield* execute({
+              const help = yield* execute({
                 operation,
                 cwd: input.cwd,
-                args: ["config", "--bool", "core.sparseCheckoutCone"],
+                args: ["add", "-h"],
                 allowNonZeroExit: true,
               });
-              // Rebuilding a non-cone index loses exclusions; do not publish false deletions.
-              if (cone.stdout.trim() !== "true") {
-                return yield* new VcsProcessExitError({
-                  operation,
-                  command: "git read-tree",
-                  cwd: input.cwd,
-                  exitCode: 1,
-                  detail: "Cannot rebuild a checkpoint index for non-cone sparse checkout.",
-                });
-              }
+              sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
             }
-            yield* cleanupTempIndex;
-            yield* execute({
-              operation,
-              cwd: input.cwd,
-              // A fresh sparse index represents excluded directories without marking them deleted.
-              args: sparseCheckout
-                ? [...indexConfig, "-c", "index.sparse=true", "read-tree", "--reset", "HEAD"]
-                : ["read-tree", "HEAD"],
-              env: commitEnv,
-            });
-          }
-        }
-
-        // `git add -A` over a huge untracked tree outlives its timeout and strands partially
-        // written objects in .git. List what it would stage first; the listing stops at its cap.
-        const untracked = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: ["ls-files", "--others", "--exclude-standard", "-z", "--", "."],
-          env: commitEnv,
-          maxOutputBytes: CHECKPOINT_UNTRACKED_MAX_OUTPUT_BYTES,
-          outputMode: "error",
-        }).pipe(
-          Effect.map((result) => splitNullSeparatedGitStdoutPaths(result)),
-          Effect.catchTags({ VcsProcessOutputLimitError: () => Effect.succeed(null) }),
-        );
-        if (untracked === null || untracked.length > CHECKPOINT_MAX_UNTRACKED_PATHS) {
-          yield* pauseCheckpointCapture(
-            input.cwd,
-            untracked === null
-              ? `untracked listing exceeded ${CHECKPOINT_UNTRACKED_MAX_OUTPUT_BYTES} bytes`
-              : `${untracked.length} untracked paths`,
-          );
-          return "skipped";
-        }
-
-        const exclusionPathspecs =
-          input.excludePaths === undefined || input.excludePaths.length === 0
-            ? []
-            : excludedPathspecs(yield* filterIgnoredPaths(input.cwd, input.excludePaths));
-        const stageFiles = (exclusions: ReadonlyArray<string>) =>
-          execute({
-            operation,
-            cwd: input.cwd,
-            // Preserve absent skipped entries, but capture present nonignored files outside the cone.
-            args: [
-              ...indexConfig,
-              ...durableWrite,
-              "add",
-              ...(sparseCheckout ? ["--sparse"] : []),
-              "-A",
-              "--",
-              ".",
-              ...exclusionPathspecs,
-              ...exclusions,
-            ],
-            env: commitEnv,
-          });
-        yield* stageFiles([]).pipe(
-          Effect.catchTags({
-            VcsProcessExitError: (error) =>
-              Effect.gen(function* () {
-                // Git cannot stage an embedded repository until it has a commit; the preflight
-                // listing names each as a directory entry.
-                const candidates = untracked.filter((entry) => entry.endsWith("/"));
-                // Refuse excessive recovery work before probing any nested repositories.
-                if (candidates.length > CHECKPOINT_RECOVERY_MAX_CANDIDATES) return yield* error;
-                // Discover each child's repository instead of inheriting the server's Git bindings.
-                const nestedRepoEnv: NodeJS.ProcessEnv = {
-                  ...process.env,
-                  GIT_DIR: undefined,
-                  GIT_WORK_TREE: undefined,
-                  GIT_COMMON_DIR: undefined,
-                  GIT_INDEX_FILE: undefined,
-                  GIT_OBJECT_DIRECTORY: undefined,
-                  GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
-                };
-                const exclusions: Array<string> = [];
-                for (const entry of candidates) {
-                  const nestedCwd = path.join(input.cwd, entry);
-                  if (
-                    (yield* fileSystem
-                      .exists(path.join(nestedCwd, ".git"))
-                      .pipe(Effect.mapError(() => error))) &&
-                    !(yield* hasHeadCommit(nestedCwd, nestedRepoEnv))
-                  ) {
-                    exclusions.push(`:(exclude,literal)${entry}`);
-                  }
-                }
-                if (exclusions.length === 0) return yield* error;
-                return yield* stageFiles(exclusions);
-              }).pipe(
-                // One budget covers discovery, queued Git admission, probes, and the staging retry.
-                Effect.timeoutOrElse({
-                  duration: CHECKPOINT_RECOVERY_TIMEOUT,
-                  orElse: () => Effect.fail(error),
-                }),
-              ),
-          }),
-        );
-
-        const writeTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...indexConfig, ...durableWrite, "write-tree"],
-          env: commitEnv,
-        });
-        const treeOid = writeTreeResult.stdout.trim();
-        if (treeOid.length === 0) {
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git write-tree",
-            cwd: input.cwd,
-            exitCode: 0,
-            detail: "git write-tree returned an empty tree oid.",
-          });
-        }
-
-        const turnStart =
-          headMark === undefined || input.previousCheckpointRef === undefined
-            ? null
-            : yield* Effect.gen(function* () {
-                const previous = yield* execute({
-                  operation,
-                  cwd: input.cwd,
-                  args: [
-                    "-c",
-                    "log.showSignature=false",
-                    "log",
-                    "--no-walk",
-                    "--format=%H %T %ct %P%n%B",
-                    `${input.previousCheckpointRef}^{commit}`,
-                  ],
-                  allowNonZeroExit: true,
-                });
-                if (previous.exitCode !== 0) return null;
-                const [commit = "", tree = "", capturedAt = "", previousHead = ""] = previous.stdout
-                  .slice(0, previous.stdout.indexOf("\n"))
-                  .split(" ");
-                const [, markedAt, markedCount] =
-                  HEAD_MARK_TRAILER_PATTERN.exec(previous.stdout) ?? [];
-                if (markedAt === undefined || markedCount === undefined) return null;
-                const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
-                const since =
-                  oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1
-                    ? -1
-                    : oldestMarked - Number(markedCount) + 1;
-                if (headMoves[since]?.to !== previousHead) return null;
-                const switches = headMoves
-                  .slice(0, since)
-                  .flatMap((move, index) => {
-                    const previousMove = headMoves[index + 1];
-                    return previousMove === undefined ? [] : [{ ...move, from: previousMove.to }];
-                  })
-                  .filter(
-                    (move) =>
-                      move.reason.startsWith("checkout: moving from ") && move.from !== move.to,
-                  )
-                  .toReversed();
-                const landedOn = switches.at(-1)?.to;
-                if (landedOn === undefined) return null;
-
+            const workspaceIgnored = yield* isWorkspaceIgnored(input.cwd, prefix);
+            const captureIndex =
+              head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
+                ? undefined
+                : {
+                    location: captureIndexes.locate({
+                      gitCommonDir,
+                      checkpointRef: input.checkpointRef,
+                      cwd: input.cwd,
+                    }),
+                    fingerprint: yield* captureIndexes.fingerprint({
+                      cwd: input.cwd,
+                      config: `${config.exitCode}\0${config.stdout}`,
+                      gitCommonDir,
+                      topLevel,
+                      prefix,
+                      hostEnv: process.env,
+                    }),
+                  };
+            const previousTree =
+              captureIndex === undefined || rebuildIndex
+                ? undefined
+                : yield* captureIndexes.claim({
+                    ...captureIndex,
+                    topLevel: topLevel!,
+                    prefix,
+                    excludePaths: input.excludePaths ?? [],
+                    head: head!,
+                    indexFile: tempIndexPath,
+                    env: commitEnv,
+                    indexConfig,
+                  });
+            if (headExists && previousTree === undefined) {
+              const reusedIndex = yield* Effect.gen(function* () {
+                const userIndexPath =
+                  indexPath ??
+                  (yield* execute({
+                    operation,
+                    cwd: input.cwd,
+                    args: ["rev-parse", "--path-format=absolute", "--git-path", "index"],
+                  })).stdout.trim();
+                const { mtime } = yield* fileSystem.stat(userIndexPath);
+                if (Option.isNone(mtime)) return false;
+                // Stay below the source timestamp even if Date rounded up, preserving Git's racy check.
+                const indexTime = Math.floor((mtime.value.getTime() - 1) / 1000);
+                if (indexTime <= 0) return false;
+                yield* fileSystem.copyFile(userIndexPath, tempIndexPath);
+                // Retain stat data only where the copied index already matches HEAD.
                 yield* execute({
                   operation,
                   cwd: input.cwd,
-                  args: [...indexConfig, "-c", "index.sparse=false", "read-tree", tree],
+                  args: [...indexConfig, "read-tree", "--reset", "HEAD"],
                   env: commitEnv,
                 });
-                for (const { from, to } of switches) {
-                  const changes = yield* execute({
+                // read-tree can rewrite the index, so restore its racy timestamp afterward.
+                yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
+                let specialFlags = false;
+                let recordStart = true;
+                let skipped = false;
+                let skippedRecord: Uint8Array[] = [];
+                const skippedPaths: string[] = [];
+                yield* vcsProcess.run({
+                  operation,
+                  command: "git",
+                  cwd: input.cwd,
+                  args: [...indexConfig, "ls-files", "--full-name", "--sparse", "-v", "-z"],
+                  env: commitEnv,
+                  maxOutputBytes: 4_096,
+                  outputMode: "truncate",
+                  // Only tags and sparse skip-worktree paths matter; scan NUL-delimited records.
+                  onStdoutChunk: (chunk) => {
+                    let start = 0;
+                    while (start < chunk.length) {
+                      const end = chunk.indexOf(0, start);
+                      if (recordStart) {
+                        const tag = chunk[start]!;
+                        skipped = tag === 83;
+                        if ((tag >= 97 && tag <= 122) || (!sparseCheckout && tag === 83)) {
+                          specialFlags = true;
+                        }
+                      }
+                      if (skipped && sparseCheckout) {
+                        skippedRecord.push(
+                          Buffer.from(chunk.subarray(start, end === -1 ? undefined : end)),
+                        );
+                        if (end !== -1) {
+                          const record = Buffer.concat(skippedRecord);
+                          if (record.at(-1) !== 47) {
+                            const name = record.subarray(2);
+                            if (!NodeBuffer.isUtf8(name)) specialFlags = true;
+                            else skippedPaths.push(name.toString("utf8"));
+                          }
+                          skippedRecord = [];
+                        }
+                      }
+                      recordStart = end !== -1;
+                      if (!recordStart) break;
+                      start = end + 1;
+                    }
+                  },
+                });
+                if (skippedPaths.length > 0 && !specialFlags) {
+                  const selected = yield* execute({
                     operation,
                     cwd: input.cwd,
-                    args: [
-                      "-c",
-                      "core.quotePath=true",
-                      "diff-tree",
-                      "-r",
-                      "--no-renames",
-                      from,
-                      to,
-                    ],
-                    maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
-                    outputMode: "error",
-                  });
-                  const entries = changes.stdout
-                    .split("\n")
-                    .filter((line) => line !== "" && !/^:(?:160000 |[0-7]{6} 160000 )/.test(line))
-                    .map((line) =>
-                      line.replace(
-                        /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t/,
-                        "$1 $2\t",
-                      ),
-                    );
-                  if (entries.length === 0) continue;
-                  yield* execute({
-                    operation,
-                    cwd: input.cwd,
-                    args: [
-                      ...indexConfig,
-                      "-c",
-                      "index.sparse=false",
-                      "update-index",
-                      "--index-info",
-                    ],
-                    stdin: `${entries.join("\n")}\n`,
+                    args: [...indexConfig, "sparse-checkout", "check-rules", "-z"],
+                    stdin: skippedPaths.join("\0") + "\0",
                     env: commitEnv,
+                    maxOutputBytes: 1,
+                    outputMode: "truncate",
                   });
+                  // Any selected skipped file has a manual flag, not a sparse exclusion.
+                  specialFlags = selected.stdout.length > 0 || selected.stdoutTruncated;
                 }
-                const startTree = (yield* execute({
-                  operation,
-                  cwd: input.cwd,
-                  args: [...indexConfig, ...durableWrite, "write-tree"],
-                  env: commitEnv,
-                })).stdout.trim();
-                if (startTree === "" || startTree === tree) return null;
-                const startCommit = yield* execute({
-                  operation,
-                  cwd: input.cwd,
-                  args: [
-                    ...durableWrite,
-                    "commit-tree",
-                    startTree,
-                    "-p",
-                    landedOn,
-                    "-p",
-                    commit,
-                    "-m",
-                    `t3 checkpoint turn start ref=${input.checkpointRef}`,
-                  ],
-                  env: { ...commitEnv, GIT_COMMITTER_DATE: `${capturedAt} +0000` },
-                });
-                return startCommit.stdout.trim() || null;
-              }).pipe(
-                Effect.catch((cause) =>
-                  Effect.logWarning("checkpoint branch switch turn start failed", {
+                // Sparse Git clears skip-worktree for present files. Manual flags still need a reset.
+                return !specialFlags;
+              }).pipe(Effect.orElseSucceed(() => false));
+              if (!reusedIndex) {
+                if (sparseCheckout) {
+                  const cone = yield* execute({
+                    operation,
                     cwd: input.cwd,
-                    checkpointRef: input.checkpointRef,
-                    cause: String(cause),
-                  }).pipe(Effect.as(null)),
-                ),
+                    args: ["config", "--bool", "core.sparseCheckoutCone"],
+                    allowNonZeroExit: true,
+                  });
+                  // Rebuilding a non-cone index loses exclusions; do not publish false deletions.
+                  if (cone.stdout.trim() !== "true") {
+                    return yield* new VcsProcessExitError({
+                      operation,
+                      command: "git read-tree",
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "Cannot rebuild a checkpoint index for non-cone sparse checkout.",
+                    });
+                  }
+                }
+                yield* cleanupTempIndex;
+                yield* execute({
+                  operation,
+                  cwd: input.cwd,
+                  // A fresh sparse index represents excluded directories without marking them deleted.
+                  args: sparseCheckout
+                    ? [...indexConfig, "-c", "index.sparse=true", "read-tree", "--reset", "HEAD"]
+                    : ["read-tree", "HEAD"],
+                  env: commitEnv,
+                });
+              }
+            }
+
+            // `git add -A` over a huge untracked tree outlives its timeout and strands partially
+            // written objects in .git. List what it would stage first; the listing stops at its cap.
+            const untracked = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["ls-files", "--others", "--exclude-standard", "-z", "--", "."],
+              env: commitEnv,
+              maxOutputBytes: CHECKPOINT_UNTRACKED_MAX_OUTPUT_BYTES,
+              outputMode: "error",
+            }).pipe(
+              Effect.map((result) => splitNullSeparatedGitStdoutPaths(result)),
+              Effect.catchTags({ VcsProcessOutputLimitError: () => Effect.succeed(null) }),
+            );
+            if (untracked === null || untracked.length > CHECKPOINT_MAX_UNTRACKED_PATHS) {
+              yield* pauseCheckpointCapture(
+                input.cwd,
+                untracked === null
+                  ? `untracked listing exceeded ${CHECKPOINT_UNTRACKED_MAX_OUTPUT_BYTES} bytes`
+                  : `${untracked.length} untracked paths`,
               );
+              return "skipped";
+            }
 
-        const message = `t3 checkpoint ref=${input.checkpointRef}${
-          headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
-        }`;
-        const commitTreeResult = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [
-            ...durableWrite,
-            "commit-tree",
-            treeOid,
-            ...(headExists ? ["-p", head ?? "HEAD"] : []),
-            ...(turnStart === null ? [] : ["-p", turnStart]),
-            "-m",
-            message,
-          ],
-          env: commitEnv,
-        });
-        const commitOid = commitTreeResult.stdout.trim();
-        if (commitOid.length === 0) {
-          return yield* new VcsProcessExitError({
-            operation,
-            command: "git commit-tree",
-            cwd: input.cwd,
-            exitCode: 0,
-            detail: "git commit-tree returned an empty commit oid.",
-          });
-        }
+            const exclusionPathspecs =
+              input.excludePaths === undefined || input.excludePaths.length === 0
+                ? []
+                : excludedPathspecs(yield* filterIgnoredPaths(input.cwd, input.excludePaths));
+            const stageFiles = (exclusions: ReadonlyArray<string>) =>
+              execute({
+                operation,
+                cwd: input.cwd,
+                // Preserve absent skipped entries, but capture present nonignored files outside the cone.
+                args: [
+                  ...indexConfig,
+                  ...durableWrite,
+                  "add",
+                  ...(sparseCheckout ? ["--sparse"] : []),
+                  "-A",
+                  "--",
+                  ".",
+                  ...exclusionPathspecs,
+                  ...exclusions,
+                ],
+                env: commitEnv,
+              });
+            yield* stageFiles([]).pipe(
+              Effect.catchTags({
+                VcsProcessExitError: (error) =>
+                  Effect.gen(function* () {
+                    // Git cannot stage an embedded repository until it has a commit; the preflight
+                    // listing names each as a directory entry.
+                    const candidates = untracked.filter((entry) => entry.endsWith("/"));
+                    // Refuse excessive recovery work before probing any nested repositories.
+                    if (candidates.length > CHECKPOINT_RECOVERY_MAX_CANDIDATES) return yield* error;
+                    // Discover each child's repository instead of inheriting the server's Git bindings.
+                    const nestedRepoEnv: NodeJS.ProcessEnv = {
+                      ...process.env,
+                      GIT_DIR: undefined,
+                      GIT_WORK_TREE: undefined,
+                      GIT_COMMON_DIR: undefined,
+                      GIT_INDEX_FILE: undefined,
+                      GIT_OBJECT_DIRECTORY: undefined,
+                      GIT_ALTERNATE_OBJECT_DIRECTORIES: undefined,
+                    };
+                    const exclusions: Array<string> = [];
+                    for (const entry of candidates) {
+                      const nestedCwd = path.join(input.cwd, entry);
+                      if (
+                        (yield* fileSystem
+                          .exists(path.join(nestedCwd, ".git"))
+                          .pipe(Effect.mapError(() => error))) &&
+                        !(yield* hasHeadCommit(nestedCwd, nestedRepoEnv))
+                      ) {
+                        exclusions.push(`:(exclude,literal)${entry}`);
+                      }
+                    }
+                    if (exclusions.length === 0) return yield* error;
+                    return yield* stageFiles(exclusions);
+                  }).pipe(
+                    // One budget covers discovery, queued Git admission, probes, and the staging retry.
+                    Effect.timeoutOrElse({
+                      duration: CHECKPOINT_RECOVERY_TIMEOUT,
+                      orElse: () => Effect.fail(error),
+                    }),
+                  ),
+              }),
+            );
 
-        yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
+            const writeTreeResult = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [...indexConfig, ...durableWrite, "write-tree"],
+              env: commitEnv,
+            });
+            const treeOid = writeTreeResult.stdout.trim();
+            if (treeOid.length === 0) {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "git write-tree",
+                cwd: input.cwd,
+                exitCode: 0,
+                detail: "git write-tree returned an empty tree oid.",
+              });
+            }
+            // Git converts a file whose stat is unchanged by the rules it was first hashed under.
+            if (
+              previousTree !== undefined &&
+              (yield* captureIndexes.attributesChanged({
+                cwd: input.cwd,
+                previousTree,
+                tree: treeOid,
+                env: commitEnv,
+              }))
+            ) {
+              return yield* new CheckpointCaptureIndex.StaleCaptureIndex();
+            }
+            // Hard-linked now: the branch-switch start below rewrites the scratch index.
+            const keptIndex =
+              captureIndex === undefined
+                ? false
+                : yield* fileSystem.link(tempIndexPath, keptIndexPath).pipe(
+                    Effect.as(true),
+                    Effect.orElseSucceed(() => false),
+                  );
+
+            const turnStart =
+              headMark === undefined || input.previousCheckpointRef === undefined
+                ? null
+                : yield* Effect.gen(function* () {
+                    const previous = yield* execute({
+                      operation,
+                      cwd: input.cwd,
+                      args: [
+                        "-c",
+                        "log.showSignature=false",
+                        "log",
+                        "--no-walk",
+                        "--format=%H %T %ct %P%n%B",
+                        `${input.previousCheckpointRef}^{commit}`,
+                      ],
+                      allowNonZeroExit: true,
+                    });
+                    if (previous.exitCode !== 0) return null;
+                    const [commit = "", tree = "", capturedAt = "", previousHead = ""] =
+                      previous.stdout.slice(0, previous.stdout.indexOf("\n")).split(" ");
+                    const [, markedAt, markedCount] =
+                      HEAD_MARK_TRAILER_PATTERN.exec(previous.stdout) ?? [];
+                    if (markedAt === undefined || markedCount === undefined) return null;
+                    const oldestMarked = headMoves.findLastIndex((move) => move.at === markedAt);
+                    const since =
+                      oldestMarked === HEAD_MOVES_SCAN_LIMIT - 1
+                        ? -1
+                        : oldestMarked - Number(markedCount) + 1;
+                    if (headMoves[since]?.to !== previousHead) return null;
+                    const switches = headMoves
+                      .slice(0, since)
+                      .flatMap((move, index) => {
+                        const previousMove = headMoves[index + 1];
+                        return previousMove === undefined
+                          ? []
+                          : [{ ...move, from: previousMove.to }];
+                      })
+                      .filter(
+                        (move) =>
+                          move.reason.startsWith("checkout: moving from ") && move.from !== move.to,
+                      )
+                      .toReversed();
+                    const landedOn = switches.at(-1)?.to;
+                    if (landedOn === undefined) return null;
+
+                    yield* execute({
+                      operation,
+                      cwd: input.cwd,
+                      args: [...indexConfig, "-c", "index.sparse=false", "read-tree", tree],
+                      env: commitEnv,
+                    });
+                    for (const { from, to } of switches) {
+                      const changes = yield* execute({
+                        operation,
+                        cwd: input.cwd,
+                        args: [
+                          "-c",
+                          "core.quotePath=true",
+                          "diff-tree",
+                          "-r",
+                          "--no-renames",
+                          from,
+                          to,
+                        ],
+                        maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+                        outputMode: "error",
+                      });
+                      const entries = changes.stdout
+                        .split("\n")
+                        .filter(
+                          (line) => line !== "" && !/^:(?:160000 |[0-7]{6} 160000 )/.test(line),
+                        )
+                        .map((line) =>
+                          line.replace(
+                            /^:[0-7]{6} ([0-7]{6}) [0-9a-f]+ ([0-9a-f]+) [A-Z]\t/,
+                            "$1 $2\t",
+                          ),
+                        );
+                      if (entries.length === 0) continue;
+                      yield* execute({
+                        operation,
+                        cwd: input.cwd,
+                        args: [
+                          ...indexConfig,
+                          "-c",
+                          "index.sparse=false",
+                          "update-index",
+                          "--index-info",
+                        ],
+                        stdin: `${entries.join("\n")}\n`,
+                        env: commitEnv,
+                      });
+                    }
+                    const startTree = (yield* execute({
+                      operation,
+                      cwd: input.cwd,
+                      args: [...indexConfig, ...durableWrite, "write-tree"],
+                      env: commitEnv,
+                    })).stdout.trim();
+                    if (startTree === "" || startTree === tree) return null;
+                    const startCommit = yield* execute({
+                      operation,
+                      cwd: input.cwd,
+                      args: [
+                        ...durableWrite,
+                        "commit-tree",
+                        startTree,
+                        "-p",
+                        landedOn,
+                        "-p",
+                        commit,
+                        "-m",
+                        `t3 checkpoint turn start ref=${input.checkpointRef}`,
+                      ],
+                      env: { ...commitEnv, GIT_COMMITTER_DATE: `${capturedAt} +0000` },
+                    });
+                    return startCommit.stdout.trim() || null;
+                  }).pipe(
+                    Effect.catch((cause) =>
+                      Effect.logWarning("checkpoint branch switch turn start failed", {
+                        cwd: input.cwd,
+                        checkpointRef: input.checkpointRef,
+                        cause: String(cause),
+                      }).pipe(Effect.as(null)),
+                    ),
+                  );
+
+            const message = `t3 checkpoint ref=${input.checkpointRef}${
+              headMark === undefined ? "" : `\n\n${HEAD_MARK_TRAILER}: ${headMark}`
+            }`;
+            const commitTreeResult = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [
+                ...durableWrite,
+                "commit-tree",
+                treeOid,
+                ...(headExists ? ["-p", head ?? "HEAD"] : []),
+                ...(turnStart === null ? [] : ["-p", turnStart]),
+                "-m",
+                message,
+              ],
+              env: commitEnv,
+            });
+            const commitOid = commitTreeResult.stdout.trim();
+            if (commitOid.length === 0) {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "git commit-tree",
+                cwd: input.cwd,
+                exitCode: 0,
+                detail: "git commit-tree returned an empty commit oid.",
+              });
+            }
+
+            yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: [...durableWrite, "update-ref", input.checkpointRef, commitOid],
+            });
+            if (captureIndex !== undefined && keptIndex) {
+              yield* captureIndexes.save({
+                ...captureIndex,
+                indexFile: keptIndexPath,
+                tree: treeOid,
+              });
+            }
+            return "captured" as const;
+          }).pipe(
+            Effect.tapError((error) =>
+              error._tag === "VcsProcessTimeoutError"
+                ? pauseCheckpointCapture(input.cwd, "a checkpoint Git command timed out")
+                : Effect.void,
+            ),
+            Effect.ensuring(cleanupTempIndex),
+          );
         });
-        return "captured";
-      }).pipe(
-        Effect.tapError((error) =>
-          error._tag === "VcsProcessTimeoutError"
-            ? pauseCheckpointCapture(input.cwd, "a checkpoint Git command timed out")
-            : Effect.void,
+      return yield* runCapture(false).pipe(
+        Effect.catchTag("StaleCaptureIndex", () =>
+          runCapture(true).pipe(
+            Effect.catchTag("StaleCaptureIndex", () =>
+              Effect.die("Unexpected StaleCaptureIndex on rebuild"),
+            ),
+          ),
         ),
-        Effect.ensuring(cleanupTempIndex),
       );
     }),
 
@@ -1561,6 +1736,81 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
     }),
 
+    copyCheckpointRefIfUnchanged: Effect.fn(
+      "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
+    )(function* (input) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const from = input.fromCheckpointRef;
+      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
+      const resolved = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+          "--show-toplevel",
+          "--show-prefix",
+          `${from}^{commit}`,
+          `${from}^{tree}`,
+          `${from}^1`,
+        ],
+        allowNonZeroExit: true,
+      });
+      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
+      const lines = resolved.stdout.split("\n");
+      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
+        lines;
+      // A capture keeps no index for an ignored folder; one left from before must not be read.
+      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      const unchanged = yield* captureIndexes.unchanged({
+        location: captureIndexes.locate({
+          gitCommonDir,
+          checkpointRef: input.toCheckpointRef,
+          cwd: input.cwd,
+        }),
+        fingerprint: Effect.gen(function* () {
+          const config = yield* readCaptureConfig(input.cwd);
+          return yield* captureIndexes.fingerprint({
+            cwd: input.cwd,
+            config: `${config.exitCode}\0${config.stdout}`,
+            gitCommonDir,
+            topLevel,
+            prefix,
+            hostEnv: process.env,
+          });
+        }),
+        topLevel,
+        prefix,
+        excludePaths: input.excludePaths ?? [],
+        head,
+        tree,
+        indexConfig: captureIndexConfig,
+      });
+      if (!unchanged) return false;
+      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+      const hasSubmodules = yield* fileSystem
+        .exists(path.join(topLevel, ".gitmodules"))
+        .pipe(Effect.orElseSucceed(() => true));
+      if (hasSubmodules) {
+        for (const cwd of yield* listSubmodules(input.cwd)) {
+          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
+            cwd,
+            fromCheckpointRef: from,
+            toCheckpointRef: input.toCheckpointRef,
+          });
+          if (!copied) return false;
+        }
+      }
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+      });
+      return true;
+    }),
+
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.restoreCheckpoint";
 
@@ -1580,13 +1830,39 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         cwd: input.cwd,
         args: ["ls-files", "--cached", `--with-tree=${commitOid}`, "-z", "--", ...scope],
       });
+      const ignoreCaseConfig =
+        tracked.stdout.length > 0
+          ? yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["config", "--bool", "core.ignorecase"],
+              allowNonZeroExit: true,
+            })
+          : null;
+      const ignoreCase = ignoreCaseConfig?.stdout.trim() === "true";
       // An empty index and checkpoint have nothing for git restore's pathspec to match.
       if (tracked.stdout.length > 0) {
-        yield* execute({
+        const restoreAll = execute({
           operation,
           cwd: input.cwd,
           args: ["restore", "--source", commitOid, "--worktree", "--staged", "--", ...scope],
         });
+        yield* restoreAll;
+        // restore writes and removes in one pass in index order, so on a case-insensitive volume
+        // removing `components/a` deletes the `Components/a` it just wrote. The index now matches
+        // the checkpoint, so a second pass only writes back what is missing.
+        if (ignoreCase) {
+          const missing = yield* execute({
+            operation,
+            cwd: input.cwd,
+            args: ["ls-files", "--deleted", "-z", "--", ...scope],
+            maxOutputBytes: 1,
+            outputMode: "truncate",
+          });
+          if (missing.stdout.length > 0) {
+            yield* restoreAll;
+          }
+        }
       }
       // Restoring away the last tracked file can remove a nested workspace directory.
       yield* fileSystem.makeDirectory(input.cwd, { recursive: true }).pipe(

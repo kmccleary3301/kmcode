@@ -10,6 +10,7 @@ import {
   type OrchestratorMcpImportedMessage,
   type ProjectId,
   type RuntimeMode,
+  type ThreadGroup,
   type ThreadHandoffOption,
   type ThreadHandoffProjectChoice,
   type ThreadId,
@@ -139,6 +140,12 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
     .exec(failure.message)?.[1]
     ?.split(", ")
     .includes(`"${name}"`) === true;
+
+// Older peers reject `group` during parameter validation. The thread then moves without its group.
+const GROUP_REFUSAL =
+  /^Invalid parameters for tool 't3_thread_import': Unknown arguments? (?:"[^"]+", )*"group"(?:, "[^"]+")*\. Accepted arguments: /;
+const refusesGroup = (failure: { readonly code: string; readonly message: string }) =>
+  failure.code === "invalid_request" && GROUP_REFUSAL.test(failure.message);
 
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
@@ -683,12 +690,14 @@ const make = Effect.gen(function* () {
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),
       };
-      const importThere = forwarding.call(
-        scope,
-        ProjectToolkit.tools.t3_thread_import,
-        handoff.environmentId,
-        importArgs,
-      );
+      const importWith = (args: typeof importArgs & { readonly group?: ThreadGroup }) =>
+        forwarding.call(scope, ProjectToolkit.tools.t3_thread_import, handoff.environmentId, args);
+      const group = thread.group;
+      const importThere = group
+        ? importWith({ ...importArgs, group }).pipe(
+            Effect.catchIf(refusesGroup, () => importWith(importArgs)),
+          )
+        : importWith(importArgs);
       // Persist the fence before sending an import whose reply may be lost.
       if (handoff.confirmingImport !== true) {
         yield* setHandoff(

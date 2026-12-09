@@ -18,10 +18,15 @@ const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeCdpReply = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.Number })),
 );
+const decodeScreenshotReply = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ id: Schema.Number, result: Schema.Struct({ data: Schema.String }) }),
+  ),
+);
 const key = { threadId: "thread-1", tabId: "tab-1" };
 
 /** A tab's webContents and debugger, with the debugger's commands left pending until released. */
-const makeDebuggee = () => {
+const makeDebuggee = (options?: { readonly answer?: (method: string) => unknown }) => {
   const emitter = new NodeEvents.EventEmitter();
   const pending: Array<() => void> = [];
   const debuggee = Object.assign(emitter, {
@@ -29,6 +34,11 @@ const makeDebuggee = () => {
       new Promise((resolve) => {
         if (method === "Target.getTargetInfo") {
           resolve({ targetInfo: { targetId: "GUEST" } });
+          return;
+        }
+        const immediate = options?.answer?.(method);
+        if (immediate !== undefined) {
+          resolve(immediate);
           return;
         }
         pending.push(() => resolve({ method }));
@@ -167,6 +177,51 @@ describe("DesktopBrowserHost", () => {
       expect(JSON.parse(next.message)).toMatchObject({
         method: "Page.loadEventFired",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("flattens PNG screenshots onto white and leaves JPEG ones alone", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      const debuggee = makeDebuggee({
+        answer: (method) =>
+          method === "Page.captureScreenshot" ? { data: "captured" } : undefined,
+      });
+      host.attach(key, { ...debuggee.tab, flattenScreenshot: (data) => `flattened ${data}` });
+      const reader = yield* host.events.pipe(
+        Stream.map((line) => decodeEvent(new TextDecoder().decode(line))),
+        Stream.filter((event) => event.type === "cdp"),
+        Stream.take(3),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+
+      yield* Effect.yieldNow;
+      const screenshot = (id: number, params: Record<string, unknown>) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({
+              id,
+              method: "Page.captureScreenshot",
+              params,
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+      yield* screenshot(1, { format: "png" });
+      yield* screenshot(2, {});
+      yield* screenshot(3, { format: "jpeg", quality: 80 });
+      const replies = (yield* Fiber.join(reader)).map((event) =>
+        decodeScreenshotReply((event as { message: string }).message),
+      );
+
+      expect(replies).toEqual([
+        { id: 1, result: { data: "flattened captured" } },
+        { id: 2, result: { data: "flattened captured" } },
+        { id: 3, result: { data: "captured" } },
+      ]);
     }).pipe(Effect.scoped),
   );
 });

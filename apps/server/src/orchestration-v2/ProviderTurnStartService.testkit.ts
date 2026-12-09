@@ -9,6 +9,8 @@ export const layer = Layer.merge(
   Layer.mock(GitWorkflow.GitWorkflowService)({
     pruneWorktrees: () => Effect.void,
     createWorktree: () => Effect.succeed({} as never),
+    updateWorktreeSubmodules: () => Effect.void,
+    hasCommit: () => Effect.succeed(true),
   }),
   Layer.mock(ProjectService.ProjectService)({
     getById: () => Effect.succeed(Option.none()),

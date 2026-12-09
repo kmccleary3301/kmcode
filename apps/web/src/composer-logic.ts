@@ -41,7 +41,7 @@ export function resolveComposerSlashCommandDispatch(input: {
   }
   return { kind: "provider" };
 }
-export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
+export type ComposerSubmissionIntent = "foreground" | "background" | "next" | "alternate";
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
@@ -54,7 +54,7 @@ export function formatAssistantCitationForComposer(citation: AssistantCitation, 
   return `${serializeAssistantCitation(withAssistantCitationComment(citation, comment))} `;
 }
 
-function composerRequiresModifier(
+export function composerRequiresModifier(
   sendShortcut: ClientSettings["sendShortcut"] | undefined,
   prompt: string,
 ) {
@@ -102,11 +102,13 @@ export function composerSubmissionIntentForKey(input: {
       editableFocus: true,
       draftThreadRoute: input.isDraftThread,
       turnRunning: input.isRunning === true,
+      composerRequiresModifier: composerRequiresModifier(input.sendShortcut, input.prompt ?? ""),
     }),
   });
   if (command === "composer.sendAlternate" && input.isRunning) return "alternate";
   if (command === "composer.sendBackground" && input.isDraftThread) return "background";
   if (command === "composer.sendAndNewThread" && !input.isDraftThread) return "background";
+  if (command === "composer.sendAndNextThread" && !input.isDraftThread) return "next";
   // ChatView consumes `thread.steerQueuedMessage` whenever a queued message exists,
   // so reaching here means the queue is empty.
   if (

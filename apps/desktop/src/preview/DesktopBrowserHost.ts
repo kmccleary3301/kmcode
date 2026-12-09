@@ -38,6 +38,8 @@ export interface DesktopBrowserTabKey {
 export interface DesktopBrowserTabDebugger {
   readonly webContents: Electron.WebContents;
   readonly debugger: Electron.Debugger;
+  /** Paints a base64 PNG's transparent pixels white. */
+  readonly flattenScreenshot?: (pngBase64: string) => string;
 }
 
 const keyOf = ({ threadId, tabId }: DesktopBrowserTabKey) => `${threadId}\u0000${tabId}`;
@@ -99,12 +101,32 @@ export const make = Effect.gen(function* () {
   const relayFor = (tab: AttachedTab) => {
     if (tab.relay) return tab.relay;
     const { webContents, debugger: debuggee } = tab.debuggee;
+    // JPEG has no alpha, so Chromium has already turned transparent pixels black there.
+    const flattenScreenshot = (result: unknown, params: Record<string, unknown>) => {
+      const flatten = tab.debuggee.flattenScreenshot;
+      const data = (result as { readonly data?: unknown } | null)?.data;
+      if (!flatten || (params["format"] ?? "png") !== "png" || typeof data !== "string") {
+        return result;
+      }
+      return { ...(result as object), data: flatten(data) };
+    };
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
-        send: (method, params, sessionId) =>
-          sessionId === undefined
-            ? debuggee.sendCommand(method, params)
-            : debuggee.sendCommand(method, params, sessionId),
+        send: (method, params, sessionId, received) => {
+          const reply =
+            sessionId === undefined
+              ? debuggee.sendCommand(method, params)
+              : debuggee.sendCommand(method, params, sessionId);
+          if (method === "Page.getFrameTree" && received !== undefined) {
+            return reply.then((result) => {
+              received();
+              return result;
+            });
+          }
+          return method === "Page.captureScreenshot"
+            ? reply.then((result) => flattenScreenshot(result, params))
+            : reply;
+        },
         targetId: () =>
           debuggee
             .sendCommand("Target.getTargetInfo")

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   MessageId,
+  PlanId,
   ProjectId,
   ProviderInstanceId,
   NodeId,
@@ -17,7 +18,10 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
+import {
+  applyOrchestrationV2ProjectionEvent,
+  applyOrchestrationV2ThreadTextDelta,
+} from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
 const threadId = ThreadId.make("thread-reducer");
@@ -366,4 +370,273 @@ it("does not scan every row against every run for a streaming item update", () =
   expect(next?.visibleTurnItems.at(-1)?.item).toBe(payload);
   expect(next?.visibleTurnItems[0]).toBe(projection.visibleTurnItems[0]);
   expect(runReads).toBeLessThanOrEqual(100);
+});
+
+describe("applyOrchestrationV2ThreadTextDelta", () => {
+  const later = DateTime.makeUnsafe("2026-06-20T00:00:05.000Z");
+  const messageId = MessageId.make("msg-stream");
+  const messageItemId = TurnItemId.make("item-msg-stream");
+  const reasoningId = TurnItemId.make("item-reasoning-stream");
+  const planId = PlanId.make("plan-stream");
+  const planItemId = TurnItemId.make("item-plan-stream");
+
+  const streamingProjection = (): OrchestrationV2ThreadProjection => {
+    const assistantItem: OrchestrationV2TurnItem = {
+      id: messageItemId,
+      type: "assistant_message",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: null,
+      messageId,
+      text: "Hello",
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const reasoningItem: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      type: "reasoning",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      text: "Think",
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const planItem: OrchestrationV2TurnItem = {
+      id: planItemId,
+      type: "proposed_plan",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 3,
+      status: "running",
+      title: null,
+      planId,
+      markdown: "# Plan\n",
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const turnItems = [assistantItem, reasoningItem, planItem];
+    return {
+      ...emptyProjection,
+      runs: [run],
+      messages: [
+        {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          createdBy: "agent",
+          creationSource: "provider",
+          role: "assistant",
+          text: "Hello",
+          attachments: [],
+          streaming: true,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      plans: [
+        {
+          id: planId,
+          threadId,
+          runId,
+          nodeId: NodeId.make("node-plan"),
+          kind: "proposed_plan",
+          status: "draft",
+          markdown: "# Plan\n",
+        },
+      ],
+      turnItems,
+      visibleTurnItems: turnItems.map((item, position) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      })),
+    };
+  };
+
+  it("applies fused message, reasoning turn-item, and plan text deltas", () => {
+    const step1 = applyOrchestrationV2ThreadTextDelta(streamingProjection(), {
+      kind: "text-delta",
+      sequence: 10,
+      target: "message",
+      id: messageId,
+      mirrorItemId: messageItemId,
+      offset: 5,
+      chunk: " world",
+      occurredAt: later,
+      done: true,
+    });
+    expect(step1).not.toBeNull();
+    expect(step1!.messages[0]?.text).toBe("Hello world");
+    expect(step1!.messages[0]?.streaming).toBe(false);
+    const updatedAssistant = step1!.turnItems[0];
+    expect(updatedAssistant?.type === "assistant_message" && updatedAssistant.text).toBe(
+      "Hello world",
+    );
+    expect(updatedAssistant?.status).toBe("completed");
+    expect(updatedAssistant?.completedAt).toEqual(later);
+
+    const step2 = applyOrchestrationV2ThreadTextDelta(step1, {
+      kind: "text-delta",
+      sequence: 11,
+      target: "turn-item",
+      id: reasoningId,
+      offset: 5,
+      chunk: "ing...",
+      occurredAt: later,
+    });
+    expect(step2).not.toBeNull();
+    const updatedReasoning = step2!.turnItems[1];
+    expect(updatedReasoning?.type === "reasoning" && updatedReasoning.text).toBe("Thinking...");
+
+    const step3 = applyOrchestrationV2ThreadTextDelta(step2, {
+      kind: "text-delta",
+      sequence: 12,
+      target: "plan",
+      id: planId,
+      mirrorItemId: planItemId,
+      offset: 7,
+      chunk: "- done",
+      occurredAt: later,
+    });
+    expect(step3).not.toBeNull();
+    expect(step3!.plans[0]?.kind === "proposed_plan" && step3!.plans[0].markdown).toBe(
+      "# Plan\n- done",
+    );
+    const updatedPlanItem = step3!.turnItems[2];
+    expect(updatedPlanItem?.type === "proposed_plan" && updatedPlanItem.markdown).toBe(
+      "# Plan\n- done",
+    );
+  });
+
+  it("returns null on offset mismatch or missing base record so callers can resync", () => {
+    const base = streamingProjection();
+    expect(
+      applyOrchestrationV2ThreadTextDelta(base, {
+        kind: "text-delta",
+        sequence: 10,
+        target: "message",
+        id: messageId,
+        offset: 99,
+        chunk: "x",
+        occurredAt: later,
+      }),
+    ).toBeNull();
+    expect(
+      applyOrchestrationV2ThreadTextDelta(base, {
+        kind: "text-delta",
+        sequence: 11,
+        target: "turn-item",
+        id: TurnItemId.make("missing-item"),
+        offset: 0,
+        chunk: "x",
+        occurredAt: later,
+      }),
+    ).toBeNull();
+  });
+
+  it("keeps already-streamed reasoning text when a compacted settled preview matches, and replaces on mismatch", () => {
+    const fullText =
+      "**Heading**\nFirst paragraph of detailed reasoning. Second paragraph continues.";
+    const streamedItem: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      type: "reasoning",
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "running",
+      title: null,
+      text: fullText,
+      streaming: true,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+    };
+    const projection: OrchestrationV2ThreadProjection = {
+      ...emptyProjection,
+      turnItems: [streamedItem],
+      visibleTurnItems: [
+        {
+          position: 0,
+          visibility: "local",
+          sourceThreadId: threadId,
+          sourceItemId: reasoningId,
+          item: streamedItem,
+        },
+      ],
+    };
+
+    const matchingSettled = applyOrchestrationV2ProjectionEvent(projection, {
+      id: "settled-match",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: later,
+      payload: {
+        ...streamedItem,
+        status: "completed",
+        streaming: false,
+        text: "**Heading**\nFirst paragraph of detailed…",
+        textOmitted: true,
+        completedAt: later,
+        updatedAt: later,
+      },
+    } as OrchestrationV2DomainEvent);
+    const kept = matchingSettled?.turnItems[0];
+    expect(kept?.type === "reasoning" ? kept.text : null).toBe(fullText);
+    expect(kept?.type === "reasoning" ? kept.textOmitted : null).toBe(true);
+
+    const mismatchedSettled = applyOrchestrationV2ProjectionEvent(projection, {
+      id: "settled-mismatch",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: later,
+      payload: {
+        ...streamedItem,
+        status: "completed",
+        streaming: false,
+        text: "Completely rewritten final reasoning…",
+        textOmitted: true,
+        completedAt: later,
+        updatedAt: later,
+      },
+    } as OrchestrationV2DomainEvent);
+    const replaced = mismatchedSettled?.turnItems[0];
+    expect(replaced?.type === "reasoning" ? replaced.text : null).toBe(
+      "Completely rewritten final reasoning…",
+    );
+    expect(replaced?.type === "reasoning" ? replaced.textOmitted : null).toBe(true);
+  });
 });

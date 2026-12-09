@@ -21,7 +21,7 @@ describe("DiffCommentAnnotation", () => {
     expect(markup).not.toContain("font-mono");
     expect(markup).not.toContain("Local comment");
     expect(markup).not.toContain("on +78");
-    expect(markup).toContain("⌘/Ctrl Enter to send");
+    expect(markup).toContain("Ctrl + Enter to send");
     expect(markup).toContain("Add a comment…");
     expect(markup).toContain(">Comment</button>");
     expect(markup).toContain("autofocus");
@@ -81,5 +81,17 @@ describe("DiffCommentAnnotation", () => {
     );
 
     expect(markup).toContain("Keep this unsaved draft");
+  });
+
+  it("shows the macOS shortcut label on Mac platforms", () => {
+    vi.stubGlobal("navigator", { platform: "MacIntel" });
+    try {
+      const markup = renderToStaticMarkup(
+        <DiffCommentAnnotation kind="draft" rangeLabel="+78" text="" {...callbacks} />,
+      );
+      expect(markup).toContain("⌘ + Enter to send");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

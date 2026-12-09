@@ -16,6 +16,9 @@ const testState = vi.hoisted(() => {
     readonly promotedTo: null;
     readonly threadId: string;
   } | null = null;
+  let openDraftRoute: { readonly kind: "draft"; readonly draftId: string } | null = null;
+  let openDraftGroup: { readonly id: string; readonly name: string } | undefined;
+  let draftHasExplicitModelPick = false;
   const router = {
     state: {
       location: { href: "/" },
@@ -28,7 +31,21 @@ const testState = vi.hoisted(() => {
   const draftStore = {
     getComposerDraft: vi.fn(() => ({})),
     getDraftSessionByLogicalProjectKey: vi.fn(() => storedDraft),
-    getDraftSession: vi.fn(() => null),
+    getDraftSession: vi.fn(() =>
+      openDraftRoute === null
+        ? null
+        : {
+            draftId: openDraftRoute.draftId,
+            environmentId: "environment-ssh",
+            logicalProjectKey: "remote-project",
+            promotedTo: null,
+            threadId: "thread-open",
+            createdAt: "2026-01-01T00:00:00.000Z",
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            ...(openDraftGroup ? { group: openDraftGroup } : {}),
+          },
+    ),
     getDraftThread: vi.fn(() => null),
     applyStickyState: vi.fn(),
     setDraftThreadContext: vi.fn(),
@@ -45,6 +62,19 @@ const testState = vi.hoisted(() => {
     get targetSettings() {
       return targetSettings;
     },
+    get draftHasExplicitModelPick() {
+      return draftHasExplicitModelPick;
+    },
+    pickModelInDraft() {
+      draftHasExplicitModelPick = true;
+    },
+    get openDraftRoute() {
+      return openDraftRoute;
+    },
+    openEmptyDraft(draftId: string, group?: typeof openDraftGroup) {
+      openDraftRoute = { kind: "draft", draftId };
+      openDraftGroup = group;
+    },
     reset(
       nextStoredDraft: typeof storedDraft,
       workspaceDefaults = {
@@ -53,6 +83,9 @@ const testState = vi.hoisted(() => {
       },
     ) {
       storedDraft = nextStoredDraft;
+      openDraftRoute = null;
+      openDraftGroup = undefined;
+      draftHasExplicitModelPick = false;
       targetSettings = {
         defaultThreadEnvMode: workspaceDefaults.envMode,
         newWorktreesStartFromOrigin: workspaceDefaults.startFromOrigin,
@@ -63,6 +96,8 @@ const testState = vi.hoisted(() => {
       router.navigate.mockClear();
       draftStore.setDraftThreadContext.mockClear();
       draftStore.setLogicalProjectDraftThreadId.mockClear();
+      draftStore.applyStickyState.mockClear();
+      draftStore.setModelSelection.mockClear();
       projectFileRead = new Promise<null>((resolve) => {
         completeProjectFileRead = resolve;
       });
@@ -140,8 +175,8 @@ vi.mock("../composerDraftStore", () => {
 });
 vi.mock("../lib/chatThreadActions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/chatThreadActions")>()),
-  hasExplicitComposerModelSelection: () => false,
-  resolveNewThreadModelSelectionOverride: () => null,
+  hasExplicitComposerModelSelection: () => testState.draftHasExplicitModelPick,
+  resolveNewThreadModelSelectionOverride: () => ({ instanceId: "codex", model: "project-model" }),
 }));
 vi.mock("../lib/t3ProjectFileDefaults", () => ({
   readT3ProjectFile: () => testState.projectFileRead,
@@ -173,7 +208,7 @@ vi.mock("../state/server", () => ({
   environmentServerConfigsAtom: {},
   primaryServerSettingsAtom: "primary-settings",
 }));
-vi.mock("../threadRoutes", () => ({ resolveThreadRouteTarget: () => null }));
+vi.mock("../threadRoutes", () => ({ resolveThreadRouteTarget: () => testState.openDraftRoute }));
 vi.mock("../uiStateStore", () => ({
   legacyProjectCwdPreferenceKey: () => "remote-project",
   useUiStateStore: () => [],
@@ -286,4 +321,73 @@ describe.each([
       );
     },
   );
+});
+
+describe("useNewThreadHandler with an empty draft that has a model pick", () => {
+  const storedDraft = {
+    draftId: "draft-existing",
+    environmentId: "environment-ssh",
+    promotedTo: null,
+    threadId: "thread-existing",
+  };
+
+  it.each([
+    ["resets it to the project model when reopened from elsewhere", false, true],
+    ["keeps the pick when the draft is already open", true, false],
+  ])("%s", async (_, alreadyOpen, expectProjectModel) => {
+    testState.reset(storedDraft);
+    testState.pickModelInDraft();
+    if (alreadyOpen) testState.openEmptyDraft(storedDraft.draftId);
+
+    const pendingOpen = useNewThreadHandler()({
+      environmentId: "environment-ssh",
+      projectId: "project-remote",
+    } as never);
+    testState.completeProjectFileRead(null);
+    await pendingOpen;
+
+    if (expectProjectModel) {
+      expect(testState.draftStore.applyStickyState).toHaveBeenCalledWith(storedDraft.draftId);
+      expect(testState.draftStore.setModelSelection).toHaveBeenCalledWith(
+        storedDraft.draftId,
+        { instanceId: "codex", model: "project-model" },
+        { replaceOptions: true },
+      );
+    } else {
+      expect(testState.draftStore.setModelSelection).not.toHaveBeenCalled();
+    }
+  });
+});
+
+describe("useNewThreadHandler with a thread group", () => {
+  const projectRef = { environmentId: "environment-ssh", projectId: "project-remote" } as never;
+  const group = { id: "group-1", name: "Launch" };
+
+  it.each([
+    // An ordinary New thread never takes over the group's open draft, nor the reverse.
+    { name: "an ordinary thread from a group draft", open: group, ask: undefined, reuses: false },
+    { name: "a group thread from an ordinary draft", open: undefined, ask: group, reuses: false },
+    {
+      name: "a group thread from another group's draft",
+      open: { ...group, id: "group-2" },
+      ask: group,
+      reuses: false,
+    },
+    { name: "a group thread from that group's draft", open: group, ask: group, reuses: true },
+  ])("$name reuses the open empty draft: $reuses", async ({ open, ask, reuses }) => {
+    testState.reset(null);
+    testState.openEmptyDraft("draft-open", open);
+
+    const openedPromise = useNewThreadHandler()(projectRef, ask ? { group: ask } : undefined);
+    testState.completeProjectFileRead(null);
+    const opened = await openedPromise;
+
+    expect(opened?.draftId).toBe(reuses ? "draft-open" : "draft-delayed");
+    expect(testState.draftStore.getDraftSessionByLogicalProjectKey).toHaveBeenLastCalledWith(
+      "remote-project",
+      ask?.id,
+    );
+    const written = testState.draftStore.setLogicalProjectDraftThreadId.mock.lastCall?.[3];
+    expect(written?.group).toEqual(reuses ? undefined : ask);
+  });
 });

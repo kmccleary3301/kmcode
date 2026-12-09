@@ -111,32 +111,29 @@ export function selectCliRuntimeExternalDependencies(
  * way while every list-based test passed, which is why this reads the artifact
  * instead.
  *
- * `regionCount` is reported so the caller can tell "nothing was inlined" apart
- * from "the marker format changed and this scan no longer sees anything".
+ * `moduleCount` is reported so the caller can tell "nothing was inlined" apart
+ * from "the scan saw no source-mapped modules".
  *
- * `inlinedPackages` is every package seen in a region, which lets the caller
- * check the opposite direction too. Verifying only that externals are absent
- * would still pass if the bundler reverted to leaving everything external: the
- * scan would see source-file regions, report nothing inlined, and the packaged
- * backends would then fail with ERR_MODULE_NOT_FOUND because those packages
- * are not in the selected sidecar closure either.
+ * `inlinedPackages` is every package seen in the source-map module list, which
+ * lets the caller check the opposite direction too. Verifying only that
+ * externals are absent would still pass if the bundler reverted to leaving
+ * everything external: the scan would see source-file paths, report nothing
+ * inlined, and the packaged backends would then fail with ERR_MODULE_NOT_FOUND
+ * because those packages are not in the selected sidecar closure either.
  */
-export function findInlinedExternalPackages(source: string): {
-  readonly regionCount: number;
+export function findInlinedExternalPackages(modulePaths: Iterable<string>): {
+  readonly moduleCount: number;
   readonly inlined: ReadonlyArray<string>;
   readonly inlinedPackages: ReadonlyArray<string>;
 } {
-  // Rolldown marks each inlined module with a `//#region <path>` comment.
-  const regionPattern = /\/\/#region\s+(\S+)/g;
   const packagePattern = /node_modules\/((?:@[^/\s]+\/)?[^/\s]+)\//g;
 
-  let regionCount = 0;
+  let moduleCount = 0;
   const inlined = new Set<string>();
   const inlinedPackages = new Set<string>();
-  for (const region of source.matchAll(regionPattern)) {
-    regionCount += 1;
-    const regionPath = region[1] ?? "";
-    for (const candidate of regionPath.matchAll(packagePattern)) {
+  for (const modulePath of modulePaths) {
+    moduleCount += 1;
+    for (const candidate of modulePath.matchAll(packagePattern)) {
       const name = candidate[1];
       if (name === undefined || name === ".pnpm") continue;
       inlinedPackages.add(name);
@@ -145,7 +142,7 @@ export function findInlinedExternalPackages(source: string): {
   }
 
   return {
-    regionCount,
+    moduleCount,
     inlined: [...inlined].sort(),
     inlinedPackages: [...inlinedPackages].sort(),
   };

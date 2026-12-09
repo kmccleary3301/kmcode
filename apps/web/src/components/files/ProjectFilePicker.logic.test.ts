@@ -15,6 +15,19 @@ const entries = [
 ] as const;
 
 describe("getProjectFilePickerMatches", () => {
+  it("keeps the leading dot of a dotfile query when highlighting", () => {
+    const dotfileEntries = [{ kind: "file", path: "src/.env.example" }] as const;
+
+    assert.deepEqual(
+      getProjectFilePickerMatches(dotfileEntries, ".env")[0]?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
+    assert.deepEqual(
+      getProjectFilePickerMatches(dotfileEntries, "./.env")[0]?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
+  });
+
   it("returns files only and preserves index order for an empty query", () => {
     assert.deepEqual(pathsForQuery(entries, ""), [
       { name: "index.ts", path: "apps/web/src/index.ts" },

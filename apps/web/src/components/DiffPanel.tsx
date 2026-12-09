@@ -210,12 +210,14 @@ const DiffFileHeaderSuffix = memo(function DiffFileHeaderSuffix({
 
 interface DiffPanelProps {
   mode?: DiffPanelMode;
+  visible?: boolean;
   composerDraftTarget: ScopedThreadRef | DraftId;
   workspaceMutationId: string | null;
 }
 
 export default function DiffPanel({
   mode = "inline",
+  visible = true,
   composerDraftTarget,
   workspaceMutationId,
 }: DiffPanelProps) {
@@ -385,7 +387,7 @@ export default function DiffPanel({
   const canRefreshGitDiff =
     isGitRepo && selectedRunId === null && activeThread != null && selectedCwd != null;
   const primaryBranchDiffPreview = useEnvironmentQuery(
-    canReadFiles && selectedRunId === null && activeThread && selectedCwd
+    visible && canReadFiles && selectedRunId === null && activeThread && selectedCwd
       ? revisionedQuery(
           reviewEnvironment.diffPreview({
             environmentId: activeThread.environmentId,
@@ -407,7 +409,7 @@ export default function DiffPanel({
     serverConfig?.cwd !== undefined &&
     serverConfig.cwd !== selectedCwd;
   const fallbackBranchDiffPreview = useEnvironmentQuery(
-    canReadFiles && shouldRetryBranchDiffAtEnvironmentCwd && activeThread && serverConfig
+    visible && canReadFiles && shouldRetryBranchDiffAtEnvironmentCwd && activeThread && serverConfig
       ? revisionedQuery(
           reviewEnvironment.diffPreview({
             environmentId: activeThread.environmentId,
@@ -554,6 +556,7 @@ export default function DiffPanel({
     settledFileCount,
     loadNextFiles,
   } = useReviewFilePatches({
+    enabled: visible,
     environmentId: activeThread?.environmentId,
     cwd: branchDiffPreview.data?.cwd,
     source: lazySource,

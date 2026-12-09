@@ -7,7 +7,6 @@ import type * as React from "react";
 import { cn } from "~/lib/utils";
 import { buttonVariants } from "./button";
 import { renderClosingPositioner } from "./closing-positioner";
-
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 function Menu<Payload>(props: MenuPrimitive.Root.Props<Payload>) {
@@ -139,10 +138,13 @@ function MenuCheckboxItem({
   children,
   checked,
   variant = "default",
+  indicatorPlacement = "start",
   ...props
 }: MenuPrimitive.CheckboxItem.Props & {
   variant?: "default" | "switch";
+  indicatorPlacement?: "start" | "end";
 }) {
+  const trailingIndicator = variant !== "switch" && indicatorPlacement === "end";
   return (
     <MenuPrimitive.CheckboxItem
       checked={checked}
@@ -150,7 +152,9 @@ function MenuCheckboxItem({
         "grid min-h-8 in-data-[side=none]:min-w-[calc(var(--anchor-width)+1.25rem)] cursor-pointer items-center gap-2 rounded-sm py-1 ps-2 text-base text-foreground outline-none data-disabled:pointer-events-none data-disabled:cursor-not-allowed data-highlighted:bg-accent data-highlighted:text-accent-foreground data-disabled:opacity-64 sm:min-h-7 sm:text-sm [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4 [&_svg]:pointer-events-none [&_svg]:shrink-0",
         variant === "switch"
           ? "grid-cols-[1fr_auto] gap-4 pe-1.5"
-          : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
+          : trailingIndicator
+            ? "grid-cols-[minmax(0,1fr)_1rem] gap-3 pe-2"
+            : "grid-cols-[1rem_minmax(0,1fr)] pe-4",
         className,
       )}
       data-slot="menu-checkbox-item"
@@ -168,7 +172,11 @@ function MenuCheckboxItem({
         </>
       ) : (
         <>
-          <MenuPrimitive.CheckboxItemIndicator className="col-start-1">
+          <MenuPrimitive.CheckboxItemIndicator
+            className={cn(
+              trailingIndicator ? "col-start-2 flex items-center justify-center" : "col-start-1",
+            )}
+          >
             <svg
               fill="none"
               height="24"
@@ -183,7 +191,9 @@ function MenuCheckboxItem({
               <path d="M5.252 12.7 10.2 18.63 18.748 5.37" />
             </svg>
           </MenuPrimitive.CheckboxItemIndicator>
-          <span className="col-start-2">{children}</span>
+          <span className={trailingIndicator ? "col-start-1 row-start-1" : "col-start-2"}>
+            {children}
+          </span>
         </>
       )}
     </MenuPrimitive.CheckboxItem>

@@ -30,6 +30,7 @@ import { environmentSession, readEnvironmentScope } from "./session";
 export interface EnvironmentUsageStatus {
   readonly environmentId: EnvironmentId;
   readonly label: string;
+  readonly pinned: boolean;
   readonly isPending: boolean;
   readonly canReadDiagnostics: boolean;
   readonly error: string | null;
@@ -61,6 +62,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
         statuses.push({
           environmentId,
           label: presentation.entry.target.label,
+          pinned: presentation.entry.pinned === true,
           ...access,
           summary: null,
           needsCursorKeychainAccess: false,
@@ -72,6 +74,7 @@ const usageByWindowAtom = Atom.family((windowKey: string) =>
       statuses.push({
         environmentId,
         label: presentation.entry.target.label,
+        pinned: presentation.entry.pinned === true,
         isPending: result.waiting,
         canReadDiagnostics: true,
         error: result._tag === "Failure" ? "This environment could not report usage." : null,

@@ -108,6 +108,7 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     ["enter", "one line", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["enter", "two\nlines", false, "foreground"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],

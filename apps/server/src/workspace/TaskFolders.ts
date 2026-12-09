@@ -55,6 +55,13 @@ export class TaskFolders extends Context.Service<
   }
 >()("t3/workspace/TaskFolders") {}
 
+/** Extracts the target path from a `.git` file's `gitdir: <target>` line, or `undefined`. */
+export const parseGitfileTarget = (contents: string): string | undefined => {
+  const match = /^\s*gitdir:\s*(.+?)\s*$/m.exec(contents);
+  const target = match?.[1]?.trim();
+  return target && target.length > 0 ? target : undefined;
+};
+
 const worktreeName = (name: string) =>
   name.replaceAll(/[^a-zA-Z0-9._-]/g, "-").replaceAll(/^-+|-+$/g, "") || "repository";
 
@@ -117,6 +124,11 @@ const make = Effect.gen(function* () {
     Effect.fn("TaskFolders.createAdditionalRepositories")(function* (input) {
       const created: Array<TaskFolderRepository> = [];
       for (const repository of input.repositories.slice(1)) {
+        // A repository with no commit yet has nothing to branch from, so it is left out.
+        const hasHeadCommit = yield* input.git
+          .hasCommit({ cwd: repository.repositoryPath, refName: "HEAD" })
+          .pipe(Effect.orElseSucceed(() => true));
+        if (!hasHeadCommit) continue;
         yield* Effect.gen(function* () {
           yield* fileSystem.makeDirectory(path.dirname(repository.worktreePath), {
             recursive: true,
@@ -173,17 +185,66 @@ const make = Effect.gen(function* () {
       (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
     );
   };
-  const isGitCheckout = (folder: string) =>
+  const real = (target: string) =>
+    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
+  /** Where a folder's `.git` file points, or null when `.git` is a directory or absent. */
+  const gitDirPointer = Effect.fnUntraced(function* (folder: string) {
+    const pointer = yield* fileSystem
+      .readFileString(path.join(folder, ".git"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    const gitDir = parseGitfileTarget(pointer);
+    return gitDir === undefined ? null : path.resolve(yield* real(folder), gitDir);
+  });
+
+  // A repository that is itself a linked worktree registers worktrees under the Git dir it shares.
+  const commonGitDir = Effect.fnUntraced(function* (repositoryPath: string) {
+    const gitDir = (yield* gitDirPointer(repositoryPath)) ?? path.join(repositoryPath, ".git");
+    const commondir = (yield* fileSystem
+      .readFileString(path.join(gitDir, "commondir"))
+      .pipe(Effect.orElseSucceed(() => ""))).trim();
+    return commondir === "" ? gitDir : path.resolve(gitDir, commondir);
+  });
+
+  /** The checkout's own Git directory when it is a worktree linked to its repository. */
+  const linkedGitDir = Effect.fnUntraced(function* (checkout: {
+    readonly repositoryPath: string;
+    readonly worktreePath: string;
+  }) {
+    const resolved = yield* gitDirPointer(checkout.worktreePath);
+    if (resolved === null) return null;
+    const realResolved = yield* real(resolved);
+    if (
+      !inside(
+        path.join(yield* real(yield* commonGitDir(checkout.repositoryPath)), "worktrees"),
+        realResolved,
+      )
+    ) {
+      return null;
+    }
+    const registered = (yield* fileSystem
+      .readFileString(path.join(resolved, "gitdir"))
+      .pipe(Effect.orElseSucceed(() => ""))).trim();
+    return registered !== "" &&
+      (yield* real(path.dirname(path.resolve(realResolved, registered)))) ===
+        (yield* real(checkout.worktreePath))
+      ? resolved
+      : null;
+  });
+
+  const isGitCheckout = (folder: string, repositoryPath: string) =>
     Effect.gen(function* () {
       const metadataPath = path.join(folder, ".git");
       const metadata = yield* fileSystem.stat(metadataPath).pipe(Effect.option);
       if (Option.isNone(metadata)) return false;
       if (metadata.value.type === "Directory") return true;
       if (metadata.value.type !== "File") return false;
-      return yield* fileSystem.readFileString(metadataPath).pipe(
-        Effect.map((contents) => /^\s*gitdir:\s*\S.*$/m.test(contents)),
-        Effect.orElseSucceed(() => false),
-      );
+      if ((yield* linkedGitDir({ repositoryPath, worktreePath: folder })) !== null) return true;
+      // Also allow standalone submodules or gitdir files whose resolved Git directory exists.
+      const resolved = yield* gitDirPointer(folder);
+      if (resolved === null) return false;
+      const resolvedInfo = yield* fileSystem.stat(resolved).pipe(Effect.option);
+      return Option.isSome(resolvedInfo) && resolvedInfo.value.type === "Directory";
     });
 
   const discoverCheckedOutRepositories = Effect.fn("TaskFolders.discoverCheckedOutRepositories")(
@@ -231,7 +292,7 @@ const make = Effect.gen(function* () {
 
       const additions: Array<TaskFolder["repositories"][number]> = [];
       for (const [worktreePath, folder] of candidates) {
-        if (yield* isGitCheckout(worktreePath)) {
+        if (yield* isGitCheckout(worktreePath, folder.path)) {
           additions.push({
             name: folder.name,
             repositoryPath: folder.path,

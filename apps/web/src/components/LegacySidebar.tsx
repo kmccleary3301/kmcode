@@ -119,6 +119,9 @@ import {
   threadTraversalDirectionFromCommand,
 } from "../keybindings";
 import { isModelPickerOpen } from "../modelPickerVisibility";
+import { isPreviewFocused } from "../lib/previewFocus";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/guards";
 import { useShortcutModifierState } from "../shortcutModifierState";
 import { ensureLocalApi, readLocalApi } from "../localApi";
 import { useComposerDraftStore } from "../composerDraftStore";
@@ -3407,9 +3410,15 @@ export default function LegacySidebar() {
     () => ({
       terminalFocus: isTerminalFocused(),
       terminalOpen: routeTerminalOpen,
+      previewFocus: isPreviewFocused(),
+      previewOpen: routeThreadRef
+        ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
+          "preview"
+        : false,
+      rightPanelOpen: isRightPanelOpen(routeThreadRef),
       modelPickerOpen: isModelPickerOpen(),
     }),
-    [routeTerminalOpen],
+    [routeTerminalOpen, routeThreadRef],
   );
   const newThreadShortcutLabelOptions = useMemo(
     () => ({
@@ -3654,10 +3663,11 @@ export default function LegacySidebar() {
   }, [shouldShowThreadJumpHintsNow, updateThreadJumpHintsVisibility]);
 
   useEffect(() => {
-    const onWindowKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.repeat || isCommandPaletteOpen()) {
+    const onWindowKeyDown = (event: globalThis.KeyboardEvent, capture: boolean) => {
+      if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
         return;
       }
+      if (isInsideKeybindingCapture(event.target)) return;
 
       const command = resolveShortcutCommand(event, keybindings, {
         platform,
@@ -3666,8 +3676,10 @@ export default function LegacySidebar() {
           threadJumpIndexFromCommand(candidate) !== null,
         readContext: () => getCurrentSidebarShortcutContext(),
       });
-      if (!command || isModelPickerOpen()) return;
-      const traversalDirection = threadTraversalDirectionFromCommand(command);
+      const traversalDirection = capture ? threadTraversalDirectionFromCommand(command) : null;
+      const jumpIndex = capture ? null : threadJumpIndexFromCommand(command ?? "");
+      if (traversalDirection === null && jumpIndex === null) return;
+      if (blockConfirmationShortcut(event)) return;
       if (traversalDirection !== null) {
         const targetThreadKey = resolveAdjacentThreadId({
           threadIds: orderedSidebarThreadKeys,
@@ -3688,7 +3700,6 @@ export default function LegacySidebar() {
         return;
       }
 
-      const jumpIndex = threadJumpIndexFromCommand(command ?? "");
       if (jumpIndex === null) {
         return;
       }
@@ -3707,10 +3718,14 @@ export default function LegacySidebar() {
       navigateToThread(scopeThreadRef(targetThread.environmentId, targetThread.id));
     };
 
-    window.addEventListener("keydown", onWindowKeyDown);
+    const onCaptureKeyDown = (event: globalThis.KeyboardEvent) => onWindowKeyDown(event, true);
+    const onBubbleKeyDown = (event: globalThis.KeyboardEvent) => onWindowKeyDown(event, false);
+    window.addEventListener("keydown", onCaptureKeyDown, true);
+    window.addEventListener("keydown", onBubbleKeyDown);
 
     return () => {
-      window.removeEventListener("keydown", onWindowKeyDown);
+      window.removeEventListener("keydown", onCaptureKeyDown, true);
+      window.removeEventListener("keydown", onBubbleKeyDown);
     };
   }, [
     getCurrentSidebarShortcutContext,

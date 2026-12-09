@@ -24,7 +24,6 @@ const isNonBlank = Schema.makeFilter((value: string) => value.trim().length > 0,
   toJsonSchema: () => [{ minLength: 1 }, true],
   arbitraryConstraint: { minLength: 1 },
 });
-export const NonBlankString = Schema.String.check(isNonBlank);
 
 // The CLI tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
 // become a token. A trailing backslash-escaped space stays part of the last argument.
@@ -47,6 +46,11 @@ export const CliArgsString = Schema.String.pipe(
   ),
 );
 export const TrimmedNonEmptyString = TrimmedString.check(isNonBlank);
+// Keeps edge whitespace. Decoding from plain `String` leaves the check out of JSON Schema, so MCP
+// tool lists stay the size they were with `TrimmedNonEmptyString`.
+export const NonBlankString = Schema.String.pipe(
+  Schema.decodeTo(Schema.toType(TrimmedNonEmptyString)),
+);
 export const AbsolutePath = TrimmedNonEmptyString.check(
   Schema.isPattern(/^(?:\/|[A-Za-z]:[\\/]|\\\\)/u),
 );

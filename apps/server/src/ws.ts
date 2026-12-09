@@ -71,6 +71,7 @@ import {
   OrchestrationV2GetThreadProjectionError,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationProjectShell,
+  type OrchestrationV2GetArchivedShellSnapshotInput,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadStreamItem,
   type ProjectEntriesFailure,
@@ -159,6 +160,7 @@ import * as ScheduledTasks from "./scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as NativeSessionCoordinator from "./provider/NativeSessionCoordinator.ts";
 import {
+  applyShellStreamWireOptions,
   archivedShellStreamItemFromThreadShell,
   buildActiveShellSnapshot,
   coalesceShellApplicationEvents,
@@ -190,6 +192,7 @@ import {
   isThreadReplayRawPayloadSafe,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
@@ -198,6 +201,7 @@ import {
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
   omitProjectionCheckpointFilesForWire,
+  compactThreadStreamItemForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
 } from "./orchestration-v2/WireProjection.ts";
@@ -250,6 +254,7 @@ import * as WorkspacePaths from "./workspace/WorkspacePaths.ts";
 import * as VcsStatusBroadcaster from "./vcs/VcsStatusBroadcaster.ts";
 import * as VcsProvisioningService from "./vcs/VcsProvisioningService.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
+import { assertCheckoutIdle } from "./git/sharedCheckoutGuard.ts";
 import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as Workflows from "./workflows/Workflows.ts";
@@ -369,19 +374,59 @@ const resolveEditorConfig = <E, R>(
  * config is folded from the live updates already sent, so it cannot roll back
  * a change that landed while the scan ran.
  */
+const sameRemoteOpenTargets = (
+  left: ClientServerConfig["remoteOpenTargets"],
+  right: ClientServerConfig["remoteOpenTargets"],
+) => {
+  const leftTargets = left ?? [];
+  const rightTargets = right ?? [];
+  return (
+    leftTargets.length === rightTargets.length &&
+    leftTargets.every((target, index) => {
+      const other = rightTargets[index];
+      return other !== undefined && target.kind === other.kind && target.host === other.host;
+    })
+  );
+};
+
 export const withLateEditorConfig = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   scratchRoot: Effect.Effect<Option.Option<string>> = Effect.succeedNone,
   options?: { readonly discoveryDeltas?: boolean },
+  remoteOpenTargets?: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
+  environmentLabel?: Effect.Effect<string>,
 ) => {
   const discoveryDeltas = options?.discoveryDeltas === true;
   const resolveSettledEditors = () =>
     (launcher.resolveSettledAvailableEditors ?? launcher.resolveAvailableEditors)();
   const resolveSettledRevealKind = () =>
     (launcher.resolveSettledFileManagerRevealKind ?? launcher.resolveFileManagerRevealKind)();
-  // The snapshot may hold stale editors from an expired cache; wait for its refresh and deliver it.
+  const labelledUpdates =
+    environmentLabel === undefined
+      ? liveUpdates
+      : liveUpdates.pipe(
+          Stream.mapEffect(
+            (
+              event,
+            ): Effect.Effect<
+              | ServerConfigStreamEvent
+              | {
+                  readonly type: "settingsUpdatedWithLabel";
+                  readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
+                  readonly label: string;
+                }
+            > =>
+              event.type === "settingsUpdated"
+                ? Effect.map(environmentLabel, (label) => ({
+                    type: "settingsUpdatedWithLabel" as const,
+                    event,
+                    label,
+                  }))
+                : Effect.succeed(event),
+          ),
+        );
   const lateEditorConfig = Stream.fromEffect(resolveSettledEditors()).pipe(
     Stream.filter(
       (editors) =>
@@ -396,6 +441,16 @@ export const withLateEditorConfig = <E, R>(
     ),
     Stream.map((editorConfig) => ({ type: "editorsResolved" as const, editorConfig })),
   );
+  const lateRemoteTargets =
+    remoteOpenTargets === undefined
+      ? Stream.empty
+      : Stream.fromEffect(remoteOpenTargets.resolveTargets()).pipe(
+          Stream.filter((targets) => !sameRemoteOpenTargets(targets, config.remoteOpenTargets)),
+          Stream.map((remoteOpenTargets) => ({
+            type: "remoteOpenTargetsResolved" as const,
+            remoteOpenTargets,
+          })),
+        );
 
   // A Git check that timed out during the snapshot left scratch off; deliver it once Git answers.
   const lateScratchRoot =
@@ -407,7 +462,10 @@ export const withLateEditorConfig = <E, R>(
         )
       : Stream.empty;
 
-  return Stream.merge(liveUpdates, Stream.merge(lateEditorConfig, lateScratchRoot)).pipe(
+  return Stream.merge(
+    labelledUpdates,
+    Stream.merge(lateEditorConfig, Stream.merge(lateScratchRoot, lateRemoteTargets)),
+  ).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
@@ -433,12 +491,26 @@ export const withLateEditorConfig = <E, R>(
             const next = { ...current, scratchWorkspaceRoot: event.root };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
+          case "remoteOpenTargetsResolved": {
+            const next = { ...current, remoteOpenTargets: event.remoteOpenTargets };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           case "keybindingsUpdated":
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated":
             return [{ ...current, settings: event.payload.settings }, [event]];
+          case "settingsUpdatedWithLabel": {
+            const updated = { ...current, settings: event.event.payload.settings };
+            if (event.label === current.environment.label) return [updated, [event.event]];
+            // Clients read the environment's label from snapshots, so a rename resends one.
+            const next = {
+              ...updated,
+              environment: { ...current.environment, label: event.label },
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           // Themes and usage-limit sources never ride in a snapshot; clients
           // carry their projected values across one.
           default:
@@ -1189,8 +1261,22 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly requestCompletionMarker?: boolean;
     readonly acceptBoundedSnapshot?: boolean;
     readonly activityMode?: "summary-v1";
+    readonly acceptTextDeltas?: boolean;
+    readonly acceptCompactItemBodies?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const textDeltas = input.acceptTextDeltas === true;
+    const compactItemBodies = input.acceptCompactItemBodies === true;
+    // Replay, snapshot, and live tail share one encoder: it must see every delivered record.
+    // Compact after delta encoding: a settling item's final chunk must match its full streamed text.
+    const withThreadWireOptions = <E, R>(
+      stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>,
+    ) => {
+      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      return compactItemBodies
+        ? Stream.map(withDeltas, compactThreadStreamItemForWire)
+        : withDeltas;
+    };
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     yield* Effect.annotateCurrentSpan({
@@ -1281,15 +1367,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               })
               .pipe(
                 Effect.map((snapshot) => {
-                  const snapshotItem = buildBoundedThreadStreamSnapshot(
-                    input.activityMode === "summary-v1" && snapshot.activityMode === "summary-v1"
+                  const snapshotItem = buildBoundedThreadStreamSnapshot({
+                    ...(input.activityMode === "summary-v1" && snapshot.activityMode === "summary-v1"
                       ? snapshot
                       : {
                           snapshotSequence: snapshot.snapshotSequence,
                           projection: snapshot.projection,
                           hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
-                        },
-                  );
+                        }),
+                    compactItemBodies,
+                  });
                   return {
                     snapshotSequence: snapshot.snapshotSequence,
                     snapshotItem,
@@ -1302,7 +1389,9 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
                 snapshotItem: {
                   kind: "snapshot" as const,
                   snapshotSequence: snapshot.snapshotSequence,
-                  projection: projectThreadProjectionForWire(snapshot.projection),
+                  projection: projectThreadProjectionForWire(snapshot.projection, {
+                    compactItemBodies,
+                  }),
                 },
               })),
             )
@@ -1317,7 +1406,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         ),
       );
       const { snapshotSequence, snapshotItem } = snapshotResult;
-      return initialThenLive([snapshotItem], snapshotSequence);
+      return withThreadWireOptions(initialThenLive([snapshotItem], snapshotSequence));
     });
 
     // When the client already holds the projection (cached, or loaded over
@@ -1393,7 +1482,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       if (plan.mode === "snapshot") {
         return yield* snapshotThenLive();
       }
-      return initialThenLive(replay, highWater);
+      return withThreadWireOptions(initialThenLive(replay, highWater));
     }
 
     return yield* snapshotThenLive();
@@ -1415,6 +1504,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
   function* (input: {
     readonly afterSequence?: number;
     readonly requestCompletionMarker?: boolean;
+    readonly compactShell?: boolean;
+    readonly compactIds?: boolean;
+    readonly acceptShellDeltas?: boolean;
   }) {
     const sql = yield* SqlClient.SqlClient;
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
@@ -1507,7 +1599,6 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         Stream.groupedWithin(SHELL_EVENT_BATCH_SIZE, Duration.millis(50)),
         Stream.mapEffect((events) => projectShellItems(Array.from(events))),
         Stream.flatMap(Stream.fromIterable),
-        skipUnchangedThreadShells,
       );
 
     const liveFrom = (afterSequence: number) =>
@@ -1572,9 +1663,12 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     // metadata-only frame for roots that already resolved successfully
     // (including cached null). Cold/failed roots stay unmarked and use
     // the PubSub enrichment path when they complete later.
-    const completionMarker =
+    const completionMarker = (throughSequence?: number) =>
       input.requestCompletionMarker === true
-        ? Stream.make({ kind: "synchronized" as const })
+        ? Stream.make({
+            kind: "synchronized" as const,
+            ...(throughSequence === undefined ? {} : { throughSequence }),
+          })
         : Stream.empty;
     const initialSnapshotItems = (loaded: {
       readonly snapshot: OrchestrationV2ShellSnapshot;
@@ -1602,12 +1696,16 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
     const completionThenLive = (
       afterSequence: number,
       replayed?: ReadonlyArray<ShellApplicationEvent>,
+      throughSequence?: number,
     ) => {
       const live = liveFrom(afterSequence);
-      if (!replayed?.length) return Stream.concat(completionMarker, live);
+      if (!replayed?.length) return Stream.concat(completionMarker(throughSequence), live);
 
       // Batch only the finite replay and its marker. Waiting for a live event would stall sync.
-      const initial = Stream.concat(toShellStream(Stream.fromIterable(replayed)), completionMarker);
+      const initial = Stream.concat(
+        toShellStream(Stream.fromIterable(replayed)),
+        completionMarker(throughSequence),
+      );
       return Stream.concat(
         input.requestCompletionMarker === true && replayed.length <= SHELL_EVENT_BATCH_SIZE
           ? Stream.rechunk(initial, SHELL_EVENT_BATCH_SIZE + 1)
@@ -1652,9 +1750,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
         input.afterSequence < highWater
           ? Array.from(
               yield* (resume.kind === "changes"
-                ? Stream.fromIterable(
-                    shellReplayFromChanges(resume.changes, input.afterSequence),
-                  )
+                ? Stream.fromIterable(shellReplayFromChanges(resume.changes, input.afterSequence))
                 : applicationEvents
                     .readApplicationEvents({
                       afterSequence: input.afterSequence,
@@ -1666,7 +1762,7 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
           : undefined;
       return composeShellStreamWithEnrichment({
         initial: initialEnrichmentItems(loaded),
-        tail: completionThenLive(highWater, replayed),
+        tail: completionThenLive(highWater, replayed, highWater),
         enrichment: enrichmentRefreshes,
       });
     }).pipe(
@@ -1679,8 +1775,14 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       ),
     );
 
-    return stream.pipe(
-      dedupeShellEnrichment,
+    const deduped = (
+      input.acceptShellDeltas === true ? stream : skipUnchangedThreadShells(stream)
+    ).pipe(dedupeShellEnrichment);
+    return applyShellStreamWireOptions(deduped, {
+      compactShell: input.compactShell === true,
+      compactIds: input.compactIds === true,
+      acceptShellDeltas: input.acceptShellDeltas === true,
+    }).pipe(
       Stream.mapError(
         (cause) =>
           new OrchestrationV2GetShellSnapshotError({
@@ -2418,37 +2520,42 @@ const layerWsRpc = (
           .refreshStatus(cwd)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
-      const getOrchestrationV2ArchivedShellSnapshot = sql
-        .withTransaction(
-          Effect.gen(function* () {
-            const threads = yield* threadManagement.getShellSnapshot({ location: "archive" });
-            return {
-              schemaVersion: threads.schemaVersion,
-              snapshotSequence: yield* applicationEvents.latestApplicationSequence,
-              projects: yield* projectStore.listShells(),
-              threads: threads.archivedThreads,
-            } as const;
-          }),
-        )
-        .pipe(
-          Effect.flatMap((snapshot) =>
-            enrichProjectShells(snapshot.projects).pipe(
-              Effect.map(({ projects }) => ({ ...snapshot, projects })),
-            ),
-          ),
-          Effect.mapError(
-            (cause) =>
-              new OrchestrationV2GetShellSnapshotError({
-                message: "Failed to load archived thread snapshot",
-                cause,
-              }),
-          ),
-        );
+      const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
+        "ws.orchestrationV2.getArchivedShellSnapshot",
+      )(
+        function* (input: OrchestrationV2GetArchivedShellSnapshotInput) {
+          const snapshot = yield* sql.withTransaction(
+            Effect.gen(function* () {
+              const threads = yield* threadManagement.getShellSnapshot({ location: "archive" });
+              return {
+                schemaVersion: threads.schemaVersion,
+                snapshotSequence: yield* applicationEvents.latestApplicationSequence,
+                projects: yield* projectStore.listShells(),
+                threads: threads.archivedThreads,
+              } as const;
+            }),
+          );
+          const enriched = yield* enrichProjectShells(snapshot.projects);
+          return {
+            ...snapshot,
+            projects: enriched.projects,
+            ...(input.compactShell === true ? { compactShell: true as const } : {}),
+            ...(input.compactIds === true ? { idTable: true as const } : {}),
+          } as const;
+        },
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2GetShellSnapshotError({
+              message: "Failed to load archived thread snapshot",
+              cause,
+            }),
+        ),
+      );
 
       const subscribeOrchestrationV2ArchivedShell = Effect.fn(
         "ws.orchestrationV2.subscribeArchivedShell",
       )(function* () {
-        const snapshot = yield* getOrchestrationV2ArchivedShellSnapshot;
+        const snapshot = yield* getOrchestrationV2ArchivedShellSnapshot({});
         const live = threadManagement
           .streamStoredEventsFrom({ afterSequence: snapshot.snapshotSequence })
           .pipe(
@@ -2616,8 +2723,8 @@ const layerWsRpc = (
               Effect.map((resolved) => threadManagement.searchThreadStream(resolved)),
             ),
           ).pipe(Stream.mapError((cause) => new OrchestrationV2SearchThreadError({ cause }))),
-        [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (_input) =>
-          getOrchestrationV2ArchivedShellSnapshot,
+        [ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot]: (input) =>
+          getOrchestrationV2ArchivedShellSnapshot(input),
         [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (input) =>
           getThreadProjectionForWs(input, threadManagement),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) =>
@@ -2653,6 +2760,7 @@ const layerWsRpc = (
                     runtimeMode: input.runtimeMode,
                     interactionMode: input.interactionMode,
                     workspaceStrategy: input.workspaceStrategy,
+                    ...(input.group === undefined ? {} : { group: input.group }),
                     ...(input.initialMessage === undefined
                       ? {}
                       : {
@@ -3567,59 +3675,81 @@ const layerWsRpc = (
             }),
           ),
         [WS_METHODS.gitRunStackedAction]: (input) =>
-          Stream.callback<GitActionProgressEvent, GitManagerServiceError>((queue) =>
-            gitWorkflow
-              .runStackedAction(input, {
-                actionId: input.actionId,
-                progressReporter: {
-                  publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
-                },
-              })
-              .pipe(
-                Effect.matchCauseEffect({
-                  onFailure: (cause) => Queue.failCause(queue, cause),
-                  onSuccess: (result) =>
-                    (input.threadId === undefined
-                      ? Effect.void
-                      : linkCreatedPullRequest({
-                          threadId: input.threadId,
-                          result,
-                          commandId: serverCommandId("pr-created-link"),
-                        }).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectService.ProjectService, projectService),
-                        )
-                    ).pipe(
-                      Effect.andThen(
-                        refreshPushedPullRequests(input, result).pipe(
-                          Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
-                          Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
-                          Effect.provideService(
-                            PullRequestService.PullRequestService,
-                            pullRequests,
-                          ),
-                        ),
-                      ),
-                      Effect.andThen(refreshGitStatus(input.cwd)),
-                      Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
-                    ),
+          Stream.callback<
+            GitActionProgressEvent,
+            GitManagerServiceError,
+            Effect.Services<ReturnType<typeof assertCheckoutIdle>>
+          >((queue) =>
+            Effect.context<Effect.Services<ReturnType<typeof assertCheckoutIdle>>>().pipe(
+              Effect.flatMap((services) =>
+                gitWorkflow.runStackedAction(input, {
+                  actionId: input.actionId,
+                  progressReporter: {
+                    publish: (event) => Queue.offer(queue, event).pipe(Effect.asVoid),
+                  },
+                  // Checked once the branch name is ready: preparing it can take a while.
+                  beforeCheckout: assertCheckoutIdle(
+                    "GitWorkflowService.runStackedAction",
+                    input.cwd,
+                  ).pipe(Effect.provide(services)),
                 }),
               ),
+              Effect.matchCauseEffect({
+                // Earlier steps (branch, commit) may have landed before the failing one.
+                onFailure: (cause) =>
+                  refreshGitStatus(input.cwd).pipe(Effect.andThen(Queue.failCause(queue, cause))),
+                onSuccess: (result) =>
+                  (input.threadId === undefined
+                    ? Effect.void
+                    : linkCreatedPullRequest({
+                        threadId: input.threadId,
+                        result,
+                        commandId: serverCommandId("pr-created-link"),
+                      }).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(ProjectService.ProjectService, projectService),
+                      )
+                  ).pipe(
+                    Effect.andThen(
+                      refreshPushedPullRequests(input, result).pipe(
+                        Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
+                        Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
+                        Effect.provideService(PullRequestService.PullRequestService, pullRequests),
+                      ),
+                    ),
+                    Effect.andThen(refreshGitStatus(input.cwd)),
+                    Effect.andThen(Queue.end(queue).pipe(Effect.asVoid)),
+                  ),
+              }),
+            ),
           ),
         [WS_METHODS.gitResolvePullRequest]: (input) => gitWorkflow.resolvePullRequest(input),
         [WS_METHODS.gitPreparePullRequestThread]: (input) =>
-          gitWorkflow
-            .preparePullRequestThread(input)
-            .pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+          (input.mode === "local"
+            ? assertCheckoutIdle("GitWorkflowService.preparePullRequestThread", input.cwd)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(gitWorkflow.preparePullRequestThread(input)),
+            Effect.tap(() => refreshGitStatus(input.cwd)),
+          ),
         [WS_METHODS.vcsListRefs]: (input) => gitWorkflow.listRefs(input),
         [WS_METHODS.vcsCreateWorktree]: (input) =>
           gitWorkflow.createWorktree(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.vcsRemoveWorktree]: (input) =>
           gitWorkflow.removeWorktree(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.vcsCreateRef]: (input) =>
-          gitWorkflow.createRef(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+          (input.switchRef
+            ? assertCheckoutIdle("GitWorkflowService.createRef", input.cwd)
+            : Effect.void
+          ).pipe(
+            Effect.andThen(gitWorkflow.createRef(input)),
+            Effect.tap(() => refreshGitStatus(input.cwd)),
+          ),
         [WS_METHODS.vcsSwitchRef]: (input) =>
-          gitWorkflow.switchRef(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
+          assertCheckoutIdle("GitWorkflowService.switchRef", input.cwd).pipe(
+            Effect.andThen(gitWorkflow.switchRef(input)),
+            Effect.tap(() => refreshGitStatus(input.cwd)),
+          ),
         [WS_METHODS.vcsInit]: (input) =>
           vcsProvisioning.initRepository(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
@@ -3819,6 +3949,10 @@ const layerWsRpc = (
                 externalLauncher,
                 managedFolders.settledScratchRoot,
                 { discoveryDeltas: input.discoveryDeltas === true },
+                {
+                  resolveTargets: () => remoteOpenTargets.resolveSettledTargets(),
+                },
+                serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
               );
               const events = Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),

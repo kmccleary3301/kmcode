@@ -34,6 +34,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
@@ -43,7 +44,10 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
+import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
+import * as ProjectService from "./project/ProjectService.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadLiveOverlay from "./orchestration-v2/ThreadLiveOverlay.ts";
 import {
@@ -52,6 +56,7 @@ import {
   shouldUseBoundedThreadSnapshot,
   withConfigDeltas,
   withLateEditorConfig,
+  subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   getThreadProjectionForWs,
   resolveSearchThreadInputForWs,
@@ -195,6 +200,32 @@ it.effect("resends a file manager reveal kind that missed the snapshot", () =>
     assert.equal(late?.type, "snapshot");
     if (late?.type === "snapshot") {
       assert.equal(late.config.shellRevealInFileManagerKind, "file-explorer");
+    }
+  }),
+);
+
+it.effect("pushes refreshed remote open targets when they differ from the snapshot", () =>
+  Effect.gen(function* () {
+    const refreshedTargets = [{ kind: "tailscale" as const, host: "workstation.ts.net" }];
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({ availableEditors: ["vscode"], remoteOpenTargets: [] }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed(["vscode"]),
+        resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+      },
+      Effect.succeedNone,
+      undefined,
+      {
+        resolveTargets: () => Effect.succeed(refreshedTargets),
+      },
+    ).pipe(Stream.runCollect);
+
+    const [late] = Array.from(events);
+    assert.equal(events.length, 1);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") {
+      assert.deepEqual(late.config.remoteOpenTargets, refreshedTargets);
     }
   }),
 );
@@ -1140,4 +1171,162 @@ it.effect("batches thread replay items and synchronized marker into one initial 
       [first!.sequence, second!.sequence, "synchronized"],
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "certifies highWater on shell synchronized markers after filtered replay and omits it on full snapshots",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:shell-cursor");
+      const now = "2026-10-27T00:00:00.000Z";
+      // Insert non-shell message events that advance the application sequence without emitting shell deltas.
+      for (let version = 0; version < 4; version += 1) {
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`shell-cursor:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
+            ${now}, 'server', ${JSON.stringify({
+              createdBy: "agent",
+              creationSource: "web",
+              id: "message:shell-cursor",
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text: `chunk-${version}`,
+              attachments: [],
+              streaming: version < 3,
+              createdAt: now,
+              updatedAt: now,
+            })}, '{}', 2
+          )
+        `;
+      }
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const highWater = yield* store.latestApplicationSequence;
+      assert.isAbove(highWater, 1);
+
+      const shellDeps = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: highWater,
+                threads: [],
+                archivedThreads: [],
+              }),
+            getThreadShell: () => Effect.succeed(null),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+          Effect.provideService(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Effect.provideService(ProjectService.ProjectService, {
+            getShell: () => Effect.succeed(Option.none()),
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, {
+            subscribeChanges: PubSub.unbounded<never>().pipe(Effect.flatMap(PubSub.subscribe)),
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: null,
+                repositoryIdentityResolved: true,
+              }),
+          } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
+        );
+
+      // Resumed subscription where events in (1, highWater] yield no active thread shells.
+      const resumedItems = yield* shellDeps(
+        subscribeOrchestrationV2Shell({
+          afterSequence: 1,
+          requestCompletionMarker: true,
+        }).pipe(
+          Effect.flatMap((stream) =>
+            stream.pipe(
+              Stream.takeUntil((item) => item.kind === "synchronized"),
+              Stream.runCollect,
+            ),
+          ),
+        ),
+      );
+      const resumedSync = resumedItems.find((item) => item.kind === "synchronized");
+      assert.deepEqual(resumedSync, { kind: "synchronized", throughSequence: highWater });
+
+      // Initial subscription sends an authoritative snapshot and omits throughSequence on synchronized.
+      const fullItems = yield* shellDeps(
+        subscribeOrchestrationV2Shell({
+          requestCompletionMarker: true,
+        }).pipe(
+          Effect.flatMap((stream) =>
+            stream.pipe(
+              Stream.takeUntil((item) => item.kind === "synchronized"),
+              Stream.runCollect,
+            ),
+          ),
+        ),
+      );
+      const fullSync = fullItems.find((item) => item.kind === "synchronized");
+      assert.deepEqual(fullSync, { kind: "synchronized" });
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "subscribeOrchestrationV2Shell marks compactShell and idTable on initial snapshot when requested",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const highWater = yield* store.latestApplicationSequence;
+      const shellDeps = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        effect.pipe(
+          Effect.provideService(ThreadManagement.ThreadManagementService, {
+            getShellSnapshot: () =>
+              Effect.succeed({
+                schemaVersion: 1,
+                snapshotSequence: highWater,
+                threads: [],
+                archivedThreads: [],
+              }),
+            getThreadShell: () => Effect.succeed(null),
+          } as unknown as ThreadManagement.ThreadManagementService["Service"]),
+          Effect.provideService(ProjectStore.ProjectStoreV2, {
+            listShells: () => Effect.succeed([]),
+          } as unknown as ProjectStore.ProjectStoreV2["Service"]),
+          Effect.provideService(ProjectService.ProjectService, {
+            getShell: () => Effect.succeed(Option.none()),
+          } as unknown as ProjectService.ProjectService["Service"]),
+          Effect.provideService(ProjectEnrichmentService.ProjectEnrichmentService, {
+            subscribeChanges: PubSub.unbounded<never>().pipe(Effect.flatMap(PubSub.subscribe)),
+            getAvailable: () =>
+              Effect.succeed({
+                repositoryIdentity: null,
+                repositoryIdentityResolved: true,
+              }),
+          } as unknown as ProjectEnrichmentService.ProjectEnrichmentService["Service"]),
+        );
+
+      const items = yield* shellDeps(
+        subscribeOrchestrationV2Shell({
+          requestCompletionMarker: true,
+          compactShell: true,
+          compactIds: true,
+          acceptShellDeltas: true,
+        }).pipe(
+          Effect.flatMap((stream) =>
+            stream.pipe(
+              Stream.takeUntil((item) => item.kind === "synchronized"),
+              Stream.runCollect,
+            ),
+          ),
+        ),
+      );
+      const snapshotItem = items.find((item) => item.kind === "snapshot");
+      assert.isDefined(snapshotItem);
+      assert.strictEqual(snapshotItem?.kind, "snapshot");
+      if (snapshotItem?.kind === "snapshot") {
+        assert.strictEqual(snapshotItem.compactShell, true);
+        assert.strictEqual(snapshotItem.idTable, true);
+      }
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );

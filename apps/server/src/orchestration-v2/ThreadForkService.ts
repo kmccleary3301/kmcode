@@ -8,6 +8,7 @@ import {
   OrchestrationV2ProviderThread,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
+  ThreadGroup,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -62,6 +63,8 @@ export interface ThreadForkServiceV2Shape {
     readonly transferId: ContextTransferId;
     readonly targetThreadId: ThreadId;
     readonly title?: string;
+    /** The group the fork joins: its source's, or one made for both. */
+    readonly group?: ThreadGroup;
     readonly createdBy: OrchestrationV2Actor;
     readonly creationSource: OrchestrationV2CreationSource;
     readonly createdAt: DateTime.Utc;
@@ -86,9 +89,10 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           });
         }
         // A fork is not part of its source thread's move.
-        const { handoff: _handoff, ...inherited } = input.sourceProjection.thread;
+        const { handoff: _handoff, group: _group, ...inherited } = input.sourceProjection.thread;
         const targetThread: OrchestrationV2AppThread = {
           ...inherited,
+          ...(input.group === undefined ? {} : { group: input.group }),
           createdBy: input.createdBy,
           creationSource: input.creationSource,
           id: input.targetThreadId,
@@ -113,6 +117,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
           settledAt: null,
           snoozedUntil: null,
           snoozedAt: null,
+          activeOrderAt: null,
           lastVisitedAt: null,
           deletedAt: null,
         };

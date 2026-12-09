@@ -27,7 +27,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
         if (command._tag !== "StandardCommand") return yield* Effect.die("Unexpected command");
-        const forwarding = command.args.includes("-N");
+        const forwarding = command.args.includes("-L");
         let output = "";
         if (forwarding) {
           if (failForward) {
@@ -39,6 +39,7 @@ it.effect("preserves installed status after probes and cleans failed agent activ
               description: "Port already bound",
             });
           }
+          output = "t3-device-forwards-held\n";
           forwards++;
           yield* Effect.addFinalizer(() =>
             Effect.sync(() => {

@@ -1,12 +1,22 @@
+import { useAtomValue } from "@effect/atom-react";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts";
 import { useLocation } from "@tanstack/react-router";
 import { ChevronDownIcon, LayersIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Fragment, type KeyboardEvent, type ReactNode, useState } from "react";
 
+import {
+  handleHighlightedPinKeyDown,
+  isPinnedSectionBoundary,
+  useSetEnvironmentPinned,
+} from "../../hooks/useEnvironmentPin";
+import { useOrderWhileOpen } from "../../hooks/useOrderWhileOpen";
+import { shortcutLabelForCommand } from "../../keybindings";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { useEnvironments, type EnvironmentPresentation } from "../../state/environments";
+import { primaryServerKeybindingsAtom } from "../../state/server";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { ProjectFavicon } from "../ProjectFavicon";
+import { ProjectPinButton } from "../ProjectPinButton";
 import { InlineButton } from "../ui/button";
 import {
   Menu,
@@ -84,15 +94,24 @@ function ScopeMenu({
   ariaLabel,
   icon,
   label,
+  open,
+  onOpenChange,
+  onPopupKeyDown,
   children,
 }: {
   ariaLabel: string;
   icon: ReactNode;
   label: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+  onPopupKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   children: ReactNode;
 }) {
   return (
-    <Menu>
+    <Menu
+      {...(open === undefined ? {} : { open })}
+      {...(onOpenChange === undefined ? {} : { onOpenChange })}
+    >
       <MenuTrigger
         aria-label={`${ariaLabel}: ${label}`}
         render={<InlineButton tone="picker" />}
@@ -102,7 +121,9 @@ function ScopeMenu({
         <span className="min-w-0 truncate">{label}</span>
         <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
-      <MenuPopup align="start">{children}</MenuPopup>
+      <MenuPopup align="start" onKeyDown={onPopupKeyDown}>
+        {children}
+      </MenuPopup>
     </Menu>
   );
 }
@@ -114,6 +135,15 @@ function EnvironmentScopeMenu({
   onChange,
   singleEnvironment,
 }: SettingsScopeMenuProps) {
+  const [open, setOpen] = useState(false);
+  const setEnvironmentPinned = useSetEnvironmentPinned();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const pinShortcutLabel = shortcutLabelForCommand(keybindings, "thread.pin");
+  const orderedEnvironments = useOrderWhileOpen(
+    environments,
+    (environment) => environment.environmentId,
+    open,
+  );
   const resolved = resolveSettingsScope(value, groups, environments);
   const environmentValue = environmentAxisValue(
     value,
@@ -125,6 +155,17 @@ function EnvironmentScopeMenu({
   return (
     <ScopeMenu
       ariaLabel="Environment scope"
+      open={open}
+      onOpenChange={setOpen}
+      onPopupKeyDown={(event) =>
+        handleHighlightedPinKeyDown(
+          event,
+          keybindings,
+          orderedEnvironments,
+          (environment) => environment.environmentId,
+          (environment) => setEnvironmentPinned(environment.environmentId, !environment.pinned),
+        )
+      }
       icon={
         selected ? (
           <EnvironmentMachineIcon
@@ -162,24 +203,44 @@ function EnvironmentScopeMenu({
             <MenuSeparator />
           </>
         ) : null}
-        {environments.map((environment) => (
-          <MenuRadioItem key={environment.environmentId} value={environment.environmentId}>
-            <span className="flex min-w-0 items-center gap-2">
-              <EnvironmentMachineIcon
-                aria-hidden
-                kind={resolveEnvironmentMachineKind(environment.serverConfig)}
-                className="size-3.5"
-              />
-              <span className="min-w-0 flex-1 truncate">
-                {settingsScopeEnvironmentLabel(environment, environments)}
-              </span>
-              {environment.connection.phase === "connected" ? null : (
-                <span className="shrink-0 text-xs text-muted-foreground">Offline</span>
-              )}
-              <MenuRadioItemIndicator />
-            </span>
-          </MenuRadioItem>
-        ))}
+        {orderedEnvironments.map((environment, index) => {
+          const primaryLabel = settingsScopeEnvironmentLabel(environment, environments);
+          const showPinnedBreak = isPinnedSectionBoundary(
+            orderedEnvironments,
+            index,
+            (candidate) => candidate.pinned,
+          );
+          return (
+            <Fragment key={environment.environmentId}>
+              {showPinnedBreak ? <MenuSeparator /> : null}
+              <MenuRadioItem
+                value={environment.environmentId}
+                data-pin-item-id={environment.environmentId}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <EnvironmentMachineIcon
+                    aria-hidden
+                    kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                    className="size-3.5"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{primaryLabel}</span>
+                  {environment.connection.phase === "connected" ? null : (
+                    <span className="shrink-0 text-xs text-muted-foreground">Offline</span>
+                  )}
+                  <ProjectPinButton
+                    name={primaryLabel}
+                    pinned={environment.pinned}
+                    shortcutLabel={pinShortcutLabel}
+                    onToggle={() =>
+                      setEnvironmentPinned(environment.environmentId, !environment.pinned)
+                    }
+                  />
+                  <MenuRadioItemIndicator />
+                </span>
+              </MenuRadioItem>
+            </Fragment>
+          );
+        })}
       </MenuRadioGroup>
     </ScopeMenu>
   );

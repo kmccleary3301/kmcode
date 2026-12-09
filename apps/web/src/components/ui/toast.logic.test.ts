@@ -2,6 +2,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { assert, describe, it } from "vite-plus/test";
 import {
   buildVisibleToastLayout,
+  errorDescriptionClampClass,
   hasVisibleToastAction,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
@@ -179,5 +180,15 @@ describe("shouldRenderThreadScopedToast", () => {
       ),
       true,
     );
+  });
+});
+
+describe("errorDescriptionClampClass", () => {
+  it("clamps long error descriptions unless fullDescription is requested", () => {
+    const longDescription = "The peer refused the link. ".repeat(10);
+    assert.equal(errorDescriptionClampClass("error", longDescription), "line-clamp-4");
+    assert.equal(errorDescriptionClampClass("error", longDescription, false), "line-clamp-4");
+    assert.equal(errorDescriptionClampClass("error", longDescription, true), undefined);
+    assert.equal(errorDescriptionClampClass("info", longDescription), undefined);
   });
 });

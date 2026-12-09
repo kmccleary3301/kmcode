@@ -13,7 +13,7 @@
  * @module BrowserImport
  */
 import * as Schema from "effect/Schema";
-import { TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, TrimmedNonEmptyString } from "./baseSchemas.ts";
 import { BrowserProfileId } from "./browserProfile.ts";
 
 const BROWSER_IMPORT_SOURCE_IDS = [
@@ -84,7 +84,7 @@ export type BrowserImportFailureReason = typeof BrowserImportFailureReason.Type;
 /** A profile inside the source browser, e.g. Chromium's "Default" directory. */
 export const BrowserImportSourceProfile = Schema.Struct({
   /** Directory name under the source's user-data dir. */
-  directory: TrimmedNonEmptyString,
+  directory: NonBlankString,
   /** The name the source browser shows for it. */
   name: TrimmedNonEmptyString,
   /**
@@ -107,7 +107,7 @@ export type BrowserImportSource = typeof BrowserImportSource.Type;
 
 export const BrowserImportInput = Schema.Struct({
   sourceId: BrowserImportSourceId,
-  sourceProfileDirectory: TrimmedNonEmptyString,
+  sourceProfileDirectory: NonBlankString,
   /** T3 Code profile the cookies are written into. */
   targetProfileId: BrowserProfileId,
 });
@@ -117,7 +117,7 @@ export type BrowserImportInput = typeof BrowserImportInput.Type;
 export const DesktopPreviewImportCookiesInputSchema = Schema.Struct({
   environmentId: TrimmedNonEmptyString,
   sourceId: BrowserImportSourceId,
-  sourceProfileDirectory: TrimmedNonEmptyString,
+  sourceProfileDirectory: NonBlankString,
   targetProfileId: BrowserProfileId,
 });
 

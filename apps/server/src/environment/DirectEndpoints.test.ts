@@ -123,6 +123,44 @@ describe("resolveBoundEndpoints", () => {
     }
   });
 
+  it("skips Kubernetes service and Calico tunnel addresses, which no client reaches", () => {
+    const interfaces = {
+      ...INTERFACES,
+      "kube-ipvs0": [
+        {
+          address: "10.233.0.1",
+          netmask: "255.255.255.255",
+          family: "IPv4" as const,
+          mac: "00:00:00:00:00:00",
+          internal: false,
+          cidr: "10.233.0.1/32",
+        },
+        {
+          address: "10.233.0.3",
+          netmask: "255.255.255.255",
+          family: "IPv4" as const,
+          mac: "00:00:00:00:00:00",
+          internal: false,
+          cidr: "10.233.0.3/32",
+        },
+      ],
+      tunl0: [
+        {
+          address: "10.234.5.1",
+          netmask: "255.255.255.255",
+          family: "IPv4" as const,
+          mac: "00:00:00:00:00:00",
+          internal: false,
+          cidr: "10.234.5.1/32",
+        },
+      ],
+    };
+    expect(resolveBoundEndpoints({ host: "0.0.0.0", port: 3773, interfaces })).toEqual([
+      { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+      { kind: "tailnet", httpBaseUrl: "http://100.101.102.103:3773/" },
+    ]);
+  });
+
   it("never reports a public address, which would carry the credential over plain HTTP", () => {
     expect(
       resolveBoundEndpoints({ host: "203.0.113.20", port: 3773, interfaces: INTERFACES }),

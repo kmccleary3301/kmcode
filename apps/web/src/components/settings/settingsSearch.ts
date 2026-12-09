@@ -325,6 +325,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "navigation-entries",
+    title: "Navigation entries",
+    to: "/settings/general",
+    searchTerms: ["hide show sidebar tabs pull requests usage"],
+  },
+  {
     id: "project-grouping",
     title: "Project grouping",
     to: "/settings/general",
@@ -599,6 +605,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     title: "Sidebar (legacy)",
     to: "/settings/general",
     searchTerms: ["project thread tree old flat list"],
+  },
+  {
+    id: "thread-groups",
+    title: "Thread groups",
+    to: "/settings/general",
+    scope: "environment",
+    searchTerms: ["beta group related threads sidebar machines"],
   },
   {
     id: "workflows-beta",

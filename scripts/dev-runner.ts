@@ -29,6 +29,14 @@ const BASE_WEB_PORT = 5733;
 const MAX_HASH_OFFSET = 3000;
 const MAX_PORT = 65535;
 const DESKTOP_DEV_LOOPBACK_HOST = "127.0.0.1";
+// Vite binds this numeric loopback (apps/web/vite.config.ts). Announcing `localhost` could send
+// the browser, and its pairing token, to another account's listener on the other family.
+const DEV_WEB_LOOPBACK_HOST = "127.0.0.1";
+
+function backendLoopbackHost(host: string | undefined): string {
+  const normalized = host?.trim().replace(/^\[|\]$/gu, "") ?? "";
+  return normalized === "::1" || normalized === "::" ? "[::1]" : "127.0.0.1";
+}
 // HTTP(S) requests to these ports are blocked by the Fetch standard before a
 // browser reaches the network. Keep the complete list here so explicit or
 // future wider offsets cannot produce a URL that curl accepts but browsers
@@ -324,9 +332,10 @@ export function createDevRunnerEnv({
     const output: NodeJS.ProcessEnv = {
       ...baseEnv,
       PORT: String(webPort),
-      VITE_DEV_SERVER_URL:
-        devUrl?.toString() ??
-        `http://${isDesktopMode ? DESKTOP_DEV_LOOPBACK_HOST : "localhost"}:${webPort}`,
+      // Vite's loadRepoEnv can restore HOST, or this, from .env; set in every mode, it keeps
+      // Vite's bind on the announced URL.
+      T3CODE_DEV_WEB_HOST: DEV_WEB_LOOPBACK_HOST,
+      VITE_DEV_SERVER_URL: devUrl?.toString() ?? `http://${DEV_WEB_LOOPBACK_HOST}:${webPort}`,
     };
 
     if (configuredBaseDir !== undefined) {
@@ -369,8 +378,8 @@ export function createDevRunnerEnv({
         // ignore those values rather than infer from their absence.
         output.T3CODE_SINGLE_ORIGIN_DEV = "1";
       } else {
-        output.VITE_HTTP_URL = `http://localhost:${serverPort}`;
-        output.VITE_WS_URL = `ws://localhost:${serverPort}`;
+        output.VITE_HTTP_URL = `http://${backendLoopbackHost(host)}:${serverPort}`;
+        output.VITE_WS_URL = `ws://${backendLoopbackHost(host)}:${serverPort}`;
         delete output.T3CODE_SINGLE_ORIGIN_DEV;
       }
     } else {

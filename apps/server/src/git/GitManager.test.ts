@@ -85,6 +85,7 @@ interface FakeGhScenario {
     url: string;
     baseRefName: string;
     headRefName: string;
+    headSha?: string;
     state?: "open" | "closed" | "merged";
     isDraft?: boolean;
     isCrossRepository?: boolean;
@@ -157,6 +158,12 @@ function normalizeFakePullRequestSummary(raw: unknown): FakePullRequestSummary |
           ? "closed"
           : "merged"
       : undefined;
+  const headSha =
+    typeof record.headSha === "string"
+      ? record.headSha
+      : typeof record.headRefOid === "string"
+        ? record.headRefOid
+        : undefined;
   const isDraft = typeof record.isDraft === "boolean" ? record.isDraft : undefined;
   const isCrossRepository =
     typeof record.isCrossRepository === "boolean" ? record.isCrossRepository : undefined;
@@ -179,6 +186,7 @@ function normalizeFakePullRequestSummary(raw: unknown): FakePullRequestSummary |
     url,
     baseRefName,
     headRefName,
+    ...(headSha !== undefined ? { headSha } : {}),
     ...(state ? { state } : {}),
     ...(isDraft === true ? { isDraft: true } : {}),
     ...(isCrossRepository !== undefined ? { isCrossRepository } : {}),
@@ -666,6 +674,7 @@ function runStackedAction(
     action: "commit" | "push" | "create_pr" | "commit_push" | "commit_push_pr";
     actionId?: string;
     commitMessage?: string;
+    expectedBranch?: string;
     featureBranch?: boolean;
     filePaths?: readonly string[];
   },
@@ -3378,29 +3387,52 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
-  it.effect("commits only selected files when filePaths is provided", () =>
-    Effect.gen(function* () {
-      const repoDir = yield* makeTempDir("t3code-git-manager-");
-      yield* initRepo(repoDir);
-      NodeFS.writeFileSync(NodePath.join(repoDir, "a.txt"), "file a\n");
-      NodeFS.writeFileSync(NodePath.join(repoDir, "b.txt"), "file b\n");
+  it.effect.each([{ indexLockedAfterCommit: false }, { indexLockedAfterCommit: true }])(
+    "commits only selected files when filePaths is provided (index locked after commit: $indexLockedAfterCommit)",
+    ({ indexLockedAfterCommit }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* initRepo(repoDir);
+        const lockPath = NodePath.join(repoDir, ".git/index.lock");
+        if (indexLockedAfterCommit) {
+          yield* runGit(repoDir, ["config", "core.hooksPath", ".git/hooks"]);
+          NodeFS.mkdirSync(NodePath.join(repoDir, ".git/hooks"), { recursive: true });
+          const hookPath = NodePath.join(repoDir, ".git/hooks/post-commit");
+          NodeFS.writeFileSync(
+            hookPath,
+            '#!/bin/sh\n: > "$(git rev-parse --absolute-git-dir)/index.lock"\n',
+          );
+          NodeFS.chmodSync(hookPath, 0o755);
+        }
+        NodeFS.writeFileSync(NodePath.join(repoDir, "a.txt"), "file a\n");
+        NodeFS.writeFileSync(NodePath.join(repoDir, "b.txt"), "file b\n");
 
-      const { manager } = yield* makeManager();
-      const result = yield* runStackedAction(manager, {
-        cwd: repoDir,
-        action: "commit",
-        filePaths: ["a.txt"],
-      });
+        const { manager } = yield* makeManager();
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          filePaths: ["a.txt"],
+        });
 
-      expect(result.commit.status).toBe("created");
+        expect(result.commit.status).toBe("created");
+        expect(result.commit).not.toHaveProperty("indexSyncFailed");
+        expect(NodeFS.existsSync(lockPath)).toBe(indexLockedAfterCommit);
+        if (indexLockedAfterCommit) {
+          expect(result.toast.description).toBe(
+            "Git could not update its index after the commit. Check git status before your next commit.",
+          );
+          NodeFS.rmSync(lockPath);
+        } else {
+          expect(result.toast.description).toBe(result.commit.subject);
+        }
 
-      // b.txt should remain in the working tree
-      const statusStdout = yield* runGit(repoDir, ["status", "--porcelain"]).pipe(
-        Effect.map((r) => r.stdout),
-      );
-      expect(statusStdout).toContain("b.txt");
-      expect(statusStdout).not.toContain("a.txt");
-    }),
+        // b.txt should remain in the working tree
+        const statusStdout = yield* runGit(repoDir, ["status", "--porcelain"]).pipe(
+          Effect.map((r) => r.stdout),
+        );
+        expect(statusStdout).toContain("b.txt");
+        expect(statusStdout).not.toContain("a.txt");
+      }),
   );
 
   it.effect("creates feature branch, commits, and pushes with featureBranch option", () =>
@@ -6067,8 +6099,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         localMainBefore,
       );
       expect(NodeFS.existsSync(NodePath.join(mainWorktreePath, "contributor.txt"))).toBe(false);
-      expect(result.isOnPullRequestHead).toBe(false);
-      expect(setupCalls).toHaveLength(0);
+      expect(result.worktreePath).not.toBeNull();
+      expect(NodeFS.realpathSync.native(result.worktreePath ?? "")).not.toBe(
+        NodeFS.realpathSync.native(mainWorktreePath),
+      );
+      expect(result.isOnPullRequestHead).toBe(true);
+      expect(setupCalls).toHaveLength(1);
     }),
   );
 
@@ -6529,5 +6565,179 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         }),
       ]);
     }),
+  );
+
+  it.effect("runStackedAction refuses to push when expectedBranch is no longer checked out", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const repoDir = yield* makeTempDir("t3code-expected-branch-");
+      const remoteDir = yield* createBareRemote();
+      yield* initRepo(repoDir);
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "other"]);
+      yield* fs.writeFileString(NodePath.join(repoDir, "other.txt"), "other\n");
+      yield* runGit(repoDir, ["add", "other.txt"]);
+      yield* runGit(repoDir, ["commit", "-m", "Other branch commit"]);
+
+      const { manager } = yield* makeManager();
+      const failure = yield* runStackedAction(manager, {
+        cwd: repoDir,
+        action: "push",
+        expectedBranch: "main",
+      }).pipe(Effect.flip);
+
+      expect(failure._tag).toBe("GitManagerError");
+      expect(failure.message).toContain("main is no longer checked out");
+    }),
+  );
+
+  it.effect(
+    "preparePullRequestThread starts a new worktree for a merged PR at its recorded head commit",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repoDir = yield* makeTempDir("t3code-settled-pr-");
+        const remoteDir = yield* createBareRemote();
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+
+        yield* runGit(repoDir, ["checkout", "-b", "feature/settled"]);
+        yield* fs.writeFileString(NodePath.join(repoDir, "v1.txt"), "recorded\n");
+        yield* runGit(repoDir, ["add", "v1.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Recorded PR head"]);
+        const recordedHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+        yield* runGit(repoDir, ["push", "origin", "feature/settled"]);
+        yield* runGit(repoDir, ["push", "origin", "feature/settled:refs/pull/88/head"]);
+
+        yield* fs.writeFileString(NodePath.join(repoDir, "v2.txt"), "moved-on\n");
+        yield* runGit(repoDir, ["add", "v2.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Post-merge commit"]);
+        yield* runGit(repoDir, ["push", "origin", "feature/settled"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["branch", "-D", "feature/settled"]);
+
+        const { manager } = yield* makeManager({
+          ghScenario: {
+            pullRequest: {
+              number: 88,
+              title: "Settled PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/88",
+              baseRefName: "main",
+              headRefName: "feature/settled",
+              headSha: recordedHead,
+              state: "merged",
+            },
+          },
+        });
+
+        const prepared = yield* manager.preparePullRequestThread({
+          cwd: repoDir,
+          reference: "#88",
+          mode: "worktree",
+        });
+
+        if (prepared.worktreePath === null) {
+          throw new Error("expected prepared worktreePath");
+        }
+        expect(prepared.isOnPullRequestHead).toBe(true);
+        expect((yield* runGit(prepared.worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(
+          recordedHead,
+        );
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "preparePullRequestThread does not follow an unrelated nested upstream when head ref is absent",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repoDir = yield* makeTempDir("t3code-nested-upstream-");
+        const remoteDir = yield* createBareRemote();
+        const worktreeDir = yield* makeTempDir("t3code-nested-wt-");
+        const worktreePath = NodePath.join(worktreeDir, "fix");
+
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+        yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+        yield* runGit(repoDir, ["checkout", "-b", "fix"]);
+        yield* fs.writeFileString(NodePath.join(repoDir, "local.txt"), "local\n");
+        yield* runGit(repoDir, ["add", "local.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Local PR worktree commit"]);
+        const localHead = (yield* runGit(repoDir, ["rev-parse", "HEAD"])).stdout.trim();
+
+        yield* runGit(repoDir, ["checkout", "-b", "release-fix-commit", "fix"]);
+        yield* fs.writeFileString(NodePath.join(repoDir, "release.txt"), "release\n");
+        yield* runGit(repoDir, ["add", "release.txt"]);
+        yield* runGit(repoDir, ["commit", "-m", "Unrelated nested branch commit"]);
+        yield* runGit(repoDir, ["push", "origin", "release-fix-commit:release/fix"]);
+        yield* runGit(repoDir, ["fetch", "origin"]);
+        yield* runGit(repoDir, ["checkout", "main"]);
+        yield* runGit(repoDir, ["worktree", "add", worktreePath, "fix"]);
+        yield* runGit(worktreePath, ["config", "branch.fix.remote", "origin"]);
+        yield* runGit(worktreePath, ["config", "branch.fix.merge", "refs/heads/release/fix"]);
+
+        const { manager } = yield* makeManager({
+          ghScenario: {
+            pullRequest: {
+              number: 95,
+              title: "Nested upstream PR",
+              url: "https://github.com/pingdotgg/codething-mvp/pull/95",
+              baseRefName: "main",
+              headRefName: "fix",
+              state: "open",
+            },
+          },
+        });
+
+        const prepared = yield* manager.preparePullRequestThread({
+          cwd: repoDir,
+          reference: "#95",
+          mode: "worktree",
+        });
+
+        expect(prepared.worktreePath).toBe(worktreePath);
+        expect(prepared.isOnPullRequestHead).toBe(false);
+        expect((yield* runGit(worktreePath, ["rev-parse", "HEAD"])).stdout.trim()).toBe(localHead);
+      }),
+    20_000,
+  );
+
+  it.effect(
+    "featureBranch commit stops without moving HEAD when the checkout switches branches during preparation",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repoDir = yield* makeTempDir("t3code-feature-branch-race-");
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["branch", "other"]);
+        yield* fs.writeFileString(NodePath.join(repoDir, "dirty.txt"), "dirty\n");
+
+        const git = yield* GitVcsDriver.GitVcsDriver;
+        const { manager } = yield* makeManager();
+        const failure = yield* manager
+          .runStackedAction(
+            {
+              actionId: "test-feature-branch-race",
+              cwd: repoDir,
+              action: "commit",
+              featureBranch: true,
+              commitMessage: "feat: race test",
+            },
+            {
+              beforeCheckout: runGit(repoDir, ["switch", "other"]).pipe(
+                Effect.asVoid,
+                Effect.provideService(GitVcsDriver.GitVcsDriver, git),
+              ),
+            },
+          )
+          .pipe(Effect.flip);
+
+        expect(failure._tag).toBe("GitManagerError");
+        expect(failure.message).toContain("main is no longer checked out");
+        expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("other");
+      }),
   );
 });

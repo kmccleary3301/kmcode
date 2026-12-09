@@ -23,9 +23,11 @@ import {
   recallCheckoutIsRepo,
   rememberCheckoutIsRepo,
 } from "./ChatView.logic";
+import { planAdvanceToNextThread } from "../advanceToNextThread";
 import { useLoadBalancedEnvironment } from "../hooks/useLoadBalancedEnvironment";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { draftSendGroup } from "../lib/draftThreadGroup";
 import { findRevertCheckpoint } from "@t3tools/client-runtime/state/thread-checkpoints";
 import {
   resolveThreadCurrentPullRequestLink,
@@ -391,6 +393,7 @@ import {
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
+import { blockConfirmationShortcut } from "../shortcuts/guards";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import {
@@ -3246,6 +3249,7 @@ export default function ChatView(props: ChatViewProps) {
         projectId,
         label: environment?.label ?? environmentId,
         isPrimary: environmentId === primaryEnvironmentId,
+        pinned: environment?.pinned === true,
         machine: resolveEnvironmentMachineKind(environment?.serverConfig ?? null),
       });
     };
@@ -3280,10 +3284,13 @@ export default function ChatView(props: ChatViewProps) {
         pushEnvironment(p.environmentId, p.id);
       }
     }
-    // Sort: primary first, then alphabetical
+    // Sort: pinned first, then primary, then alphabetical
     envs.sort((a, b) => {
+      const aPinned = a.pinned === true;
+      const bPinned = b.pinned === true;
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
       if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-      return a.label.localeCompare(b.label);
+      return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
     });
     return envs;
   }, [
@@ -4834,6 +4841,12 @@ export default function ChatView(props: ChatViewProps) {
                     provider.auth.status !== "unauthenticated" &&
                     provider.availability !== "unavailable",
                 )
+              );
+            })
+            .toSorted((a, b) => {
+              if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+              return (
+                a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId)
               );
             })
             .map((candidate) => candidate.environmentId)
@@ -8703,6 +8716,7 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(),
       previewOpen: previewPanelOpen,
+      rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
@@ -8724,6 +8738,7 @@ export default function ChatView(props: ChatViewProps) {
       editingQueuedRun,
       phase,
       previewPanelOpen,
+      rightPanelOpen,
       routeKind,
       terminalUiState.terminalOpen,
     ],
@@ -8762,6 +8777,25 @@ export default function ChatView(props: ChatViewProps) {
         }
         return cachedShortcutContext;
       };
+
+      if (
+        event.target instanceof Element &&
+        event.target.closest('[role="alertdialog"]') !== null
+      ) {
+        const shortcutContext = readShortcutContext();
+        const confirmationCommand = resolveChatShortcutCommand(
+          event,
+          keybindings,
+          scriptKeybindings,
+          {
+            context: shortcutContext,
+          },
+        );
+        if (confirmationCommand !== null) {
+          blockConfirmationShortcut(event);
+        }
+        return;
+      }
 
       if (shouldTypeToFocusComposer(event)) {
         const shortcutContext = readShortcutContext();
@@ -10032,6 +10066,11 @@ export default function ChatView(props: ChatViewProps) {
       const followUpReviewComments = [...composerReviewComments];
       const followUpPreviewAnnotations = [...composerPreviewAnnotations];
       const followUpThreadContexts = [...composerThreadContexts];
+      const followUpAdvanceToNextThread =
+        submissionIntent === "next" && !isLocalDraftThread
+          ? (planAdvanceToNextThread(scopeThreadRef(activeThread.environmentId, activeThread.id)) ??
+            handleNewThreadInActiveProject)
+          : null;
       const followUpMessageId = newMessageId();
       recordPendingModelSelectionOverrideForMessage(followUpMessageId, ctxSelectedModelSelection);
       promptRef.current = "";
@@ -10071,11 +10110,12 @@ export default function ChatView(props: ChatViewProps) {
             setComposerDraftThreadContexts(composerDraftTarget, [...records]),
           resetCursor: (options) => composerRef.current?.resetCursorState(options),
         });
-      } else if (
-        submissionIntent === "background" &&
-        currentRouteThreadKeyRef.current === routeThreadKey
-      ) {
-        handleNewThreadInActiveProject();
+      } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        if (submissionIntent === "background") {
+          handleNewThreadInActiveProject();
+        } else {
+          followUpAdvanceToNextThread?.();
+        }
       }
       return;
     }
@@ -10526,6 +10566,11 @@ export default function ChatView(props: ChatViewProps) {
             clearedDraftSnapshot &&
           multipleModelSelectionsRef.current === submittedSelections;
         setThreadError(threadIdForSend, null);
+        // Every thread a group draft starts joins the draft's group.
+        const group = draftSendGroup(
+          draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
+          environmentId,
+        );
         const starts = Promise.all(
           multipleTargets.map(async (target) => {
             const retryKey = JSON.stringify([
@@ -10577,6 +10622,7 @@ export default function ChatView(props: ChatViewProps) {
                       branch: activeThreadBranch,
                       worktreePath: null,
                       createdAt: messageCreatedAt,
+                      ...(group ? { group } : {}),
                     },
                     prepareWorktree: {
                       projectCwd: activeProject.workspaceRoot,
@@ -10904,6 +10950,7 @@ export default function ChatView(props: ChatViewProps) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -10918,6 +10965,7 @@ export default function ChatView(props: ChatViewProps) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }
                 : {
@@ -10938,6 +10986,12 @@ export default function ChatView(props: ChatViewProps) {
                 : {}),
             }
           : undefined;
+      // Snapshot the next thread now; starting a turn can move this thread in the list.
+      const advanceToNextThread =
+        submissionIntent === "next" && !isLocalDraftThread
+          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+            handleNewThreadInActiveProject)
+          : null;
       const backgroundThreadRef =
         submissionIntent === "background" && isLocalDraftThread
           ? scopeThreadRef(environmentId, threadIdForSend)
@@ -11050,12 +11104,13 @@ export default function ChatView(props: ChatViewProps) {
               }),
             );
           }
-        } else if (
-          submissionIntent === "background" &&
-          currentRouteThreadKeyRef.current === routeThreadKey
-        ) {
-          // An existing thread keeps running; open a fresh composer like a draft does.
-          handleNewThreadInActiveProject();
+        } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          if (submissionIntent === "background") {
+            // An existing thread keeps running; open a fresh composer like a draft does.
+            handleNewThreadInActiveProject();
+          } else {
+            advanceToNextThread?.();
+          }
         }
       }
     }
@@ -12100,6 +12155,7 @@ export default function ChatView(props: ChatViewProps) {
         <DiffPanel
           key={activeThreadKey}
           mode="embedded"
+          visible={rightPanelOpen}
           composerDraftTarget={composerDraftTarget}
           workspaceMutationId={workspaceMutationId}
         />

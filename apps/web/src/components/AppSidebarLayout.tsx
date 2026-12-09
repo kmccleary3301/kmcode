@@ -20,7 +20,8 @@ import { isEditableFocused } from "../lib/editableFocus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { isModelPickerOpen } from "../modelPickerVisibility";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { blockConfirmationShortcut } from "../shortcuts/guards";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { cn, isMacPlatform } from "../lib/utils";
@@ -119,6 +120,7 @@ function SidebarControl() {
         // available everywhere else, including the plain-text composer.
         return;
       }
+      if (blockConfirmationShortcut(event)) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -189,6 +191,7 @@ function NavigationHistoryShortcuts() {
             ? selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
               "preview"
             : false,
+          rightPanelOpen: isRightPanelOpen(routeThreadRef),
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         }),
@@ -200,6 +203,7 @@ function NavigationHistoryShortcuts() {
       ) {
         return;
       }
+      if (blockConfirmationShortcut(event)) return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -207,8 +211,8 @@ function NavigationHistoryShortcuts() {
       else window.history.forward();
     };
 
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [keybindings, routeThreadRef]);
 
   return null;

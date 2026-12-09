@@ -249,6 +249,8 @@ it.effect.each(["committed", "unborn"] as const)(
             "--git-common-dir",
             "--git-path",
             "index",
+            "--show-toplevel",
+            "--show-prefix",
             "--verify",
             "--quiet",
             "HEAD",
@@ -282,6 +284,8 @@ it.effect.skipIf(HostProcessPlatform.defaultValue() === "win32")(
             "--git-common-dir",
             "--git-path",
             "index",
+            "--show-toplevel",
+            "--show-prefix",
             "--verify",
             "--quiet",
             "HEAD",
@@ -1465,3 +1469,161 @@ it.effect("GitVcsDriver flushes checkpoint objects and refs to disk before publi
     ),
   );
 });
+
+it.effect("restores files renamed afterwards to a lowercase spelling", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-case-rename-restore-" });
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
+    yield* runGit(cwd, ["config", "user.name", "Test"]);
+    yield* fileSystem.makeDirectory(path.join(cwd, "Components"));
+    yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "button\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "Components", "Card.tsx"), "card\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "Utils.ts"), "utils\n");
+    yield* runGit(cwd, ["add", "-A"]);
+    yield* runGit(cwd, ["commit", "-m", "initial"]);
+    yield* fileSystem.writeFileString(path.join(cwd, "Components", "Button.tsx"), "edited\n");
+    const checkpointRef = CheckpointRef.make("refs/t3/checkpoints/case-rename");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    yield* runGit(cwd, ["mv", "Components", "renaming"]);
+    yield* runGit(cwd, ["mv", "renaming", "components"]);
+    yield* runGit(cwd, ["mv", "Utils.ts", "renaming.ts"]);
+    yield* runGit(cwd, ["mv", "renaming.ts", "utils.ts"]);
+    yield* runGit(cwd, ["commit", "-m", "lowercase"]);
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreCheckpoint({ cwd, checkpointRef, fallbackToHead: false }),
+    );
+
+    assert.deepStrictEqual((yield* fileSystem.readDirectory(cwd)).toSorted(), [
+      ".git",
+      "Components",
+      "Utils.ts",
+    ]);
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "Components", "Button.tsx")),
+      "edited\n",
+    );
+    assert.strictEqual(
+      yield* fileSystem.readFileString(path.join(cwd, "Components", "Card.tsx")),
+      "card\n",
+    );
+    assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "Utils.ts")), "utils\n");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("reports when core.worktree redirects the work tree away from cwd (#48784)", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-redirected-wt-" });
+    const repoDir = path.join(root, "repo");
+    const otherTree = path.join(root, "other-tree");
+    yield* fileSystem.makeDirectory(repoDir, { recursive: true });
+    yield* fileSystem.makeDirectory(otherTree, { recursive: true });
+    yield* driver.execute({ operation: "test.init", cwd: repoDir, args: ["init"] });
+    yield* driver.execute({
+      operation: "test.config",
+      cwd: repoDir,
+      args: ["config", "core.worktree", otherTree],
+    });
+
+    for (const probed of [
+      yield* Effect.result(Effect.asVoid(driver.detectRepository(repoDir))),
+      yield* Effect.result(Effect.asVoid(driver.isInsideWorkTree(repoDir))),
+    ]) {
+      assert.strictEqual(probed._tag, "Failure");
+      if (probed._tag === "Failure") {
+        assert.strictEqual(probed.failure._tag, "VcsRepositoryDetectionError");
+        if (probed.failure._tag === "VcsRepositoryDetectionError") {
+          assert.include(probed.failure.detail, "core.worktree");
+        }
+      }
+    }
+    // Inside .git metadata itself still reads as null/false (not a redirected work tree error).
+    assert.isNull(yield* driver.detectRepository(path.join(repoDir, ".git")));
+    assert.isFalse(yield* driver.isInsideWorkTree(path.join(repoDir, ".git")));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "copyCheckpointRefIfUnchanged reuses previous snapshot when repo is untouched and rejects edits, HEAD moves, and ignore changes (#48231)",
+  () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-checkpoint-unchanged-" });
+      const { git } = yield* makeCheckpointFixture(driver, cwd);
+      const ref0 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/0");
+      const ref1 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/1");
+      const ref2 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/2");
+      const ref3 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/3");
+      const ref4 = CheckpointRef.make("refs/t3/checkpoints/scope-a/ordinal/4");
+
+      // Dirty working tree (tracked modification + untracked file) captured as ref0.
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "dirty\n");
+      yield* fileSystem.writeFileString(path.join(cwd, "note.txt"), "untracked\n");
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref0 }),
+        "captured",
+      );
+
+      // Untouched working tree: copyCheckpointRefIfUnchanged succeeds and reuses exact commit.
+      assert.isTrue(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref0,
+          toCheckpointRef: ref1,
+        }),
+      );
+      assert.strictEqual(
+        (yield* git(["rev-parse", ref0])).stdout.trim(),
+        (yield* git(["rev-parse", ref1])).stdout.trim(),
+      );
+
+      // Editing an existing file invalidates reuse.
+      yield* fileSystem.writeFileString(path.join(cwd, "file.txt"), "edited again\n");
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref1,
+          toCheckpointRef: ref2,
+        }),
+      );
+      assert.isFalse(yield* driver.checkpoints.hasCheckpointRef({ cwd, checkpointRef: ref2 }));
+
+      // Re-capture ref2, then verify ignoring previously captured untracked file invalidates reuse.
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref2 }),
+        "captured",
+      );
+      yield* fileSystem.writeFileString(path.join(cwd, ".gitignore"), "note.txt\n");
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref2,
+          toCheckpointRef: ref3,
+        }),
+      );
+
+      // Re-capture ref3, then verify HEAD movement invalidates reuse.
+      assert.strictEqual(
+        yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: ref3 }),
+        "captured",
+      );
+      yield* git(["add", "file.txt"]);
+      yield* git(["commit", "-m", "advance head"]);
+      assert.isFalse(
+        yield* driver.checkpoints.copyCheckpointRefIfUnchanged({
+          cwd,
+          fromCheckpointRef: ref3,
+          toCheckpointRef: ref4,
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

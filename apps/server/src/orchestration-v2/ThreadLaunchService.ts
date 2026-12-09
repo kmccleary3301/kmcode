@@ -21,6 +21,7 @@ import {
   type RunId,
   type RuntimeMode,
   type ScheduledTaskId,
+  type ThreadGroup,
   type ThreadToolOverrides,
   TaskFolderError,
   type TaskFolder,
@@ -95,6 +96,8 @@ export interface ThreadLaunchInput {
   readonly interactionMode: ProviderInteractionMode;
   readonly workspaceStrategy: ThreadLaunchWorkspaceStrategy;
   readonly toolOverrides?: ThreadToolOverrides;
+  /** The group a new thread starts in. */
+  readonly group?: ThreadGroup;
   readonly initialMessage?: ThreadLaunchInitialMessage;
   readonly importedNativeThread?: {
     readonly ref: {
@@ -302,10 +305,22 @@ const make = Effect.gen(function* () {
         threadId,
       )("A selected repository is no longer tracked by the project.");
     }
-    const repositories =
+    const candidateRepositories =
       selectedRepositoryPathSet === null
         ? allRepositories
         : allRepositories.filter((folder) => selectedRepositoryPathSet.has(folder.path));
+    // A repository with no commit yet has nothing to branch from, so it is left out of worktrees.
+    const repositories =
+      input.workspaceStrategy.type === "worktree"
+        ? yield* Effect.filter(
+            candidateRepositories,
+            (folder) =>
+              git
+                .hasCommit({ cwd: folder.path, refName: "HEAD" })
+                .pipe(Effect.orElseSucceed(() => true)),
+            { concurrency: 4 },
+          )
+        : candidateRepositories;
     const primaryRepositoryPath = repositories[0]?.path ?? project.workspaceRoot;
     let createdAdditionalRepositories: ReadonlyArray<TaskFolders.TaskFolderRepository> = [];
     let createdTaskFolder: TaskFolder | null = null;
@@ -944,6 +959,7 @@ const make = Effect.gen(function* () {
                 ...(input.toolOverrides === undefined
                   ? {}
                   : { toolOverrides: input.toolOverrides }),
+                ...(input.group === undefined ? {} : { group: input.group }),
                 ...(input.linkOrigin === undefined ? {} : { linkOrigin: input.linkOrigin }),
                 ...(input.delegatedFrom === undefined
                   ? {}

@@ -312,18 +312,14 @@ const resolveAutoBootstrapWelcomeTargets = Effect.gen(function* () {
   } satisfies AutoBootstrapWelcomeTargets;
 });
 
-const resolveStartupBrowserTarget = Effect.gen(function* () {
+const resolveStartupBrowserOrigin = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig.ServerConfig;
-  const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
-  const localUrl = `http://localhost:${serverConfig.port}`;
+  const localUrl = `http://127.0.0.1:${serverConfig.port}`;
   const bindUrl =
     serverConfig.host && !isWildcardHost(serverConfig.host)
       ? `http://${formatHostForUrl(serverConfig.host)}:${serverConfig.port}`
       : localUrl;
-  const baseTarget = serverConfig.devUrl?.toString() ?? bindUrl;
-  return serverConfig.mode === "desktop"
-    ? baseTarget
-    : yield* serverAuth.issueStartupPairingUrl(baseTarget);
+  return serverConfig.devUrl?.toString() ?? bindUrl;
 });
 
 /**
@@ -364,6 +360,20 @@ const runStartupPhase = <A, E, R>(phase: string, effect: Effect.Effect<A, E, R>)
     Effect.annotateSpans({ "startup.phase": phase }),
     Effect.withSpan(`server.startup.${phase}`),
   );
+
+/**
+ * Web mode prints the one-time pairing URL; the browser opens on the pairing page without it,
+ * because another OS account can read the launcher's command line.
+ */
+export const openStartupBrowser = Effect.gen(function* () {
+  const serverConfig = yield* ServerConfig.ServerConfig;
+  const target = yield* resolveStartupBrowserOrigin;
+  if (serverConfig.mode !== "desktop") {
+    const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
+    yield* announceStartupPairingUrl(yield* serverAuth.issueStartupPairingUrl(target));
+  }
+  yield* runStartupPhase("browser.open", maybeOpenBrowser(target));
+});
 
 interface StartupOptions {
   readonly activate?: Effect.Effect<void>;
@@ -609,11 +619,7 @@ const make = (options?: StartupOptions) =>
             );
           } else {
             yield* Effect.logDebug("startup phase: browser open check");
-            const startupBrowserTarget = yield* resolveStartupBrowserTarget;
-            if (serverConfig.mode !== "desktop") {
-              yield* announceStartupPairingUrl(startupBrowserTarget);
-            }
-            yield* runStartupPhase("browser.open", maybeOpenBrowser(startupBrowserTarget));
+            yield* openStartupBrowser;
           }
         }),
       );

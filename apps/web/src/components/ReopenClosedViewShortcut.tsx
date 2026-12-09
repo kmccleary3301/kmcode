@@ -41,6 +41,7 @@ import {
   buildThreadRouteParams,
   resolveThreadRouteTarget,
 } from "../threadRoutes";
+import { blockConfirmationShortcut } from "../shortcuts/guards";
 import { toastManager } from "./ui/toast";
 
 const isGlobalPullRequests = (ref: ScopedThreadRef) =>
@@ -65,6 +66,9 @@ export function ReopenClosedViewShortcut() {
   );
   const previewOpen = useRightPanelStore(
     (state) => selectActiveRightPanel(state.byThreadKey, threadRef) === "preview",
+  );
+  const rightPanelOpen = useRightPanelStore(
+    (state) => selectThreadRightPanelState(state.byThreadKey, threadRef).isOpen,
   );
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasHistory = useClosedViewStore((state) => state.entries.length > 0);
@@ -153,6 +157,7 @@ export function ReopenClosedViewShortcut() {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
         }),
@@ -164,6 +169,7 @@ export function ReopenClosedViewShortcut() {
       ) {
         return;
       }
+      if (blockConfirmationShortcut(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (!event.repeat) enqueueReopen();
@@ -176,7 +182,7 @@ export function ReopenClosedViewShortcut() {
       window.removeEventListener("keydown", onKeyDown, true);
       unsubscribe?.();
     };
-  }, [keybindings, previewOpen, terminalOpen]);
+  }, [keybindings, previewOpen, rightPanelOpen, terminalOpen]);
 
   useEffect(() => {
     const preview = window.desktopBridge?.preview;

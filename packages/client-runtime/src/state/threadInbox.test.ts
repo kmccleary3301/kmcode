@@ -4,6 +4,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   createInboxReturnTracker,
   isThreadWorking,
+  sortInboxThreadsByReturn,
   sortWorkingThreadsBySend,
 } from "./threadInbox.ts";
 
@@ -98,6 +99,39 @@ describe("createInboxReturnTracker", () => {
     tracker.observe([thread("b", true)]);
     tracker.observe([thread("b", false)]);
     expect(tracker.returnedAt(thread("b", false))).toBeDefined();
+  });
+
+  it("keeps manual Active positions until a newer return, and clears an observed return on a later move", () => {
+    const moved = {
+      ...thread("moved", false),
+      activeOrderKey: "z",
+      activeOrderAt: "2026-06-02T00:00:00Z",
+    };
+    const top = { ...moved, id: ThreadId.make("top"), activeOrderKey: "0n" };
+    const middle = thread("middle", false);
+    expect(sortInboxThreadsByReturn([moved, middle, top])).toEqual([top, middle, moved]);
+
+    const returned = {
+      ...moved,
+      latestRun: {
+        runId: RunId.make("next"),
+        status: "completed" as const,
+        assistantMessageId: null,
+        requestedAt: "2026-06-02T01:00:00Z",
+        startedAt: "2026-06-02T01:00:00Z",
+        completedAt: "2026-06-02T01:00:01Z",
+      },
+    };
+    expect(sortInboxThreadsByReturn([middle, top, returned])).toEqual([returned, top, middle]);
+
+    const tracker = createInboxReturnTracker();
+    tracker.observe([{ ...moved, ...thread("moved", true) }]);
+    tracker.observe([returned]);
+    expect(tracker.returnedAt(returned)).toBe(Date.parse(returned.latestRun.completedAt));
+
+    // A move after the return wins, even when its server stamp reads older than the return.
+    tracker.observe([{ ...returned, activeOrderAt: "2026-06-02T01:00:00Z" }]);
+    expect(tracker.returnedAt(returned)).toBeUndefined();
   });
 });
 

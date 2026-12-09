@@ -2,6 +2,7 @@ import type { StorageCleanupSettings, WorktreeCleanupRules } from "@t3tools/cont
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useDebouncedValue } from "../../state/queries";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { AnimatedHeight } from "../AnimatedHeight";
 
 import { Input } from "../ui/input";
@@ -166,6 +167,7 @@ function RetentionControl({
               className="w-auto grow-0 text-right"
               onChange={() => setEdited(true)}
               onBlur={() => setEdited(false)}
+              onKeyDown={commitNumberFieldOnEnter}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
               days

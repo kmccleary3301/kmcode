@@ -21,7 +21,9 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Schema from "effect/Schema";
 
 import {
+  applyShellStreamWireOptions,
   archivedShellStreamItemFromThreadShell,
+  diffThreadShell,
   buildActiveShellSnapshot,
   coalesceShellApplicationEvents,
   coalesceStoredThreadEvents,
@@ -638,6 +640,195 @@ describe("skipUnchangedThreadShells", () => {
         updated(3, shell("a")),
       ]);
       expect(sent).toEqual([1, 2, 3]);
+    }),
+  );
+});
+
+describe("diffThreadShell and applyShellStreamWireOptions", () => {
+  const at = (ms: number) => DateTime.makeUnsafe(Date.parse("2026-10-01T00:00:00.000Z") + ms);
+  const makeShell = (
+    id: string,
+    overrides: Partial<OrchestrationV2ThreadShell> = {},
+  ): OrchestrationV2ThreadShell => ({
+    id: ThreadId.make(id),
+    projectId: ProjectId.make("project-a"),
+    title: "Thread",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { rootThreadId: ThreadId.make(id), parentThreadId: null, relationshipToParent: null },
+    forkedFrom: null,
+    createdBy: "user",
+    creationSource: "web",
+    activeRunId: null,
+    latestVisibleMessage: null,
+    hasActionableProposedPlan: false,
+    itemCount: 1,
+    visibleItemCount: 1,
+    branch: null,
+    status: "running",
+    pendingRuntimeRequest: null,
+    pendingBackgroundTasks: [],
+    providerInstanceHistory: [],
+    latestRunId: null,
+    latestUserMessageAt: null,
+    createdAt: at(0),
+    updatedAt: at(0),
+    archivedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    deletedAt: null,
+    ...overrides,
+  });
+
+  it("returns sparse patch, empty patch for identical shells, and null when keys disappear or exceed cap", () => {
+    const base = makeShell("t1");
+    expect(diffThreadShell(base, { ...base })).toEqual({});
+    expect(diffThreadShell(base, { ...base, title: "Updated", itemCount: 2 })).toEqual({
+      title: "Updated",
+      itemCount: 2,
+    });
+    expect(
+      diffThreadShell(makeShell("t1", { activeOrderKey: "a0" as never }), makeShell("t1")),
+    ).toBeNull();
+    expect(
+      diffThreadShell(base, {
+        ...base,
+        title: "Changed",
+        status: "idle",
+        itemCount: 2,
+        visibleItemCount: 2,
+        updatedAt: at(100),
+        hasActionableProposedPlan: true,
+        runtimeMode: "approval-required",
+        interactionMode: "plan",
+        branch: "main" as never,
+        worktreePath: "/tmp/wt" as never,
+        settledAt: at(100),
+        archivedAt: at(100),
+        deletedAt: at(100),
+      }),
+    ).toBeNull();
+  });
+
+  it.effect(
+    "seeds baseline from initial snapshot, emits thread.patched and cursor heartbeats, and marks compact wire options",
+    () =>
+      Effect.gen(function* () {
+        const initialThread = makeShell("t1");
+        const initialSnapshot: OrchestrationV2ShellStreamItem = {
+          kind: "snapshot",
+          snapshot: { ...emptyShellSnapshot, snapshotSequence: 1, threads: [initialThread] },
+        };
+        const items: ReadonlyArray<OrchestrationV2ShellStreamItem> = [
+          initialSnapshot,
+          // Only updatedAt changed within resend window -> suppressed
+          {
+            kind: "thread.updated",
+            sequence: 2,
+            location: "active",
+            thread: makeShell("t1", { updatedAt: at(100) }),
+          },
+          // Meaningful change -> thread.patched
+          {
+            kind: "thread.updated",
+            sequence: 3,
+            location: "active",
+            thread: makeShell("t1", { title: "Renamed", updatedAt: at(200) }),
+          },
+          // Unseen thread -> full compact thread.updated
+          {
+            kind: "thread.updated",
+            sequence: 4,
+            location: "active",
+            thread: makeShell("t2"),
+          },
+          // Removed thread clears baseline so next update is full thread.updated
+          {
+            kind: "thread.removed",
+            sequence: 5,
+            location: "active",
+            threadId: ThreadId.make("t1"),
+          },
+          {
+            kind: "thread.updated",
+            sequence: 6,
+            location: "active",
+            thread: makeShell("t1", { title: "Recreated" }),
+          },
+        ];
+
+        const emitted = Array.from(
+          yield* Stream.fromIterable(items).pipe(
+            (stream) =>
+              applyShellStreamWireOptions(stream, {
+                compactShell: true,
+                compactIds: true,
+                acceptShellDeltas: true,
+              }),
+            Stream.runCollect,
+          ),
+        );
+
+        expect(emitted).toEqual([
+          { ...initialSnapshot, compactShell: true, idTable: true },
+          {
+            kind: "thread.patched",
+            sequence: 3,
+            location: "active",
+            threadId: ThreadId.make("t1"),
+            patch: { title: "Renamed", updatedAt: at(200) },
+          },
+          {
+            kind: "thread.updated",
+            sequence: 4,
+            location: "active",
+            thread: makeShell("t2"),
+            compactShell: true,
+          },
+          {
+            kind: "thread.removed",
+            sequence: 5,
+            location: "active",
+            threadId: ThreadId.make("t1"),
+          },
+          {
+            kind: "thread.updated",
+            sequence: 6,
+            location: "active",
+            thread: makeShell("t1", { title: "Recreated" }),
+            compactShell: true,
+          },
+        ]);
+      }),
+  );
+
+  it.effect("emits cursor heartbeat for identical shell after resend window", () =>
+    Effect.gen(function* () {
+      const base = makeShell("t1");
+      const emitted = Array.from(
+        yield* Stream.fromIterable([
+          { kind: "thread.updated" as const, sequence: 1, location: "active" as const, thread: base },
+          { advanceMs: 5_000 },
+          { kind: "thread.updated" as const, sequence: 2, location: "active" as const, thread: base },
+        ]).pipe(
+          Stream.mapEffect((step) =>
+            "advanceMs" in step
+              ? TestClock.adjust(Duration.millis(step.advanceMs)).pipe(Effect.as(null))
+              : Effect.succeed(step),
+          ),
+          Stream.filter((item): item is NonNullable<typeof item> => item !== null),
+          (stream) => applyShellStreamWireOptions(stream, { acceptShellDeltas: true }),
+          Stream.runCollect,
+        ),
+      );
+      expect(emitted).toEqual([
+        { kind: "thread.updated", sequence: 1, location: "active", thread: base },
+        { kind: "cursor", sequence: 2 },
+      ]);
     }),
   );
 });

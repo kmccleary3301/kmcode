@@ -180,6 +180,49 @@ const isAtOrWithin = (root: string, target: string, path: Path.Path) => {
   );
 };
 
+/** Whether `target` is a Windows WSL UNC share (`\\wsl.localhost\...` or `\\wsl$\...`). */
+export function isWslSharePath(target: string, hostPlatform: NodeJS.Platform): boolean {
+  return hostPlatform === "win32" && /^\\\\wsl(?:\.localhost|\$)(?:\\|$)/i.test(target);
+}
+
+/**
+ * Whether any other live thread occupies `guardedPaths` (the worktree, task folder root,
+ * or any nested checkout/subdirectory inside them).
+ */
+export function hasThreadOccupyingWorktree(input: {
+  readonly threadId: string;
+  readonly guardedPaths: ReadonlyArray<string>;
+  readonly threads: ReadonlyArray<Pick<OrchestrationV2ThreadShell, "id" | "worktreePath">>;
+  readonly pathKey: (value: string) => string;
+  readonly inside: (root: string, target: string) => boolean;
+}): boolean {
+  const guardedKeys = input.guardedPaths.map((p) => input.pathKey(p));
+  return input.threads.some((other) => {
+    if (other.id === input.threadId || other.worktreePath === null) return false;
+    const otherKey = input.pathKey(other.worktreePath);
+    return guardedKeys.some(
+      (guardedKey) => otherKey === guardedKey || input.inside(guardedKey, otherKey),
+    );
+  });
+}
+
+/**
+ * Parses `git status --porcelain=v1 -z` and returns true when any entry represents a real
+ * local change outside the already-tracked `nestedCheckouts` (whose gitlink may differ on disk).
+ */
+export function statusHasNonNestedChanges(
+  porcelainNullStdout: string,
+  nestedCheckouts: ReadonlySet<string>,
+): boolean {
+  const records = porcelainNullStdout.split("\0").filter(Boolean);
+  for (let index = 0; index < records.length; index++) {
+    const record = records[index]!;
+    if (record[0] === " " && nestedCheckouts.has(record.slice(3))) continue;
+    return true;
+  }
+  return false;
+}
+
 /** Recorded task-folder checkouts only; discard duplicate and out-of-folder paths. */
 export const storageCleanupTaskFolderRepositories = (
   input: {
@@ -259,6 +302,7 @@ export const make = Effect.gen(function* () {
     projects: ReadonlyArray<{ readonly workspaceRoot: string }>,
   ) {
     for (const project of projects) {
+      if (isWslSharePath(project.workspaceRoot, hostPlatform)) continue;
       const projectPath = path.resolve(project.workspaceRoot);
       if (projectPath === worktreePath || inside(worktreePath, projectPath)) return true;
       const realPath = yield* fs
@@ -357,7 +401,8 @@ export const make = Effect.gen(function* () {
     ];
     for (const { thread, project, deleted } of candidates) {
       const settings = resolveWorktreeCleanup(serverSettings, thread.projectId);
-      if (!worktreeCleanupEnabled(settings)) continue;
+      if (!worktreeCleanupEnabled(settings) || isWslSharePath(thread.worktreePath!, hostPlatform))
+        continue;
       const worktreePath = path.resolve(thread.worktreePath!);
       if (project === undefined || (!deleted && !storageCleanupThreadIdle(thread, now))) continue;
       const keepDeletedWorktree = () => {
@@ -373,6 +418,26 @@ export const make = Effect.gen(function* () {
       }
       keepDeletedWorktree();
       yield* Effect.gen(function* () {
+        const taskFolder = yield* taskFolders.find(worktreePath);
+        const guardedPaths =
+          taskFolder === null
+            ? [worktreePath]
+            : [
+                worktreePath,
+                path.resolve(taskFolder.root),
+                ...taskFolder.repositories.map((repo) => path.resolve(repo.worktreePath)),
+              ];
+        if (
+          hasThreadOccupyingWorktree({
+            threadId: thread.id,
+            guardedPaths,
+            threads: snapshot.threads,
+            pathKey,
+            inside,
+          })
+        ) {
+          return;
+        }
         if (!(yield* fs.exists(worktreePath))) {
           kept.delete(worktreePath);
           return;
@@ -386,9 +451,48 @@ export const make = Effect.gen(function* () {
         if (yield* containsProjectRoot(worktreePath, [project, ...snapshot.projects])) return;
         // A linked worktree has a .git file. Never remove a main checkout.
         if ((yield* fs.stat(path.join(worktreePath, ".git"))).type !== "File") return;
-        const status = yield* git.statusDetailsLocal(worktreePath);
-        if (!status.isRepo || status.branch !== thread.branch || status.hasWorkingTreeChanges)
-          return;
+        const nestedCheckouts = new Set(
+          (taskFolder?.repositories ?? [])
+            .filter((nested) => inside(worktreePath, path.resolve(nested.worktreePath)))
+            .map((nested) =>
+              path
+                .relative(worktreePath, path.resolve(nested.worktreePath))
+                .split(path.sep)
+                .join("/"),
+            ),
+        );
+        const hasLocalChanges = (checkoutPath: string, nested: ReadonlySet<string>) =>
+          Effect.gen(function* () {
+            const st = yield* git.statusDetailsLocal(checkoutPath);
+            if (!st.isRepo) return { isRepo: false, branch: null as string | null, dirty: true };
+            if (!st.hasWorkingTreeChanges) {
+              return { isRepo: true, branch: st.branch, dirty: false };
+            }
+            if (nested.size === 0) {
+              return { isRepo: true, branch: st.branch, dirty: true };
+            }
+            const porcelain = yield* git.execute({
+              operation: "StorageCleanup.localChanges",
+              cwd: checkoutPath,
+              args: [
+                "-c",
+                "status.showUntrackedFiles=normal",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--untracked-files=normal",
+              ],
+              maxOutputBytes: 256 * 1024,
+            });
+            return {
+              isRepo: true,
+              branch: st.branch,
+              dirty:
+                porcelain.stdoutTruncated || statusHasNonNestedChanges(porcelain.stdout, nested),
+            };
+          });
+        const status = yield* hasLocalChanges(worktreePath, nestedCheckouts);
+        if (!status.isRepo || status.branch !== thread.branch || status.dirty) return;
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
         const ignored = yield* git.execute({
           operation: "StorageCleanup.ignoredFiles",
@@ -411,7 +515,8 @@ export const make = Effect.gen(function* () {
           storageCleanupActivityAt(thread) < now - settings.worktreeAfterDays * DAY_MS;
         let eligible = deleted || old;
         if (!eligible && (settings.worktreeUnchanged || settings.worktreeOnMerge)) {
-          const repositoryCwd = path.resolve(project.workspaceRoot);
+          // Use the worktree itself (always a valid checkout even for bare-repo projects or tracked folders).
+          const repositoryCwd = worktreePath;
           const remote = yield* git.resolvePrimaryRemoteName(repositoryCwd);
           const branch = yield* git.resolveDefaultBranchName(repositoryCwd, remote);
           if (branch === null) return;
@@ -436,7 +541,22 @@ export const make = Effect.gen(function* () {
             args: ["merge-base", "--is-ancestor", head.commitSha, base.commitSha],
             allowNonZeroExit: true,
           });
-          const integrated = ancestor.exitCode === 0;
+          // A rebase or cherry-pick land rewrites SHAs; patch-equivalent commits still count.
+          const integrated =
+            ancestor.exitCode === 0 ||
+            (yield* git
+              .execute({
+                operation: "StorageCleanup.integratedPatches",
+                cwd: worktreePath,
+                args: [
+                  "rev-list",
+                  "--cherry-pick",
+                  "--right-only",
+                  `${base.commitSha}...${head.commitSha}`,
+                ],
+                allowNonZeroExit: true,
+              })
+              .pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.trim() === "")));
           eligible = integrated && settings.worktreeUnchanged;
           if (!eligible && settings.worktreeOnMerge && thread.branch !== null) {
             const pullRequest = yield* gitManager.branchPullRequest(
@@ -456,6 +576,17 @@ export const make = Effect.gen(function* () {
         // thread sharing this path cancels the removal.
         const latestSnapshot = yield* readThreads();
         if (yield* containsProjectRoot(worktreePath, [project, ...latestSnapshot.projects])) return;
+        if (
+          hasThreadOccupyingWorktree({
+            threadId: thread.id,
+            guardedPaths,
+            threads: latestSnapshot.threads,
+            pathKey,
+            inside,
+          })
+        ) {
+          return;
+        }
         const latest = latestSnapshot.threads.filter(
           (entry) =>
             entry.worktreePath !== null && path.resolve(entry.worktreePath) === worktreePath,
@@ -505,12 +636,8 @@ export const make = Effect.gen(function* () {
           waitForStop();
           return;
         }
-        const finalStatus = yield* git.statusDetailsLocal(worktreePath);
-        if (
-          !finalStatus.isRepo ||
-          finalStatus.branch !== thread.branch ||
-          finalStatus.hasWorkingTreeChanges
-        )
+        const finalStatus = yield* hasLocalChanges(worktreePath, nestedCheckouts);
+        if (!finalStatus.isRepo || finalStatus.branch !== thread.branch || finalStatus.dirty)
           return;
         if (
           (yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" })).commitSha !==
@@ -541,7 +668,6 @@ export const make = Effect.gen(function* () {
           )
         )
           return;
-        const taskFolder = yield* taskFolders.find(worktreePath);
         let repositories =
           taskFolder === null
             ? TaskFolders.taskFolderRepositories(project.trackedFolders ?? [], worktreePath, path)
@@ -586,22 +712,73 @@ export const make = Effect.gen(function* () {
                 (repository) => path.resolve(repository.worktreePath) === worktreePath,
               );
         if (primaryRepository === undefined) return;
-        for (const repository of repositories
+        const additionalRepositories = repositories
           .filter(
             (candidate) =>
               path.resolve(candidate.worktreePath) !== path.resolve(primaryRepository.worktreePath),
           )
-          .toReversed()) {
+          .toSorted(
+            (left, right) =>
+              path.resolve(right.worktreePath).split(path.sep).length -
+              path.resolve(left.worktreePath).split(path.sep).length,
+          );
+        // Verify each existing sibling repository in the task folder is clean before removal.
+        for (const repository of additionalRepositories) {
+          if (!(yield* fs.exists(repository.worktreePath).pipe(Effect.orElseSucceed(() => false))))
+            continue;
+          const siblingStatus = yield* git.statusDetailsLocal(repository.worktreePath);
+          if (!siblingStatus.isRepo || siblingStatus.hasWorkingTreeChanges) return;
+        }
+        for (const repository of additionalRepositories) {
+          if (
+            !(yield* fs.exists(repository.worktreePath).pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            yield* git.pruneWorktrees({ cwd: repository.repositoryPath }).pipe(Effect.ignore);
+            continue;
+          }
           yield* git.removeWorktree({
             cwd: repository.repositoryPath,
             path: repository.worktreePath,
             force: false,
           });
         }
+        // Git removes a worktree whose nested checkout's gitlink is gone only with force.
+        // Force only when every remaining gitlink on disk belongs to our removed nested checkouts.
+        const forcePrimary =
+          nestedCheckouts.size > 0 &&
+          (yield* git
+            .execute({
+              operation: "StorageCleanup.nestedGitlinks",
+              cwd: primaryRepository.worktreePath,
+              args: ["ls-files", "--stage", "-z"],
+              maxOutputBytes: 16 * 1024 * 1024,
+            })
+            .pipe(
+              Effect.flatMap((index) =>
+                Effect.gen(function* () {
+                  if (index.stdoutTruncated) return false;
+                  let nested = false;
+                  for (const entry of index.stdout.split("\0")) {
+                    if (!entry.startsWith("160000 ")) continue;
+                    const file = entry.slice(entry.indexOf("\t") + 1);
+                    if (nestedCheckouts.has(file)) nested = true;
+                    else if (
+                      yield* fs
+                        .exists(path.join(primaryRepository.worktreePath, file))
+                        .pipe(Effect.orElseSucceed(() => true))
+                    ) {
+                      return false;
+                    }
+                  }
+                  return nested;
+                }),
+              ),
+              Effect.orElseSucceed(() => false),
+            ));
         yield* git.removeWorktree({
           cwd: primaryRepository.repositoryPath,
           path: primaryRepository.worktreePath,
-          force: false,
+          force: forcePrimary,
         });
         if (taskFolder !== null) yield* taskFolders.remove(taskFolder.root);
         kept.delete(worktreePath);

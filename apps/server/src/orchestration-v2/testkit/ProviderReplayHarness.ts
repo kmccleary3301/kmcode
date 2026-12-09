@@ -275,6 +275,7 @@ export function layerWithRegistry<Error>(
     // as server startup does after a crash or restart.
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
+    readonly threadGroupsEnabled?: boolean;
     readonly serverSettings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly serverSettingsLayer?: Layer.Layer<ServerSettings.ServerSettingsService>;
   } = {},
@@ -313,6 +314,9 @@ export function layerWithRegistry<Error>(
       ...(options.continueThreadsAfterServerUpdate === undefined
         ? {}
         : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
+      ...(options.threadGroupsEnabled === undefined
+        ? {}
+        : { threadGroupsEnabled: options.threadGroupsEnabled }),
     }).pipe(Layer.orDie);
   const layerEffectOutboxProvided = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const layerStores = Layer.mergeAll(

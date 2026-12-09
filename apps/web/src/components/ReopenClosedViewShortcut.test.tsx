@@ -75,8 +75,11 @@ const snapshot = {
   updatedAt: "2026-09-22T12:00:00.000Z",
 } as const;
 class TestElement extends EventTarget {
+  constructor(private readonly selector = "[data-keybinding-capture]") {
+    super();
+  }
   closest(selector: string) {
-    return selector === "[data-keybinding-capture]" ? this : null;
+    return selector === this.selector ? this : null;
   }
 }
 let renderer: ReactTestRenderer | undefined;
@@ -119,6 +122,7 @@ beforeEach(() => {
     suppressedTerminalIdsByThreadKey: {},
   });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("Element", TestElement);
   vi.stubGlobal("HTMLElement", TestElement);
   vi.stubGlobal("navigator", { platform: "Linux" });
   vi.stubGlobal(
@@ -321,5 +325,31 @@ describe("root reopen shortcut", () => {
     });
     expect(useClosedViewStore.getState().entries).toEqual([]);
     expect(state.setShortcuts).toHaveBeenLastCalledWith([]);
+  });
+
+  it("waits to reopen a closed tab while a confirmation dialog is open", async () => {
+    const id = useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: ref,
+      surface: { kind: "files", id: "files" },
+    });
+    await render();
+    const dialogButton = new TestElement('[role="alertdialog"]');
+    let event!: Event;
+    await act(() => {
+      event = Object.assign(new Event("keydown", { cancelable: true }), {
+        key: "T",
+        ctrlKey: true,
+        metaKey: false,
+        shiftKey: true,
+        altKey: false,
+        repeat: false,
+      });
+      Object.defineProperty(event, "target", { value: dialogButton });
+      window.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    expect(state.navigate).not.toHaveBeenCalled();
+    expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([id]);
   });
 });

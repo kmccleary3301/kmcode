@@ -148,4 +148,29 @@ describe("makeWorkspaceFileDropHandlers", () => {
 
     expect(result).toEqual({ files: [], folders: [], unreadyImages: 1 });
   });
+
+  it("ignores file drops targeting portaled nodes outside the drop zone", () => {
+    if (typeof document === "undefined") return;
+    const zone = document.createElement("div");
+    const portalNode = document.createElement("div");
+    const { host, setDragActive, addFiles } = makeHost();
+    const preventDefault = vi.fn();
+    const file = new File(["contents"], "example.txt", { type: "text/plain" });
+    const event = {
+      dataTransfer: { types: ["Files"], files: [file], dropEffect: "none" },
+      target: portalNode,
+      relatedTarget: null,
+      currentTarget: zone,
+      preventDefault,
+    } satisfies WorkspaceFileDragEvent;
+
+    const handlers = makeWorkspaceFileDropHandlers(host);
+    handlers.onDragEnter(event);
+    handlers.onDragOver(event);
+    handlers.onDrop(event);
+
+    expect(preventDefault).not.toHaveBeenCalled();
+    expect(setDragActive).not.toHaveBeenCalled();
+    expect(addFiles).not.toHaveBeenCalled();
+  });
 });

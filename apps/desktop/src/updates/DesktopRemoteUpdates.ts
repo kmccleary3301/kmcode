@@ -158,16 +158,20 @@ export const listen: Effect.Effect<
         if (!shouldStart) return;
 
         const now = yield* Clock.currentTimeMillis;
+        // One snapshot decides both clearing and busy reporting, so a replacement
+        // download landing between two reads cannot reject a fresh request as busy.
+        const state = yield* updates.getState;
         const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
           Option.isSome(current) &&
           current.value.status === "prepared" &&
-          current.value.expiresAt <= now
+          (current.value.expiresAt <= now ||
+            current.value.downloadedVersion !== state.downloadedVersion)
             ? ([Option.none<typeof current.value>(), Option.none()] as const)
             : ([current, current] as const),
         );
         if (Option.isSome(prepared) && prepared.value.status !== "failed") {
           yield* publishReport(
-            yield* updates.getState,
+            state,
             {
               outcome: "failed",
               reason: "A prepared desktop update is already in progress.",

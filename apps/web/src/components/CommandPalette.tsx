@@ -53,6 +53,7 @@ import {
   AuthFilesystemReadScope,
   type DesktopWslState,
   type EnvironmentId,
+  type ScopedProjectRef,
   type EnvironmentMachineKind,
   type FilesystemBrowseResult,
   type SourceControlDiscoveryResult,
@@ -104,6 +105,7 @@ import { useAtomValue } from "@effect/atom-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
@@ -131,7 +133,9 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useNewProject } from "../hooks/useNewProject";
+import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
 import { useProjects, useServerConfigs, useThreadShells, waitForProject } from "../state/entities";
@@ -163,9 +167,11 @@ import {
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
   PULL_REQUESTS_PANEL_REF,
+  isRightPanelOpen,
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/guards";
 import { getLatestThreadForProject, sortThreads } from "../lib/threadSort";
 import {
   cn,
@@ -285,6 +291,7 @@ interface AddProjectEnvironmentOption {
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
   readonly isPrimary: boolean;
+  readonly pinned?: boolean;
   readonly isConnected: boolean;
   readonly status: string;
 }
@@ -521,7 +528,10 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     (mode: SearchOverlayMode) => dispatch({ _tag: "ToggleMode", mode }),
     [],
   );
-  const openAddProject = useCallback(() => dispatch({ _tag: "OpenAddProject" }), []);
+  const openAddProject = useCallback(
+    (draftId?: DraftId) => dispatch({ _tag: "OpenAddProject", ...(draftId ? { draftId } : {}) }),
+    [],
+  );
   const openNewThreadIn = useCallback(() => dispatch({ _tag: "OpenNewThreadIn" }), []);
   const clearOpenIntent = useCallback(() => dispatch({ _tag: "ClearOpenIntent" }), []);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -546,7 +556,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.open || state.mode === "command") return;
     const onEscapeKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.key !== "Escape") return;
+      if (isImeCompositionKey(event.isComposing, event.keyCode) || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       toggleMode("command");
@@ -557,7 +567,13 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (
+        event.defaultPrevented ||
+        isImeCompositionKey(event.isComposing, event.keyCode) ||
+        isInsideKeybindingCapture(event.target)
+      ) {
+        return;
+      }
       // Resolve with the complete shortcut context so customized bindings
       // using any documented `when` condition (e.g. previewFocus) work.
       const command = resolveShortcutCommand(event, keybindings, {
@@ -572,9 +588,19 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen: isRightPanelOpen(routeThreadRef),
           modelPickerOpen: composerHandleRef.current?.isModelPickerOpen() ?? false,
         }),
       });
+      if (
+        command === "appearance.cycle" ||
+        command === "theme.select" ||
+        command === "themeEditor.toggle" ||
+        command === "usage.open" ||
+        overlayModeForCommand(command) !== null
+      ) {
+        if (blockConfirmationShortcut(event)) return;
+      }
       if (command === "appearance.cycle") {
         event.preventDefault();
         event.stopPropagation();
@@ -632,6 +658,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     navigate,
     previewOpen,
     resolvedTheme,
+    routeThreadRef,
     setAppearanceMode,
     setOpen,
     terminalOpen,
@@ -646,7 +673,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         if (detail.open === "new-thread-in") {
           openNewThreadIn();
         } else if (detail.open === "add-project") {
-          openAddProject();
+          openAddProject(detail.draftId);
         } else if (detail.workspaceFolder !== undefined) {
           dispatch({ _tag: "OpenWorkspaceFolder", target: detail.workspaceFolder });
         } else if (detail.query !== undefined) {
@@ -821,6 +848,7 @@ function OpenCommandPaletteDialog(props: {
     reportFailure: false,
   });
   const { environments } = useEnvironments();
+  const setEnvironmentPinned = useSetEnvironmentPinned();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
@@ -1172,6 +1200,18 @@ function OpenCommandPaletteDialog(props: {
     [projectPickerEntries],
   );
 
+  const compareAddProjectEnvironmentBaseOrder = (
+    left: AddProjectEnvironmentOption,
+    right: AddProjectEnvironmentOption,
+  ) => {
+    if (left.isPrimary !== right.isPrimary) {
+      return left.isPrimary ? -1 : 1;
+    }
+    return (
+      left.label.localeCompare(right.label) ||
+      String(left.environmentId).localeCompare(String(right.environmentId))
+    );
+  };
   const addProjectEnvironmentOptions = useMemo(() => {
     const options = environments
       .filter((environment) => canCreateProjectInEnvironment(environment.connection.phase))
@@ -1185,6 +1225,7 @@ function OpenCommandPaletteDialog(props: {
             runtimeLabel: environment.label,
           }),
           isPrimary,
+          pinned: environment.pinned,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
           isConnected: canCreateProjectInEnvironment(environment.connection.phase),
           status: connectionStatusText(environment.connection),
@@ -1192,29 +1233,35 @@ function OpenCommandPaletteDialog(props: {
       });
 
     options.sort((left, right) => {
-      if (left.isPrimary !== right.isPrimary) {
-        return left.isPrimary ? -1 : 1;
+      const leftPinned = left.pinned === true;
+      const rightPinned = right.pinned === true;
+      if (leftPinned !== rightPinned) {
+        return leftPinned ? -1 : 1;
       }
-      return left.label.localeCompare(right.label);
+      return compareAddProjectEnvironmentBaseOrder(left, right);
     });
 
     return options;
   }, [environments]);
   const defaultAddProjectEnvironmentId =
-    addProjectEnvironmentOptions.find((option) => option.isConnected)?.environmentId ?? null;
+    addProjectEnvironmentOptions
+      .filter((option) => option.isConnected)
+      .toSorted(compareAddProjectEnvironmentBaseOrder)[0]?.environmentId ?? null;
   const wslAddProjectEnvironmentOption = useMemo(
     () =>
-      addProjectEnvironmentOptions.find((option) => {
-        if (!option.isConnected) {
-          return false;
-        }
-        const environment = environments.find(
-          (candidate) => candidate.environmentId === option.environmentId,
-        );
-        return environment
-          ? desktopLocalBackendId(environment.entry.target)?.startsWith("wsl:") === true
-          : false;
-      }) ?? null,
+      addProjectEnvironmentOptions
+        .filter((option) => {
+          if (!option.isConnected) {
+            return false;
+          }
+          const environment = environments.find(
+            (candidate) => candidate.environmentId === option.environmentId,
+          );
+          return environment
+            ? desktopLocalBackendId(environment.entry.target)?.startsWith("wsl:") === true
+            : false;
+        })
+        .toSorted(compareAddProjectEnvironmentBaseOrder)[0] ?? null,
     [addProjectEnvironmentOptions, environments],
   );
   const browseEnvironmentId =
@@ -2028,19 +2075,29 @@ function OpenCommandPaletteDialog(props: {
       : option.status,
     disabled: !option.isConnected,
     icon: <EnvironmentMachineIcon kind={option.machine} className={ITEM_ICON_CLASS} />,
+    pin: {
+      name: option.label,
+      pinned: option.pinned === true,
+      toggle: () => setEnvironmentPinned(option.environmentId, !option.pinned),
+    },
     keepOpen: true,
     run: async () => {
       run(option.environmentId);
     },
   });
-  const addProjectEnvironmentItems = addProjectEnvironmentOptions.map((option) =>
+  const orderedAddProjectEnvironmentOptions = useOrderWhileOpen(
+    addProjectEnvironmentOptions,
+    (option) => option.environmentId,
+    true,
+  );
+  const addProjectEnvironmentItems = orderedAddProjectEnvironmentOptions.map((option) =>
     buildEnvironmentItem(
       option,
       `action:add-project:environment:${option.environmentId}`,
       startAddProjectSourceSelection,
     ),
   );
-  const newProjectEnvironmentOptions = addProjectEnvironmentOptions.filter(
+  const newProjectEnvironmentOptions = orderedAddProjectEnvironmentOptions.filter(
     (option) => option.isConnected && newProjectsRootFor(option.environmentId) !== null,
   );
 
@@ -2104,8 +2161,10 @@ function OpenCommandPaletteDialog(props: {
   // New project starts on this device (options list it first); the name step
   // lists the other machines when there is a choice.
   const openNewProjectFlow = () => {
-    const firstOption = newProjectEnvironmentOptions[0];
-    if (firstOption) startNewProject(firstOption.environmentId, null);
+    const defaultOption = newProjectEnvironmentOptions.toSorted(
+      compareAddProjectEnvironmentBaseOrder,
+    )[0];
+    if (defaultOption) startNewProject(defaultOption.environmentId, null);
   };
 
   useLayoutEffect(() => {
@@ -2141,12 +2200,26 @@ function OpenCommandPaletteDialog(props: {
     clearOpenIntent();
   }, [browseNavigation, clearOpenIntent, openIntent]);
 
+  const addProjectDraftIdRef = useRef<DraftId | null>(null);
+  const openAddedProjectThread = useCallback(
+    (projectRef: ScopedProjectRef) => {
+      const draftId = addProjectDraftIdRef.current;
+      addProjectDraftIdRef.current = null;
+      const group =
+        draftId === null
+          ? undefined
+          : useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    },
+    [handleNewThread],
+  );
   useLayoutEffect(() => {
     if (openIntent?.kind !== "add-project") {
       return;
     }
     setWorkspaceFolder(null);
     setWorkspaceFolderError(null);
+    addProjectDraftIdRef.current = openIntent.draftId ?? null;
     clearOpenIntent();
     openAddProjectFlow();
   }, [clearOpenIntent, openAddProjectFlow, openIntent]);
@@ -2636,13 +2709,15 @@ function OpenCommandPaletteDialog(props: {
           addProjectEnvironmentId,
           buildAddProjectRemoteSourceReadiness(sourceControlDiscovery.data),
         )
-      : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
-        ? portForwardItem.groups
-        : currentView?.groups[0]?.value === "themes"
-          ? changeThemeItem.groups
-          : currentView?.groups[0]?.value === "appearance"
-            ? changeAppearanceItem.groups
-            : (currentView?.groups ?? rootGroups);
+      : currentView?.groups[0]?.value === "environments"
+        ? addProjectEnvironmentGroups
+        : currentView?.groups[0]?.value.startsWith(PORT_FORWARD_GROUP_PREFIX) && portForwardItem
+          ? portForwardItem.groups
+          : currentView?.groups[0]?.value === "themes"
+            ? changeThemeItem.groups
+            : currentView?.groups[0]?.value === "appearance"
+              ? changeAppearanceItem.groups
+              : (currentView?.groups ?? rootGroups);
 
   const isLinkedThreadSearch =
     linkedThreadSearch?.linkedThreads !== undefined && deferredQuery === linkedThreadSearch.query;
@@ -2670,6 +2745,9 @@ function OpenCommandPaletteDialog(props: {
     now: searchNow,
   });
 
+  // A held Enter submits the same folder again before the first add replies; a second
+  // create would take over the draft's project pick from the add that succeeds.
+  const addProjectSubmissionRef = useRef<{ readonly key: string } | null>(null);
   const handleAddProjectForEnvironment = useCallback(
     async (input: {
       readonly environmentId: EnvironmentId;
@@ -2677,107 +2755,132 @@ function OpenCommandPaletteDialog(props: {
       readonly platform: string;
       readonly currentProjectCwd: string | null;
     }) => {
-      const environment = environments.find(
-        (candidate) => candidate.environmentId === input.environmentId,
-      );
-      if (!canCreateProjectInEnvironment(environment?.connection.phase)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Environment unavailable",
-            description: `${environment?.label ?? "The selected environment"} is not connected.`,
-          }),
+      const submissionKey = `${input.environmentId}\0${resolveProjectPathForDispatch(
+        input.rawCwd,
+        input.currentProjectCwd,
+      )}`;
+      if (addProjectSubmissionRef.current?.key === submissionKey) return;
+      const submission = { key: submissionKey };
+      addProjectSubmissionRef.current = submission;
+      const isLatest = () => addProjectSubmissionRef.current === submission;
+      try {
+        const environment = environments.find(
+          (candidate) => candidate.environmentId === input.environmentId,
         );
-        return;
-      }
-      const rawCwd = input.rawCwd;
-
-      if (isUnsupportedWindowsProjectPath(rawCwd.trim(), input.platform)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: "Windows-style paths are only supported on Windows.",
-          }),
-        );
-        return;
-      }
-
-      if (isExplicitRelativeProjectPath(rawCwd.trim()) && !input.currentProjectCwd) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: "Relative paths require an active project.",
-          }),
-        );
-        return;
-      }
-
-      const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd);
-      if (cwd.length === 0) return;
-
-      const existing = findProjectByPath(
-        projects.filter((project) => project.environmentId === input.environmentId),
-        cwd,
-      );
-      if (existing) {
-        const latestThread = getLatestThreadForProject(
-          threads.filter((thread) => thread.environmentId === existing.environmentId),
-          existing.id,
-          clientSettings.sidebarThreadSortOrder,
-        );
-        if (latestThread && latestThread.settledOverride !== "settled") {
-          await navigate({
-            to: "/$environmentId/$threadId",
-            params: buildThreadRouteParams(
-              scopeThreadRef(latestThread.environmentId, latestThread.id),
-            ),
-          });
-        } else {
-          const navigationResult = await settlePromise(() =>
-            handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+        if (!canCreateProjectInEnvironment(environment?.connection.phase)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Environment unavailable",
+              description: `${environment?.label ?? "The selected environment"} is not connected.`,
+            }),
           );
-          if (navigationResult._tag === "Failure") {
-            const error = squashAtomCommandFailure(navigationResult);
+          return;
+        }
+        const rawCwd = input.rawCwd;
+
+        if (isUnsupportedWindowsProjectPath(rawCwd.trim(), input.platform)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to add project",
+              description: "Windows-style paths are only supported on Windows.",
+            }),
+          );
+          return;
+        }
+
+        if (isExplicitRelativeProjectPath(rawCwd.trim()) && !input.currentProjectCwd) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Failed to add project",
+              description: "Relative paths require an active project.",
+            }),
+          );
+          return;
+        }
+
+        const cwd = resolveProjectPathForDispatch(rawCwd, input.currentProjectCwd);
+        if (cwd.length === 0) return;
+
+        const existing = findProjectByPath(
+          projects.filter((project) => project.environmentId === input.environmentId),
+          cwd,
+        );
+        if (existing) {
+          const latestThread = getLatestThreadForProject(
+            threads.filter((thread) => thread.environmentId === existing.environmentId),
+            existing.id,
+            clientSettings.sidebarThreadSortOrder,
+          );
+          if (latestThread && latestThread.settledOverride !== "settled") {
+            await navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(
+                scopeThreadRef(latestThread.environmentId, latestThread.id),
+              ),
+            });
+          } else {
+            const navigationResult = await settlePromise(() =>
+              openAddedProjectThread(scopeProjectRef(existing.environmentId, existing.id)),
+            );
+            if (navigationResult._tag === "Failure") {
+              const error = squashAtomCommandFailure(navigationResult);
+              toastManager.add(
+                stackedThreadToast({
+                  type: "error",
+                  title: "Failed to open project",
+                  description: error instanceof Error ? error.message : "An error occurred.",
+                }),
+              );
+              return;
+            }
+          }
+          if (isLatest()) setOpen(false);
+          return;
+        }
+
+        if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: "Cannot add project",
+              description: "This connection cannot add projects.",
+            }),
+          );
+          return;
+        }
+        const projectId = newProjectId();
+        const createResult = await createProject({
+          environmentId: input.environmentId,
+          input: {
+            projectId,
+            title: inferProjectTitleFromPath(cwd),
+            workspaceRoot: cwd,
+            createWorkspaceRootIfMissing: true,
+            defaultModelSelection: null,
+          },
+        });
+        if (createResult._tag === "Failure") {
+          if (!isAtomCommandInterrupted(createResult)) {
+            const error = squashAtomCommandFailure(createResult);
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: "Failed to open project",
+                title: "Failed to add project",
                 description: error instanceof Error ? error.message : "An error occurred.",
               }),
             );
-            return;
           }
+          return;
         }
-        setOpen(false);
-        return;
-      }
 
-      if (!readEnvironmentScope(input.environmentId, AuthOrchestrationOperateScope)) {
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Cannot add project",
-            description: "This connection cannot add projects.",
-          }),
+        const navigationResult = await settlePromise(() =>
+          openAddedProjectThread(scopeProjectRef(input.environmentId, projectId)),
         );
-        return;
-      }
-      const projectId = newProjectId();
-      const createResult = await createProject({
-        environmentId: input.environmentId,
-        input: {
-          projectId,
-          title: inferProjectTitleFromPath(cwd),
-          workspaceRoot: cwd,
-          createWorkspaceRootIfMissing: true,
-          defaultModelSelection: null,
-        },
-      });
-      if (createResult._tag === "Failure") {
-        if (!isAtomCommandInterrupted(createResult)) {
-          const error = squashAtomCommandFailure(createResult);
+        if (navigationResult._tag === "Failure") {
+          const error = squashAtomCommandFailure(navigationResult);
           toastManager.add(
             stackedThreadToast({
               type: "error",
@@ -2785,25 +2888,12 @@ function OpenCommandPaletteDialog(props: {
               description: error instanceof Error ? error.message : "An error occurred.",
             }),
           );
+          return;
         }
-        return;
+        if (isLatest()) setOpen(false);
+      } finally {
+        if (isLatest()) addProjectSubmissionRef.current = null;
       }
-
-      const navigationResult = await settlePromise(() =>
-        handleNewThread(scopeProjectRef(input.environmentId, projectId)),
-      );
-      if (navigationResult._tag === "Failure") {
-        const error = squashAtomCommandFailure(navigationResult);
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: "Failed to add project",
-            description: error instanceof Error ? error.message : "An error occurred.",
-          }),
-        );
-        return;
-      }
-      setOpen(false);
     },
     [
       handleNewThread,
@@ -3112,7 +3202,7 @@ function OpenCommandPaletteDialog(props: {
     // stream a moment so the draft opens with its project resolved instead of
     // flashing the project picker.
     await waitForProject(projectRef, 3_000).catch(() => null);
-    const navigationResult = await settlePromise(() => handleNewThread(projectRef));
+    const navigationResult = await settlePromise(() => openAddedProjectThread(projectRef));
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
       toastManager.add(

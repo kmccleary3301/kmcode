@@ -3,6 +3,7 @@ import {
   type KeybindingShortcut,
   type KeybindingWhenNode,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
+  type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
   type ModelPickerJumpKeybindingCommand,
@@ -114,6 +115,27 @@ export function shortcutConflictKey(
   ].join("|");
 }
 
+export function shortcutForContext(
+  binding: ResolvedKeybindingRule,
+  context: Partial<ShortcutMatchContext>,
+): KeybindingShortcut {
+  const shortcut = binding.shortcut;
+  // Resolve persisted Mod+Enter against send preference without rewriting saved shortcuts.
+  if (
+    context.composerRequiresModifier &&
+    binding.command === "composer.sendAndNextThread" &&
+    shortcut.key === "enter" &&
+    shortcut.modKey &&
+    !shortcut.metaKey &&
+    !shortcut.ctrlKey &&
+    !shortcut.altKey &&
+    !shortcut.shiftKey
+  ) {
+    return { ...shortcut, shiftKey: true };
+  }
+  return shortcut;
+}
+
 export function effectiveShortcutsForCommand(
   keybindings: ResolvedKeybindingsConfig,
   command: KeybindingCommand,
@@ -149,14 +171,15 @@ export function effectiveShortcutsForCommand(
     if (boundKeys === null ? key !== singleKey : !boundKeys.has(key)) continue;
     if (!matchesWhenClause(binding.whenAst, context)) continue;
 
-    const conflictKey = shortcutConflictKey(binding.shortcut, platform);
+    const shortcut = shortcutForContext(binding, context);
+    const conflictKey = shortcutConflictKey(shortcut, platform);
     if (claimedShortcuts.has(conflictKey)) {
       continue;
     }
 
     claimedShortcuts.add(conflictKey);
     if (binding.command === command) {
-      effective.push(binding.shortcut);
+      effective.push(shortcut);
     }
   }
 
@@ -234,7 +257,11 @@ export function resolveShortcutCommand(
     !candidates.some((index) => {
       const binding = keybindings[index];
       return (
-        binding !== undefined && matchCommand(binding.command) && matchesEvent(binding.shortcut)
+        binding !== undefined &&
+        matchCommand(binding.command) &&
+        (matchesEvent(binding.shortcut) ||
+          (binding.command === "composer.sendAndNextThread" &&
+            matchesEvent({ ...binding.shortcut, shiftKey: true })))
       );
     })
   ) {
@@ -254,8 +281,9 @@ export function resolveShortcutCommand(
   for (const index of candidates) {
     const binding = keybindings[index];
     if (!binding) continue;
-    if (!matchesEvent(binding.shortcut)) continue;
-    if (!matchesWhenClause(binding.whenAst, readContext())) continue;
+    const shortcutContext = readContext();
+    if (!matchesWhenClause(binding.whenAst, shortcutContext)) continue;
+    if (!matchesEvent(shortcutForContext(binding, shortcutContext))) continue;
     if (
       typeof Element !== "undefined" &&
       event.target instanceof Element &&

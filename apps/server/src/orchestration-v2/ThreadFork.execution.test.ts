@@ -256,23 +256,34 @@ it.effect.each(forkCases)(
     }).pipe(Effect.provide(layer)),
 );
 
-it.effect("waits for the latest checkpoint after cancelling a queued follow-up", () =>
-  Effect.gen(function* () {
+it.effect("the first fork of an ungrouped thread puts both in a new group", () => {
+  const driver = ProviderDriverKind.make("codex");
+  const instanceId = ProviderInstanceId.make(driver);
+  const modelSelection = { instanceId, model: "gpt-5.4" };
+  const adapter: ProviderAdapterV2Shape = {
+    instanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: () => Effect.die("Execution is paused after dispatch"),
+  };
+  const layer = ProviderReplayHarness.layerWithRegistry(
+    { name: "fork-group" },
+    ProviderAdapterRegistry.layerFromAdapters([adapter]),
+    { runEffectWorker: false, threadGroupsEnabled: true },
+  );
+  return Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const eventSink = yield* EventSink.EventSinkV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const parentId = ThreadId.make("fork-capture-parent");
-    const forkId = ThreadId.make("fork-capture-child");
-    const olderRunId = RunId.make("fork-capture-older-run");
-    const modelSelection = forkCases[0]!.modelSelection;
+    const sourceId = ThreadId.make("fork-group-source");
+    const runId = RunId.make("fork-group-source-run");
     const now = yield* DateTime.now;
-
     yield* orchestrator.dispatch({
       type: "thread.create",
-      commandId: CommandId.make("fork-capture-create-parent"),
-      threadId: parentId,
-      projectId: ProjectId.make("fork-capture-project"),
-      title: "Fork capture parent",
+      commandId: CommandId.make("fork-group:create-source"),
+      threadId: sourceId,
+      projectId: ProjectId.make("project-fork-group"),
+      title: "Fork group parent",
       modelSelection,
       runtimeMode: "full-access",
       interactionMode: "default",
@@ -284,19 +295,19 @@ it.effect("waits for the latest checkpoint after cancelling a queued follow-up",
     yield* eventSink.write({
       events: [
         {
-          id: EventId.make("fork-capture-older-run"),
+          id: EventId.make("fork-group:run-event"),
           type: "run.created",
-          threadId: parentId,
-          runId: olderRunId,
+          threadId: sourceId,
+          runId,
           occurredAt: now,
           payload: {
-            id: olderRunId,
-            threadId: parentId,
+            id: runId,
+            threadId: sourceId,
             ordinal: 1,
-            providerInstanceId: modelSelection.instanceId,
+            providerInstanceId: instanceId,
             modelSelection,
             providerThreadId: null,
-            userMessageId: MessageId.make("fork-capture-older-message"),
+            userMessageId: MessageId.make("fork-group:msg"),
             rootNodeId: null,
             activeAttemptId: null,
             status: "completed",
@@ -304,601 +315,34 @@ it.effect("waits for the latest checkpoint after cancelling a queued follow-up",
             requestedAt: now,
             startedAt: now,
             completedAt: now,
-            checkpointId: CheckpointId.make("fork-capture-older-checkpoint"),
+            checkpointId: null,
             contextHandoffId: null,
           },
         },
       ],
     });
-    const send = (id: string, type: "start_immediately" | "queue_after_active") =>
-      orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make(id),
-        threadId: parentId,
-        messageId: MessageId.make(id),
-        text: id,
-        attachments: [],
-        dispatchMode: { type },
-        createdBy: "user",
-        creationSource: "web",
-      });
-    yield* send("fork-capture-latest", "start_immediately");
-    yield* send("fork-capture-follow-up", "queue_after_active");
-    const { runs, nodes } = yield* orchestrator.getThreadProjection(parentId);
-    const latest = runs.find((run) => run.userMessageId === "fork-capture-latest")!;
-    const queued = runs.find((run) => run.userMessageId === "fork-capture-follow-up")!;
-    const captureEffectId = `effect:checkpoint.capture:${latest.id}:${latest.rootNodeId!}`;
-    yield* orchestrator.dispatch({
-      type: "queued-run.cancel",
-      commandId: CommandId.make("fork-capture-cancel"),
-      threadId: parentId,
-      runId: queued.id,
-    });
-    const completed = { ...latest, status: "completed" as const, startedAt: now, completedAt: now };
-    yield* eventSink.writeWithEffects({
-      events: [
-        {
-          id: EventId.make("fork-capture-completed"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: completed,
-        },
-      ],
-      effects: [
-        {
-          id: captureEffectId,
-          commandId: CommandId.make("fork-capture-checkpoint"),
-          threadId: parentId,
-          request: {
-            type: "checkpoint.capture",
-            runId: latest.id,
-            scopeId: nodes.find((node) => node.id === latest.rootNodeId)!.checkpointScopeId!,
-          },
-        },
-      ],
-    });
+    const fork = (name: string) =>
+      orchestrator
+        .dispatch({
+          type: "thread.fork",
+          commandId: CommandId.make(`fork-group:${name}`),
+          sourceThreadId: sourceId,
+          targetThreadId: ThreadId.make(`fork-group-${name}`),
+          sourcePoint: { type: "run", runId },
+          createdBy: "user",
+          creationSource: "web",
+        })
+        .pipe(Effect.as(ThreadId.make(`fork-group-${name}`)));
+    const groupOf = (threadId: ThreadId) =>
+      orchestrator.getThreadShell(threadId).pipe(Effect.map((shell) => shell?.group ?? null));
 
-    const waiting = yield* Deferred.make<string>();
-    const awaitSettled = outbox.awaitSettled;
-    const waitSpy = vi
-      .spyOn(outbox, "awaitSettled")
-      .mockImplementation((effectId) =>
-        Deferred.succeed(waiting, effectId).pipe(Effect.andThen(awaitSettled(effectId))),
-      );
-    yield* Effect.addFinalizer(() => Effect.sync(() => waitSpy.mockRestore()));
-    const readForkSource = orchestrator
-      .getThreadProjection(forkId)
-      .pipe(Effect.map((fork) => fork.contextTransfers[0]?.sourcePoint.runId));
-    const fork = yield* orchestrator
-      .dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-capture-fork"),
-        sourceThreadId: parentId,
-        targetThreadId: forkId,
-        sourcePoint: { type: "latest_stable" },
-        createdBy: "user",
-        creationSource: "web",
-      })
-      .pipe(Effect.forkChild({ startImmediately: true }));
-    assert.equal(
-      yield* Effect.raceFirst(
-        Deferred.await(waiting),
-        Fiber.join(fork).pipe(Effect.andThen(readForkSource)),
-      ),
-      captureEffectId,
-      "Fork chose a source run before the latest checkpoint settled",
-    );
-    yield* eventSink.write({
-      events: [
-        {
-          id: EventId.make("fork-capture-settled"),
-          type: "run.updated",
-          threadId: parentId,
-          runId: latest.id,
-          occurredAt: now,
-          payload: { ...completed, checkpointId: CheckpointId.make("fork-capture-checkpoint") },
-        },
-      ],
-    });
-    const settled = yield* outbox.cancelUnsettled({
-      threadId: parentId,
-      effectTypes: ["checkpoint.capture"],
-      reason: "Checkpoint committed by fixture",
-    });
-    yield* outbox.signalCancellations(settled);
-    yield* Fiber.join(fork);
-    assert.equal(yield* readForkSource, latest.id);
-  }).pipe(Effect.scoped, Effect.provide(forkCases[0]!.layer)),
-);
-
-it.effect(
-  "a fork from the source's latest completed run forks natively without turn-level forks",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const driver = ProviderDriverKind.make("antigravity");
-      const instanceId = ProviderInstanceId.make("antigravity");
-      const modelSelection = { instanceId, model: "test-model" };
-      const sourceThreadId = ThreadId.make("fork-head-source");
-      const targetThreadId = ThreadId.make("fork-head-target");
-      const providerThreadId = ProviderThreadId.make("fork-head-native-thread");
-      const sourceRunId = RunId.make("fork-head-source-run");
-
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("fork-head-create-source"),
-        threadId: sourceThreadId,
-        projectId: ProjectId.make("fork-head-project"),
-        title: "Fork head source",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("fork-head-provider-thread"),
-            type: "provider-thread.updated",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: {
-              id: providerThreadId,
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: null,
-              appThreadId: sourceThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "native-head-source", strength: "strong" },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          {
-            id: EventId.make("fork-head-source-run"),
-            type: "run.created",
-            threadId: sourceThreadId,
-            runId: sourceRunId,
-            occurredAt: now,
-            payload: {
-              id: sourceRunId,
-              threadId: sourceThreadId,
-              ordinal: 1,
-              providerInstanceId: instanceId,
-              modelSelection,
-              providerThreadId,
-              userMessageId: MessageId.make("fork-head-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "completed",
-              queuePosition: null,
-              requestedAt: now,
-              startedAt: now,
-              completedAt: now,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-head-fork"),
-        sourceThreadId,
-        targetThreadId,
-        sourcePoint: { type: "run", runId: sourceRunId },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("fork-head-continue"),
-        threadId: targetThreadId,
-        messageId: MessageId.make("fork-head-continue"),
-        text: "Continue the fork",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-
-      const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      assert.lengthOf(target.contextHandoffs, 0);
-      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "fork-head-native" },
-          ProviderAdapterRegistry.layerFromAdapters([
-            {
-              instanceId: ProviderInstanceId.make("antigravity"),
-              driver: ProviderDriverKind.make("antigravity"),
-              getCapabilities: () =>
-                Effect.succeed({
-                  ...ClaudeProviderCapabilitiesV2,
-                  threads: {
-                    ...ClaudeProviderCapabilitiesV2.threads,
-                    canForkThread: true,
-                    canForkFromTurn: false,
-                  },
-                }),
-              planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-              openSession: () => Effect.die("Execution is paused after dispatch for inspection"),
-            },
-          ]),
-          { runEffectWorker: false },
-        ),
-      ),
-    ),
-);
-
-it.effect(
-  "a fork uses the fork support the source session negotiated, not the adapter's static capabilities",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const driver = ProviderDriverKind.make("antigravity");
-      const instanceId = ProviderInstanceId.make("antigravity");
-      const modelSelection = { instanceId, model: "test-model" };
-      const sourceThreadId = ThreadId.make("fork-negotiated-source");
-      const targetThreadId = ThreadId.make("fork-negotiated-target");
-      const providerThreadId = ProviderThreadId.make("fork-negotiated-native-thread");
-      const sourceRunId = RunId.make("fork-negotiated-source-run");
-      const sessionId = ProviderSessionId.make("fork-negotiated-session");
-
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("fork-negotiated-create-source"),
-        threadId: sourceThreadId,
-        projectId: ProjectId.make("fork-negotiated-project"),
-        title: "Fork negotiated source",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("fork-negotiated-session"),
-            type: "provider-session.attached",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: {
-              id: sessionId,
-              driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd: "/tmp/fork-test",
-              model: null,
-              capabilities: {
-                ...ClaudeProviderCapabilitiesV2,
-                threads: {
-                  ...ClaudeProviderCapabilitiesV2.threads,
-                  canForkThread: true,
-                  canForkFromTurn: false,
-                },
-              },
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-          },
-          {
-            id: EventId.make("fork-negotiated-provider-thread"),
-            type: "provider-thread.updated",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: {
-              id: providerThreadId,
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: sessionId,
-              appThreadId: sourceThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: { driver, nativeId: "native-negotiated-source", strength: "strong" },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 1,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          {
-            id: EventId.make("fork-negotiated-source-run"),
-            type: "run.created",
-            threadId: sourceThreadId,
-            runId: sourceRunId,
-            occurredAt: now,
-            payload: {
-              id: sourceRunId,
-              threadId: sourceThreadId,
-              ordinal: 1,
-              providerInstanceId: instanceId,
-              modelSelection,
-              providerThreadId,
-              userMessageId: MessageId.make("fork-negotiated-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "completed",
-              queuePosition: null,
-              requestedAt: now,
-              startedAt: now,
-              completedAt: now,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-negotiated-fork"),
-        sourceThreadId,
-        targetThreadId,
-        sourcePoint: { type: "run", runId: sourceRunId },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("fork-negotiated-continue"),
-        threadId: targetThreadId,
-        messageId: MessageId.make("fork-negotiated-continue"),
-        text: "Continue the negotiated fork",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-
-      const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      assert.lengthOf(target.contextHandoffs, 0);
-      assert.equal(target.providerThreads[0]?.forkedFrom?.providerThreadId, providerThreadId);
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "fork-negotiated-native" },
-          ProviderAdapterRegistry.layerFromAdapters([
-            {
-              instanceId: ProviderInstanceId.make("antigravity"),
-              driver: ProviderDriverKind.make("antigravity"),
-              getCapabilities: () =>
-                Effect.succeed({
-                  ...ClaudeProviderCapabilitiesV2,
-                  threads: {
-                    ...ClaudeProviderCapabilitiesV2.threads,
-                    canForkThread: false,
-                    canForkFromTurn: false,
-                  },
-                }),
-              planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-              openSession: () => Effect.die("Execution is paused after dispatch for inspection"),
-            },
-          ]),
-          { runEffectWorker: false },
-        ),
-      ),
-    ),
-);
-
-it.effect(
-  "a fork after a later rolled-back run hands off context when the source session cannot truncate",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const eventSink = yield* EventSink.EventSinkV2;
-      const now = yield* DateTime.now;
-      const driver = ProviderDriverKind.make("antigravity");
-      const instanceId = ProviderInstanceId.make("antigravity");
-      const modelSelection = { instanceId, model: "test-model" };
-      const sourceThreadId = ThreadId.make("fork-rolled-back-source");
-      const targetThreadId = ThreadId.make("fork-rolled-back-target");
-      const providerThreadId = ProviderThreadId.make("fork-rolled-back-native-thread");
-      const sourceRunId = RunId.make("fork-rolled-back-source-run");
-      const sessionId = ProviderSessionId.make("fork-rolled-back-session");
-      const rolledBackRunId = RunId.make("fork-rolled-back-later-run");
-
-      yield* orchestrator.dispatch({
-        type: "thread.create",
-        commandId: CommandId.make("fork-rolled-back-create-source"),
-        threadId: sourceThreadId,
-        projectId: ProjectId.make("fork-rolled-back-project"),
-        title: "Fork rolled back source",
-        modelSelection,
-        runtimeMode: "full-access",
-        interactionMode: "default",
-        branch: null,
-        worktreePath: null,
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* eventSink.write({
-        events: [
-          {
-            id: EventId.make("fork-rolled-back-session"),
-            type: "provider-session.attached",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: {
-              id: sessionId,
-              driver,
-              providerInstanceId: instanceId,
-              status: "ready",
-              cwd: "/tmp/fork-test",
-              model: null,
-              capabilities: {
-                ...ClaudeProviderCapabilitiesV2,
-                threads: {
-                  ...ClaudeProviderCapabilitiesV2.threads,
-                  canForkThread: true,
-                  canForkFromTurn: false,
-                },
-                checkpointing: {
-                  ...ClaudeProviderCapabilitiesV2.checkpointing,
-                  providerCanRollbackConversation: false,
-                },
-              },
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-          },
-          {
-            id: EventId.make("fork-rolled-back-provider-thread"),
-            type: "provider-thread.updated",
-            threadId: sourceThreadId,
-            occurredAt: now,
-            payload: {
-              id: providerThreadId,
-              driver,
-              providerInstanceId: instanceId,
-              providerSessionId: sessionId,
-              appThreadId: sourceThreadId,
-              ownerNodeId: null,
-              nativeThreadRef: {
-                driver,
-                nativeId: "native-rolled-back-source",
-                strength: "strong",
-              },
-              nativeConversationHeadRef: null,
-              status: "idle",
-              firstRunOrdinal: 1,
-              lastRunOrdinal: 2,
-              handoffIds: [],
-              forkedFrom: null,
-              createdAt: now,
-              updatedAt: now,
-            },
-          },
-          {
-            id: EventId.make("fork-rolled-back-source-run"),
-            type: "run.created",
-            threadId: sourceThreadId,
-            runId: sourceRunId,
-            occurredAt: now,
-            payload: {
-              id: sourceRunId,
-              threadId: sourceThreadId,
-              ordinal: 1,
-              providerInstanceId: instanceId,
-              modelSelection,
-              providerThreadId,
-              userMessageId: MessageId.make("fork-rolled-back-source-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "completed",
-              queuePosition: null,
-              requestedAt: now,
-              startedAt: now,
-              completedAt: now,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-          {
-            id: EventId.make("fork-rolled-back-later-run"),
-            type: "run.created",
-            threadId: sourceThreadId,
-            runId: rolledBackRunId,
-            occurredAt: now,
-            payload: {
-              id: rolledBackRunId,
-              threadId: sourceThreadId,
-              ordinal: 2,
-              providerInstanceId: instanceId,
-              modelSelection,
-              providerThreadId,
-              userMessageId: MessageId.make("fork-rolled-back-later-message"),
-              rootNodeId: null,
-              activeAttemptId: null,
-              status: "rolled_back",
-              queuePosition: null,
-              requestedAt: now,
-              startedAt: now,
-              completedAt: now,
-              checkpointId: null,
-              contextHandoffId: null,
-            },
-          },
-        ],
-      });
-      yield* orchestrator.dispatch({
-        type: "thread.fork",
-        commandId: CommandId.make("fork-rolled-back-fork"),
-        sourceThreadId,
-        targetThreadId,
-        sourcePoint: { type: "run", runId: sourceRunId },
-        createdBy: "user",
-        creationSource: "web",
-      });
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("fork-rolled-back-continue"),
-        threadId: targetThreadId,
-        messageId: MessageId.make("fork-rolled-back-continue"),
-        text: "Continue after rollback",
-        attachments: [],
-        modelSelection,
-        dispatchMode: { type: "start_immediately" },
-        createdBy: "user",
-        creationSource: "web",
-      });
-
-      const target = yield* orchestrator.getThreadProjection(targetThreadId);
-      assert.equal(target.contextTransfers[0]?.resolution?.strategy, "portable_context");
-      assert.lengthOf(target.contextHandoffs, 1);
-      assert.isNull(target.providerThreads[0]?.forkedFrom);
-    }).pipe(
-      Effect.provide(
-        ProviderReplayHarness.layerWithRegistry(
-          { name: "fork-rolled-back-portable" },
-          ProviderAdapterRegistry.layerFromAdapters([
-            {
-              instanceId: ProviderInstanceId.make("antigravity"),
-              driver: ProviderDriverKind.make("antigravity"),
-              getCapabilities: () =>
-                Effect.succeed({
-                  ...ClaudeProviderCapabilitiesV2,
-                  threads: {
-                    ...ClaudeProviderCapabilitiesV2.threads,
-                    canForkThread: true,
-                    canForkFromTurn: false,
-                  },
-                  checkpointing: {
-                    ...ClaudeProviderCapabilitiesV2.checkpointing,
-                    providerCanRollbackConversation: false,
-                  },
-                }),
-              planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-              openSession: () => Effect.die("Execution is paused after dispatch for inspection"),
-            },
-          ]),
-          { runEffectWorker: false },
-        ),
-      ),
-    ),
-);
+    const first = yield* fork("first");
+    const group = yield* groupOf(sourceId);
+    assert.equal(group?.name, "Fork group parent");
+    assert.deepEqual(yield* groupOf(first), group);
+    // Later forks, and a retry of the first, keep that group.
+    assert.deepEqual(yield* groupOf(yield* fork("second")), group);
+    yield* fork("first");
+    assert.deepEqual(yield* groupOf(sourceId), group);
+  }).pipe(Effect.provide(layer));
+});

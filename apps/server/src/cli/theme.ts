@@ -180,7 +180,7 @@ export class ThemeTargetMissingError extends Schema.TaggedError<ThemeTargetMissi
 
 const envT3Home = Config.String("T3CODE_HOME").pipe(Config.option);
 
-const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
+export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option.Option<string>) {
   // Same precedence as the rest of the CLI: --base-dir, then T3CODE_HOME,
   // then the default home. A provisioning script exporting T3CODE_HOME must
   // not have this one command silently target the default install.
@@ -201,7 +201,7 @@ const resolveThemePaths = Effect.fn(function* (explicitBaseDir: Option.Option<st
  * empty. A permission or I/O error must propagate: reading it as "no settings"
  * would have the caller write a fresh sparse file over settings it never saw.
  */
-const readSettingsObject = Effect.fn(function* (settingsPath: string) {
+export const readSettingsObject = Effect.fn(function* (settingsPath: string) {
   const fs = yield* FileSystem.FileSystem;
   const exists = yield* fs
     .exists(settingsPath)
@@ -230,38 +230,23 @@ const readSettingsObject = Effect.fn(function* (settingsPath: string) {
  */
 const CONCURRENT_WRITE_ATTEMPTS = 5;
 
-const writeDefaultTheme = Effect.fn(function* (input: {
-  readonly settingsPath: string;
-  readonly themeId: string;
-}) {
+/** Rewrites only the keys `update` changes; a running server picks the file up as it is saved. */
+export const updateSettingsFile = Effect.fn(function* (
+  settingsPath: string,
+  update: (settings: Readonly<Record<string, unknown>>) => Record<string, unknown>,
+) {
   const fs = yield* FileSystem.FileSystem;
 
   for (let attempt = 1; ; attempt++) {
-    const { raw, settings } = yield* readSettingsObject(input.settingsPath);
-    const setAt = DateTime.formatIso(yield* DateTime.now);
-    const next =
-      input.themeId.length > 0
-        ? // The timestamp is the set-generation: it lets clients apply a re-set
-          // of the same value they already applied once.
-          { ...settings, defaultTheme: input.themeId, defaultThemeSetAt: setAt }
-        : // Clearing removes the keys rather than storing empty strings, so the
-          // file reads the same as one that never set a theme.
-          Object.fromEntries(
-            Object.entries(settings).filter(
-              ([key]) => key !== "defaultTheme" && key !== "defaultThemeSetAt",
-            ),
-          );
-
-    const contents = yield* encodeSettingsJson(next);
-    const current = yield* fs
-      .readFileString(input.settingsPath)
-      .pipe(Effect.orElseSucceed(() => ""));
+    const { raw, settings } = yield* readSettingsObject(settingsPath);
+    const contents = yield* encodeSettingsJson(update(settings));
+    const current = yield* fs.readFileString(settingsPath).pipe(Effect.orElseSucceed(() => ""));
     if (current !== raw) {
       // Falling through here would overwrite whatever landed in between, which
       // is exactly the loss this loop exists to prevent.
       if (attempt >= CONCURRENT_WRITE_ATTEMPTS) {
         return yield* new ThemeSettingsBusyError({
-          settingsPath: input.settingsPath,
+          settingsPath,
           attempts: CONCURRENT_WRITE_ATTEMPTS,
         });
       }
@@ -269,15 +254,31 @@ const writeDefaultTheme = Effect.fn(function* (input: {
     }
 
     yield* writeFileStringAtomically({
-      filePath: input.settingsPath,
+      filePath: settingsPath,
       contents: `${contents}\n`,
-    }).pipe(
-      Effect.mapError(
-        (cause) => new ThemeSettingsWriteError({ settingsPath: input.settingsPath, cause }),
-      ),
-    );
+    }).pipe(Effect.mapError((cause) => new ThemeSettingsWriteError({ settingsPath, cause })));
     return;
   }
+});
+
+const writeDefaultTheme = Effect.fn(function* (input: {
+  readonly settingsPath: string;
+  readonly themeId: string;
+}) {
+  const setAt = DateTime.formatIso(yield* DateTime.now);
+  yield* updateSettingsFile(input.settingsPath, (settings) =>
+    input.themeId.length > 0
+      ? // The timestamp is the set-generation: it lets clients apply a re-set
+        // of the same value they already applied once.
+        { ...settings, defaultTheme: input.themeId, defaultThemeSetAt: setAt }
+      : // Clearing removes the keys rather than storing empty strings, so the
+        // file reads the same as one that never set a theme.
+        Object.fromEntries(
+          Object.entries(settings).filter(
+            ([key]) => key !== "defaultTheme" && key !== "defaultThemeSetAt",
+          ),
+        ),
+  );
 });
 
 /** Publishes a theme file into the environment's themes directory and returns
@@ -480,7 +481,7 @@ const themeSetCommand = Command.make("set", {
       if (target.length === 0) {
         return yield* new ThemeTargetMissingError();
       }
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
 
       // An existing file publishes; anything path-shaped that does not exist
       // is a mistake to surface, not an id to store; everything else must be
@@ -544,7 +545,7 @@ const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Remove the environment's theme; clients keep what they have."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
       yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
       yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
     }),
@@ -555,7 +556,7 @@ const themeShowCommand = Command.make("show", { baseDir: baseDirFlag }).pipe(
   Command.withDescription("Show the environment's theme and its published themes."),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      const paths = yield* resolveThemePaths(flags.baseDir);
+      const paths = yield* resolveSettingsPaths(flags.baseDir);
       const { settings } = yield* readSettingsObject(paths.settingsPath);
       const defaultTheme =
         typeof settings.defaultTheme === "string" && settings.defaultTheme.length > 0

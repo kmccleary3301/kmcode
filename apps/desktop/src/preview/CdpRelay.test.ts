@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { createCdpRelayConnection, type CdpRelayTarget } from "./CdpRelay.ts";
+import {
+  createCdpRelayConnection,
+  type CdpRelayConnection,
+  type CdpRelayTarget,
+} from "./CdpRelay.ts";
 
 const makeTarget = (
   send: CdpRelayTarget["send"],
@@ -110,6 +114,54 @@ describe("CDP relay", () => {
       { method: "Page.loadEventFired", params: { timestamp: 1 }, sessionId: "t3-preview-page" },
       { method: "Runtime.consoleAPICalled", params: {}, sessionId: "iframe-session" },
     ]);
+  });
+
+  it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
+    let answerFrameTree = () => {};
+    let relay: CdpRelayConnection | undefined;
+    const send = vi.fn<CdpRelayTarget["send"]>((method, _params, _sessionId, received) => {
+      if (method !== "Page.getFrameTree") return Promise.resolve({ method });
+      return new Promise((resolve) => {
+        answerFrameTree = () => {
+          received?.();
+          relay?.event("Page.frameNavigated", { frame: { id: "F" } }, "");
+          resolve({ frameTree: { frame: { id: "F" } } });
+        };
+      });
+    });
+    const written: Array<Record<string, unknown>> = [];
+    relay = makeRelay(makeTarget(send), (raw) => written.push(JSON.parse(raw)));
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach", params: {} }));
+    await settle();
+    const page = (id: number, method: string, params?: Record<string, unknown>) =>
+      relay?.receive(JSON.stringify({ id, method, params, sessionId: "t3-preview-page" }));
+    page(2, "Page.getFrameTree");
+    page(3, "Runtime.enable");
+    page(4, "Inspector.enable");
+    page(5, "Page.addScriptToEvaluateOnNewDocument", { source: "", worldName: "__playwright__" });
+    await settle();
+    // Crash detection stays live; other page commands wait for the snapshot reply.
+    expect(send.mock.calls.map(([method]) => method)).toEqual([
+      "Page.getFrameTree",
+      "Inspector.enable",
+    ]);
+    written.length = 0;
+    answerFrameTree();
+    await settle();
+    expect(written.slice(0, 2)).toEqual([
+      { id: 2, result: { frameTree: { frame: { id: "F" } } }, sessionId: "t3-preview-page" },
+      {
+        method: "Page.frameNavigated",
+        params: { frame: { id: "F" } },
+        sessionId: "t3-preview-page",
+      },
+    ]);
+    expect(send.mock.calls.map(([method]) => method)).toContain("Runtime.enable");
+    expect(send).toHaveBeenCalledWith(
+      "Page.addScriptToEvaluateOnNewDocument",
+      { source: "", worldName: "__playwright__", runImmediately: true },
+      undefined,
+    );
   });
 });
 

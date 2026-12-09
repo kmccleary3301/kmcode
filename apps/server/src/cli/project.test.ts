@@ -17,6 +17,7 @@ import {
   type OrchestrationV2AppThread,
   type ProjectId,
 } from "@t3tools/contracts";
+import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ThreadLiveOverlay from "../orchestration-v2/ThreadLiveOverlay.ts";
 import * as DateTime from "effect/DateTime";
@@ -419,6 +420,35 @@ it.layer(NodeServices.layer)("project deletion with native V2 threads", (it) => 
         assert.deepEqual(yield* readNativeThreadState(baseDir, unrelatedId), unrelatedBefore);
         assert.equal(yield* fs.exists(workspaceRoot), workspace === "present");
         assert.isTrue(yield* fs.exists(otherWorkspace));
+      }),
+  );
+});
+
+it.layer(NodeServices.layer)("project lookup with Windows letter case", (it) => {
+  it.effect.skipIf(HostProcessPlatform.defaultValue() !== "win32")(
+    "rejects adding the same Windows folder with different letter case",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const { baseDir, workspaceRoot, project } = yield* makeProjectLookupFixture();
+        const alternate = NodePath.join(NodePath.dirname(workspaceRoot), "Workspace");
+        assert.isTrue(yield* fs.exists(alternate));
+
+        const duplicate = yield* runCli(["project", "add", alternate, "--base-dir", baseDir]).pipe(
+          Effect.result,
+        );
+
+        assert.equal((yield* readProjects(baseDir)).projects.length, 1);
+        assert.equal(duplicate._tag, "Failure");
+        assert.include(
+          duplicate._tag === "Failure" ? duplicate.failure.message : "",
+          "An active project already exists",
+        );
+        yield* runCli(["project", "rename", alternate, "Renamed", "--base-dir", baseDir]);
+        assert.deepEqual(
+          (yield* readProjects(baseDir)).projects.map(({ id, title }) => ({ id, title })),
+          [{ id: project.id, title: "Renamed" }],
+        );
       }),
   );
 });

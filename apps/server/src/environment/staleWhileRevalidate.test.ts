@@ -219,3 +219,29 @@ it.effect("closing the scope releases a settled read waiting on a refresh", () =
     assert.equal(yield* Fiber.join(waiting), 1);
   }),
 );
+it.effect("settled waits for an expired refresh to replace stale data", () =>
+  Effect.gen(function* () {
+    const calls = yield* Ref.make(0);
+    const release = yield* Deferred.make<void>();
+    const started = yield* Deferred.make<void>();
+    const { read, settled } = yield* makeStaleWhileRevalidate(
+      Effect.gen(function* () {
+        const call = yield* Ref.updateAndGet(calls, (count) => count + 1);
+        if (call > 1) {
+          yield* Deferred.succeed(started, undefined);
+          yield* Deferred.await(release);
+        }
+        return call;
+      }),
+      "60 seconds",
+    );
+
+    assert.equal(yield* read, 1);
+    yield* TestClock.adjust("61 seconds");
+    assert.equal(yield* read, 1);
+    yield* Deferred.await(started);
+    const waiter = yield* settled.pipe(Effect.forkChild);
+    yield* Deferred.succeed(release, undefined);
+    assert.equal(yield* Fiber.join(waiter), 2);
+  }).pipe(Effect.scoped),
+);

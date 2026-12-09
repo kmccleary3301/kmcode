@@ -242,7 +242,9 @@ export function pendingBackgroundTurnItems<Item extends PendingBackgroundWorkTur
  * - Provider-thread roster (Claude SDK background tasks)
  * - Active command_execution / dynamic_tool / subagent turn items
  * - Pull request watches, as monitors: a watch wakes the agent, so the thread
- *   stays working between wakes instead of returning to the inbox. Callers
+ *   stays working between wakes instead of returning to the inbox. Only while
+ *   the pull request is open: once it merges or closes there is nothing left
+ *   to watch, and the watch reactor ends the watch on its next pass. Callers
  *   that pick a run to interrupt leave `pullRequests` out; Stop ends watches
  *   on its own.
  *
@@ -325,7 +327,8 @@ function pullRequestWatchTasks(
   return (pullRequests ?? []).flatMap((link) =>
     link.watch === undefined ||
     link.source === "stack-dismissed" ||
-    link.snapshot?.state === "merged"
+    // An unsynced link was just linked and counts as open.
+    (link.snapshot !== null && link.snapshot.state !== "open")
       ? []
       : [
           {

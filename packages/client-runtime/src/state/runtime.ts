@@ -753,6 +753,7 @@ export function createEnvironmentRpcCommand<
         readonly input: NoInfer<Input>;
       },
       registry: AtomRegistry.AtomRegistry,
+      exit: Exit.Exit<EnvironmentRpcSuccess<TTag>, unknown>,
     ) => Effect.Effect<void, never, R>;
   },
 ) {
@@ -775,7 +776,7 @@ export function createEnvironmentRpcCommand<
             createCommandPermissions(runtime, method).authorize(registry, id, payload),
         }),
         Effect.tap((result) => options.onSuccess?.(target, registry, result) ?? Effect.void),
-        Effect.ensuring(options.onSettled?.(target, registry) ?? Effect.void),
+        Effect.onExit((exit) => options.onSettled?.(target, registry, exit) ?? Effect.void),
       );
     },
   });

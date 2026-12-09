@@ -5,6 +5,7 @@ import {
   filterPullRequestsByInvolvement,
   findScopedProject,
   mergePullRequestLists,
+  samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestEnvironmentSetKey,
   groupPullRequestsByInvolvement,
@@ -1513,6 +1514,27 @@ describe('who "I" am, per server', () => {
 
     expect(merged.truncatedEnvironments).toEqual([ENV_1, ENV_2]);
     expect(Object.keys(merged.nextCursors)).toEqual([ENV_1]);
+  });
+
+  it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
+    const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
+
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/web": "b", "github.com acme/docs": "a" } },
+        asked,
+      ),
+    ).toBe(true);
+    expect(samePullRequestListCursors({ [ENV_1]: { "github.com acme/docs": "a" } }, asked)).toBe(
+      false,
+    );
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "c" } },
+        asked,
+      ),
+    ).toBe(false);
+    expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 });
 

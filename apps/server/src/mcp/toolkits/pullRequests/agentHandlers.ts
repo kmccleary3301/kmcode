@@ -386,17 +386,18 @@ const make = Effect.gen(function* () {
         .pipe(Effect.mapError(agentFailure));
       for (const comment of unplaced()) {
         const side = comment.side ?? "new";
-        const position = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
-        const startPosition =
+        const end = reviewPositionInPatch(diff.patch, comment.path, comment.line, side);
+        const start =
           comment.startLine === undefined
             ? undefined
             : reviewPositionInPatch(diff.patch, comment.path, comment.startLine, side);
-        if (position !== null) lineShown.add(comment);
-        if (position === null || startPosition === null) continue;
+        if (end !== null) lineShown.add(comment);
+        if (end === null || start === null) continue;
         placed.set(comment, {
           path: comment.path,
-          position,
-          ...(startPosition === undefined ? {} : { startPosition }),
+          ...(end.oldPath === undefined ? {} : { oldPath: end.oldPath }),
+          position: end.position,
+          ...(start === undefined ? {} : { startPosition: start.position }),
           body: comment.body,
         });
       }

@@ -193,6 +193,7 @@ const isHeadSha = (head: string, expected: string) => {
 };
 const isPullRequestProviderError = Schema.is(PullRequestProviderError);
 const LIST_CACHE_CAPACITY = 64;
+const EVERY_READ_SCOPE = "all";
 const LIST_STATS_CACHE_CAPACITY = 32;
 const DETAIL_CACHE_CAPACITY = 128;
 const DIFF_CACHE_CAPACITY = 128;
@@ -534,6 +535,17 @@ function isProviderUnusable(error: PullRequestProviderError): boolean {
  * says so in the same words the whole-page state uses, rather than repeating whatever its tool
  * printed — "HTTP 401" names the symptom, not the fix.
  */
+/**
+ * Whether a write may have changed the change request: a host can apply part of a write it then
+ * rejects, while a refusal before any host call carries no provider error.
+ */
+function mayHaveWritten(exit: Exit.Exit<void, PullRequestError>): boolean {
+  if (Exit.isSuccess(exit) || Cause.hasInterrupts(exit.cause)) return true;
+  return Option.exists(Cause.findErrorOption(exit.cause), (error) =>
+    isPullRequestProviderError(error.cause),
+  );
+}
+
 function providerDetail(error: PullRequestProviderError): string {
   if (!isProviderUnusable(error)) return error.detail;
   return (
@@ -1488,8 +1500,9 @@ export const make = Effect.gen(function* () {
                           : `${project.repository} could not be read. ${error.accessHint}`,
                     },
                   ],
-                  truncated: false,
-                  nextCursor: null,
+                  // A continuation keeps its cursor so the next load retries the slice that failed.
+                  truncated: cursor !== undefined,
+                  nextCursor: cursor === undefined ? null : (input.cursors?.[key] ?? null),
                 }),
               ),
             );
@@ -1634,6 +1647,11 @@ export const make = Effect.gen(function* () {
       const batches = (yield* Effect.all(reads, { concurrency: REPOSITORY_CONCURRENCY })).flat();
 
       const nextCursors: Record<string, string> = {};
+      // A repository whose host could not be read this time is retried from where it stopped.
+      for (const { host, cursorKey } of selected) {
+        const cursor = input.cursors?.[cursorKey];
+        if (viewers[host] === undefined && cursor !== undefined) nextCursors[cursorKey] = cursor;
+      }
       for (const batch of batches) {
         if (batch.nextCursor !== null) nextCursors[batch.key] = batch.nextCursor;
       }
@@ -1645,7 +1663,7 @@ export const make = Effect.gen(function* () {
           .flatMap((batch) => batch.entries)
           .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
         errors: [...unreadable, ...batches.flatMap((batch) => batch.errors)],
-        truncated: batches.some((batch) => batch.truncated),
+        truncated: batches.some((batch) => batch.truncated) || Object.keys(nextCursors).length > 0,
         nextCursors,
       };
     });
@@ -2901,6 +2919,7 @@ export const make = Effect.gen(function* () {
   // scope re-entering `refEpochs` after eviction can never mint a key an old entry still has.
   let epochCounter = 0;
   let listingsEpoch = 0;
+  let everyRefEpoch = 0;
   const refEpochs = new Map<string, number>();
   const projectEpochs = new Map<ProjectId, number>();
   let projectEpochFloor = 0;
@@ -2914,6 +2933,7 @@ export const make = Effect.gen(function* () {
     ]);
   const refEpoch = (ref: PullRequestRef) =>
     Math.max(
+      everyRefEpoch,
       projectEpochs.get(ref.projectId) ?? projectEpochFloor,
       refEpochs.get(refScope(ref)) ?? 0,
     );
@@ -3039,6 +3059,7 @@ export const make = Effect.gen(function* () {
       ),
     );
     const payload = yield* readCache.get(key, encodedRead, [
+      EVERY_READ_SCOPE,
       `project:${input.projectId}`,
       refScope(input),
     ]);
@@ -3119,7 +3140,13 @@ export const make = Effect.gen(function* () {
     },
     {
       capacity: LIST_CACHE_CAPACITY,
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_CACHE_TTL : Duration.zero),
+      // A continuation that failed somewhere is retried with the same cursors, so it must read again.
+      timeToLive: (exit, key) =>
+        Exit.isSuccess(exit) &&
+        (exit.value.errors.length === 0 ||
+          (JSON.parse(key) as ReadonlyArray<unknown>).at(-1) === null)
+          ? LIST_CACHE_TTL
+          : Duration.zero,
     },
   );
   const list: PullRequestService["Service"]["list"] = (input) => {
@@ -3703,7 +3730,9 @@ export const make = Effect.gen(function* () {
     } else {
       yield* Cache.invalidateAll(traceCache);
       yield* forgetProviderReads();
+      yield* readCache.invalidate(EVERY_READ_SCOPE);
       listingsEpoch = ++epochCounter;
+      everyRefEpoch = listingsEpoch;
       everyFileRevisionEpoch = ++epochCounter;
       viewersByHost.clear();
       yield* Cache.invalidateAll(viewerFlights);
@@ -3746,16 +3775,20 @@ export const make = Effect.gen(function* () {
         yield* Cache.invalidate(traceCache, refCacheKey(ref));
         yield* readCache.invalidate(refScope(ref)).pipe(
           Effect.andThen(method(input)),
-          Effect.ensuring(Cache.invalidate(traceCache, refCacheKey(ref))),
-          Effect.ensuring(readCache.invalidate(refScope(ref))),
-          Effect.tap(() =>
-            Effect.sync(() => {
-              bumpRefEpoch(ref);
-              listingsEpoch = ++epochCounter;
-            }),
+          Effect.onExit((exit) =>
+            Cache.invalidate(traceCache, refCacheKey(ref)).pipe(
+              Effect.andThen(readCache.invalidate(refScope(ref))),
+              Effect.andThen(
+                Effect.suspend(() => {
+                  if (!mayHaveWritten(exit)) return Effect.void;
+                  bumpRefEpoch(ref);
+                  listingsEpoch = ++epochCounter;
+                  return SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
+                }),
+              ),
+            ),
           ),
         );
-        yield* SubscriptionRef.set(pullRequestRefreshes, listingsEpoch);
       });
   const runActionAndInvalidate: PullRequestService["Service"]["runAction"] = Effect.fn(
     "PullRequestService.runActionAndInvalidate",

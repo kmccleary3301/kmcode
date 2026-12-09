@@ -58,7 +58,17 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 const DEFAULT_MAX_OUTPUT_BYTES = 1_000_000;
 const OUTPUT_TRUNCATED_MARKER = "\n\n[truncated]";
 const VCS_PROCESS_CONCURRENCY = 8;
-const GITHUB_PROCESS_CONCURRENCY = 4;
+// Forge CLIs can take seconds per call; cap them together so git, checkpoints included, keeps slots.
+const NON_GIT_PROCESS_CONCURRENCY = VCS_PROCESS_CONCURRENCY / 2;
+const BACKGROUND_PROCESS_CONCURRENCY = Math.max(1, NON_GIT_PROCESS_CONCURRENCY - 1);
+
+/**
+ * Background non-git calls, such as the pull request sync sweep's, get slots of their own and take
+ * none from foreground reads or git.
+ */
+export const Background = Context.Reference<boolean>("t3/vcs/VcsProcess/Background", {
+  defaultValue: () => false,
+});
 
 export const CHECKPOINT_CAPTURE_OPERATION = "GitVcsDriver.checkpoints.captureCheckpoint";
 
@@ -116,7 +126,8 @@ const isTransientGitExit = (stderr: string) =>
 export const make = Effect.gen(function* () {
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const vcsProcesses = yield* Semaphore.make(VCS_PROCESS_CONCURRENCY);
-  const githubProcesses = yield* Semaphore.make(GITHUB_PROCESS_CONCURRENCY);
+  const nonGitProcesses = yield* Semaphore.make(NON_GIT_PROCESS_CONCURRENCY);
+  const backgroundProcesses = yield* Semaphore.make(BACKGROUND_PROCESS_CONCURRENCY);
 
   const runUnbounded = Effect.fn("VcsProcess.runUnbounded")(function* (input: VcsProcessInput) {
     const baseError = {
@@ -224,7 +235,14 @@ export const make = Effect.gen(function* () {
         }),
       );
     }
-    return yield* input.command === "gh" ? githubProcesses.withPermits(1)(bounded) : bounded;
+    const background = input.command !== "git" && (yield* Background);
+    const shared =
+      input.command === "git"
+        ? bounded
+        : background
+          ? runUnbounded(input)
+          : nonGitProcesses.withPermits(1)(bounded);
+    return yield* background ? backgroundProcesses.withPermits(1)(shared) : shared;
   });
 
   return VcsProcess.of({ run });

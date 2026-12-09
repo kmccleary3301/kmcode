@@ -87,6 +87,7 @@ import {
   type PullRequestListOverride,
   pullRequestOverrideAfterAction,
   reusePullRequestEntries,
+  samePullRequestListCursors,
   settlePullRequestOverrides,
 } from "../components/pullRequest/pullRequestList.logic";
 import {
@@ -1191,6 +1192,14 @@ function PullRequestsRouteView() {
   );
   const canContinue = !showingCarried && Object.keys(nextCursors).length > 0;
   const loadMore = () => {
+    if (
+      canContinue &&
+      regrown.length === 0 &&
+      samePullRequestListCursors(nextCursors, sentCursors)
+    ) {
+      listQuery.refresh(listTargets);
+      return;
+    }
     if (canContinue) {
       setPage({
         key: filterKey,

@@ -14,6 +14,7 @@ import {
 } from "@t3tools/contracts";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -562,6 +563,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
                 ]
               : value.labels.filter((label) => !names.has(label.name)),
           }));
+        }),
+      // The host may have applied part of a change it then rejected.
+      onSettled: (target, registry, exit) =>
+        Effect.sync(() => {
+          if (Exit.isFailure(exit)) registry.refresh(labelCandidates(target));
         }),
     }),
     setThreadResolution: createEnvironmentRpcCommand(runtime, {

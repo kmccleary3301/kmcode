@@ -167,10 +167,14 @@ describe("terminal attach subscriptions", () => {
         const harness = yield* makeEnvironmentQueryHarness(Effect.void);
         const requests = yield* Queue.unbounded<unknown>();
         const subscribe = vi
-          .spyOn(RpcClient, "subscribe")
-          .mockImplementation((tag, input) =>
+          .spyOn(RpcClient, "subscribeDynamicWithInput")
+          .mockImplementation((tag, makeInput) =>
             tag === WS_METHODS.terminalAttach
-              ? Stream.fromEffect(Queue.offer(requests, input)).pipe(Stream.drain)
+              ? Stream.fromEffect(
+                  makeInput(QUERY_RPC_SESSION).pipe(
+                    Effect.tap((input) => Queue.offer(requests, input)),
+                  ),
+                ).pipe(Stream.drain)
               : Stream.empty,
           );
         const registry = AtomRegistry.make();
@@ -714,10 +718,14 @@ describe("environment query lifecycle", () => {
         const attached = yield* Deferred.make<void>();
         const detached = yield* Deferred.make<void>();
         const subscribe = vi
-          .spyOn(RpcClient, "subscribe")
-          .mockImplementation((tag) =>
+          .spyOn(RpcClient, "subscribeDynamicWithInput")
+          .mockImplementation((tag, makeInput) =>
             tag === method
-              ? Stream.fromEffect(Deferred.succeed(attached, undefined)).pipe(
+              ? Stream.fromEffect(
+                  makeInput(QUERY_RPC_SESSION).pipe(
+                    Effect.tap(() => Deferred.succeed(attached, undefined)),
+                  ),
+                ).pipe(
                   Stream.drain,
                   Stream.concat(Stream.never),
                   Stream.ensuring(Deferred.succeed(detached, undefined)),

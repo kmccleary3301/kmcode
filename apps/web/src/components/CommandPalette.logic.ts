@@ -1,11 +1,15 @@
 import {
   foldSearchQuery,
+  projectSearchPathTerm,
   rankSearchGroups,
   scoreSearchTerms,
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
-import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchSubject,
+} from "@t3tools/client-runtime/state/thread-search";
 import type { CommandPaletteLinkedThreads } from "../commandPaletteBus";
 import {
   type EnvironmentId,
@@ -271,7 +275,8 @@ export function buildCommandPaletteProjectMetadata(input: {
 
   for (const project of input.projects) {
     const label = input.locationByEnvironmentId.get(project.environmentId)?.label ?? "Remote";
-    searchTerms.push(project.title, project.workspaceRoot, label);
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    searchTerms.push(project.title, ...(pathTerm ? [pathTerm] : []), label);
     environmentLabels.add(label);
   }
 
@@ -287,13 +292,15 @@ export function buildProjectActionItems(input: {
   renderDescription?: (project: CommandPaletteProject) => ReactNode;
   shortcutCommand?: KeybindingCommand;
 }): CommandPaletteActionItem[] {
-  return input.projects.map((project) => ({
+  return input.projects.map((project) => {
+    const pathTerm = projectSearchPathTerm(project.workspaceRoot);
+    return {
     kind: "action",
     value: `${input.valuePrefix}:${project.environmentId}:${project.id}`,
     searchTerms: [
       project.displayName,
       project.title,
-      project.workspaceRoot,
+      ...(pathTerm ? [pathTerm] : []),
       ...(input.searchTerms?.(project) ?? []),
     ],
     title: project.displayName,
@@ -303,7 +310,8 @@ export function buildProjectActionItems(input: {
     run: async () => {
       await input.runProject(project);
     },
-  }));
+  };
+  });
 }
 
 export type BuildThreadActionItemsThread = Pick<
@@ -320,7 +328,18 @@ export type BuildThreadActionItemsThread = Pick<
   | "title"
   | "worktreePath"
 > &
-  Partial<Pick<SidebarThreadSummary, "latestUserAuthoredMessageAt" | "lastVisitedAt" | "opens">> & {
+  Partial<
+    Pick<
+      SidebarThreadSummary,
+      | "delegatedFrom"
+      | "handoff"
+      | "latestUserAuthoredMessageAt"
+      | "lastVisitedAt"
+      | "opens"
+      | "pinnedAt"
+      | "settledOverride"
+    >
+  > & {
     pullRequests?: SidebarThreadSummary["pullRequests"];
     updatedAt: string;
     latestUserMessageAt?: string | null;
@@ -329,7 +348,7 @@ export type BuildThreadActionItemsThread = Pick<
 export function buildThreadActionItems<TThread extends BuildThreadActionItemsThread>(input: {
   threads: ReadonlyArray<TThread>;
   activeThread?: Pick<Thread, "environmentId" | "id">;
-  projectByKey: ReadonlyMap<string, Pick<Project, "title">>;
+  projectByKey: ReadonlyMap<string, Pick<Project, "title"> & { readonly isScratch?: boolean }>;
   sortOrder: SidebarThreadSortOrder;
   icon: ReactNode;
   renderLeadingContent?: (thread: TThread) => ReactNode;
@@ -340,20 +359,20 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
   limit?: number;
 }): CommandPaletteActionItem[] {
   const sortedThreads = sortThreads(
-    input.threads.filter(
-      (thread) => thread.archivedAt === null && !isSidebarSubagentThread(thread),
-    ),
+    filterSearchableThreads(input.threads).filter((thread) => !isSidebarSubagentThread(thread)),
     input.sortOrder,
   );
   const visibleThreads =
     input.limit === undefined ? sortedThreads : sortedThreads.slice(0, input.limit);
 
   return visibleThreads.map((thread) => {
-    const projectTitle = resolveCommandPaletteProject(
+    const project = resolveCommandPaletteProject(
       input.projectByKey,
       thread.environmentId,
       thread.projectId,
-    )?.title;
+    );
+    const projectTitle = project?.title;
+    const searchableProjectTitle = project?.isScratch ? null : projectTitle;
     const descriptionParts: string[] = [];
 
     if (projectTitle) {
@@ -388,7 +407,7 @@ export function buildThreadActionItems<TThread extends BuildThreadActionItemsThr
             latestUserAuthoredMessageAt: thread.latestUserAuthoredMessageAt ?? null,
             opens: thread.opens ?? null,
           },
-          projectTitle,
+          searchableProjectTitle,
           input.environmentLabelOf?.(thread),
         ),
         title: thread.title,

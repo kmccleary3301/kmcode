@@ -24,7 +24,11 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
 
-import { indexedMessageCondition, unaccentedMessageSearchText } from "./messageSearchIndex.ts";
+import {
+  indexedMessageCondition,
+  searchableThreadCondition,
+  unaccentedMessageSearchText,
+} from "./messageSearchIndex.ts";
 
 // Bound recent index hits and fallback scans before scoring messages in memory.
 const MESSAGE_CANDIDATE_LIMIT = 10_000;
@@ -146,9 +150,24 @@ const ThreadActivityRequest = Schema.Struct({ threadIds: Schema.String });
 const ThreadActivityRow = Schema.Struct({
   threadId: ThreadId,
   latestUserMessageAt: Schema.NullOr(IsoDateTime),
+  hasAnyUserRoleMessage: Schema.Number,
   createdAt: IsoDateTime,
   opens: Schema.NullOr(Schema.String),
+  createdBy: Schema.NullOr(Schema.String),
+  settledOverride: Schema.NullOr(Schema.String),
+  pinnedAt: Schema.NullOr(Schema.String),
 });
+
+const isUntouchedAutomated = (
+  createdBy: string | null | undefined,
+  latestUserMessageAt: string | null,
+  hasAnyUserRoleMessage: number,
+  opens: ThreadSearchSubject["opens"],
+): boolean =>
+  latestUserMessageAt === null &&
+  opens === null &&
+  ((createdBy !== null && createdBy !== undefined && createdBy !== "user") ||
+    hasAnyUserRoleMessage > 0);
 
 /**
  * `text` from `start` to `end` without the bold and code marks a thread hides. Stars that are
@@ -334,10 +353,8 @@ export const make = Effect.gen(function* () {
                 INNER JOIN projection_projects AS candidate_projects
                   ON candidate_projects.project_id = candidate_threads.project_id
                 WHERE orchestration_v2_message_search MATCH ${ftsMatch}
-                  AND candidate_threads.deleted_at IS NULL
-                  AND candidate_threads.archived_at IS NULL
+                  AND ${searchableThreadCondition(sql, "candidate_threads")}
                   AND candidate_projects.deleted_at IS NULL
-                  AND json_extract(candidate_threads.payload_json, '$.lineage.sideChat') IS NOT 1
                   AND candidate_messages.message_id NOT LIKE 'async-answer:%'
                   AND ${indexedMessageCondition(sql, "candidate_messages")}
                 ORDER BY orchestration_v2_message_search.rowid DESC
@@ -358,10 +375,8 @@ export const make = Effect.gen(function* () {
           ON threads.thread_id = messages.thread_id
         INNER JOIN projection_projects AS projects
           ON projects.project_id = threads.project_id
-        WHERE threads.deleted_at IS NULL
-          AND threads.archived_at IS NULL
+        WHERE ${searchableThreadCondition(sql, "threads")}
           AND projects.deleted_at IS NULL
-          AND json_extract(threads.payload_json, '$.lineage.sideChat') IS NOT 1
           AND messages.message_id NOT LIKE 'async-answer:%'
           AND ${indexedMessageCondition(sql, "messages")}
           AND ${messageFilter}
@@ -382,11 +397,21 @@ export const make = Effect.gen(function* () {
           WHERE user_messages.thread_id = threads.thread_id
             AND user_messages.role = 'user'
             AND COALESCE(json_extract(user_messages.payload_json, '$.createdBy'), 'user') = 'user'
+            AND json_extract(user_messages.payload_json, '$.scheduledTaskId') IS NULL
           ORDER BY user_messages.updated_at DESC, user_messages.message_id DESC
           LIMIT 1
         ) AS "latestUserMessageAt",
+        EXISTS (
+          SELECT 1
+          FROM orchestration_v2_projection_messages AS user_messages
+          WHERE user_messages.thread_id = threads.thread_id
+            AND user_messages.role = 'user'
+        ) AS "hasAnyUserRoleMessage",
         threads.created_at AS "createdAt",
-        json_extract(threads.payload_json, '$.opens') AS opens
+        json_extract(threads.payload_json, '$.opens') AS opens,
+        json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
+        json_extract(threads.payload_json, '$.settledOverride') AS "settledOverride",
+        json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt"
       FROM orchestration_v2_projection_threads AS threads
       WHERE threads.thread_id IN (SELECT value FROM json_each(${threadIds}))
     `,
@@ -480,15 +505,25 @@ export const make = Effect.gen(function* () {
       const subjects = new Map<ThreadId, ThreadSearchSubject>();
       for (const row of activityRows) {
         const activityAt = Date.parse(row.latestUserMessageAt ?? row.createdAt);
+        const opens = row.opens === null ? null : Option.getOrNull(decodeThreadOpens(row.opens));
         subjects.set(row.threadId, {
           title: "",
           activityAt: Number.isFinite(activityAt) ? activityAt : null,
-          opens: row.opens === null ? null : Option.getOrNull(decodeThreadOpens(row.opens)),
+          opens,
+          untouchedAutomated: isUntouchedAutomated(
+            row.createdBy,
+            row.latestUserMessageAt,
+            row.hasAnyUserRoleMessage,
+            opens,
+          ),
+          settled: row.settledOverride === "settled",
+          pinned: row.pinnedAt !== null,
         });
       }
       const ranked = rankMessageMatches(
         [...best.values()].map((hit) => ({
           ...hit,
+          source: hit.row.source,
           hits: hitCounts.get(hit.row.threadId) ?? 1,
           messageCreatedAt: hit.row.messageCreatedAt,
         })),

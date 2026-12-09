@@ -97,6 +97,7 @@ import Migration0079 from "./Migrations/079_WaitingLinkRequestIndex.ts";
 import Migration0080 from "./Migrations/080_PeerLinkReachabilityErrors.ts";
 import Migration0081 from "./Migrations/081_ForkHistoryMembership.ts";
 import Migration0082 from "./Migrations/082_RuntimeRecoveryCandidateIndexes.ts";
+import Migration0430 from "./Migrations/430_CleanMessageSearchIndex.ts";
 
 /**
  * Migration loader with all migrations defined inline.
@@ -193,6 +194,7 @@ export const migrationEntries = [
   [80, "PeerLinkReachabilityErrors", Migration0080],
   [81, "ForkHistoryMembership", Migration0081],
   [82, "RuntimeRecoveryCandidateIndexes", Migration0082],
+  [430, "CleanMessageSearchIndex", Migration0430],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

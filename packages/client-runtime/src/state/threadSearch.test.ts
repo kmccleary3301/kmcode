@@ -10,6 +10,7 @@ import { expect, it } from "vite-plus/test";
 
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   createThreadSearchResultsAtomFamily,
   makeThreadSearchKey,
   nextShownOrder,
@@ -233,4 +234,54 @@ it("dedupes repeated opens of the open thread but sends a switch back within ten
   releaseThreadOpen(envA, "thread-open");
   expect(claimThreadOpen(envA, "thread-open", 9 * minute + 2_000)).toBe(true);
   expect(claimThreadOpen(envA, "thread-open", 20 * minute)).toBe(true);
+});
+
+it("filters out archived, subagent, delegated, side-chat, workflow-step, and departed threads", () => {
+  const baseLineage = {
+    rootThreadId: ThreadId.make("root"),
+    parentThreadId: null,
+    depth: 0,
+    relationshipToParent: null,
+    origin: "user" as const,
+  };
+  const kept = filterSearchableThreads([
+    { id: "top", archivedAt: null, lineage: baseLineage, delegatedFrom: null, handoff: null },
+    { id: "archived", archivedAt: "2026-01-01T00:00:00.000Z", lineage: baseLineage, delegatedFrom: null, handoff: null },
+    { id: "sub", archivedAt: null, lineage: { ...baseLineage, relationshipToParent: "subagent" as const }, delegatedFrom: null, handoff: null },
+    { id: "side", archivedAt: null, lineage: { ...baseLineage, sideChat: true }, delegatedFrom: null, handoff: null },
+    { id: "wf", archivedAt: null, lineage: { ...baseLineage, workflowStep: true }, delegatedFrom: null, handoff: null },
+    {
+      id: "del",
+      archivedAt: null,
+      lineage: baseLineage,
+      delegatedFrom: { environmentId: envB, threadId: ThreadId.make("parent"), taskId: "t-1" },
+      handoff: null,
+    },
+    {
+      id: "dep",
+      archivedAt: null,
+      lineage: baseLineage,
+      delegatedFrom: null,
+      handoff: {
+        state: "departed" as const,
+        peerEnvironmentId: envB,
+        peerThreadId: ThreadId.make("dest"),
+        peerProjectId: "proj-1" as never,
+        updatedAt: "2026-01-01T00:00:00.000Z" as never,
+      },
+    },
+  ]);
+  expect(kept.map((item) => item.id)).toEqual(["top"]);
+});
+
+it("re-ranks freely while unlocked and locks once locked is true", () => {
+  const fast = ["a0", "a1"];
+  const first = nextShownOrder(null, "rust", fast, 10, { locked: false });
+  const unlocked = nextShownOrder(first, "rust", ["b0", "a0", "a1"], 10, { locked: false });
+  expect(unlocked.keys).toEqual(["b0", "a0", "a1"]);
+  // Same order while unlocked reuses the previous object.
+  expect(nextShownOrder(unlocked, "rust", ["b0", "a0", "a1"], 10, { locked: false })).toBe(unlocked);
+  // Once locked, newly arrived higher-ranked items append below already shown ones.
+  const locked = nextShownOrder(unlocked, "rust", ["c0", "b0", "a0", "a1"], 10, { locked: true });
+  expect(locked.keys.slice(0, locked.shown)).toEqual(["b0", "a0", "a1", "c0"]);
 });

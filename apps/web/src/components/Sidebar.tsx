@@ -39,6 +39,7 @@ import {
   sortSettledThreads,
 } from "@t3tools/client-runtime/state/thread-sort";
 import {
+  filterSearchableThreads,
   threadSearchMatchKey,
   type EnvironmentThreadSearchMatch,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -3064,14 +3065,18 @@ export default function Sidebar() {
       new Map(threadSearch.matches.map((match) => [threadSearchMatchKey(match), match] as const)),
     [threadSearch.matches],
   );
+  const searchCandidates = useMemo(
+    () => (isSearchingThreads ? filterSearchableThreads(searchableThreads) : searchableThreads),
+    [isSearchingThreads, searchableThreads],
+  );
   const threadSearchResults = useMemo(
     () =>
       searchSidebarThreads(
-        searchableThreads,
+        searchCandidates,
         threadSearchQuery,
         new Set(threadSearchMatchByKey.keys()),
       ),
-    [searchableThreads, threadSearchQuery, threadSearchMatchByKey],
+    [searchCandidates, threadSearchQuery, threadSearchMatchByKey],
   );
   const threadSearchResultOrderKey = threadSearchResults
     .map((thread) => scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)))

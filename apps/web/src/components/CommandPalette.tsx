@@ -4,6 +4,7 @@ import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-r
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   foldSearchQuery,
+  projectSearchPathTerm,
   PALETTE_MESSAGE_LIMIT,
   pickedQuery,
   rankMessageMatches,
@@ -29,6 +30,7 @@ import {
 import { connectionStatusText } from "@t3tools/client-runtime/connection";
 import {
   claimThreadOpen,
+  filterSearchableThreads,
   nextShownOrder,
   type ShownOrder,
 } from "@t3tools/client-runtime/state/thread-search";
@@ -740,6 +742,7 @@ function OpenCommandPaletteDialog(props: {
   const [shownMessageOrder, setShownMessageOrder] = useState<ShownOrder | null>(null);
   const isActionsOnly = deferredQuery.startsWith(">");
   const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const [interactedSearchQuery, setInteractedSearchQuery] = useState<string | null>(null);
   const resultListRef = useRef<LegendListRef | null>(null);
   // Typing or entering a submenu clears the highlight. Base UI keeps its own on the
   // first row, but the palette shows none until the user navigates, and the first
@@ -833,7 +836,9 @@ function OpenCommandPaletteDialog(props: {
     }
   }, [activeThreadReferenceCopyTarget]);
   const projectOrder = useUiStateStore((store) => store.projectOrder);
-  const threads = useThreadShells();
+  // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
+  const allThreadShells = useThreadShells();
+  const threads = useMemo(() => filterSearchableThreads(allThreadShells), [allThreadShells]);
   const [appearanceSnapshot, setAppearanceSnapshot] = useState<AppearanceSnapshot | null>(null);
   useEffect(() => {
     let active = true;
@@ -977,6 +982,15 @@ function OpenCommandPaletteDialog(props: {
     [environments],
   );
   const threadSearchQuery = currentView === null && !isActionsOnly ? deferredQuery : "";
+  const [previousThreadSearchQuery, setPreviousThreadSearchQuery] = useState(threadSearchQuery);
+  if (previousThreadSearchQuery !== threadSearchQuery) {
+    setPreviousThreadSearchQuery(threadSearchQuery);
+    if (interactedSearchQuery !== null) {
+      setInteractedSearchQuery(null);
+    }
+  }
+  const hasInteractedWithResults =
+    threadSearchQuery.length > 0 && interactedSearchQuery === threadSearchQuery;
   const threadSearch = useThreadSearch(environmentIds, threadSearchQuery);
   const [browseGeneration, setBrowseGeneration] = useState(0);
   const browseNavigationRef = useRef<ReturnType<typeof createBrowseNavigationCoordinator> | null>(
@@ -1450,8 +1464,10 @@ function OpenCommandPaletteDialog(props: {
           const group = projectGroupByTargetKey.get(`${project.environmentId}:${project.id}`);
           const location = projectEnvironmentLocationById.get(project.environmentId);
           return [
-            ...(group?.memberProjects.flatMap((member) => [member.title, member.workspaceRoot]) ??
-              []),
+            ...(group?.memberProjects.flatMap((member) => {
+              const pathTerm = projectSearchPathTerm(member.workspaceRoot);
+              return pathTerm ? [member.title, pathTerm] : [member.title];
+            }) ?? []),
             ...(location ? [location.label] : []),
           ];
         },
@@ -1662,6 +1678,7 @@ function OpenCommandPaletteDialog(props: {
     threadSearch.query,
     rankedMessageItems.map((item) => item.value),
     PALETTE_MESSAGE_LIMIT,
+    { locked: hasInteractedWithResults || threadSearch.isSettled },
   );
   if (nextMessageOrder !== shownMessageOrder) setShownMessageOrder(nextMessageOrder);
   const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));
@@ -3390,6 +3407,9 @@ function OpenCommandPaletteDialog(props: {
       event.preventDefault();
       highlightClearedRef.current = false;
       setHighlightedItemValue(firstItemValue);
+      if (threadSearchQuery.length > 0) {
+        setInteractedSearchQuery(threadSearchQuery);
+      }
       scrollCommandPaletteRowIntoView(
         resultListRef.current,
         resultRows.rowIndexByItemIndex[0] ?? 0,
@@ -3727,6 +3747,12 @@ function OpenCommandPaletteDialog(props: {
         if (eventDetails.reason === "none" && highlightClearedRef.current) return;
         highlightClearedRef.current = false;
         setHighlightedItemValue(typeof value === "string" ? value : null);
+        if (
+          (eventDetails.reason === "keyboard" || eventDetails.reason === "pointer") &&
+          threadSearchQuery.length > 0
+        ) {
+          setInteractedSearchQuery(threadSearchQuery);
+        }
         const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
         if (eventDetails.reason === "keyboard" && rowIndex !== undefined) {
           scrollCommandPaletteRowIntoView(resultListRef.current, rowIndex);

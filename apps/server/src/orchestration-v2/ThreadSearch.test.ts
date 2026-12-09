@@ -800,3 +800,133 @@ it.layer(layerTest)("ThreadSearch Unicode narrowing", (it) => {
       }),
   );
 });
+
+it.layer(layerTest)("ThreadSearch exclusion and ranking", (it) => {
+  it.effect(
+    "excludes remote delegates, workflow steps, departed copies, and updates FTS5 on archive/unarchive",
+    () =>
+      Effect.gen(function* () {
+        const search = yield* ThreadSearch.ThreadSearch;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const project = ProjectId.make("project-clean");
+        yield* createProject(project);
+
+        const keep = ThreadId.make("keep-thread");
+        const delegated = ThreadId.make("delegated-thread");
+        const workflowStep = ThreadId.make("workflow-step-thread");
+        const departed = ThreadId.make("departed-thread");
+        const archivedToggle = ThreadId.make("archived-toggle-thread");
+
+        yield* Effect.forEach(
+          [
+            thread(keep, project),
+            message(keep, "m-keep", "user", "unique falconry keyword"),
+            thread(delegated, project),
+            message(delegated, "m-del", "user", "unique falconry keyword"),
+            thread(workflowStep, project),
+            message(workflowStep, "m-wf", "user", "unique falconry keyword"),
+            thread(departed, project),
+            message(departed, "m-dep", "user", "unique falconry keyword"),
+            thread(archivedToggle, project),
+            message(archivedToggle, "m-arch", "user", "unique falconry keyword"),
+          ],
+          projections.apply,
+          { discard: true },
+        );
+
+        // Mark threads via projection_threads updates (exercising thread_exclude trigger)
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.delegatedFrom', json('{"environmentId":"env-other","threadId":"caller","taskId":"t1"}'))
+          WHERE thread_id = ${delegated}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.lineage.workflowStep', json('true'))
+          WHERE thread_id = ${workflowStep}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET payload_json = json_set(payload_json, '$.handoff', json('{"state":"departed","peerEnvironmentId":"env-other","peerThreadId":"t-remote","peerProjectId":"p-remote","updatedAt":"2026-09-27T00:00:00.000Z"}'))
+          WHERE thread_id = ${departed}
+        `;
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET archived_at = '2026-09-27T00:05:00.000Z'
+          WHERE thread_id = ${archivedToggle}
+        `;
+
+        // FTS5 index should only retain the top-level kept thread
+        const indexedRows = yield* sql`
+          SELECT m.thread_id AS threadId
+          FROM orchestration_v2_message_search s
+          INNER JOIN orchestration_v2_projection_messages m ON m.rowid = s.rowid
+          WHERE orchestration_v2_message_search MATCH '"falconry"'
+        `;
+        assert.deepStrictEqual(
+          indexedRows.map((row) => row.threadId),
+          [keep],
+        );
+
+        const activeResult = yield* search.search({ query: "falconry" });
+        assert.deepStrictEqual(
+          activeResult.matches.map((m) => m.threadId),
+          [keep],
+        );
+
+        // Unarchiving restores the thread into FTS5 via thread_include trigger
+        yield* sql`
+          UPDATE orchestration_v2_projection_threads
+          SET archived_at = NULL
+          WHERE thread_id = ${archivedToggle}
+        `;
+        const restoredResult = yield* search.search({ query: "falconry" });
+        assert.sameMembers(
+          restoredResult.matches.map((m) => m.threadId),
+          [keep, archivedToggle],
+        );
+      }),
+  );
+
+  it.effect("ranks user-authored matches above assistant mentions and demotes untouched scheduled runs", () =>
+    Effect.gen(function* () {
+      const search = yield* ThreadSearch.ThreadSearch;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const project = ProjectId.make("project-rank");
+      yield* createProject(project);
+
+      const userAsked = ThreadId.make("user-asked-thread");
+      const assistantVerbose = ThreadId.make("assistant-verbose-thread");
+      const scheduledRun = ThreadId.make("scheduled-run-thread");
+
+      yield* Effect.forEach(
+        [
+          thread(userAsked, project),
+          message(userAsked, "m-u1", "user", "explain nebulous routing", { minute: 1 }),
+          thread(assistantVerbose, project),
+          message(assistantVerbose, "m-a1", "user", "start tour", { minute: 1 }),
+          message(assistantVerbose, "m-a2", "assistant", "nebulous design notes", { minute: 2 }),
+          message(assistantVerbose, "m-a3", "assistant", "more nebulous details", { minute: 3 }),
+          thread(scheduledRun, project),
+          message(scheduledRun, "m-s1", "user", "nightly nebulous digest", { minute: 10 }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+
+      yield* sql`
+        UPDATE orchestration_v2_projection_messages
+        SET payload_json = json_set(payload_json, '$.scheduledTaskId', 'sched-1')
+        WHERE message_id = 'm-s1'
+      `;
+
+      const result = yield* search.search({ query: "nebulous" });
+      assert.deepStrictEqual(
+        result.matches.map((m) => m.threadId),
+        [userAsked, assistantVerbose, scheduledRun],
+      );
+    }),
+  );
+});

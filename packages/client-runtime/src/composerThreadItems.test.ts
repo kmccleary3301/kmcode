@@ -47,4 +47,51 @@ describe("matchComposerThreadItems", () => {
     expect(items.map((item) => item.thread.threadId)).toEqual(["new", "old"]);
     expect(items[0]).toMatchObject({ type: "thread", label: "Login redesign" });
   });
+
+  it("excludes subagents, remote delegates, workflow steps, and departed handoffs", () => {
+    const items = matchComposerThreadItems({
+      shells: [
+        shell("top", "Login top-level"),
+        shell("sub", "Login subagent", {
+          lineage: {
+            rootThreadId: ThreadId.make("top"),
+            parentThreadId: ThreadId.make("top"),
+            depth: 1,
+            relationshipToParent: "subagent",
+            origin: "provider_subagent",
+          },
+        }),
+        shell("wf", "Login workflow", {
+          lineage: {
+            rootThreadId: ThreadId.make("top"),
+            parentThreadId: ThreadId.make("top"),
+            depth: 1,
+            relationshipToParent: "child",
+            origin: "user",
+            workflowStep: true,
+          },
+        }),
+        shell("del", "Login delegated", {
+          delegatedFrom: {
+            environmentId: otherEnv,
+            threadId: ThreadId.make("caller"),
+            taskId: "task-1",
+          },
+        }),
+        shell("dep", "Login departed", {
+          handoff: {
+            state: "departed",
+            peerEnvironmentId: otherEnv,
+            peerThreadId: ThreadId.make("remote"),
+            peerProjectId: "p-1" as never,
+            updatedAt: "2026-01-01T00:00:00.000Z" as never,
+          },
+        }),
+      ],
+      environmentId: env,
+      excludeThreadId: null,
+      query: "login",
+    });
+    expect(items.map((item) => item.thread.threadId)).toEqual(["top"]);
+  });
 });

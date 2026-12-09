@@ -2,12 +2,17 @@ import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contract
 
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
 
+import type { EnvironmentThreadShell } from "./state/models.ts";
+
 export interface ComposerThreadCandidate {
   readonly environmentId: EnvironmentId;
   readonly id: ThreadId;
   readonly title: string;
   readonly updatedAt: string;
   readonly archivedAt: string | null;
+  readonly lineage?: EnvironmentThreadShell["lineage"] | undefined;
+  readonly delegatedFrom?: EnvironmentThreadShell["delegatedFrom"] | undefined;
+  readonly handoff?: EnvironmentThreadShell["handoff"] | undefined;
 }
 
 export interface ComposerThreadItem {
@@ -37,6 +42,13 @@ export function matchComposerThreadItems(input: {
         shell.environmentId === input.environmentId &&
         shell.id !== input.excludeThreadId &&
         shell.archivedAt === null &&
+        shell.handoff?.state !== "departed" &&
+        shell.delegatedFrom == null &&
+        (shell.lineage === undefined ||
+          (shell.lineage.relationshipToParent !== "subagent" &&
+            shell.lineage.workflowStep !== true &&
+            (shell.lineage.sideChat !== true ||
+              shell.lineage.parentThreadId === input.excludeThreadId))) &&
         shell.title.toLowerCase().includes(query),
     )
     .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))

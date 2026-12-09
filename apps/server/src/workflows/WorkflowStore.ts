@@ -113,6 +113,44 @@ export const jsonText = Schema.encodeSync(jsonString);
 export const jsonValue = Schema.decodeUnknownSync(jsonString);
 export const jsonValueEffect = Schema.decodeUnknownEffect(jsonString);
 export const subjectOf = Schema.decodeUnknownSync(Schema.fromJsonString(WorkflowRunSubject));
+
+// A list shows a run's result as one line, so a larger one is sent as that line alone.
+const LISTED_RESULT_BYTES = 2_000;
+const LISTED_LINE_KEPT = 300;
+const splitsSurrogatePair = (text: string, index: number) =>
+  index > 0 &&
+  index < text.length &&
+  text.charCodeAt(index - 1) >= 0xd800 &&
+  text.charCodeAt(index - 1) <= 0xdbff &&
+  text.charCodeAt(index) >= 0xdc00 &&
+  text.charCodeAt(index) <= 0xdfff;
+const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
+  const [firstLine = ""] = text.trim().split(/\r\n|\r|\n/, 1);
+  const line = firstLine.trim();
+  if (line.length <= kept) return line;
+  // One short of `kept`, so the ellipsis keeps it within.
+  const end = splitsSurrogatePair(line, kept - 1) ? kept - 2 : kept - 1;
+  return `${line.slice(0, end)}…`;
+};
+const shortenResult = (result: Schema.Json): Schema.Json => {
+  if (typeof result === "string") return listedLine(result);
+  if (Array.isArray(result)) return listedLine(jsonText(result));
+  if (result === null || typeof result !== "object") return result;
+  const first = Object.entries(result)[0];
+  if (first === undefined) return result;
+  const [label, value] = first;
+  const text = typeof value === "string" ? value : jsonText(value);
+  // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
+  const room = LISTED_LINE_KEPT - label.length - 2;
+  return /[\r\n]/.test(label) || room <= 0
+    ? listedLine(`${label}: ${text}`)
+    : { [label]: listedLine(text, room) };
+};
+const resultPreviewJson = (json: string | null) =>
+  json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES
+    ? null
+    : jsonText(shortenResult(jsonValue(json)));
+
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 const addressText = (address: SignalAddress) =>
   jsonText(
@@ -141,9 +179,14 @@ export class WorkflowStore extends Context.Service<
       readonly status?: WorkflowRunStatus;
       readonly tag?: string;
       readonly subject?: string;
+      readonly before?: string;
       readonly limit?: number;
+      readonly result?: "preview";
     }) => Effect.Effect<ReadonlyArray<RunRow>>;
-    readonly children: (parentRunId: string) => Effect.Effect<ReadonlyArray<RunRow>>;
+    readonly children: (
+      parentRunId: string,
+      result?: "preview",
+    ) => Effect.Effect<ReadonlyArray<RunRow>>;
     readonly unfinished: Effect.Effect<ReadonlyArray<RunRow>>;
     readonly step: (runId: string, name: string) => Effect.Effect<StepRow | undefined>;
     readonly steps: (runId: string) => Effect.Effect<ReadonlyArray<StepRow>>;
@@ -238,6 +281,35 @@ export const make = Effect.gen(function* () {
   const publish = (runId: string) => PubSub.publish(changes, runId).pipe(Effect.asVoid);
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(publish(runId)), Effect.asVoid);
+  const runColumns = sql`run_id, workflow, version, engine_tag, idempotency_key, title, status, detail, pauses, started_at, updated_at, ended_at, input_json, parent_run_id, parent_wait, held, tags_json, subject_kind, subject_key, subject_url, subject_json`;
+  const summaryColumns = sql`${runColumns}, result_json`;
+  const previewColumns = sql`${runColumns}, COALESCE(
+    (SELECT preview_json FROM workflow_run_result_previews WHERE run_id = workflow_runs.run_id),
+    result_json
+  ) AS result_json`;
+  // Fill in previews for older results as they are listed, so upgrading never scans the history.
+  const cacheResultPreviews = Effect.fn("WorkflowStore.cacheResultPreviews")(function* (
+    rows: ReadonlyArray<RunRow>,
+  ) {
+    const missing: Array<[runId: string, preview: string]> = [];
+    const listed = rows.map((row) => {
+      const preview = resultPreviewJson(row.result_json);
+      if (preview === null) return row;
+      missing.push([row.run_id, preview]);
+      return { ...row, result_json: preview };
+    });
+    if (missing.length > 0) {
+      yield* sql`
+        INSERT INTO workflow_run_result_previews (run_id, preview_json)
+        SELECT run.run_id, entry.value ->> 1
+        FROM json_each(${jsonText(missing)}) AS entry
+        JOIN workflow_runs AS run ON run.run_id = entry.value ->> 0
+        WHERE run.ended_at IS NOT NULL
+        ON CONFLICT (run_id) DO NOTHING
+      `.pipe(Effect.orDie);
+    }
+    return listed;
+  });
   const run = (runId: string) =>
     sql<RunRow>`SELECT * FROM workflow_runs WHERE run_id = ${runId}`.pipe(
       Effect.map((rows) => rows[0]),
@@ -283,6 +355,17 @@ export const make = Effect.gen(function* () {
       ),
     runs: (filter) =>
       Effect.gen(function* () {
+        const columns = filter?.result === "preview" ? previewColumns : summaryColumns;
+        const skipFilter =
+          filter?.status === "skipped"
+            ? sql``
+            : sql`AND NOT (status = 'skipped' AND parent_run_id IS NULL)`;
+        const beforeFilter =
+          filter?.before === undefined
+            ? sql``
+            : sql`AND (workflow_runs.started_at, workflow_runs.rowid) < (
+                SELECT b.started_at, b.rowid FROM workflow_runs b WHERE b.run_id = ${filter.before}
+              )`;
         const where = sql`
           WHERE (${filter?.workflow ?? null} IS NULL OR workflow = ${filter?.workflow ?? null})
             AND (${filter?.status ?? null} IS NULL OR status = ${filter?.status ?? null})
@@ -299,20 +382,25 @@ export const make = Effect.gen(function* () {
                   AND (key = ${filter?.subject ?? null} OR url = ${filter?.subject ?? null})
               )
             )
-            AND NOT (status = 'skipped' AND parent_run_id IS NULL)
+            ${skipFilter}
+            ${beforeFilter}
         `;
         const rows = yield* sql<RunRow>`
-          SELECT * FROM workflow_runs ${where}
-          ORDER BY started_at DESC LIMIT ${filter?.limit ?? 500}
+          SELECT ${columns} FROM workflow_runs ${where}
+          ORDER BY started_at DESC, rowid DESC LIMIT ${filter?.limit ?? 500}
         `.pipe(Effect.orDie);
-        return rows;
+        return filter?.result === "preview" ? yield* cacheResultPreviews(rows) : rows;
       }),
-    children: (parentRunId) =>
-      sql<RunRow>`
-        SELECT * FROM workflow_runs
-        WHERE parent_run_id = ${parentRunId}
-        ORDER BY started_at DESC
-      `.pipe(Effect.orDie),
+    children: (parentRunId, result) =>
+      Effect.gen(function* () {
+        const columns = result === "preview" ? previewColumns : summaryColumns;
+        const rows = yield* sql<RunRow>`
+          SELECT ${columns} FROM workflow_runs
+          WHERE parent_run_id = ${parentRunId}
+          ORDER BY started_at DESC, rowid DESC
+        `.pipe(Effect.orDie);
+        return result === "preview" ? yield* cacheResultPreviews(rows) : rows;
+      }),
     unfinished:
       sql<RunRow>`SELECT * FROM workflow_runs WHERE ended_at IS NULL ORDER BY started_at`.pipe(
         Effect.orDie,
@@ -427,10 +515,23 @@ export const make = Effect.gen(function* () {
     runEnded: (runId, status, detail, result) =>
       Effect.gen(function* () {
         const at = yield* now;
+        const resultJson = jsonText(result);
+        const preview = resultPreviewJson(resultJson);
         yield* sql
           .withTransaction(
             Effect.gen(function* () {
-              yield* sql`UPDATE workflow_runs SET status = ${status}, detail = ${detail}, result_json = ${jsonText(result)}, pauses = 0, updated_at = ${at}, ended_at = ${at} WHERE run_id = ${runId} AND ended_at IS NULL`;
+              const rows = yield* sql`
+                UPDATE workflow_runs SET status = ${status}, detail = ${detail}, result_json = ${resultJson}, pauses = 0, updated_at = ${at}, ended_at = ${at}
+                WHERE run_id = ${runId} AND ended_at IS NULL
+                RETURNING run_id
+              `;
+              if (rows.length > 0 && preview !== null) {
+                yield* sql`
+                  INSERT INTO workflow_run_result_previews (run_id, preview_json)
+                  VALUES (${runId}, ${preview})
+                  ON CONFLICT (run_id) DO UPDATE SET preview_json = excluded.preview_json
+                `;
+              }
               yield* sql`DELETE FROM workflow_waits WHERE run_id = ${runId}`;
               yield* sql`DELETE FROM workflow_pool_places WHERE run_id = ${runId}`;
             }),
@@ -506,9 +607,14 @@ export const make = Effect.gen(function* () {
       }>`
         SELECT w.run_id, w.name, w.request_json, w.opened_at,
           json_extract(w.request_json, '$.kind') AS kind,
-          (SELECT s.thread_id FROM workflow_steps s WHERE s.run_id = w.run_id AND s.thread_id IS NOT NULL ORDER BY s.started_at DESC LIMIT 1) AS thread_id,
-          (SELECT s.environment_id FROM workflow_steps s WHERE s.run_id = w.run_id AND s.thread_id IS NOT NULL ORDER BY s.started_at DESC LIMIT 1) AS environment_id
-        FROM workflow_waits w JOIN workflow_runs r ON r.run_id = w.run_id
+          step.thread_id, step.environment_id
+        FROM workflow_waits w
+        JOIN workflow_runs r ON r.run_id = w.run_id
+        LEFT JOIN workflow_steps AS step ON step.rowid = (
+          SELECT rowid FROM workflow_steps
+          WHERE run_id = w.run_id AND thread_id IS NOT NULL
+          ORDER BY started_at DESC, rowid DESC LIMIT 1
+        )
         WHERE w.request_json IS NOT NULL AND w.woke_json IS NULL AND r.ended_at IS NULL
         ORDER BY w.opened_at
       `.pipe(Effect.orDie);

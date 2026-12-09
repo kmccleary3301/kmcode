@@ -1,4 +1,9 @@
-import { OrchestratorMcpFailure, PullRequestRef, WorkflowRunStatus } from "@t3tools/contracts";
+import {
+  OrchestratorMcpFailure,
+  PullRequestRef,
+  TrimmedNonEmptyString,
+  WorkflowRunStatus,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { Tool, Toolkit } from "effect/ai";
 
@@ -16,7 +21,7 @@ const dependencies = [
 
 const WorkflowReadTool = Tool.make("t3_workflow_read", {
   description:
-    "List or inspect durable workflow runs, open questions, hooks, stored values, or definitions. `about` finds runs and open questions for a subject URL; include a pull request reference when available.",
+    "List or inspect durable workflow runs, open questions, hooks, stored values, or definitions. `list` returns runs newest first and pages with `limit` and `before` (the last run's id), returning `{ runs, more }` when paged. `about` finds runs and open questions for a subject URL; include a pull request reference when available.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       "list",
@@ -31,6 +36,8 @@ const WorkflowReadTool = Tool.make("t3_workflow_read", {
     status: Schema.optional(WorkflowRunStatus),
     tag: Schema.optional(Schema.String),
     subject: Schema.optional(Schema.String),
+    before: Schema.optional(TrimmedNonEmptyString),
+    limit: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 500 }))),
     pullRequest: Schema.optional(PullRequestRef),
     prefix: Schema.optional(Schema.String),
   }),

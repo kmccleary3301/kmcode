@@ -488,7 +488,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
         if (row === undefined) return yield* new Workflows.WorkflowRunNotFoundError({ runId });
         const run = toRun(row, definitions);
         const steps = yield* store.steps(runId);
-        const children = yield* store.children(runId);
+        const children = yield* store.children(runId, "preview");
         return {
           run,
           steps: steps.map(toStep),
@@ -500,7 +500,15 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
       });
 
     const list: Workflows.Workflows["Service"]["list"] = (filter) =>
-      Effect.map(store.runs(filter), (rows) => rows.map((row) => toRun(row, definitions)));
+      Effect.gen(function* () {
+        if (filter?.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+          return yield* new Workflows.WorkflowInputError({
+            problem: `No run ${filter.before} to list after.`,
+          });
+        }
+        const rows = yield* store.runs(filter);
+        return rows.map((row) => toRun(row, definitions));
+      });
 
     const questions = store.questions;
     const unfinished = Effect.map(store.unfinished, (rows) =>
@@ -527,7 +535,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
     };
 
     const snapshot = Effect.gen(function* () {
-      const runs = yield* store.runs({ limit: 500 });
+      const runs = yield* store.runs({ limit: 500, result: "preview" });
       const pending = yield* store.questions;
       const state =
         definitionsRevision === 0 && definitionsProblem === null

@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -26,9 +27,22 @@ import { isProjectPath, WorkflowAgentError, WorkflowAgents } from "./WorkflowAge
 import * as WorkflowStore from "./WorkflowStore.ts";
 
 const WAIT_SLICE = Duration.minutes(10);
+
+// A message refused before it was stored says why (such as its length), so the script can fix it.
+const isRejected = Schema.is(OrchestratorCommandRejectedError);
+const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
+const refusalOf = (cause: unknown): string | undefined =>
+  isRejected(cause)
+    ? typeof cause.cause === "string"
+      ? cause.cause
+      : undefined
+    : isLaunchError(cause)
+      ? refusalOf(cause.cause)
+      : undefined;
+
 const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
-    reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
 const make = Effect.gen(function* () {
@@ -187,7 +201,12 @@ const make = Effect.gen(function* () {
             reply: "",
           };
         const records = yield* threads
-          .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"])
+          .getThreadRecords(threadId, ["messages", "turnItems"], {
+            messageRoles: ["assistant"],
+            messageRunIds: [run.id],
+            turnItemRunId: run.id,
+            turnItemTypes: ["assistant_message", "error"],
+          })
           .pipe(Effect.mapError(failed("Could not read the turn reply")));
         const reply = subagentResultForRun(records, run).text;
         if (turn.outputSchema === undefined)

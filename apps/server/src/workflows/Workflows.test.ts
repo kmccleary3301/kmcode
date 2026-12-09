@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
@@ -164,6 +165,48 @@ layer("durable workflows", (it) => {
       assert.ok(byUrl.some((item) => item.runId === parent.runId));
       const byKey = yield* workflows.list({ subject: "github.com/org/repo#42" });
       assert.ok(byKey.some((item) => item.runId === parent.runId));
+    }),
+  );
+
+  it.effect("keeps large run results full in get while shortening snapshot previews and supports keyset paging", () =>
+    Effect.gen(function* () {
+      const workflows = yield* Workflows.Workflows;
+      const largeResult = `${"a".repeat(3_000)}\nsecond line`;
+      const large = yield* workflows.start(
+        "echo",
+        { value: largeResult },
+        { idempotencyKey: "large-result-1" },
+      );
+      yield* workflows.waitFor(large.runId, (run) => run.status === "completed");
+
+      const detail = yield* workflows.get(large.runId);
+      assert.equal(detail.run.result, largeResult);
+
+      const snapshotOption = yield* workflows.watch.pipe(Stream.runHead);
+      if (Option.isNone(snapshotOption)) {
+        assert.fail("Expected workflow snapshot");
+        return;
+      }
+      const previewRun = snapshotOption.value.runs.find((item) => item.runId === large.runId);
+      if (previewRun === undefined || typeof previewRun.result !== "string") {
+        assert.fail("Expected string result preview in snapshot");
+        return;
+      }
+      assert.isAtMost(previewRun.result.length, 300);
+      assert.isTrue(previewRun.result.endsWith("…"));
+
+      const firstPage = yield* workflows.list({ limit: 2 });
+      assert.equal(firstPage.length, 2);
+      const cursor = firstPage[1];
+      if (cursor === undefined) {
+        assert.fail("Expected second run in first page");
+        return;
+      }
+      const secondPage = yield* workflows.list({ before: cursor.runId, limit: 2 });
+      assert.isTrue(secondPage.every((run) => !firstPage.some((seen) => seen.runId === run.runId)));
+
+      const missingBefore = yield* Effect.exit(workflows.list({ before: "workflow-run:missing" }));
+      assert.isTrue(Exit.isFailure(missingBefore));
     }),
   );
 });

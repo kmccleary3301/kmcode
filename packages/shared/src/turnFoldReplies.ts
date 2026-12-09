@@ -149,7 +149,9 @@ function replyBefore(
  * Finds an earlier substantive reply separated from the terminal reply only by
  * todo updates, or a long reply (>= 800 chars, >= 2x tail) within 2 trailing steps.
  */
-export function findBuriedTurnFoldReplyId(entries: ReadonlyArray<TurnFoldReplyEntry>): string | null {
+export function findBuriedTurnFoldReplyId(
+  entries: ReadonlyArray<TurnFoldReplyEntry>,
+): string | null {
   const terminalIndex = findTerminalTurnFoldAssistantIndex(entries);
   const terminal = terminalIndex >= 0 ? entries[terminalIndex] : undefined;
   if (terminal?.kind !== "assistant") return null;

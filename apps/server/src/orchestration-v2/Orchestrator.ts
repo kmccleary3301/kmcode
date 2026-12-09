@@ -1515,7 +1515,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         omitOlderCompletedRuns: true,
         keepRunIds: options?.failedRunId === undefined ? [] : [options.failedRunId],
       };
-      let projection = yield* readCommandProjection(threadId, recentRuns, dispatchProviderThreadFilter);
+      let projection = yield* readCommandProjection(
+        threadId,
+        recentRuns,
+        dispatchProviderThreadFilter,
+      );
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
@@ -1635,7 +1639,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         (selectionChanged &&
           projection.thread.modelSelection.instanceId !== queuedRun.providerInstanceId)
       ) {
-        projection = yield* readCommandProjection(threadId, undefined, dispatchProviderThreadFilter);
+        projection = yield* readCommandProjection(
+          threadId,
+          undefined,
+          dispatchProviderThreadFilter,
+        );
       }
       const switchPlan = selectionChanged
         ? yield* providerSwitchService
@@ -11361,9 +11369,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           { readonly turn: (typeof backgroundTurns)[number]; readonly runOrdinal: number }
         >();
         for (const item of backgroundItems) {
-          const turn = backgroundTurns.find(
-            (candidate) => candidate.id === item.providerTurnId,
-          );
+          const turn = backgroundTurns.find((candidate) => candidate.id === item.providerTurnId);
           if (turn === undefined || turn.providerThreadId === providerThread.id) continue;
           const runOrdinal = runOrdinalOf(item);
           const latest = latestTurnByProviderThread.get(turn.providerThreadId);

@@ -788,7 +788,12 @@ describe("deferCompletedFoldedTurnsInSummarySnapshot", () => {
       messages: [
         { id: "msg-user", runId, role: "user", text: "Fix the failing test" },
         { id: "msg-interim", runId, role: "assistant", text: "Let me check the test output now." },
-        { id: "msg-final", runId, role: "assistant", text: "Fixed the test and verified the build." },
+        {
+          id: "msg-final",
+          runId,
+          role: "assistant",
+          text: "Fixed the test and verified the build.",
+        },
       ],
       subagents: [
         { id: "subagent-done", runId, status: "completed" },
@@ -817,7 +822,9 @@ describe("deferCompletedFoldedTurnsInSummarySnapshot", () => {
       intentPreview: null,
       startedAt: null,
       endedAt: null,
-    } as unknown as NonNullable<Parameters<typeof buildBoundedThreadProjection>[0]["activitySummaries"]>[number];
+    } as unknown as NonNullable<
+      Parameters<typeof buildBoundedThreadProjection>[0]["activitySummaries"]
+    >[number];
 
     const bounded = buildBoundedThreadProjection({
       projection,
@@ -906,7 +913,9 @@ describe("deferCompletedFoldedTurnsInSummarySnapshot", () => {
       intentPreview: null,
       startedAt: null,
       endedAt: null,
-    } as unknown as NonNullable<Parameters<typeof deferCompletedFoldedTurnsInSummarySnapshot>[0]["activitySummaries"]>[number];
+    } as unknown as NonNullable<
+      Parameters<typeof deferCompletedFoldedTurnsInSummarySnapshot>[0]["activitySummaries"]
+    >[number];
 
     const result = deferCompletedFoldedTurnsInSummarySnapshot({
       projection,

@@ -3,13 +3,7 @@ import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from "@tip
 import StarterKit from "@tiptap/starter-kit";
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
-import {
-  EditorState,
-  NodeSelection,
-  Plugin,
-  PluginKey,
-  TextSelection,
-} from "@tiptap/pm/state";
+import { EditorState, NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import { Decoration, DecorationSet, type EditorView } from "@tiptap/pm/view";
 import type { NodeType, ResolvedPos } from "@tiptap/pm/model";
 import type {
@@ -1498,7 +1492,9 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
       // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
       editor.view.updateState(
         EditorState.create({
-          doc: editor.schema.nodeFromJSON(buildDocJson(value, skillLabelFor, { styling: richText })),
+          doc: editor.schema.nodeFromJSON(
+            buildDocJson(value, skillLabelFor, { styling: richText }),
+          ),
           plugins: editor.state.plugins,
         }),
       );

@@ -725,11 +725,7 @@ const TERMINAL_SUBAGENT_STATUSES: ReadonlySet<string> = new Set([
   "cancelled",
 ]);
 
-const ACTIVE_TURN_ITEM_STATUSES: ReadonlySet<string> = new Set([
-  "pending",
-  "running",
-  "waiting",
-]);
+const ACTIVE_TURN_ITEM_STATUSES: ReadonlySet<string> = new Set(["pending", "running", "waiting"]);
 
 const ALWAYS_VISIBLE_FOLD_ITEM_TYPES: ReadonlySet<OrchestrationV2TurnItem["type"]> = new Set([
   "user_message",

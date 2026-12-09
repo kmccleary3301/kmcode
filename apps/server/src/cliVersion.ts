@@ -16,9 +16,7 @@ export function resolveCliVersionBinaryName(
 
   const configuredPackageName = env.T3_PRODUCT_PACKAGE_NAME?.trim();
   if (configuredPackageName !== undefined && SAFE_PACKAGE_NAME.test(configuredPackageName)) {
-    return configuredPackageName === PI_OMP_BINARY_NAME
-      ? PI_OMP_BINARY_NAME
-      : UPSTREAM_BINARY_NAME;
+    return configuredPackageName === PI_OMP_BINARY_NAME ? PI_OMP_BINARY_NAME : UPSTREAM_BINARY_NAME;
   }
 
   const entryPath = argv[1]?.replaceAll("\\", "/");

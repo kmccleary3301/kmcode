@@ -181,7 +181,9 @@ export const make = Effect.gen(function* () {
         Effect.flatMap(([providerMod, apiMod, bitbucketApiMod]) =>
           buildScoped(
             providerMod.make.pipe(
-              Effect.provide(apiMod.layer.pipe(Layer.provide(bitbucketApiMod.layer.pipe(Layer.orDie)))),
+              Effect.provide(
+                apiMod.layer.pipe(Layer.provide(bitbucketApiMod.layer.pipe(Layer.orDie))),
+              ),
             ),
           ),
         ),

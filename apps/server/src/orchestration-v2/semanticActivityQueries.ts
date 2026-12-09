@@ -136,6 +136,7 @@ const decodeSubagentPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2SubagentJsonSchema),
 );
 const decodeOptionalDate = Schema.decodeUnknownEffect(Schema.NullOr(Schema.DateTimeUtcFromString));
+const encodeStringArrayJson = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
 const readError = (cause: unknown): SemanticActivityQueryError => ({ _tag: "ReadError", cause });
 
@@ -628,7 +629,7 @@ const findDeferredAssistantItemIds = (
         SELECT 1 AS found
         FROM orchestration_v2_projection_runs
         WHERE thread_id = ${group.source.threadId}
-          AND run_id IN (SELECT value FROM json_each(${JSON.stringify([...extraRunIds])}))
+          AND run_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...extraRunIds])}))
           AND status <> 'completed'
         LIMIT 1
       `;
@@ -658,13 +659,10 @@ const findDeferredAssistantItemIds = (
       .map((row) => row.turn_item_id);
   }).pipe(Effect.mapError(readError));
 
-const pageItemFilter = (
-  sql: SqlClient.SqlClient,
-  deferredAssistantIds: ReadonlyArray<string>,
-) =>
+const pageItemFilter = (sql: SqlClient.SqlClient, deferredAssistantIds: ReadonlyArray<string>) =>
   deferredAssistantIds.length === 0
     ? activityItem(sql)
-    : sql`(${activityItem(sql)} OR item.turn_item_id IN (SELECT value FROM json_each(${JSON.stringify(deferredAssistantIds)})))`;
+    : sql`(${activityItem(sql)} OR item.turn_item_id IN (SELECT value FROM json_each(${encodeStringArrayJson(deferredAssistantIds)})))`;
 
 // Activity windows. Each returns at most `limit` rows ordered by ordinal ascending.
 const activityFrom = (
@@ -821,12 +819,14 @@ const loadPageHydrationRecords = (
         SELECT payload_json
         FROM orchestration_v2_projection_messages
         WHERE thread_id = ${sourceThreadId}
-          AND message_id IN (SELECT value FROM json_each(${JSON.stringify([...messageIds])}))
+          AND message_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...messageIds])}))
         ORDER BY created_at ASC, message_id ASC
       `.pipe(Effect.mapError(readError));
       for (const row of messageRows) {
         messages.push(
-          yield* decodeConversationMessagePayload(row.payload_json).pipe(Effect.mapError(readError)),
+          yield* decodeConversationMessagePayload(row.payload_json).pipe(
+            Effect.mapError(readError),
+          ),
         );
       }
     }
@@ -837,7 +837,7 @@ const loadPageHydrationRecords = (
         SELECT payload_json
         FROM orchestration_v2_projection_subagents
         WHERE thread_id = ${sourceThreadId}
-          AND subagent_id IN (SELECT value FROM json_each(${JSON.stringify([...subagentIds])}))
+          AND subagent_id IN (SELECT value FROM json_each(${encodeStringArrayJson([...subagentIds])}))
         ORDER BY started_at ASC, subagent_id ASC
       `.pipe(Effect.mapError(readError));
       for (const row of subagentRows) {

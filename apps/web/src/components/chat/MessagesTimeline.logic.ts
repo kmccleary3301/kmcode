@@ -1717,7 +1717,9 @@ function deriveTurnFolds(input: {
       const item =
         entry.kind === "work"
           ? (entry.entry.structuredPayload ?? entry.entry.projectedItem?.item)
-          : entry.projectedItem.item;
+          : entry.kind === "event"
+            ? entry.projectedItem.item
+            : undefined;
       foldReplyEntries.push(
         turnItemFoldReplyEntry(
           item === undefined

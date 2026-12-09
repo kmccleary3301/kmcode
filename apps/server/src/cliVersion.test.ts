@@ -55,8 +55,8 @@ describe("cliVersion", () => {
     expect(
       resolveCliVersionBinaryName({}, ["node", "/opt/app/node_modules/t3-pi-omp/dist/bin.mjs"]),
     ).toBe("t3-pi-omp");
-    expect(resolveCliVersionBinaryName({ T3_PRODUCT_PROFILE: "upstream" }, ["node", "t3-pi-omp"])).toBe(
-      "t3",
-    );
+    expect(
+      resolveCliVersionBinaryName({ T3_PRODUCT_PROFILE: "upstream" }, ["node", "t3-pi-omp"]),
+    ).toBe("t3");
   });
 });

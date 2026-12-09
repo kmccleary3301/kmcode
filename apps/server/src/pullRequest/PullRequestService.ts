@@ -917,73 +917,74 @@ export const make = Effect.gen(function* () {
       ),
       Effect.flatMap(({ refinedProviders, projects }) =>
         Effect.gen(function* () {
-        const supported: SupportedProject[] = [];
-        const unimplemented = new Map<
-          string,
-          { kind: SourceControlProviderKind; projectCount: number }
-        >();
-        const viewerRoots = new Map<string, string[]>();
-        const seen = new Set<string>();
-        for (const project of projects) {
-          if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
-          if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id)) continue;
-          const identity = project.repositoryIdentity;
-          let kind = identity?.provider as SourceControlProviderKind | undefined;
-          const repository = sourceControlRepositorySelector(project.repositoryIdentity);
-          if (!identity || kind === undefined || repository === null) continue;
-          // Worktrees of one repository are separate projects; reading the remote once keeps
-          // the page from repeating every change request per local checkout. The host is part
-          // of the key, so the same `owner/repo` on two hosts stays two repositories.
-          let refinedProvider: SourceControlProviderInfo | null | undefined;
-          if (
-            kind === "unknown" ||
-            (kind === "forgejo" && isSshRemoteUrl(identity.locator.remoteUrl))
-          ) {
-            const provider = detectSourceControlProviderFromRemoteUrl(identity.locator.remoteUrl);
-            refinedProvider = provider === null ? null : refinedProviders.get(provider.baseUrl);
-            kind = refinedProvider?.kind ?? kind;
+          const supported: SupportedProject[] = [];
+          const unimplemented = new Map<
+            string,
+            { kind: SourceControlProviderKind; projectCount: number }
+          >();
+          const viewerRoots = new Map<string, string[]>();
+          const seen = new Set<string>();
+          for (const project of projects) {
+            if (filter.projectId !== undefined && project.id !== filter.projectId) continue;
+            if (filter.projectIds !== undefined && !filter.projectIds.includes(project.id))
+              continue;
+            const identity = project.repositoryIdentity;
+            let kind = identity?.provider as SourceControlProviderKind | undefined;
+            const repository = sourceControlRepositorySelector(project.repositoryIdentity);
+            if (!identity || kind === undefined || repository === null) continue;
+            // Worktrees of one repository are separate projects; reading the remote once keeps
+            // the page from repeating every change request per local checkout. The host is part
+            // of the key, so the same `owner/repo` on two hosts stays two repositories.
+            let refinedProvider: SourceControlProviderInfo | null | undefined;
+            if (
+              kind === "unknown" ||
+              (kind === "forgejo" && isSshRemoteUrl(identity.locator.remoteUrl))
+            ) {
+              const provider = detectSourceControlProviderFromRemoteUrl(identity.locator.remoteUrl);
+              refinedProvider = provider === null ? null : refinedProviders.get(provider.baseUrl);
+              kind = refinedProvider?.kind ?? kind;
+            }
+            const host =
+              refinedProvider?.kind === "forgejo"
+                ? new URL(refinedProvider.baseUrl).host.toLowerCase()
+                : pullRequestHostOf(identity, kind);
+            if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
+              continue;
+            }
+            const registered = yield* registry.get(kind);
+            const api = registered?.servesHost?.(host) === false ? null : registered;
+            // Recorded before the de-duplication below, so the viewer lookup keeps the alternates
+            // the listing is about to drop.
+            if (api !== null) {
+              const roots = viewerRoots.get(host);
+              if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
+              else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
+            }
+            const key = listCursorKey(
+              host,
+              kind === "azure-devops" ? identity.canonicalKey : repository,
+            );
+            if (seen.has(key)) continue;
+            seen.add(key);
+            if (api === null) {
+              const counted = unimplemented.get(host);
+              if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
+              else counted.projectCount += 1;
+              continue;
+            }
+            supported.push({
+              cursorKey: key,
+              project,
+              api: withRateLimitBackoff(api, host, rateLimits),
+              repository,
+              host,
+              remote:
+                kind === "azure-devops"
+                  ? identity.canonicalKey
+                  : normalizeGitRemoteUrl(`https://${host}/${repository}`),
+            });
           }
-          const host =
-            refinedProvider?.kind === "forgejo"
-              ? new URL(refinedProvider.baseUrl).host.toLowerCase()
-              : pullRequestHostOf(identity, kind);
-          if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
-            continue;
-          }
-          const registered = yield* registry.get(kind);
-          const api = registered?.servesHost?.(host) === false ? null : registered;
-          // Recorded before the de-duplication below, so the viewer lookup keeps the alternates
-          // the listing is about to drop.
-          if (api !== null) {
-            const roots = viewerRoots.get(host);
-            if (roots === undefined) viewerRoots.set(host, [project.workspaceRoot]);
-            else if (!roots.includes(project.workspaceRoot)) roots.push(project.workspaceRoot);
-          }
-          const key = listCursorKey(
-            host,
-            kind === "azure-devops" ? identity.canonicalKey : repository,
-          );
-          if (seen.has(key)) continue;
-          seen.add(key);
-          if (api === null) {
-            const counted = unimplemented.get(host);
-            if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
-            else counted.projectCount += 1;
-            continue;
-          }
-          supported.push({
-            cursorKey: key,
-            project,
-            api: withRateLimitBackoff(api, host, rateLimits),
-            repository,
-            host,
-            remote:
-              kind === "azure-devops"
-                ? identity.canonicalKey
-                : normalizeGitRemoteUrl(`https://${host}/${repository}`),
-          });
-        }
-        return { supported, unimplemented, viewerRoots };
+          return { supported, unimplemented, viewerRoots };
         }),
       ),
     );

@@ -48,8 +48,7 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly activityMode?: "summary-v1" | undefined;
   readonly activitySummaries?: ReadonlyArray<OrchestrationV2ThreadActivitySummary> | undefined;
 }): ThreadSnapshotStreamItem {
-  const summaryMode =
-    input.activityMode === "summary-v1" && input.activitySummaries !== undefined;
+  const summaryMode = input.activityMode === "summary-v1" && input.activitySummaries !== undefined;
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),

@@ -270,11 +270,15 @@ const make = Effect.gen(function* () {
   // when the data dir is outside any work tree. A failed git check (say, a
   // timeout on a busy machine) is not cached, so retries can recover.
   const [probe, invalidate] = yield* Effect.cachedInvalidateWithTTL(
-    gitWorkflow.isRepository(config.baseDir).pipe(
-      Effect.map((isRepository) =>
-        isRepository ? Option.none<string>() : Option.some(path.resolve(config.baseDir, "scratch")),
+    gitWorkflow
+      .isRepository(config.baseDir)
+      .pipe(
+        Effect.map((isRepository) =>
+          isRepository
+            ? Option.none<string>()
+            : Option.some(path.resolve(config.baseDir, "scratch")),
+        ),
       ),
-    ),
     Exit.match({ onSuccess: () => Duration.infinity, onFailure: () => Duration.zero }),
   );
   const scratchRoot = probe.pipe(

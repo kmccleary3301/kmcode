@@ -1126,11 +1126,9 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
             ]),
           );
           const snapshotSequence = yield* applicationEvents.latestApplicationSequence;
-          const changedProjects = (
-            yield* projects.listShells({
-              workspaceRoots: [...identities.keys()],
-            })
-          ).map((project) => ({
+          const changedProjects = (yield* projects.listShells({
+            workspaceRoots: [...identities.keys()],
+          })).map((project) => ({
             ...project,
             repositoryIdentity: identities.get(project.workspaceRoot) ?? null,
           }));
@@ -3210,7 +3208,12 @@ const layerWsRpc = (
 
               return Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
-                withLateEditorConfig(config, liveUpdates, externalLauncher, managedFolders.settledScratchRoot),
+                withLateEditorConfig(
+                  config,
+                  liveUpdates,
+                  externalLauncher,
+                  managedFolders.settledScratchRoot,
+                ),
               );
             }),
           ),

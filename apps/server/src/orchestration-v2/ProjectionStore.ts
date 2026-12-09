@@ -3256,10 +3256,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
         const threadColumn = (ids: ReadonlyArray<unknown> | undefined, column = "thread_id") =>
           sql.literal(ids === undefined ? column : `+${column}`);
 
-        const runIdsMatch = (
-          ids: ReadonlyArray<RunId>,
-          includeContinuations?: true,
-        ) => {
+        const runIdsMatch = (ids: ReadonlyArray<RunId>, includeContinuations?: true) => {
           const knownIds = sql`SELECT value FROM json_each(${encodeIdList(ids)})`;
           if (includeContinuations !== true) return sql`AND run_id IN (${knownIds})`;
           // Full run reads are in ordinal order, so the first continuation wins if a run has two.
@@ -6182,7 +6179,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
           ),
         );
 
-    const getCheckpointRefresh: ProjectionStoreV2Shape["getCheckpointRefresh"] = (threadId, runId) =>
+    const getCheckpointRefresh: ProjectionStoreV2Shape["getCheckpointRefresh"] = (
+      threadId,
+      runId,
+    ) =>
       sql
         .withTransaction(
           Effect.gen(function* () {
@@ -8011,9 +8011,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
               readForThreadIds(selectShellRunRows, forkSourceIds),
               readForThreadIds(selectShellRunItemCounts, forkSourceIds),
               options?.omitSnapshotSequence === true
-                ? Effect.succeed(
-                    [] as ReadonlyArray<{ readonly snapshot_sequence: number | null }>,
-                  )
+                ? Effect.succeed([] as ReadonlyArray<{ readonly snapshot_sequence: number | null }>)
                 : sql<{ readonly snapshot_sequence: number | null }>`
             SELECT MAX(sequence) AS snapshot_sequence
             FROM orchestration_events
@@ -8955,7 +8953,9 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             if (filter?.runIds === undefined) return undefined;
             const ids = new Set<RunId>(filter.runIds);
             if (filter.includeRestartContinuations === true) {
-              const sortedRuns = projection.runs.toSorted((left, right) => left.ordinal - right.ordinal);
+              const sortedRuns = projection.runs.toSorted(
+                (left, right) => left.ordinal - right.ordinal,
+              );
               let changed = true;
               while (changed) {
                 changed = false;
@@ -9031,8 +9031,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
           }
           let filteredTurnItems = projection.turnItems.filter(
             (row) =>
-              (filter?.turnItemRunIds === undefined ||
-                filter.turnItemRunIds.includes(row.runId)) &&
+              (filter?.turnItemRunIds === undefined || filter.turnItemRunIds.includes(row.runId)) &&
               (filter?.turnItemTypes === undefined || filter.turnItemTypes.includes(row.type)) &&
               (filter?.turnItemStatuses === undefined ||
                 filter.turnItemStatuses.includes(row.status)) &&
@@ -9048,8 +9047,7 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                   row.messageId === filter.firstUserMessageItemForMessageId,
               )
               .toSorted(
-                (left, right) =>
-                  left.ordinal - right.ordinal || left.id.localeCompare(right.id),
+                (left, right) => left.ordinal - right.ordinal || left.id.localeCompare(right.id),
               )
               .slice(0, 1);
           }
@@ -9463,18 +9461,19 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                 )
                 .map((run) => run.id),
             );
-            return projection.turnItems.flatMap((item): ReadonlyArray<ProjectionInheritedBackgroundTurnItem> =>
-              item.providerThreadId === input.currentProviderThreadId &&
-              (item.type === "command_execution" ||
-                item.type === "dynamic_tool" ||
-                item.type === "subagent") &&
-              (item.status === "pending" ||
-                item.status === "running" ||
-                item.status === "waiting") &&
-              item.runId !== null &&
-              eligibleRuns.has(item.runId)
-                ? [{ id: item.id, runId: item.runId }]
-                : [],
+            return projection.turnItems.flatMap(
+              (item): ReadonlyArray<ProjectionInheritedBackgroundTurnItem> =>
+                item.providerThreadId === input.currentProviderThreadId &&
+                (item.type === "command_execution" ||
+                  item.type === "dynamic_tool" ||
+                  item.type === "subagent") &&
+                (item.status === "pending" ||
+                  item.status === "running" ||
+                  item.status === "waiting") &&
+                item.runId !== null &&
+                eligibleRuns.has(item.runId)
+                  ? [{ id: item.id, runId: item.runId }]
+                  : [],
             );
           }),
         ),

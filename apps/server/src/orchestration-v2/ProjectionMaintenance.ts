@@ -256,9 +256,9 @@ export const layer: Layer.Layer<
     const COMPACTION_PROGRESS_PAGE_INTERVAL = 100;
     const COMPACTION_SETTLE_HORIZON_MINUTES = 15;
     const COMPACTION_CHECKPOINT_NAME = "event-store-compaction";
-// Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
-// holds the newest legacy thread receipt a pass left, and later passes read no further.
-const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
+    // Only the v2 migration made legacy receipts, so every later receipt has a higher rowid. This
+    // holds the newest legacy thread receipt a pass left, and later passes read no further.
+    const LEGACY_RECEIPTS_THROUGH = "legacy-receipts-through";
     const COMPACTION_CHECKPOINT_SCHEMA_VERSION = 1;
 
     /**

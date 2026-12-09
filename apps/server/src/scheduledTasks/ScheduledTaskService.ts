@@ -789,18 +789,19 @@ export const layer = Layer.effect(
         "providerThreads",
       ]);
       const queued = runs.filter((run) => run.status === "queued");
-      const awaitingRunIds = new Set(
+      const awaitingProviderThreadIds = new Set(
         checkBackgroundWork
           ? providerThreads.flatMap((providerThread) =>
-              (providerThread.pendingBackgroundTasks ?? []).flatMap((bgTask) =>
-                bgTask.runId !== undefined && backgroundWorkHoldsCompletion([bgTask])
-                  ? [bgTask.runId]
-                  : [],
-              ),
+              backgroundWorkHoldsCompletion(providerThread.pendingBackgroundTasks ?? [])
+                ? [providerThread.id]
+                : [],
             )
           : [],
       );
-      const awaiting = runs.filter((run) => awaitingRunIds.has(run.id));
+      const awaiting = runs.filter(
+        (run) =>
+          run.providerThreadId !== null && awaitingProviderThreadIds.has(run.providerThreadId),
+      );
       if (queued.length === 0 && awaiting.length === 0) return null;
       const candidateMessageIds = new Set([...queued, ...awaiting].map((run) => run.userMessageId));
       const { messages } = yield* threadManagement.getThreadRecords(threadId, ["messages"], {
@@ -878,7 +879,7 @@ export const layer = Layer.effect(
         {
           messageIds: [messageId],
           turnItemRunIds: [run.id],
-          turnItemKinds: ["error"],
+          turnItemTypes: ["error"],
           turnItemStatuses: ["failed"],
         },
       );

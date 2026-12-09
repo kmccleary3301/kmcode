@@ -1,5 +1,6 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { describe, expect, it } from "@effect/vitest";
+import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
@@ -54,10 +55,10 @@ function fixture(
   } = {},
 ) {
   const requests: Array<{ path: string; body?: RequestBody }> = [];
-  const http = HttpClient.make((request) =>
+  const http = HttpClient.make((request, _url, _signal, fiber) =>
     Effect.gen(function* () {
-      const init = yield* FetchHttpClient.RequestInit;
-      expect(init.redirect).toBe("error");
+      const init = Context.getOrUndefined(fiber.context, FetchHttpClient.RequestInit);
+      expect(init?.redirect).toBe("error");
       expect(request.headers.authorization).toBe("Bearer management-secret");
       const path = new URL(request.url).pathname;
       const body =

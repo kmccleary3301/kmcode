@@ -263,7 +263,12 @@ it.effect("does not fire the same fixed-time slot again when the clock steps bac
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Layer.mock(Scheduler.Scheduler)({
-        register: (_name, effect) => Ref.set(runDueWork, effect),
+        register: <E, R>(_name: string, effect: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.flatMap((context) =>
+              Ref.set(runDueWork, effect.pipe(Effect.provideContext(context), Effect.ignore)),
+            ),
+          ),
       }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: () =>
@@ -315,7 +320,12 @@ it.effect("runs an on-time fixed-time slot after missing earlier days of downtim
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Layer.mock(Scheduler.Scheduler)({
-        register: (_name, effect) => Ref.set(runDueWork, effect),
+        register: <E, R>(_name: string, effect: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.flatMap((context) =>
+              Ref.set(runDueWork, effect.pipe(Effect.provideContext(context), Effect.ignore)),
+            ),
+          ),
       }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({
         launch: () =>
@@ -475,24 +485,36 @@ it.effect("skips a scheduled run while a previous occurrence awaits background w
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
       Layer.mock(Scheduler.Scheduler)({
-        register: (_name, effect) => Ref.set(runDueWork, effect),
+        register: <E, R>(_name: string, effect: Effect.Effect<void, E, R>) =>
+          Effect.context<R>().pipe(
+            Effect.flatMap((context) =>
+              Ref.set(runDueWork, effect.pipe(Effect.provideContext(context), Effect.ignore)),
+            ),
+          ),
       }),
       Layer.mock(ThreadLaunchService.ThreadLaunchService)({}),
       Layer.mock(ThreadManagementService.ThreadManagementService)({
         getThreadRecords: (_threadId, fields) => {
-          if (fields.includes("messages")) {
+          if ((fields as ReadonlyArray<string>).includes("messages")) {
             return Effect.succeed({
               messages: [{ id: "msg-prev", scheduledTaskId: "scheduled-task:bg-wait" }],
             } as never);
           }
           return Effect.succeed({
-            runs: [{ id: "run-prev", userMessageId: "msg-prev", status: "completed" }],
+            runs: [
+              {
+                id: "run-prev",
+                providerThreadId: "provider-thread-prev",
+                userMessageId: "msg-prev",
+                status: "completed",
+              },
+            ],
             providerThreads: [
               {
+                id: "provider-thread-prev",
                 pendingBackgroundTasks: [
                   {
                     taskId: "bg-1",
-                    runId: "run-prev",
                     kind: "subagent",
                   },
                 ],

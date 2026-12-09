@@ -317,7 +317,7 @@ const makeHarness = (options: HarnessOptions = {}) => {
           getThreadRecords,
           getThreadShell: (id: ThreadId) =>
             Effect.succeed(
-              id === threadId && thread !== null ? makeProjection(thread).thread : null,
+              id === threadId && thread !== null ? (makeProjection(thread).thread as never) : null,
             ),
           sendToThread,
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),

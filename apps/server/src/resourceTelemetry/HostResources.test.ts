@@ -44,10 +44,10 @@ function linuxHostLayer(
           exists: (path) => Effect.succeed(existingPaths.has(path) || Object.hasOwn(files, path)),
         }),
         Layer.mock(ChildProcessSpawner.ChildProcessSpawner)({}),
-        Layer.mock(Config.ServerConfig)({
+        Layer.succeed(Config.ServerConfig, {
           baseDir: "/tmp/t3-host-resources-test",
           worktreesDir: "/tmp/t3-host-resources-test/worktrees",
-        }),
+        } as Config.ServerConfig["Service"]),
       ),
     ),
   );

@@ -2320,6 +2320,12 @@ function AutoSettleDaysInput({
         }
       }}
       onBlur={() => setDraft(String(value))}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) {
+          // Base UI's Escape dismiss skips isComposing, not a bare keyCode 229 from an IME.
+          if (event.key === "Escape") event.stopPropagation();
+        }
+      }}
       aria-label="Days of inactivity before auto-settle"
     />
   );

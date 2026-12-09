@@ -134,6 +134,7 @@ import {
   buildProviderInstanceOverridePatch,
   classifyProviderEnvironmentAccess,
   isProviderSettingsEnvironmentAvailable,
+  providerInstanceFieldsDropped,
   type ProviderEnvironmentAccess,
   type ProviderOperateAccess,
   resolveRemoteOperateAccess,
@@ -917,6 +918,17 @@ export function EnvironmentProviderSettings({
         type: "error",
         title: "Could not update provider instance",
         description: error instanceof Error ? error.message : "The settings update failed.",
+      });
+      return;
+    }
+    if (
+      result._tag === "Success" &&
+      providerInstanceFieldsDropped(next, result.value.providerInstances?.[row.instanceId])
+    ) {
+      toastManager.add({
+        type: "error",
+        title: "Could not update provider instance",
+        description: "This environment does not support this setting. Update KM Code on it.",
       });
     }
   };

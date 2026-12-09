@@ -4,7 +4,7 @@ import {
   createComposerScrollGestureState,
   recordComposerScrollGestureEvent,
 } from "./composerScrollGesture";
-import { isTimelineScrollTarget } from "./timelineScrollTarget";
+import { isHorizontalWheel, isTimelineScrollTarget } from "./timelineScrollTarget";
 
 class ScrollElement extends EventTarget {
   scrollTop = 0;
@@ -24,8 +24,13 @@ class ScrollElement extends EventTarget {
   }
 }
 
-function targetsTimeline(target: EventTarget | null, timeline: ScrollElement, deltaY: number) {
-  return isTimelineScrollTarget(target, timeline as unknown as HTMLElement, deltaY);
+function targetsTimeline(
+  target: EventTarget | null,
+  timeline: ScrollElement,
+  deltaY: number,
+  wheel?: Pick<WheelEvent, "deltaX" | "shiftKey">,
+) {
+  return isTimelineScrollTarget(target, timeline as unknown as HTMLElement, deltaY, wheel);
 }
 
 function setup() {
@@ -118,6 +123,16 @@ describe("timeline scroll targets", () => {
     expect(targetsTimeline(new EventTarget(), timeline, -30)).toBe(false);
     expect(targetsTimeline(null, timeline, -30)).toBe(false);
     expect(targetsTimeline(content, timeline, 0)).toBe(false);
+  });
+
+  it("treats shift-wheel and horizontal-dominant trackpad swipes as horizontal gestures", () => {
+    const { timeline } = setup();
+    expect(isHorizontalWheel(10, { deltaX: 30, shiftKey: false })).toBe(true);
+    expect(isHorizontalWheel(30, { deltaX: 0, shiftKey: true })).toBe(true);
+    expect(isHorizontalWheel(30, { deltaX: 10, shiftKey: false })).toBe(false);
+    expect(targetsTimeline(timeline, timeline, 10, { deltaX: 30, shiftKey: false })).toBe(false);
+    expect(targetsTimeline(timeline, timeline, 30, { deltaX: 0, shiftKey: true })).toBe(false);
+    expect(targetsTimeline(timeline, timeline, 30, { deltaX: 10, shiftKey: false })).toBe(true);
   });
 
   it("does not accumulate nested scrolling toward composer collapse", () => {

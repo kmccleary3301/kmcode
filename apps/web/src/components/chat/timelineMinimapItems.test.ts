@@ -123,4 +123,22 @@ describe("timeline minimap previews", () => {
       "My follow-up",
     ]);
   });
+
+  it("keeps angle-bracket text and single tildes literal in user message previews", () => {
+    const anglePreview = resolveTimelineMinimapPreview({
+      id: "turn-1",
+      rowIndex: 0,
+      userText: "Fix <Button> focus and Promise<string> handling",
+      assistantText: null,
+    });
+    expect(anglePreview?.userText).toBe("Fix <Button> focus and Promise<string> handling");
+
+    const tildePreview = resolveTimelineMinimapPreview({
+      id: "turn-2",
+      rowIndex: 1,
+      userText: "Deploy takes 2~3 days, review 4~5 days",
+      assistantText: null,
+    });
+    expect(tildePreview?.userText).toBe("Deploy takes 2~3 days, review 4~5 days");
+  });
 });

@@ -333,6 +333,23 @@ function cgroupPaths(cgroup: string): ReadonlyArray<string> {
   return paths;
 }
 
+/**
+ * When delegated cgroup I/O isolation splits a systemd unit into sibling `server` and `agents`
+ * leaves, a `memory.max` on `<unit>/server` caps only the server process while agents use the
+ * shared `<unit>` (and host) capacity beside it. Start from `<unit>` in that hierarchy so
+ * server-only caps do not shrink reported host/agent memory capacity.
+ */
+export function capacityCgroupPaths(
+  serverCgroup: string,
+  hasSiblingAgentsLeaf: boolean,
+): ReadonlyArray<string> {
+  const start =
+    hasSiblingAgentsLeaf && serverCgroup.endsWith("/server")
+      ? serverCgroup.slice(0, -"/server".length)
+      : serverCgroup;
+  return cgroupPaths(start);
+}
+
 function cpuIdleBetween(before: CpuReading | null, after: CpuReading | null): number | null {
   if (
     before === null ||
@@ -709,6 +726,12 @@ const make = Effect.fn("makeHostResources")(function* () {
     return path === undefined ? null : `${CGROUP_ROOT}${path.replace(/\/$/, "")}`;
   });
 
+  const hasSiblingAgentsLeaf = Effect.fnUntraced(function* (cgroup: string | null) {
+    if (cgroup === null || !cgroup.endsWith("/server")) return false;
+    const siblingAgents = `${cgroup.slice(0, -"/server".length)}/agents`;
+    return yield* fs.exists(siblingAgents).pipe(Effect.orElseSucceed(() => false));
+  });
+
   const readCpuLimit = Effect.fnUntraced(function* (cgroup: string | null) {
     if (cgroup === null) return { quota: null, usage: null } satisfies CpuLimit;
     const cpuMax = /^(\d+) (\d+)$/.exec((yield* readFile(`${cgroup}/cpu.max`)).trim());
@@ -855,7 +878,8 @@ const make = Effect.fn("makeHostResources")(function* () {
     }
 
     if (cgroup !== null) {
-      for (const path of cgroupPaths(cgroup)) {
+      const siblingAgents = yield* hasSiblingAgentsLeaf(cgroup);
+      for (const path of capacityCgroupPaths(cgroup, siblingAgents)) {
         const memoryMax = parseCgroupNumber(yield* readFile(`${path}/memory.max`), /^(\d+)$/m);
         const memoryCurrent = parseCgroupNumber(
           yield* readFile(`${path}/memory.current`),
@@ -892,9 +916,17 @@ const make = Effect.fn("makeHostResources")(function* () {
   const samplePressure = Effect.fnUntraced(function* () {
     const linux = platform === "linux";
     const cgroup = yield* serverCgroup;
-    const localMemory = cgroup === null ? "" : yield* readFile(`${cgroup}/memory.pressure`);
-    const localCpu = cgroup === null ? "" : yield* readFile(`${cgroup}/cpu.pressure`);
-    const localIo = cgroup === null ? "" : yield* readFile(`${cgroup}/io.pressure`);
+    const siblingAgents = yield* hasSiblingAgentsLeaf(cgroup);
+    const pressureCgroup =
+      cgroup !== null && siblingAgents && cgroup.endsWith("/server")
+        ? cgroup.slice(0, -"/server".length)
+        : cgroup;
+    const localMemory =
+      pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/memory.pressure`);
+    const localCpu =
+      pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/cpu.pressure`);
+    const localIo =
+      pressureCgroup === null ? "" : yield* readFile(`${pressureCgroup}/io.pressure`);
     const memoryPsi = localMemory || (linux ? yield* readFile("/proc/pressure/memory") : "");
     const cpuPsi = localCpu || (linux ? yield* readFile("/proc/pressure/cpu") : "");
     const ioPsi = localIo || (linux ? yield* readFile("/proc/pressure/io") : "");

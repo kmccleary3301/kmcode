@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
@@ -132,27 +133,47 @@ it.effect("resolveWelcomeBase derives cwd and project name from server config", 
 
 it.effect("automatic pull only updates enabled, behind, clean default-branch checkouts", () =>
   Effect.gen(function* () {
-    const pulled: string[] = [];
-    const git = {
-      statusDetails: (cwd: string) =>
-        Effect.succeed({
-          isRepo: true,
-          isDefaultBranch: cwd !== "/feature",
-          hasUpstream: true,
-          hasWorkingTreeChanges: cwd === "/dirty",
-          aheadCount: cwd === "/ahead" ? 1 : 0,
-          behindCount: cwd === "/current" ? 0 : 1,
-        } as never),
+    const pulled: Array<string> = [];
+    const workingTreeReads: Array<string> = [];
+    const remoteFacts = (cwd: string): GitVcsDriver.GitRemoteStatusDetails => ({
+      isRepo: true,
+      defaultBranch: "main",
+      isDefaultBranch: cwd !== "/feature",
+      branch: cwd === "/feature" ? "feature" : "main",
+      upstreamRef: "origin/main",
+      hasUpstream: true,
+      aheadCount: cwd === "/ahead" ? 1 : 0,
+      behindCount: cwd === "/current" ? 0 : 1,
+      aheadOfDefaultCount: 0,
+    });
+    const gitLayer = Layer.mock(GitVcsDriver.GitVcsDriver)({
+      statusDetailsRemote: (cwd: string) => Effect.succeed(remoteFacts(cwd)),
+      // The working-tree scan is the expensive part, so only a behind checkout may pay for it.
+      statusDetailsLocal: (cwd: string) =>
+        Effect.sync((): GitVcsDriver.GitStatusDetails => {
+          workingTreeReads.push(cwd);
+          return {
+            ...remoteFacts(cwd),
+            hasOriginRemote: true,
+            hasWorkingTreeChanges: cwd === "/dirty",
+            workingTree: { files: [], insertions: 0, deletions: 0 },
+          };
+        }),
       pullCurrentBranch: (cwd: string) =>
         Effect.sync(() => {
           pulled.push(cwd);
-          return {
-            status: "pulled" as const,
+          const result: {
+            readonly status: "pulled";
+            readonly refName: string;
+            readonly upstreamRef: string;
+          } = {
+            status: "pulled",
             refName: "main",
             upstreamRef: "origin/main",
           };
+          return result;
         }),
-    } as unknown as GitVcsDriver.GitVcsDriver["Service"];
+    });
     const project = (workspaceRoot: string) =>
       ({ id: ProjectId.make(workspaceRoot), workspaceRoot }) as never;
     const overrides = (entries: Record<string, boolean>) => ({
@@ -182,15 +203,16 @@ it.effect("automatic pull only updates enabled, behind, clean default-branch che
         "/feature": true,
         "/disabled": false,
       }),
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide(gitLayer));
 
     assert.deepStrictEqual(pulled, ["/clean"]);
+    assert.deepStrictEqual(workingTreeReads, ["/clean", "/dirty"]);
 
     pulled.length = 0;
     yield* ServerRuntimeStartup.autoPullProjects(
       [project("/inherited"), project("/opted-out"), project("/dirty")],
       { ...overrides({ "/opted-out": false }), defaultAutoPull: true },
-    ).pipe(Effect.provideService(GitVcsDriver.GitVcsDriver, git));
+    ).pipe(Effect.provide(gitLayer));
     assert.deepStrictEqual(pulled, ["/inherited"]);
   }),
 );

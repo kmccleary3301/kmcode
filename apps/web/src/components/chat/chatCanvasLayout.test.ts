@@ -8,7 +8,7 @@ import {
 
 const preview: ChatCanvasPreview = {
   key: "browser:one",
-  width: 320,
+  width: null,
   position: null,
   source: { width: 1600, height: 1000 },
 };
@@ -29,7 +29,6 @@ describe("chat canvas layout", () => {
       const result = resolve(1344, {
         ...preview,
         width,
-        lastInteraction: "resize",
         position: { x: 1332 - width, y: 888 - Math.round(width / 1.6) },
       });
       const frame = result.frame!;
@@ -85,9 +84,31 @@ describe("chat canvas layout", () => {
   it("keeps a dragged player above the composer when no readable lane fits beside it", () => {
     const result = resolve(1000, { ...preview, position: { x: 12, y: 700 } });
     expect(result.chat).toEqual(resolve(1000, null).chat);
-    expect(result.frame!.x).toBe(668);
+    expect(result.frame!.x).toBe(12);
     expect(result.frame!.y + result.frame!.height).toBeLessThanOrEqual(708);
   });
+
+  it.each([
+    { canvasWidth: 744, previewWidth: 240 },
+    { canvasWidth: 900, previewWidth: null },
+    { canvasWidth: 900, previewWidth: 240 },
+    { canvasWidth: 924, previewWidth: 400 },
+  ])(
+    "keeps chat fixed with a $previewWidth preview in a compact $canvasWidth pixel canvas",
+    ({ canvasWidth, previewWidth }) => {
+      const original = resolve(canvasWidth, null).chat;
+      for (const x of [12, canvasWidth / 2, canvasWidth - 252]) {
+        const result = resolve(canvasWidth, {
+          ...preview,
+          width: previewWidth,
+          position: { x, y: 200 },
+          source: { width: 390, height: 844 },
+        });
+        expect(result.chat).toEqual(original);
+        expect(result.overlapsChat).toBe(true);
+      }
+    },
+  );
   it("allows message overlap on narrow screens while excluding the composer", () => {
     const result = resolve(1000);
     expect(result.overlapsChat).toBe(true);
@@ -112,7 +133,7 @@ describe("chat canvas layout", () => {
       }),
     ).toEqual(result);
   });
-  it("constrains a dragged preview below the full top-right card instead of folding it", () => {
+  it("folds details around a manually dragged preview and opens beside the full card when unpositioned", () => {
     const result = resolveChatCanvasLayout({
       container: { width: 1584, height: 988 },
       maxChatWidth: 736,
@@ -125,11 +146,11 @@ describe("chat canvas layout", () => {
         position: { x: 1260, y: 240 },
       },
     });
-    expect(result.frame).toEqual({ x: 1260, y: 351, width: 240, height: 365 });
-    expect(result.overlapsDetailsCard).toBe(false);
+    expect(result.frame).toEqual({ x: 1260, y: 240, width: 240, height: 365 });
+    expect(result.overlapsDetailsCard).toBe(true);
     expect(result.chat).toEqual({ left: 424, width: 736, insetStart: 0, insetEnd: 0 });
   });
-  it("uses space beside the full card if a tall preview cannot fit below it", () => {
+  it("opens beside the full card if a tall preview cannot fit below it", () => {
     const result = resolveChatCanvasLayout({
       container: { width: 1584, height: 988 },
       maxChatWidth: 736,
@@ -139,14 +160,14 @@ describe("chat canvas layout", () => {
         ...preview,
         width: 240,
         source: { width: 240, height: 700 },
-        position: { x: 1260, y: 100 },
+        position: null,
       },
     });
-    expect(result.frame).toEqual({ x: 1008, y: 100, width: 240, height: 700 });
+    expect(result.frame).toEqual({ x: 1008, y: 276, width: 240, height: 700 });
     expect(result.overlapsDetailsCard).toBe(false);
     expectClear(result);
   });
-  it("keeps a large player when clearing the full card would leave no readable chat", () => {
+  it("preserves the chosen size while folding the card and keeping chat readable", () => {
     const container = { width: 1584, height: 988 };
     const source = { width: 1000, height: 1523 };
     const layout = (width: number) => {
@@ -168,13 +189,13 @@ describe("chat canvas layout", () => {
     const shifted = layout(460);
     expect(shifted.frame!.width).toBe(460);
     expect(shifted.chat.left).toBeLessThan(424);
-    expect(shifted.overlapsDetailsCard).toBe(false);
+    expect(shifted.overlapsDetailsCard).toBe(true);
     expectClear(shifted);
 
     const narrowed = layout(560);
     expect(narrowed.frame!.width).toBe(560);
-    expect(narrowed.chat.width).toBe(656);
-    expect(narrowed.overlapsDetailsCard).toBe(false);
+    expect(narrowed.chat.width).toBe(736);
+    expect(narrowed.overlapsDetailsCard).toBe(true);
     expectClear(narrowed);
 
     const grown = layout(600);
@@ -207,8 +228,7 @@ describe("chat canvas layout", () => {
             width: resized.width,
             position: resized,
             source,
-            lastInteraction: "resize",
-          },
+              },
         });
       };
       const density = (result: ReturnType<typeof layout>) => {
@@ -238,7 +258,7 @@ describe("chat canvas layout", () => {
       expect(density(layout(400))).toBe("full");
     },
   );
-  it("requests card folding only when no full-card slot fits and keeps the composer clear", () => {
+  it("folds details around an oversized preview while keeping the composer clear", () => {
     const result = resolveChatCanvasLayout({
       container: { width: 1584, height: 988 },
       maxChatWidth: 736,
@@ -248,12 +268,12 @@ describe("chat canvas layout", () => {
         ...preview,
         width: 1300,
         source: { width: 1300, height: 400 },
-        position: { x: 12, y: 12 },
+        position: { x: 12, y: 700 },
       },
     });
     expect(result.overlapsDetailsCard).toBe(true);
     expect(result.overlapsChat).toBe(true);
-    expect(result.frame).toEqual({ x: 272, y: 396, width: 1300, height: 400 });
+    expect(result.frame).toEqual({ x: 12, y: 396, width: 1300, height: 400 });
   });
 });
 

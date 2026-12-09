@@ -111,6 +111,12 @@ export function ThreadDetailsPrRow({
   });
   const { handoff, startHandoff } = usePullRequestHandoffs({ environmentId, detail });
   const [confirmingMerge, setConfirmingMerge] = useState(false);
+  const [activeTooltip, setActiveTooltip] = useState<"row" | "watch" | "action" | null>(null);
+  const tooltipProps = (id: "row" | "watch" | "action") => ({
+    open: activeTooltip === id,
+    onOpenChange: (open: boolean) =>
+      setActiveTooltip((current) => (open ? id : current === id ? null : current)),
+  });
 
   const rowAction = resolveThreadPanelPullRequestAction(detail);
   if (confirmingMerge && rowAction !== "merge") {
@@ -296,7 +302,7 @@ export function ThreadDetailsPrRow({
     onStopWatching !== undefined && (detail?.state ?? pr?.state ?? "open") === "open";
   const watchControl = (part: "secondary" | "icon") =>
     watching ? (
-      <Tooltip>
+      <Tooltip {...tooltipProps("watch")}>
         <TooltipTrigger
           render={
             <ThreadDetailsControl
@@ -330,7 +336,7 @@ export function ThreadDetailsPrRow({
     ) : null;
 
   const openRow = (text: string, part: "row" | "primary") => (
-    <Tooltip>
+    <Tooltip {...tooltipProps("row")}>
       <TooltipTrigger
         render={
           <ThreadDetailsControl
@@ -373,7 +379,7 @@ export function ThreadDetailsPrRow({
             {watchControl("icon")}
             <span className="flex-1" />
             {trailingAction ? (
-              <Tooltip>
+              <Tooltip {...tooltipProps("action")}>
                 <TooltipTrigger
                   render={
                     <ThreadDetailsControl

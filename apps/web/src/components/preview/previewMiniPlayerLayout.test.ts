@@ -63,7 +63,7 @@ describe("resolveDeviceMiniPlayerSourceSize", () => {
     ).toEqual({ width: 1_179, height: 2_556 });
   });
 
-  it("floats a phone at the minimum width rather than the default box", () => {
+  it("fits a phone's default preview inside the default box", () => {
     expect(
       resolvePreviewMiniPlayerFrame({
         width: null,
@@ -71,7 +71,7 @@ describe("resolveDeviceMiniPlayerSourceSize", () => {
         source: resolveDeviceMiniPlayerSourceSize("ios", null),
         container,
       }),
-    ).toMatchObject({ width: 240, height: 520 });
+    ).toMatchObject({ width: 148, height: 320 });
   });
 });
 
@@ -95,7 +95,7 @@ describe("resolvePreviewMiniPlayerFrame", () => {
     ).toEqual({ x: 668, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 320, height: 200 });
   });
 
-  it("keeps a tall source at the minimum width instead of the default box", () => {
+  it("fits a portrait phone's default preview inside the default box", () => {
     expect(
       resolvePreviewMiniPlayerFrame({
         width: null,
@@ -103,7 +103,36 @@ describe("resolvePreviewMiniPlayerFrame", () => {
         source: { width: 390, height: 844 },
         container,
       }),
-    ).toEqual({ x: 748, y: PREVIEW_MINI_PLAYER_EDGE_GAP, width: 240, height: 519 });
+    ).toMatchObject({ width: 148, height: 320 });
+  });
+
+  it.each([
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1024, height: 768 },
+  ])("lets a $width×$height device shrink below 240 pixels wide", (deviceSource) => {
+    const requestedWidth = deviceSource.width > deviceSource.height ? 210 : 140;
+    const expected = {
+      width: requestedWidth,
+      height: Math.round((requestedWidth * deviceSource.height) / deviceSource.width),
+    };
+    expect(
+      resolvePreviewMiniPlayerFrame({
+        width: requestedWidth,
+        position: null,
+        source: deviceSource,
+        container,
+      }),
+    ).toMatchObject(expected);
+    expect(
+      resizePreviewMiniPlayer({
+        start: { x: 12, y: 12, width: 240, height: (240 * deviceSource.height) / deviceSource.width },
+        direction: "east",
+        delta: { x: requestedWidth - 240, y: 0 },
+        source: deviceSource,
+        container,
+      }),
+    ).toMatchObject(expected);
   });
 
   it("derives height from the stored width", () => {

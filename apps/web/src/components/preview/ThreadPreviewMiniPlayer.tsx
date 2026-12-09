@@ -367,7 +367,6 @@ function MiniPlayerShell({
       key: sourceKey,
       width: miniPlayer.width,
       position: miniPlayer.position,
-      lastInteraction: miniPlayer.lastInteraction,
       source: { width: sourceWidth, height: sourceHeight },
     });
   }, [
@@ -375,7 +374,6 @@ function MiniPlayerShell({
     sourceKey,
     miniPlayer.width,
     miniPlayer.position,
-    miniPlayer.lastInteraction,
     sourceWidth,
     sourceHeight,
   ]);

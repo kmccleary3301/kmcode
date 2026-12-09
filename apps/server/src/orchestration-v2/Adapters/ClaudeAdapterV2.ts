@@ -117,7 +117,12 @@ import { expandHomePath } from "../../pathExpansion.ts";
 import {
   claudeSignedOutMessage,
   makeClaudeEnvironment,
+  resolveClaudeHomePath,
 } from "../../provider/Drivers/ClaudeHome.ts";
+import {
+  claudeAutoMemoryRestores,
+  isUnchangedSinceRemovedWrite,
+} from "./claudeAutoMemoryRollback.ts";
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   resolveClaudeCatalogContextWindowTokens,
@@ -172,11 +177,21 @@ function claudeContextWindow(modelSelection: ModelSelection): number | null {
 // Claude Code 2.1.305 reports a 150,000-token window as a 117,000-token compaction threshold.
 const CLAUDE_AUTO_COMPACT_RESERVE_TOKENS = 33_000;
 
+// Claude Code reads token-count env values like "400k" or "1M": trimmed, optional k/m multiplier.
+function parseClaudeEnvTokenCount(value: string): number {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) return Number.NaN;
+  const suffix = trimmed.slice(-1).toLowerCase();
+  const multiplier = suffix === "k" ? 1_000 : suffix === "m" ? 1_000_000 : 1;
+  return Number(multiplier === 1 ? trimmed : trimmed.slice(0, -1)) * multiplier;
+}
+
 function claudeAutoCompactThreshold(
   autoCompactWindow: string | undefined,
   maxTokens: number | null,
 ): number | undefined {
-  const windowTokens = Number(autoCompactWindow);
+  const windowTokens =
+    autoCompactWindow === undefined ? Number.NaN : parseClaudeEnvTokenCount(autoCompactWindow);
   return Number.isSafeInteger(windowTokens) &&
     windowTokens > CLAUDE_AUTO_COMPACT_RESERVE_TOKENS &&
     (maxTokens === null || windowTokens < maxTokens)
@@ -658,6 +673,46 @@ export function makeClaudeAgentSdkProtocolLogger(input: {
   };
 }
 
+function claudeTaskListId(environment: NodeJS.ProcessEnv, threadId: ThreadId): string {
+  return environment.CLAUDE_CODE_TASK_LIST_ID?.trim() || threadId;
+}
+
+const claudeTaskListDirectory = Effect.fnUntraced(function* (
+  environment: NodeJS.ProcessEnv,
+  cwd: string | null | undefined,
+  listId: string,
+) {
+  const path = yield* Path.Path;
+  const configDirOverride = environment.CLAUDE_CONFIG_DIR?.trim();
+  const configDir = configDirOverride
+    ? path.resolve(cwd ?? ".", configDirOverride)
+    : yield* resolveClaudeHomePath({ homePath: "" });
+  return path.join(configDir, "tasks", listId.replace(/[^a-zA-Z0-9_-]/g, "-"));
+});
+
+// Sessions started before T3 set CLAUDE_CODE_TASK_LIST_ID keep their tasks under the session id.
+const adoptClaudeSessionTaskList = Effect.fnUntraced(
+  function* (input: {
+    readonly environment: NodeJS.ProcessEnv;
+    readonly cwd: string | null | undefined;
+    readonly threadId: ThreadId;
+    readonly resumedSessionId: string;
+  }) {
+    if (input.environment.CLAUDE_CODE_TASK_LIST_ID?.trim()) return;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const target = yield* claudeTaskListDirectory(input.environment, input.cwd, input.threadId);
+    if (yield* fileSystem.exists(target)) return;
+    const source = yield* claudeTaskListDirectory(
+      input.environment,
+      input.cwd,
+      input.resumedSessionId,
+    );
+    if (!(yield* fileSystem.exists(source))) return;
+    yield* fileSystem.copy(source, target);
+  },
+  (effect) => Effect.ignore(effect),
+);
+
 export const layerQueryRunner: Layer.Layer<
   ClaudeAgentSdkQueryRunner,
   never,
@@ -696,6 +751,11 @@ export const layerQueryRunner: Layer.Layer<
           env: {
             ...(input.options.env ?? hostEnvironment),
             [PortScanner.AGENT_THREAD_ENV]: input.threadId,
+            // Claude keys task lists by session, so /clear would start an empty one.
+            CLAUDE_CODE_TASK_LIST_ID: claudeTaskListId(
+              input.options.env ?? hostEnvironment,
+              input.threadId,
+            ),
           },
         };
         const releaseAgent = Option.match(portDiscovery, {
@@ -966,6 +1026,7 @@ export function makeClaudeQueryOptions(input: {
   readonly mcpServers?: ClaudeQueryOptions["mcpServers"];
   /** The thread's T3 MCP session holds the `preview` capability. */
   readonly browserToolsAvailable?: boolean;
+  readonly onStop?: HookCallback;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -1073,10 +1134,15 @@ export function makeClaudeQueryOptions(input: {
           : T3_CODE_ORCHESTRATION_INSTRUCTIONS +
             (browserInstructions ? `\n${CLAUDE_BROWSER_INSTRUCTIONS}\n` : "")),
     },
-    ...(browserInstructions
+    ...(browserInstructions || input.onStop !== undefined
       ? {
           hooks: {
-            SubagentStart: [{ hooks: [subagentInstructions(CLAUDE_BROWSER_INSTRUCTIONS)] }],
+            ...(browserInstructions
+              ? {
+                  SubagentStart: [{ hooks: [subagentInstructions(CLAUDE_BROWSER_INSTRUCTIONS)] }],
+                }
+              : {}),
+            ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
           },
         }
       : {}),
@@ -3578,7 +3644,10 @@ export function makeClaudeAdapterV2(
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
         const openedNativeThreads = yield* Ref.make(new Set<string>());
-        const markOpenedNativeThread = (nativeThreadId: string) =>
+        // CronCreate and /loop jobs live only in the Claude process; each turn's Stop hook reports
+        // the full list, so the latest one replaces this record.
+        const sessionCronNativeThreads = new Set<string>();
+                const markOpenedNativeThread = (nativeThreadId: string) =>
           Ref.update(openedNativeThreads, (current) =>
             current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
           );
@@ -4221,7 +4290,8 @@ export function makeClaudeAdapterV2(
             readonly status?: OrchestrationV2ProviderThread["status"];
           },
         ) {
-          const hadRoster =
+          sessionCronNativeThreads.delete(nativeThreadId);
+                    const hadRoster =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
               nativeThreadId,
@@ -5902,8 +5972,10 @@ export function makeClaudeAdapterV2(
           // (Agent with run_in_background settling after the root turn). A
           // stray notification for an unknown task is dropped as before
           // instead of triggering a spurious continuation.
+          // Claude delivers a subagent-owned task's notice to that subagent, so no root turn replays it.
           const isPendingTaskNotification =
             isNotification &&
+            Reflect.get(message, "owned_by_subagent") !== true &&
             (yield* isWakeEligibleOpaqueBackgroundTaskOnNativeThread(
               wakeInput.nativeThreadId,
               message.task_id,
@@ -6575,7 +6647,8 @@ export function makeClaudeAdapterV2(
             if (afterTokenCount !== undefined) {
               const maxTokens = claudeContextWindow(context.input.modelSelection);
               const autoCompactThreshold = claudeAutoCompactThreshold(
-                adapterOptions.settings.autoCompactWindow,
+                adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW?.trim() ||
+                  adapterOptions.settings.autoCompactWindow,
                 maxTokens,
               );
               yield* emitProviderEvent({
@@ -6747,7 +6820,8 @@ export function makeClaudeAdapterV2(
                     message.message.usage,
                     context.input.modelSelection,
                     DateTime.formatIso(now),
-                    adapterOptions.settings.autoCompactWindow,
+                    adapterOptions.environment.CLAUDE_CODE_AUTO_COMPACT_WINDOW?.trim() ||
+                      adapterOptions.settings.autoCompactWindow,
                   ),
                 },
               });
@@ -8203,7 +8277,34 @@ export function makeClaudeAdapterV2(
             turnInput.nativeThreadHasTurns ?? turnInput.providerTurnOrdinal > 1;
           const shouldResume =
             resumeSessionAt !== undefined || openedWithResume || hasPersistedProviderTurn;
-          const queryOptions = makeClaudeQueryOptions({
+          if (shouldResume) {
+            yield* adoptClaudeSessionTaskList({
+              environment: adapterOptions.environment,
+              cwd: turnInput.runtimePolicy.cwd,
+              threadId: turnInput.threadId,
+              resumedSessionId: nativeThreadId,
+            }).pipe(
+              Effect.provideService(FileSystem.FileSystem, fileSystem),
+              Effect.provideService(Path.Path, path),
+            );
+          }
+          const onStop: HookCallback = (hookInput) =>
+            runPromise(
+              Effect.sync(() => {
+                if (hookInput.hook_event_name === "Stop") {
+                  const sessionCrons = Reflect.get(hookInput, "session_crons");
+                  if (Array.isArray(sessionCrons)) {
+                    if (sessionCrons.length > 0) {
+                      sessionCronNativeThreads.add(nativeThreadId);
+                    } else {
+                      sessionCronNativeThreads.delete(nativeThreadId);
+                    }
+                  }
+                }
+                return {};
+              }),
+            );
+                    const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
@@ -8249,6 +8350,7 @@ export function makeClaudeAdapterV2(
             canUseTool,
             onElicitation,
             onUserDialog,
+            onStop,
             supportedDialogKinds: ["resume_return"],
           });
           const querySession = yield* queryRunner
@@ -8828,6 +8930,69 @@ export function makeClaudeAdapterV2(
         });
         yield* Effect.addFinalizer(() => closeSession());
 
+        const locateClaudeTranscript = Effect.fnUntraced(function* (nativeThreadId: string) {
+          const configDirOverride = adapterOptions.environment.CLAUDE_CONFIG_DIR?.trim();
+          const configDir = configDirOverride
+            ? path.resolve(input.runtimePolicy.cwd ?? ".", configDirOverride)
+            : yield* resolveClaudeHomePath({ homePath: adapterOptions.settings.homePath }).pipe(
+                Effect.provideService(Path.Path, path),
+              );
+          const projectsDir = path.join(configDir, "projects");
+          const entries = yield* fileSystem
+            .readDirectory(projectsDir)
+            .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+          for (const entry of entries) {
+            const candidate = path.join(projectsDir, entry, `${nativeThreadId}.jsonl`);
+            if (yield* fileSystem.exists(candidate).pipe(Effect.orElseSucceed(() => false))) {
+              return { transcriptPath: candidate, projectsDir };
+            }
+          }
+          return undefined;
+        });
+
+        const undoRemovedAutoMemoryWrites = Effect.fn("ClaudeAdapterV2.undoRemovedAutoMemoryWrites")(
+          function* (rollbackTarget: {
+            readonly nativeThreadId: string;
+            readonly providerThread: OrchestrationV2ProviderThread;
+            readonly cursorUuid: string | null;
+          }) {
+            const located = yield* locateClaudeTranscript(rollbackTarget.nativeThreadId);
+            if (located === undefined) return;
+            const restores = claudeAutoMemoryRestores({
+              transcriptLines: (yield* fileSystem.readFileString(located.transcriptPath)).split("\n"),
+              headUuid: yield* getNativeConversationHeadId(rollbackTarget.providerThread),
+              cursorUuid: rollbackTarget.cursorUuid,
+              isMemoryPath: (filePath) => {
+                const relative = path.relative(located.projectsDir, path.resolve(filePath));
+                const [project, folder, ...rest] = relative.split(path.sep);
+                return (
+                  !path.isAbsolute(relative) &&
+                  project !== ".." &&
+                  folder === "memory" &&
+                  rest.length > 0
+                );
+              },
+            });
+            for (const restore of restores) {
+              const current = yield* fileSystem
+                .readFileString(restore.filePath)
+                .pipe(Effect.orElseSucceed(() => undefined));
+              if (!isUnchangedSinceRemovedWrite(current, restore)) continue;
+              yield* restore.restore === null
+                ? fileSystem.remove(restore.filePath)
+                : fileSystem.writeFileString(restore.filePath, restore.restore);
+            }
+          },
+          (effect) =>
+            effect.pipe(
+              Effect.catchCause((cause) =>
+                Effect.logWarning("orchestration-v2.claude-auto-memory-rollback-failed", {
+                  cause,
+                }),
+              ),
+            ),
+        );
+
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CLAUDE_PROVIDER,
@@ -8838,6 +9003,9 @@ export function makeClaudeAdapterV2(
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: Effect.gen(function* () {
             // Session capability: any native thread with pending work pins idle.
+            if (sessionCronNativeThreads.size > 0) {
+              return true;
+            }
             for (const roster of (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values()) {
               if (roster.size > 0) {
                 return true;
@@ -8872,6 +9040,7 @@ export function makeClaudeAdapterV2(
               // Root-run stop gate: only this native thread's roster. Session
               // subagents and wake buffers stay on the session-wide probe.
               return (
+                sessionCronNativeThreads.has(nativeThreadId) ||
                 rosterForNativeThread(
                   yield* Ref.get(pendingBackgroundTasksByNativeThread),
                   nativeThreadId,
@@ -9104,6 +9273,11 @@ export function makeClaudeAdapterV2(
               const now = yield* DateTime.now;
 
               if (rollbackInput.target.type === "thread_start") {
+                yield* undoRemovedAutoMemoryWrites({
+                  nativeThreadId,
+                  providerThread: rollbackInput.providerThread,
+                  cursorUuid: null,
+                });
                 const resetNativeThreadId = yield* queryRunner.allocateSessionId;
                 return {
                   providerThread: {
@@ -9130,6 +9304,14 @@ export function makeClaudeAdapterV2(
               }
 
               const resumeSessionAt = yield* resolveClaudeRollbackResumeSessionAt(rollbackInput);
+              // A turn rollback without a cursor has nothing native to remove.
+              if (resumeSessionAt !== null) {
+                yield* undoRemovedAutoMemoryWrites({
+                  nativeThreadId,
+                  providerThread: rollbackInput.providerThread,
+                  cursorUuid: resumeSessionAt,
+                });
+              }
               return {
                 providerThread: {
                   ...rollbackInput.providerThread,

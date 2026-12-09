@@ -1014,6 +1014,8 @@ describe("ClaudeAdapterV2 context usage", () => {
 
   it.each([
     { autoCompactWindow: "150000", model: "claude-sonnet-4-6", threshold: 117_000 },
+    { autoCompactWindow: "150k", model: "claude-sonnet-4-6", threshold: 117_000 },
+    { autoCompactWindow: "0.5M", model: "uncatalogued-model", threshold: 467_000 },
     { autoCompactWindow: "650000", model: "uncatalogued-model", threshold: 617_000 },
     { autoCompactWindow: "200000", model: "claude-sonnet-4-6", threshold: undefined },
     { autoCompactWindow: "30000", model: "claude-sonnet-4-6", threshold: undefined },

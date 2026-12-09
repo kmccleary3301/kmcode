@@ -1,13 +1,7 @@
 /**
- * UsageLimitSources — quota from places this environment cannot run turns
- * on, today a CLIProxyAPI hub pooling several subscription accounts.
- *
- * Each configured `settings.usageLimitSources` entry is polled on the
- * provider health-check interval and on every settings change, then
- * published as one snapshot per source over `subscribeServerConfig`. A source
- * that fails keeps its row with `error` set so the user can see it is
- * configured but unreachable. Nothing is persisted: like provider status,
- * this is live state that re-derives on boot.
+ * Publishes one live quota snapshot per enabled hub or multi-account provider
+ * instance. Settings and instance changes, manual refreshes, and the provider
+ * health interval all feed the same server-config subscription.
  *
  * @module usage/UsageLimitSources
  */
@@ -18,7 +12,7 @@ import {
   type ProviderConsumeResetCreditResult,
   type ServerSettings,
   type UsageLimitSourceConfig,
-  type UsageLimitSourceId,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
@@ -33,6 +27,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as Settings from "../serverSettings.ts";
 import { makeCliproxyApi } from "./cliproxyApi.ts";
 
@@ -92,6 +87,14 @@ function sourceLabel(id: string, config: UsageLimitSourceConfig): string {
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
   const settingsService = yield* Settings.ServerSettingsService;
+  const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const instanceSources = registry.listInstances.pipe(
+    Effect.map((instances) =>
+      instances.flatMap((instance) =>
+        instance.enabled && instance.readUsageLimitSource ? [instance.readUsageLimitSource] : [],
+      ),
+    ),
+  );
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const stateRef = yield* Ref.make<ReadonlyArray<UsageLimitSourceSnapshot>>([]);
   const changes = yield* Effect.acquireRelease(
@@ -135,12 +138,11 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: 4 },
-    );
-    yield* publish(snapshots);
+    const reads = entries.map(([id, config]) => readSource(UsageLimitSourceId.make(id), config));
+    const snapshots = yield* Effect.all([...reads, ...(yield* instanceSources)], {
+      concurrency: 4,
+    });
+    yield* publish(snapshots.filter((source) => source !== undefined));
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
@@ -178,6 +180,13 @@ export const make = Effect.gen(function* () {
   ).pipe(
     Stream.changesWith((previous, next) => samePlainValue(previous, next)),
     Stream.drop(1),
+    Stream.runForEach(() => refresh),
+    Effect.forkScoped,
+  );
+  const instanceChanges = yield* registry.subscribeChanges;
+  yield* Stream.fromSubscription(instanceChanges).pipe(
+    Stream.mapEffect(() => instanceSources),
+    Stream.changes,
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
   );

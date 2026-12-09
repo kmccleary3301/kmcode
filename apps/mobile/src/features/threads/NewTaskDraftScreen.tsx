@@ -473,7 +473,7 @@ export function NewTaskDraftScreen(props: {
   const offersUsageLimits =
     flow.selectedProviderStatus !== null &&
     hasProviderUsageLimits(
-      flow.selectedProviderStatus.driver,
+      flow.selectedProviderStatus,
       selectedEnvironmentServerConfig?.providers ?? [],
       selectedEnvironmentServerConfig?.usageLimitSources ?? [],
     );

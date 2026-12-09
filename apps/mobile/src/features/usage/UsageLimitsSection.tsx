@@ -130,6 +130,7 @@ export function AccountLimits(props: {
   readonly driver: Driver;
   readonly label: string;
   readonly instanceLabel: string;
+  readonly email?: string | undefined;
   readonly detail: string | undefined;
   readonly limits: ServerProvider["usageLimits"];
   readonly now: number;
@@ -160,6 +161,9 @@ export function AccountLimits(props: {
           <Text className="text-base font-t3-medium text-foreground">{props.label}</Text>
           {props.instanceLabel !== props.label ? (
             <AccountInstanceLabel key={props.instanceLabel} value={props.instanceLabel} />
+          ) : null}
+          {props.email && !props.instanceLabel.includes(props.email) ? (
+            <AccountInstanceLabel key={props.email} value={props.email} />
           ) : null}
           {props.detail ? (
             <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>

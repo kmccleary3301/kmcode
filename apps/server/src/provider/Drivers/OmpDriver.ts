@@ -1,4 +1,5 @@
 import { OmpSettings, type ServerProvider } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -8,8 +9,10 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { makePiTextGeneration } from "../../textGeneration/PiTextGeneration.ts";
+import { readOmpUsageSource } from "../../usage/ompUsageSource.ts";
 import {
   OmpAdapterV2Driver,
   type PiAdapterV2DriverEnv,
@@ -159,6 +162,9 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
+      // Limits needs the discovered billing providers, not the startup placeholder catalog.
+      const catalogReady = yield* Deferred.make<boolean>();
+      yield* Effect.addFinalizer(() => Deferred.succeed(catalogReady, false));
       const snapshotSettings = makeProviderSnapshotSettingsSource(effectiveConfig, serverSettings);
       const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<OmpSettings>>({
         resolveMaintenance,
@@ -172,7 +178,8 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
         checkProvider,
         awaitEnrichmentOnRefresh: true,
         enrichSnapshot: ({ settings, snapshot: currentSnapshot, publishSnapshot }) =>
-          resolveMaintenance().pipe(
+          Deferred.succeed(catalogReady, true).pipe(
+            Effect.andThen(resolveMaintenance()),
             Effect.flatMap((maintenanceCapabilities) =>
               enrichPiSnapshot({
                 snapshot: currentSnapshot,
@@ -206,6 +213,19 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
         accentColor,
         enabled,
         snapshot,
+        readUsageLimitSource: Deferred.await(catalogReady).pipe(
+          Effect.flatMap((ready) =>
+            ready
+              ? snapshot.getSnapshot.pipe(
+                  Effect.flatMap((provider) =>
+                    readOmpUsageSource(provider, config, processEnv, cwd),
+                  ),
+                )
+              : Effect.succeed(undefined),
+          ),
+          Effect.provide(ProcessRunner.layer),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        ),
         orchestrationAdapter,
         textGeneration,
       } satisfies ProviderInstance;

@@ -466,7 +466,7 @@ export const ThreadComposer = memo(function ThreadComposer(props: ThreadComposer
   const usageLimitsOffered =
     selectedProviderStatus !== null &&
     hasProviderUsageLimits(
-      selectedProviderStatus.driver,
+      selectedProviderStatus,
       props.serverConfig?.providers ?? [],
       props.serverConfig?.usageLimitSources ?? [],
     );

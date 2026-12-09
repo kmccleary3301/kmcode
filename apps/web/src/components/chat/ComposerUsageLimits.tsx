@@ -95,6 +95,15 @@ function UsageLimitsBannerBody({
                   <AccountSummary account={account} />
                 </span>
               ) : null}
+              {!account.instanceId && account.email && !account.label.includes(account.email) ? (
+                <RedactedSensitiveText
+                  value={account.email}
+                  ariaLabel="Toggle account email visibility"
+                  revealTooltip="Click to reveal email"
+                  hideTooltip="Click to hide email"
+                  className="w-fit text-xs"
+                />
+              ) : null}
               {notice ? (
                 <span className="text-xs text-muted-foreground">{notice}</span>
               ) : (

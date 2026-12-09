@@ -265,24 +265,30 @@ export function awaitCancelableCheckout<T>(
   checkout: Promise<T>,
   signal?: AbortSignal,
 ): Promise<CancelableCheckoutResult<T>> {
-  const { promise, resolve, reject } = Promise.withResolvers<CancelableCheckoutResult<T>>();
-  const onAbort = () => resolve({ _tag: "Cancelled" });
-  if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
-  checkout
-    .then(
-      (prepared) => {
-        signal?.removeEventListener("abort", onAbort);
-        if (signal?.aborted) return resolve({ _tag: "Cancelled" });
-        resolve(prepared);
-      },
-      (error) => {
-        signal?.removeEventListener("abort", onAbort);
-        if (signal?.aborted) return resolve({ _tag: "Cancelled" });
-        reject(error);
-      },
-    )
-    .catch(reject);
-  return promise;
+  return new Promise<CancelableCheckoutResult<T>>((resolve, reject) => {
+    const onAbort = () => resolve({ _tag: "Cancelled" });
+    if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
+    checkout
+      .then(
+        (prepared) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (signal?.aborted) {
+            resolve({ _tag: "Cancelled" });
+            return;
+          }
+          resolve(prepared);
+        },
+        (error) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (signal?.aborted) {
+            resolve({ _tag: "Cancelled" });
+            return;
+          }
+          reject(error);
+        },
+      )
+      .catch(reject);
+  });
 }
 
 /**

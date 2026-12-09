@@ -628,9 +628,10 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
       : currentPublishProvider.host;
   const publishPathPlaceholder = currentPublishProvider.pathPlaceholder;
   const publishProviderLabel = currentPublishProvider.label;
-  const publishedProvider = publishResult
-    ? publishProviderOption(publishResult.repository.provider)
-    : null;
+  const publishedProvider =
+    publishResult && isPublishProviderKind(publishResult.repository.provider)
+      ? publishProviderOption(publishResult.repository.provider)
+      : null;
   const publishWizardSteps = ["Provider", "Repository", "Summary"] as const;
   const publishWizardStepSummaries = [
     publishedProvider?.label ?? publishProviderLabel,

@@ -1,8 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
+const env = { isElectron: false };
 const readPreparedConnection = vi.fn();
 
+vi.mock("~/env", () => env);
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
 
 describe("browser target resolver", () => {
@@ -166,6 +168,34 @@ describe("browser target resolver", () => {
     expect(
       resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:5173/app?x=1#top"),
     ).toBe("http://localhost:5173/app?x=1#top");
+  });
+
+  it("keeps an explicit loopback host when the web client reaches the environment on loopback", async () => {
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
+    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    expect(
+      resolveDiscoveredServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top"),
+    ).toBe("http://127.0.0.1:8081/config?q=1#top");
+    expect(resolveDiscoveredServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
+      "http://[::1]:8081/config",
+    );
+    expect(resolveDiscoveredServerUrl(environmentId, "http://0.0.0.0:8081/config")).toBe(
+      "http://localhost:8081/config",
+    );
+  });
+
+  it("normalizes explicit loopback hosts to localhost in Electron", async () => {
+    env.isElectron = true;
+    try {
+      readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
+      const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
+      expect(
+        resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
+      ).toBe("http://localhost:8081/config");
+    } finally {
+      env.isElectron = false;
+    }
   });
 
   it("normalizes public URLs without treating them as environment ports", async () => {

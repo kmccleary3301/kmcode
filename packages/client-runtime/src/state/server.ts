@@ -939,6 +939,12 @@ export function createServerEnvironmentAtoms<R, E>(
       Atom.withLabel(`environment-data:server:settings:${environmentId}`),
     ),
   );
+  /** Whether the environment's Labs -> Thread groups setting is on. Off until its config loads. */
+  const threadGroupsEnabledAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(settingsValueAtom(environmentId))?.threadGroupsEnabled === true).pipe(
+      Atom.withLabel(`environment-data:server:thread-groups-enabled:${environmentId}`),
+    ),
+  );
   const usagePricesAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const overrides = get(settingsValueAtom(environmentId))?.usagePriceOverrides ?? {};
@@ -1092,6 +1098,7 @@ export function createServerEnvironmentAtoms<R, E>(
     configValueAtom,
     updateStateAtom,
     settingsValueAtom,
+    threadGroupsEnabledAtom,
     providersValueAtom,
     modelRoles,
     setModelRole: createEnvironmentRpcCommand(runtime, {

@@ -82,6 +82,7 @@ export type AssetUrlState =
       readonly sourcePath?: string;
       /** Pixel size from the image header, when the server could read one. */
       readonly imageDimensions?: AssetImageDimensions;
+      readonly mcpAppDocumentProof?: string;
     };
 
 export function assetUrlStateFromResult(
@@ -99,6 +100,9 @@ export function assetUrlStateFromResult(
     ...(result.value.sourcePath !== undefined ? { sourcePath: result.value.sourcePath } : {}),
     ...(result.value.imageDimensions !== undefined
       ? { imageDimensions: result.value.imageDimensions }
+      : {}),
+    ...(result.value.mcpAppDocumentProof !== undefined
+      ? { mcpAppDocumentProof: result.value.mcpAppDocumentProof }
       : {}),
   };
 }

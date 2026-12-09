@@ -482,6 +482,8 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
   items: Schema.Array(OrchestratorMcpThreadTimelineItem),
   nextPosition: Schema.NullOr(NonNegativeInt),
   hasMore: Schema.Boolean,
+  /** How to read the rest of cut-off items; present only when an item has `textTruncated`. */
+  note: Schema.optional(Schema.String),
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
@@ -620,6 +622,15 @@ export const OrchestratorMcpThreadInterruptResult = Schema.Struct({
   ]),
 });
 export type OrchestratorMcpThreadInterruptResult = typeof OrchestratorMcpThreadInterruptResult.Type;
+
+export const OrchestratorMcpThreadForceStopInput = Schema.Struct({
+  environmentId: OrchestratorMcpEnvironmentTarget,
+  threadId: ThreadId,
+  runId: RunId.annotate({
+    description: "The run that ignored Stop. Force stop refuses if a newer run has started.",
+  }),
+});
+export type OrchestratorMcpThreadForceStopInput = typeof OrchestratorMcpThreadForceStopInput.Type;
 export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String.check(Schema.isMaxLength(200_000)),

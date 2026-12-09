@@ -103,7 +103,7 @@ export class Workflows extends Context.Service<
         readonly answeredBy?: string;
         readonly answeredBySession?: string;
       },
-    ) => Effect.Effect<"delivered" | "buffered", WorkflowInputError>;
+    ) => Effect.Effect<"delivered" | "already_delivered" | "buffered", WorkflowInputError>;
     readonly answer: (
       runId: string,
       name: string,
@@ -124,6 +124,8 @@ export class Workflows extends Context.Service<
       readonly status?: WorkflowRunStatus;
       readonly tag?: string;
       readonly subject?: string;
+      readonly before?: string;
+      readonly limit?: number;
     }) => Effect.Effect<ReadonlyArray<WorkflowRun>, WorkflowInputError>;
     readonly about: (
       item: WorkflowRunsAboutInput,

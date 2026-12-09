@@ -141,6 +141,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
     const agentContext = yield* Effect.context<WorkflowAgents.WorkflowAgents>();
     const runFibers = new Map<string, Fiber.Fiber<void, never>>();
     const runLocks = yield* Semaphore.make(1);
+    const cancelling = new Set<string>();
     let definitions = registered.map(({ registry }) => registry);
     let definitionsRevision = 0;
     let definitionsProblem: string | null = null;
@@ -190,7 +191,10 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
         get: (runId) => Effect.map(runValue(runId), (run) => run?.subject),
       });
       const signals = Signals.of({
-        signal: (address, value, options) => signal(address, value, options),
+        signal: (address, value, options) =>
+          Effect.map(signal(address, value, options), (outcome) =>
+            outcome === "already_delivered" ? ("delivered" as const) : outcome,
+          ),
       });
       return { values, runs, signals };
     });
@@ -198,7 +202,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
     const launch = (runId: string) =>
       runLocks.withPermits(1)(
         Effect.gen(function* () {
-          if (runFibers.has(runId)) return;
+          if (cancelling.has(runId) || runFibers.has(runId)) return;
           const row = yield* store.run(runId);
           if (row === undefined || row.ended_at !== null) return;
           const definition = definitionByTag(row.engine_tag);
@@ -316,13 +320,18 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
       },
     ) =>
       Effect.gen(function* () {
-        if (yield* store.signalSeen(options.id)) return "delivered" as const;
+        if (yield* store.signalSeen(options.id)) return "already_delivered" as const;
         const now = yield* DateTime.now;
         const at = DateTime.formatIso(now);
-        const ttl = options.ttl === undefined ? DEFAULT_SIGNAL_TTL : options.ttl;
-        const expiresAt = DateTime.formatIso(
-          DateTime.addDuration(now, Duration.fromInputUnsafe(ttl)),
+        const ttl = Duration.fromInputUnsafe(
+          options.ttl === undefined ? DEFAULT_SIGNAL_TTL : options.ttl,
         );
+        // Expiries compare as ISO text; an infinite ttl keeps the signal until the end of year 9999.
+        const expiresAt = Duration.isFinite(ttl)
+          ? DateTime.formatIso(DateTime.addDuration(now, ttl))
+          : Duration.isNegative(ttl)
+            ? at
+            : "9999-12-31T23:59:59.999Z";
         const sender = {
           ...(options.answeredBy === undefined ? {} : { answeredBy: options.answeredBy }),
           ...(options.answeredBySession === undefined
@@ -331,7 +340,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
           answeredAt: at,
         };
         const recorded = yield* recordSignal(options.id, expiresAt);
-        if (!recorded) return "delivered" as const;
+        if (!recorded) return "already_delivered" as const;
         const waits = yield* store.waits;
         const target =
           "runId" in address
@@ -428,27 +437,36 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
       runId,
       reason = "Cancelled by user",
     ) =>
-      Effect.gen(function* () {
-        const row = yield* store.run(runId);
-        if (row === undefined) return yield* new Workflows.WorkflowRunNotFoundError({ runId });
-        if (row.ended_at !== null) return;
-        const fiber = runFibers.get(runId);
-        if (fiber !== undefined) yield* Fiber.interrupt(fiber);
-        const steps = yield* store.steps(runId);
-        yield* Effect.forEach(
-          steps.flatMap((step) =>
-            step.thread_id === null ? [] : [{ threadId: step.thread_id, turnId: step.turn_id }],
-          ),
-          (thread) =>
-            agents
-              .interrupt({
-                threadId: thread.threadId,
-                ...(thread.turnId === null ? {} : { turnId: thread.turnId }),
-              })
-              .pipe(Effect.ignore),
-          { discard: true },
-        );
-        yield* store.runEnded(runId, "cancelled", reason, null);
+      Effect.uninterruptibleMask((restore) => {
+        cancelling.add(runId);
+        return restore(
+          Effect.gen(function* () {
+            const row = yield* store.run(runId);
+            if (row === undefined) return yield* new Workflows.WorkflowRunNotFoundError({ runId });
+            if (row.ended_at !== null) return;
+            yield* runLocks.withPermits(1)(
+              Effect.gen(function* () {
+                const fiber = runFibers.get(runId);
+                if (fiber !== undefined) yield* Fiber.interrupt(fiber);
+                yield* store.runEnded(runId, "cancelled", reason, null);
+              }),
+            );
+            const steps = yield* store.steps(runId);
+            yield* Effect.forEach(
+              steps.flatMap((step) =>
+                step.thread_id === null ? [] : [{ threadId: step.thread_id, turnId: step.turn_id }],
+              ),
+              (thread) =>
+                agents
+                  .interrupt({
+                    threadId: thread.threadId,
+                    ...(thread.turnId === null ? {} : { turnId: thread.turnId }),
+                  })
+                  .pipe(Effect.ignore),
+              { discard: true },
+            );
+          }),
+        ).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
       });
 
     const withdraw: Workflows.Workflows["Service"]["withdraw"] = (runId, name, options) =>
@@ -470,15 +488,27 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
         if (row === undefined) return yield* new Workflows.WorkflowRunNotFoundError({ runId });
         const run = toRun(row, definitions);
         const steps = yield* store.steps(runId);
+        const children = yield* store.children(runId, "preview");
         return {
           run,
           steps: steps.map(toStep),
           references: subjectAsReference(run),
+          ...(children.length === 0
+            ? {}
+            : { children: children.map((child) => toRun(child, definitions)) }),
         };
       });
 
     const list: Workflows.Workflows["Service"]["list"] = (filter) =>
-      Effect.map(store.runs(filter), (rows) => rows.map((row) => toRun(row, definitions)));
+      Effect.gen(function* () {
+        if (filter?.before !== undefined && (yield* store.run(filter.before)) === undefined) {
+          return yield* new Workflows.WorkflowInputError({
+            problem: `No run ${filter.before} to list after.`,
+          });
+        }
+        const rows = yield* store.runs(filter);
+        return rows.map((row) => toRun(row, definitions));
+      });
 
     const questions = store.questions;
     const unfinished = Effect.map(store.unfinished, (rows) =>
@@ -505,7 +535,7 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
     };
 
     const snapshot = Effect.gen(function* () {
-      const runs = yield* store.runs({ limit: 500 });
+      const runs = yield* store.runs({ limit: 500, result: "preview" });
       const pending = yield* store.questions;
       const state =
         definitionsRevision === 0 && definitionsProblem === null

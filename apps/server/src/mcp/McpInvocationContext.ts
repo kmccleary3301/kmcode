@@ -164,6 +164,16 @@ export const hiddenFromOutsideClients = (): boolean => {
   return scope === undefined || scope.thread !== undefined;
 };
 
+/**
+ * `McpSchema.EnabledWhen` for tools only offered to outside MCP clients, never
+ * to an agent running inside a T3 thread.
+ */
+export const hiddenFromThreads = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope === undefined || scope.thread === undefined;
+};
+
 /** `McpSchema.EnabledWhen` for tools only offered to authenticated linked peers. */
 export const linkedCallersOnly = (): boolean => {
   const fiber = Fiber.getCurrent();

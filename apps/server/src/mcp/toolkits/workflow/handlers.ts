@@ -58,14 +58,20 @@ const readers = McpToolAccess.reads((input: WorkflowReadInput) =>
     const definitions = yield* WorkflowRuntime.WorkflowDefinitions;
 
     switch (input.action) {
-      case "list":
-        return yield* workflows
+      case "list": {
+        const paged = input.before !== undefined || input.limit !== undefined;
+        const limit = input.limit ?? 500;
+        const runs = yield* workflows
           .list({
             ...(input.status === undefined ? {} : { status: input.status }),
             ...(input.tag === undefined ? {} : { tag: input.tag }),
             ...(input.subject === undefined ? {} : { subject: input.subject }),
+            ...(input.before === undefined ? {} : { before: input.before }),
+            ...(paged ? { limit: limit + 1 } : {}),
           })
-          .pipe(Effect.map(asJson), Effect.mapError(workflowFailure));
+          .pipe(Effect.mapError(workflowFailure));
+        return asJson(paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : runs);
+      }
       case "read": {
         const runId = yield* required(input.runId, "runId");
         return yield* workflows

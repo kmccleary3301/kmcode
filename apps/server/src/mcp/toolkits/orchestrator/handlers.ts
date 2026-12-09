@@ -11,10 +11,9 @@ import { readCaller } from "../../threadAccess.ts";
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input: OrchestratorMcpCapabilitiesInput) =>
     Effect.gen(function* () {
-      void input;
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const service = yield* OrchestratorMcpService.OrchestratorMcpService;
-      return yield* service.capabilities(scope);
+      return yield* service.capabilities(scope, input);
     }),
   ),
   delegate_task: McpToolAccess.actsAsCaller((input) =>
@@ -151,6 +150,15 @@ const handlers = {
         const scope = yield* McpInvocationContext.McpInvocationContext;
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         return yield* service.interruptThread(scope, input);
+      }),
+  ),
+  t3_thread_force_stop: McpToolAccess.writesThreads(
+    (input) => [input.threadId],
+    (input) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        return yield* service.forceStopThread(scope, input);
       }),
   ),
   t3_workflow_stop: McpToolAccess.writesThreads(

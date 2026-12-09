@@ -1,4 +1,5 @@
 import * as NodeAsyncHooks from "node:async_hooks";
+import * as NodeModule from "node:module";
 import * as NodeURL from "node:url";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -34,6 +35,48 @@ const naming =
   "Name the file with letters, digits, dashes, underscores and dots, ending in .ts, for example release.ts.";
 const loads = new NodeAsyncHooks.AsyncLocalStorage<Array<unknown>>();
 const loading = Semaphore.makeUnsafe(1);
+let loadSequence = 0;
+const required = NodeModule.createRequire(import.meta.url);
+
+// A load's `?n` reaches only the file itself, so a file it imports would keep its first version.
+// Packages keep theirs: they do not change while the server runs.
+let reloadingImports: NodeModule.ModuleHooks | undefined;
+/** The local files each load imported or failed to find, by its `?n`, so a rescan sees a helper change. */
+const importsOf = new Map<string, Set<string>>();
+const reloadImports = () => {
+  reloadingImports ??= NodeModule.registerHooks({
+    resolve(specifier, context, next) {
+      const load = context.parentURL?.startsWith("file:")
+        ? /\?\d+$/.exec(context.parentURL)?.[0]
+        : undefined;
+      let resolved: ReturnType<typeof next>;
+      try {
+        resolved = next(specifier, context);
+      } catch (error) {
+        // A local file not created yet: kept with the rest, so creating it reaches the rescan.
+        if (load !== undefined && /^\.{0,2}\//.test(specifier) && context.parentURL !== undefined) {
+          importsOf.get(load)?.add(NodeURL.fileURLToPath(new URL(specifier, context.parentURL)));
+        }
+        throw error;
+      }
+      if (
+        load === undefined ||
+        !resolved.url.startsWith("file:") ||
+        resolved.url.includes("?") ||
+        resolved.url.includes("/node_modules/")
+      ) {
+        return resolved;
+      }
+      importsOf.get(load)?.add(NodeURL.fileURLToPath(resolved.url));
+      return { ...resolved, url: resolved.url + load };
+    },
+  });
+};
+
+/** A file with no `import` or `export` loads as CommonJS, which Node keeps by path, not address. */
+const forget = (file: string) => {
+  delete required.cache[file];
+};
 
 export const isDefinitionFileName = (name: string) => DEFINITION_FILE.test(name);
 
@@ -69,7 +112,7 @@ const isDefinition = (value: unknown): value is WorkflowDefinition => {
     "version" in value &&
     typeof value.version === "number" &&
     "payload" in value &&
-    typeof value.payload === "object" &&
+    (typeof value.payload === "object" || typeof value.payload === "function") &&
     value.payload !== null &&
     "body" in value &&
     typeof value.body === "function" &&
@@ -129,14 +172,24 @@ const definitionAt = async (
 export const loadDefinitions = Effect.fn("WorkflowRuntime.loadDefinitions")(function* (
   module: string,
   revision = 0,
+  imports = new Set<string>(),
 ) {
   const path = yield* Path.Path;
   const file = path.resolve(module);
-  const url = `${NodeURL.pathToFileURL(file).href}${revision === 0 ? "" : `?${revision}`}`;
+  const loadTag = revision === 0 ? "" : `?${revision}`;
+  const url = `${NodeURL.pathToFileURL(file).href}${loadTag}`;
   const registered: Array<unknown> = [];
   return yield* loading.withPermits(1)(
     Effect.tryPromise({
-      try: () => definitionAt(url, registered),
+      try: () => {
+        forget(file);
+        reloadImports();
+        if (loadTag !== "") importsOf.set(loadTag, imports);
+        return definitionAt(url, registered).finally(() => {
+          if (loadTag !== "") importsOf.delete(loadTag);
+          forget(file);
+        });
+      },
       catch: (cause) => new WorkflowDefinitionsLoadError({ module, cause }),
     }),
   );
@@ -146,6 +199,23 @@ const problem = (message: string, file?: string): WorkflowDefinitionProblem => (
   message,
   ...(file === undefined ? {} : { file }),
 });
+
+const loadProblem = (
+  error: WorkflowDefinitionsLoadError,
+  loadedFrom: string,
+  file: string,
+): WorkflowDefinitionProblem => {
+  const cause = error.cause;
+  const stack = cause instanceof Error ? (cause.stack ?? "") : "";
+  const name = loadedFrom.split(/[\\/]/).at(-1) ?? loadedFrom;
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
+  const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
+  const line = match === null ? undefined : Number(match[1]);
+  const message =
+    cause instanceof Error && cause.message.length > 0 ? cause.message : error.message;
+  return { message, file, ...(line === undefined ? {} : { line }) };
+};
 
 const emptyFiles = (directory: string, single: boolean): WorkflowDefinitionFiles => ({
   directory,
@@ -182,13 +252,42 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* (where: string) 
         if (!DEFINITION_FILE.test(name)) continue;
         const filePath = path.resolve(directory, name);
         const source = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
+        const imports = new Set<string>();
         const loaded = yield* Effect.result(
-          Effect.provideService(loadDefinitions(filePath, revision + 1), Path.Path, path),
+          Effect.provideService(
+            loadDefinitions(filePath, ++loadSequence, imports),
+            Path.Path,
+            path,
+          ),
         );
         if (loaded._tag === "Failure") {
           const old = good.get(name) ?? [];
           definitions.push(...old);
-          const issue = problem(loaded.failure.message, name);
+          const issue = loadProblem(loaded.failure, filePath, name);
+          problems.push(issue);
+          files.push({
+            name,
+            source,
+            workflows: old.map((definition) => `${definition.name}@${definition.version}`),
+            problems: [issue],
+          });
+          continue;
+        }
+        // Alone and with no runs to keep, a file can only be wrong by defining a version twice.
+        const fileSeen = new Set<string>();
+        let duplicateTag: string | undefined;
+        for (const definition of loaded.success) {
+          const tag = `${definition.name}@${definition.version}`;
+          if (fileSeen.has(tag)) {
+            duplicateTag = tag;
+            break;
+          }
+          fileSeen.add(tag);
+        }
+        if (duplicateTag !== undefined) {
+          const old = good.get(name) ?? [];
+          definitions.push(...old);
+          const issue = problem(`${duplicateTag} is defined more than once.`, name);
           problems.push(issue);
           files.push({
             name,
@@ -236,8 +335,9 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* (where: string) 
 
   yield* refresh;
   const watch = Effect.suspend(() =>
-    Stream.runForEach(fs.watch(directory).pipe(Stream.debounce(Duration.millis(100))), () =>
-      refresh.pipe(Effect.ignoreCause({ log: true })),
+    Stream.runForEach(
+      fs.watch(directory, { recursive: !single }).pipe(Stream.debounce(Duration.millis(100))),
+      () => refresh.pipe(Effect.ignoreCause({ log: true })),
     ),
   ).pipe(
     Effect.ignoreCause({ log: true }),
@@ -267,11 +367,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* (where: string) 
         const temporary = path.join(directory, `.${name}.${temporaryId}.ts`);
         yield* fs.writeFileString(temporary, source);
         const checked = yield* Effect.result(
-          Effect.provideService(loadDefinitions(temporary, revision + 1), Path.Path, path),
+          Effect.provideService(loadDefinitions(temporary, ++loadSequence), Path.Path, path),
         );
         yield* fs.remove(temporary).pipe(Effect.ignore);
         if (checked._tag === "Failure")
-          return { changed: false, problems: [problem(checked.failure.message, name)] };
+          return { changed: false, problems: [loadProblem(checked.failure, temporary, name)] };
         const current = yield* SubscriptionRef.get(state);
         const candidates = current.files
           .flatMap((file) => (file.name === name ? [] : (good.get(file.name) ?? [])))

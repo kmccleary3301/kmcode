@@ -7,7 +7,7 @@ import {
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
-import { ProviderInstanceId } from "./providerInstance.ts";
+import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
 
 const MCP_SERVER_NAME_PATTERN = /^[a-z][a-z0-9_-]*$/;
 const MCP_SERVER_NAME_MAX_CHARS = 48;
@@ -138,3 +138,60 @@ export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>
   "AgentToolsListError",
   { message: TrimmedNonEmptyString, cause: Schema.optional(Schema.Defect()) },
 ) {}
+
+// ── Servers agents configure themselves ─────────────────────────────
+
+/** Where an agent's own config names a server. */
+export const AgentMcpServerSource = Schema.Struct({
+  /** The agent, as the user knows it: "Claude", "Codex", "Grok Build". */
+  agent: Schema.String,
+  /** The provider driver that runs that agent, for its icon. */
+  driver: ProviderDriverKind,
+  /** The config file, with the home folder written as `~`. */
+  file: Schema.String,
+  /** The folder of the one project the agent loads it in. */
+  project: Schema.optionalKey(Schema.String),
+  /** Switched off in that agent's config. */
+  disabled: Schema.optionalKey(Schema.Boolean),
+});
+export type AgentMcpServerSource = typeof AgentMcpServerSource.Type;
+
+/**
+ * A server an agent loads from its own config, as KM Code would save it. Written environment and
+ * header values stay behind: they are left empty and sensitive for the user to enter, while
+ * `${NAME}` references come along as they are.
+ */
+export const AgentMcpServer = Schema.Struct({
+  /** The agent's name for it, which KM Code may not accept as is. */
+  name: Schema.String,
+  /** Absent when KM Code can't run it: `sse` servers predate the HTTP transport KM Code speaks. */
+  transport: Schema.optionalKey(McpServerTransport),
+  unsupported: Schema.optionalKey(Schema.Literal("sse")),
+  /** Variables and headers whose written values the user enters again. */
+  valuesToEnter: Schema.Array(Schema.String),
+  /** Settings KM Code keeps no place for, such as a working folder or timeouts. */
+  dropped: Schema.Array(Schema.String),
+  sources: Schema.Array(AgentMcpServerSource),
+});
+export type AgentMcpServer = typeof AgentMcpServer.Type;
+
+export const AgentMcpServers = Schema.Struct({ servers: Schema.Array(AgentMcpServer) });
+export type AgentMcpServers = typeof AgentMcpServers.Type;
+
+/** A name KM Code accepts for a server an agent named `name`, unused among `taken`. */
+export function suggestMcpServerName(name: string, taken: ReadonlySet<string>): string {
+  const base =
+    name
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, "-")
+      .replace(/^[^a-z]+/, "")
+      .replace(/-+$/, "")
+      .slice(0, MCP_SERVER_NAME_MAX_CHARS) || "server";
+  const free = (candidate: string) =>
+    !taken.has(candidate) && !Object.hasOwn(RESERVED_MCP_SERVER_NAMES, candidate);
+  if (free(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const candidate = `${base.slice(0, MCP_SERVER_NAME_MAX_CHARS - String(suffix).length - 1)}-${suffix}`;
+    if (free(candidate)) return candidate;
+  }
+}

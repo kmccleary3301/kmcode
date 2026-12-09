@@ -1356,6 +1356,10 @@ export function createServerEnvironmentAtoms<R, E>(
         return Atom.make((get) => workflowRunRefreshKey(snapshot(get), input.runId));
       },
     }),
+    agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:tools:agent-mcp-servers",
+      tag: WS_METHODS.toolsAgentMcpServers,
+    }),
     workflowDefinition: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:workflows:definition",
       tag: WS_METHODS.workflowsGetDefinition,

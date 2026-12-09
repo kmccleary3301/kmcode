@@ -395,6 +395,8 @@ export interface ThreadManagementServiceShape {
   readonly countThreads: Orchestrator.OrchestratorV2["Service"]["countThreads"];
   readonly listActiveShellIndex: Orchestrator.OrchestratorV2["Service"]["listActiveShellIndex"];
   readonly getThreadShell: Orchestrator.OrchestratorV2["Service"]["getThreadShell"];
+  readonly findAppOwnedTaskThreadId: Orchestrator.OrchestratorV2["Service"]["findAppOwnedTaskThreadId"];
+  readonly awaitActiveSteerDelivery: Orchestrator.OrchestratorV2["Service"]["awaitActiveSteerDelivery"];
   readonly listProjectThreads: (input: {
     /** Omit `projectId` to list every project's threads. */
     readonly projectId?: ProjectId | undefined;
@@ -1289,6 +1291,22 @@ const make = Effect.gen(function* () {
             "providerThreads",
             "providerTurns",
           ]);
+          const limit = yield* DispatchModeLimit.DispatchModeLimit;
+          const exceeded =
+            limit === undefined
+              ? undefined
+              : DispatchModeLimit.exceededDispatchModeLimit(limit, records.thread);
+          if (limit !== undefined && exceeded !== undefined) {
+            if (limit.refused !== undefined) {
+              yield* Ref.set(limit.refused, {
+                threadId: input.threadId,
+                runtimeMode: records.thread.runtimeMode,
+                interactionMode: records.thread.interactionMode,
+                mode: exceeded,
+              });
+            }
+            return yield* new OrchestrationV2ForceStopThreadError({ threadId: input.threadId });
+          }
           const target =
             latestActiveRun(records) ??
             records.runs
@@ -1680,6 +1698,8 @@ const make = Effect.gen(function* () {
     countThreads: orchestrator.countThreads,
     listActiveShellIndex: orchestrator.listActiveShellIndex,
     getThreadShell: orchestrator.getThreadShell,
+    findAppOwnedTaskThreadId: orchestrator.findAppOwnedTaskThreadId,
+    awaitActiveSteerDelivery: orchestrator.awaitActiveSteerDelivery,
     listProjectThreads,
     sendToThread,
     submitRunOutput,

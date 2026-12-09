@@ -6,6 +6,7 @@ import {
   type ModelSelection,
   NodeId,
   TurnItemId,
+  type OrchestrationV2ForceStopThreadResult,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadProjection,
@@ -13,7 +14,9 @@ import {
   type OrchestrationV2ThreadLaunchWorkspaceStrategy,
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
+  type OrchestratorMcpCapabilitiesInput,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpThreadForceStopInput,
   type OrchestratorMcpCreateThreadsInput,
   type OrchestratorMcpCreateThreadsResult,
   type OrchestratorMcpCreatedThread,
@@ -56,9 +59,11 @@ import {
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type RuntimeMode,
+  resolveProjectProviderInstanceEnabled,
   type ScheduledTask,
   type ScheduledTaskUpsertInput,
   type ServerProvider,
+  type ServerProviderModel,
   ThreadId,
 } from "@t3tools/contracts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
@@ -106,8 +111,14 @@ import {
   requireThreadScope,
 } from "./McpInvocationContext.ts";
 import * as Metrics from "../observability/Metrics.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { refuseAgentModePick } from "./delegatedTaskModes.ts";
+import {
+  assertTargetWithinLimits,
+  readableDelegatedTaskId,
+  threadNotFound,
+} from "./threadAccess.ts";
 
 const DEFAULT_WAIT_TIMEOUT_MS = 10 * 60 * 1_000;
 const MAX_WAIT_TIMEOUT_MS = 60 * 60 * 1_000;
@@ -122,7 +133,10 @@ const TASK_WAKE_EVENTS = [
 ] as const;
 /** A person answers the card, so a slower poll is plenty. */
 const SECRET_REQUEST_POLL_INTERVAL_MS = 500;
+const SECRET_REQUEST_STEER_DELIVERY_WAIT_MS = 500;
 const DEFAULT_THREAD_LIST_LIMIT = 50;
+const THREAD_READ_TRUNCATED_NOTE =
+  "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`.";
 const DEFAULT_THREAD_READ_LIMIT = 10;
 const DEFAULT_THREAD_RUN_LIMIT = 10;
 const DEFAULT_THREAD_ITEM_MAX_CHARS = 20_000;
@@ -140,6 +154,7 @@ type TerminalTaskStatus = Extract<
 export interface OrchestratorMcpServiceShape {
   readonly capabilities: (
     scope: McpInvocationScope,
+    input?: OrchestratorMcpCapabilitiesInput,
   ) => Effect.Effect<OrchestratorMcpCapabilitiesResult, OrchestratorMcpFailure>;
   readonly delegateTask: (
     scope: McpInvocationScope,
@@ -205,6 +220,10 @@ export interface OrchestratorMcpServiceShape {
     scope: McpInvocationScope,
     input: OrchestratorMcpThreadInterruptInput,
   ) => Effect.Effect<OrchestratorMcpThreadInterruptResult, OrchestratorMcpFailure>;
+  readonly forceStopThread: (
+    scope: McpInvocationScope,
+    input: OrchestratorMcpThreadForceStopInput,
+  ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestratorMcpFailure>;
 }
 
 export class OrchestratorMcpService extends Context.Service<
@@ -949,6 +968,7 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const projects = yield* ProjectService.ProjectService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const serverSettingsOption = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
 
   /** A caller-named project, which must exist before anything is recorded against it. */
   const requireProject = (projectId: ProjectId) =>
@@ -1094,13 +1114,18 @@ const make = Effect.gen(function* () {
           );
 
   /** Any live thread in the environment. */
-  const loadTargetThread = (threadId: ThreadId) =>
+  const loadTargetThread = (scope: McpInvocationScope, threadId: ThreadId) =>
     Effect.gen(function* () {
       const shell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
       if (shell === null || shell.deletedAt !== null) {
-        return yield* failure("thread_not_found", `Thread ${threadId} was not found.`);
+        return yield* threadNotFound(
+          threadManagement,
+          scope,
+          threadId,
+          `Thread ${threadId} was not found.`,
+        );
       }
       return yield* loadProjectThread(shell.projectId, threadId);
     });
@@ -1111,7 +1136,7 @@ const make = Effect.gen(function* () {
       const target =
         caller.parent !== undefined && threadId === caller.parent.thread.id
           ? caller.parent
-          : yield* loadTargetThread(threadId);
+          : yield* loadTargetThread(scope, threadId);
       return { ...caller, target } as const;
     });
 
@@ -1171,13 +1196,25 @@ const make = Effect.gen(function* () {
   const loadReadableThread = (scope: McpInvocationScope, threadId: ThreadId) =>
     Effect.gen(function* () {
       const { parent } = yield* loadCaller(scope, false);
-      const shell = yield* threadManagement
+      const exactShell = yield* threadManagement
         .getThreadShell(threadId)
         .pipe(Effect.mapError(threadManagementFailure));
+      const candidate = exactShell === null ? readableDelegatedTaskId(threadId) : null;
+      const shell =
+        candidate === null
+          ? exactShell
+          : yield* threadManagement
+              .getThreadShell(candidate)
+              .pipe(Effect.mapError(threadManagementFailure));
       if (shell === null || shell.deletedAt !== null) {
-        return yield* failure("thread_not_found", `Thread ${threadId} is no longer available.`);
+        return yield* threadNotFound(
+          threadManagement,
+          scope,
+          threadId,
+          `Thread ${threadId} is no longer available.`,
+        );
       }
-      const input = { projectId: shell.projectId, threadId };
+      const input = { projectId: shell.projectId, threadId: shell.id };
       // Transfers are needed only to acknowledge a caller's child-task result.
       const records =
         parent === undefined
@@ -1503,6 +1540,16 @@ const make = Effect.gen(function* () {
           candidate.threadId === scope.thread.threadId,
       );
       if (task === undefined || (task.childThreadId === null && task.remoteChild === undefined)) {
+        const owner = yield* threadManagement
+          .findAppOwnedTaskThreadId(taskId)
+          .pipe(Effect.mapError(threadManagementFailure));
+        if (owner !== null && owner !== scope.thread.threadId) {
+          return yield* failure(
+            "task_not_found",
+            `Delegated task ${taskId} belongs to thread ${owner}, not thread ${scope.thread.threadId}. ` +
+              "Only the thread that delegated a task can check or cancel it.",
+          );
+        }
         return yield* failure(
           "task_not_found",
           `Delegated task ${taskId} does not belong to thread ${scope.thread.threadId}.`,
@@ -1848,8 +1895,7 @@ const make = Effect.gen(function* () {
     Effect.gen(function* () {
       const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
-      yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
-      yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);
+      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
 
       const key = idempotency.requestKey ?? (yield* requestKey(input.clientRequestId));
       const messageId = stableOperationMessageId({
@@ -2136,16 +2182,30 @@ const make = Effect.gen(function* () {
                 ),
               );
             const item = projection.turnItems.find((candidate) => candidate.id === turnItemId);
-            if (item?.type === "secret_request" && item.secretStatus !== "pending") {
-              return item.secretStatus;
-            }
             const current = projection.runs.find((candidate) => candidate.id === runId);
+            if (item?.type === "secret_request" && item.secretStatus !== "pending") {
+              if (item.secretStatus !== "cancelled") {
+                return { kind: "answered" as const, status: item.secretStatus };
+              }
+              return current !== undefined &&
+                !ThreadManagementService.isTerminalRunStatus(current.status) &&
+                current.rootNodeId === nodeId
+                ? { kind: "cancelled_in_run" as const }
+                : { kind: "cancelled" as const };
+            }
             if (
               current === undefined ||
               ThreadManagementService.isTerminalRunStatus(current.status)
             ) {
               yield* record("cancelled");
-              return "cancelled" as const;
+              return { kind: "cancelled" as const };
+            }
+            // A steering restart replaced the run's root, so this request belonged to
+            // the superseded attempt: its card can never be answered into that attempt,
+            // and the call must stop blocking the agent's turn.
+            if (current.rootNodeId !== nodeId) {
+              yield* record("cancelled");
+              return { kind: "cancelled" as const };
             }
             yield* Effect.sleep(Duration.millis(SECRET_REQUEST_POLL_INTERVAL_MS));
           }
@@ -2158,9 +2218,18 @@ const make = Effect.gen(function* () {
           Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : closeCard)),
         );
         if (Option.isNone(answered)) yield* closeCard;
+        if (Option.isSome(answered) && answered.value.kind === "cancelled_in_run") {
+          // Let fast steers reach the provider before returning cancelled; bounded so adapters
+          // whose steer waits on tool return (ACP, Cursor) never stall.
+          yield* threadManagement
+            .awaitActiveSteerDelivery(threadId)
+            .pipe(Effect.timeoutOption(Duration.millis(SECRET_REQUEST_STEER_DELIVERY_WAIT_MS)));
+        }
         // An answer that raced the timeout still wins: the card is answered once.
         const status = Option.isSome(answered)
-          ? answered.value
+          ? answered.value.kind === "answered"
+            ? answered.value.status
+            : ("cancelled" as const)
           : yield* threadManagement
               .getThreadRecords(threadId, ["turnItems"], {
                 turnItemTypes: ["secret_request"],
@@ -2191,11 +2260,69 @@ const make = Effect.gen(function* () {
         return { status, secretRef: secretRef.value };
       }).pipe(Effect.withSpan("OrchestratorMcpService.requestSecret")),
 
-    capabilities: (scope) =>
+    capabilities: (scope, input = {}) =>
       Effect.gen(function* () {
         const { parent, limits } = yield* loadCaller(scope);
-        const providers = yield* loadProviders;
         const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+        const settings = Option.isSome(serverSettingsOption)
+          ? yield* serverSettingsOption.value.getSettings.pipe(
+              Effect.mapError(() =>
+                failure("orchestration_error", "Unable to read server settings."),
+              ),
+            )
+          : undefined;
+        const enabledForCaller = (provider: ServerProvider) =>
+          parent === undefined ||
+          settings === undefined ||
+          resolveProjectProviderInstanceEnabled(
+            settings,
+            parent.thread.projectId,
+            provider.instanceId,
+          );
+        const cachedProviders = yield* loadProviders;
+        // Periodic health checks need a client lease, so a headless or peer-driven host re-probes here.
+        const unhealthy = cachedProviders.filter(
+          (provider) =>
+            provider.enabled &&
+            provider.installed &&
+            (provider.status === "error" || provider.auth.status === "unauthenticated") &&
+            enabledForCaller(provider) &&
+            orchestrationCapableInstanceIds.has(provider.instanceId),
+        );
+        yield* Effect.forEach(
+          unhealthy,
+          (provider) => providerRegistry.refreshInstance(provider.instanceId),
+          { concurrency: "unbounded", discard: true },
+        );
+        const providers = unhealthy.length > 0 ? yield* loadProviders : cachedProviders;
+        const searchTerms =
+          input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
+        const filterModels = (provider: ServerProvider): ReadonlyArray<ServerProviderModel> => {
+          if (searchTerms.length === 0) return provider.models;
+          const providerText =
+            `${provider.instanceId} ${provider.driver} ${provider.displayName ?? ""}`
+              .normalize("NFD")
+              .toLowerCase();
+          // Whole ids like "codex-work" and their parts both name the provider.
+          const providerWords = new Set([
+            ...providerText.split(/\s+/),
+            ...providerText.split(/[^\p{L}\p{N}\p{M}]+/u),
+          ]);
+          const modelText = (model: ServerProviderModel) =>
+            `${model.slug} ${model.name} ${model.subProvider ?? ""}`.normalize("NFD").toLowerCase();
+          // Part of a provider word ("agent" in "claudeAgent") names the provider unless a model matches it.
+          const modelTerms = searchTerms.filter(
+            (term) =>
+              !providerWords.has(term) &&
+              (!providerText.includes(term) ||
+                provider.models.some((model) => modelText(model).includes(term))),
+          );
+          if (modelTerms.length === 0) return provider.models;
+          return provider.models.filter((model) => {
+            const text = modelText(model);
+            return modelTerms.every((term) => text.includes(term));
+          });
+        };
         return {
           parentThreadId: parent?.thread.id ?? null,
           inheritedProviderInstanceId: parent?.thread.modelSelection.instanceId ?? null,
@@ -2204,14 +2331,14 @@ const make = Effect.gen(function* () {
           interactionMode: limits.interactionMode,
           providers: providers.map((provider) => {
             const constraints = providerConstraints(
-              provider,
+              enabledForCaller(provider) ? provider : { ...provider, enabled: false },
               orchestrationCapableInstanceIds.has(provider.instanceId),
             );
             return {
               providerInstanceId: provider.instanceId,
               driverKind: provider.driver,
               displayName: provider?.displayName ?? null,
-              models: provider.models.map((model) => ({
+              models: filterModels(provider).map((model) => ({
                 id: model.slug,
                 label: model.name ?? null,
                 ...(model.capabilities?.optionDescriptors === undefined
@@ -2832,7 +2959,7 @@ const make = Effect.gen(function* () {
         const limit = input.limit ?? DEFAULT_THREAD_READ_LIMIT;
         const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
         const timeline = yield* threadManagement
-          .getTimelinePage(input.threadId, {
+          .getTimelinePage(shell.id, {
             ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
             ...(input.beforePosition === undefined ? {} : { beforePosition: input.beforePosition }),
             limit,
@@ -2926,16 +3053,24 @@ const make = Effect.gen(function* () {
             .toSorted((left, right) => right.ordinal - left.ordinal)
             .slice(0, input.runLimit ?? DEFAULT_THREAD_RUN_LIMIT)
             .map(threadRun),
-          items: page.map((row) =>
-            timelineItem({
-              row,
-              maxChars,
-              messagesByThreadId,
-              ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
-            }),
-          ),
-          nextPosition: page.at(-1)?.position ?? null,
-          hasMore: timeline.hasMore,
+          ...(() => {
+            const items = page.map((row) =>
+              timelineItem({
+                row,
+                maxChars,
+                messagesByThreadId,
+                ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
+              }),
+            );
+            return {
+              items,
+              nextPosition: page.at(-1)?.position ?? null,
+              hasMore: timeline.hasMore,
+              ...(items.some((item) => item.textTruncated)
+                ? { note: THREAD_READ_TRUNCATED_NOTE }
+                : {}),
+            };
+          })(),
         } satisfies OrchestratorMcpThreadReadResult;
       }),
     sendToThread: (scope, input) => sendThread(scope, input),
@@ -3002,8 +3137,7 @@ const make = Effect.gen(function* () {
         const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId);
         yield* assertLiveCallerForOtherThread(scope, parent, target);
         // Stopping another thread's work is a write: it must run within the caller's modes.
-        yield* resolveRuntimeMode(limits.runtimeMode, target.thread.runtimeMode);
-        yield* resolveInteractionMode(limits.interactionMode, target.thread.interactionMode);
+        yield* assertTargetWithinLimits(limits, target.thread, scope.client);
         const key = yield* requestKey(input.clientRequestId);
         // A peer from before `stop` drops it when decoding, so it interrupts
         // the run instead, as this call did then.
@@ -3080,6 +3214,35 @@ const make = Effect.gen(function* () {
           status: result.type === "already_terminal" ? result.run.status : "interrupt_requested",
         } satisfies OrchestratorMcpThreadInterruptResult;
       }),
+    forceStopThread: Effect.fn("OrchestratorMcpService.forceStopThread")(function* (scope, input) {
+      if (scope.thread !== undefined) {
+        return yield* failure("capability_denied", "Force stop requires an external MCP client.");
+      }
+      const { limits, target } = yield* loadScopedThread(scope, input.threadId);
+      yield* assertTargetWithinLimits(limits, target.thread, scope.client);
+      const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
+      return yield* threadManagement
+        .forceStopThread({ threadId: input.threadId, runId: input.runId })
+        .pipe(
+          Effect.provideService(DispatchModeLimit, { ...limits, refused }),
+          Effect.catch((error) =>
+            Effect.gen(function* () {
+              const refusal = yield* Ref.get(refused);
+              if (refusal !== undefined) {
+                yield* assertTargetWithinLimits(
+                  limits,
+                  { ...refusal, id: refusal.threadId },
+                  scope.client,
+                );
+              }
+              return yield* failure(
+                error.reason === "superseded" ? "thread_not_interruptible" : "orchestration_error",
+                error.message,
+              );
+            }),
+          ),
+        );
+    }),
   });
 });
 

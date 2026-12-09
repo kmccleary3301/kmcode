@@ -1064,6 +1064,8 @@ function kindUnionWithFallback<
 
 const PendingBackgroundTaskFields = {
   taskId: TrimmedNonEmptyString,
+  /** The turn item id when `taskId` is not the item's native or turn-item id (e.g. delegated tasks). */
+  nativeItemId: Schema.optional(TrimmedNonEmptyString),
   /** The work's name: a subagent's title, a command's description, a monitor's. */
   description: Schema.optional(TrimmedNonEmptyString),
   /** The command line the work runs, when the provider reports one. */
@@ -1095,8 +1097,9 @@ export const OrchestrationV2PendingBackgroundTask = kindUnionWithFallback(
     Schema.Struct({ ...PendingBackgroundTaskFields, kind: Schema.Literal("background_task") }),
   ],
   (kind) => Schema.Struct({ ...PendingBackgroundTaskFields, kind }),
-  ({ taskId, description, command, startedAt }) => ({
+  ({ taskId, nativeItemId, description, command, startedAt }) => ({
     taskId,
+    ...(nativeItemId === undefined ? {} : { nativeItemId }),
     ...(description === undefined ? {} : { description }),
     ...(command === undefined ? {} : { command }),
     ...(startedAt === undefined ? {} : { startedAt }),

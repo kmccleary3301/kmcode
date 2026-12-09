@@ -69,3 +69,41 @@ it.effect("does not let a different provider use the background subagent", () =>
     Effect.map((exit) => expect(Exit.isFailure(exit)).toBe(true)),
   ),
 );
+
+it.effect("points an attached thread's thread_ context id at the thread it names", () =>
+  Effect.gen(function* () {
+    const bareId = ThreadId.make("33333333-3333-4333-8333-333333333333");
+    const clientScope: McpInvocationContext.McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment"),
+      requestNamespace: "client:test",
+      thread: undefined,
+      client: { sessionId: "session", label: "Test", access: "full-access" },
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 0,
+    };
+    const error = yield* ThreadAccess.readThread(ThreadId.make(`thread_${bareId}`)).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, clientScope),
+      Effect.provide(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (id) => Effect.succeed(id === bareId ? liveThreadShell(bareId) : null),
+        }),
+      ),
+      Effect.flip,
+    );
+    expect(error.code).toBe("thread_not_found");
+    expect(error.message).toContain(`Did you mean \`${bareId}\`?`);
+  }),
+);
+
+it.effect("encodes unencoded delegated task ids for reads only when unambiguous", () =>
+  Effect.sync(() => {
+    const raw = ThreadId.make("thread:delegated-task:command:mcp:abc:delegate-task:1");
+    expect(ThreadAccess.readableDelegatedTaskId(raw)).toBe(
+      ThreadId.make(
+        `thread:delegated-task:${encodeURIComponent("command:mcp:abc:delegate-task:1")}`,
+      ),
+    );
+    const partial = ThreadId.make("thread:delegated-task:command%3Amcp:abc:delegate-task:1");
+    expect(ThreadAccess.readableDelegatedTaskId(partial)).toBeNull();
+  }),
+);

@@ -521,6 +521,33 @@ describe("derivePendingBackgroundWork kinds", () => {
     ]);
   });
 
+  it("lists app-owned delegated tasks by subagentId while preserving nativeItemId", () => {
+    const tasks = derivePendingBackgroundWork({
+      latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+      providerThreads: [],
+      turnItems: [
+        {
+          id: "turn-item:subagent:1" as never,
+          type: "subagent",
+          status: "running",
+          origin: "app_owned",
+          subagentId: "node:delegated-task:1",
+          title: "Check build",
+          childThreadId: "thread:child" as never,
+        },
+      ],
+    });
+    expect(tasks).toEqual([
+      {
+        taskId: "node:delegated-task:1",
+        nativeItemId: "turn-item:subagent:1",
+        description: "Check build",
+        kind: "subagent",
+        childThreadId: "thread:child",
+      },
+    ]);
+  });
+
   describe("pull request watches", () => {
     const watch = {
       startedAt: "2026-10-05T00:00:00.000Z",

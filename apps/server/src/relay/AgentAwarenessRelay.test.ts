@@ -218,6 +218,8 @@ const makeTestRelay = Effect.fnUntraced(function* (
     settleThread: unused,
     stopWorkflow: unused,
     forceStopThread: unused,
+    findAppOwnedTaskThreadId: unused,
+    awaitActiveSteerDelivery: unused,
     stopDelegatedTasks: unused,
     getThreadEventSequence: unused,
     recoverDelegatedTask: unused,

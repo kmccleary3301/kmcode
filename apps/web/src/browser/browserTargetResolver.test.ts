@@ -174,9 +174,9 @@ describe("browser target resolver", () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
     const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
-    expect(
-      resolveDiscoveredServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top"),
-    ).toBe("http://127.0.0.1:8081/config?q=1#top");
+    expect(resolveDiscoveredServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top")).toBe(
+      "http://127.0.0.1:8081/config?q=1#top",
+    );
     expect(resolveDiscoveredServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
       "http://[::1]:8081/config",
     );

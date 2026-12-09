@@ -50,6 +50,8 @@ describe("lockedViewportAspectRatio", () => {
       800 / 600,
     );
     expect(lockedViewportAspectRatio(ratio, { _tag: "fill" })).toBeNull();
-    expect(lockedViewportAspectRatio(null, { _tag: "freeform", width: 800, height: 600 })).toBeNull();
+    expect(
+      lockedViewportAspectRatio(null, { _tag: "freeform", width: 800, height: 600 }),
+    ).toBeNull();
   });
 });

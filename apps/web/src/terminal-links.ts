@@ -120,7 +120,7 @@ function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasi
   );
   let end = output.length;
   // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
-  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0; ) {
+  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
     excess.set(close, (excess.get(close) ?? 0) - 1);
     end -= 1;
     close = output.charAt(end - 1);

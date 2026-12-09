@@ -1,4 +1,7 @@
-import { countThreadFindOccurrences, findThreadFindOccurrences } from "@t3tools/shared/paletteSearch";
+import {
+  countThreadFindOccurrences,
+  findThreadFindOccurrences,
+} from "@t3tools/shared/paletteSearch";
 import { ChevronDownIcon, ChevronUpIcon, XIcon } from "lucide-react";
 import {
   useEffect,
@@ -402,7 +405,10 @@ export function RenderedMarkdownFind(props: {
       // after a mode change. The file tree beside the preview has its own search.
       const focused = document.activeElement;
       const host = surface.closest('[role="dialog"], [data-preview-panel-mode]');
-      if (host?.contains(focused) !== true || focused?.closest("[data-file-browser-panel]") != null) {
+      if (
+        host?.contains(focused) !== true ||
+        focused?.closest("[data-file-browser-panel]") != null
+      ) {
         return;
       }
       // Hidden panel tabs stay mounted. Only a find key pays for this layout read.
@@ -446,11 +452,7 @@ export function RenderedMarkdownFind(props: {
       {open ? (
         // In the layout, not over it: a narrow panel's bar would cover matches in the first lines.
         <div className="flex shrink-0 justify-end px-3 pt-2">
-          <InputGroup
-            role="search"
-            aria-label={label}
-            className="w-full max-w-80"
-          >
+          <InputGroup role="search" aria-label={label} className="w-full max-w-80">
             <InputGroupInput
               ref={inputRef}
               size="sm"
@@ -511,12 +513,7 @@ export function RenderedMarkdownFind(props: {
               >
                 <ChevronDownIcon />
               </Button>
-              <Button
-                size="icon-xs"
-                variant="ghost"
-                aria-label="Close find"
-                onClick={closeFind}
-              >
+              <Button size="icon-xs" variant="ghost" aria-label="Close find" onClick={closeFind}>
                 <XIcon />
               </Button>
             </InputGroupAddon>

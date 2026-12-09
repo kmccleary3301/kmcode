@@ -1027,23 +1027,27 @@ function RenderedMarkdownSurface({
       <ScrollArea className="min-h-0 flex-1" data-t3-surface="file-preview">
         <div data-markdown-find-row={0}>
           <FileMarkdownPreview
-        text={contents}
-        cwd={cwd}
-        relativePath={relativePath}
-        threadRef={threadRef}
-        onTaskListChange={
-          readOnly
-            ? undefined
-            : ({ markerOffset, checked }) => {
-                const currentContents =
-                  getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)?.contents ??
-                  contents;
-                const nextContents = setMarkdownTaskChecked(currentContents, markerOffset, checked);
-                if (nextContents === currentContents) return;
-                setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
-                saveCoordinator.change(nextContents);
-              }
-        }
+            text={contents}
+            cwd={cwd}
+            relativePath={relativePath}
+            threadRef={threadRef}
+            onTaskListChange={
+              readOnly
+                ? undefined
+                : ({ markerOffset, checked }) => {
+                    const currentContents =
+                      getOptimisticProjectFileQueryData(environmentId, cwd, relativePath)
+                        ?.contents ?? contents;
+                    const nextContents = setMarkdownTaskChecked(
+                      currentContents,
+                      markerOffset,
+                      checked,
+                    );
+                    if (nextContents === currentContents) return;
+                    setProjectFileQueryData(environmentId, cwd, relativePath, nextContents);
+                    saveCoordinator.change(nextContents);
+                  }
+            }
           />
         </div>
       </ScrollArea>

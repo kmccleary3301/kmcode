@@ -185,10 +185,7 @@ import { LoaderGallery } from "../chat/LoaderGallery";
 import { ProjectFavicon } from "../ProjectFavicon";
 import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
-import {
-  isDefaultSidebarRowLayout,
-  resolveSidebarRowLayout,
-} from "../sidebar/sidebarRowLayout";
+import { isDefaultSidebarRowLayout, resolveSidebarRowLayout } from "../sidebar/sidebarRowLayout";
 
 // The preview renders a real transcript; load it with the Appearance page, not settings.
 const TranscriptStylePicker = lazy(() =>

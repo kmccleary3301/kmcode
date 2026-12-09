@@ -579,8 +579,7 @@ export default function FileBrowserPanel({
           const clickedSelectedRow = event.nativeEvent
             .composedPath()
             .some(
-              (node) =>
-                node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
+              (node) => node instanceof HTMLElement && node.getAttribute("data-item-path") === path,
             );
           if (!clickedSelectedRow) return;
           treeSelectionPathRef.current = path;

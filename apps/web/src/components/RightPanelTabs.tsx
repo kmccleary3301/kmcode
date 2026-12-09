@@ -1566,7 +1566,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                               aria-pressed={active || selected}
                               onClick={(event) => onActivateTab(surface, event.shiftKey)}
                             >
-                              <span className={cn("truncate", isPreviewFileSurface(surface) && "italic")}>
+                              <span
+                                className={cn(
+                                  "truncate",
+                                  isPreviewFileSurface(surface) && "italic",
+                                )}
+                              >
                                 {title}
                               </span>
                             </button>

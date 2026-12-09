@@ -52,10 +52,7 @@ import { PortsView } from "./ports/PortsView";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { cn } from "~/lib/utils";
-import {
-  selectThreadTerminalUiState,
-  useTerminalUiStateStore,
-} from "~/terminalUiStateStore";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "~/terminalUiStateStore";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
   observeSelectionActions,

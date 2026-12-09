@@ -62,7 +62,7 @@ const fakeAppImage = (canMount = true) => {
       '[ "$1" = --appimage-mount ] || exit 9',
       '[ -n "$APPIMAGE_EXTRACT_AND_RUN" ] && exit 8',
       canMount ? `echo '${image}'` : 'echo "Cannot mount AppImage"; exit 1',
-      `trap 'touch "${root}/unmounted"; exit 0' TERM`,
+      `trap 'touch "${root}/unmounted"; exit 0' TERM HUP INT`,
       "while :; do sleep 0.05; done",
       "",
     ].join("\n"),
@@ -71,25 +71,89 @@ const fakeAppImage = (canMount = true) => {
   return { root, image, appImage, shim };
 };
 
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+const hasSetsid = NodeChildProcess.spawnSync("setsid", ["true"]).status === 0;
+
 describe("renderCliShim", () => {
-  it("runs the AppImage's bundled CLI with every argument and unmounts after", () => {
-    const { root, image, shim } = fakeAppImage();
-    const result = run(shim, ["browser", "setup", "a b"]);
-    expect(result.status).toBe(3);
-    expect(result.stdout.split("\n")).toEqual([
-      `node=1 cli=${shim} home=${root}/home`,
-      `${image}/resources/app.asar/apps/server/dist/bin.mjs`,
-      "browser",
-      "setup",
-      "a b",
-      "",
-    ]);
-    // The trap kills the mount helper as the launcher exits.
-    NodeChildProcess.spawnSync("sh", [
-      "-c",
-      `i=0; while [ ! -e '${root}/unmounted' ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done`,
-    ]);
-    expect(NodeFS.existsSync(NodePath.join(root, "unmounted"))).toBe(true);
+  it.skipIf(!hasSetsid)(
+    "runs the AppImage's bundled CLI with every argument and unmounts after",
+    () => {
+      const { root, image, shim } = fakeAppImage();
+      const result = run(shim, ["browser", "setup", "a b"]);
+      expect(result.status).toBe(3);
+      expect(result.stdout.split("\n")).toEqual([
+        `node=1 cli=${shim} home=${root}/home`,
+        `${image}/resources/app.asar/apps/server/dist/bin.mjs`,
+        "browser",
+        "setup",
+        "a b",
+        "",
+      ]);
+      // The trap kills the mount helper as the launcher exits.
+      NodeChildProcess.spawnSync("sh", [
+        "-c",
+        `i=0; while [ ! -e '${root}/unmounted' ] && [ $i -lt 40 ]; do sleep 0.05; i=$((i+1)); done`,
+      ]);
+      expect(NodeFS.existsSync(NodePath.join(root, "unmounted"))).toBe(true);
+    },
+  );
+
+  // AppImageLauncher's binfmt-bypass runs the runtime as a child, and a caller that ignores HUP
+  // leaves both ignoring it on top of the TERM the shim ignores.
+  it.skipIf(!hasSetsid)("tears down the whole mounter session on exit", () => {
+    const root = tempRoot();
+    const image = NodePath.join(root, "image");
+    // The CLI empties the mount, as the server's files leave it once the image is unmounted.
+    writeExecutable(NodePath.join(image, "t3code"), '#!/bin/sh\nrm -f "$0"\nexit 3\n');
+    const runtime = NodePath.join(root, "runtime");
+    writeExecutable(
+      runtime,
+      [
+        "#!/bin/sh",
+        "trap '' HUP TERM",
+        `echo $ >'${root}/runtime.pid'`,
+        `echo '${image}'`,
+        "while :; do sleep 60; done",
+        "",
+      ].join("\n"),
+    );
+    const appImage = NodePath.join(root, "T3 Code.AppImage");
+    writeExecutable(
+      appImage,
+      [
+        "#!/bin/sh",
+        '[ "$1" = --appimage-mount ] || exit 9',
+        "trap '' HUP",
+        `echo $ >'${root}/wrapper.pid'`,
+        `'${runtime}' &`,
+        "wait",
+        "",
+      ].join("\n"),
+    );
+    const shim = writeShim(root, { kind: "appimage", appImage, executableName: "t3code" });
+    const pids: Array<number> = [];
+    try {
+      expect(run(shim, ["--version"]).status).toBe(3);
+      for (const name of ["wrapper.pid", "runtime.pid"]) {
+        pids.push(Number(NodeFS.readFileSync(NodePath.join(root, name), "utf8")));
+      }
+      expect(pids.filter(isAlive)).toEqual([]);
+      expect(NodeFS.existsSync(image)).toBe(false);
+    } finally {
+      for (const pid of pids) {
+        try {
+          process.kill(pid, "SIGKILL");
+        } catch {}
+      }
+    }
   });
 
   it("extracts the AppImage where it cannot be mounted", () => {

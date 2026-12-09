@@ -1,4 +1,4 @@
-import { ApprovalRequestId, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { ApprovalRequestId, EnvironmentId, PROVIDER_SEND_TURN_MAX_ATTACHMENTS, ThreadId } from "@t3tools/contracts";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "./composerDraftStore";
 import {
@@ -7,6 +7,8 @@ import {
   questionAttachmentDraftPrefix,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
+  moveDraftAttachments,
+  setQuestionAttachmentsAside,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
 
@@ -138,4 +140,75 @@ it("counts files, images, and pending preparation across the shared question bud
   expect(countQuestionAttachments([second])).toBe(7);
   changeQuestionAttachmentPreparation(second, -1);
   expect(countQuestionAttachments([first, second])).toBe(7);
+});
+
+it("sets question attachments aside into the thread draft without revoking blob previews", () => {
+  const revoke = vi.spyOn(URL, "revokeObjectURL");
+  const store = useComposerDraftStore.getState();
+  const threadTarget = { environmentId, threadId };
+  const questionKey = questionAttachmentDraftId(environmentId, threadId, requestId, "q1");
+  const image = {
+    type: "image" as const,
+    id: "q-img-1",
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 5,
+    previewUrl: "blob:q-img-1",
+    file: new File(["image"], "shot.png", { type: "image/png" }),
+  };
+  const file = {
+    type: "file" as const,
+    id: "q-file-1",
+    name: "notes.txt",
+    mimeType: "text/plain",
+    sizeBytes: 4,
+    file: new File(["note"], "notes.txt", { type: "text/plain" }),
+  };
+  store.addImages(questionKey, [image]);
+  store.addFiles(questionKey, [file]);
+
+  const moved = setQuestionAttachmentsAside(questionKey, threadTarget);
+  expect(moved).toEqual(["q-img-1", "q-file-1"]);
+  expect(store.getComposerDraft(questionKey)).toBeNull();
+  expect(store.getComposerDraft(threadTarget)?.images.map((img) => img.id)).toEqual(["q-img-1"]);
+  expect(store.getComposerDraft(threadTarget)?.files.map((f) => f.id)).toEqual(["q-file-1"]);
+  expect(revoke).not.toHaveBeenCalled();
+
+  const restored = moveDraftAttachments(threadTarget, questionKey, new Set(["q-img-1"]));
+  expect(restored).toEqual(["q-img-1"]);
+  expect(store.getComposerDraft(questionKey)?.images.map((img) => img.id)).toEqual(["q-img-1"]);
+  expect(store.getComposerDraft(threadTarget)?.images).toEqual([]);
+  expect(store.getComposerDraft(threadTarget)?.files.map((f) => f.id)).toEqual(["q-file-1"]);
+  revoke.mockRestore();
+});
+
+it("refuses to set question attachments aside when the destination lacks room", () => {
+  const store = useComposerDraftStore.getState();
+  const threadTarget = { environmentId, threadId };
+  const questionKey = questionAttachmentDraftId(environmentId, threadId, requestId, "q-full");
+  store.addFiles(
+    threadTarget,
+    Array.from({ length: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }, (_, index) => ({
+      type: "file" as const,
+      id: `existing-${index}`,
+      name: `existing-${index}.txt`,
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: new File(["x"], `existing-${index}.txt`),
+    })),
+  );
+  store.addFiles(questionKey, [
+    {
+      type: "file",
+      id: "extra-1",
+      name: "extra.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+      file: new File(["x"], "extra.txt"),
+    },
+  ]);
+
+  expect(setQuestionAttachmentsAside(questionKey, threadTarget)).toBeNull();
+  expect(store.getComposerDraft(questionKey)?.files.map((f) => f.id)).toEqual(["extra-1"]);
+  expect(store.getComposerDraft(threadTarget)?.files).toHaveLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
 });

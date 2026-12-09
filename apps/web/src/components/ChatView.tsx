@@ -46,6 +46,7 @@ import {
   questionAttachmentDraftId,
   questionAttachmentDraftPrefix,
   clearQuestionAttachmentDraft,
+  setQuestionAttachmentsAside,
   useQuestionAttachmentPreparation,
 } from "../questionAttachments";
 import { useAttachmentUploadStore } from "../lib/attachmentUploadQueue";
@@ -800,6 +801,7 @@ const TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR = [
 ].join(",");
 const RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR = `:is(${TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR}):not([data-slot="sheet-popup"])`;
 const SURFACE_LAUNCHER_KEYS_ATTRIBUTE = "data-surface-launcher-keys";
+const PENDING_USER_INPUT_OPTIONS_ATTRIBUTE = "data-pending-user-input-options";
 
 type EnvironmentUnavailableState = {
   readonly environmentId: EnvironmentId;
@@ -842,12 +844,25 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
   return key !== null && (launcherKeys?.includes(key) ?? false);
 }
 
+// ComposerPendingUserInputPanel listens on document bubble for 1-9 option
+// shortcuts, so leave active option digits alone instead of typing into the composer.
+function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
+  if (!/^[1-9]$/.test(event.key)) return false;
+  const rawCount = document
+    .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
+    ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
+  if (!rawCount) return false;
+  const optionCount = Number.parseInt(rawCount, 10);
+  return Number.isInteger(optionCount) && Number.parseInt(event.key, 10) <= optionCount;
+}
+
 function shouldTypeToFocusComposer(event: KeyboardEvent): boolean {
   if (event.isComposing) return false;
   if (event.metaKey || event.ctrlKey || event.altKey) return false;
   if (event.key.length !== 1) return false;
   if (!shouldRedirectInputToComposer(event)) return false;
   if (isSurfaceLauncherKey(event)) return false;
+  if (isPendingUserInputOptionKey(event)) return false;
 
   return true;
 }
@@ -10867,17 +10882,38 @@ export default function ChatView(props: ChatViewProps) {
   );
 
   const onSelectActivePendingUserInputOption = useCallback(
-    (questionId: string, optionValue: string) => {
+    (questionId: string, optionValue: string): boolean => {
       if (!activePendingUserInput) {
-        return;
+        return false;
       }
-      // The option replaces the custom answer. Anything typed there is the
-      // user's text, so it goes back to the thread draft instead of vanishing.
+      // The option replaces the custom answer. Anything typed or attached there
+      // goes back to the thread draft instead of vanishing or getting sent with
+      // the option. Without room for the attachments, refuse the option.
       const displacedAnswer =
         pendingUserInputAnswersByRequestId[activePendingRequestKey]?.[questionId]?.customAnswer;
       const currentPrompt =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ?? "";
       const nextPrompt = carryDisplacedCustomAnswerIntoPrompt(currentPrompt, displacedAnswer);
+      const questionTarget = activeThreadId
+        ? questionAttachmentDraftId(
+            environmentId,
+            activeThreadId,
+            activePendingUserInput.requestId,
+            questionId,
+          )
+        : null;
+      const attachmentIds =
+        activeThreadId && questionTarget
+          ? setQuestionAttachmentsAside(questionTarget, composerDraftTarget)
+          : [];
+      if (attachmentIds === null) {
+        toastManager.add({
+          type: "error",
+          title: "The attachment limit has been reached.",
+          data: { threadRef: activeThreadId ? { environmentId, threadId: activeThreadId } : null },
+        });
+        return false;
+      }
       if (nextPrompt !== currentPrompt) {
         setComposerDraftPrompt(composerDraftTarget, nextPrompt);
       }
@@ -10905,13 +10941,16 @@ export default function ChatView(props: ChatViewProps) {
       });
       promptRef.current = "";
       composerRef.current?.resetCursorState({ cursor: 0 });
+      return true;
     },
     [
       activePendingProgress?.activeQuestion,
       activePendingUserInput,
       activePendingRequestKey,
+      activeThreadId,
       composerDraftTarget,
       composerRef,
+      environmentId,
       pendingUserInputAnswersByRequestId,
       setComposerDraftPrompt,
     ],

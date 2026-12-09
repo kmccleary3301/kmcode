@@ -31,7 +31,7 @@ function renderPanel(pendingUserInput: PendingUserInput = prompt) {
       respondingRequestIds={[]}
       answers={{}}
       questionIndex={0}
-      onToggleOption={() => {}}
+      onToggleOption={() => true}
       onAdvance={() => {}}
       onDismiss={() => {}}
     />,
@@ -67,5 +67,6 @@ describe("ComposerPendingUserInputPanel", () => {
     expect(markup).toContain("Which approach should the migration take?");
     expect(markup).toContain("Incremental");
     expect(markup).toContain("Big bang");
+    expect(markup).toContain('data-pending-user-input-options="2"');
   });
 });

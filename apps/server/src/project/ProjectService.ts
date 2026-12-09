@@ -508,6 +508,15 @@ export const make = Effect.gen(function* () {
       acceptedAt: now,
       events: plan.events,
       effects: plan.effects,
+      cancelUnsettledEffects: {
+        effectTypes: [
+          "provider-runtime.continue",
+          "thread-title.generate",
+          "provider-turn.start",
+          "provider-turn.restart",
+        ],
+        reason: "Thread deleted.",
+      },
     });
     if (
       committed.receipt.threadId !== command.threadId ||

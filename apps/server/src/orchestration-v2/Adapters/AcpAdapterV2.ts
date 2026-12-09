@@ -134,6 +134,8 @@ export const ACP_PROTOCOL = "acp.ndjson-jsonrpc" as const;
  * wake. Longer floors (4–20s) only prolonged Working. No per-model carveouts.
  */
 const ACP_DEFERRED_FINALIZE_DEBOUNCE: Duration.Input = "3000 millis";
+// An agent shutting down can answer its prompt `cancelled` just before its process exits.
+const ACP_UNREQUESTED_CANCEL_EXIT_GRACE: Duration.Input = "3 seconds";
 
 export interface AcpAdapterV2RuntimeInput {
   readonly cwd: string;
@@ -593,6 +595,7 @@ export interface AcpAdapterV2Options {
      */
     readonly onDeferredFinalizeScheduled?: (debounce: Duration.Input) => Effect.Effect<void>;
     readonly afterPromptSettledWithBackgroundWork?: () => Effect.Effect<void>;
+    readonly afterPromptCallback?: () => Effect.Effect<void>;
     readonly afterNativeResponseTransportClosed?: () => Effect.Effect<void>;
     readonly afterHardTeardownTransportDrained?: () => Effect.Effect<void>;
     readonly beforeNativeResponseAdmissionCheck?: (
@@ -1543,6 +1546,9 @@ interface ActiveAcpSubagent {
   childSessionId: string | null;
   assistantText: string;
   readonly assistantMessages: Map<string, string>;
+  readonly tools: Map<string, AcpToolCallState>;
+  readonly toolStartedAt: Map<string, DateTime.Utc>;
+  readonly toolUpdatesSkipped: Map<string, number>;
   readonly childItemOrdinals: Map<string, number>;
   nextChildOrdinal: number;
   /**
@@ -1617,7 +1623,7 @@ const ACP_STOP_CONFIRM_TIMEOUT_MS = 10_000;
 const TOOL_UPDATE_PERSIST_EVERY = 10;
 
 function shouldPersistToolUpdate(
-  context: ActiveAcpTurn,
+  context: { readonly toolUpdatesSkipped: Map<string, number> },
   key: string,
   previous: AcpToolCallState | undefined,
   next: AcpToolCallState,
@@ -2245,10 +2251,13 @@ export function makeAcpAdapterV2(
           Effect.void;
 
         const nativeLogging = options.nativeLogging?.(input.threadId);
+        let handleRuntimeTerminationAfterRestartFlag: Effect.Effect<void> = Effect.void;
         const handleRuntimeTerminationAtGeneration = (runtimeGeneration: number) =>
           runRuntimeCallbackAtGeneration(
             runtimeGeneration,
-            Ref.set(runtimeRestartRequired, true),
+            Ref.set(runtimeRestartRequired, true).pipe(
+              Effect.andThen(Effect.suspend(() => handleRuntimeTerminationAfterRestartFlag)),
+            ),
           ).pipe(Effect.asVoid);
         const makeRuntimeInput = (
           runtimeGeneration: number,
@@ -2351,6 +2360,8 @@ export function makeAcpAdapterV2(
         let runtimeScope: Scope.Closeable | undefined;
         let runtime!: AcpSessionRuntime.AcpSessionRuntime["Service"];
         let runtimeMcpBridge: AcpMcpOverAcpBridge | undefined;
+        // The process environment carries this thread's identity and MCP access.
+        let runtimeThreadId: ThreadId | null = null;
         yield* Effect.addFinalizer(() =>
           runtimeScope === undefined
             ? Effect.void
@@ -2937,6 +2948,9 @@ export function makeAcpAdapterV2(
             childSessionId: null,
             assistantText: "",
             assistantMessages: new Map(),
+            tools: new Map(),
+            toolStartedAt: new Map(),
+            toolUpdatesSkipped: new Map(),
             childItemOrdinals: new Map(),
             nextChildOrdinal: 101,
             terminalStatusProjected: false,
@@ -3121,6 +3135,131 @@ export function makeAcpAdapterV2(
           });
           if (acpSubagentStatusIsTerminal(taskStatus)) {
             subagent.terminalStatusProjected = true;
+          }
+        });
+
+        const projectSubagentToolCall = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          sessionId: string,
+          rootSessionId: string | null,
+          toolCall: AcpToolCallState,
+          statusOverride?: ProjectedToolStatus,
+        ) {
+          const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+          const key = `${nativeTaskId}:tool:${toolCall.toolCallId}`;
+          const previous = subagent.tools.get(key);
+          const merged = mergeToolCallState(previous, toolCall);
+          subagent.tools.set(key, merged);
+          if (
+            statusOverride === undefined &&
+            !shouldPersistToolUpdate(subagent, key, previous, merged, merged.status)
+          ) {
+            return;
+          }
+          // Terminals are remembered under the raw session id: the child's
+          // own session, or the root one when the flavor routes child
+          // updates out of it (Devin).
+          const mcpIdentity = extractMcpToolCallIdentity(merged, {
+            embeddedTerminalCommands: [
+              ...embeddedTerminalCommands(sessionId, toolCall.toolCallId),
+              ...(rootSessionId === null
+                ? []
+                : embeddedTerminalCommands(rootSessionId, toolCall.toolCallId)),
+            ],
+          });
+          const now = yield* DateTime.now;
+          const status = statusOverride ?? toolStatus(merged.status);
+          const startedAt = subagent.toolStartedAt.get(key) ?? now;
+          subagent.toolStartedAt.set(key, startedAt);
+          const ordinal = resolveSubagentChildOrdinal(subagent, key);
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver,
+            turnItem: {
+              id: providerTurnItemId(key),
+              threadId: subagent.childThreadId,
+              runId: null,
+              nodeId: subagent.childRootNodeId,
+              providerThreadId: subagent.task.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: { driver, nativeId: key, strength: "strong" },
+              parentItemId: null,
+              ordinal,
+              status,
+              title: merged.title ?? merged.kind ?? "Tool",
+              startedAt,
+              completedAt: completedAtForStatus(status, now),
+              updatedAt: now,
+              type: "dynamic_tool",
+              ...(mcpIdentity === undefined
+                ? {}
+                : mcpToolPresentation({
+                    serverName: mcpIdentity.server,
+                    toolName: mcpIdentity.tool,
+                    source: unknownRecord(
+                      (
+                        unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
+                        unknownRecord(merged.data.rawOutput)
+                      )?._meta,
+                    )?.source,
+                  })),
+              toolName:
+                mcpIdentity === undefined
+                  ? (merged.title ?? merged.kind ?? "Tool")
+                  : `${mcpIdentity.server}.${mcpIdentity.tool}`,
+              input: merged.data.rawInput ?? null,
+              output: merged.data.rawOutput ?? merged.data.content ?? null,
+            },
+          });
+        });
+
+        const terminalizeSubagentTools = Effect.fnUntraced(function* (subagent: ActiveAcpSubagent) {
+          const rootSessionId = yield* Ref.get(activeSessionId);
+          for (const [key, tool] of subagent.tools.entries()) {
+            const status = toolStatus(tool.status);
+            if (status !== "pending" && status !== "running" && status !== "waiting") continue;
+            subagent.tools.set(key, { ...tool, status: "failed" });
+            yield* projectSubagentToolCall(
+              subagent,
+              subagent.childSessionId ?? rootSessionId ?? "",
+              rootSessionId,
+              tool,
+              "interrupted",
+            );
+          }
+        });
+
+        // Without an owner the parent turn has settled; only the subagent's own thread is written.
+        const projectSubagentSessionUpdate = Effect.fnUntraced(function* (
+          subagent: ActiveAcpSubagent,
+          notification: EffectAcpSchema.SessionNotification,
+          rootSessionId: string | null,
+          owner?: ActiveAcpTurn,
+        ) {
+          const update = notification.update;
+          if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") {
+            yield* projectSubagentNotification(subagent, notification);
+            return;
+          }
+          const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
+          for (const event of parseSessionUpdateEvent(notification).events) {
+            if (event._tag !== "ToolCallUpdated") continue;
+            const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
+            const subagentUpdate = flavor.extractSubagentUpdate?.(toolCall);
+            if (subagentUpdate === undefined) {
+              yield* projectSubagentToolCall(
+                subagent,
+                notification.sessionId,
+                rootSessionId,
+                toolCall,
+              );
+            } else if (
+              owner !== undefined &&
+              (subagentUpdate.nativeTaskId === nativeTaskId ||
+                subagentUpdate.childSessionId === notification.sessionId)
+            ) {
+              yield* emitSubagent(owner, subagentUpdate);
+            }
           }
         });
 
@@ -4491,6 +4630,17 @@ export function makeAcpAdapterV2(
             if (wakeOutcome.stopProcessing) {
               return;
             }
+            // A background subagent keeps working after its root's turn settled.
+            const lateSubagent = projectCarryover
+              ? carryover.subagents.find(
+                  (subagent) => subagent.childSessionId === notification.sessionId,
+                )
+              : undefined;
+            if (lateSubagent !== undefined) {
+              const rootSessionId = yield* Ref.get(activeSessionId);
+              yield* projectSubagentSessionUpdate(lateSubagent, notification, rootSessionId);
+              return;
+            }
             if (
               update.sessionUpdate === "user_message_chunk" ||
               update.sessionUpdate === "agent_message_chunk" ||
@@ -4569,88 +4719,8 @@ export function makeAcpAdapterV2(
             if (context.finalized) return;
             if (flavor.extractSubagentUpdate === undefined) return;
             const subagent = context.subagentsBySessionId.get(notification.sessionId);
-            if (
-              update.sessionUpdate === "tool_call" ||
-              update.sessionUpdate === "tool_call_update"
-            ) {
-              if (subagent === undefined) return;
-              const nativeTaskId =
-                subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
-              for (const event of parseSessionUpdateEvent(notification).events) {
-                if (event._tag !== "ToolCallUpdated") continue;
-                const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                const subagentUpdate = flavor.extractSubagentUpdate(toolCall);
-                if (subagentUpdate !== undefined) {
-                  if (
-                    subagentUpdate.nativeTaskId === nativeTaskId ||
-                    subagentUpdate.childSessionId === notification.sessionId
-                  ) {
-                    yield* emitSubagent(context, subagentUpdate);
-                  }
-                  continue;
-                }
-                const key = `${nativeTaskId}:tool:${toolCall.toolCallId}`;
-                const previous = context.tools.get(key);
-                const merged = mergeToolCallState(previous, toolCall);
-                context.tools.set(key, merged);
-                if (!shouldPersistToolUpdate(context, key, previous, merged, merged.status))
-                  continue;
-                // Terminals are remembered under the raw session id: the child's
-                // own session, or the root one when the flavor routes child
-                // updates out of it (Devin).
-                const mcpIdentity = extractMcpToolCallIdentity(merged, {
-                  embeddedTerminalCommands: [
-                    ...embeddedTerminalCommands(notification.sessionId, toolCall.toolCallId),
-                    ...(rootSessionId === null
-                      ? []
-                      : embeddedTerminalCommands(rootSessionId, toolCall.toolCallId)),
-                  ],
-                });
-                const now = yield* DateTime.now;
-                const status = toolStatus(merged.status);
-                const startedAt = context.toolStartedAt.get(key) ?? now;
-                context.toolStartedAt.set(key, startedAt);
-                const ordinal = resolveSubagentChildOrdinal(subagent, key);
-                yield* emitProviderEvent({
-                  type: "turn_item.updated",
-                  driver,
-                  turnItem: {
-                    id: providerTurnItemId(key),
-                    threadId: subagent.childThreadId,
-                    runId: null,
-                    nodeId: subagent.childRootNodeId,
-                    providerThreadId: subagent.task.providerThreadId,
-                    providerTurnId: null,
-                    nativeItemRef: { driver, nativeId: key, strength: "strong" },
-                    parentItemId: null,
-                    ordinal,
-                    status,
-                    title: merged.title ?? merged.kind ?? "Tool",
-                    startedAt,
-                    completedAt: completedAtForStatus(status, now),
-                    updatedAt: now,
-                    type: "dynamic_tool",
-                    ...(mcpIdentity === undefined
-                      ? {}
-                      : mcpToolPresentation({
-                          serverName: mcpIdentity.server,
-                          toolName: mcpIdentity.tool,
-                          source: unknownRecord(
-                            (
-                              unknownRecord(unknownRecord(merged.data.rawOutput)?.result) ??
-                              unknownRecord(merged.data.rawOutput)
-                            )?._meta,
-                          )?.source,
-                        })),
-                    toolName:
-                      mcpIdentity === undefined
-                        ? (merged.title ?? merged.kind ?? "Tool")
-                        : `${mcpIdentity.server}.${mcpIdentity.tool}`,
-                    input: merged.data.rawInput ?? null,
-                    output: merged.data.rawOutput ?? merged.data.content ?? null,
-                  },
-                });
-              }
+            if (subagent !== undefined) {
+              yield* projectSubagentSessionUpdate(subagent, notification, rootSessionId, context);
               return;
             }
             const isDisplayableAssistantUpdate =
@@ -4658,10 +4728,6 @@ export function makeAcpAdapterV2(
                 acpContentBlockDisplayText(update.content) !== undefined) ||
               (update.sessionUpdate === "agent_message" && update.content !== undefined);
             if (!isDisplayableAssistantUpdate) {
-              return;
-            }
-            if (subagent !== undefined) {
-              yield* projectSubagentNotification(subagent, notification);
               return;
             }
             const buffered = context.pendingSubagentNotifications.get(notification.sessionId) ?? [];
@@ -5318,6 +5384,9 @@ export function makeAcpAdapterV2(
           status: OrchestrationV2Subagent["status"],
           resultOverride?: string | null,
         ) {
+          if (acpSubagentStatusIsTerminal(status)) {
+            yield* terminalizeSubagentTools(subagent);
+          }
           yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
           const now = subagent.task.updatedAt;
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id;
@@ -5622,6 +5691,7 @@ export function makeAcpAdapterV2(
          */
         const terminalizeCarryoverSubagents = Effect.fnUntraced(function* (
           carryover: AcpCarryoverSubagents | null,
+          status: "interrupted" | "failed" = "interrupted",
         ) {
           if (carryover === null) return;
           for (const subagent of carryover.subagents) {
@@ -5635,7 +5705,7 @@ export function makeAcpAdapterV2(
               }
               continue;
             }
-            yield* projectCarryoverSubagentStatus(subagent, "interrupted");
+            yield* projectCarryoverSubagentStatus(subagent, status);
           }
         });
 
@@ -6224,6 +6294,7 @@ export function makeAcpAdapterV2(
             yield* Scope.close(runtimeScope, Exit.void);
           }
           runtimeScope = yield* Scope.make();
+          runtimeThreadId = threadId;
           runtimeMcpBridge = yield* makeRuntimeMcpBridge(threadId, runtimeScope);
           const runtimeGeneration = yield* Ref.get(runtimeCallbackGeneration);
           runtime = yield* flavor
@@ -6359,6 +6430,7 @@ export function makeAcpAdapterV2(
                   yield* quarantineNativeTransportAtGeneration(previousGeneration);
                   runtime = replacementExit.value.replacementRuntime;
                   runtimeScope = replacementScope;
+                  runtimeThreadId = threadId;
                   runtimeMcpBridge = replacementMcpBridge;
                   yield* Ref.set(runtimeCallbackGeneration, replacementGeneration);
                   prepareTerminalEnvironment(threadId, replacementExit.value.started.sessionId);
@@ -6413,6 +6485,25 @@ export function makeAcpAdapterV2(
               ),
             );
           return replacementExit.value.started;
+        });
+
+        // A new process is only needed when this one is gone or belongs to another thread:
+        // replacing it ends the agent's terminals, and with them any dev server it started.
+        const startFreshSession = Effect.fnUntraced(function* (
+          threadId: ThreadId | null,
+          commitSessionState: (
+            replacement: AcpSessionRuntime.AcpSessionRuntimeStartResult,
+          ) => Effect.Effect<void>,
+        ) {
+          if (threadId !== runtimeThreadId || (yield* Ref.get(runtimeRestartRequired))) {
+            return yield* startReplacementAcpRuntime(threadId, commitSessionState);
+          }
+          const started = yield* runtime.newSession(
+            acpMcpActivation(threadId, self, flavor.mcpOverHttp === true),
+          );
+          yield* cancelPendingRuntimeRequests();
+          yield* commitSessionState(started);
+          return started;
         });
 
         const initialStart = yield* Effect.result(
@@ -6805,6 +6896,28 @@ export function makeAcpAdapterV2(
             : {}),
         });
 
+        const terminalizeOpenSubagents = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          status: "interrupted" | "failed",
+        ) {
+          for (const subagent of context.subagents.values()) {
+            yield* terminalizeSubagentTools(subagent);
+            if (subagent.task.status !== "running" && subagent.task.status !== "pending") {
+              continue;
+            }
+            yield* emitSubagent(context, {
+              nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
+              prompt: subagent.task.prompt,
+              title: subagent.task.title,
+              model: subagent.task.model,
+              status,
+              childSessionId: subagent.childSessionId,
+              result: subagent.task.result,
+              suppressNormalTool: true,
+            });
+          }
+        });
+
         const terminalizeOpenRunOwnedItems = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
           options: { readonly terminalizeSubagents: boolean },
@@ -6816,21 +6929,25 @@ export function makeAcpAdapterV2(
             }
           }
           if (!options.terminalizeSubagents) return;
-          for (const subagent of context.subagents.values()) {
-            if (subagent.task.status !== "running" && subagent.task.status !== "pending") {
-              continue;
-            }
-            yield* emitSubagent(context, {
-              nativeTaskId: subagent.task.nativeTaskRef?.nativeId ?? subagent.task.id,
-              prompt: subagent.task.prompt,
-              title: subagent.task.title,
-              model: subagent.task.model,
-              status: "interrupted",
-              childSessionId: subagent.childSessionId,
-              result: subagent.task.result,
-              suppressNormalTool: true,
-            });
-          }
+          yield* terminalizeOpenSubagents(context, "interrupted");
+        });
+
+        const clearTerminatedBackgroundWork = Effect.fnUntraced(function* () {
+          yield* cancelPendingRuntimeRequests();
+          const previousCarryover = yield* continuationPermit.withPermit(
+            Effect.gen(function* () {
+              yield* Ref.update(continuationGeneration, (value) => value + 1);
+              yield* Ref.set(wakeBuffer, []);
+              yield* Ref.set(wakeReports, noWakeReports);
+              yield* Ref.set(continuationRequested, false);
+              yield* Ref.set(runningBackgroundTaskIds, new Set());
+              yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
+              const carryover = yield* Ref.getAndSet(carryoverSubagents, null);
+              yield* Ref.set(lastTurnRoute, null);
+              return carryover;
+            }),
+          );
+          yield* terminalizeCarryoverSubagents(previousCarryover, "failed");
         });
 
         const terminalizeOpenForegroundTools = Effect.fnUntraced(function* (
@@ -6885,9 +7002,10 @@ export function makeAcpAdapterV2(
           }
           if (settledStatus === "completed") {
             yield* terminalizeOpenForegroundTools(context, "completed");
-          } else if (settledStatus === "interrupted") {
+          } else if (settledStatus === "interrupted" || settledStatus === "cancelled") {
             // Direct Stop terminalizes every visible run-owned item. restart_active
             // keeps live subagent lineages for in-process replacement carryover.
+            // Nothing owns a cancelled turn's open tools afterwards, not even the agent's exit.
             yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
             });
@@ -7038,6 +7156,41 @@ export function makeAcpAdapterV2(
             yield* Ref.set(midTurnUnreportedCompletedTaskIds, new Set());
           }
           yield* Deferred.succeed(context.completed, undefined).pipe(Effect.ignore);
+        });
+
+        handleRuntimeTerminationAfterRestartFlag = Effect.gen(function* () {
+          // An open prompt fails with its transport. A turn held open after the prompt
+          // settled (unrequested cancel exit grace or deferred background work) has no
+          // prompt left to fail it.
+          const held = yield* Ref.get(activeTurn);
+          const failHeldTurn =
+            held !== null &&
+            held.promptSettled &&
+            !held.finalized &&
+            ((held.promptSettledStatus === "cancelled" && !held.interrupted) ||
+              (flavor.deferFinalizeForBackgroundWork === true && hasDeferredBackgroundWork(held)));
+          if (failHeldTurn) {
+            // Releasing the request hold below would let a sleeping deferred finalize
+            // complete this turn before it is failed, so stale that timer first.
+            held.backgroundFinalizeGeneration += 1;
+          }
+          yield* clearTerminatedBackgroundWork();
+          if (!failHeldTurn) return;
+          for (const tool of held.tools.values()) {
+            const status = toolStatus(tool.status);
+            if (status === "pending" || status === "running" || status === "waiting") {
+              yield* emitTool(held, tool, "failed");
+            }
+          }
+          yield* terminalizeOpenSubagents(held, "failed");
+          yield* finalizeTurn(
+            held,
+            "failed",
+            makeProviderFailure({
+              class: "transport_error",
+              message: "The ACP runtime exited unexpectedly.",
+            }),
+          );
         });
 
         scheduleDeferredFinalize = (context) =>
@@ -7548,6 +7701,8 @@ export function makeAcpAdapterV2(
                           : undefined));
                     if (failure !== undefined) {
                       yield* terminalizeOpenForegroundTools(context, "failed");
+                      yield* terminalizeOpenSubagents(context, "failed");
+                      yield* clearTerminatedBackgroundWork();
                       yield* finalizeTurn(context, "failed", failure);
                       return;
                     }
@@ -7575,9 +7730,30 @@ export function makeAcpAdapterV2(
                       );
                       return;
                     }
+                    if (status === "cancelled") {
+                      // Nobody stopped this turn; if the agent exits now, its exit fails the turn.
+                      context.promptSettled = true;
+                      context.promptSettledStatus = status;
+                      const generation = context.backgroundFinalizeGeneration;
+                      yield* Effect.sleep(ACP_UNREQUESTED_CANCEL_EXIT_GRACE).pipe(
+                        Effect.andThen(
+                          Effect.suspend(() =>
+                            context.finalized || context.backgroundFinalizeGeneration !== generation
+                              ? Effect.void
+                              : finalizeTurn(context, status),
+                          ),
+                        ),
+                        Effect.forkIn(sessionScope),
+                        Effect.asVoid,
+                      );
+                      return;
+                    }
                     yield* finalizeTurn(context, status);
                   }),
-                ).pipe(Effect.asVoid),
+                ).pipe(
+                  Effect.andThen(() => options.testHooks?.afterPromptCallback?.() ?? Effect.void),
+                  Effect.asVoid,
+                ),
               ),
               // Prompt failure is not wire-settled: only a successful resolve marks
               // the signal. catchCause must not complete promptWireSettled.
@@ -7686,41 +7862,41 @@ export function makeAcpAdapterV2(
           }),
         );
 
+        const sessionHasPendingBackgroundWork = Effect.gen(function* () {
+          if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
+          if (yield* Ref.get(continuationRequested)) return true;
+          if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
+          // Projected post-settle background subagents can outlive the root
+          // turn via carryover; keep the ACP process pinned until they
+          // terminalize or teardown clears the carryover.
+          // Also pin while a terminal status is held only in memory
+          // (project:false) so idle release cannot drop the session
+          // before the continuation drain (or a later project:true path)
+          // delivers the turn_item terminal.
+          const active = yield* Ref.get(activeTurn);
+          if (
+            active !== null &&
+            [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
+          ) {
+            return true;
+          }
+          const carryover = yield* Ref.get(carryoverSubagents);
+          if (carryover !== null && carryover.subagents.some(acpSubagentHasPendingBackgroundWork)) {
+            return true;
+          }
+          return false;
+        });
+
         const sessionRuntime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: options.instanceId,
           driver,
           providerSessionId: input.providerSessionId,
           providerSession,
+          canResumeAfterRestart: canLoadSession || canResumeSession,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(postSettleContinuationEnabled
             ? {
-                hasPendingBackgroundWork: Effect.gen(function* () {
-                  if ((yield* Ref.get(wakeBuffer)).length > 0) return true;
-                  if (yield* Ref.get(continuationRequested)) return true;
-                  if ((yield* Ref.get(runningBackgroundTaskIds)).size > 0) return true;
-                  // Projected post-settle Grok subagents can outlive the root
-                  // turn via carryover; keep the ACP process pinned until they
-                  // terminalize or teardown clears the carryover.
-                  // Also pin while a terminal status is held only in memory
-                  // (project:false) so idle release cannot drop the session
-                  // before the continuation drain (or a later project:true path)
-                  // delivers the turn_item terminal.
-                  const active = yield* Ref.get(activeTurn);
-                  if (
-                    active !== null &&
-                    [...active.subagents.values()].some(acpSubagentHasPendingBackgroundWork)
-                  ) {
-                    return true;
-                  }
-                  const carryover = yield* Ref.get(carryoverSubagents);
-                  if (
-                    carryover !== null &&
-                    carryover.subagents.some(acpSubagentHasPendingBackgroundWork)
-                  ) {
-                    return true;
-                  }
-                  return false;
-                }),
+                hasPendingBackgroundWork: sessionHasPendingBackgroundWork,
               }
             : {}),
           ensureThread: Effect.fn("AcpAdapterV2.ensureThread")(
@@ -7914,13 +8090,20 @@ export function makeAcpAdapterV2(
                           context === null &&
                           hardRestart &&
                           turnInput.requestRuntimeRestart === true;
+                        const clearSettledBackgroundWork =
+                          context === null &&
+                          !hardRestart &&
+                          turnInput.requestRuntimeRestart === true &&
+                          (yield* sessionHasPendingBackgroundWork);
                         // Transport death or a prior Stop already cleared the
                         // turn. Failing here caused effect-worker retries while
                         // the process was already gone; treat as success.
                         yield* Effect.logWarning(
                           containOrphanRuntime
                             ? "ACP Stop raced a soft interrupt that cleared the turn; containing the orphan runtime"
-                            : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
+                            : clearSettledBackgroundWork
+                              ? "ACP Stop arrived with settled-turn background work; clearing pending work and restarting runtime"
+                              : "ACP interrupt raced transport teardown or a prior Stop; treating as already interrupted",
                           {
                             driver,
                             requestedProviderTurnId: turnInput.providerTurnId,
@@ -7981,6 +8164,27 @@ export function makeAcpAdapterV2(
                           yield* Ref.set(runtimeRestartRequired, true);
                           yield* Ref.set(runtimeTeardownState, { _tag: "Idle" });
                           yield* Deferred.succeed(teardownBarrier, undefined).pipe(Effect.ignore);
+                        } else if (clearSettledBackgroundWork) {
+                          // Work that outlived its turn runs in the agent process, so Stop retires it.
+                          yield* runtimeCallbackPermit.withPermit(
+                            Effect.gen(function* () {
+                              yield* awaitAdmittedNativeResponses;
+                              yield* quarantineNativeTransportAtGeneration(
+                                yield* Ref.get(runtimeCallbackGeneration),
+                              );
+                              yield* advanceRuntimeCallbackGeneration;
+                            }),
+                          );
+                          yield* Ref.set(runtimeRestartRequired, true);
+                          if (runtimeScope !== undefined) {
+                            yield* Scope.close(runtimeScope, Exit.void).pipe(Effect.ignore);
+                          }
+                          // Client terminals belong to the session, so the runtime scope leaves them running.
+                          if (clientTerminals !== undefined) yield* clientTerminals.disposeAll;
+                          const orphanCarryover = yield* Ref.getAndSet(carryoverSubagents, null);
+                          yield* quarantineStoppedRun();
+                          yield* cancelPendingRuntimeRequests();
+                          yield* terminalizeCarryoverSubagents(orphanCarryover, "interrupted");
                         }
                         return undefined;
                       }
@@ -8283,7 +8487,7 @@ export function makeAcpAdapterV2(
                   yield* awaitRuntimeTeardown();
                   itemIdentityVersion = 2;
                   prepareTerminalEnvironment(rollbackInput.providerThread.appThreadId);
-                  const replacement = yield* startReplacementAcpRuntime(
+                  const replacement = yield* startFreshSession(
                     rollbackInput.providerThread.appThreadId,
                     (candidate) =>
                       Effect.gen(function* () {

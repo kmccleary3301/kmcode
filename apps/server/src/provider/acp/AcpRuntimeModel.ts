@@ -1102,6 +1102,8 @@ function acpMcpFallbackInput(value: string | undefined): Record<string, unknown>
 const T3_MCP_TITLE_CALL =
   /^(?:mcp[-_]{1,2})?t3[-_ ]?code[-_.:/ ]{1,3}(?<tool>[A-Za-z0-9][A-Za-z0-9_.-]*)(?::.*)?$/i;
 
+const T3_MCP_COMMAND_CALL = /^\s*(?<program>mcp__[A-Za-z0-9_.-]+)(?<args>(?:\s[\s\S]*)?)$/;
+
 /**
  * Gemini CLI titles injected MCP calls "<tool> (<server> MCP Server)" and
  * qwen-code appends ": <args json>" to the same template; Auggie namespaces
@@ -1185,6 +1187,15 @@ export function extractMcpToolCallIdentity(
     );
     const tool = prefix === undefined ? metaToolName : metaToolName.slice(prefix.length);
     return tool ? { server: metaServerId, tool } : undefined;
+  }
+  // Agents may expose MCP tools as shell commands named after the tool (`mcp__t3_code_<tool> args`);
+  // checked before titles so a `__` inside an argument cannot pass for a foreign server name.
+  const commandCall = T3_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
+  if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
+    const commandTool = T3_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
+    if (commandTool !== undefined && T3_MCP_TOOL_NAMES.has(commandTool)) {
+      return { server: "t3-code", tool: commandTool };
+    }
   }
   const candidates = [
     meta?.toolName,

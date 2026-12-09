@@ -74,6 +74,7 @@ export class PortDiscovery extends Context.Service<
     readonly stopServer: (
       input: PreviewStopLocalServerInput,
     ) => Effect.Effect<void, PreviewStopLocalServerError>;
+    readonly hasAgentServerForThreads: (threadIds: ReadonlySet<ThreadId>) => Effect.Effect<boolean>;
   }
 >()("t3/preview/PortScanner/PortDiscovery") {}
 
@@ -120,6 +121,10 @@ interface ScannerState {
 interface TerminalProcessOwner {
   readonly threadId: ThreadId;
   readonly terminalId: string;
+}
+interface AgentListener {
+  readonly threadId: ThreadId;
+  readonly isAgentCli: boolean;
 }
 type ServerOwner = Pick<DiscoveredLocalServer, "terminal" | "agent">;
 
@@ -334,15 +339,36 @@ const parseProcEnvironThread = (raw: string): ThreadId | null => {
   return value ? ThreadId.make(value) : null;
 };
 
-const parsePsEnvironmentThreads = (raw: string): ReadonlyMap<number, ThreadId | null> => {
-  const threads = new Map<number, ThreadId | null>();
+const DEVTOOLS_PORT_ARGUMENT = /(?:^|\0)--(?:remote-debugging-port|inspect(?:-brk)?)(?:=|\0)/;
+
+const parseProcStatParent = (raw: string): number | null => {
+  const close = raw.lastIndexOf(")");
+  if (close < 0) return null;
+  const fields = raw
+    .slice(close + 1)
+    .trim()
+    .split(/\s+/);
+  const ppid = Number(fields[1]);
+  return Number.isSafeInteger(ppid) && ppid > 0 ? ppid : null;
+};
+
+const parsePsEnvironmentThreads = (
+  raw: string,
+  serverPid: number,
+): ReadonlyMap<number, AgentListener | null> => {
+  const threads = new Map<number, AgentListener | null>();
   for (const line of raw.split("\n")) {
-    const match = /^\s*(\d+)\s(.*)$/.exec(line);
+    const match = /^\s*(\d+)\s+(\d+)\s(.*)$/.exec(line);
     if (!match) continue;
     const pid = Number(match[1]);
-    if (!Number.isSafeInteger(pid) || pid <= 0) continue;
-    const value = AGENT_THREAD_ASSIGNMENT.exec(match[2] ?? "")?.[1];
-    threads.set(pid, value ? ThreadId.make(value) : null);
+    const ppid = Number(match[2]);
+    if (!Number.isSafeInteger(pid) || pid <= 0 || !Number.isSafeInteger(ppid)) continue;
+    const command = match[3] ?? "";
+    const value = AGENT_THREAD_ASSIGNMENT.exec(command)?.[1];
+    threads.set(
+      pid,
+      value ? { threadId: ThreadId.make(value), isAgentCli: ppid === serverPid } : null,
+    );
   }
   return threads;
 };
@@ -462,11 +488,29 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     ReadonlyMap<string, { readonly pid: number; readonly processName: string | null }>
   >(new Map());
   const socketOwnerMissesRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
-  const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, ThreadId | null>>(new Map());
+  const agentThreadsRef = yield* Ref.make<ReadonlyMap<number, AgentListener | null>>(new Map());
   let processOwnersCachedAt = Number.NEGATIVE_INFINITY;
   let processOwnersCache: ReadonlyArray<{ readonly pid: number; readonly threadId: ThreadId }> = [];
   let runningAgents = 0;
   let agentScanPending = true;
+
+  const readProcListener = Effect.fnUntraced(function* (pid: number) {
+    const threadId = yield* fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
+      Effect.map(parseProcEnvironThread),
+      Effect.orElseSucceed(() => null),
+    );
+    if (threadId === null) return [pid, null] as const;
+    const isDevTools = yield* fileSystem.readFileString(`/proc/${pid}/cmdline`).pipe(
+      Effect.map((cmdline) => DEVTOOLS_PORT_ARGUMENT.test(cmdline)),
+      Effect.orElseSucceed(() => false),
+    );
+    if (isDevTools) return [pid, null] as const;
+    const parent = yield* fileSystem.readFileString(`/proc/${pid}/stat`).pipe(
+      Effect.map(parseProcStatParent),
+      Effect.orElseSucceed(() => null),
+    );
+    return [pid, { threadId, isAgentCli: parent === process.pid }] as const;
+  });
 
   const readAgentThreads = Effect.fn("PortDiscovery.readAgentThreads")(function* (
     pids: ReadonlyArray<number>,
@@ -474,40 +518,29 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   ) {
     const cached = yield* Ref.get(agentThreadsRef);
     const unread = pids.filter((pid) => refresh || !cached.has(pid));
-    const read: ReadonlyMap<number, ThreadId | null> =
+    const read: ReadonlyMap<number, AgentListener | null> =
       unread.length === 0
         ? new Map()
         : hostPlatform === "linux"
-          ? new Map(
-              yield* Effect.forEach(
-                unread,
-                (pid) =>
-                  fileSystem.readFileString(`/proc/${pid}/environ`).pipe(
-                    Effect.map(parseProcEnvironThread),
-                    Effect.orElseSucceed(() => null),
-                    Effect.map((threadId) => [pid, threadId] as const),
-                  ),
-                { concurrency: 16 },
-              ),
-            )
+          ? new Map(yield* Effect.forEach(unread, readProcListener, { concurrency: 16 }))
           : yield* processRunner
               .run({
                 command: "ps",
-                args: ["-E", "-ww", "-o", "pid=,command=", "-p", unread.join(",")],
+                args: ["-E", "-ww", "-o", "pid=,ppid=,command=", "-p", unread.join(",")],
                 timeout: Duration.millis(PS_TIMEOUT_MS),
                 maxOutputBytes: PS_MAX_OUTPUT_BYTES,
               })
               .pipe(
-                Effect.map((result) => parsePsEnvironmentThreads(result.stdout)),
+                Effect.map((result) => parsePsEnvironmentThreads(result.stdout, process.pid)),
                 Effect.orElseSucceed(() => {
                   agentScanPending = true;
-                  return new Map<number, ThreadId | null>();
+                  return new Map<number, AgentListener | null>();
                 }),
               );
-    const next = new Map<number, ThreadId | null>();
+    const next = new Map<number, AgentListener | null>();
     for (const pid of pids) {
-      const threadId = !refresh && cached.has(pid) ? cached.get(pid) : read.get(pid);
-      if (threadId !== undefined) next.set(pid, threadId);
+      const listener = !refresh && cached.has(pid) ? cached.get(pid) : read.get(pid);
+      if (listener !== undefined) next.set(pid, listener);
     }
     yield* Ref.set(agentThreadsRef, next);
     return next;
@@ -525,8 +558,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       refresh,
     );
     const owners = new Map(terminalOwners);
-    for (const [pid, threadId] of threads) {
-      if (threadId !== null) owners.set(pid, { terminal: null, agent: { threadId } });
+    for (const [pid, listener] of threads) {
+      if (listener !== null && !listener.isAgentCli) {
+        owners.set(pid, { terminal: null, agent: { threadId: listener.threadId } });
+      }
     }
     return owners;
   });
@@ -624,7 +659,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         ...(existing ? UNOWNED : (owner ?? UNOWNED)),
       });
     }
-    return [...seen.values()].toSorted((left, right) => left.port - right.port);
+    return {
+      listeners: [...seen.values()].toSorted((left, right) => left.port - right.port),
+      owners: serverOwners,
+    };
   });
 
   const probeCommonPorts = Effect.fn("PortDiscovery.probeCommonPorts")(function* () {
@@ -804,24 +842,70 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
         platform: hostPlatform,
       }).pipe(Effect.as(null));
 
-  const scanUnlocked = Effect.fnUntraced(function* (
-    configuredUrls: ReadonlyArray<string>,
-    forceRefreshOwners = false,
-  ) {
-    if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
-    const state = yield* Ref.get(stateRef);
+  const terminalOwnersOf = (state: ScannerState): ReadonlyMap<number, ServerOwner> => {
     const terminalOwners = new Map<number, ServerOwner>();
     for (const registration of state.terminalProcesses.values()) {
       for (const processId of registration.processIds) {
         terminalOwners.set(processId, { terminal: registration.owner, agent: null });
       }
     }
+    return terminalOwners;
+  };
+
+  const scanUnixListeners = Effect.fnUntraced(function* (
+    resolveOwners: (pids: ReadonlyArray<number>) => Effect.Effect<ReadonlyMap<number, ServerOwner>>,
+    forceRefreshOwners: boolean,
+  ) {
+    const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
+    if (yield* Ref.get(lsofMissingRef)) {
+      return yield* scanProcListeners(resolveOwners, forceRefreshOwners);
+    }
+    const lsofResult = yield* processRunner
+      .run({
+        command: "lsof",
+        args: ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pcn"],
+        timeout: Duration.millis(LSOF_TIMEOUT_MS),
+        maxOutputBytes: 1024 * 1024,
+        outputMode: "truncate",
+      })
+      .pipe(
+        Effect.flatMap((result) =>
+          resolveOwners(lsofProcessIds(result.stdout)).pipe(
+            Effect.map((owners) => ({
+              listeners: parseLsofOutput(result.stdout, owners),
+              owners,
+            })),
+          ),
+        ),
+        Effect.catchTags({
+          ProcessSpawnError: (error) =>
+            (PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound"
+              ? Ref.set(lsofMissingRef, true)
+              : Effect.void
+            ).pipe(Effect.andThen(recoverLsofProbeFailure(error))),
+          ProcessStdinError: recoverLsofProbeFailure,
+          ProcessOutputLimitError: recoverLsofProbeFailure,
+          ProcessReadError: recoverLsofProbeFailure,
+          ProcessTimeoutError: recoverLsofProbeFailure,
+        }),
+      );
+    if (lsofResult !== null) return lsofResult;
+    return yield* scanProcListeners(resolveOwners, forceRefreshOwners);
+  });
+
+  const scanUnlocked = Effect.fnUntraced(function* (
+    configuredUrls: ReadonlyArray<string>,
+    forceRefreshOwners = false,
+  ) {
+    if (!listenerDiscovery) return yield* probeWebServers([], configuredUrls);
+    const state = yield* Ref.get(stateRef);
+    const terminalOwners = terminalOwnersOf(state);
     const agentsPossible =
       hostPlatform !== "win32" &&
       (forceRefreshOwners ||
         runningAgents > 0 ||
         agentScanPending ||
-        [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+        [...(yield* Ref.get(agentThreadsRef)).values()].some((listener) => listener !== null));
     const resolveOwners = (pids: ReadonlyArray<number>) =>
       agentsPossible
         ? withAgentOwners(terminalOwners, pids, forceRefreshOwners)
@@ -853,40 +937,51 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       return yield* probeWebServers(yield* probeCommonPorts(), configuredUrls);
     }
 
-    const recoverLsofProbeFailure = recoverProcessProbeFailure("lsof");
-    if (yield* Ref.get(lsofMissingRef)) {
-      const fromProc = yield* scanProcListeners(resolveOwners, forceRefreshOwners);
-      return yield* probeWebServers(fromProc ?? (yield* probeCommonPorts()), configuredUrls);
-    }
-    const lsofResult = yield* processRunner
-      .run({
-        command: "lsof",
-        args: ["-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pcn"],
-        timeout: Duration.millis(LSOF_TIMEOUT_MS),
-        maxOutputBytes: 1024 * 1024,
-        outputMode: "truncate",
-      })
-      .pipe(
-        Effect.flatMap((result) =>
-          resolveOwners(lsofProcessIds(result.stdout)).pipe(
-            Effect.map((owners) => parseLsofOutput(result.stdout, owners)),
-          ),
+    const unixResult = yield* scanUnixListeners(resolveOwners, forceRefreshOwners);
+    return yield* probeWebServers(
+      unixResult?.listeners ?? (yield* probeCommonPorts()),
+      configuredUrls,
+    );
+  });
+
+  const clearOwnerCaches = Effect.gen(function* () {
+    yield* Ref.set(socketOwnersRef, new Map());
+    yield* Ref.set(socketOwnerMissesRef, new Map());
+    const threads = yield* Ref.getAndSet(agentThreadsRef, new Map());
+    if ([...threads.values()].some((listener) => listener !== null)) agentScanPending = true;
+  });
+
+  const hasAgentServerForThreads: PortDiscovery["Service"]["hasAgentServerForThreads"] = Effect.fn(
+    "PortDiscovery.hasAgentServerForThreads",
+  )(function* (threadIds) {
+    if (threadIds.size === 0 || !listenerDiscovery || hostPlatform === "win32") return false;
+    return yield* scanSemaphore.withPermits(1)(
+      Effect.gen(function* () {
+        const state = yield* Ref.get(stateRef);
+        const terminalOwners = terminalOwnersOf(state);
+        // Re-read ownership even while retained: a PID reused between polls must not pin a session.
+        yield* clearOwnerCaches;
+        // Inspect per-PID owners before presentation port deduplication so two listeners sharing
+        // a port (e.g. IPv4 vs IPv6 or an unowned sibling) never mask a live agent server.
+        const unixResult = yield* scanUnixListeners(
+          (pids) => withAgentOwners(terminalOwners, pids, true),
+          true,
+        );
+        if (unixResult === null) return false;
+        return [...unixResult.owners.values()].some(
+          (owner) =>
+            owner.terminal === null && owner.agent != null && threadIds.has(owner.agent.threadId),
+        );
+      }).pipe(
+        Effect.ensuring(
+          Effect.gen(function* () {
+            // Unretained caches are not polled, so leave nothing for the next check to trust.
+            if ((yield* Ref.get(stateRef)).retainCount !== 0) return;
+            yield* clearOwnerCaches;
+          }),
         ),
-        Effect.catchTags({
-          ProcessSpawnError: (error) =>
-            (PlatformError.isPlatformError(error.cause) && error.cause.reason._tag === "NotFound"
-              ? Ref.set(lsofMissingRef, true)
-              : Effect.void
-            ).pipe(Effect.andThen(recoverLsofProbeFailure(error))),
-          ProcessStdinError: recoverLsofProbeFailure,
-          ProcessOutputLimitError: recoverLsofProbeFailure,
-          ProcessReadError: recoverLsofProbeFailure,
-          ProcessTimeoutError: recoverLsofProbeFailure,
-        }),
-      );
-    if (lsofResult !== null) return yield* probeWebServers(lsofResult, configuredUrls);
-    const fromProc = yield* scanProcListeners(resolveOwners, forceRefreshOwners);
-    return yield* probeWebServers(fromProc ?? (yield* probeCommonPorts()), configuredUrls);
+      ),
+    );
   });
 
   const scanSnapshot = (configuredUrls: ReadonlyArray<string>, forceRefreshOwners = false) =>
@@ -949,11 +1044,17 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     }
   });
 
+  const releaseRetention = Effect.fn("PortDiscovery.releaseRetention")(function* () {
+    const idle = yield* Ref.modify(stateRef, (state) => {
+      const retainCount = Math.max(0, state.retainCount - 1);
+      return [retainCount === 0, { ...state, retainCount }];
+    });
+    if (!idle) return;
+    yield* scanSemaphore.withPermits(1)(clearOwnerCaches);
+  });
+
   const retain: PortDiscovery["Service"]["retain"] = Effect.acquireRelease(acquireRetention(), () =>
-    Ref.update(stateRef, (state) => ({
-      ...state,
-      retainCount: Math.max(0, state.retainCount - 1),
-    })),
+    releaseRetention(),
   );
 
   const subscribe: PortDiscovery["Service"]["subscribe"] = Effect.fn("PortDiscovery.subscribe")(
@@ -1039,8 +1140,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
             );
     const threadIds = yield* readAgentThreads(processIds, true);
     const owners = new Map<number, ThreadId>();
-    for (const [pid, threadId] of threadIds) {
-      if (threadId !== null && threadId !== undefined) owners.set(pid, threadId);
+    for (const [pid, listener] of threadIds) {
+      if (listener !== null && listener !== undefined) owners.set(pid, listener.threadId);
     }
     const current = yield* Ref.get(stateRef);
     for (const registration of current.terminalProcesses.values()) {
@@ -1158,6 +1259,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     trackAgent,
     trackedProcessOwners,
     stopServer,
+    hasAgentServerForThreads,
   });
 }).pipe(Effect.withSpan("PortDiscovery.make"));
 export const layer = Layer.effect(PortDiscovery, make);
@@ -1173,5 +1275,6 @@ export const layerTest = Layer.succeed(
     trackAgent: () => () => undefined,
     trackedProcessOwners: () => Effect.succeed([]),
     stopServer: () => Effect.void,
+    hasAgentServerForThreads: () => Effect.succeed(false),
   }),
 );

@@ -552,4 +552,54 @@ describe("orchestration V2 wire projection", () => {
     };
     expect(projectTurnItemForWire({ ...base, output })).not.toHaveProperty("output");
   });
+
+  it("marks positive runless baseline checkpoints conversationOnly on the wire (#49762)", () => {
+    const now = DateTime.makeUnsafe("2026-12-08T00:00:00.000Z");
+    const threadId = ThreadId.make("thread-conv-only-wire");
+    const scopeId = CheckpointScopeId.make("scope-conv-only-wire");
+    const baseline0 = {
+      id: CheckpointId.make("cp-base-0"),
+      threadId,
+      scopeId,
+      runId: null,
+      nodeId: NodeId.make("node-0"),
+      parentCheckpointId: null,
+      ordinalWithinScope: 0,
+      appRunOrdinal: null,
+      ref: CheckpointRef.make("ref-0"),
+      status: "ready" as const,
+      files: [],
+      capturedAt: now,
+    };
+    const baseline1 = {
+      ...baseline0,
+      id: CheckpointId.make("cp-base-1"),
+      ordinalWithinScope: 1,
+      ref: CheckpointRef.make("ref-1"),
+    };
+    const projectedEvent0 = projectDomainEventForWire({
+      id: EventId.make("ev-0"),
+      type: "checkpoint.captured",
+      threadId,
+      occurredAt: now,
+      payload: baseline0,
+    });
+    const projectedEvent1 = projectDomainEventForWire({
+      id: EventId.make("ev-1"),
+      type: "checkpoint.captured",
+      threadId,
+      occurredAt: now,
+      payload: baseline1,
+    });
+    expect(
+      projectedEvent0.type === "checkpoint.captured"
+        ? projectedEvent0.payload.conversationOnly
+        : null,
+    ).toBeUndefined();
+    expect(
+      projectedEvent1.type === "checkpoint.captured"
+        ? projectedEvent1.payload.conversationOnly
+        : null,
+    ).toBe(true);
+  });
 });

@@ -17,6 +17,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
@@ -27,6 +28,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ThreadManagementService from "./ThreadManagementService.ts";
 import {
   ProviderAdapterSteerRunError,
   type ProviderAdapterV2Event,
@@ -1955,6 +1957,92 @@ it.effect("keeps a parked root asleep for a compensating resume that skips the p
         assert.equal(started[1]?.runId, first.runId);
         assert.equal(started[1]?.message.messageId, messageId);
       }).pipe(Effect.provide(layer));
+    }),
+  ),
+);
+
+it.effect("waitForThread follows a queued follow-up promoted to steer into the running turn", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { events, started, steered, layer, startFirstTurn } = yield* nextTurnSelectionHarness(
+        "promoted-queued-follow-up-wait",
+      );
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const threadId = yield* startFirstTurn();
+        const active = started[0]!;
+        const initialProjection = yield* orchestrator.getThreadProjection(threadId);
+        const accepted = yield* threadManagement.sendToThread({
+          projectId: initialProjection.thread.projectId,
+          commandId: CommandId.make("command:promoted-follow-up"),
+          threadId,
+          messageId: MessageId.make("message:promoted-follow-up"),
+          text: "Please report the test result",
+          attachments: [],
+          mode: "queue",
+          createdBy: "agent",
+          creationSource: "mcp",
+        });
+        assert.equal(accepted.delivery, "queued");
+        yield* orchestrator.dispatch({
+          type: "queued-message.promote-to-steer",
+          commandId: CommandId.make("promote:promoted-follow-up"),
+          threadId,
+          queuedRunId: accepted.run.id,
+          targetRunId: active.runId,
+        });
+        yield* worker.drain();
+
+        const projection = yield* orchestrator.getThreadProjection(threadId);
+        const turn = projection.providerTurns.find(
+          (item) => item.runAttemptId === active.attemptId,
+        )!;
+        const completedAt = yield* DateTime.now;
+        yield* Queue.offer(events, {
+          type: "provider_turn.updated",
+          driver,
+          providerTurn: { ...turn, status: "completed", completedAt },
+        });
+        yield* Queue.offer(events, {
+          type: "turn.terminal",
+          driver,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          runOrdinal: active.runOrdinal,
+          status: "completed",
+          failure: null,
+          threadDisposition: "reusable",
+        });
+        let settledProjection = yield* orchestrator.getThreadProjection(threadId);
+        for (let attempt = 0; attempt < 200; attempt += 1) {
+          const status = settledProjection.runs.find((run) => run.id === active.runId)?.status;
+          if (status === "waiting" || status === "completed") {
+            break;
+          }
+          yield* Effect.yieldNow;
+          settledProjection = yield* orchestrator.getThreadProjection(threadId);
+        }
+        yield* worker.drain();
+        settledProjection = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(
+          settledProjection.runs.find((run) => run.id === active.runId)?.status,
+          "completed",
+        );
+
+        assert.lengthOf(started, 1);
+        assert.lengthOf(steered, 1);
+        const waited = yield* threadManagement.waitForThread({
+          projectId: initialProjection.thread.projectId,
+          threadId,
+          runId: accepted.run.id,
+          timeoutMs: 1_000,
+          untilDelegatedWorkSettled: true,
+        });
+        assert.equal(waited.run?.id, active.runId);
+        assert.equal(waited.resultRun?.id, active.runId);
+      }).pipe(Effect.provide(ThreadManagementService.layer.pipe(Layer.provideMerge(layer))));
     }),
   ),
 );

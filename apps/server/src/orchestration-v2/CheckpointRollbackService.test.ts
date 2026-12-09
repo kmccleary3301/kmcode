@@ -1,15 +1,28 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  ContextHandoffId,
   CheckpointId,
+  CheckpointRef,
   CheckpointScopeId,
+  MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
+  PlanId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RunAttemptId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
@@ -523,4 +536,521 @@ it.effect.skipIf(!symlinksSupported)(
       );
       assert.isFalse(isolated);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "commits rollback before stale ref deletion finishes, skips provider rollback when never started, and supersedes discarded plans",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-08T10:00:00.000Z");
+      const threadId = ThreadId.make("rollback-group-c");
+      const projectId = ProjectId.make("rollback-group-c-project");
+      const instanceId = ProviderInstanceId.make("codex");
+      const providerThreadId = ProviderThreadId.make("rollback-group-c-pt");
+      const providerSessionId = ProviderSessionId.make("rollback-group-c-ps");
+      const scopeId = CheckpointScopeId.make("rollback-group-c-scope");
+      const baselineCheckpointId = CheckpointId.make("rollback-group-c-cp-0");
+      const staleCheckpointId = CheckpointId.make("rollback-group-c-cp-1");
+      const run1Id = RunId.make("rollback-group-c-run-1");
+      const node1Id = NodeId.make("rollback-group-c-node-1");
+
+      const writtenEvents: Array<OrchestrationV2DomainEvent> = [];
+      const wroteEvents = yield* Deferred.make<void>();
+      const releaseDeleteStaleRefs = yield* Deferred.make<void>();
+      let rollbackThreadCalled = false;
+
+      const projection = {
+        thread: {
+          id: threadId,
+          projectId,
+          worktreePath: "/tmp/rollback-group-c",
+          activeProviderThreadId: providerThreadId,
+          modelSelection: { instanceId, model: "gpt-5.4" },
+        },
+        providerThreads: [
+          {
+            id: providerThreadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        providerSessions: [],
+        providerTurns: [],
+        attempts: [],
+        nodes: [
+          {
+            id: node1Id,
+            threadId,
+            runId: run1Id,
+            parentNodeId: null,
+            providerThreadId,
+            checkpointScopeId: scopeId,
+            kind: "root_run",
+            status: "interrupted",
+            createdAt: now,
+            startedAt: now,
+            completedAt: now,
+          },
+        ],
+        checkpoints: [
+          {
+            id: baselineCheckpointId,
+            scopeId,
+            threadId,
+            runId: null,
+            nodeId: node1Id,
+            parentCheckpointId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: 0,
+            ref: "refs/t3/checkpoints/0",
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+          {
+            id: staleCheckpointId,
+            scopeId,
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            parentCheckpointId: baselineCheckpointId,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: "refs/t3/checkpoints/1",
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+        ],
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            parentScopeId: null,
+            providerThreadId,
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/tmp/rollback-group-c",
+            createdAt: now,
+          },
+        ],
+        runs: [
+          {
+            id: run1Id,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "gpt-5.4" },
+            providerThreadId,
+            userMessageId: MessageId.make("rollback-group-c-msg-1"),
+            rootNodeId: node1Id,
+            activeAttemptId: null,
+            status: "interrupted",
+            queuePosition: null,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: staleCheckpointId,
+            contextHandoffId: null,
+          },
+        ],
+        plans: [
+          {
+            id: PlanId.make("rollback-group-c-tasks"),
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            status: "active",
+            kind: "todo_list",
+            steps: [{ id: "s1", text: "Discarded step", status: "running" }],
+          },
+          {
+            id: PlanId.make("rollback-group-c-plan"),
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            status: "active",
+            kind: "proposed_plan",
+            markdown: "# Discarded plan",
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const layerTest = CheckpointRollbackService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            IdAllocator.layer,
+            Layer.mock(ProjectStore.ProjectStoreV2)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadRecords: () => Effect.succeed(projection),
+            }),
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              deleteStaleRefs: () => Deferred.await(releaseDeleteStaleRefs),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              write: ({ events }) =>
+                Effect.gen(function* () {
+                  writtenEvents.push(...events);
+                  yield* Deferred.succeed(wroteEvents, undefined);
+                  return [];
+                }),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              open: () =>
+                Effect.succeed({
+                  rollbackThread: () =>
+                    Effect.sync(() => {
+                      rollbackThreadCalled = true;
+                      return { providerThread: projection.providerThreads[0] };
+                    }),
+                } as never),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () => Effect.succeed({} as never),
+            }),
+          ),
+        ),
+      );
+
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.provide(layerTest),
+      );
+      const fiber = yield* service
+        .execute({
+          threadId,
+          providerThreadId,
+          checkpointId: baselineCheckpointId,
+          scopeId,
+          restoreFiles: false,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      // Rollback commits events before deleteStaleRefs finishes (#47372).
+      yield* Deferred.await(wroteEvents);
+      assert.isFalse(rollbackThreadCalled);
+      const planUpdates = writtenEvents.filter((event) => event.type === "plan.updated");
+      assert.deepEqual(
+        planUpdates.map((event) => [event.payload.id, event.payload.status]),
+        [
+          ["rollback-group-c-tasks", "superseded"],
+          ["rollback-group-c-plan", "superseded"],
+        ],
+      );
+
+      yield* Deferred.succeed(releaseDeleteStaleRefs, undefined);
+      yield* Fiber.join(fiber);
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "rewinds an intermediate baseline after a failed predecessor handoff as thread_start and clears inline delivery (#49762)",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-08T00:00:00.000Z");
+      const threadId = ThreadId.make("thread:handoff-rewind");
+      const scopeId = CheckpointScopeId.make("scope:handoff-rewind");
+      const baselineCheckpointId = CheckpointId.make("checkpoint:handoff-rewind:baseline-1");
+      const run2CheckpointId = CheckpointId.make("checkpoint:handoff-rewind:run-2");
+      const providerAThreadId = ProviderThreadId.make("provider-thread:handoff-rewind:a");
+      const providerBThreadId = ProviderThreadId.make("provider-thread:handoff-rewind:b");
+      const providerSessionId = ProviderSessionId.make("provider-session:handoff-rewind:b");
+      const instanceA = ProviderInstanceId.make("claude-a");
+      const instanceB = ProviderInstanceId.make("codex-b");
+      const run1Id = RunId.make("run:handoff-rewind:1");
+      const run2Id = RunId.make("run:handoff-rewind:2");
+      const run1NodeId = NodeId.make("node:handoff-rewind:1");
+      const run2NodeId = NodeId.make("node:handoff-rewind:2");
+      const run2AttemptId = RunAttemptId.make("attempt:handoff-rewind:2");
+      const handoffId = ContextHandoffId.make("handoff:handoff-rewind:1");
+      const writtenEvents: Array<OrchestrationV2DomainEvent> = [];
+      let rollbackTargetSeen: unknown = null;
+
+      const makeLayer = (handoffDeliveryStatus: "inline" | "injected") => {
+        const providerThread = {
+          id: providerBThreadId,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          driver: ProviderDriverKind.make("codex"),
+          providerInstanceId: instanceB,
+          providerSessionId,
+          nativeThreadRef: { nativeId: "native:b" },
+          firstRunOrdinal: 2,
+          lastRunOrdinal: 2,
+          handoffIds: [handoffId],
+          forkedFrom: null,
+          status: "active" as const,
+          createdAt: now,
+          updatedAt: now,
+        };
+        return CheckpointRollbackService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(CheckpointService.CheckpointServiceV2)({
+                restore: () => Effect.die("restore should not run for conversation-only rewind"),
+                deleteStaleRefs: () => Effect.void,
+              }),
+              Layer.mock(EventSink.EventSinkV2)({
+                write: ({ events }) =>
+                  Effect.sync(() => {
+                    writtenEvents.push(...events);
+                    return [];
+                  }),
+              }),
+              IdAllocator.layer,
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    thread: {
+                      id: threadId,
+                      projectId: ProjectId.make("project:handoff-rewind"),
+                      title: "Handoff rewind",
+                      modelSelection: { instanceId: instanceB, model: "gpt-5.4" },
+                      runtimeMode: "full-access",
+                      interactionMode: "default",
+                      branch: null,
+                      worktreePath: null,
+                      activeProviderThreadId: providerBThreadId,
+                      lineage: { parentThreadId: null, origin: "root" },
+                      createdBy: "user",
+                      creationSource: "web",
+                      createdAt: now,
+                      updatedAt: now,
+                      archivedAt: null,
+                      deletedAt: null,
+                    },
+                    providerThreads: [providerThread],
+                    providerSessions: [],
+                    checkpointScopes: [
+                      {
+                        id: scopeId,
+                        threadId,
+                        runId: run1Id,
+                        nodeId: run1NodeId,
+                        parentScopeId: null,
+                        providerThreadId: providerAThreadId,
+                        kind: "root_run" as const,
+                        ordinalWithinParent: 0,
+                        advancesAppRunCount: true,
+                        cwd: "/tmp/handoff-rewind",
+                        createdAt: now,
+                      },
+                    ],
+                    checkpoints: [
+                      {
+                        id: baselineCheckpointId,
+                        threadId,
+                        scopeId,
+                        runId: null,
+                        nodeId: run1NodeId,
+                        parentCheckpointId: null,
+                        ordinalWithinScope: 1,
+                        appRunOrdinal: null,
+                        ref: CheckpointRef.make("refs/t3/checkpoints/handoff-rewind/1"),
+                        status: "ready" as const,
+                        files: [],
+                        capturedAt: now,
+                      },
+                      {
+                        id: run2CheckpointId,
+                        threadId,
+                        scopeId,
+                        runId: run2Id,
+                        nodeId: run2NodeId,
+                        parentCheckpointId: baselineCheckpointId,
+                        ordinalWithinScope: 2,
+                        appRunOrdinal: 2,
+                        ref: CheckpointRef.make("refs/t3/checkpoints/handoff-rewind/2"),
+                        status: "ready" as const,
+                        files: [],
+                        capturedAt: now,
+                      },
+                    ],
+                    runs: [
+                      {
+                        id: run1Id,
+                        threadId,
+                        ordinal: 1,
+                        providerInstanceId: instanceA,
+                        modelSelection: { instanceId: instanceA, model: "claude-opus-4-6" },
+                        providerThreadId: providerAThreadId,
+                        userMessageId: MessageId.make("msg:handoff-rewind:1"),
+                        rootNodeId: run1NodeId,
+                        activeAttemptId: null,
+                        status: "failed" as const,
+                        requestedAt: now,
+                        startedAt: now,
+                        completedAt: now,
+                        queuePosition: null,
+                        checkpointId: null,
+                        contextHandoffId: null,
+                      },
+                      {
+                        id: run2Id,
+                        threadId,
+                        ordinal: 2,
+                        providerInstanceId: instanceB,
+                        modelSelection: { instanceId: instanceB, model: "gpt-5.4" },
+                        providerThreadId: providerBThreadId,
+                        userMessageId: MessageId.make("msg:handoff-rewind:2"),
+                        rootNodeId: run2NodeId,
+                        activeAttemptId: run2AttemptId,
+                        status: "completed" as const,
+                        requestedAt: now,
+                        startedAt: now,
+                        completedAt: now,
+                        queuePosition: null,
+                        checkpointId: run2CheckpointId,
+                        contextHandoffId: handoffId,
+                      },
+                    ],
+                    attempts: [],
+                    nodes: [
+                      {
+                        id: run2NodeId,
+                        threadId,
+                        runId: run2Id,
+                        parentNodeId: null,
+                        kind: "root" as const,
+                        providerInstanceId: instanceB,
+                        providerThreadId: providerBThreadId,
+                        checkpointScopeId: scopeId,
+                        status: "completed" as const,
+                        startedAt: now,
+                        completedAt: now,
+                        createdAt: now,
+                      },
+                    ],
+                    providerTurns: [],
+                    plans: [],
+                    contextHandoffs: [
+                      {
+                        id: handoffId,
+                        threadId,
+                        transferId: null,
+                        fromProviderThreadIds: [providerAThreadId],
+                        toProviderThreadId: providerBThreadId,
+                        fromProviderInstanceId: instanceA,
+                        toProviderInstanceId: instanceB,
+                        targetRunId: run2Id,
+                        coveredRunOrdinals: { from: 1, to: 1 },
+                        strategy: "full_thread_summary" as const,
+                        status: "ready" as const,
+                        summaryMessageId: null,
+                        summaryText: "Run 1 context",
+                        delivery: {
+                          nativeThreadId: "native:b",
+                          status: handoffDeliveryStatus,
+                          runId: run2Id,
+                          itemIds: [],
+                        },
+                        createdByProviderInstanceId: null,
+                        createdAt: now,
+                        updatedAt: now,
+                      },
+                    ],
+                  } as never),
+              }),
+              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+                open: () =>
+                  Effect.succeed({
+                    rollbackThread: ({ target }: { readonly target: unknown }) =>
+                      Effect.sync(() => {
+                        rollbackTargetSeen = target;
+                        return {
+                          providerThread: {
+                            ...providerThread,
+                            nativeThreadRef: null,
+                            firstRunOrdinal: null,
+                          },
+                        };
+                      }),
+                  } as never),
+              }),
+              Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+                resolve: () => Effect.succeed({} as never),
+              }),
+              Layer.mock(ProjectStore.ProjectStoreV2)({
+                get: () => Effect.succeed(Option.none()),
+              }),
+              FileSystem.layerNoop({}),
+              Path.layer,
+            ),
+          ),
+        );
+      };
+
+      // Rejects restoring files on an intermediate baseline.
+      const fileRestoreErr = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
+            threadId,
+            providerThreadId: providerBThreadId,
+            checkpointId: baselineCheckpointId,
+            scopeId,
+            restoreFiles: true,
+          }),
+        ),
+        Effect.flip,
+        Effect.provide(makeLayer("inline")),
+      );
+      assert.equal(fileRestoreErr.reason, "rollback-target-invalid");
+
+      // Rejects non-inline handoff delivery on an intermediate baseline.
+      const injectedErr = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
+            threadId,
+            providerThreadId: providerBThreadId,
+            checkpointId: baselineCheckpointId,
+            scopeId,
+            restoreFiles: false,
+          }),
+        ),
+        Effect.flip,
+        Effect.provide(makeLayer("injected")),
+      );
+      assert.equal(injectedErr.reason, "rollback-target-invalid");
+
+      // Succeeds for conversation-only rewind with inline handoff delivery.
+      yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
+            threadId,
+            providerThreadId: providerBThreadId,
+            checkpointId: baselineCheckpointId,
+            scopeId,
+            restoreFiles: false,
+          }),
+        ),
+        Effect.provide(makeLayer("inline")),
+      );
+
+      assert.deepEqual(rollbackTargetSeen, {
+        type: "thread_start",
+        checkpointId: baselineCheckpointId,
+        appRunOrdinal: 0,
+      });
+      const threadUpdate = writtenEvents.find((event) => event.type === "provider-thread.updated");
+      assert.equal(threadUpdate?.payload.firstRunOrdinal, 2);
+      const handoffUpdate = writtenEvents.find((event) => event.type === "context-handoff.updated");
+      assert.isDefined(handoffUpdate);
+      assert.equal(handoffUpdate?.payload.id, handoffId);
+      assert.isUndefined(handoffUpdate?.payload.delivery);
+    }),
 );

@@ -10,7 +10,11 @@ import {
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 
-import { contextBoundaryOrdinal, turnItemsSinceContextBoundary } from "./contextBoundary.ts";
+import {
+  contextBoundaryOrdinal,
+  scheduledRunTaskId,
+  turnItemsSinceContextBoundary,
+} from "./contextBoundary.ts";
 
 const threadId = ThreadId.make("thread:boundary");
 const startedAt = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
@@ -84,5 +88,21 @@ describe("context boundary", () => {
       turnItemsSinceContextBoundary({ runs, turnItems: [legacyItem, oldItem, clearItem, newItem] }),
       { boundary: 2, turnItems: [clearItem, newItem] },
     );
+  });
+
+  it("extracts the schedule id from a run's earliest user prompt", () => {
+    const scheduledRun = run("scheduled", 1);
+    const plainRun = run("plain", 2);
+    const turnItems = [
+      userItem("scheduled-steer", scheduledRun.id, 102, false),
+      userItem("scheduled", scheduledRun.id, 100, true),
+      userItem("plain", plainRun.id, 200, false),
+    ];
+
+    assert.equal(
+      scheduledRunTaskId(scheduledRun, turnItems),
+      ScheduledTaskId.make("scheduled-task:test"),
+    );
+    assert.isUndefined(scheduledRunTaskId(plainRun, turnItems));
   });
 });

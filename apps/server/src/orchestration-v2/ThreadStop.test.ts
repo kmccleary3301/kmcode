@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EventId,
   MessageId,
@@ -7,7 +9,10 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -15,13 +20,16 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { vi } from "vite-plus/test";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import { OrchestrationEffectRequestV2 } from "./EffectOutbox.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -46,6 +54,7 @@ const layerTest = ThreadManagementService.layer.pipe(
     Layer.mergeAll(
       layerDatabase,
       ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+      EffectOutbox.layer.pipe(Layer.provide(layerDatabase)),
       ProviderReplayHarness.layerWithRegistry(
         { name: "thread-stop" },
         ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -711,5 +720,202 @@ it.effect("an unanswered Stop is flagged until Force stop ends the run with its 
       commandId: CommandId.make("force-stop:late-unresponsive"),
     });
     assert.lengthOf(late.storedEvents, 0);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Stop is claimable immediately behind an in-flight steer on the same thread", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:stop-behind-steer");
+    const providerSessionId = ProviderSessionId.make("provider-session:stop-behind-steer");
+    const providerThreadId = ProviderThreadId.make("provider-thread:stop-behind-steer");
+    const providerTurnId = ProviderTurnId.make("provider-turn:stop-behind-steer");
+    const messageId = MessageId.make("message:stop-behind-steer:steer");
+
+    yield* outbox.enqueue([
+      {
+        id: "effect:steer:stop-behind-steer",
+        commandId: CommandId.make("steer:stop-behind-steer"),
+        threadId,
+        request: {
+          type: "provider-turn.steer",
+          providerSessionId,
+          providerThreadId,
+          providerTurnId,
+          messageId,
+        },
+      },
+    ]);
+
+    const first = yield* outbox.claimNext({ workerId: "worker-steer", leaseDurationMs: 30_000 });
+    assert.equal(Option.getOrUndefined(first)?.request.type, "provider-turn.steer");
+
+    yield* outbox.enqueue([
+      {
+        id: "effect:interrupt:stop-behind-steer",
+        commandId: CommandId.make("stop-behind-steer"),
+        threadId,
+        request: {
+          type: "provider-turn.interrupt",
+          providerSessionId,
+          providerThreadId,
+          providerTurnId,
+        },
+      },
+    ]);
+
+    const second = yield* outbox.claimNext({ workerId: "worker-stop", leaseDurationMs: 30_000 });
+    assert.equal(
+      Option.getOrUndefined(second)?.request.type,
+      "provider-turn.interrupt",
+      "Stop waited behind a steer the provider had not answered",
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("Force stop succeeds when its target finishes before the interrupt", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadId = ThreadId.make("thread:force-stop-finished-target");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "finishes during Force stop", "start_immediately");
+    const {
+      runs: [run],
+    } = yield* projections.getThreadRecords(threadId, ["runs"]);
+    assert.isDefined(run);
+
+    const originalDispatch = orchestrator.dispatch;
+    let settledBeforeInterrupt = false;
+    const spy = vi.spyOn(orchestrator, "dispatch").mockImplementation((command) => {
+      if (command.type === "run.interrupt" && !settledBeforeInterrupt) {
+        settledBeforeInterrupt = true;
+        return Effect.gen(function* () {
+          const now = yield* DateTime.now;
+          yield* projections
+            .apply({
+              id: EventId.make("event:force-stop-finished-target:completed"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            })
+            .pipe(Effect.orDie);
+          return yield* originalDispatch(command);
+        });
+      }
+      return originalDispatch(command);
+    });
+    yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
+
+    const outcome = yield* threads.forceStopThread({ threadId, runId: run.id });
+    assert.equal(outcome.outcome, "released");
+    assert.isTrue(settledBeforeInterrupt);
+    assert.equal((yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status, "completed");
+  }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("claims a conversation-only rollback while a checkpoint capture is running", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const convThreadId = ThreadId.make("outbox-rollback-behind-capture-conv");
+    const fileThreadId = ThreadId.make("outbox-rollback-behind-capture-files");
+    const convCaptureId = "effect:checkpoint.capture:conv-run-1:node-1";
+    const fileCaptureId = "effect:checkpoint.capture:file-run-1:node-1";
+    const convRollbackId = "effect:rollback-conversation";
+    const fileRollbackId = "effect:rollback-files";
+
+    yield* outbox.enqueue([
+      {
+        id: convCaptureId,
+        commandId: CommandId.make("cmd:capture-conv"),
+        threadId: convThreadId,
+        request: {
+          type: "checkpoint.capture",
+          runId: RunId.make("conv-run-1"),
+          scopeId: CheckpointScopeId.make("scope-conv"),
+        },
+      },
+      {
+        id: convRollbackId,
+        commandId: CommandId.make("cmd:rollback-conv"),
+        threadId: convThreadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("pt-conv"),
+          checkpointId: CheckpointId.make("cp-0"),
+          scopeId: CheckpointScopeId.make("scope-conv"),
+          restoreFiles: false,
+        },
+      },
+      {
+        id: fileCaptureId,
+        commandId: CommandId.make("cmd:capture-files"),
+        threadId: fileThreadId,
+        request: {
+          type: "checkpoint.capture",
+          runId: RunId.make("file-run-1"),
+          scopeId: CheckpointScopeId.make("scope-files"),
+        },
+      },
+      {
+        id: fileRollbackId,
+        commandId: CommandId.make("cmd:rollback-files"),
+        threadId: fileThreadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("pt-files"),
+          checkpointId: CheckpointId.make("cp-0"),
+          scopeId: CheckpointScopeId.make("scope-files"),
+          restoreFiles: true,
+        },
+      },
+    ]);
+
+    const first = yield* outbox.claimNext({ workerId: "w1", leaseDurationMs: 60_000 });
+    const second = yield* outbox.claimNext({ workerId: "w2", leaseDurationMs: 60_000 });
+    const third = yield* outbox.claimNext({ workerId: "w3", leaseDurationMs: 60_000 });
+    // Conversation-only rollback overtakes its thread's running checkpoint.capture.
+    assert.sameMembers(
+      [
+        Option.getOrUndefined(first)?.id,
+        Option.getOrUndefined(second)?.id,
+        Option.getOrUndefined(third)?.id,
+      ],
+      [convCaptureId, fileCaptureId, convRollbackId],
+    );
+
+    // File-restoring rollback still waits behind its thread's running checkpoint.capture.
+    const fourth = yield* outbox.claimNext({ workerId: "w4", leaseDurationMs: 60_000 });
+    assert.isTrue(Option.isNone(fourth));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("enqueues checkpoint.capture when a run is interrupted before provider turn start", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:interrupt-before-provider-start-capture");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "stop me before start", "start_immediately");
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs[0]!;
+    assert.isNotNull(run.rootNodeId);
+
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("cmd:interrupt-before-provider-start-capture"),
+      threadId,
+      runId: run.id,
+      reason: "user_stop",
+    });
+
+    const captureEffect = yield* outbox.get(
+      `effect:checkpoint.capture:${run.id}:${run.rootNodeId!}`,
+    );
+    assert.isTrue(Option.isSome(captureEffect));
+    assert.equal(Option.getOrUndefined(captureEffect)?.request.type, "checkpoint.capture");
   }).pipe(Effect.provide(layerTest)),
 );

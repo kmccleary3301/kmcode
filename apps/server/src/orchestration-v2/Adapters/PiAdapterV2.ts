@@ -5069,6 +5069,8 @@ export function makePiAdapterV2(
           return sessionEntity;
         },
         ...(driver === PI_DRIVER_KIND ? { idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS } : {}),
+        canResumeAfterRestart: true,
+        backgroundTasksEndWithProcess: true,
         events: Stream.fromQueue(events),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;

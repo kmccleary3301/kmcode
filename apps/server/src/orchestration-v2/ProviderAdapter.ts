@@ -595,6 +595,13 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly driver: ProviderDriverKind;
   readonly providerSessionId: ProviderSessionId;
   readonly providerSession: OrchestrationV2ProviderSession;
+  /** False keeps conversations alive when the provider cannot restore them after a restart. */
+  readonly canResumeAfterRestart?: boolean;
+  /**
+   * Set only if all session background tasks and tool calls end with its process.
+   * Releasing the session would kill that work, so idle pin caps do not cut it off.
+   */
+  readonly backgroundTasksEndWithProcess?: true;
   readonly events: Stream.Stream<ProviderAdapterV2Event, ProviderAdapterV2Error>;
   /**
    * Manager-owned runtimes expose a synchronous subscription so concurrent

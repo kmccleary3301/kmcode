@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
+  NodeId,
   type OrchestrationV2ThreadProjection,
   ProjectId,
   ProviderInstanceId,
@@ -16,6 +17,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import { CheckpointServiceV2 } from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
@@ -65,6 +67,7 @@ it.effect.each([
       id: providerThreadId,
       providerSessionId,
       providerInstanceId: instanceId,
+      nativeThreadRef: { nativeId: "restore-native-thread" },
     };
     const otherThread = {
       id: otherId,
@@ -193,5 +196,142 @@ it.effect.each([
       assert.deepEqual(calls, restoreFiles ? ["provider", "files"] : ["provider"]);
       assert.equal(yield* fs.exists(otherFile), !restoreFiles);
     }
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "completed child", isolated: true },
+  { name: "completed native child", isolated: true },
+  { name: "interrupted native child", isolated: true },
+  { name: "native child with failed task", isolated: false },
+  { name: "cancelled child", isolated: true },
+  { name: "interrupted child with running file change", isolated: false },
+  { name: "native child with running tool", isolated: false },
+  { name: "native child with provider background task", isolated: false },
+  { name: "native child with parent background task", isolated: false },
+  { name: "failed child", isolated: false },
+])("subagent restore isolation: $name", ({ name, isolated }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-v2-subagent-restore-" });
+    const cwd = path.join(parent, "worktree");
+    yield* fs.makeDirectory(cwd, { recursive: true });
+    const parentId = ThreadId.make("restore-parent");
+    const childId = ThreadId.make("restore-child");
+    const projectId = ProjectId.make("restore-project");
+    const instanceId = ProviderInstanceId.make("claudeAgent");
+    const taskNodeId = NodeId.make("restore-task-node");
+    const isNative = name.includes("native child");
+    const childShell = {
+      id: childId,
+      projectId,
+      deletedAt: null,
+      worktreePath: cwd,
+      activeRunId: null,
+      activityRunStatus: null,
+      status:
+        name === "failed child"
+          ? "failed"
+          : name === "interrupted child with running file change"
+            ? "interrupted"
+            : name === "cancelled child"
+              ? "cancelled"
+              : isNative
+                ? "idle"
+                : "completed",
+      pendingRuntimeRequest: null,
+      pendingBackgroundTasks: [],
+      creationSource: isNative ? ("provider" as const) : ("web" as const),
+      lineage: {
+        parentThreadId: parentId,
+        relationshipToParent: "subagent" as const,
+        rootThreadId: parentId,
+      },
+      forkedFrom: { type: "node" as const, nodeId: taskNodeId },
+    };
+    const projections = ProjectionStoreV2.of({
+      getShellSnapshot: () =>
+        Effect.succeed({
+          schemaVersion: 1,
+          snapshotSequence: 0,
+          threads: [childShell as never],
+          archivedThreads: [],
+        }),
+      getCheckpointContext: () =>
+        Effect.succeed({
+          runs: [],
+          checkpoints: [],
+          checkpointScopes: [],
+        }),
+      getThreadProviderContext: () =>
+        Effect.succeed({
+          thread: childShell as never,
+          providerThreads: [],
+          providerSessions: [],
+        }),
+      getThreadRecords: (
+        requestedId: ThreadId,
+        _fields: unknown,
+        filter?: { readonly turnItemStatuses?: ReadonlyArray<string> },
+      ) =>
+        Effect.succeed({
+          thread: childShell as never,
+          providerThreads:
+            requestedId === parentId && name === "native child with parent background task"
+              ? [
+                  {
+                    providerInstanceId: instanceId,
+                    status: "idle",
+                    pendingBackgroundTasks: [{ taskId: "bg-parent" }],
+                  },
+                ]
+              : requestedId === childId && name === "native child with provider background task"
+                ? [
+                    {
+                      providerInstanceId: instanceId,
+                      status: "idle",
+                      pendingBackgroundTasks: [{ taskId: "bg-child" }],
+                    },
+                  ]
+                : [],
+          turnItems:
+            filter?.turnItemStatuses === undefined
+              ? []
+              : name === "native child with running tool"
+                ? [{ type: "command_execution", status: "running" }]
+                : name === "interrupted child with running file change"
+                  ? [{ type: "file_change", status: "running" }]
+                  : [],
+          subagents: [
+            {
+              id: taskNodeId,
+              childThreadId: childId,
+              providerInstanceId: instanceId,
+              origin: isNative ? "provider_native" : "app_owned",
+              status: name.startsWith("interrupted")
+                ? "interrupted"
+                : name === "cancelled child"
+                  ? "cancelled"
+                  : name === "native child with failed task"
+                    ? "failed"
+                    : "completed",
+            },
+          ],
+        } as never),
+    } as never);
+    const result = yield* isCheckpointRestoreIsolated(
+      { id: parentId, worktreePath: cwd },
+      { cwd },
+      {
+        fileSystem: fs,
+        path,
+        projections,
+        projects: ProjectStore.ProjectStoreV2.of({
+          get: () => Effect.succeed(Option.some({ workspaceRoot: parent } as never)),
+        } as never),
+      },
+    );
+    assert.equal(result, isolated);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

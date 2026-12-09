@@ -1,5 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointScopeId,
   CommandId,
   EventId,
   MessageId,
@@ -10,6 +12,7 @@ import {
   ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -810,4 +813,107 @@ it.effect("Force stop succeeds when its target finishes before the interrupt", (
     assert.isTrue(settledBeforeInterrupt);
     assert.equal((yield* orchestrator.getThreadProjection(threadId)).runs[0]?.status, "completed");
   }).pipe(Effect.provide(layerTest), Effect.scoped),
+);
+
+it.effect("claims a conversation-only rollback while a checkpoint capture is running", () =>
+  Effect.gen(function* () {
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const convThreadId = ThreadId.make("outbox-rollback-behind-capture-conv");
+    const fileThreadId = ThreadId.make("outbox-rollback-behind-capture-files");
+    const convCaptureId = "effect:checkpoint.capture:conv-run-1:node-1";
+    const fileCaptureId = "effect:checkpoint.capture:file-run-1:node-1";
+    const convRollbackId = "effect:rollback-conversation";
+    const fileRollbackId = "effect:rollback-files";
+
+    yield* outbox.enqueue([
+      {
+        id: convCaptureId,
+        commandId: CommandId.make("cmd:capture-conv"),
+        threadId: convThreadId,
+        request: {
+          type: "checkpoint.capture",
+          runId: RunId.make("conv-run-1"),
+          scopeId: CheckpointScopeId.make("scope-conv"),
+        },
+      },
+      {
+        id: convRollbackId,
+        commandId: CommandId.make("cmd:rollback-conv"),
+        threadId: convThreadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("pt-conv"),
+          checkpointId: CheckpointId.make("cp-0"),
+          scopeId: CheckpointScopeId.make("scope-conv"),
+          restoreFiles: false,
+        },
+      },
+      {
+        id: fileCaptureId,
+        commandId: CommandId.make("cmd:capture-files"),
+        threadId: fileThreadId,
+        request: {
+          type: "checkpoint.capture",
+          runId: RunId.make("file-run-1"),
+          scopeId: CheckpointScopeId.make("scope-files"),
+        },
+      },
+      {
+        id: fileRollbackId,
+        commandId: CommandId.make("cmd:rollback-files"),
+        threadId: fileThreadId,
+        request: {
+          type: "provider-thread.rollback",
+          providerThreadId: ProviderThreadId.make("pt-files"),
+          checkpointId: CheckpointId.make("cp-0"),
+          scopeId: CheckpointScopeId.make("scope-files"),
+          restoreFiles: true,
+        },
+      },
+    ]);
+
+    const first = yield* outbox.claimNext({ workerId: "w1", leaseDurationMs: 60_000 });
+    const second = yield* outbox.claimNext({ workerId: "w2", leaseDurationMs: 60_000 });
+    const third = yield* outbox.claimNext({ workerId: "w3", leaseDurationMs: 60_000 });
+    // Conversation-only rollback overtakes its thread's running checkpoint.capture.
+    assert.sameMembers(
+      [
+        Option.getOrUndefined(first)?.id,
+        Option.getOrUndefined(second)?.id,
+        Option.getOrUndefined(third)?.id,
+      ],
+      [convCaptureId, fileCaptureId, convRollbackId],
+    );
+
+    // File-restoring rollback still waits behind its thread's running checkpoint.capture.
+    const fourth = yield* outbox.claimNext({ workerId: "w4", leaseDurationMs: 60_000 });
+    assert.isTrue(Option.isNone(fourth));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("enqueues checkpoint.capture when a run is interrupted before provider turn start", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const threadId = ThreadId.make("thread:interrupt-before-provider-start-capture");
+    yield* createWatchingThread(threadId, 1);
+    yield* send(threadId, "stop me before start", "start_immediately");
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs[0]!;
+    assert.isNotNull(run.rootNodeId);
+
+    yield* orchestrator.dispatch({
+      type: "run.interrupt",
+      commandId: CommandId.make("cmd:interrupt-before-provider-start-capture"),
+      threadId,
+      runId: run.id,
+      reason: "user_stop",
+    });
+
+    const captureEffect = yield* outbox.get(
+      `effect:checkpoint.capture:${run.id}:${run.rootNodeId!}`,
+    );
+    assert.isTrue(Option.isSome(captureEffect));
+    assert.equal(Option.getOrUndefined(captureEffect)?.request.type, "checkpoint.capture");
+  }).pipe(Effect.provide(layerTest)),
 );

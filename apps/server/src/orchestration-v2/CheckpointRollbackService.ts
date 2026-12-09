@@ -120,6 +120,7 @@ export const layer: Layer.Layer<
         "attempts",
         "nodes",
         "providerTurns",
+        "plans",
       ]);
       const providerThread = projection.providerThreads.find(
         (candidate) => candidate.id === input.providerThreadId,
@@ -256,8 +257,11 @@ export const layer: Layer.Layer<
               };
             });
 
+      // A first prompt stopped before the provider started left no native conversation to rewind.
+      const providerNeverStarted =
+        providerThread.nativeThreadRef?.nativeId == null && providerThreadTurns.length === 0;
       const snapshot =
-        runsToRollback.length === 0
+        runsToRollback.length === 0 || providerNeverStarted
           ? { providerThread }
           : yield* session.rollbackThread({
               providerThread,
@@ -272,9 +276,6 @@ export const layer: Layer.Layer<
           candidate.appRunOrdinal > targetOrdinal &&
           candidate.status === "ready",
       );
-      if (staleCheckpoints.length > 0) {
-        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleCheckpoints });
-      }
 
       const now = yield* DateTime.now;
       const makeEvent = <Event extends OrchestrationV2DomainEvent>(event: Omit<Event, "id">) =>
@@ -314,6 +315,25 @@ export const layer: Layer.Layer<
           }),
         );
       }
+      const rolledBackRunIdSet = new Set(runsToRollback.map((run) => run.id));
+      const discardedPlans = (projection.plans ?? []).filter(
+        (plan) =>
+          plan.status !== "superseded" && plan.runId !== null && rolledBackRunIdSet.has(plan.runId),
+      );
+      // Every reader skips superseded plans, so the discarded turn's tasks and plan stop showing.
+      for (const plan of discardedPlans) {
+        events.push(
+          yield* makeEvent({
+            type: "plan.updated",
+            threadId: input.threadId,
+            ...(plan.runId === null ? {} : { runId: plan.runId }),
+            nodeId: plan.nodeId,
+            providerInstanceId: providerThread.providerInstanceId,
+            occurredAt: now,
+            payload: { ...plan, status: "superseded" },
+          }),
+        );
+      }
       for (const run of runsToRollback) {
         const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
         events.push(
@@ -342,6 +362,20 @@ export const layer: Layer.Layer<
         }
       }
       yield* eventSink.write({ events });
+
+      // After the rewind commits: this waits on the folder's lock, which a turn-end capture can
+      // hold until its Git timeout. Still before this effect ends, so the next turn's baseline
+      // is taken after it.
+      if (staleCheckpoints.length > 0) {
+        yield* checkpoints.deleteStaleRefs({ scope, checkpoints: staleCheckpoints }).pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Edit from here kept stale checkpoint refs", {
+              threadId: input.threadId,
+              cause,
+            }),
+          ),
+        );
+      }
     });
 
     return CheckpointRollbackServiceV2.of({

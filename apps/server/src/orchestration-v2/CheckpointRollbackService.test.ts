@@ -3,13 +3,23 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   CheckpointId,
   CheckpointScopeId,
+  MessageId,
+  NodeId,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2ThreadProjection,
+  PlanId,
+  ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
@@ -523,4 +533,224 @@ it.effect.skipIf(!symlinksSupported)(
       );
       assert.isFalse(isolated);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect(
+  "commits rollback before stale ref deletion finishes, skips provider rollback when never started, and supersedes discarded plans",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-12-08T10:00:00.000Z");
+      const threadId = ThreadId.make("rollback-group-c");
+      const projectId = ProjectId.make("rollback-group-c-project");
+      const instanceId = ProviderInstanceId.make("codex");
+      const providerThreadId = ProviderThreadId.make("rollback-group-c-pt");
+      const providerSessionId = ProviderSessionId.make("rollback-group-c-ps");
+      const scopeId = CheckpointScopeId.make("rollback-group-c-scope");
+      const baselineCheckpointId = CheckpointId.make("rollback-group-c-cp-0");
+      const staleCheckpointId = CheckpointId.make("rollback-group-c-cp-1");
+      const run1Id = RunId.make("rollback-group-c-run-1");
+      const node1Id = NodeId.make("rollback-group-c-node-1");
+
+      const writtenEvents: Array<OrchestrationV2DomainEvent> = [];
+      const wroteEvents = yield* Deferred.make<void>();
+      const releaseDeleteStaleRefs = yield* Deferred.make<void>();
+      let rollbackThreadCalled = false;
+
+      const projection = {
+        thread: {
+          id: threadId,
+          projectId,
+          worktreePath: "/tmp/rollback-group-c",
+          activeProviderThreadId: providerThreadId,
+          modelSelection: { instanceId, model: "gpt-5.4" },
+        },
+        providerThreads: [
+          {
+            id: providerThreadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: instanceId,
+            providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: 1,
+            lastRunOrdinal: 1,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        providerSessions: [],
+        providerTurns: [],
+        attempts: [],
+        nodes: [
+          {
+            id: node1Id,
+            threadId,
+            runId: run1Id,
+            parentNodeId: null,
+            providerThreadId,
+            checkpointScopeId: scopeId,
+            kind: "root_run",
+            status: "interrupted",
+            createdAt: now,
+            startedAt: now,
+            completedAt: now,
+          },
+        ],
+        checkpoints: [
+          {
+            id: baselineCheckpointId,
+            scopeId,
+            threadId,
+            runId: null,
+            nodeId: node1Id,
+            parentCheckpointId: null,
+            ordinalWithinScope: 0,
+            appRunOrdinal: 0,
+            ref: "refs/t3/checkpoints/0",
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+          {
+            id: staleCheckpointId,
+            scopeId,
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            parentCheckpointId: baselineCheckpointId,
+            ordinalWithinScope: 1,
+            appRunOrdinal: 1,
+            ref: "refs/t3/checkpoints/1",
+            status: "ready",
+            files: [],
+            capturedAt: now,
+          },
+        ],
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            parentScopeId: null,
+            providerThreadId,
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/tmp/rollback-group-c",
+            createdAt: now,
+          },
+        ],
+        runs: [
+          {
+            id: run1Id,
+            threadId,
+            ordinal: 1,
+            providerInstanceId: instanceId,
+            modelSelection: { instanceId, model: "gpt-5.4" },
+            providerThreadId,
+            userMessageId: MessageId.make("rollback-group-c-msg-1"),
+            rootNodeId: node1Id,
+            activeAttemptId: null,
+            status: "interrupted",
+            queuePosition: null,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: staleCheckpointId,
+            contextHandoffId: null,
+          },
+        ],
+        plans: [
+          {
+            id: PlanId.make("rollback-group-c-tasks"),
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            status: "active",
+            kind: "todo_list",
+            steps: [{ id: "s1", text: "Discarded step", status: "running" }],
+          },
+          {
+            id: PlanId.make("rollback-group-c-plan"),
+            threadId,
+            runId: run1Id,
+            nodeId: node1Id,
+            status: "active",
+            kind: "proposed_plan",
+            markdown: "# Discarded plan",
+          },
+        ],
+      } as unknown as OrchestrationV2ThreadProjection;
+
+      const layerTest = CheckpointRollbackService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            NodeServices.layer,
+            IdAllocator.layer,
+            Layer.mock(ProjectStore.ProjectStoreV2)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadRecords: () => Effect.succeed(projection),
+            }),
+            Layer.mock(CheckpointService.CheckpointServiceV2)({
+              deleteStaleRefs: () => Deferred.await(releaseDeleteStaleRefs),
+            }),
+            Layer.mock(EventSink.EventSinkV2)({
+              write: ({ events }) =>
+                Effect.gen(function* () {
+                  writtenEvents.push(...events);
+                  yield* Deferred.succeed(wroteEvents, undefined);
+                  return [];
+                }),
+            }),
+            Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+              open: () =>
+                Effect.succeed({
+                  rollbackThread: () =>
+                    Effect.sync(() => {
+                      rollbackThreadCalled = true;
+                      return { providerThread: projection.providerThreads[0] };
+                    }),
+                } as never),
+            }),
+            Layer.mock(RuntimePolicy.RuntimePolicyV2)({
+              resolve: () => Effect.succeed({} as never),
+            }),
+          ),
+        ),
+      );
+
+      const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.provide(layerTest),
+      );
+      const fiber = yield* service
+        .execute({
+          threadId,
+          providerThreadId,
+          checkpointId: baselineCheckpointId,
+          scopeId,
+          restoreFiles: false,
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+
+      // Rollback commits events before deleteStaleRefs finishes (#47372).
+      yield* Deferred.await(wroteEvents);
+      assert.isFalse(rollbackThreadCalled);
+      const planUpdates = writtenEvents.filter((event) => event.type === "plan.updated");
+      assert.deepEqual(
+        planUpdates.map((event) => [event.payload.id, event.payload.status]),
+        [
+          ["rollback-group-c-tasks", "superseded"],
+          ["rollback-group-c-plan", "superseded"],
+        ],
+      );
+
+      yield* Deferred.succeed(releaseDeleteStaleRefs, undefined);
+      yield* Fiber.join(fiber);
+    }).pipe(Effect.scoped),
 );

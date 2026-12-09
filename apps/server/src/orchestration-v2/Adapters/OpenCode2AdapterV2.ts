@@ -3478,7 +3478,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           model: turnInput.modelSelection.model,
           aperture: mcpSession?.capabilities?.has("aperture") === true,
         }),
-        t3OrchestrationSystemPrompt(state.mcp !== undefined),
+        t3OrchestrationSystemPrompt(
+          state.mcp !== undefined,
+          mcpSession?.capabilities?.has("preview") ?? mcpSession?.browserToolsAvailable ?? false,
+        ),
       ]
         .filter((part) => part !== undefined && part.length > 0)
         .join("\n\n");

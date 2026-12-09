@@ -397,3 +397,56 @@ it.effect("asks for usage without the local transcript scan", () =>
     assert.deepEqual(usageOptions, { skipBehaviors: true });
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("keeps slash commands whose argument hint Claude Code sends as an array", () =>
+  Effect.gen(function* () {
+    // Claude Code 2.1.80 sends a plugin's unquoted `argument-hint: [setup|restore|status]` this way.
+    const query = vi.spyOn(ClaudeSdk, "query").mockImplementation(
+      () =>
+        ({
+          initializationResult: () =>
+            Promise.resolve({
+              commands: [
+                { name: "review", description: "Review code", argumentHint: "" },
+                {
+                  name: "mem:backup-setup",
+                  description: "Backup",
+                  argumentHint: ["setup|restore|status"],
+                },
+              ],
+            }),
+          usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET: async () => ({
+            rate_limits_available: false,
+            rate_limits: null,
+          }),
+          close: () => undefined,
+        }) as unknown as ReturnType<typeof ClaudeSdk.query>,
+    );
+    yield* Effect.addFinalizer(() => Effect.sync(() => query.mockRestore()));
+    const fileSystem = yield* FileSystem.FileSystem;
+    const workspace = yield* fileSystem.makeTempDirectoryScoped();
+    const snapshot = yield* probeClaudeWorkspaceSnapshot(
+      decodeClaudeSettings({ binaryPath: "claude" }),
+      {
+        instanceId: ProviderInstanceId.make("claude"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        checkedAt: "2026-03-25T00:00:00.000Z",
+        version: "2.1.80",
+        models: [],
+        skills: [],
+        slashCommands: [],
+      } satisfies ServerProvider,
+      workspace,
+      { PATH: process.env.PATH, HOME: workspace },
+    );
+    assert.deepEqual(
+      snapshot.slashCommands.map((command) => command.name),
+      ["compact", "review", "mem:backup-setup"],
+    );
+    assert.strictEqual(snapshot.slashCommandsPending, false);
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

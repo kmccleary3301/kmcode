@@ -2157,6 +2157,14 @@ export function makeCursorAdapterV2(
             }),
             runOrdinal: turnInput.runOrdinal,
             hasT3Mcp: cursorMcpServers(turnInput.threadId) !== undefined,
+            hasBrowserTools: (() => {
+              const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+              return (
+                mcpSession?.capabilities?.has("preview") ??
+                mcpSession?.browserToolsAvailable ??
+                false
+              );
+            })(),
           });
           const images = yield* Effect.forEach(
             turnInput.message.attachments.filter(isProviderNativeImageAttachment),

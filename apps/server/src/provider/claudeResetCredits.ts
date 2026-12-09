@@ -32,7 +32,10 @@ const Credentials = Schema.Struct({
 });
 const Config = Schema.Struct({
   oauthAccount: Schema.optional(
-    Schema.Struct({ organizationUuid: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      organizationUuid: Schema.optional(Schema.String),
+      accountUuid: Schema.optional(Schema.Unknown),
+    }),
   ),
 });
 const Grant = Schema.Struct({
@@ -194,6 +197,14 @@ export const claudeAccountConfigPath = (configDir: string | undefined) =>
   Effect.map(Path.Path, (path) =>
     configDir ? path.join(configDir, ".claude.json") : path.join(NodeOS.homedir(), ".claude.json"),
   );
+
+export const readClaudeOauthAccount = Effect.fn("readClaudeOauthAccount")(function* (
+  accountConfigPath: string,
+) {
+  return (yield* readJson(Config, accountConfigPath).pipe(
+    Effect.orElseSucceed(() => ({ oauthAccount: undefined })),
+  )).oauthAccount;
+});
 
 const CLAIM_OUTCOMES = {
   reset: "reset",

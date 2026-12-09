@@ -7073,6 +7073,14 @@ export function makeAcpAdapterV2(
           const instructionState = {
             interactionMode: turnInput.runtimePolicy.interactionMode,
             hasT3Mcp: acpMcpServers(turnInput.threadId, self).length > 0,
+            hasBrowserTools: (() => {
+              const mcpSession = McpProviderSession.readMcpProviderSession(turnInput.threadId);
+              return (
+                mcpSession?.capabilities?.has("preview") ??
+                mcpSession?.browserToolsAvailable ??
+                false
+              );
+            })(),
           } satisfies T3AcpInstructionState;
           const previousInstructionState = (yield* Ref.get(promptInstructionStates)).get(sessionId);
           const messageText = providerMessageTextWithAttachmentPaths({

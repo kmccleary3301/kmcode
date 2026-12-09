@@ -375,6 +375,7 @@ import {
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
 import { isPreviewFocused } from "../lib/previewFocus";
+import { blockConfirmationShortcut } from "../shortcuts/guards";
 import { getTerminalFocusOwner } from "../lib/terminalFocus";
 import { cycleThreadTerminal } from "../lib/cycleThreadTerminal";
 import {
@@ -8434,6 +8435,7 @@ export default function ChatView(props: ChatViewProps) {
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(),
       previewOpen: previewPanelOpen,
+      rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
       composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
@@ -8442,7 +8444,7 @@ export default function ChatView(props: ChatViewProps) {
       isWeb: !isElectron,
       isDesktop: isElectron,
     }),
-    [composerRef, previewPanelOpen, terminalUiState.terminalOpen, routeKind, phase],
+    [composerRef, previewPanelOpen, rightPanelOpen, terminalUiState.terminalOpen, routeKind, phase],
   );
   const timelineSkills = activeProviderStatus
     ? resolveProviderSkillsForCwd(activeProviderStatus, gitCwd)
@@ -8477,9 +8479,17 @@ export default function ChatView(props: ChatViewProps) {
         event.target instanceof Element &&
         event.target.closest('[role="alertdialog"]') !== null
       ) {
-        resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
-          context: shortcutContext,
-        });
+        const confirmationCommand = resolveChatShortcutCommand(
+          event,
+          keybindings,
+          scriptKeybindings,
+          {
+            context: shortcutContext,
+          },
+        );
+        if (confirmationCommand !== null) {
+          blockConfirmationShortcut(event);
+        }
         return;
       }
 

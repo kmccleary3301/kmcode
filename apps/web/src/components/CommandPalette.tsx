@@ -158,9 +158,11 @@ import {
 import { isTerminalFocused } from "../lib/terminalFocus";
 import {
   PULL_REQUESTS_PANEL_REF,
+  isRightPanelOpen,
   selectActiveRightPanel,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { blockConfirmationShortcut, isInsideKeybindingCapture } from "../shortcuts/guards";
 import { getLatestThreadForProject, sortThreads } from "../lib/threadSort";
 import {
   cn,
@@ -542,7 +544,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!state.open || state.mode === "command") return;
     const onEscapeKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.key !== "Escape") return;
+      if (isImeCompositionKey(event.isComposing, event.keyCode) || event.key !== "Escape") return;
       event.preventDefault();
       event.stopPropagation();
       toggleMode("command");
@@ -553,7 +555,13 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented) return;
+      if (
+        event.defaultPrevented ||
+        isImeCompositionKey(event.isComposing, event.keyCode) ||
+        isInsideKeybindingCapture(event.target)
+      ) {
+        return;
+      }
       // Resolve with the complete shortcut context so customized bindings
       // using any documented `when` condition (e.g. previewFocus) work.
       const command = resolveShortcutCommand(event, keybindings, {
@@ -562,9 +570,19 @@ export function CommandPalette({ children }: { children: ReactNode }) {
           terminalOpen,
           previewFocus: isPreviewFocused(),
           previewOpen,
+          rightPanelOpen: isRightPanelOpen(routeThreadRef),
           modelPickerOpen: composerHandleRef.current?.isModelPickerOpen() ?? false,
         },
       });
+      if (
+        command === "appearance.cycle" ||
+        command === "theme.select" ||
+        command === "themeEditor.toggle" ||
+        command === "usage.open" ||
+        overlayModeForCommand(command) !== null
+      ) {
+        if (blockConfirmationShortcut(event)) return;
+      }
       if (command === "appearance.cycle") {
         event.preventDefault();
         event.stopPropagation();
@@ -622,6 +640,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     navigate,
     previewOpen,
     resolvedTheme,
+    routeThreadRef,
     setAppearanceMode,
     setOpen,
     terminalOpen,

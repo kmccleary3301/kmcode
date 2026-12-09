@@ -11,6 +11,7 @@ import * as NodeCrypto from "node:crypto";
 
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import {
+  DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   DEFAULT_TERMINAL_ID,
   retainedTerminalHistory,
   TerminalCwdError,
@@ -107,6 +108,8 @@ const DEFAULT_HISTORY_BYTE_LIMIT = 8 * 1024 * 1024;
 // eCryptfs permits 143-byte names.
 const MAX_HISTORY_FILENAME_BYTES = 143;
 const MAX_HISTORY_CHUNK_LENGTH = 16 * 1024;
+const MAX_OUTPUT_DELTA_ENTRIES = 4_096;
+const MAX_OMITTED_QUERIES_LENGTH = 4096;
 const DEFAULT_PERSIST_DEBOUNCE_MS = 40;
 const DEFAULT_SUBPROCESS_POLL_INTERVAL_MS = 1_000;
 const MAX_SUBPROCESS_POLL_INTERVAL_MS = 60_000;
@@ -213,7 +216,10 @@ export class TerminalManager extends Context.Service<
     /**
      * Write input bytes to a terminal session.
      */
-    readonly write: (input: TerminalWriteInput) => Effect.Effect<void, TerminalError>;
+    readonly write: (
+      input: TerminalWriteInput,
+      viewerId?: string,
+    ) => Effect.Effect<void, TerminalError>;
 
     /**
      * Resize the PTY backing a terminal session.
@@ -317,6 +323,22 @@ export interface TerminalStartInput extends TerminalOpenInput {
   rows: number;
 }
 
+interface TerminalOutputDeltaEntry {
+  readonly sequence: number;
+  readonly data: string;
+  readonly byteLength: number;
+  readonly pendingAfter: boolean;
+}
+
+/**
+ * Where a viewer's own output left off, so a later snapshot can resend queries it never got.
+ * `generation` is null after a clear, which starts a generation the client is never told.
+ */
+interface DeliveredOutput {
+  readonly sequence: number;
+  readonly generation: string | null;
+}
+
 interface TerminalSessionState {
   threadId: string;
   terminalId: string;
@@ -325,7 +347,17 @@ interface TerminalSessionState {
   status: TerminalSessionStatus;
   pid: number | null;
   history: BoundedTerminalHistory;
+  sessionGeneration: string;
+  outputDeltas: Array<TerminalOutputDeltaEntry | undefined>;
+  outputDeltaHead: number;
+  outputDeltaBytes: number;
+  outputDeltaBaseSequence: number;
+  outputDeltaEvictedThroughSequence: number;
+  outputDeltaBasePending: boolean;
+  outputDeltaTrailingHighSurrogate: boolean;
   pendingHistoryControlSequence: string;
+  /** Recent queries history omits, by output sequence, for a viewer that missed them. */
+  omittedQueries: Array<{ readonly sequence: number; readonly data: string }>;
   pendingProcessEvents: Array<PendingProcessEvent | undefined>;
   pendingProcessEventIndex: number;
   processEventDrainRunning: boolean;
@@ -356,6 +388,8 @@ interface TerminalGrid {
 interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
+  /** Where its output stream left off; a reply from it answers the queries up to there. */
+  delivered?: DeliveredOutput | undefined;
 }
 
 interface PersistHistoryRequest {
@@ -439,9 +473,130 @@ function snapshot(session: TerminalSessionState): TerminalSessionSnapshot {
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
     sequence: session.eventSequence,
+    sessionGeneration: session.sessionGeneration,
     cols: session.cols,
     rows: session.rows,
   };
+}
+
+function incrementalSnapshotHistory(
+  session: TerminalSessionState,
+  afterSequence: number | undefined,
+  sessionGeneration: string | undefined,
+  maxHistoryBytes: number | undefined,
+): string | null {
+  if (
+    afterSequence === undefined ||
+    sessionGeneration === undefined ||
+    sessionGeneration !== session.sessionGeneration ||
+    afterSequence < session.outputDeltaBaseSequence ||
+    afterSequence < session.outputDeltaEvictedThroughSequence ||
+    afterSequence > session.eventSequence ||
+    session.pendingHistoryControlSequence.length > 0 ||
+    session.outputDeltaTrailingHighSurrogate
+  ) {
+    return null;
+  }
+  if (afterSequence === session.eventSequence) {
+    return "";
+  }
+  let pendingAtBoundary = session.outputDeltaBasePending;
+  let pendingAtTail = pendingAtBoundary;
+  let totalBytes = 0;
+  const maxBytes = maxHistoryBytes ?? Infinity;
+  const chunks: string[] = [];
+  for (let index = session.outputDeltaHead; index < session.outputDeltas.length; index += 1) {
+    const entry = session.outputDeltas[index];
+    if (!entry) continue;
+    if (entry.sequence <= afterSequence) {
+      pendingAtBoundary = entry.pendingAfter;
+      pendingAtTail = entry.pendingAfter;
+      continue;
+    }
+    if (pendingAtBoundary) {
+      return null;
+    }
+    totalBytes += entry.byteLength;
+    if (totalBytes > maxBytes) {
+      return null;
+    }
+    pendingAtTail = entry.pendingAfter;
+    if (entry.data.length > 0) {
+      chunks.push(entry.data);
+    }
+  }
+  if (pendingAtTail) {
+    return null;
+  }
+  return chunks.join("");
+}
+
+function snapshotForAttach(
+  session: TerminalSessionState,
+  input: {
+    readonly afterSequence?: number | undefined;
+    readonly sessionGeneration?: string | undefined;
+    readonly maxHistoryBytes?: number | undefined;
+  },
+): TerminalSessionSnapshot {
+  const delta = incrementalSnapshotHistory(
+    session,
+    input.afterSequence,
+    input.sessionGeneration,
+    input.maxHistoryBytes,
+  );
+  if (delta === null) {
+    return snapshot(session);
+  }
+  return {
+    threadId: session.threadId,
+    terminalId: session.terminalId,
+    cwd: session.cwd,
+    worktreePath: session.worktreePath,
+    status: session.status,
+    pid: session.pid,
+    history: delta,
+    exitCode: session.exitCode,
+    exitSignal: session.exitSignal,
+    label: terminalWireLabel(session),
+    updatedAt: session.updatedAt,
+    sequence: session.eventSequence,
+    sessionGeneration: session.sessionGeneration,
+    incremental: true,
+    cols: session.cols,
+    rows: session.rows,
+  };
+}
+
+function recordOmittedQueries(session: TerminalSessionState, sequence: number, data: string) {
+  const queries = [...session.omittedQueries, { sequence, data }];
+  let length = queries.reduce((total, query) => total + query.data.length, 0);
+  while (length > MAX_OMITTED_QUERIES_LENGTH) {
+    const oldest = queries.shift();
+    if (!oldest) break;
+    length -= oldest.data.length;
+  }
+  session.omittedQueries = queries;
+}
+
+function omittedQueriesFor(
+  session: TerminalSessionState,
+  delivered: DeliveredOutput | undefined,
+  currentSnapshot: TerminalSessionSnapshot,
+): string {
+  if (
+    delivered === undefined ||
+    currentSnapshot.sequence === undefined ||
+    currentSnapshot.sessionGeneration !== session.sessionGeneration ||
+    (delivered.generation !== null && delivered.generation !== session.sessionGeneration)
+  ) {
+    return "";
+  }
+  const through = currentSnapshot.sequence;
+  return session.omittedQueries
+    .filter((query) => query.sequence > delivered.sequence && query.sequence <= through)
+    .map((query) => query.data)
+    .join("");
 }
 
 function summary(session: TerminalSessionState): TerminalSummary {
@@ -1217,9 +1372,11 @@ function findEscapeSequenceEndIndex(input: string, start: number): number | null
   return isEscapeFinalByte(input.charCodeAt(cursor)) ? cursor + 1 : start + 1;
 }
 
-function sanitizeTerminalHistoryChunk(
+/** `omitted` collects the complete control sequences history leaves out, such as queries. */
+export function sanitizeTerminalHistoryChunk(
   pendingControlSequence: string,
   data: string,
+  omitted?: string[],
 ): { visibleText: string; pendingControlSequence: string } {
   const input = `${pendingControlSequence}${data}`;
   let visibleText = "";
@@ -1247,6 +1404,9 @@ function sanitizeTerminalHistoryChunk(
             const body = input.slice(index + 2, cursor);
             if (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? "")) {
               append(sequence);
+            } else {
+              // History keeps the executed controls, so the replay copy must not run them again.
+              omitted?.push(sequence.replace(/[\x00-\x0f]/g, ""));
             }
             index = cursor + 1;
             break;
@@ -1276,6 +1436,13 @@ function sanitizeTerminalHistoryChunk(
           (nextCodePoint === 0x50 && shouldStripDcsSequence(content));
         if (!strip) {
           append(sequence);
+        } else if (
+          (nextCodePoint === 0x50 || content.includes("?")) &&
+          /[\x07\x18\x1a\x9c]$|\x1b\\$/.test(sequence)
+        ) {
+          // Only dispatched queries: a colour setter would repaint the viewer, and a string an
+          // ESC cut short would leave its parser inside the string.
+          omitted?.push(sequence);
         }
         index = terminatorIndex;
         continue;
@@ -1285,7 +1452,12 @@ function sanitizeTerminalHistoryChunk(
       if (escapeSequenceEndIndex === null) {
         return { visibleText, pendingControlSequence: input.slice(index) };
       }
-      append(input.slice(index, escapeSequenceEndIndex));
+      // ESC Z (DECID) is the legacy primary device attributes query.
+      if (nextCodePoint !== 0x5a) {
+        append(input.slice(index, escapeSequenceEndIndex));
+      } else {
+        omitted?.push(input.slice(index, escapeSequenceEndIndex));
+      }
       index = escapeSequenceEndIndex;
       continue;
     }
@@ -1299,6 +1471,8 @@ function sanitizeTerminalHistoryChunk(
           const body = input.slice(index + 1, cursor);
           if (cancelled || !shouldStripCsiSequence(body, input[cursor] ?? "")) {
             append(sequence);
+          } else {
+            omitted?.push(sequence.replace(/[\x00-\x0f]/g, ""));
           }
           index = cursor + 1;
           break;
@@ -1323,6 +1497,11 @@ function sanitizeTerminalHistoryChunk(
         (codePoint === 0x90 && shouldStripDcsSequence(content));
       if (!strip) {
         append(sequence);
+      } else if (
+        (codePoint === 0x90 || content.includes("?")) &&
+        /[\x07\x18\x1a\x9c]$|\x1b\\$/.test(sequence)
+      ) {
+        omitted?.push(sequence);
       }
       index = terminatorIndex;
       continue;
@@ -1743,6 +1922,68 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return Buffer.byteLength(name) <= MAX_HISTORY_FILENAME_BYTES
       ? fileSystem.exists(filePath)
       : fileSystem.readDirectory(logsDir).pipe(Effect.map((entries) => entries.includes(name)));
+  };
+
+  const managerId = NodeCrypto.randomUUID();
+  const deltaByteLimit = Math.min(historyByteLimit, DEFAULT_MAX_TERMINAL_BUFFER_BYTES);
+  let sessionGenerationCounter = 0;
+  const nextSessionGeneration = () => `${managerId}:${++sessionGenerationCounter}`;
+  const resetSessionGeneration = (session: TerminalSessionState) => {
+    session.sessionGeneration = nextSessionGeneration();
+    session.outputDeltas = [];
+    session.outputDeltaHead = 0;
+    session.outputDeltaBytes = 0;
+    session.outputDeltaBaseSequence = session.eventSequence;
+    session.outputDeltaEvictedThroughSequence = session.eventSequence;
+    session.outputDeltaBasePending = session.pendingHistoryControlSequence.length > 0;
+    session.outputDeltaTrailingHighSurrogate = false;
+    session.omittedQueries = [];
+  };
+  const recordOutputDelta = (
+    session: TerminalSessionState,
+    sequence: number,
+    data: string,
+    pendingAfter: boolean,
+  ) => {
+    const byteLength = Buffer.byteLength(data);
+    const lastUnit = data.length > 0 ? data.charCodeAt(data.length - 1) : 0;
+    const endsWithHighSurrogate =
+      data.length > 0
+        ? lastUnit >= 0xd800 && lastUnit <= 0xdbff
+        : session.outputDeltaTrailingHighSurrogate;
+    session.outputDeltaTrailingHighSurrogate = endsWithHighSurrogate;
+    const boundaryUnsafe = pendingAfter || endsWithHighSurrogate;
+    if (byteLength > deltaByteLimit) {
+      session.outputDeltas = [];
+      session.outputDeltaHead = 0;
+      session.outputDeltaBytes = 0;
+      session.outputDeltaEvictedThroughSequence = sequence;
+      session.outputDeltaBasePending = boundaryUnsafe;
+      return;
+    }
+    session.outputDeltas.push({
+      sequence,
+      data,
+      byteLength,
+      pendingAfter: boundaryUnsafe,
+    });
+    session.outputDeltaBytes += byteLength;
+    while (
+      session.outputDeltaHead < session.outputDeltas.length &&
+      (session.outputDeltaBytes > deltaByteLimit ||
+        session.outputDeltas.length - session.outputDeltaHead > MAX_OUTPUT_DELTA_ENTRIES)
+    ) {
+      const evicted = session.outputDeltas[session.outputDeltaHead]!;
+      session.outputDeltas[session.outputDeltaHead] = undefined;
+      session.outputDeltaHead += 1;
+      session.outputDeltaBytes -= evicted.byteLength;
+      session.outputDeltaEvictedThroughSequence = evicted.sequence;
+      session.outputDeltaBasePending = evicted.pendingAfter;
+    }
+    if (session.outputDeltaHead * 2 >= session.outputDeltas.length) {
+      session.outputDeltas = session.outputDeltas.slice(session.outputDeltaHead);
+      session.outputDeltaHead = 0;
+    }
   };
 
   const readManagerState = SynchronizedRef.get(managerStateRef);
@@ -2299,15 +2540,26 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         }
 
         if (nextEvent.type === "output") {
+          const omitted: string[] = [];
           const sanitized = sanitizeTerminalHistoryChunk(
             session.pendingHistoryControlSequence,
             nextEvent.data,
+            omitted,
           );
           session.pendingHistoryControlSequence = sanitized.pendingControlSequence;
           if (sanitized.visibleText.length > 0) {
             session.history.append(sanitized.visibleText);
           }
           const eventStamp = advanceEventSequence(session);
+          if (omitted.length > 0) {
+            recordOmittedQueries(session, eventStamp.sequence, omitted.join(""));
+          }
+          recordOutputDelta(
+            session,
+            eventStamp.sequence,
+            sanitized.visibleText,
+            session.pendingHistoryControlSequence.length > 0,
+          );
 
           return {
             type: "output",
@@ -2327,6 +2579,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.childCommandLabel = null;
         session.status = "exited";
         session.pendingHistoryControlSequence = "";
+        session.omittedQueries = [];
         session.pendingProcessEvents = [];
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
@@ -2399,6 +2652,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       session.childCommandLabel = null;
       session.status = "exited";
       session.pendingHistoryControlSequence = "";
+      session.omittedQueries = [];
       session.pendingProcessEvents = [];
       session.pendingProcessEventIndex = 0;
       session.processEventDrainRunning = false;
@@ -2575,6 +2829,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
                 if (eventsActivated) runFork(drainProcessEvents(session, processPid));
               });
               eventStamp = advanceEventSequence(session);
+              resetSessionGeneration(session);
               return [undefined, state] as const;
             });
 
@@ -2614,6 +2869,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
         advanceEventSequence(session);
+        resetSessionGeneration(session);
         return [undefined, state] as const;
       });
       yield* unregisterTerminal({
@@ -2866,7 +3122,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         status: "starting",
         pid: null,
         history,
+        sessionGeneration: nextSessionGeneration(),
+        outputDeltas: [],
+        outputDeltaHead: 0,
+        outputDeltaBytes: 0,
+        outputDeltaBaseSequence: 0,
+        outputDeltaEvictedThroughSequence: 0,
+        outputDeltaBasePending: false,
+        outputDeltaTrailingHighSurrogate: false,
         pendingHistoryControlSequence: "",
+        omittedQueries: [],
         pendingProcessEvents: [],
         pendingProcessEventIndex: 0,
         processEventDrainRunning: false,
@@ -2934,6 +3199,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.pendingProcessEvents = [];
       liveSession.pendingProcessEventIndex = 0;
       liveSession.processEventDrainRunning = false;
+      resetSessionGeneration(liveSession);
       yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
     } else if (liveSession.status === "exited" || liveSession.status === "error") {
       liveSession.runtimeEnv = nextRuntimeEnv;
@@ -2943,6 +3209,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       liveSession.pendingProcessEvents = [];
       liveSession.pendingProcessEventIndex = 0;
       liveSession.processEventDrainRunning = false;
+      resetSessionGeneration(liveSession);
       yield* persistHistory(liveSession.threadId, liveSession.terminalId, liveSession.history);
     }
 
@@ -3044,7 +3311,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         yield* resizeSession(session, session.process, targetCols, targetRows);
       }
 
-      return snapshot(session);
+      return snapshotForAttach(session, requestedInput);
     });
 
   const readAllTerminalMetadata = () =>
@@ -3087,13 +3354,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     initial: Effect.Effect<TerminalSessionSnapshot | null, TerminalError>,
     rawListener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
     registerCleanup?: (stop: () => void) => void,
+    delivered?: DeliveredOutput,
   ) => {
     const { maxHistoryBytes } = input;
     const listener =
       maxHistoryBytes === undefined
         ? rawListener
         : (event: TerminalAttachStreamEvent) => {
-            if (!("snapshot" in event)) return rawListener(event);
+            if (!("snapshot" in event) || event.snapshot.incremental === true) {
+              return rawListener(event);
+            }
             return rawListener({
               ...event,
               snapshot: {
@@ -3160,6 +3430,23 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           type: "closed",
           threadId: input.threadId,
           terminalId: input.terminalId,
+        });
+      }
+      // History strips queries, so resend those this viewer never received.
+      const session =
+        initialSnapshot === null
+          ? Option.none()
+          : yield* getSession(input.threadId, input.terminalId);
+      const missed =
+        Option.isSome(session) && initialSnapshot !== null
+          ? omittedQueriesFor(session.value, delivered, initialSnapshot)
+          : "";
+      if (missed.length > 0) {
+        yield* listener({
+          type: "output",
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          data: missed,
         });
       }
 
@@ -3246,15 +3533,18 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   ) =>
     streamSession(
       input,
-      requireSession(input.threadId, input.terminalId).pipe(Effect.map(snapshot)),
+      requireSession(input.threadId, input.terminalId).pipe(
+        Effect.map((session) => snapshotForAttach(session, input)),
+      ),
       listener,
       registerCleanup,
     );
 
-  const resyncStream: TerminalManager["Service"]["resyncStream"] = (
-    input,
-    listener,
-    registerCleanup,
+  const resyncSession = (
+    input: TerminalObserveInput,
+    listener: (event: TerminalAttachStreamEvent) => Effect.Effect<void>,
+    registerCleanup?: (stop: () => void) => void,
+    delivered?: DeliveredOutput,
   ) =>
     streamSession(
       input,
@@ -3263,26 +3553,74 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       ),
       listener,
       registerCleanup,
+      delivered,
     );
+
+  const resyncStream: TerminalManager["Service"]["resyncStream"] = (
+    input,
+    listener,
+    registerCleanup,
+  ) => resyncSession(input, listener, registerCleanup);
 
   const attachOutputStream: TerminalManager["Service"]["attachOutputStream"] = (
     input,
     viewerId,
-  ) =>
-    Stream.unwrap(
+  ) => {
+    const sessionKey = toSessionKey(input.threadId, input.terminalId);
+    // Advanced only by events this stream hands to the socket, so output the queue dropped on
+    // overflow stays undelivered and its queries are resent after the resync snapshot.
+    let delivered: DeliveredOutput | undefined;
+    // The queries a snapshot resends follow it in the queue, so it counts once the next event
+    // leaves; an overflow before then drops them and the next resync sends them again.
+    let snapshotted: DeliveredOutput | undefined;
+    const trackDelivered = (event: TerminalAttachStreamEvent) => {
+      if (snapshotted) {
+        delivered = snapshotted;
+        snapshotted = undefined;
+      }
+      if ("snapshot" in event) {
+        const { sequence, sessionGeneration } = event.snapshot;
+        const next =
+          sequence !== undefined && sessionGeneration !== undefined
+            ? { sequence, generation: sessionGeneration }
+            : undefined;
+        const resends =
+          next !== undefined &&
+          delivered !== undefined &&
+          (delivered.generation === null || delivered.generation === next.generation);
+        if (resends) snapshotted = next;
+        else delivered = next;
+      } else if (event.type === "cleared" && event.sequence !== undefined) {
+        delivered = { sequence: event.sequence, generation: null };
+      } else if (event.type === "cleared" || event.type === "closed") {
+        delivered = undefined;
+      } else if (delivered && "sequence" in event && event.sequence !== undefined) {
+        delivered = { ...delivered, sequence: Math.max(delivered.sequence, event.sequence) };
+      }
+      const viewer = terminalViewers.get(sessionKey)?.get(viewerId);
+      if (viewer) viewer.delivered = delivered;
+    };
+    return Stream.unwrap(
       Effect.acquireRelease(
         Effect.sync(() => retainViewerOnce(input, viewerId, null)),
         (release) => Effect.sync(release),
       ).pipe(
         Effect.as(
-          terminalOutputStream(
+          terminalOutputStream<TerminalAttachStreamEvent, TerminalError>(
             (listener, registerCleanup) =>
               attachStream(input, listener, registerCleanup, viewerId),
-            (listener, registerCleanup) => resyncStream(input, listener, registerCleanup),
+            (listener, registerCleanup) =>
+              Effect.suspend(() => resyncSession(input, listener, registerCleanup, delivered)),
+          ).pipe(
+            Stream.map((event) => {
+              trackDelivered(event);
+              return event;
+            }),
           ),
         ),
       ),
     );
+  };
 
   const metadataEventFromTerminalEvent = (
     event: TerminalEvent,
@@ -3366,7 +3704,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   };
 
-  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(function* (input) {
+  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(function* (
+    input,
+    viewerId,
+  ) {
     const terminalId = input.terminalId;
     const session = yield* requireSession(input.threadId, terminalId);
     const process = session.process;
@@ -3376,6 +3717,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         threadId: input.threadId,
         terminalId,
       });
+    }
+    const sessionKey = toSessionKey(input.threadId, terminalId);
+    // Every viewer's emulator answers the queries it was handed, so any write retires them;
+    // a viewer that missed them must not answer again.
+    const delivered =
+      viewerId === undefined
+        ? undefined
+        : terminalViewers.get(sessionKey)?.get(viewerId)?.delivered;
+    if (
+      delivered !== undefined &&
+      session.omittedQueries.length > 0 &&
+      (delivered.generation === null || delivered.generation === session.sessionGeneration)
+    ) {
+      session.omittedQueries = session.omittedQueries.filter(
+        (query) => query.sequence > delivered.sequence,
+      );
     }
     session.inputCount += 1;
     yield* Effect.try({
@@ -3430,6 +3787,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         session.pendingProcessEventIndex = 0;
         session.processEventDrainRunning = false;
         const eventStamp = advanceEventSequence(session);
+        resetSessionGeneration(session);
         yield* persistHistory(input.threadId, terminalId, session.history);
         yield* publishEvent({
           type: "cleared",
@@ -3460,7 +3818,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           status: "starting",
           pid: null,
           history: new BoundedTerminalHistory(historyLineLimit, "", historyByteLimit),
+          sessionGeneration: nextSessionGeneration(),
+          outputDeltas: [],
+          outputDeltaHead: 0,
+          outputDeltaBytes: 0,
+          outputDeltaBaseSequence: 0,
+          outputDeltaEvictedThroughSequence: 0,
+          outputDeltaBasePending: false,
+          outputDeltaTrailingHighSurrogate: false,
           pendingHistoryControlSequence: "",
+          omittedQueries: [],
           pendingProcessEvents: [],
           pendingProcessEventIndex: 0,
           processEventDrainRunning: false,

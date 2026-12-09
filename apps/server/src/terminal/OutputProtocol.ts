@@ -7,6 +7,8 @@ import {
 import { SOCKET_BYTE_WINDOWED_STREAMS } from "@t3tools/shared/socketFrameParts";
 import type * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Latch from "effect/Latch";
 import * as Stream from "effect/Stream";
@@ -34,6 +36,7 @@ const queuedSize = (value: unknown) => {
     if ("cwd" in snapshot) size += byteLengthOf(snapshot.cwd);
     if ("worktreePath" in snapshot) size += byteLengthOf(snapshot.worktreePath);
     if ("label" in snapshot) size += byteLengthOf(snapshot.label);
+    if ("sessionGeneration" in snapshot) size += byteLengthOf(snapshot.sessionGeneration);
   }
   return size;
 };
@@ -155,6 +158,60 @@ export function withOutputWindow(
 }
 
 const MAX_QUEUED_OUTPUT = 8 * 1024 * 1024;
+// Output arriving within this window after an emission coalesces into one event, keeping
+// idle keystroke echo immediate while cutting per-chunk JSON framing during bursts.
+const OUTPUT_WINDOW_NANOS = 10_000_000n;
+
+function coalesceBatch<A extends TerminalEvent | TerminalAttachStreamEvent>(
+  batch: [A, ...A[]],
+): Arr.NonEmptyReadonlyArray<A> {
+  if (batch.length === 1) return batch;
+  const coalesced: A[] = [];
+  let index = 0;
+  while (index < batch.length) {
+    const first = batch[index]!;
+    if (first.type !== "output") {
+      coalesced.push(first);
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (end < batch.length) {
+      const candidate = batch[end]!;
+      if (
+        candidate.type !== "output" ||
+        candidate.threadId !== first.threadId ||
+        candidate.terminalId !== first.terminalId
+      ) {
+        break;
+      }
+      end += 1;
+    }
+    if (end === index + 1) {
+      coalesced.push(first);
+    } else {
+      const chunks: string[] = [];
+      let sequence = first.sequence;
+      for (let cursor = index; cursor < end; cursor += 1) {
+        const entry = batch[cursor]!;
+        if (entry.type === "output") {
+          chunks.push(entry.data);
+          if (entry.sequence !== undefined) {
+            sequence = entry.sequence;
+          }
+        }
+      }
+      coalesced.push({
+        ...first,
+        data: chunks.join(""),
+        ...(sequence !== undefined ? { sequence } : {}),
+      } as A);
+    }
+    index = end;
+  }
+  return coalesced as [A, ...A[]];
+}
+
 type Listener<A> = (event: A) => Effect.Effect<void>;
 
 // Acquisition must register cleanup synchronously with installing the listener.
@@ -170,11 +227,15 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
 ): Stream.Stream<A, E> {
   return Stream.unwrap(
     Effect.gen(function* () {
+      const clock = yield* Clock.Clock;
       const ready = yield* Latch.make();
       let pending: Array<A | undefined> = [];
       let sizes: number[] = [];
       let head = 0;
       let queued = 0;
+      // Pending events other than output; any of them flushes the window early.
+      let lifecycle = 0;
+      let deadline = 0n;
       let overflowed = false;
       let subscription = 0;
       let unsubscribe: (() => void) | null = null;
@@ -186,7 +247,9 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         sizes = [];
         head = 0;
         queued = 0;
+        lifecycle = 0;
       };
+      const urgent = () => lifecycle > 0 || queued >= MAX_PENDING_BYTES;
       yield* Effect.addFinalizer(() => Effect.sync(release));
 
       const listen = (from: Subscribe<A, E>) =>
@@ -196,16 +259,19 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
             (event) =>
               Effect.sync(() => {
                 if (id !== subscription) return;
+                const wasEmpty = head === pending.length;
                 const size = queuedSize(event);
                 pending.push(event);
                 sizes.push(size);
                 queued += size;
+                if (event.type !== "output") lifecycle += 1;
                 // A single snapshot must fit even when history fills the budget.
                 if (queued - sizes[head]! > maxQueued) {
                   release();
                   overflowed = true;
                 }
-                ready.openUnsafe();
+                // The current or next pull handles the pending output deadline.
+                if (wasEmpty || overflowed || urgent()) ready.openUnsafe();
               }),
             (stop) => {
               // Overflow or cancellation may invalidate acquisition before registration.
@@ -222,6 +288,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
         const event = pending[head]!;
         pending[head] = undefined;
         head += 1;
+        if (event.type !== "output") lifecycle -= 1;
         return event;
       };
       const takeBatch = (): Arr.NonEmptyReadonlyArray<A> => {
@@ -237,7 +304,7 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
           sizes = sizes.slice(head);
           head = 0;
         }
-        return batch;
+        return coalesceBatch(batch);
       };
 
       const pull: Effect.Effect<Arr.NonEmptyReadonlyArray<A>, E | Cause.Done> = Effect.suspend(
@@ -246,9 +313,16 @@ export function terminalOutputStream<A extends TerminalEvent | TerminalAttachStr
             overflowed = false;
             return resync ? listen(resync).pipe(Effect.andThen(pull)) : Cause.done();
           }
-          if (head < pending.length) return Effect.succeed(takeBatch());
           ready.closeUnsafe();
-          return ready.await.pipe(Effect.andThen(pull));
+          if (head === pending.length) return ready.await.pipe(Effect.andThen(pull));
+          const now = clock.monotonicTimeNanosUnsafe();
+          if (now >= deadline || urgent()) {
+            deadline = now + OUTPUT_WINDOW_NANOS;
+            return Effect.succeed(takeBatch());
+          }
+          return Effect.raceFirst(ready.await, Effect.sleep(Duration.nanos(deadline - now))).pipe(
+            Effect.andThen(pull),
+          );
         },
       );
 

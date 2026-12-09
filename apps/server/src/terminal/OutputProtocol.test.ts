@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -308,11 +309,12 @@ describe("terminal output window", () => {
   );
 });
 
-const output = (data: string): TerminalAttachStreamEvent => ({
+const output = (data: string, sequence?: number): TerminalAttachStreamEvent => ({
   type: "output",
   threadId: "thread-1",
   terminalId: "term-1",
   data,
+  ...(sequence !== undefined ? { sequence } : {}),
 });
 
 const snapshot = (history: string): TerminalAttachStreamEvent => ({
@@ -394,10 +396,94 @@ describe("terminal output stream", () => {
 
       assert.deepEqual(yield* laggingPull, [snapshot("current terminal history")]);
       assert.equal(publisher.listeners.size, 2);
+      yield* TestClock.adjust("10 millis");
       const afterResync = output("current output");
       yield* publisher.publish(afterResync);
       assert.deepEqual(yield* healthyPull, [afterResync]);
       assert.deepEqual(yield* laggingPull, [afterResync]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("emits idle output immediately and coalesces a burst until a fixed deadline", () =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const pull = yield* Stream.toPull(terminalOutputStream(attach(publisher, "")));
+      assert.deepEqual(yield* pull, [snapshot("")]);
+
+      yield* TestClock.adjust("10 millis");
+      yield* publisher.publish(output("a"));
+      assert.deepEqual(yield* pull, [output("a")]);
+
+      yield* publisher.publish(output("b"));
+      const burst = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("5 millis");
+      assert.isUndefined(burst.pollUnsafe());
+      // Arrivals inside the window never push the deadline back.
+      yield* publisher.publish(output("c"));
+      yield* publisher.publish(output("d"));
+      yield* TestClock.adjust("5 millis");
+      assert.deepEqual(yield* Fiber.join(burst), [output("bcd")]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("coalesces consecutive output with latest sequence and preserves barriers", () =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const pull = yield* Stream.toPull(terminalOutputStream(attach(publisher, "")));
+      assert.deepEqual(yield* pull, [snapshot("")]);
+
+      yield* publisher.publish(output("foo", 2));
+      yield* publisher.publish(output("bar", 3));
+      const activity: TerminalAttachStreamEvent = {
+        type: "activity",
+        threadId: "thread-1",
+        terminalId: "term-1",
+        sequence: 4,
+        hasRunningSubprocess: true,
+        label: "node",
+      };
+      yield* publisher.publish(activity);
+      yield* publisher.publish(output("baz", 5));
+      yield* publisher.publish(output("qux", 6));
+      yield* publisher.publish({
+        type: "output",
+        threadId: "thread-1",
+        terminalId: "term-2",
+        data: "other",
+        sequence: 7,
+      });
+
+      assert.deepEqual(yield* pull, [
+        output("foobar", 3),
+        activity,
+        output("bazqux", 6),
+        {
+          type: "output",
+          threadId: "thread-1",
+          terminalId: "term-2",
+          data: "other",
+          sequence: 7,
+        },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("flushes pending output early, in order, when a lifecycle event arrives", () =>
+    Effect.gen(function* () {
+      const publisher = makePublisher();
+      const pull = yield* Stream.toPull(terminalOutputStream(attach(publisher, "")));
+      assert.deepEqual(yield* pull, [snapshot("")]);
+
+      yield* publisher.publish(output("last words"));
+      const waiting = yield* pull.pipe(Effect.forkChild({ startImmediately: true }));
+      assert.isUndefined(waiting.pollUnsafe());
+      const closed: TerminalAttachStreamEvent = {
+        type: "closed",
+        threadId: "thread-1",
+        terminalId: "term-1",
+      };
+      yield* publisher.publish(closed);
+      assert.deepEqual(yield* Fiber.join(waiting), [output("last words"), closed]);
     }).pipe(Effect.scoped),
   );
 });

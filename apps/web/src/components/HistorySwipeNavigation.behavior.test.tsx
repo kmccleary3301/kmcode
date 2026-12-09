@@ -48,7 +48,7 @@ function dispatchHorizontalSwipeBack() {
 }
 
 beforeEach(() => {
-  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   navigationHistoryMocks.canNavigateHistory.mockReturnValue(true);
   navigationHistoryMocks.navigateHistory.mockClear();

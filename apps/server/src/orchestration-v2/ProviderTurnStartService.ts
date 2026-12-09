@@ -606,6 +606,39 @@ export const layer: Layer.Layer<
       }
       const { worktreePath, branch } = projection.thread;
       if (worktreePath !== null && branch !== null) {
+        // A stopped turn can interrupt recovery after `git worktree add` and before the submodules are in.
+        // Kept in the worktree's Git admin folder: it outlasts a restart and leaves with the worktree.
+        const pendingSubmodulesMark = (checkoutPath: string) =>
+          fileSystem.readFileString(path.join(checkoutPath, ".git")).pipe(
+            Effect.flatMap((contents) => {
+              const adminDir = TaskFolders.parseGitfileTarget(contents);
+              if (adminDir === undefined) return Effect.succeed(null);
+              return fileSystem.realPath(checkoutPath).pipe(
+                Effect.orElseSucceed(() => checkoutPath),
+                Effect.map((realCheckout) =>
+                  path.join(path.resolve(realCheckout, adminDir), "t3-submodules-pending"),
+                ),
+              );
+            }),
+            Effect.orElseSucceed(() => null),
+          );
+        const finishPendingSubmodules = (checkout: {
+          readonly cwd: string;
+          readonly worktreePath: string;
+        }) =>
+          Effect.gen(function* () {
+            const mark = yield* pendingSubmodulesMark(checkout.worktreePath);
+            if (
+              mark === null ||
+              !(yield* fileSystem.exists(mark).pipe(Effect.orElseSucceed(() => false)))
+            ) {
+              return;
+            }
+            yield* Effect.logWarning("finishing an interrupted worktree checkout", checkout);
+            yield* gitWorkflow.updateWorktreeSubmodules(checkout);
+            yield* fileSystem.remove(mark, { force: true }).pipe(Effect.ignore);
+          });
+
         const exists = yield* fileSystem
           .exists(worktreePath)
           .pipe(Effect.orElseSucceed(() => true));
@@ -621,27 +654,65 @@ export const layer: Layer.Layer<
               branch,
             });
             const existingTaskFolder = yield* taskFolders.find(worktreePath);
+            const eligibleTrackedFolders =
+              existingTaskFolder !== null
+                ? []
+                : yield* Effect.filter(
+                    project.trackedFolders ?? [],
+                    (folder) =>
+                      gitWorkflow
+                        .hasCommit({ cwd: folder.path, refName: "HEAD" })
+                        .pipe(Effect.orElseSucceed(() => true)),
+                    { concurrency: 4 },
+                  );
             const taskFolder =
               existingTaskFolder ??
               TaskFolders.taskFolderRecord({
                 root: worktreePath,
                 projectId: project.id,
                 projectRoot: project.workspaceRoot,
-                repositories: project.trackedFolders ?? [],
+                repositories: eligibleTrackedFolders,
                 path,
               });
             if (existingTaskFolder === null) yield* taskFolders.put(taskFolder);
             const primaryRepositoryPath =
               taskFolder.repositories[0]?.repositoryPath ??
-              project.trackedFolders?.[0]?.path ??
+              eligibleTrackedFolders[0]?.path ??
               project.workspaceRoot;
+            let markPath: string | null = null;
             yield* gitWorkflow.pruneWorktrees({ cwd: primaryRepositoryPath }).pipe(
               Effect.andThen(
-                gitWorkflow.createWorktree({
-                  cwd: primaryRepositoryPath,
-                  refName: branch,
-                  path: worktreePath,
-                }),
+                gitWorkflow.createWorktree(
+                  {
+                    cwd: primaryRepositoryPath,
+                    refName: branch,
+                    path: worktreePath,
+                  },
+                  {
+                    progress: {
+                      onWorktreeClaimed: (claimedPath) =>
+                        pendingSubmodulesMark(claimedPath).pipe(
+                          Effect.flatMap((mark) =>
+                            mark === null
+                              ? Effect.void
+                              : fileSystem.writeFileString(mark, "").pipe(
+                                  Effect.andThen(
+                                    Effect.sync(() => {
+                                      markPath = mark;
+                                    }),
+                                  ),
+                                ),
+                          ),
+                          Effect.ignore({ log: true }),
+                        ),
+                    },
+                  },
+                ),
+              ),
+              Effect.tap(() =>
+                markPath === null
+                  ? Effect.void
+                  : fileSystem.remove(markPath, { force: true }).pipe(Effect.ignore),
               ),
               Effect.andThen(
                 taskFolders.createAdditionalRepositories({
@@ -672,6 +743,38 @@ export const layer: Layer.Layer<
               ),
             );
           }
+        } else {
+          const existingTaskFolder = yield* taskFolders
+            .find(worktreePath)
+            .pipe(Effect.orElseSucceed(() => null));
+          const checkouts: Array<{ readonly cwd: string; readonly worktreePath: string }> = [];
+          if (existingTaskFolder !== null && existingTaskFolder.repositories.length > 0) {
+            for (const repository of existingTaskFolder.repositories) {
+              checkouts.push({
+                cwd: repository.repositoryPath,
+                worktreePath: repository.worktreePath,
+              });
+            }
+          } else {
+            const project = yield* projects.getById(projection.thread.projectId).pipe(
+              Effect.map(Option.getOrUndefined),
+              Effect.orElseSucceed(() => undefined),
+            );
+            if (project !== undefined) {
+              checkouts.push({ cwd: project.workspaceRoot, worktreePath });
+            }
+          }
+          yield* Effect.forEach(checkouts, finishPendingSubmodules, { discard: true }).pipe(
+            Effect.catchCause((cause) =>
+              Cause.hasInterruptsOnly(cause)
+                ? Effect.failCause(cause)
+                : Effect.logWarning("provider turn start failed to finish pending submodules", {
+                    threadId: projection.thread.id,
+                    worktreePath,
+                    cause: Cause.pretty(cause),
+                  }),
+            ),
+          );
         }
       }
       const selectInheritedBackgroundItems = (

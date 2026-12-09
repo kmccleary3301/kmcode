@@ -13,13 +13,15 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 
 function layer(input: {
-  readonly detect: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"];
+  readonly detect?: VcsDriverRegistry.VcsDriverRegistry["Service"]["detect"];
+  readonly resolve?: VcsDriverRegistry.VcsDriverRegistry["Service"]["resolve"];
 }) {
   return GitWorkflowService.layer.pipe(
     Layer.provide(NodeServices.layer),
     Layer.provide(
       Layer.mock(VcsDriverRegistry.VcsDriverRegistry)({
-        detect: input.detect,
+        ...(input.detect ? { detect: input.detect } : {}),
+        ...(input.resolve ? { resolve: input.resolve } : {}),
       }),
     ),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
@@ -223,4 +225,32 @@ describe("GitWorkflowService", () => {
       ),
     );
   });
+
+  it.effect(
+    "surfaces VcsRepositoryDetectionError detail when resolving workflow/command (#48784)",
+    () => {
+      const cause = new VcsRepositoryDetectionError({
+        operation: "GitVcsDriver.detectRepository",
+        cwd: "/repo",
+        detail:
+          "Git reports that this directory is outside its work tree. Check core.worktree and the GIT_WORK_TREE environment variable.",
+      });
+
+      return Effect.gen(function* () {
+        const workflow = yield* GitWorkflowService.GitWorkflowService;
+        const commandError = yield* workflow.pullCurrentBranch("/repo").pipe(Effect.flip);
+        expect(commandError).toMatchObject({
+          _tag: "GitCommandError",
+          operation: "GitWorkflowService.pullCurrentBranch",
+          detail: cause.detail,
+        });
+      }).pipe(
+        Effect.provide(
+          layer({
+            resolve: () => Effect.fail(cause),
+          }),
+        ),
+      );
+    },
+  );
 });

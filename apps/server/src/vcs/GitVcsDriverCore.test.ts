@@ -5048,6 +5048,104 @@ it.layer(layerTest)("srv-plat-02 checkout, upstream, and ref snapshot regression
   );
 });
 
+it.layer(layerTest)("srv-plat-04 worktree validation and submodule recovery regressions", (it) => {
+  it.effect("rejects missing, locked-stale, and redirected worktree registrations (#49035)", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* makeTmpDir("git-wt-validate-");
+      const repoDir = path.join(root, "repo");
+      const validWt = path.join(root, "valid-wt");
+      const lockedWt = path.join(root, "locked-wt");
+      const decoyDir = path.join(root, "decoy");
+      yield* fs.makeDirectory(repoDir, { recursive: true });
+      yield* initRepoWithCommit(repoDir);
+      yield* git(repoDir, ["worktree", "add", "-b", "wt-valid", validWt]);
+      yield* git(repoDir, ["worktree", "add", "-b", "wt-locked", lockedWt]);
+      yield* git(repoDir, ["worktree", "lock", lockedWt]);
+      // Remove the locked worktree directory and replace it with an unrelated folder.
+      yield* fs.remove(lockedWt, { recursive: true });
+      yield* fs.makeDirectory(lockedWt, { recursive: true });
+      yield* fs.makeDirectory(decoyDir, { recursive: true });
+
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const listed = yield* driver.listWorktreePaths(repoDir);
+      const realListed = yield* Effect.forEach(listed, (entry) => fs.realPath(entry));
+      const realRepo = yield* fs.realPath(repoDir);
+      const realValid = yield* fs.realPath(validWt);
+      const realLocked = yield* fs.realPath(lockedWt);
+
+      assert.include(realListed, realRepo);
+      assert.include(realListed, realValid);
+      assert.notInclude(realListed, realLocked);
+    }),
+  );
+
+  it.effect("checks out an already-cloned submodule whose index is missing (#47694)", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const previousAllowedProtocol = process.env.GIT_ALLOW_PROTOCOL;
+      process.env.GIT_ALLOW_PROTOCOL = "file";
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          if (previousAllowedProtocol === undefined) {
+            delete process.env.GIT_ALLOW_PROTOCOL;
+          } else {
+            process.env.GIT_ALLOW_PROTOCOL = previousAllowedProtocol;
+          }
+        }),
+      );
+      const root = yield* makeTmpDir("git-submod-recover-");
+      const subRepo = path.join(root, "sub");
+      const mainRepo = path.join(root, "main");
+      const worktreeDir = path.join(root, "wt");
+      yield* fs.makeDirectory(subRepo, { recursive: true });
+      yield* fs.makeDirectory(mainRepo, { recursive: true });
+      yield* initRepoWithCommit(subRepo);
+      yield* writeTextFile(subRepo, "subfile.txt", "hello submodule\n");
+      yield* git(subRepo, ["add", "subfile.txt"]);
+      yield* git(subRepo, ["commit", "-m", "add subfile"]);
+
+      yield* initRepoWithCommit(mainRepo);
+      yield* git(mainRepo, [
+        "-c",
+        "protocol.file.allow=always",
+        "submodule",
+        "add",
+        subRepo,
+        "libs/sub",
+      ]);
+      yield* git(mainRepo, ["commit", "-m", "add submodule"]);
+
+      // Create worktree without submodules, then simulate a cloned-but-unchecked-out submodule.
+      yield* git(mainRepo, ["worktree", "add", "-b", "feat-sub", worktreeDir]);
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      yield* driver.updateWorktreeSubmodules(worktreeDir, { submodules: "recursive" });
+      // Verify file checked out initially.
+      const subFile = path.join(worktreeDir, "libs", "sub", "subfile.txt");
+      assert.isTrue(yield* fs.exists(subFile));
+
+      // Now remove the working tree file and submodule index to simulate an interrupted clone.
+      const subIndex = (yield* git(path.join(worktreeDir, "libs", "sub"), [
+        "rev-parse",
+        "--git-path",
+        "index",
+      ])).trim();
+      yield* fs.remove(path.resolve(path.join(worktreeDir, "libs", "sub"), subIndex), {
+        force: true,
+      });
+      yield* fs.remove(subFile, { force: true });
+      assert.isFalse(yield* fs.exists(subFile));
+
+      // Calling updateWorktreeSubmodules must force-checkout the unchecked submodule.
+      yield* driver.updateWorktreeSubmodules(worktreeDir, { submodules: "recursive" });
+      assert.isTrue(yield* fs.exists(subFile));
+      assert.strictEqual(yield* fs.readFileString(subFile), "hello submodule\n");
+    }),
+  );
+});
+
 describe("Windows long path configuration", () => {
   const readGitConfig = Effect.fn("readGitConfig")(function* (
     platform: NodeJS.Platform,

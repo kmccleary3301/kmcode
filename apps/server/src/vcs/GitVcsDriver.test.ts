@@ -1510,3 +1510,33 @@ it.effect("restores files renamed afterwards to a lowercase spelling", () =>
     assert.strictEqual(yield* fileSystem.readFileString(path.join(cwd, "Utils.ts")), "utils\n");
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
+
+it.effect("reports when core.worktree redirects the work tree away from cwd (#48784)", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-redirected-wt-" });
+    const repoDir = path.join(root, "repo");
+    const otherTree = path.join(root, "other-tree");
+    yield* fileSystem.makeDirectory(repoDir, { recursive: true });
+    yield* fileSystem.makeDirectory(otherTree, { recursive: true });
+    yield* driver.execute({ operation: "test.init", cwd: repoDir, args: ["init"] });
+    yield* driver.execute({
+      operation: "test.config",
+      cwd: repoDir,
+      args: ["config", "core.worktree", otherTree],
+    });
+
+    const detected = yield* Effect.result(driver.detectRepository(repoDir));
+    assert.strictEqual(detected._tag, "Failure");
+    if (detected._tag === "Failure") {
+      assert.strictEqual(detected.failure._tag, "VcsRepositoryDetectionError");
+      if (detected.failure._tag === "VcsRepositoryDetectionError") {
+        assert.include(detected.failure.detail, "core.worktree");
+      }
+    }
+    // Inside .git metadata itself still reads as null (not a redirected work tree error).
+    assert.isNull(yield* driver.detectRepository(path.join(repoDir, ".git")));
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);

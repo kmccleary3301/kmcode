@@ -4248,6 +4248,256 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     },
   );
 
+  const updateWorktreeSubmodules: GitVcsDriver.GitVcsDriver["Service"]["updateWorktreeSubmodules"] =
+    Effect.fn("updateWorktreeSubmodules")(function* (worktreePath, options) {
+      const progress = options?.progress;
+      // Ask HEAD rather than the working tree: sparse patterns can leave .gitmodules out.
+      // `ls-tree` lists nothing for a missing file and fails only when it cannot read HEAD.
+      const hasGitmodules = (repositoryPath: string) =>
+        runGitStdout("GitVcsDriver.createWorktree.findSubmodules", repositoryPath, [
+          "ls-tree",
+          "-z",
+          "HEAD",
+          "--",
+          ".gitmodules",
+        ]).pipe(Effect.map((entry) => entry.length > 0));
+      // worktree add leaves submodules empty, potentially omitting project skills, tools or source.
+      const probe = yield* hasGitmodules(worktreePath).pipe(Effect.option);
+      if (probe._tag === "None") return;
+      const hasSubmodules = probe.value;
+      const submoduleMode = !hasSubmodules
+        ? { value: "none" as const, source: "environment" as const }
+        : resolveProjectFileBackedSetting(
+            "worktreeSubmodules",
+            options?.submodules ?? null,
+            options?.submodules != null
+              ? null
+              : // Read HEAD for the same reason: sparse patterns can leave t3.json out too.
+                yield* executeGit(
+                  "GitVcsDriver.createWorktree.readProjectFile",
+                  worktreePath,
+                  ["show", `HEAD:${T3_PROJECT_FILE_NAME}`],
+                  { allowNonZeroExit: true },
+                ).pipe(
+                  Effect.flatMap((result) => {
+                    if (result.exitCode !== 0) return Effect.succeed(null);
+                    const file = parseT3ProjectFile(result.stdout);
+                    return file === null
+                      ? Effect.logWarning(
+                          "t3.json is invalid; initializing submodules recursively",
+                          {
+                            worktreePath,
+                          },
+                        ).pipe(Effect.as(null))
+                      : Effect.succeed(file);
+                  }),
+                  Effect.orElseSucceed(() => null),
+                ),
+          );
+      if (hasSubmodules && submoduleMode.value === "none" && progress?.onSubmodulesDisabled) {
+        yield* progress.onSubmodulesDisabled({
+          source: submoduleMode.source === "t3.json" ? "t3.json" : "settings",
+        });
+      }
+      if (submoduleMode.value !== "none") {
+        if (progress?.onSubmodulesStarted) {
+          yield* progress.onSubmodulesStarted();
+        }
+        const onSubmoduleLine = progress?.onSubmoduleLine;
+        const updateSubmodules = (paths: readonly string[], cwd = worktreePath) =>
+          runGit(
+            "GitVcsDriver.createWorktree.updateSubmodules",
+            cwd,
+            [
+              "submodule",
+              "update",
+              "--init",
+              ...(submoduleMode.value === "recursive" ? ["--recursive"] : []),
+              // Git reports transfer progress to a pipe only when forced.
+              ...(onSubmoduleLine ? ["--progress"] : []),
+              // A clone left by a failed update already has HEAD at the gitlink, so Git would skip it.
+              // Literal, so `lib[1]` cannot also match a populated `lib1` and discard its edits.
+              // --checkout, since a configured merge or rebase would not fill an existing clone.
+              ...(paths.length > 0
+                ? ["--force", "--checkout", "--", ...paths.map((entry) => `:(literal)${entry}`)]
+                : []),
+            ],
+            {
+              // Cloning scales with remote size; let it finish or be cancelled, like worktree add.
+              timeoutMs: null,
+              ...(onSubmoduleLine
+                ? {
+                    env: { LANGUAGE: "C" },
+                    progress: { onStdoutLine: onSubmoduleLine, onStderrLine: onSubmoduleLine },
+                    // Progress for many submodules can pass the output cap; truncate instead of failing.
+                    appendTruncationMarker: true,
+                    keepLineCallbacksAfterTruncation: true,
+                  }
+                : {}),
+            },
+          );
+        // Git clones a submodule before checking it out, and a failed clone elsewhere or a stopped
+        // update can leave a clone that was never checked out. Its HEAD already matches the gitlink,
+        // so Git skips it unless forced; a clone with no index has no checkout whose edits to lose.
+        // Recursive mode looks inside checked-out submodules too, where the same can happen.
+        const checkOutUncheckedSubmodules: (
+          repositoryPath: string,
+        ) => Effect.Effect<void, GitCommandError> = Effect.fn(
+          "GitVcsDriver.createWorktree.checkOutUncheckedSubmodules",
+        )(function* (repositoryPath) {
+          if (!(yield* hasGitmodules(repositoryPath))) return;
+          const listInput = {
+            operation: "GitVcsDriver.createWorktree.listSubmodules",
+            cwd: repositoryPath,
+            // HEAD, not the working tree: sparse patterns can leave .gitmodules out.
+            args: [
+              "config",
+              "-z",
+              "--blob",
+              "HEAD:.gitmodules",
+              "--get-regexp",
+              "^submodule\..*\.path$",
+            ],
+          };
+          const listed = yield* executeGit(listInput.operation, listInput.cwd, listInput.args, {
+            allowNonZeroExit: true,
+          });
+          // Exit 1 means no submodule declares a path.
+          if (listed.exitCode !== 0 && listed.exitCode !== 1) {
+            const reason = classifyGitFailure(listed.stderr);
+            return yield* new GitCommandError({
+              ...gitCommandContext(listInput),
+              ...(reason === null ? {} : { reason }),
+              detail: "Git command exited with a non-zero status.",
+              ...(listed.exitCode === null ? {} : { exitCode: listed.exitCode }),
+              stdoutLength: listed.stdout.length,
+              stderrLength: listed.stderr.length,
+            });
+          }
+          // Records are "submodule.<name>.path\n<path>".
+          const declaredPaths = splitNullSeparatedPaths(
+            listed.exitCode === 0 ? listed.stdout : "",
+            false,
+          ).flatMap((record) => {
+            const newline = record.indexOf("\n");
+            if (newline === -1) return [];
+            // .gitmodules paths use "/"; keep only those that resolve strictly inside the repository.
+            const declared = record.slice(newline + 1);
+            const segments: string[] = [];
+            for (const segment of declared.split("/")) {
+              if (segment === "" || segment === ".") continue;
+              if (segment !== "..") segments.push(segment);
+              else if (segments.pop() === undefined) return [];
+            }
+            return declared.startsWith("/") || segments.length === 0 ? [] : [segments.join("/")];
+          });
+          // .gitmodules is only a declaration; a path that is not a gitlink in HEAD (the repository
+          // itself, a folder, a symlink) would recurse into what is already being checked.
+          const submodulePaths =
+            declaredPaths.length === 0
+              ? []
+              : splitNullSeparatedPaths(
+                  yield* runGitStdout("GitVcsDriver.createWorktree.listGitlinks", repositoryPath, [
+                    "--literal-pathspecs",
+                    "ls-tree",
+                    "-z",
+                    "HEAD",
+                    "--",
+                    ...declaredPaths,
+                  ]),
+                  false,
+                ).flatMap((entry) => {
+                  // Entries are "<mode> <type> <object>\t<path>".
+                  const tab = entry.indexOf("\t");
+                  const entryPath = entry.slice(tab + 1);
+                  return tab !== -1 &&
+                    entry.startsWith("160000 ") &&
+                    declaredPaths.includes(entryPath)
+                    ? [entryPath]
+                    : [];
+                });
+          const states = yield* Effect.forEach(submodulePaths, (submodulePath) => {
+            const submoduleDir = path.join(repositoryPath, submodulePath);
+            return fileSystem.exists(path.join(submoduleDir, ".git")).pipe(
+              Effect.orElseSucceed(() => false),
+              Effect.flatMap((cloned) =>
+                cloned
+                  ? runGitStdout("GitVcsDriver.createWorktree.findSubmoduleIndex", submoduleDir, [
+                      "rev-parse",
+                      "--git-path",
+                      "index",
+                    ]).pipe(
+                      Effect.flatMap((index) =>
+                        fileSystem
+                          .exists(path.resolve(submoduleDir, index.trim()))
+                          .pipe(Effect.orElseSucceed(() => false)),
+                      ),
+                      Effect.map((hasIndex) =>
+                        hasIndex ? ("checkedOut" as const) : ("unchecked" as const),
+                      ),
+                    )
+                  : Effect.succeed("absent" as const),
+              ),
+              Effect.map((state) => ({ submodulePath, submoduleDir, state })),
+            );
+          });
+          const uncheckedPaths = states
+            .filter(({ state }) => state === "unchecked")
+            .map(({ submodulePath }) => submodulePath);
+          if (uncheckedPaths.length > 0) {
+            yield* updateSubmodules(uncheckedPaths, repositoryPath);
+          }
+          if (submoduleMode.value === "recursive") {
+            yield* Effect.forEach(
+              states.filter(({ state }) => state === "checkedOut"),
+              ({ submoduleDir }) => checkOutUncheckedSubmodules(submoduleDir),
+              { discard: true },
+            );
+          }
+        });
+        // Registering submodule URLs writes the shared config; the clones that follow do not.
+        yield* runGit(
+          "GitVcsDriver.createWorktree.initSubmodules",
+          worktreePath,
+          ["submodule", "init"],
+          { writesSharedConfig: true },
+        ).pipe(
+          Effect.andThen(checkOutUncheckedSubmodules(worktreePath)),
+          Effect.andThen(updateSubmodules([])),
+          Effect.matchEffect({
+            onFailure: (cause) =>
+              Effect.logWarning(
+                "worktree submodule checkout failed; submodules may be incomplete",
+                {
+                  worktreePath,
+                  cause,
+                },
+              ).pipe(
+                Effect.andThen(
+                  checkOutUncheckedSubmodules(worktreePath).pipe(
+                    Effect.catch((retryCause) =>
+                      Effect.logWarning("could not check out the submodules that did clone", {
+                        worktreePath,
+                        cause: retryCause,
+                      }),
+                    ),
+                  ),
+                ),
+                Effect.andThen(
+                  progress?.onSubmodulesFinished
+                    ? progress.onSubmodulesFinished({ ok: false, detail: cause.message })
+                    : Effect.void,
+                ),
+              ),
+            onSuccess: () =>
+              progress?.onSubmodulesFinished
+                ? progress.onSubmodulesFinished({ ok: true, detail: null })
+                : Effect.void,
+          }),
+        );
+      }
+    });
+
   const createWorktree: GitVcsDriver.GitVcsDriver["Service"]["createWorktree"] = Effect.fn(
     "createWorktree",
   )(function* (input, options) {
@@ -4321,85 +4571,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       yield* progress.onWorktreeClaimed(worktreePath);
     }
 
-    // `git worktree add` leaves submodules empty, so a repo that keeps agent
-    // skills, tooling or source in one gets a worktree that is quietly missing
-    // them. Best-effort: the objects are usually already in the parent's
-    // `.git/modules`, but a first-ever clone needs the network, and failing to
-    // populate a submodule must not roll back the caller's thread. Repos with
-    // hundreds of nested submodules opt out or stop at the top level; the
-    // caller resolves that from settings, or the checkout's t3.json decides.
-    const hasSubmodules = yield* fileSystem
-      .exists(path.join(worktreePath, ".gitmodules"))
-      .pipe(Effect.orElseSucceed(() => false));
-    const submoduleMode = !hasSubmodules
-      ? { value: "none" as const, source: "environment" as const }
-      : resolveProjectFileBackedSetting(
-          "worktreeSubmodules",
-          options?.submodules ?? null,
-          options?.submodules != null
-            ? null
-            : yield* fileSystem.readFileString(path.join(worktreePath, T3_PROJECT_FILE_NAME)).pipe(
-                Effect.flatMap((contents) => {
-                  const file = parseT3ProjectFile(contents);
-                  return file === null
-                    ? Effect.logWarning("t3.json is invalid; initializing submodules recursively", {
-                        worktreePath,
-                      }).pipe(Effect.as(null))
-                    : Effect.succeed(file);
-                }),
-                Effect.orElseSucceed(() => null),
-              ),
-        );
-    if (hasSubmodules && submoduleMode.value === "none" && progress?.onSubmodulesDisabled) {
-      yield* progress.onSubmodulesDisabled({
-        source: submoduleMode.source === "t3.json" ? "t3.json" : "settings",
-      });
-    }
-    if (submoduleMode.value !== "none") {
-      if (progress?.onSubmodulesStarted) {
-        yield* progress.onSubmodulesStarted();
-      }
-      const onSubmoduleLine = progress?.onSubmoduleLine;
-      yield* runGit(
-        "GitVcsDriver.createWorktree.initSubmodules",
-        worktreePath,
-        ["submodule", "init"],
-        { writesSharedConfig: true },
-      ).pipe(
-        Effect.andThen(
-          runGit(
-            "GitVcsDriver.createWorktree.updateSubmodules",
-            worktreePath,
-            submoduleMode.value === "recursive"
-              ? ["submodule", "update", "--init", "--recursive"]
-              : ["submodule", "update", "--init"],
-            onSubmoduleLine
-              ? {
-                  env: { LC_ALL: "C" },
-                  progress: { onStdoutLine: onSubmoduleLine, onStderrLine: onSubmoduleLine },
-                }
-              : {},
-          ),
-        ),
-        Effect.matchEffect({
-          onFailure: (cause) =>
-            Effect.logWarning("worktree submodule checkout failed; submodule paths are empty", {
-              worktreePath,
-              cause,
-            }).pipe(
-              Effect.andThen(
-                progress?.onSubmodulesFinished
-                  ? progress.onSubmodulesFinished({ ok: false, detail: cause.message })
-                  : Effect.void,
-              ),
-            ),
-          onSuccess: () =>
-            progress?.onSubmodulesFinished
-              ? progress.onSubmodulesFinished({ ok: true, detail: null })
-              : Effect.void,
-        }),
-      );
-    }
+    yield* updateWorktreeSubmodules(worktreePath, options);
 
     if (input.newRefName && input.baseRefName) {
       const remoteNames = yield* listRemoteNames(input.cwd).pipe(Effect.orElseSucceed(() => []));
@@ -4999,25 +5171,89 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }),
     );
 
-  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = (cwd) =>
-    runGitStdout("GitVcsDriver.listWorktreePaths", cwd, [
+  const listWorktreePaths: GitVcsDriver.GitVcsDriver["Service"]["listWorktreePaths"] = Effect.fn(
+    "GitVcsDriver.listWorktreePaths",
+  )(function* (cwd) {
+    const { stdout, stdoutTruncated } = yield* executeGit("GitVcsDriver.listWorktreePaths", cwd, [
       "worktree",
       "list",
       "--porcelain",
       "-z",
-    ]).pipe(
-      // One record per worktree, each ended by an empty field. A `prunable`
-      // record's directory is gone, and another checkout may now sit there.
-      Effect.map((stdout) =>
-        stdout.split("\0\0").flatMap((record) => {
-          const fields = record.split("\0");
-          const worktree = fields.find((field) => field.startsWith("worktree "));
-          return worktree === undefined || fields.some((field) => field.startsWith("prunable"))
-            ? []
-            : [path.resolve(cwd, worktree.slice("worktree ".length))];
-        }),
-      ),
+    ]);
+    if (stdoutTruncated) return [];
+    const candidates = stdout.split("\0\0").flatMap((record, index) => {
+      const [header, ...fields] = record.split("\0");
+      if (
+        !header?.startsWith("worktree ") ||
+        fields.some(
+          (field) => field === "bare" || field === "prunable" || field.startsWith("prunable "),
+        )
+      ) {
+        return [];
+      }
+      const worktree = header.slice("worktree ".length);
+      return path.isAbsolute(worktree)
+        ? [{ worktree: path.normalize(worktree), main: index === 0 }]
+        : [];
+    });
+    if (candidates.length === 0) return [];
+    const commonDir = yield* readGitCommonDir(cwd);
+    if (commonDir === null) return [];
+
+    const valid = yield* Effect.filter(
+      candidates,
+      ({ worktree, main }) =>
+        Effect.gen(function* () {
+          // Locked registrations can outlive their checkouts, and Git can list a separate metadata
+          // directory as the main worktree. Probe the current directory before granting access.
+          const physical = yield* fileSystem.realPath(worktree);
+          const result = yield* executeGit(
+            "GitVcsDriver.validateWorktreePath",
+            physical,
+            ["rev-parse", "--is-inside-git-dir", "--is-inside-work-tree", "--show-toplevel"],
+            { allowNonZeroExit: true, timeoutMs: 5_000 },
+          );
+          const prefix = "false\ntrue\n";
+          if (
+            result.exitCode !== 0 ||
+            result.stdoutTruncated ||
+            !result.stdout.startsWith(prefix)
+          ) {
+            return false;
+          }
+          const root = result.stdout.slice(prefix.length).replace(/\r?\n$/, "");
+          if (!path.isAbsolute(root)) return false;
+          const physicalRoot = yield* fileSystem.realPath(root);
+          if (path.relative(physicalRoot, physical) !== "") return false;
+          const candidateCommonDir = yield* readGitCommonDir(physical);
+          if (candidateCommonDir === null || path.relative(commonDir, candidateCommonDir) !== "") {
+            return false;
+          }
+
+          const gitDir = yield* executeGit(
+            "GitVcsDriver.validateWorktreePath.gitDir",
+            physical,
+            ["rev-parse", "--absolute-git-dir"],
+            { timeoutMs: 5_000 },
+          );
+          const gitDirPath = gitDir.stdout.replace(/\r?\n$/, "");
+          if (gitDir.stdoutTruncated || !path.isAbsolute(gitDirPath)) return false;
+          const adminDir = yield* fileSystem.realPath(gitDirPath);
+          if (main) return path.relative(commonDir, adminDir) === "";
+          // Git lists the main entry first. A linked entry must point back from its own admin dir.
+          if (path.relative(path.join(commonDir, "worktrees"), path.dirname(adminDir)) !== "") {
+            return false;
+          }
+          const gitFile = yield* fileSystem.readFileString(path.join(adminDir, "gitdir"));
+          const registered = path.resolve(adminDir, gitFile.replace(/\r?\n$/, ""));
+          if (path.basename(registered) !== ".git") return false;
+          const registeredRoot = yield* fileSystem.realPath(path.dirname(registered));
+          return path.relative(registeredRoot, physical) === "";
+        }).pipe(Effect.orElseSucceed(() => false)),
+      { concurrency: 8 },
     );
+    return valid.map(({ worktree }) => worktree);
+  });
 
   const withListRefsInvalidation = <A, E>(
     cwd: string,
@@ -5087,6 +5323,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       createWorktree(input, options).pipe(
         Effect.ensuring(invalidateWorktreeCreationCaches(input.cwd)),
       ),
+    updateWorktreeSubmodules,
     fetchPullRequestBranch: (input) =>
       withListRefsInvalidation(input.cwd, fetchPullRequestBranch(input)),
     fetchPullRequestHeadCommit,

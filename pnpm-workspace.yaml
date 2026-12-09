@@ -164,11 +164,11 @@ minimumReleaseAgeExclude:
   - "@opencode/client@2.0.23"
   - "@opencode/protocol@2.0.23"
   - "@opencode/schema@2.0.23"
-  - '@stream-mdx/core@1.1.0'
-  - '@stream-mdx/plugins@1.1.0'
-  - '@stream-mdx/protocol@1.0.1'
-  - '@stream-mdx/react@1.1.0'
-  - '@stream-mdx/worker@1.1.0'
+  - "@stream-mdx/core@1.1.0"
+  - "@stream-mdx/plugins@1.1.0"
+  - "@stream-mdx/protocol@1.0.1"
+  - "@stream-mdx/react@1.1.0"
+  - "@stream-mdx/worker@1.1.0"
 
 overrides:
   # Keep jsdom's optional peer consistent so Vite+ has one test-runner instance.
@@ -298,7 +298,8 @@ patchedDependencies:
   react-native-image-viewing@0.2.2: patches/react-native-image-viewing@0.2.2.patch
   react-native-keyboard-controller@1.22.6: patches/react-native-keyboard-controller@1.22.6.patch
   react-native-nitro-modules@0.35.9: patches/react-native-nitro-modules@0.35.9.patch
-  '@stream-mdx/core@1.1.0': patches/@stream-mdx__core@1.1.0.patch
+  "@stream-mdx/core@1.1.0": patches/@stream-mdx__core@1.1.0.patch
+  "@stream-mdx/worker@1.1.0": patches/@stream-mdx__worker@1.1.0.patch
 
 peerDependencyRules:
   allowAny:
@@ -313,6 +314,6 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 supportedArchitectures:
-  cpu: [ current, x64 ]
-  libc: [ current, glibc ]
-  os: [ current, linux ]
+  cpu: [current, x64]
+  libc: [current, glibc]
+  os: [current, linux]

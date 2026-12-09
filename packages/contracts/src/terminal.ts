@@ -18,10 +18,12 @@ const historyDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 export function retainedTerminalHistory(history: string, maxBytes: number): string {
   if (maxBytes <= 0) return "";
 
-  const encoded = historyEncoder.encode(history);
-  if (encoded.byteLength <= maxBytes) return history;
+  // Each UTF-16 unit encodes to at least one UTF-8 byte; +1 ensures a split leading surrogate falls outside maxBytes.
+  const suffix = history.length > maxBytes + 1 ? history.slice(-(maxBytes + 1)) : history;
+  const encoded = historyEncoder.encode(suffix);
+  if (suffix.length === history.length && encoded.byteLength <= maxBytes) return history;
 
-  let start = encoded.byteLength - maxBytes;
+  let start = Math.max(0, encoded.byteLength - maxBytes);
   while (start < encoded.length) {
     const byte = encoded[start];
     if (byte === undefined || (byte & 0b1100_0000) !== 0b1000_0000) break;
@@ -69,8 +71,15 @@ export const TerminalOpenInput = Schema.Struct({
 });
 export type TerminalOpenInput = typeof TerminalOpenInput.Type;
 
-export const TerminalAttachInput = Schema.Struct({
+export const TerminalObserveInput = Schema.Struct({
   ...TerminalSessionInput.fields,
+  // Snapshots carry only the history a client this bounded keeps; older servers ignore it.
+  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+});
+export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
+
+export const TerminalAttachInput = Schema.Struct({
+  ...TerminalObserveInput.fields,
   cwd: Schema.optional(TrimmedNonEmptyStringSchema),
   worktreePath: Schema.optional(Schema.NullOr(TrimmedNonEmptyStringSchema)),
   cols: Schema.optional(TerminalColsSchema),
@@ -78,13 +87,8 @@ export const TerminalAttachInput = Schema.Struct({
   env: Schema.optional(TerminalEnvSchema),
   providerInstanceId: Schema.optional(ProviderInstanceId),
   restartIfNotRunning: Schema.optional(Schema.Boolean),
-  // Older clients may omit this; older servers ignore the optional field.
-  maxHistoryBytes: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 export type TerminalAttachInput = typeof TerminalAttachInput.Type;
-
-export const TerminalObserveInput = TerminalSessionInput;
-export type TerminalObserveInput = Schema.Codec.Encoded<typeof TerminalObserveInput>;
 
 export const TerminalWriteInput = Schema.Struct({
   ...TerminalSessionInput.fields,

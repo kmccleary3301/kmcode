@@ -22,6 +22,7 @@ import {
   type WorkflowListTab,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
+import { isMacPlatform } from "../../lib/utils";
 import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentQuery, type EnvironmentQueryView } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -32,7 +33,7 @@ import {
   useWorkflowSnapshots,
   useWorkflowsStarting,
 } from "./useWorkflowEnvironmentIds";
-import { workflowDefinitionDiskChange } from "./workflowDefinitionDraft.logic";
+import { isSaveChord, workflowDefinitionDiskChange } from "./workflowDefinitionDraft.logic";
 
 export interface WorkflowsSearch {
   readonly env?: string | undefined;
@@ -125,14 +126,6 @@ export function WorkflowsPage() {
         )
       : listed;
   const selectedRunId = search.run ?? (groups === null ? null : defaultWorkflowRunId(groups));
-  const selectedNode =
-    groups === null
-      ? null
-      : (allWorkflowRunNodes(groups).find((node) => node.run.runId === selectedRunId) ?? null);
-  const visible =
-    selectedNode !== null && !containsWorkflowRun(filtered, selectedNode.run.runId)
-      ? [selectedNode, ...filtered]
-      : filtered;
   const runQuery = useEnvironmentQuery(
     environmentId === null || selectedRunId === null
       ? null
@@ -143,6 +136,27 @@ export function WorkflowsPage() {
       ? null
       : serverEnvironment.workflowDefinition({ environmentId, input: {} }),
   );
+  const snapshotSelectedNode =
+    groups === null
+      ? null
+      : (allWorkflowRunNodes(groups).find((node) => node.run.runId === selectedRunId) ?? null);
+  const selectedNode: WorkflowRunNode | null =
+    snapshotSelectedNode ??
+    (runQuery.data !== null && runQuery.data.run.runId === selectedRunId
+      ? {
+          run: runQuery.data.run,
+          children: (runQuery.data.children ?? []).map((child) => ({
+            run: child,
+            children: [],
+            questions: [],
+          })),
+          questions: [],
+        }
+      : null);
+  const visible =
+    selectedNode !== null && !containsWorkflowRun(filtered, selectedNode.run.runId)
+      ? [selectedNode, ...filtered]
+      : filtered;
   const move = (next: WorkflowsSearch) => void navigate({ to: "/workflows", search: next });
   const chooseEnvironment = (event: ChangeEvent<HTMLSelectElement>) => {
     const next = enabledIds.find((id) => id === event.currentTarget.value);
@@ -302,6 +316,7 @@ export function WorkflowsPage() {
             error={runQuery.error}
             questionDrafts={questionDrafts}
             onUpdateQuestionDraft={updateQuestionDraft}
+            onSelectRun={(runId) => move({ env: environmentId, tab, run: runId })}
             onAnswered={(runId) =>
               move({
                 env: environmentId,
@@ -367,6 +382,7 @@ function WorkflowRunDetail({
   error,
   questionDrafts,
   onUpdateQuestionDraft,
+  onSelectRun,
   onAnswered,
 }: {
   readonly environmentId: EnvironmentId;
@@ -375,11 +391,14 @@ function WorkflowRunDetail({
   readonly error: string | null;
   readonly questionDrafts: Readonly<Record<string, QuestionDraft>>;
   readonly onUpdateQuestionDraft: (key: string, next: QuestionDraft | null) => void;
+  readonly onSelectRun: (runId: string) => void;
   readonly onAnswered: (runId: string) => void;
 }) {
   const resume = useAtomCommand(serverEnvironment.resumeWorkflowRun);
   const cancel = useAtomCommand(serverEnvironment.cancelWorkflowRun);
   const runId = detail?.run.runId ?? node?.run.runId ?? null;
+  const parentRunId = detail?.run.parentRunId ?? node?.run.parentRunId ?? null;
+  const childRuns = detail?.children ?? [];
   const questions = node?.questions ?? [];
   if (runId === null)
     return (
@@ -402,6 +421,15 @@ function WorkflowRunDetail({
           <p className="mt-1 text-sm text-muted-foreground">
             {detail?.run.workflow ?? node?.run.workflow} · {detail?.run.status ?? node?.run.status}
           </p>
+          {parentRunId ? (
+            <button
+              type="button"
+              className="mt-1 text-xs text-primary underline"
+              onClick={() => onSelectRun(parentRunId)}
+            >
+              Open parent run
+            </button>
+          ) : null}
         </div>
         <div className="flex gap-2">
           {(detail?.run.status ?? node?.run.status) === "paused" ? (
@@ -464,6 +492,25 @@ function WorkflowRunDetail({
           </li>
         ))}
       </ol>
+      {childRuns.length > 0 ? (
+        <section className="mt-5 border-t pt-4">
+          <h3 className="text-sm font-medium">Invoked runs</h3>
+          <ul className="mt-2 space-y-1 text-sm">
+            {childRuns.map((child) => (
+              <li key={child.runId} className="flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  className="truncate text-left text-primary underline"
+                  onClick={() => onSelectRun(child.runId)}
+                >
+                  {child.title || child.workflow}
+                </button>
+                <span className="shrink-0 text-xs text-muted-foreground">{child.status}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {detail?.references.length ? (
         <section className="mt-5 border-t pt-4">
           <h3 className="text-sm font-medium">References</h3>
@@ -509,30 +556,37 @@ function WorkflowQuestionCard({
 }) {
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion);
   const withdraw = useAtomCommand(serverEnvironment.withdrawWorkflowQuestion);
+  const [reasonFocused, setReasonFocused] = useState(false);
   const view = readWorkflowQuestion(question);
   const choice = draft?.choice ?? view.choices[0]?.value ?? "";
   const reason = draft?.reason ?? "";
   const choiceInfo = view.choices.find((entry) => entry.value === choice);
+  const needsReason = choiceInfo?.requireReason === true;
+  const canSubmit = choice !== "" && !(needsReason && reason.trim() === "");
+  const mac = typeof navigator !== "undefined" && isMacPlatform(navigator.platform);
+  const submitAnswer = () => {
+    if (!canSubmit) return;
+    void answer({
+      environmentId,
+      input: {
+        runId: question.runId,
+        name: question.name,
+        choice,
+        ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
+      },
+    }).then((result) => {
+      if (result._tag === "Success") {
+        onDraftChange(null);
+        onAnswered();
+      }
+    });
+  };
   return (
     <form
       className="my-4 rounded-lg border border-primary/30 bg-primary/5 p-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (choice === "" || (choiceInfo?.requireReason && reason.trim() === "")) return;
-        void answer({
-          environmentId,
-          input: {
-            runId: question.runId,
-            name: question.name,
-            choice,
-            ...(reason.trim() === "" ? {} : { reason: reason.trim() }),
-          },
-        }).then((result) => {
-          if (result._tag === "Success") {
-            onDraftChange(null);
-            onAnswered();
-          }
-        });
+        submitAnswer();
       }}
     >
       <h3 className="font-medium">{view.title}</h3>
@@ -567,19 +621,28 @@ function WorkflowQuestionCard({
         <p className="mt-1 text-xs text-muted-foreground">{choiceInfo.description}</p>
       ) : null}
       <label className="mt-3 block text-xs font-medium">
-        Reason{choiceInfo?.requireReason ? " (required)" : ""}
+        Reason{needsReason ? " (required)" : ""}
         <textarea
           className="mt-1 block min-h-16 w-full rounded-md border bg-background p-2 text-sm"
           value={reason}
+          onFocus={() => setReasonFocused(true)}
+          onBlur={() => setReasonFocused(false)}
           onChange={(event) => onDraftChange({ choice, reason: event.currentTarget.value })}
+          onKeyDown={(event) => {
+            if (
+              !event.defaultPrevented &&
+              !event.nativeEvent.isComposing &&
+              (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+              event.key === "Enter"
+            ) {
+              event.preventDefault();
+              submitAnswer();
+            }
+          }}
         />
       </label>
-      <div className="mt-3 flex gap-2">
-        <Button
-          size="sm"
-          type="submit"
-          disabled={choice === "" || (choiceInfo?.requireReason === true && reason.trim() === "")}
-        >
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <Button size="sm" type="submit" disabled={!canSubmit}>
           Answer
         </Button>
         <Button
@@ -597,6 +660,11 @@ function WorkflowQuestionCard({
         >
           Withdraw question
         </Button>
+        {reasonFocused || needsReason ? (
+          <span className="text-xs text-muted-foreground">
+            {mac ? "⌘ Enter" : "Ctrl Enter"} to confirm
+          </span>
+        ) : null}
       </div>
     </form>
   );
@@ -656,6 +724,28 @@ function WorkflowDefinitions({
         {starting ? "Loading the workflow files…" : "No connected workflow environment."}
       </p>
     );
+  const canSave = selectedFile !== null && source !== baseline && staleSource === null;
+  const saveDefinition = () => {
+    if (!canSave || selectedFile === null) return;
+    const submittedSource = source;
+    void save({
+      environmentId,
+      input: { name: selectedFile, source: submittedSource },
+    }).then((result) => {
+      const accepted =
+        result._tag === "Success" && (result.value.changed || result.value.problems.length === 0);
+      if (accepted) {
+        setBaseline(submittedSource);
+        setStaleSource(null);
+      }
+      setMessage(
+        result._tag === "Success"
+          ? result.value.problems.map((problem) => problem.message).join("\n") || "Saved."
+          : "Could not save definition.",
+      );
+      query.refresh();
+    });
+  };
   return (
     <div className="flex min-h-0 flex-1">
       <aside className="w-64 shrink-0 overflow-y-auto border-r p-3">
@@ -739,32 +829,7 @@ function WorkflowDefinitions({
                     Delete
                   </Button>
                 ) : null}
-                <Button
-                  size="sm"
-                  disabled={source === baseline || staleSource !== null}
-                  onClick={() => {
-                    const submittedSource = source;
-                    void save({
-                      environmentId,
-                      input: { name: selectedFile, source: submittedSource },
-                    }).then((result) => {
-                      const accepted =
-                        result._tag === "Success" &&
-                        (result.value.changed || result.value.problems.length === 0);
-                      if (accepted) {
-                        setBaseline(submittedSource);
-                        setStaleSource(null);
-                      }
-                      setMessage(
-                        result._tag === "Success"
-                          ? result.value.problems.map((problem) => problem.message).join("\n") ||
-                              "Saved."
-                          : "Could not save definition.",
-                      );
-                      query.refresh();
-                    });
-                  }}
-                >
+                <Button size="sm" disabled={!canSave} onClick={saveDefinition}>
                   Save
                 </Button>
               </div>
@@ -812,6 +877,21 @@ function WorkflowDefinitions({
               onChange={(event) => {
                 setSource(event.currentTarget.value);
                 setMessage(null);
+              }}
+              onKeyDown={(event) => {
+                if (
+                  event.defaultPrevented ||
+                  event.nativeEvent.isComposing ||
+                  event.repeat ||
+                  !isSaveChord(
+                    event,
+                    typeof navigator !== "undefined" && isMacPlatform(navigator.platform),
+                  )
+                ) {
+                  return;
+                }
+                event.preventDefault();
+                saveDefinition();
               }}
             />
           </>

@@ -324,6 +324,17 @@ function toPipelineStatus(value: string | null | undefined): PullRequestCheckSta
   }
 }
 
+// GitLab passes a pipeline "with warnings" when an allowed-to-fail job failed or was cancelled,
+// so both read like `manual`.
+function withAllowedFailure(
+  status: PullRequestCheckStatus,
+  allowFailure: boolean | null | undefined,
+): PullRequestCheckStatus {
+  return allowFailure === true && (status === "failure" || status === "cancelled")
+    ? "neutral"
+    : status;
+}
+
 const PipelineStagesGraphQlSchema = Schema.Struct({
   errors: Schema.optional(Schema.Array(Schema.Unknown)),
   data: Schema.optional(
@@ -537,12 +548,10 @@ export function decodePipelineStageChecksJson(
       if (jobName === null) continue;
       const downstream = job.downstreamPipeline ?? null;
       const id = job.id?.match(/^gid:\/\/gitlab\/Ci::Build\/([1-9]\d*)$/)?.[1];
+      const status = toPipelineStatus(downstream?.status ?? job.status);
       checks.push({
         name: `${name} / ${jobName}`,
-        status:
-          job.allowFailure === true
-            ? "neutral"
-            : toPipelineStatus(downstream?.status ?? job.status),
+        status: withAllowedFailure(status, job.allowFailure),
         description: trimmed(job.detailedStatus?.label),
         url: pipelineUrl(downstream?.path ?? job.webPath, origin),
         ...(downstream === null && projectId !== undefined && id !== undefined

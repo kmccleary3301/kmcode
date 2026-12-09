@@ -108,6 +108,15 @@ export class SourceControlProvider extends Context.Service<
     readonly kind: SourceControlProviderKind;
     /** Optional capability for issue and change-request subjects. */
     readonly resolveLink?: ResolveSourceControlLink;
+    /**
+     * Whether change requests created from this checkout land in `repository`. Absent means the
+     * remote's own repository receives change requests.
+     */
+    readonly createsChangeRequestsIn?: (input: {
+      readonly cwd: string;
+      readonly context?: SourceControlProviderContext;
+      readonly repository: string | null;
+    }) => Effect.Effect<boolean>;
     readonly listChangeRequests: (input: {
       readonly cwd: string;
       readonly context?: SourceControlProviderContext;
@@ -115,6 +124,8 @@ export class SourceControlProvider extends Context.Service<
       readonly headSelector: string;
       readonly state: ChangeRequestState | "all";
       readonly limit?: number;
+      /** Optional `owner/repo` override when querying a fork/head repository directly. */
+      readonly repository?: string;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
       readonly cwd: string;

@@ -237,6 +237,8 @@ export const make = Effect.gen(function* () {
         const branch = SourceControlProvider.sourceBranch(input);
         const results: ReturnType<typeof toForgejoChangeRequest>[] = [];
         const limit = input.limit ?? 20;
+        const expectedRepository = source?.repository?.toLowerCase();
+        const expectedOwner = source?.owner?.toLowerCase();
         for (let page = 1; results.length < limit; page++) {
           const items = yield* request(
             {
@@ -248,8 +250,9 @@ export const make = Effect.gen(function* () {
           for (const item of items) {
             if (
               item.head.ref !== branch ||
-              (source?.repository && item.head.repo?.full_name !== source.repository) ||
-              (source?.owner && item.head.repo?.owner.login !== source.owner)
+              (expectedRepository &&
+                item.head.repo?.full_name.toLowerCase() !== expectedRepository) ||
+              (expectedOwner && item.head.repo?.owner.login.toLowerCase() !== expectedOwner)
             )
               continue;
             const normalized = toForgejoChangeRequest(item);

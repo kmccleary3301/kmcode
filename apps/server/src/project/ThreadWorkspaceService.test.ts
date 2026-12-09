@@ -507,7 +507,7 @@ it.effect(
         const { projectId: promotedId } = yield* workspace.promote({ threadId: thread1 });
         assert.notEqual(promotedId, scratchId);
         const promotedProject = Option.getOrThrow(yield* projects.getById(promotedId));
-        assert.equal(promotedProject.workspaceRoot, yield* fs.realPath(folder));
+        assert.equal(promotedProject.workspaceRoot, folder);
 
         const shell1 = yield* orchestrator.getThreadShell(thread1);
         const shell2 = yield* orchestrator.getThreadShell(thread2);

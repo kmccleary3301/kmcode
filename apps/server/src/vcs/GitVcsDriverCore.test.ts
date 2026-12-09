@@ -365,8 +365,8 @@ it.effect("uses stable diagnostics for every parsed non-repository command", () 
     yield* driver.statusDetailsRemote(cwd, { refreshUpstream: false });
     yield* driver.listRefs({ cwd });
 
-    const statusCommands = commands.filter(
-      ({ args }) => args[0] === "status" || args[0] === "diff-index",
+    const statusCommands = commands.filter(({ args }) =>
+      args.some((arg) => arg === "status" || arg === "diff-index"),
     );
     assert.isAtLeast(statusCommands.length, 2);
     assert.isTrue(statusCommands.every(({ lcAll }) => lcAll === "C"));
@@ -754,7 +754,11 @@ it.effect("invalidates a ref snapshot when a mutation fails after changing Git",
           if (!ChildProcess.isStandardCommand(command)) {
             return yield* Effect.die("expected a standard Git command");
           }
-          if (command.args[0] === "branch" && command.args[1] === "feature/partial-failure") {
+          if (
+            command.args[0] === "branch" &&
+            command.args[1] === "--" &&
+            command.args[2] === "feature/partial-failure"
+          ) {
             const handle = yield* delegate.spawn(command);
             yield* handle.exitCode;
             return makeNonRepositoryHandle();
@@ -2679,7 +2683,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("reads Changes totals and previews without refreshing a stat-dirty index", () =>
+    it.effect("reads Changes totals and previews while refreshing a stat-dirty index", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         yield* initRepoWithCommit(cwd);
@@ -2696,17 +2700,20 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         );
         const indexPath = pathService.join(cwd, ".git", "index");
         const originalIndex = yield* fileSystem.readFile(indexPath);
+        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "tracked.txt");
 
         const preview = yield* driver.getReviewDiffPreview({ cwd });
         assert.deepStrictEqual(
           preview.sources.find((source) => source.kind === "working-tree")?.files,
           [],
         );
-        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
+        assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+        assert.include(yield* git(cwd, ["diff-files", "--name-only"]), "tracked.txt");
 
+        const status = yield* driver.statusDetailsLocal(cwd, { includeBranchChanges: true });
         assert.strictEqual(status.branchChanges?.insertions, 0);
         assert.strictEqual(status.branchChanges?.deletions, 0);
-        assert.deepStrictEqual(yield* fileSystem.readFile(indexPath), originalIndex);
+        assert.strictEqual(yield* git(cwd, ["diff-files", "--name-only"]), "");
       }),
     );
 

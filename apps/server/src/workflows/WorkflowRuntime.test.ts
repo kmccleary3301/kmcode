@@ -109,10 +109,11 @@ T3.workflow(label, { version: 1, payload: Schema.Struct({}) }, () => Effect.void
           const loaded1 = yield* loadDefinitions(file, 2, found1);
           NodeFS.writeFileSync(NodePath.join(helpers, "label.ts"), 'export const label = "second-version";\\n');
           const loaded2 = yield* loadDefinitions(file, 3);
+          const directory = NodeFS.realpathSync(NodePath.dirname(file));
           return [
             failed._tag,
-            [...missing].map((item) => NodePath.relative(NodePath.dirname(file), item)),
-            [...found1].map((item) => NodePath.relative(NodePath.dirname(file), item)),
+            [...missing].map((item) => NodePath.relative(directory, NodeFS.realpathSync(item))),
+            [...found1].map((item) => NodePath.relative(directory, NodeFS.realpathSync(item))),
             loaded1[0]?.name,
             loaded2[0]?.name,
           ];

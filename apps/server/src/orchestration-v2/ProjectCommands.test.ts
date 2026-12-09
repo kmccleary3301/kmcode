@@ -150,7 +150,21 @@ describe("planProjectCommand", () => {
     assert.deepEqual(payloadOf(update({ scripts })).scripts, scripts);
   });
 
-  it("keeps legacy scripts editable and removable while rejecting new invalid ones", () => {
+  it("validates script IDs on create and keeps legacy scripts editable on update", () => {
+    const createWith = (scripts: ReadonlyArray<ProjectScript>) =>
+      plan({
+        type: "project.create",
+        commandId: CommandId.make("cmd-create-script"),
+        projectId,
+        title: "Scripts",
+        workspaceRoot: "/tmp/scripts",
+        scripts,
+      });
+    assert.deepEqual(payloadOf(createWith([script("lint")])).scripts, [script("lint")]);
+    const rejectedCreate = failureOf(createWith([script("bad.id")]));
+    assert.equal(rejectedCreate._tag, "ProjectCommandInvariantError");
+    assert.include(rejectedCreate.message, "Script IDs must be 1-24 lowercase letters");
+
     const legacy = script("install-javascript-dependencies");
     const withLegacy = (scripts: ReadonlyArray<ProjectScript>) =>
       plan(

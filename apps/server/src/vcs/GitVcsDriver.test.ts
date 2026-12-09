@@ -1532,16 +1532,21 @@ it.effect("reports when core.worktree redirects the work tree away from cwd (#48
       args: ["config", "core.worktree", otherTree],
     });
 
-    const detected = yield* Effect.result(driver.detectRepository(repoDir));
-    assert.strictEqual(detected._tag, "Failure");
-    if (detected._tag === "Failure") {
-      assert.strictEqual(detected.failure._tag, "VcsRepositoryDetectionError");
-      if (detected.failure._tag === "VcsRepositoryDetectionError") {
-        assert.include(detected.failure.detail, "core.worktree");
+    for (const probed of [
+      yield* Effect.result(Effect.asVoid(driver.detectRepository(repoDir))),
+      yield* Effect.result(Effect.asVoid(driver.isInsideWorkTree(repoDir))),
+    ]) {
+      assert.strictEqual(probed._tag, "Failure");
+      if (probed._tag === "Failure") {
+        assert.strictEqual(probed.failure._tag, "VcsRepositoryDetectionError");
+        if (probed.failure._tag === "VcsRepositoryDetectionError") {
+          assert.include(probed.failure.detail, "core.worktree");
+        }
       }
     }
-    // Inside .git metadata itself still reads as null (not a redirected work tree error).
+    // Inside .git metadata itself still reads as null/false (not a redirected work tree error).
     assert.isNull(yield* driver.detectRepository(path.join(repoDir, ".git")));
+    assert.isFalse(yield* driver.isInsideWorkTree(path.join(repoDir, ".git")));
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 

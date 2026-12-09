@@ -615,10 +615,7 @@ describe("VcsProcess.run", () => {
       const bgFibers = yield* Effect.forEach(["bg-1", "bg-2", "bg-3", "bg-4"], (label) =>
         service
           .run({ ...baseInput, command: "glab", args: [label] })
-          .pipe(
-            Effect.provideService(VcsProcess.Background, true),
-            Effect.forkScoped,
-          ),
+          .pipe(Effect.provideService(VcsProcess.Background, true), Effect.forkScoped),
       );
       // Background pool holds 3 permits.
       const startedBg = yield* Queue.takeN(started, 3);

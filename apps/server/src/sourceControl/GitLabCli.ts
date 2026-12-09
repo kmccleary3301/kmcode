@@ -480,12 +480,14 @@ export const make = Effect.gen(function* () {
               ]
             : [
                 "api",
-                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams({
-                  source_branch: sourceRefName(input),
-                  state: input.state === "open" ? "opened" : input.state,
-                  per_page: String(input.limit ?? 20),
-                  page: "1",
-                })}`,
+                `projects/${encodeURIComponent(input.repository)}/merge_requests?${new URLSearchParams(
+                  {
+                    source_branch: sourceRefName(input),
+                    state: input.state === "open" ? "opened" : input.state,
+                    per_page: String(input.limit ?? 20),
+                    page: "1",
+                  },
+                )}`,
               ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),

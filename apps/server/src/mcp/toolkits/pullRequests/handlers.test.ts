@@ -546,46 +546,46 @@ describe("listThreadPullRequests", () => {
   });
 });
 
-  it.effect("preserves custom HTTP(S) review URLs when repository and number are explicit", () =>
-    Effect.gen(function* () {
-      const harness = yield* makeHarness();
-      const result = yield* harness.call("link_pull_request", {
-        url: "https://reviews.example.internal/r/123",
-        repository: "Core/Web",
+it.effect("preserves custom HTTP(S) review URLs when repository and number are explicit", () =>
+  Effect.gen(function* () {
+    const harness = yield* makeHarness();
+    const result = yield* harness.call("link_pull_request", {
+      url: "https://reviews.example.internal/r/123",
+      repository: "Core/Web",
+      number: 123,
+    });
+    expect(result).toEqual({
+      host: "reviews.example.internal",
+      repository: "core/web",
+      number: 123,
+      url: "https://reviews.example.internal/r/123",
+      alreadyLinked: false,
+    });
+
+    const missingIds = yield* Effect.flip(
+      harness.call("link_pull_request", { url: "https://reviews.example.internal/r/123" }),
+    );
+    expect(missingIds._tag).toBe("PullRequestUrlInvalidError");
+
+    const knownForgeNonPr = yield* Effect.flip(
+      harness.call("link_pull_request", {
+        url: "https://github.com/t3tools/t3code/issues/123",
+        repository: "t3tools/t3code",
         number: 123,
-      });
-      expect(result).toEqual({
-        host: "reviews.example.internal",
+      }),
+    );
+    expect(knownForgeNonPr._tag).toBe("PullRequestUrlInvalidError");
+
+    const nonHttp = yield* Effect.flip(
+      harness.call("link_pull_request", {
+        url: "ssh://reviews.example.internal/r/123",
         repository: "core/web",
         number: 123,
-        url: "https://reviews.example.internal/r/123",
-        alreadyLinked: false,
-      });
-
-      const missingIds = yield* Effect.flip(
-        harness.call("link_pull_request", { url: "https://reviews.example.internal/r/123" }),
-      );
-      expect(missingIds._tag).toBe("PullRequestUrlInvalidError");
-
-      const knownForgeNonPr = yield* Effect.flip(
-        harness.call("link_pull_request", {
-          url: "https://github.com/t3tools/t3code/issues/123",
-          repository: "t3tools/t3code",
-          number: 123,
-        }),
-      );
-      expect(knownForgeNonPr._tag).toBe("PullRequestUrlInvalidError");
-
-      const nonHttp = yield* Effect.flip(
-        harness.call("link_pull_request", {
-          url: "ssh://reviews.example.internal/r/123",
-          repository: "core/web",
-          number: 123,
-        }),
-      );
-      expect(nonHttp._tag).toBe("PullRequestUrlInvalidError");
-    }),
-  );
+      }),
+    );
+    expect(nonHttp._tag).toBe("PullRequestUrlInvalidError");
+  }),
+);
 
 it("keeps failure diagnostics as the cause rather than exposing them in the tool message", () => {
   const cause = new Error("database internals");

@@ -161,7 +161,10 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(rerunPassed.changes, []);
 
     const rerunFailed = evaluatePullRequestWatch(rerunPassed.next, failed, noRemarks);
-    assert.deepEqual(rerunFailed.changes.map((c) => c.kind), ["checks-failed"]);
+    assert.deepEqual(
+      rerunFailed.changes.map((c) => c.kind),
+      ["checks-failed"],
+    );
     assert.deepEqual(rerunFailed.next.passedChecks, []);
 
     const recovered = evaluatePullRequestWatch(rerunFailed.next, green, noRemarks);

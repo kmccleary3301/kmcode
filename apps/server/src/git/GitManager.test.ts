@@ -4326,7 +4326,9 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ),
       ).toBeNull();
       expect(
-        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl("https://dev.azure.com/Acme/ /My Repo"),
+        GitManager.parseRepositoryNameWithOwnerFromRemoteUrl(
+          "https://dev.azure.com/Acme/ /My Repo",
+        ),
       ).toBeNull();
     }),
   );

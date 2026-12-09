@@ -204,7 +204,9 @@ interface HarnessOptions {
   readonly createdUrl?: string | undefined;
   readonly stack?: PullRequestStack | null;
   readonly thread?: PullRequestTestThread;
-  readonly runAction?: (input: PullRequestActionInput) => Effect.Effect<void, PullRequestOperationError>;
+  readonly runAction?: (
+    input: PullRequestActionInput,
+  ) => Effect.Effect<void, PullRequestOperationError>;
   readonly summary?: () => Effect.Effect<PullRequestSummary, PullRequestOperationError>;
 }
 

@@ -363,7 +363,10 @@ function scopeFromRemoteUrl(remote: string) {
   }
 }
 
-function repositoryScopeArgs(repositoryInput: string, nameOption: "--repository" | "--name"): ReadonlyArray<string> {
+function repositoryScopeArgs(
+  repositoryInput: string,
+  nameOption: "--repository" | "--name",
+): ReadonlyArray<string> {
   const scope = scopeFromRemoteUrl(repositoryInput.trim());
   if (scope) {
     // scopeFromRemoteUrl rejects values starting with `@`, so none of these reads a file.

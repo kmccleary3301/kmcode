@@ -45,7 +45,8 @@ export function removeAgentCredits(message: string): string {
       email !== undefined &&
       (COPILOT_BOT_EMAIL.test(email) ||
         (AGENT_EMAILS.has(email) &&
-          (email !== "noreply@github.com" || /^github copilot$|^copilot$/i.test(author?.[1] ?? ""))));
+          (email !== "noreply@github.com" ||
+            /^github copilot$|^copilot$/i.test(author?.[1] ?? ""))));
     const footer = text.replace(
       /\[([^\]]+)\]\(https:\/\/(?:claude\.ai|www\.anthropic\.com|chatgpt\.com|openai\.com|cursor\.com|github\.com|opencode\.ai|x\.ai|antigravity\.google)(?:\/[^\s)]*)?\)/gi,
       "$1",

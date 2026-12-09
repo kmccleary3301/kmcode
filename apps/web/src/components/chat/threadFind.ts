@@ -1,7 +1,50 @@
-import type { OrchestrationV2SearchThreadInput, RunId } from "@t3tools/contracts";
+import type {
+  OrchestrationV2SearchThreadInput,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 
 export type ThreadFindStart = NonNullable<OrchestrationV2SearchThreadInput["start"]>;
 export type ThreadFindPositionReader = (query: string) => ThreadFindStart | undefined;
+
+export function buildThreadFindInput({
+  threadId,
+  query,
+  start,
+  offset,
+  skills,
+  serverSkills,
+  providerInstanceId,
+}: {
+  readonly threadId: ThreadId;
+  readonly query: string;
+  readonly start: ThreadFindStart | undefined;
+  readonly offset: number;
+  readonly skills: readonly {
+    readonly name: string;
+    readonly displayName?: string | undefined;
+  }[];
+  readonly serverSkills: boolean;
+  readonly providerInstanceId?: ProviderInstanceId | null | undefined;
+}): OrchestrationV2SearchThreadInput {
+  return {
+    threadId,
+    query,
+    ...(start ? { start } : {}),
+    ...(offset !== 0 ? { offset } : {}),
+    ...(serverSkills
+      ? providerInstanceId
+        ? { providerInstanceId }
+        : {}
+      : {
+          skills: skills.map(({ name, displayName }) => ({
+            name,
+            ...(displayName === undefined ? {} : { displayName }),
+          })),
+        }),
+  };
+}
 
 /** One occurrence of the query inside a searchable timeline entry. */
 export interface ThreadFindMatch {

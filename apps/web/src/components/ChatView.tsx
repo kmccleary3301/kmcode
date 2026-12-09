@@ -10533,7 +10533,12 @@ export default function ChatView(props: ChatViewProps) {
                       createdAt: activeThread.createdAt,
                     },
                   }
-                : {}),
+                : {
+                    existingThread: {
+                      projectId: activeProject.id,
+                      title: activeThread.title,
+                    },
+                  }),
               ...(baseBranchForWorktree
                 ? {
                     prepareWorktree: {
@@ -11982,6 +11987,8 @@ export default function ChatView(props: ChatViewProps) {
               enabled:
                 isServerThread && serverConfig?.threadFind === true && !paintOnlyDisplayedTimeline,
               progressive: serverConfig?.threadFindProgressive === true,
+              serverSkills: serverConfig?.threadFindServerSkills === true,
+              providerInstanceId: activeProviderStatus?.instanceId ?? null,
               skills: timelineSkills,
               content: serverProjection ?? undefined,
             }}

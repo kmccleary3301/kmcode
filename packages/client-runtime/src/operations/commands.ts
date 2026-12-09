@@ -12,6 +12,7 @@ import {
   type ModelSelection,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
+  type OrchestrationV2GetThreadProjectionInput,
   type PlanId,
   type ProjectId,
   type ProjectAddedFolders,
@@ -158,6 +159,14 @@ interface StartThreadBootstrap {
     readonly worktreePath: string | null;
     readonly createdAt: string;
   };
+  /**
+   * Avoids a round trip to fetch thread metadata when preparing a worktree for a loaded thread.
+   * Used only with an explicit `modelSelection`; otherwise the server's current one is read.
+   */
+  readonly existingThread?: {
+    readonly projectId: ProjectId;
+    readonly title: string;
+  };
   readonly prepareWorktree?: {
     /** V2 worktree launches always fail rather than falling back to the project checkout. */
     readonly requireWorktree?: boolean;
@@ -298,8 +307,14 @@ const dispatchMessage = Effect.fn("EnvironmentCommands.dispatchMessage")(functio
 const dispatch = (command: OrchestrationV2Command) =>
   request(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, command);
 
-const getProjection = (threadId: ThreadId) =>
-  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, { threadId });
+const getProjection = (
+  threadId: ThreadId,
+  options?: Omit<OrchestrationV2GetThreadProjectionInput, "threadId">,
+) =>
+  request(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, {
+    threadId,
+    ...options,
+  });
 
 const supportsServerResolvedCommandContext = Effect.fn(
   "EnvironmentCommands.supportsServerResolvedCommandContext",
@@ -670,11 +685,14 @@ export const startThreadTurn = Effect.fn("EnvironmentCommands.startThreadTurn")(
     attachments,
   );
   const bootstrap = input.bootstrap?.createThread;
+  const existingThread = input.bootstrap?.existingThread;
   const prepareWorktree = input.bootstrap?.prepareWorktree;
   if (bootstrap !== undefined || prepareWorktree !== undefined) {
-    const existingProjection =
-      bootstrap === undefined ? yield* getProjection(input.threadId) : null;
-    const thread = bootstrap ?? existingProjection!.thread;
+    const thread =
+      bootstrap ??
+      (existingThread !== undefined && input.modelSelection !== undefined
+        ? { ...existingThread, modelSelection: input.modelSelection }
+        : (yield* getProjection(input.threadId, { fields: [] })).thread);
     const workspaceStrategy =
       prepareWorktree !== undefined
         ? {
@@ -813,7 +831,9 @@ export const interruptThreadTurn = Effect.fn("EnvironmentCommands.interruptThrea
 ) {
   let runId = input.runId ?? (input.turnId as RunId | undefined);
   if (runId === undefined) {
-    const projection = yield* getProjection(input.threadId);
+    const projection = yield* getProjection(input.threadId, {
+      fields: ["runs", "providerThreads", "turnItems"],
+    });
     runId = projection.runs.findLast(
       (run) =>
         run.status === "preparing" ||
@@ -917,7 +937,10 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
         checkpointId: CheckpointId.make(input.checkpointId),
       });
     }
-    const projection = yield* getProjection(input.threadId);
+    const projection = yield* getProjection(input.threadId, {
+      fields: ["checkpoints", "checkpointScopes"],
+      omitCheckpointFiles: true,
+    });
     const checkpoint =
       projection.checkpoints.find(
         (candidate) => candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
@@ -956,7 +979,9 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
 export const stopThreadSession = Effect.fn("EnvironmentCommands.stopThreadSession")(function* (
   input: StopThreadSessionInput,
 ) {
-  const projection = yield* getProjection(input.threadId);
+  const projection = yield* getProjection(input.threadId, {
+    fields: ["providerSessions"],
+  });
   const commandId = yield* allocateCommandId(input);
   let result = { sequence: 0 };
   for (const session of projection.providerSessions) {

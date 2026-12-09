@@ -1,13 +1,32 @@
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointId,
+  CheckpointRef,
+  CheckpointScopeId,
+  MessageId,
+  NodeId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ProviderSessionId,
+  RunId,
   ThreadId,
+  TurnItemId,
+  type OrchestrationV2AppThread,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointScope,
+  type OrchestrationV2ProviderSession,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2ThreadProjection,
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProvider,
 } from "@t3tools/contracts";
 import type { OrchestrationV2ThreadLiveItem } from "@t3tools/contracts";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -34,6 +53,8 @@ import {
   withConfigDeltas,
   withLateEditorConfig,
   subscribeOrchestrationV2Thread,
+  getThreadProjectionForWs,
+  resolveSearchThreadInputForWs,
   subscribeOrchestrationV2ThreadLive,
 } from "./ws.ts";
 
@@ -396,11 +417,12 @@ it.effect("emits checkStampsUpdated for checkedAt-only provider polls", () =>
       checkedAt: "2026-04-10T00:05:00.000Z",
     };
 
-    const events = yield* Stream.make<ServerConfigStreamEvent>({
+    const event: ServerConfigStreamEvent = {
       version: 1,
       type: "providerStatuses",
       payload: { providers: [polledProvider] },
-    }).pipe(
+    };
+    const events = yield* Stream.make(event).pipe(
       withConfigDeltas([initialProvider], {
         providerStatusDeltas: true,
         checkStampDeltas: true,
@@ -413,8 +435,611 @@ it.effect("emits checkStampsUpdated for checkedAt-only provider polls", () =>
       version: 1,
       type: "checkStampsUpdated",
       payload: {
-        providers: [{ instanceId: "codex", checkedAt: "2026-04-10T00:05:00.000Z" }],
+        providers: [
+          { instanceId: ProviderInstanceId.make("codex"), checkedAt: "2026-04-10T00:05:00.000Z" },
+        ],
       },
     });
   }),
+);
+
+it.effect(
+  "getThreadProjectionForWs serves targeted slices without materializing full snapshots and keeps full legacy reads working",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-05T00:00:00.000Z");
+      const threadId = ThreadId.make("thread-targeted-projection");
+      const projectId = ProjectId.make("project-targeted-projection");
+      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+      const thread: OrchestrationV2AppThread = {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId,
+        title: "Targeted",
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "claude-sonnet-4-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+      };
+      const session: OrchestrationV2ProviderSession = {
+        id: ProviderSessionId.make("session-targeted"),
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId,
+        status: "ready",
+        cwd: "/workspace/targeted",
+        model: "claude-sonnet-4-5",
+        capabilities: {
+          sessions: {
+            supportsMultipleProviderThreadsPerSession: false,
+            supportsModelSwitchInSession: false,
+            supportsProviderSwitchingViaHandoff: false,
+            supportsRuntimeModeSwitchInSession: false,
+            pendingRequestsSurviveRestart: false,
+          },
+          threads: {
+            canCreateEmptyThread: false,
+            canReadThreadSnapshot: false,
+            canRollbackThread: false,
+            canForkThread: false,
+            canForkFromTurn: false,
+            canForkFromSubagentThread: false,
+            exposesNativeThreadId: false,
+          },
+          turns: {
+            exposesNativeTurnId: false,
+            emitsTurnStarted: false,
+            emitsTurnCompleted: false,
+            supportsInterrupt: false,
+            supportsActiveSteering: false,
+            supportsSteeringByInterruptRestart: false,
+            supportsQueuedMessages: false,
+            terminalStatusQuality: "none",
+          },
+          streaming: {
+            streamsAssistantText: false,
+            streamsReasoning: false,
+            streamsToolOutput: false,
+            streamsPlanText: false,
+            emitsMessageCompleted: false,
+          },
+          tools: {
+            exposesToolItemIds: false,
+            emitsToolStarted: false,
+            emitsToolCompleted: false,
+            emitsToolOutput: false,
+            supportsMcpTools: false,
+            supportsDynamicToolCallbacks: false,
+          },
+          approvals: {
+            supportsCommandApproval: false,
+            supportsFileReadApproval: false,
+            supportsFileChangeApproval: false,
+            supportsApplyPatchApproval: false,
+            approvalsHaveNativeRequestIds: false,
+            approvalCallbacksAreLiveOnly: false,
+            approvalsCanOriginateFromSubagents: false,
+          },
+          planning: {
+            emitsPlanUpdated: false,
+            emitsTodoList: false,
+            emitsProposedPlan: false,
+            supportsStructuredQuestions: false,
+            planDeltasHaveItemIds: false,
+          },
+          subagents: {
+            supportsSubagents: false,
+            exposesSubagentThreadIds: false,
+            emitsSubagentLifecycle: false,
+            canWaitForSubagents: false,
+            canCloseSubagents: false,
+            canForkSubagentThread: false,
+          },
+          context: {
+            acceptsSystemContext: false,
+            acceptsDeveloperContext: false,
+            acceptsSyntheticUserContext: false,
+            canGenerateSummaries: false,
+            canConsumeHandoffSummaries: false,
+            supportsDeltaHandoff: false,
+            supportsFullThreadHandoff: false,
+            maxRecommendedHandoffChars: null,
+          },
+          checkpointing: {
+            appCanCheckpointFilesystem: false,
+            supportsNestedCheckpointScopes: false,
+            providerCanRollbackConversation: false,
+            providerRollbackReturnsSnapshot: false,
+            providerCanReadConversationSnapshot: false,
+          },
+          identity: {
+            nativeThreadIds: "none",
+            nativeTurnIds: "none",
+            nativeItemIds: "none",
+            nativeRequestIds: "none",
+          },
+          runtimePolicy: { enforcement: "client-boundary" },
+        },
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      };
+      const subagentA: OrchestrationV2Subagent = {
+        id: NodeId.make("subagent-a"),
+        threadId,
+        runId: RunId.make("run-a"),
+        parentNodeId: NodeId.make("node-root"),
+        origin: "provider_native",
+        createdBy: "agent",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Task A",
+        title: null,
+        model: null,
+        result: null,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      };
+      const subagentB: OrchestrationV2Subagent = {
+        ...subagentA,
+        id: NodeId.make("subagent-b"),
+        prompt: "Task B",
+      };
+      const scope: OrchestrationV2CheckpointScope = {
+        id: CheckpointScopeId.make("scope-1"),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        parentScopeId: null,
+        providerThreadId: null,
+        kind: "root_run",
+        ordinalWithinParent: 0,
+        advancesAppRunCount: true,
+        cwd: "/workspace/targeted",
+        createdAt: now,
+      };
+      const checkpoint: OrchestrationV2Checkpoint = {
+        id: CheckpointId.make("checkpoint-1"),
+        threadId,
+        scopeId: scope.id,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        parentCheckpointId: null,
+        ordinalWithinScope: 1,
+        appRunOrdinal: 1,
+        ref: CheckpointRef.make("refs/t3/1"),
+        status: "ready",
+        files: [{ path: "src/index.ts", kind: "modified", additions: 10, deletions: 2 }],
+        capturedAt: now,
+      };
+      const messageId = MessageId.make("msg-1");
+      const userTurnItem = {
+        createdBy: "user",
+        creationSource: "web",
+        id: TurnItemId.make("item-msg-1"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "user_message",
+        messageId,
+        inputIntent: "turn_start",
+        text: "Heavy history message",
+        attachments: [],
+      } as const;
+      const checkpointTurnItem = {
+        createdBy: "system",
+        creationSource: "server",
+        id: TurnItemId.make("item-checkpoint-1"),
+        threadId,
+        runId: null,
+        nodeId: NodeId.make("node-root"),
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "checkpoint",
+        checkpointId: checkpoint.id,
+        scopeId: scope.id,
+        files: checkpoint.files,
+      } as const;
+      const fullProjection: OrchestrationV2ThreadProjection = {
+        thread,
+        runs: [],
+        attempts: [],
+        nodes: [],
+        subagents: [subagentA, subagentB],
+        providerSessions: [session],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [
+          {
+            createdBy: "user",
+            creationSource: "web",
+            id: messageId,
+            threadId,
+            runId: null,
+            nodeId: null,
+            role: "user",
+            text: "Heavy history message",
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+        plans: [],
+        turnItems: [userTurnItem, checkpointTurnItem],
+        checkpointScopes: [scope],
+        checkpoints: [checkpoint],
+        contextHandoffs: [],
+        contextTransfers: [],
+        visibleTurnItems: [
+          {
+            position: 0,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: userTurnItem.id,
+            item: userTurnItem,
+          },
+          {
+            position: 1,
+            visibility: "local",
+            sourceThreadId: threadId,
+            sourceItemId: checkpointTurnItem.id,
+            item: checkpointTurnItem,
+          },
+        ],
+        updatedAt: now,
+      };
+      const recordCalls: Array<{
+        readonly fields: ReadonlyArray<string>;
+        readonly filter: unknown;
+      }> = [];
+      let snapshotWindowCalls = 0;
+      const deletedThreadId = ThreadId.make("thread-targeted-deleted");
+
+      const threadManagement: Pick<
+        ThreadManagement.ThreadManagementService["Service"],
+        "getThreadRecords" | "getThreadSnapshotWindow"
+      > = {
+        getThreadRecords: ((requestedThreadId, fields, filter) =>
+          Effect.sync(() => {
+            recordCalls.push({ fields, filter });
+            return (
+              requestedThreadId === deletedThreadId
+                ? {
+                    ...fullProjection,
+                    thread: { ...thread, id: deletedThreadId, deletedAt: now },
+                  }
+                : fullProjection
+            ) as never;
+          })) as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
+        getThreadSnapshotWindow: () =>
+          Effect.sync(() => {
+            snapshotWindowCalls += 1;
+            return {
+              schemaVersion: 1,
+              snapshotSequence: 1,
+              projection: fullProjection,
+              historyCursor: null,
+              hasMoreHistory: false,
+              latestLocalTurnOrdinal: null,
+            };
+          }),
+      };
+
+      const sessionsOnly = yield* getThreadProjectionForWs(
+        { threadId, fields: ["providerSessions"] },
+        threadManagement,
+      );
+      assert.deepEqual(
+        sessionsOnly.providerSessions.map((entry) => entry.id),
+        [session.id],
+      );
+      assert.deepEqual(sessionsOnly.messages, []);
+      assert.deepEqual(sessionsOnly.checkpoints, []);
+
+      const singleSubagent = yield* getThreadProjectionForWs(
+        { threadId, fields: ["subagents"], subagentId: subagentB.id },
+        threadManagement,
+      );
+      assert.deepEqual(
+        singleSubagent.subagents.map((entry) => entry.id),
+        [subagentB.id],
+      );
+      assert.deepEqual(singleSubagent.providerSessions, []);
+
+      const expectedFilesTotal = { count: 1, additions: 10, deletions: 2 };
+      const checkpointsLight = yield* getThreadProjectionForWs(
+        { threadId, fields: ["checkpoints", "checkpointScopes"], omitCheckpointFiles: true },
+        threadManagement,
+      );
+      assert.deepEqual(
+        checkpointsLight.checkpoints.map((entry) => [entry.id, entry.files, entry.filesTotal]),
+        [[checkpoint.id, [], expectedFilesTotal]],
+      );
+      assert.deepEqual(
+        checkpointsLight.checkpointScopes.map((entry) => entry.id),
+        [scope.id],
+      );
+      assert.equal(snapshotWindowCalls, 0);
+      assert.deepEqual(recordCalls, [
+        { fields: ["providerSessions"], filter: undefined },
+        { fields: ["subagents"], filter: { subagentIds: [subagentB.id] } },
+        { fields: ["checkpoints", "checkpointScopes"], filter: undefined },
+      ]);
+
+      const deletedError = yield* getThreadProjectionForWs(
+        { threadId: deletedThreadId, fields: [] },
+        threadManagement,
+      ).pipe(Effect.flip);
+      assert.strictEqual(deletedError._tag, "OrchestrationV2GetThreadProjectionError");
+
+      const transcriptSlice = yield* getThreadProjectionForWs(
+        { threadId, fields: ["runs", "providerThreads", "turnItems"], omitCheckpointFiles: true },
+        threadManagement,
+      );
+      assert.equal(snapshotWindowCalls, 1);
+      assert.deepEqual(transcriptSlice.messages, []);
+      assert.deepEqual(transcriptSlice.checkpoints, []);
+      assert.deepEqual(transcriptSlice.providerSessions, []);
+      const slicedCheckpointItem = transcriptSlice.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      assert.deepEqual(slicedCheckpointItem?.files, []);
+      assert.deepEqual(slicedCheckpointItem?.filesTotal, expectedFilesTotal);
+
+      const legacyFull = yield* getThreadProjectionForWs({ threadId }, threadManagement);
+      assert.equal(snapshotWindowCalls, 2);
+      assert.equal(legacyFull.messages.length, 1);
+      const legacyFullCheckpointItem = legacyFull.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      const legacyFullVisibleCheckpointItem = legacyFull.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyFull.checkpoints[0]?.files.length,
+          legacyFullCheckpointItem?.files.length,
+          legacyFullVisibleCheckpointItem?.type === "checkpoint"
+            ? legacyFullVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [1, 1, 1],
+      );
+
+      const legacyWithoutCheckpointFiles = yield* getThreadProjectionForWs(
+        { threadId, omitCheckpointFiles: true },
+        threadManagement,
+      );
+      assert.equal(snapshotWindowCalls, 3);
+      assert.equal(legacyWithoutCheckpointFiles.messages.length, 1);
+      const omittedTurnCheckpointItem = legacyWithoutCheckpointFiles.turnItems.find(
+        (item) => item.type === "checkpoint",
+      );
+      const omittedVisibleCheckpointItem = legacyWithoutCheckpointFiles.visibleTurnItems.find(
+        (row) => row.item.type === "checkpoint",
+      )?.item;
+      assert.deepEqual(
+        [
+          legacyWithoutCheckpointFiles.checkpoints[0]?.files.length,
+          omittedTurnCheckpointItem?.files.length,
+          omittedVisibleCheckpointItem?.type === "checkpoint"
+            ? omittedVisibleCheckpointItem.files.length
+            : -1,
+        ],
+        [0, 0, 0],
+      );
+      assert.deepEqual(legacyWithoutCheckpointFiles.checkpoints[0]?.filesTotal, expectedFilesTotal);
+      assert.deepEqual(omittedTurnCheckpointItem?.filesTotal, expectedFilesTotal);
+      assert.strictEqual(omittedVisibleCheckpointItem?.type, "checkpoint");
+      if (omittedVisibleCheckpointItem?.type === "checkpoint") {
+        assert.deepEqual(omittedVisibleCheckpointItem.filesTotal, expectedFilesTotal);
+      }
+    }),
+);
+
+it.effect(
+  "resolveSearchThreadInputForWs resolves skills from ProviderRegistry when omitted and preserves explicit client skills",
+  () =>
+    Effect.gen(function* () {
+      const now = DateTime.makeUnsafe("2026-11-05T00:00:00.000Z");
+      const threadId = ThreadId.make("thread-search-skills");
+      const projectId = ProjectId.make("project-search-skills");
+      const defaultProviderId = ProviderInstanceId.make("claudeAgent");
+      const overrideProviderId = ProviderInstanceId.make("codex");
+      let worktreePath: string | null = "/workspace/worktree-a";
+      const providers: ReadonlyArray<ServerProvider> = [
+        {
+          instanceId: defaultProviderId,
+          driver: ProviderDriverKind.make("claudeAgent"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "global-skill",
+              displayName: "Global Skill",
+              path: "/skills/global/SKILL.md",
+              enabled: true,
+            },
+          ],
+          workspaceSnapshots: [
+            {
+              cwd: "/workspace/worktree-a",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "worktree-skill",
+                  displayName: "Worktree Skill",
+                  path: "/workspace/worktree-a/.agents/skills/worktree-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+            {
+              cwd: "/workspace/project-root",
+              checkedAt: "2026-11-05T00:00:00.000Z",
+              slashCommands: [],
+              skills: [
+                {
+                  name: "project-skill",
+                  displayName: "Project Skill",
+                  path: "/workspace/project-root/.agents/skills/project-skill/SKILL.md",
+                  enabled: true,
+                },
+              ],
+            },
+          ],
+        },
+        {
+          instanceId: overrideProviderId,
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          installed: true,
+          version: "1.0.0",
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-11-05T00:00:00.000Z",
+          models: [],
+          slashCommands: [],
+          skills: [
+            {
+              name: "codex-skill",
+              displayName: "Codex Skill",
+              path: "/skills/codex/SKILL.md",
+              enabled: true,
+            },
+          ],
+        },
+      ];
+      const deps = {
+        providerRegistry: { getProviders: Effect.succeed(providers) },
+        projectService: {
+          getById: (id: ProjectId) =>
+            Effect.succeed(
+              Option.some({
+                id,
+                title: "Search",
+                workspaceRoot: "/workspace/project-root",
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-11-05T00:00:00.000Z",
+                updatedAt: "2026-11-05T00:00:00.000Z",
+                deletedAt: null,
+              }),
+            ),
+        },
+        threadManagement: {
+          getThreadRecords: (() =>
+            Effect.succeed({
+              thread: {
+                createdBy: "user",
+                creationSource: "web",
+                id: threadId,
+                projectId,
+                title: "Search",
+                providerInstanceId: defaultProviderId,
+                modelSelection: { instanceId: defaultProviderId, model: "claude-sonnet-4-5" },
+                runtimeMode: "full-access",
+                interactionMode: "default",
+                branch: null,
+                worktreePath,
+                activeProviderThreadId: null,
+                lineage: {
+                  parentThreadId: null,
+                  relationshipToParent: null,
+                  rootThreadId: threadId,
+                },
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+                archivedAt: null,
+                deletedAt: null,
+                settledOverride: null,
+                settledAt: null,
+                lastVisitedAt: null,
+              },
+            } as never)) as ThreadManagement.ThreadManagementService["Service"]["getThreadRecords"],
+        },
+      };
+
+      const worktreeResolved = yield* resolveSearchThreadInputForWs(
+        { threadId, query: "Worktree Skill" },
+        deps,
+      );
+      worktreePath = null;
+      const projectResolved = yield* resolveSearchThreadInputForWs(
+        { threadId, query: "Project Skill" },
+        deps,
+      );
+      const overrideResolved = yield* resolveSearchThreadInputForWs(
+        { threadId, providerInstanceId: overrideProviderId, query: "Codex Skill" },
+        deps,
+      );
+      const legacyResolved = yield* resolveSearchThreadInputForWs(
+        {
+          threadId,
+          query: "Legacy",
+          skills: [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        },
+        deps,
+      );
+
+      assert.deepEqual(
+        [
+          worktreeResolved.skills,
+          projectResolved.skills,
+          overrideResolved.skills,
+          legacyResolved.skills,
+        ],
+        [
+          [{ name: "worktree-skill", displayName: "Worktree Skill" }],
+          [{ name: "project-skill", displayName: "Project Skill" }],
+          [{ name: "codex-skill", displayName: "Codex Skill" }],
+          [{ name: "legacy-skill", displayName: "Legacy Skill" }],
+        ],
+      );
+    }),
 );

@@ -429,7 +429,12 @@ export function compactProviderModelCapabilities<T extends ProviderWithModelCata
     const next = models.map((model) => {
       const capabilities = model.capabilities;
       const descriptors = capabilities?.optionDescriptors;
-      if (capabilities === null || capabilities === undefined || descriptors === undefined || descriptors.length === 0) {
+      if (
+        capabilities === null ||
+        capabilities === undefined ||
+        descriptors === undefined ||
+        descriptors.length === 0
+      ) {
         return model;
       }
       const profileId = profileIdByKey.get(JSON.stringify(descriptors));
@@ -1062,6 +1067,8 @@ export const ServerConfig = Schema.Struct({
   threadFind: Schema.optionalKey(Schema.Boolean),
   /** Whether in-thread search streams its first result before counting completes. */
   threadFindProgressive: Schema.optionalKey(Schema.Boolean),
+  /** Server resolves skill labels from its provider catalog when `searchThread` omits `skills`. */
+  threadFindServerSkills: Schema.optionalKey(Schema.Boolean),
   /** Whether thread reads accept the reasoningMessages opt-in. */
   reasoningMessages: Schema.optionalKey(Schema.Boolean),
   /**

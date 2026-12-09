@@ -60,6 +60,7 @@ async function key(label: string, key: string, shiftKey = false) {
 
 function pointer(clientX: number, clientY = 0, pointerId = 1) {
   return {
+    preventDefault: vi.fn(),
     button: 0,
     clientX,
     clientY,

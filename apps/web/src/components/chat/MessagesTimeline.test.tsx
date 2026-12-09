@@ -2129,6 +2129,7 @@ describe("MessagesTimeline", () => {
     const makeLiveThread = (status: "completed" | "running") => ({
       environmentId: ACTIVE_THREAD_ENVIRONMENT_ID,
       projection: {
+        thread: { pinnedLinks: [] },
         subagents: [
           {
             id: "child-agent-1",
@@ -2280,7 +2281,10 @@ describe("MessagesTimeline", () => {
     };
     const makeLiveThread = (subagents: ReadonlyArray<LiveSubagent>) => ({
       environmentId: ACTIVE_THREAD_ENVIRONMENT_ID,
-      projection: { subagents },
+      projection: {
+        thread: { pinnedLinks: [] },
+        subagents,
+      },
     });
     const liveThreadAtom = Atom.make(makeLiveThread([]));
     const threadAtomSpy = vi

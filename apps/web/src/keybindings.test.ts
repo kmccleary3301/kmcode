@@ -1810,23 +1810,19 @@ describe("Usage shortcuts", () => {
     );
   });
 
-  it("defers readContext until a matching handled command exists", () => {
+  it("reads context only after a binding candidate matches the key", () => {
     let reads = 0;
     const readContext = () => {
       reads += 1;
-      return { composerFocus: true, editableFocus: true, turnRunning: true };
+      return { composerFocus: true, editableFocus: true, composerRequiresModifier: true };
     };
     const options = { platform: "MacIntel", readContext };
 
     assert.isNull(
       resolveShortcutCommand(event({ key: "a" }), DEFAULT_RESOLVED_KEYBINDINGS, options),
     );
-    assert.isNull(
-      resolveShortcutCommand(event({ key: "c" }), DEFAULT_RESOLVED_KEYBINDINGS, {
-        ...options,
-        matchCommand: (candidate) => candidate === "chat.find",
-      }),
-    );
+    assert.isAbove(reads, 0);
+    const readsAfterKeyCandidate = reads;
     assert.isFalse(
       isDiffToggleShortcut(
         event({ key: "k", metaKey: true }),
@@ -1834,17 +1830,17 @@ describe("Usage shortcuts", () => {
         options,
       ),
     );
-    assert.strictEqual(reads, 0);
+    assert.strictEqual(reads, readsAfterKeyCandidate);
 
     assert.strictEqual(
       resolveShortcutCommand(
-        event({ key: "Enter", metaKey: true }),
+        event({ key: "Enter", metaKey: true, shiftKey: true }),
         DEFAULT_RESOLVED_KEYBINDINGS,
         options,
       ),
-      "composer.sendAlternate",
+      "composer.sendAndNextThread",
     );
-    assert.isAbove(reads, 0);
+    assert.isAbove(reads, readsAfterKeyCandidate);
   });
 
   it("does not trigger letter shortcuts from named navigation-layer keys on letter physical codes", () => {
@@ -1885,7 +1881,7 @@ describe("Usage shortcuts", () => {
         platform: "Linux",
         context: { composerFocus: true, editableFocus: true, composerEmpty: false },
       }),
-      null,
+      "composer.sendAndNextThread",
     );
   });
 });

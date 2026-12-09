@@ -204,7 +204,7 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   {
     key: "mod+enter",
     command: "composer.sendAndNextThread",
-    when: "composerFocus && !draftThreadRoute && !turnRunning",
+    when: "composerFocus && !draftThreadRoute && !turnRunning && !composerEmpty",
   },
   { key: "mod+n", command: "chat.new", when: "!terminalFocus" },
   { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },

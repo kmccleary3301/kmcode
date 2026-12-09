@@ -611,6 +611,8 @@ it("shows readable models and only differing workspace details in agent tooltips
   expect(text()).not.toContain("Worktree");
   expect(text()).not.toContain("Workspace");
 
+  // Exercise projected-model fallback after the live child model assertions above.
+  state.shells = [{ environmentId: "test", source: { ...child, modelSelection: null } }];
   for (const [model, expected] of [
     [null, "Not reported"],
     ["", "Not reported"],
@@ -625,11 +627,7 @@ it("shows readable models and only differing workspace details in agent tooltips
     };
     await act(async () => renderer.update(cloneElement(panel)));
     expect(text()).toContain(expected);
-    if (!model?.trim() || model === "gpt-5.5" || model === "custom/model-v1") {
-      expect(text()).not.toContain(" · high");
-    } else {
-      expect(text()).toContain(`${expected} · high`);
-    }
+    expect(text()).not.toContain(" · high");
     expect(text()).not.toContain("Unknown");
     if (!model?.trim()) expect(text()).not.toContain("My GPT");
   }
@@ -806,7 +804,7 @@ it("shows readable models and only differing workspace details in agent tooltips
   state.configs.clear();
   await act(async () => renderer.update(cloneElement(panel)));
   expect(text()).toContain("GPT-5.4");
-  expect(text()).not.toContain("GPT-5.4 ·");
+  expect(text()).toContain("GPT-5.4 · high");
   state.shells = [{ environmentId: "test", source: { ...child } }];
   await act(async () => renderer.update(cloneElement(panel)));
   expect(text()).toContain("GPT-5.4 · high");

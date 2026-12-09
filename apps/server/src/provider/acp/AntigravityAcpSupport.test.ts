@@ -41,13 +41,34 @@ function makeModelRuntime(
   failure?: EffectAcpErrors.AcpError,
 ) {
   const selections: string[] = [];
+  const unlistedSelections: Array<{
+    readonly configId: string;
+    readonly value: string | boolean;
+    readonly allowUnlistedValue?: boolean;
+  }> = [];
   const setModel = Effect.fn("AntigravityAcpSupportTest.setModel")(function* (model: string) {
     if (failure) return yield* failure;
     selections.push(model);
   });
+  const setConfigOption = Effect.fn("AntigravityAcpSupportTest.setConfigOption")(function* (
+    configId: string,
+    value: string | boolean,
+    options?: { readonly allowUnlistedValue?: boolean },
+  ) {
+    if (failure) return yield* failure;
+    unlistedSelections.push({
+      configId,
+      value,
+      ...(options?.allowUnlistedValue === undefined
+        ? {}
+        : { allowUnlistedValue: options.allowUnlistedValue }),
+    });
+    return { configOptions };
+  });
   return {
-    runtime: { getConfigOptions: Effect.succeed(configOptions), setModel },
+    runtime: { getConfigOptions: Effect.succeed(configOptions), setModel, setConfigOption },
     selections,
+    unlistedSelections,
   };
 }
 
@@ -193,7 +214,36 @@ describe("applyAntigravityAcpModelSelection", () => {
       });
       expect(fallback).toBe("gemini-default");
       expect(otherSelections).toEqual([]);
+
+      // A runtime 1.3 ID also sets a thinking level, so the alias selects its listed family.
+      const { runtime: legacy, selections: legacySelections } = makeModelRuntime();
+      const family = yield* applyAntigravityAcpModelSelection({
+        runtime: legacy,
+        model: ANTIGRAVITY_DEFAULT_MODEL,
+        defaultModel: "gemini-saved-high",
+        mapError: (cause) => cause,
+      });
+      expect(family).toBe("gemini-saved");
+      expect(legacySelections).toEqual(["gemini-saved"]);
     }),
+  );
+
+  it.effect(
+    "passes a saved runtime 1.3 model ID through allowUnlistedValue and returns its family",
+    () =>
+      Effect.gen(function* () {
+        const { runtime, selections, unlistedSelections } = makeModelRuntime();
+        const model = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-saved-high",
+          mapError: (cause) => cause,
+        });
+        expect(model).toBe("gemini-saved");
+        expect(selections).toEqual([]);
+        expect(unlistedSelections).toEqual([
+          { configId: "model", value: "gemini-saved-high", allowUnlistedValue: true },
+        ]);
+      }),
   );
 
   it.effect.each(["gemini-removed", "Gemini saved", "gemini-saved[reasoning=high]"])(

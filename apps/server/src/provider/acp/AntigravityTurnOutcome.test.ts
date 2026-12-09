@@ -25,6 +25,28 @@ const errorPayload = (error: string) =>
 const QUOTA_ERROR = errorPayload(
   "Error 429, Message: Quota exhausted for test model., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:42s] map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:googleapis.com metadata:map[quotaResetDelay:3600s quotaResetTimeStamp:soon] reason:QUOTA_EXHAUSTED]]",
 );
+const jsonQuotaError = (metadata: Record<string, string>, compact: boolean) => {
+  const response = {
+    error: {
+      code: 429,
+      details: [
+        {
+          "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+          domain: "cloudcode-pa.googleapis.com",
+          metadata,
+          reason: "QUOTA_EXHAUSTED",
+        },
+        { "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay: "42s" },
+      ],
+      message: "Quota exhausted for test model.",
+      status: "RESOURCE_EXHAUSTED",
+    },
+  };
+  const body = compact ? JSON.stringify(response) : JSON.stringify(response, null, 2);
+  return errorPayload(
+    `RESOURCE_EXHAUSTED (code 429): Quota exhausted for test model.\u001aHTTP 429 Too Many Requests\n\n${body}\n`,
+  );
+};
 const RATE_LIMIT_ERROR = errorPayload(
   "Error 429, Message: Resource has been exhausted (e.g. check quota)., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com reason:RATE_LIMIT_EXCEEDED] map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:42s]]",
 );
@@ -95,6 +117,42 @@ describe("watchAntigravityPromptOutcome", () => {
           resetAt: "1970-01-01T01:00:00.000Z",
         },
       );
+      for (const compact of [false, true]) {
+        assert.deepEqual(
+          yield* turn([
+            [USER_INPUT, input],
+            [
+              ERROR_MESSAGE,
+              jsonQuotaError(
+                { quotaResetDelay: "3600s", quotaResetTimeStamp: "2026-11-09T01:05:00Z" },
+                compact,
+              ),
+            ],
+          ]),
+          {
+            class: "usage_limit",
+            message: "You have reached your Antigravity quota for this period.",
+            code: "RESOURCE_EXHAUSTED",
+            retryable: true,
+            resetAt: "2026-11-09T01:05:00.000Z",
+          },
+        );
+        // The quota reset delay outranks the retry delay here too.
+        assert.equal(
+          (yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, jsonQuotaError({ quotaResetDelay: "3600s" }, compact)],
+          ]))?.resetAt,
+          "1970-01-01T01:00:00.000Z",
+        );
+        assert.equal(
+          (yield* turn([
+            [USER_INPUT, input],
+            [ERROR_MESSAGE, jsonQuotaError({}, compact)],
+          ]))?.resetAt,
+          "1970-01-01T00:00:42.000Z",
+        );
+      }
       assert.isUndefined(
         yield* turn(
           [

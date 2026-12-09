@@ -694,10 +694,12 @@ export const layer: Layer.Layer<
                   input.providerInstanceId,
                 );
                 if (instance?.snapshot.refreshUsage !== undefined) {
-                  yield* instance.snapshot.refreshUsage.pipe(
-                    Effect.ignoreCause({ log: true }),
-                    Effect.forkIn(scope, { startImmediately: true }),
-                  );
+                  yield* instance.snapshot
+                    .refreshUsage()
+                    .pipe(
+                      Effect.ignoreCause({ log: true }),
+                      Effect.forkIn(scope, { startImmediately: true }),
+                    );
                 }
               }
               if (input.event.type !== "provider_turn.updated") return;

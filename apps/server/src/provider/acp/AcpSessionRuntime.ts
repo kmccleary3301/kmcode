@@ -148,6 +148,8 @@ export interface AcpSessionRuntimeOptions {
     result: EffectAcpSchema.InitializeResponse,
   ) => Effect.Effect<void, never>;
   readonly acpMcpServers?: ReadonlyArray<EffectAcpSchema.McpServer>;
+  /** Only for dedicated first-party flavors whose agent takes HTTP MCP servers without advertising them. */
+  readonly acceptsUnadvertisedHttpMcp?: boolean;
   readonly requestLogger?: (event: AcpSessionRequestLogEvent) => Effect.Effect<void, never>;
   readonly protocolLogging?: {
     readonly logIncoming?: boolean;
@@ -1309,6 +1311,7 @@ export class AcpSessionRuntime extends Context.Service<
     readonly setConfigOption: (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ) => Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError>;
     /**
      * Selects the base model through the negotiated model configuration option.
@@ -1928,6 +1931,7 @@ export const make = (
     const validateConfigOptionValue = (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ): Effect.Effect<void, EffectAcpErrors.AcpError> =>
       Effect.gen(function* () {
         const configOption = findSessionConfigOption(yield* Ref.get(configOptionsRef), configId);
@@ -1958,6 +1962,9 @@ export const make = (
               receivedValue: value,
             },
           });
+        }
+        if (options?.allowUnlistedValue === true) {
+          return;
         }
         const allowedValues = collectSessionConfigOptionValues(configOption);
         if (allowedValues.includes(value)) {
@@ -2130,8 +2137,9 @@ export const make = (
     const setConfigOption = (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ): Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError> =>
-      validateConfigOptionValue(configId, value).pipe(
+      validateConfigOptionValue(configId, value, options).pipe(
         Effect.flatMap(() => getStartedState),
         Effect.flatMap((started) =>
           Ref.get(configOptionsRef).pipe(
@@ -2220,13 +2228,16 @@ export const make = (
       activationOptions?: AcpSessionActivationOptions,
     ): ReadonlyArray<EffectAcpSchema.McpServer> => {
       const acpServers = activationOptions?.acpMcpServers ?? options.acpMcpServers ?? [];
-      if (
-        initializeResult.agentCapabilities?.mcpCapabilities?.acp === true &&
-        acpServers.length > 0
-      ) {
-        return acpServers;
-      }
-      return activationOptions?.mcpServers ?? options.mcpServers ?? [];
+      const mcpCapabilities = initializeResult.agentCapabilities?.mcpCapabilities;
+      const selected =
+        mcpCapabilities?.acp === true && acpServers.length > 0
+          ? acpServers
+          : (activationOptions?.mcpServers ?? options.mcpServers ?? []);
+      // Stdio is the only transport every agent must accept; an agent that
+      // does not advertise http rejects the whole session over one entry.
+      return mcpCapabilities?.http === true || options.acceptsUnadvertisedHttpMcp === true
+        ? selected
+        : selected.filter((server) => !("type" in server) || server.type !== "http");
     };
 
     const sessionSetupFields = (initializeResult: EffectAcpSchema.InitializeResponse) => {

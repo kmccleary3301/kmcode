@@ -30,6 +30,7 @@ type AntigravityTextRuntime = Pick<
   | "setMode"
   | "getConfigOptions"
   | "getEvents"
+  | "setConfigOption"
   | "setModel"
   | "prompt"
   | "cancel"

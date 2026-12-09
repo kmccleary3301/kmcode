@@ -35,7 +35,7 @@ import antigravityInitialize from "../../../../packages/effect-acp/test/fixtures
 const serverContents = "antigravity runtime\n";
 const harnessContents = "local harness\n";
 const previousReleaseId = "1".repeat(64);
-const previousVersion = "1.3.0";
+const previousVersion = "1.5.1";
 const withdrawnStatuses: ReadonlyArray<"broken" | "unsupported"> = ["broken", "unsupported"];
 const encodeJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 

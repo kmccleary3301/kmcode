@@ -7,10 +7,12 @@ which models and account access are available through this agent.
 ## Set up Antigravity
 
 On web or desktop, open **Settings > Providers**, choose the environment that runs
-your project, and enable Antigravity. Install its runtime there, then choose
-**Sign in** and complete the browser sign-in. Wait for T3 Code to confirm
-account access and load models before starting a thread. Once the runtime is installed,
-you can also sign in from **Settings > Provider accounts** in the mobile app.
+your project, and enable Antigravity. If you do not already have a compatible `agy`
+on `PATH`, install the managed runtime there, then choose **Sign in** and complete
+the browser sign-in. Skip managed installation when a compatible `PATH` runtime is
+active. Wait for T3 Code to confirm account access and load models before starting a
+thread. Once the runtime is installed, you can also sign in from **Settings > Provider
+accounts** in the mobile app.
 
 Installation continues if you leave settings or reconnect. Setup requires
 permission to operate the environment; update an older server if it does not offer
@@ -57,22 +59,26 @@ space to download and stage an update.
 
 ### Use a manual installation
 
-Install [Antigravity CLI](https://antigravity.google/docs/getting-started) on the
-environment. Set **Binary path** to its `agy` executable and update it yourself.
-Leave the field blank to use the managed CLI, or a compatible executable on
-`PATH` if no managed runtime is installed.
+KM Code prefers a compatible `agy` on `PATH` and falls back to the managed runtime.
+To pin a specific executable, install [Antigravity CLI](https://antigravity.google/docs/getting-started)
+on the environment and set **Binary path** to its `agy` executable and update it
+yourself. Leave the field blank to prefer a compatible `agy` on `PATH` or fall back
+to the managed runtime.
 
-## Update the managed runtime
+## Update the runtime
 
-In web or desktop provider settings, choose **Update Antigravity** when an update
-is available. T3 Code checks Google's CLI release channel while provider update
-checks are enabled. Installing or reinstalling also checks that channel. A failed
-validation leaves the previous runtime available.
+Outdated standalone `PATH` installs (writable native `~/.local/bin/agy` or
+`%LOCALAPPDATA%\agy\bin\agy.exe`, updated via `agy update`) and managed runtimes
+update with your other providers from the sidebar **Update** button, or from
+**Update Antigravity** in provider settings. Package-managed, wrapped, read-only,
+or custom-path installs must be updated manually. KM Code requires Antigravity
+**1.5.1+** (1.5.22+ recommended).
 
-After deploying a KM Code release with managed CLI support, update any existing
-managed ACP installation in provider settings, then choose **Refresh provider
-status**. New sessions use the CLI; sessions already running finish on their
-original runtime. A custom binary path keeps using the executable you selected.
+KM Code checks Google's CLI release channel while provider update checks are enabled.
+Installing or reinstalling also checks that channel. A failed validation leaves the
+previous runtime available. Running managed threads finish on their original runtime;
+new sessions use the updated CLI. A custom binary path keeps using the executable you
+selected.
 
 The provider profile stays in place during the update. Google may still ask you to
 sign in again; if prompted, sign in from provider settings.
@@ -107,6 +113,12 @@ wins in this order: `.gemini/skills`, `.agents/skills`, `.agent/skills`. See
 Skills for every project go in `~/.gemini/config/skills` or
 `~/.gemini/antigravity-cli/skills`. Antigravity does not read `~/.agents/skills`,
 so a skill there only appears when the project itself is your home directory.
+
+Global MCP servers in `~/.gemini/config/mcp_config.json` are available in
+Antigravity threads. A new session gives its profile MCP servers up to 10 seconds
+to finish starting before the first turn. While that file lists servers,
+Antigravity does not write titles or commit messages, so KM Code uses another
+provider for them when one is ready.
 
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. On macOS and Linux, the managed runtime sends MP4 videos up to 20 MiB
@@ -160,6 +172,10 @@ until a session, a refresh, or a sign-out reports something new.
 To check access and reload models, use **Refresh provider status** in web or desktop
 provider settings, or **Refresh models** in mobile thread settings. If asked to
 sign in again, use provider settings on web or desktop, or **Provider accounts** on mobile.
+
+With a Google sign-in and Antigravity 1.5.22+, **Usage → Limits** shows your
+Gemini and Claude/GPT allowances, read with `agy usage`. **Usage** shows tokens
+and cost from Antigravity's local history.
 
 If Google reports `SUBSCRIPTION_REQUIRED`, an account restriction, or a usage limit,
 follow the provider's message and any retry time. See [Google's account plans][plans]

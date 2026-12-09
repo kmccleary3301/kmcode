@@ -111,6 +111,10 @@ Grok reports the remaining subscription allowance and reset time for its current
 after signing in with `grok login`. Explicit `XAI_API_KEY` connections and custom authentication
 or endpoint configurations do not report subscription limits.
 
+Antigravity Google sign-ins report Gemini and Claude/GPT 5-hour and weekly limits through
+`agy usage`, which requires Antigravity 1.5.22 or newer. The same Google account is not matched
+across environments, so it can appear once per environment.
+
 API-key accounts may not report subscription limits. This also applies to Claude connections
 using a proxy through `ANTHROPIC_AUTH_TOKEN`.
 

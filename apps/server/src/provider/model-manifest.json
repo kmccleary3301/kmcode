@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-12T18:25:36Z",
+  "updatedAt": "2026-12-06T09:00:00Z",
   "compatibility": [
     {
       "driver": "codex",
@@ -75,10 +75,10 @@
     {
       "driver": "antigravity",
       "t3CodeRange": ">=0.0.42",
-      "recommendedRange": ">=1.5.1 <2.0.0",
+      "recommendedRange": ">=1.5.22 <2.0.0",
       "ranges": [
         { "range": ">=1.5.1 <2.0.0", "status": "supported" },
-        { "range": "=1.1.1", "status": "supported" }
+        { "range": "<1.5.1", "status": "broken" }
       ]
     },
     {

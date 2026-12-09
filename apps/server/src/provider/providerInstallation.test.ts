@@ -102,6 +102,7 @@ const makeHarness = Effect.fn("providerInstallation.test.makeHarness")(function*
             }),
         }),
         Layer.mock(AntigravityInstallation.AntigravityInstallation)({
+          supported: true,
           checkForUpdate: Effect.sync(() => {
             updateChecks.push("antigravity");
           }),

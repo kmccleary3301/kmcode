@@ -12,6 +12,7 @@ import {
   classifyAntigravitySubagentToolCall,
   isAntigravityUserInputRequest,
   makeAntigravityUserInputResponse,
+  makeAntigravityReadRepair,
   normalizeAntigravitySessionUpdate,
   normalizeAntigravityToolCall,
   sanitizeAntigravityToolPayload,
@@ -346,25 +347,103 @@ describe("Antigravity tool results", () => {
     });
   });
 
-  it("recovers command fields from history and keeps nonzero exits separate from tool failure", () => {
-    const event = parseToolUpdate({
+  it.each([
+    { field: "exit_code", code: 1 },
+    { field: "exitCode", code: 2 },
+  ])(
+    "recovers command fields from history and marks nonzero $field as failed",
+    ({ field, code }) => {
+      const event = parseToolUpdate({
+        ...commandCompleted,
+        update: {
+          ...commandCompleted.update,
+          rawOutput: {
+            command_line: "test -f missing.txt",
+            working_dir: "/workspace",
+            combined_output: "",
+            [field]: code,
+          },
+        },
+      });
+      const failed = normalizeAntigravityToolCall(event.toolCall);
+      expect(failed).toMatchObject({
+        kind: "execute",
+        status: "failed",
+        command: "test -f missing.txt",
+        data: { item: { cwd: "/workspace", aggregatedOutput: "", exitCode: code } },
+      });
+      const followUp = parseToolUpdate({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call_update",
+          toolCallId: commandCompleted.update.toolCallId,
+        },
+      });
+      expect(
+        normalizeAntigravityToolCall(mergeToolCallState(failed, followUp.toolCall)),
+      ).toMatchObject({ status: "failed", data: { item: { exitCode: code } } });
+    },
+  );
+
+  it("keeps zero, missing, in-progress, and non-execute exit codes from failing", () => {
+    const noExitCode = parseToolUpdate({
       ...commandCompleted,
       update: {
         ...commandCompleted.update,
-        rawOutput: {
-          command_line: "test -f missing.txt",
-          working_dir: "/workspace",
-          combined_output: "",
-          exit_code: 1,
-        },
+        rawOutput: { combined_output: "done" },
       },
     });
-    expect(normalizeAntigravityToolCall(event.toolCall)).toMatchObject({
-      kind: "execute",
-      status: "completed",
-      command: "test -f missing.txt",
-      data: { item: { cwd: "/workspace", aggregatedOutput: "", exitCode: 1 } },
+    expect(normalizeAntigravityToolCall(noExitCode.toolCall).status).toBe("completed");
+
+    const inProgressNonZero = parseToolUpdate({
+      ...commandStarted,
+      update: {
+        ...commandStarted.update,
+        rawOutput: { exit_code: 1 },
+      },
     });
+    expect(normalizeAntigravityToolCall(inProgressNonZero.toolCall).status).toBe("inProgress");
+
+    const nonExecuteNonZero = parseToolUpdate({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId: "tool-other-1",
+        kind: "other",
+        status: "completed",
+        rawOutput: { exit_code: 1 },
+      },
+    });
+    expect(normalizeAntigravityToolCall(nonExecuteNonZero.toolCall).status).toBe("completed");
+  });
+
+  it("strips omitted diff markers from failed edits so error text stays visible", () => {
+    const path = "/workspace/app.ts";
+    const pending = normalizeAntigravityToolCall(
+      {
+        toolCallId: "edit-fail-1",
+        kind: "edit",
+        status: "pending",
+        data: {
+          rawInput: { path, TargetContent: "old", ReplacementContent: "new\n" },
+        },
+      },
+      () => "old",
+    );
+    expect(pending.data.content).toMatchObject([
+      { type: "diff", path, patch: { format: "omitted" } },
+    ]);
+    const failed = normalizeAntigravityToolCall({
+      ...pending,
+      status: "failed",
+      data: {
+        ...pending.data,
+        rawOutput: "TargetContent not found",
+      },
+    });
+    expect(failed.status).toBe("failed");
+    expect(failed.data.content).toEqual([]);
+    expect(failed.data.rawOutput).toBe("TargetContent not found");
   });
 
   it("bounds both canonical output and retained raw output", () => {
@@ -536,5 +615,84 @@ describe("Antigravity tool results", () => {
       mergeToolCallState(running, parseToolUpdate(commandCompleted).toolCall),
     );
     expect(isAntigravityOpenCommand(completed)).toBe(false);
+  });
+});
+
+describe("Antigravity served reads", () => {
+  const flush = (reads: ReturnType<typeof makeAntigravityReadRepair>, toolCallId: string) =>
+    reads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call_update",
+        toolCallId,
+        status: "failed",
+        rawOutput: "Tool execution failed",
+      },
+    }).update;
+
+  it("credits a read T3 served before the agent announced it", () => {
+    const reads = makeAntigravityReadRepair();
+    reads.attempted("/repo/a.ts", true);
+    const announced = reads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_late",
+        title: "Running client_view_file",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/repo/a.ts" }],
+      },
+    });
+    expect(announced.update).toMatchObject({ status: "completed" });
+    expect(flush(reads, "call_late")).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_late",
+      status: "completed",
+    });
+  });
+
+  it("forgets an earlier turn's unannounced served read", () => {
+    const reads = makeAntigravityReadRepair();
+    reads.attempted("/repo/a.ts", true);
+    reads.reset();
+    reads.repair({
+      sessionId: "session-1",
+      update: {
+        sessionUpdate: "tool_call",
+        toolCallId: "call_refused",
+        title: "Running client_view_file",
+        kind: "read",
+        status: "in_progress",
+        locations: [{ path: "/repo/a.ts" }],
+      },
+    });
+    reads.attempted("/repo/a.ts", false);
+    expect(flush(reads, "call_refused")).toMatchObject({ status: "failed" });
+  });
+
+  it("drops an earlier turn's unanswered read so a new turn's served read gets the credit", () => {
+    const reads = makeAntigravityReadRepair();
+    const announce = (toolCallId: string) =>
+      reads.repair({
+        sessionId: "session-1",
+        update: {
+          sessionUpdate: "tool_call",
+          toolCallId,
+          title: "Running client_view_file",
+          kind: "read",
+          status: "in_progress",
+          locations: [{ path: "/repo/a.ts" }],
+        },
+      });
+    announce("call_abandoned");
+    reads.reset();
+    announce("call_current");
+    reads.attempted("/repo/a.ts", true);
+    expect(flush(reads, "call_current")).toEqual({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call_current",
+      status: "completed",
+    });
   });
 });

@@ -250,7 +250,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
      * next update glides each of them into its committed slot. */
     release(labelHeight = 0) {
       suspend();
-      const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+      const scroller =
+        typeof parent.closest === "function"
+          ? parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+          : null;
       const offset = Math.min(labelHeight, scroller?.scrollTop ?? 0);
       const origin = parent.getBoundingClientRect().top + offset;
       released = new Map(

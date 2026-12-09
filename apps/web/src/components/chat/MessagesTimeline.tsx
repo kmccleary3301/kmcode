@@ -7118,12 +7118,12 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       : undefined;
   // Reads and skills expand to plain text instead of the item inspector. A
   // skill's heading already names it, so only its arguments are left to show.
-  const plainOutput =
-    toolGroupAction(workEntry) === "read"
-      ? workEntryReadOutput(workEntry, workspaceRoot)
-      : skill
-        ? (skill.args ?? null)
-        : undefined;
+  const fileRead = toolGroupAction(workEntry) === "read";
+  const plainOutput = fileRead
+    ? workEntryReadOutput(workEntry, workspaceRoot)
+    : skill
+      ? (skill.args ?? null)
+      : undefined;
   const viewedImage =
     viewedImagePath && threadRef
       ? resolveViewedImageAsset(viewedImagePath, {
@@ -7156,14 +7156,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   // Projected rows expand to the item inspector, so only offer a disclosure
   // when it has something to show, even if that output still has to load.
   // Reads and skills still fetch the output the timeline withheld.
-  const plainOutputFetches =
+  const projectedItem = workEntry.projectedItem?.item;
+  const plainBody = expandedBody ? (
+    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+  ) : null;
+  const showsPlainToolOutput =
     plainOutput !== undefined &&
-    workEntry.projectedItem !== undefined &&
-    turnItemNeedsDetailFetch(workEntry.projectedItem.item);
+    projectedItem !== undefined &&
+    (turnItemNeedsDetailFetch(projectedItem) ||
+      (fileRead && projectedItem.type === "dynamic_tool" && projectedItem.output != null));
   const canExpandProjectedItem =
     terminalFallback === undefined &&
     (plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || plainOutputFetches)
+      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
       : workEntry.projectedItem === undefined
         ? canExpand
         : isReasoning
@@ -7404,7 +7409,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       !workEntry.questionAnswer &&
       canExpandProjectedItem &&
       (expandedBody ||
-        plainOutputFetches ||
+        showsPlainToolOutput ||
         (workEntry.projectedItem && plainOutput === undefined)) ? (
         <WorkLogDetails kind="panel">
           {workEntry.projectedItem && plainOutput === undefined ? (
@@ -7418,19 +7423,19 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               onRollbackCheckpoint={ctx.onRollbackCheckpoint}
               onImageExpand={ctx.onImageExpand}
             />
+          ) : showsPlainToolOutput && workEntry.projectedItem ? (
+            <FetchedToolOutput
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              fileRead={fileRead}
+              cwd={ctx.markdownCwd ?? workspaceRoot}
+              workspaceRoot={workspaceRoot}
+              fallbackBody={plainBody}
+              onImageExpand={onImageExpand}
+              showsViewedImage={Boolean(viewedImage)}
+            />
           ) : (
-            <>
-              {expandedBody ? (
-                <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
-              ) : null}
-              {plainOutputFetches && workEntry.projectedItem ? (
-                <FetchedToolOutput
-                  projectedItem={workEntry.projectedItem}
-                  environmentId={ctx.activeThreadEnvironmentId}
-                  onImageExpand={onImageExpand}
-                />
-              ) : null}
-            </>
+            plainBody
           )}
         </WorkLogDetails>
       ) : null}

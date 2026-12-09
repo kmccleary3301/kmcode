@@ -272,7 +272,9 @@ export function shouldReleaseTimelineAnchorForToolActivity(input: {
 
 export {
   findRecordedWorktreeSetup,
+  holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
+  type HeldWorktreeSetup,
 } from "@t3tools/client-runtime/worktree-setup";
 
 /** Keep setup visible across local dispatch, durable preparation, and the live stream. */
@@ -285,7 +287,10 @@ export function resolveWorktreeSetupProgress(input: {
 }) {
   const latest = input.latest?.threadId === input.threadId ? input.latest : null;
   const held = input.held?.threadId === input.threadId ? input.held : null;
-  const snapshot = latest && (!held || latest.sequence >= held.sequence) ? latest : held;
+  const snapshot =
+    latest && (!held || latest.attemptId !== held.attemptId || latest.sequence >= held.sequence)
+      ? latest
+      : held;
   return {
     snapshot,
     isPreparingWorktree:

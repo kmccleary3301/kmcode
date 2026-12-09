@@ -4,8 +4,10 @@ import {
   resolveBackgroundDraftWorkspaceOptions,
   resolveDraftHeroState,
   shouldDockDraftHeroForSubmission,
+  holdWorktreeSetupSnapshot,
   resolveVisibleWorktreeSetup,
   resolveWorktreeSetupProgress,
+  type HeldWorktreeSetup,
 } from "./ChatView.logic";
 import * as DateTime from "effect/DateTime";
 import { restorePlanFollowUpComposer } from "./ChatView.logic";
@@ -953,6 +955,8 @@ interface TerminalLaunchContext {
 type PersistentTerminalLaunchContext = Pick<TerminalLaunchContext, "cwd" | "worktreePath">;
 
 function useLocalDispatchState(input: {
+  /** The scoped route thread key, which stays the same when a draft is promoted. */
+  threadKey: string;
   activeThread: Thread | undefined;
   activeLatestRun: Thread["latestRun"] | null;
   latestUserMessageId: MessageId | null;
@@ -962,6 +966,11 @@ function useLocalDispatchState(input: {
   threadError: string | null | undefined;
 }) {
   const [localDispatch, setLocalDispatch] = useState<LocalDispatchSnapshot | null>(null);
+  const [localDispatchThreadKey, setLocalDispatchThreadKey] = useState(input.threadKey);
+  if (localDispatchThreadKey !== input.threadKey) {
+    setLocalDispatchThreadKey(input.threadKey);
+    setLocalDispatch(null);
+  }
 
   const resetLocalDispatch = useCallback(() => {
     setLocalDispatch(null);
@@ -2067,7 +2076,7 @@ export default function ChatView(props: ChatViewProps) {
     threadId: ThreadId;
     ownerKey: string;
   } | null>(null);
-  const [heldWorktreeSetup, setHeldWorktreeSetup] = useState<WorktreeSetupSnapshot | null>(null);
+  const [heldWorktreeSetup, setHeldWorktreeSetup] = useState<HeldWorktreeSetup | null>(null);
   // Set by "Work locally": the draft whose restored message should be resent
   // once the cancelled dispatch has settled and the draft is in local mode.
   // Keyed by draft id so a bootstrap rotating the thread id keeps it, while
@@ -3755,6 +3764,7 @@ export default function ChatView(props: ChatViewProps) {
     isSendBusy,
     backgroundSubmissionPending,
   } = useLocalDispatchState({
+    threadKey: routeThreadKey,
     activeThread,
     activeLatestRun,
     latestUserMessageId:
@@ -4202,25 +4212,30 @@ export default function ChatView(props: ChatViewProps) {
         })
       : null,
   );
-  const latestWorktreeSetup = worktreeSetupQuery.data;
-  useEffect(() => {
-    if (!latestWorktreeSetup) return;
-    setHeldWorktreeSetup((current) =>
-      current?.threadId === latestWorktreeSetup.threadId &&
-      current.sequence > latestWorktreeSetup.sequence
-        ? current
-        : latestWorktreeSetup,
-    );
-  }, [latestWorktreeSetup]);
-  useEffect(() => {
-    setHeldWorktreeSetup(null);
-  }, [routeThreadKey]);
+  const latestWorktreeSetup = worktreeSetupQuery.isSuccess ? worktreeSetupQuery.data : undefined;
+  const [heldWorktreeSetupFor, setHeldWorktreeSetupFor] = useState<{
+    readonly routeThreadKey: string;
+    readonly latestWorktreeSetup: WorktreeSetupSnapshot | null | undefined;
+  }>({ routeThreadKey, latestWorktreeSetup: undefined });
+  if (
+    heldWorktreeSetupFor.routeThreadKey !== routeThreadKey ||
+    heldWorktreeSetupFor.latestWorktreeSetup !== latestWorktreeSetup
+  ) {
+    const routeChanged = heldWorktreeSetupFor.routeThreadKey !== routeThreadKey;
+    setHeldWorktreeSetupFor({ routeThreadKey, latestWorktreeSetup });
+    const base = routeChanged ? null : heldWorktreeSetup;
+    if (latestWorktreeSetup !== undefined) {
+      setHeldWorktreeSetup(holdWorktreeSetupSnapshot(base, latestWorktreeSetup));
+    } else if (routeChanged) {
+      setHeldWorktreeSetup(null);
+    }
+  }
   const { snapshot: liveWorktreeSetup, isPreparingWorktree } = resolveWorktreeSetupProgress({
     threadId: setupTarget.threadId,
     localPreparing: isLocallyPreparingWorktree,
     runStatus: activeActivityRun?.status,
     latest: latestWorktreeSetup,
-    held: heldWorktreeSetup,
+    held: heldWorktreeSetup?.snapshot ?? null,
   });
   const worktreeSetup = resolveVisibleWorktreeSetup({
     live: liveWorktreeSetup,
@@ -7394,9 +7409,8 @@ export default function ChatView(props: ChatViewProps) {
       }
       return [];
     });
-    resetLocalDispatch();
     setExpandedImage(null);
-  }, [resetLocalDispatch, threadId]);
+  }, [threadId]);
 
   const closeExpandedImage = useCallback(() => {
     setExpandedImage(null);
@@ -7965,7 +7979,8 @@ export default function ChatView(props: ChatViewProps) {
           setOptimisticUserMessages((messages) =>
             messages.filter((message) => message.id !== messageId),
           );
-          resetLocalDispatch();
+          // ChatView stays mounted across threads, so this state may now be another thread's send.
+          if (currentRouteThreadKeyRef.current === routeThreadKey) resetLocalDispatch();
           if (!isAtomCommandInterrupted(result)) {
             const error = squashAtomCommandFailure(result);
             setThreadError(threadId, error instanceof Error ? error.message : failureMessage);

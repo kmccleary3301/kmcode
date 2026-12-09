@@ -10,6 +10,22 @@ export function isWindowsAbsolutePath(value: string): boolean {
   return isUncPath(value) || isWindowsDrivePath(value);
 }
 
+export function isAbsolutePath(value: string): boolean {
+  return value.startsWith("/") || isWindowsAbsolutePath(value);
+}
+
+/** Both ~/ and ~\ home prefixes are expanded by the destination server. */
+export function isHostPath(value: string): boolean {
+  return isAbsolutePath(value) || value.startsWith("~/") || value.startsWith("~\\");
+}
+
+export function resolveWorkspaceFilePath(path: string, workspaceRoot: string): string {
+  if (isHostPath(path)) return path;
+  const isWindows = isWindowsAbsolutePath(workspaceRoot);
+  const base = workspaceRoot.replace(isWindows ? /[/\\]+$/ : /\/+$/, "");
+  return isWindows ? `${base}\\${path.replaceAll("/", "\\")}` : `${base}/${path}`;
+}
+
 export function isExplicitRelativePath(value: string): boolean {
   return (
     value === "." ||
@@ -65,7 +81,7 @@ const WINDOWS_RESERVED_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/;
 export function newProjectFolderName(name: string): string {
   const slug = name
     .normalize("NFKD")
-    .replace(/[̀-ͯ]/g, "")
+    .replace(/[\u0300-\u036f]/g, "")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+/, "")

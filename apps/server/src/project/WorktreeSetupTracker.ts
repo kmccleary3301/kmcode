@@ -11,7 +11,9 @@ import {
   WORKTREE_SETUP_STAGE_ORDER,
   WORKTREE_SETUP_TAIL_LINE_MAX_LENGTH,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Context from "effect/Context";
+import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -172,6 +174,10 @@ export const make = Effect.gen(function* () {
     Effect.gen(function* () {
       yield* clearRetention(input.threadId);
       const startedAt = yield* nowIso;
+      const attemptId = yield* Crypto.Crypto.use((crypto) => crypto.randomUUIDv4).pipe(
+        Effect.provide(NodeCrypto.layer),
+        Effect.orDie,
+      );
       const ordered = WORKTREE_SETUP_STAGE_ORDER.filter((id) => input.stages.includes(id));
       const snapshot: WorktreeSetupSnapshot = {
         threadId: input.threadId,
@@ -185,6 +191,7 @@ export const make = Effect.gen(function* () {
         stages: ordered.map(emptyStage),
         error: null,
         sequence: (lastSequenceByThread.get(input.threadId) ?? -1) + 1,
+        attemptId,
       };
       lastSequenceByThread.set(input.threadId, snapshot.sequence);
       yield* Ref.update(setups, (current) => {

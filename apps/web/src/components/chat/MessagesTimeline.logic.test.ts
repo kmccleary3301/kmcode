@@ -6362,6 +6362,19 @@ it("preserves worktree setup visibility across handoff", () => {
   expectStatusAfterUser(asyncRows);
   expect(asyncRows.find((row) => row.id === "worktree-setup-row")).toBeUndefined();
 
+  // Once the turn ends with no working row left, the running background setup card returns.
+  const endedTurnRows = deriveMessagesTimelineRows({
+    timelineEntries: [userEntry],
+    latestRun: { ...liveTurn, status: "completed", completedAt: "2026-01-01T00:00:20Z" },
+    isWorking: false,
+    activeTurnStartedAt: null,
+    turnDiffSummaries: [],
+    supportsConversationRollback: false,
+    worktreeSetup: asyncSnapshot,
+  });
+  expect(endedTurnRows.map((row) => row.kind)).toEqual(["message", "worktree-setup"]);
+  expect(endedTurnRows[1]).toMatchObject({ snapshot: asyncSnapshot, embedded: true });
+
   // Dispatched but not yet visible as a turn: the full card stays put so
   // nothing collapses during the handoff.
   const handoffRows = deriveMessagesTimelineRows({

@@ -1,5 +1,6 @@
 import {
   CommandId,
+  linkOriginIsFenced,
   MessageId,
   ThreadId,
   OrchestratorMcpFailure,
@@ -340,6 +341,11 @@ const buildHandlers = (
             code: "invalid_request",
             message: "The project was not found.",
           });
+        if (input.subagentBranches?.length && input.bundle === undefined)
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Subagent branches require a Git bundle.",
+          });
         if (input.worktreePath !== undefined && input.bundle !== undefined)
           return yield* new OrchestratorMcpFailure({
             code: "invalid_request",
@@ -376,9 +382,13 @@ const buildHandlers = (
           input.bundle === undefined
             ? undefined
             : handoffs.applyBundle({
+                projectId: input.projectId,
                 repoRoot: project.workspaceRoot,
                 handoffId: input.source.handoffId,
+                fenced: linkOriginIsFenced(linkOrigin),
                 bundle: input.bundle,
+                subagentBranches: input.subagentBranches,
+                uploadOwner: McpInvocationContext.pendingUploadOwner(scope),
               });
         return yield* imports
           .importThread({

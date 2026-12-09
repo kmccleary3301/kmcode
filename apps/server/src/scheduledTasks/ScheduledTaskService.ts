@@ -42,7 +42,10 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { latestRootProviderFailure } from "@t3tools/shared/orchestrationV2ThreadError";
-import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
+import {
+  OrchestratorDispatchError,
+  OrchestratorThreadMovedError,
+} from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -84,6 +87,7 @@ const directRunFireKey = (taskId: ScheduledTaskId, startedAt: DateTime.DateTime,
   `${taskId}:${DateTime.toEpochMillis(startedAt)}:${trigger}`;
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadLaunchError = Schema.is(ThreadLaunchService.ThreadLaunchError);
+const isOrchestratorThreadMovedError = Schema.is(OrchestratorThreadMovedError);
 const RUN_OUTCOME_WAIT_MS = 24 * 60 * 60 * 1_000;
 const HELD_OCCURRENCE_ERROR =
   "A previous occurrence is held in the thread queue. Resume or remove it to run this task again.";
@@ -343,6 +347,12 @@ function dispatchErrorMessage(cause: Cause.Cause<unknown>): string {
     return failure.cause;
   }
   return errorMessage(cause);
+}
+
+/** A thread that moved to another environment refuses every later run here too. */
+function threadMovedAway(cause: Cause.Cause<unknown>): boolean {
+  const failure = Cause.squash(cause);
+  return isOrchestratorThreadMovedError(failure) && failure.state === "departed";
 }
 
 function webhookPath(taskId: string, token: string): string {
@@ -719,6 +729,7 @@ export const layer = Layer.effect(
       readonly status: "succeeded" | "failed";
       readonly error: string | null;
       readonly startedAtIso: string;
+      readonly disable: boolean;
       readonly pendingOutcome: {
         readonly threadId: ThreadId;
         readonly messageId: MessageId;
@@ -727,6 +738,7 @@ export const layer = Layer.effect(
       sql<{ task_id: string }>`
         UPDATE scheduled_tasks
         SET updated_at = ${input.completedAtIso},
+            ${input.disable ? sql`enabled = 0,` : sql``}
             next_run_at = ${input.nextRunAtIso},
             last_run_status = ${input.status},
             last_run_error = ${input.error},
@@ -1077,13 +1089,19 @@ export const layer = Layer.effect(
         const lastRunError = runSucceeded ? null : dispatchErrorMessage(result.cause);
         // Re-read the task so the next run is computed from the schedule as it
         // is *now* (the user may have edited or deleted it while we ran).
+        const moved = result._tag === "Failure" && threadMovedAway(result.cause);
         const current = yield* findTask(task.id);
         const scheduleSource = current ?? task;
+        // A save that pointed the task at another thread mid-run is not refused by this move.
+        const movedOff = moved && scheduleSource.threadId === active.threadId;
         const completed: ScheduledTask = {
           ...scheduleSource,
+          enabled: scheduleSource.enabled && !movedOff,
           updatedAt: iso(completedAt),
           lastRunAt: startedAtIso,
-          nextRunAt: nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
+          nextRunAt: movedOff
+            ? null
+            : nextRunAfterRun({ ...scheduleSource, lastRunAt: startedAtIso }, completedAt),
           lastRunStatus,
           lastRunError,
           runCount: scheduleSource.runCount + 1,
@@ -1099,6 +1117,7 @@ export const layer = Layer.effect(
             status: lastRunStatus,
             error: lastRunError,
             startedAtIso,
+            disable: movedOff,
             pendingOutcome:
               dispatchedThreadId === null ? null : { threadId: dispatchedThreadId, messageId },
           });

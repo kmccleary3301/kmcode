@@ -395,6 +395,14 @@ const LenientThreadOpens = Schema.NullOr(OrchestrationV2ThreadOpens).pipe(
   Schema.catchDecoding(() => Effect.succeedSome(null)),
 );
 
+/** The git work a move sent with its import, so a retry confirms that import as sent. */
+const OrchestrationV2ThreadHandoffBundle = Schema.Struct({
+  attachmentId: TrimmedNonEmptyString.check(Schema.isMaxLength(256)),
+  branch: Schema.NullOr(TrimmedNonEmptyString),
+  tip: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+  snapshot: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
+});
+
 /** State for a thread moving to or from a linked environment. */
 export const OrchestrationV2ThreadHandoff = Schema.Union([
   Schema.Struct({
@@ -414,6 +422,7 @@ export const OrchestrationV2ThreadHandoff = Schema.Union([
     projectId: Schema.optional(ProjectId),
     continuationPrompt: Schema.optional(Schema.String),
     confirmingImport: Schema.optionalKey(Schema.Literal(true)),
+    sentBundle: Schema.optionalKey(OrchestrationV2ThreadHandoffBundle),
   }),
   Schema.Struct({
     state: Schema.Literal("departed"),
@@ -500,6 +509,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   /** Durable workflow run that owns this thread as an agent step. */
   workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   handoff: Schema.optional(OrchestrationV2ThreadHandoff),
+  /** Local branches from a previous move. The original child threads stay on the source. */
+  movedSubagentBranches: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
   lineage: OrchestrationV2AppThreadLineage,
   forkedFrom: Schema.NullOr(
     Schema.Union([

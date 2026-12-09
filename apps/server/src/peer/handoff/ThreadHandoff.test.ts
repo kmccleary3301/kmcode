@@ -57,6 +57,8 @@ import * as PeerLinks from "../PeerLinks.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "../PeerLinks.testkit.ts";
 import * as RemoteDelegation from "../RemoteDelegation.ts";
 import * as PeerLinkRequests from "../PeerLinkRequests.ts";
+import * as PendingUploadOwners from "../../assets/PendingUploadOwners.ts";
+import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as HandoffGit from "./HandoffGit.ts";
 import * as HandoffImport from "./HandoffImport.ts";
 import * as ThreadHandoff from "./ThreadHandoff.ts";
@@ -218,6 +220,7 @@ const serveBox = (
       Layer.provide(
         Layer.mergeAll(
           HandoffImport.layer.pipe(Layer.provide(HandoffGit.layer)),
+          PendingUploadOwners.layer,
           layerProjects([projectAt("project:box", boxRepo)]).pipe(
             Layer.provideMerge(RepositoryIdentityResolver.layer),
           ),
@@ -254,6 +257,7 @@ const makeLaptop = (laptopRepo: string, captured: Ref.Ref<ReadonlyArray<Captured
     const layerHere = ThreadHandoff.layer.pipe(
       Layer.provideMerge(PeerForwarding.layer),
       Layer.provide(HandoffGit.layer),
+      Layer.provide(Layer.mock(TaskFolders.TaskFolders)({ find: () => Effect.succeed(null) })),
       Layer.provide(
         layerProjects([projectAt("project:laptop", laptopRepo)]).pipe(
           Layer.provideMerge(RepositoryIdentityResolver.layer),

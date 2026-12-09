@@ -607,6 +607,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["project thread tree old flat list"],
   },
   {
+    id: "thread-groups",
+    title: "Thread groups",
+    to: "/settings/general",
+    scope: "environment",
+    searchTerms: ["beta group related threads sidebar machines"],
+  },
+  {
     id: "workflows-beta",
     title: "Workflows",
     to: "/settings/general",

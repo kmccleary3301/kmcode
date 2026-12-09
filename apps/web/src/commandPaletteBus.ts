@@ -11,6 +11,7 @@ const COMMAND_PALETTE_OPEN_EVENT = "t3code:open-command-palette";
 
 export interface CommandPaletteOpenDetail {
   readonly open?: "add-project" | "new-thread-in";
+  readonly draftId?: import("./composerDraftStore").DraftId;
   readonly query?: string;
   readonly linkedThreads?: CommandPaletteLinkedThreads;
 }

@@ -20,6 +20,7 @@ import { AppSidebarLayout } from "../components/AppSidebarLayout";
 import { HostHealthSubscriptionKeeper } from "../components/HostHealthSubscriptionKeeper";
 import { CommandPalette } from "../components/CommandPalette";
 import { CustomSnoozeDialogHost } from "../components/CustomSnoozeDialog";
+import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
 import { KeybindingsConfigWarning } from "../components/KeybindingsConfigWarning";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
@@ -186,6 +187,7 @@ function RootRouteView() {
           {isElectron ? <DesktopPairingLinkCoordinator /> : null}
           <ConfirmDialogHost />
           <CustomSnoozeDialogHost />
+          <ThreadGroupDialogHost />
           <CommandPalette>
             <AppSidebarLayout>
               <Outlet />
@@ -245,6 +247,7 @@ function RootRouteView() {
             <ReopenClosedViewShortcut />
             <ConfirmDialogHost />
             <CustomSnoozeDialogHost />
+            <ThreadGroupDialogHost />
             <SlowRpcRequestToastCoordinator />
             <PermissionUpdateNotice />
             {primaryEnvironmentAuthenticated ? <LegacyThreadMigrationToast /> : null}

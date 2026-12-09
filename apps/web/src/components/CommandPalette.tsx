@@ -50,6 +50,7 @@ import {
   AuthFilesystemReadScope,
   type DesktopWslState,
   type EnvironmentId,
+  type ScopedProjectRef,
   type EnvironmentMachineKind,
   type FilesystemBrowseResult,
   type SourceControlDiscoveryResult,
@@ -101,6 +102,7 @@ import { useAtomValue } from "@effect/atom-react";
 
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { useDesktopLocalBootstraps } from "../connection/useDesktopLocalBootstraps";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOpenPanelPullRequestUrl } from "../hooks/useOpenPanelPullRequestUrl";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
@@ -519,7 +521,10 @@ export function CommandPalette({ children }: { children: ReactNode }) {
     (mode: SearchOverlayMode) => dispatch({ _tag: "ToggleMode", mode }),
     [],
   );
-  const openAddProject = useCallback(() => dispatch({ _tag: "OpenAddProject" }), []);
+  const openAddProject = useCallback(
+    (draftId?: DraftId) => dispatch({ _tag: "OpenAddProject", ...(draftId ? { draftId } : {}) }),
+    [],
+  );
   const openNewThreadIn = useCallback(() => dispatch({ _tag: "OpenNewThreadIn" }), []);
   const clearOpenIntent = useCallback(() => dispatch({ _tag: "ClearOpenIntent" }), []);
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
@@ -655,7 +660,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
         if (detail.open === "new-thread-in") {
           openNewThreadIn();
         } else if (detail.open === "add-project") {
-          openAddProject();
+          openAddProject(detail.draftId);
         } else if (detail.query !== undefined) {
           dispatch({
             _tag: "OpenSearch",
@@ -2110,10 +2115,24 @@ function OpenCommandPaletteDialog(props: {
     clearOpenIntent();
   }, [browseNavigation, clearOpenIntent, openIntent]);
 
+  const addProjectDraftIdRef = useRef<DraftId | null>(null);
+  const openAddedProjectThread = useCallback(
+    (projectRef: ScopedProjectRef) => {
+      const draftId = addProjectDraftIdRef.current;
+      addProjectDraftIdRef.current = null;
+      const group =
+        draftId === null
+          ? undefined
+          : useComposerDraftStore.getState().getDraftSession(draftId)?.group;
+      return group ? handleNewThread(projectRef, { group }) : handleNewThread(projectRef);
+    },
+    [handleNewThread],
+  );
   useLayoutEffect(() => {
     if (openIntent?.kind !== "add-project") {
       return;
     }
+    addProjectDraftIdRef.current = openIntent.draftId ?? null;
     clearOpenIntent();
     openAddProjectFlow();
   }, [clearOpenIntent, openAddProjectFlow, openIntent]);
@@ -2715,7 +2734,7 @@ function OpenCommandPaletteDialog(props: {
             });
           } else {
             const navigationResult = await settlePromise(() =>
-              handleNewThread(scopeProjectRef(existing.environmentId, existing.id)),
+              openAddedProjectThread(scopeProjectRef(existing.environmentId, existing.id)),
             );
             if (navigationResult._tag === "Failure") {
               const error = squashAtomCommandFailure(navigationResult);
@@ -2769,7 +2788,7 @@ function OpenCommandPaletteDialog(props: {
         }
 
         const navigationResult = await settlePromise(() =>
-          handleNewThread(scopeProjectRef(input.environmentId, projectId)),
+          openAddedProjectThread(scopeProjectRef(input.environmentId, projectId)),
         );
         if (navigationResult._tag === "Failure") {
           const error = squashAtomCommandFailure(navigationResult);
@@ -3043,7 +3062,7 @@ function OpenCommandPaletteDialog(props: {
     // stream a moment so the draft opens with its project resolved instead of
     // flashing the project picker.
     await waitForProject(projectRef, 3_000).catch(() => null);
-    const navigationResult = await settlePromise(() => handleNewThread(projectRef));
+    const navigationResult = await settlePromise(() => openAddedProjectThread(projectRef));
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
       toastManager.add(

@@ -2525,6 +2525,22 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="labs" title="Labs">
         <SettingsRow
           serverScoped
+          {...searchableSetting("thread-groups")}
+          settingKeys={["threadGroupsEnabled"]}
+          description="Keep this machine's related threads together in the sidebar, with threads from other projects and machines. Its agents can read and change groups. Turn it on for each machine. While off, its threads keep their groups but nothing shows them."
+          control={
+            <ScopedSwitch
+              settingKeys={["threadGroupsEnabled"]}
+              checked={settings.threadGroupsEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ threadGroupsEnabled: Boolean(checked) })
+              }
+              aria-label="Thread groups"
+            />
+          }
+        />
+        <SettingsRow
+          serverScoped
           {...searchableSetting("workflows-beta")}
           settingKeys={["workflowsEnabled"]}
           description="Run multi-step workflows from files in this server's workflows folder. While off, existing runs wait and new runs do not start."

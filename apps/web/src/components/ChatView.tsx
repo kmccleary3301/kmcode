@@ -25,6 +25,7 @@ import { planAdvanceToNextThread } from "../advanceToNextThread";
 import { useLoadBalancedEnvironment } from "../hooks/useLoadBalancedEnvironment";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { draftSendGroup } from "../lib/draftThreadGroup";
 import {
   resolveThreadCurrentPullRequestLink,
   visibleThreadPullRequests,
@@ -10237,6 +10238,11 @@ export default function ChatView(props: ChatViewProps) {
             clearedDraftSnapshot &&
           multipleModelSelectionsRef.current === submittedSelections;
         setThreadError(threadIdForSend, null);
+        // Every thread a group draft starts joins the draft's group.
+        const group = draftSendGroup(
+          draftId ? useComposerDraftStore.getState().getDraftSession(draftId)?.group : undefined,
+          environmentId,
+        );
         const starts = Promise.all(
           multipleTargets.map(async (target) => {
             const retryKey = JSON.stringify([
@@ -10288,6 +10294,7 @@ export default function ChatView(props: ChatViewProps) {
                       branch: activeThreadBranch,
                       worktreePath: null,
                       createdAt: messageCreatedAt,
+                      ...(group ? { group } : {}),
                     },
                     prepareWorktree: {
                       projectCwd: activeProject.workspaceRoot,
@@ -10615,6 +10622,7 @@ export default function ChatView(props: ChatViewProps) {
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
+      const sendGroup = draftSendGroup(draftThread?.group, environmentId);
       const bootstrap =
         isLocalDraftThread || baseBranchForWorktree
           ? {
@@ -10629,6 +10637,7 @@ export default function ChatView(props: ChatViewProps) {
                       branch: activeThreadBranch,
                       worktreePath: activeThread.worktreePath,
                       createdAt: activeThread.createdAt,
+                      ...(sendGroup ? { group: sendGroup } : {}),
                     },
                   }
                 : {}),

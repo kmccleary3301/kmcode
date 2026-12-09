@@ -93,6 +93,12 @@ import {
   resolveT3McpToolPresentation,
   type T3McpToolPresentation,
 } from "@t3tools/shared/t3McpToolPresentation";
+import {
+  selectRetainedTurnFoldAssistantIds,
+  selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
+  type TurnFoldReplyEntry,
+} from "@t3tools/shared/turnFoldReplies";
 import { compactDynamicToolOutput } from "@t3tools/shared/toolOutput";
 import type { ApertureEmbedReference } from "@t3tools/shared/apertureEmbed";
 import { htmlRenderReferencesEqual, type HtmlRenderReference } from "@t3tools/shared/htmlRender";
@@ -1672,8 +1678,67 @@ function deriveTurnFolds(input: {
     const keptReplyIndex =
       group.terminalEntry === null ? null : findBuriedReplyIndex(group.entries, terminalEntryIndex);
     const keptReply = keptReplyIndex === null ? undefined : group.entries[keptReplyIndex];
+    const foldReplyEntries: TurnFoldReplyEntry[] = [];
+    for (const entry of group.entries) {
+      if (entry.kind === "message") {
+        if (entry.message.role === "assistant") {
+          if (
+            entry.message.text.trim().length === 0 &&
+            (entry.message.attachments?.length ?? 0) === 0 &&
+            !entry.message.streaming
+          ) {
+            continue;
+          }
+          foldReplyEntries.push({
+            kind: "assistant",
+            id: entry.id,
+            text: entry.message.text,
+          });
+        } else if (
+          entry.projectedItem?.item.type === "user_message" &&
+          entry.projectedItem.item.inputIntent === "steer"
+        ) {
+          foldReplyEntries.push({ kind: "steer" });
+        }
+        continue;
+      }
+      if (
+        entry.kind === "work" &&
+        entry.entry.projectedItem?.item.type === "user_input_request" &&
+        entry.entry.projectedItem.item.questionAnswer !== undefined
+      ) {
+        foldReplyEntries.push({ kind: "question-answer" });
+        continue;
+      }
+      if (timelineEntryPlan(entry) !== undefined) {
+        foldReplyEntries.push({ kind: "todo" });
+        continue;
+      }
+      const item =
+        entry.kind === "work"
+          ? (entry.entry.structuredPayload ?? entry.entry.projectedItem?.item)
+          : entry.projectedItem.item;
+      foldReplyEntries.push(
+        turnItemFoldReplyEntry(
+          item === undefined
+            ? undefined
+            : {
+                type: item.type,
+                toolName: item.type === "dynamic_tool" ? item.toolName : undefined,
+              },
+        ),
+      );
+    }
+    const retainedReplyIds = new Set<string>([
+      ...selectRetainedTurnFoldAssistantIds(foldReplyEntries),
+      ...selectTurnFoldSteerAnswerIds(foldReplyEntries),
+    ]);
     for (const [index, entry] of group.entries.entries()) {
-      if (entry.id === group.terminalEntry?.id || entry.id === keptReply?.id) {
+      if (
+        entry.id === group.terminalEntry?.id ||
+        entry.id === keptReply?.id ||
+        retainedReplyIds.has(entry.id)
+      ) {
         continue;
       }
       const isCompaction =

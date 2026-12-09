@@ -1,4 +1,5 @@
 import type {
+  OrchestrationV2ThreadActivitySummary,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadStreamItem,
 } from "@t3tools/contracts";
@@ -44,11 +45,16 @@ export function buildBoundedThreadStreamSnapshot(input: {
   readonly snapshotSequence: number;
   readonly projection: OrchestrationV2ThreadProjection;
   readonly hasOlderTimelineRows?: boolean | undefined;
+  readonly activityMode?: "summary-v1" | undefined;
+  readonly activitySummaries?: ReadonlyArray<OrchestrationV2ThreadActivitySummary> | undefined;
 }): ThreadSnapshotStreamItem {
+  const summaryMode =
+    input.activityMode === "summary-v1" && input.activitySummaries !== undefined;
   const bounded = buildBoundedThreadProjection({
     snapshotSequence: input.snapshotSequence,
     projection: projectThreadProjectionForWire(input.projection),
     hasOlderTimelineRows: input.hasOlderTimelineRows,
+    ...(summaryMode ? { activitySummaries: input.activitySummaries } : {}),
   });
   return {
     kind: "snapshot",
@@ -58,6 +64,12 @@ export function buildBoundedThreadStreamSnapshot(input: {
     hasMoreHistory: bounded.hasMoreHistory,
     latestLocalTurnOrdinal: bounded.latestLocalTurnOrdinal,
     payloadBudgetExceeded: bounded.payloadBudgetExceeded,
+    ...(summaryMode
+      ? {
+          activityMode: "summary-v1" as const,
+          activitySummaries: bounded.activitySummaries ?? input.activitySummaries,
+        }
+      : {}),
   };
 }
 

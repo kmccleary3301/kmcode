@@ -9724,6 +9724,27 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
                   direction: "next",
                 })
               : null;
+          const pageMessageIds = new Set<string>();
+          const pageSubagentIds = new Set<string>();
+          for (const row of pageRows) {
+            if (row.item.type === "assistant_message") {
+              pageMessageIds.add(String(row.item.messageId));
+            } else if (row.item.type === "subagent") {
+              pageSubagentIds.add(String(row.item.subagentId));
+            }
+          }
+          const messages =
+            pageMessageIds.size === 0
+              ? []
+              : snapshot.projection.messages.filter((message) =>
+                  pageMessageIds.has(String(message.id)),
+                );
+          const subagents =
+            pageSubagentIds.size === 0
+              ? []
+              : snapshot.projection.subagents.filter((subagent) =>
+                  pageSubagentIds.has(String(subagent.id)),
+                );
           return {
             snapshotSequence: snapshot.snapshotSequence,
             sourceThreadId: groupHead.sourceThreadId,
@@ -9734,6 +9755,8 @@ export const layerMemory: Layer.Layer<ProjectionStoreV2> = Layer.effect(
             nextCursor,
             hasPrevious,
             hasNext,
+            ...(messages.length > 0 ? { messages } : {}),
+            ...(subagents.length > 0 ? { subagents } : {}),
           };
         }),
     };

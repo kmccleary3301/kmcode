@@ -442,6 +442,10 @@
     "./apertureEmbed": {
       "types": "./src/apertureEmbed.ts",
       "import": "./src/apertureEmbed.ts"
+    },
+    "./turnFoldReplies": {
+      "types": "./src/turnFoldReplies.ts",
+      "import": "./src/turnFoldReplies.ts"
     }
   },
   "scripts": {

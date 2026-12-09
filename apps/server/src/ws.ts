@@ -869,15 +869,15 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               })
               .pipe(
                 Effect.map((snapshot) => {
-                  const boundedSnapshot = buildBoundedThreadStreamSnapshot(snapshot);
-                  const snapshotItem =
+                  const snapshotItem = buildBoundedThreadStreamSnapshot(
                     input.activityMode === "summary-v1" && snapshot.activityMode === "summary-v1"
-                      ? {
-                          ...boundedSnapshot,
-                          activityMode: "summary-v1" as const,
-                          activitySummaries: snapshot.activitySummaries,
-                        }
-                      : boundedSnapshot;
+                      ? snapshot
+                      : {
+                          snapshotSequence: snapshot.snapshotSequence,
+                          projection: snapshot.projection,
+                          hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
+                        },
+                  );
                   return {
                     snapshotSequence: snapshot.snapshotSequence,
                     snapshotItem,

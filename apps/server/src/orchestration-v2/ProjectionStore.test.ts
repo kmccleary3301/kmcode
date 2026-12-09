@@ -7705,3 +7705,238 @@ it.effect("compaction items do not widen recentCommandRuns", () =>
     assert.deepEqual(yield* readMessageIds(), [8].map(messageId));
   }).pipe(Effect.provide(layerTest)),
 );
+
+it.effect(
+  "defers completed folded turn rows on cold open and hydrates interim assistant messages on activity expand",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = DateTime.makeUnsafe("2026-04-01T12:00:00.000Z");
+      const suffix = "deferred-completed-turn-hydration";
+      const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+      const baseRun = (yield* store.getThreadProjection(threadId)).runs[0];
+      assert.isDefined(baseRun);
+      const runId = RunId.make(`run:${suffix}:completed`);
+      const rootNodeId = NodeId.make(`node:${suffix}:completed`);
+      const userMsgId = MessageId.make(`message:${suffix}:user`);
+      const interimMsgId = MessageId.make(`message:${suffix}:interim`);
+      const finalMsgId = MessageId.make(`message:${suffix}:final`);
+      const userItemId = TurnItemId.make(`item:${suffix}:user`);
+      const cmd1ItemId = TurnItemId.make(`item:${suffix}:cmd-1`);
+      const interimItemId = TurnItemId.make(`item:${suffix}:interim`);
+      const cmd2ItemId = TurnItemId.make(`item:${suffix}:cmd-2`);
+      const finalItemId = TurnItemId.make(`item:${suffix}:final`);
+
+      yield* store.apply({
+        id: EventId.make(`event:${suffix}:run`),
+        type: "run.created",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        driver,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...baseRun!,
+          id: runId,
+          ordinal: 2,
+          userMessageId: userMsgId,
+          rootNodeId,
+          activeAttemptId: null,
+          status: "completed",
+          requestedAt: now,
+          startedAt: now,
+          completedAt: now,
+        },
+      });
+      for (const [id, role, msgText] of [
+        [userMsgId, "user", "Fix the bug"],
+        [interimMsgId, "assistant", "Let me inspect the failing test."],
+        [finalMsgId, "assistant", "Fixed the root cause and verified tests."],
+      ] as const) {
+        yield* store.apply({
+          id: EventId.make(`event:${suffix}:msg:${id}`),
+          type: "message.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: {
+            createdBy: role === "user" ? "user" : "agent",
+            creationSource: "web",
+            id,
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            role,
+            text: msgText,
+            attachments: [],
+            streaming: false,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+      const items: ReadonlyArray<OrchestrationV2TurnItem> = [
+        {
+          id: userItemId,
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 10,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          createdBy: "user",
+          creationSource: "web",
+          type: "user_message",
+          messageId: userMsgId,
+          inputIntent: "turn_start",
+          text: "Fix the bug",
+          attachments: [],
+        },
+        {
+          id: cmd1ItemId,
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 11,
+          status: "completed",
+          title: "pnpm test",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "pnpm test",
+        },
+        {
+          id: interimItemId,
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 12,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "assistant_message",
+          messageId: interimMsgId,
+          text: "Let me inspect the failing test.",
+          streaming: false,
+        },
+        {
+          id: cmd2ItemId,
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 13,
+          status: "completed",
+          title: "pnpm typecheck",
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "command_execution",
+          input: "pnpm typecheck",
+        },
+        {
+          id: finalItemId,
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 14,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "assistant_message",
+          messageId: finalMsgId,
+          text: "Fixed the root cause and verified tests.",
+          streaming: false,
+        },
+      ];
+      for (const item of items) {
+        yield* store.apply({
+          id: EventId.make(`event:${suffix}:item:${item.id}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: item,
+        });
+      }
+
+      const snapshot = yield* store.getThreadSnapshotWindow(threadId, {
+        rowLimit: 50,
+        activityMode: "summary-v1",
+      });
+      assert.equal(snapshot.activityMode, "summary-v1");
+      const bounded = buildBoundedThreadProjection({
+        projection: snapshot.projection,
+        snapshotSequence: snapshot.snapshotSequence,
+        hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
+        activitySummaries: snapshot.activitySummaries,
+      });
+      assert.deepEqual(
+        bounded.projection.visibleTurnItems.map((row) => row.sourceItemId),
+        [userItemId, finalItemId],
+      );
+      assert.isTrue(bounded.projection.messages.some((message) => message.id === userMsgId));
+      assert.isTrue(bounded.projection.messages.some((message) => message.id === finalMsgId));
+      assert.isFalse(bounded.projection.messages.some((message) => message.id === interimMsgId));
+      const completedSummary = bounded.activitySummaries?.find(
+        (summary) => summary.groupStartItemId === userItemId,
+      );
+      assert.equal(completedSummary?.deferredTurn, true);
+
+      // Expanding the fold hydrates commands + deferred interim assistant message + its message record.
+      const expanded = yield* store.getThreadActivityPage({
+        threadId,
+        groupStartItemId: userItemId,
+      });
+      assert.deepEqual(
+        expanded.items.map((row) => row.sourceItemId),
+        [cmd1ItemId, interimItemId, cmd2ItemId],
+      );
+      assert.deepEqual(
+        expanded.messages?.map((message) => message.id),
+        [interimMsgId],
+      );
+
+      // Anchoring directly on the deferred interim assistant message also resolves it.
+      const anchored = yield* store.getThreadActivityPage({
+        threadId,
+        anchorItemId: interimItemId,
+      });
+      assert.include(
+        anchored.items.map((row) => row.sourceItemId),
+        interimItemId,
+      );
+      assert.deepEqual(
+        anchored.messages?.map((message) => message.id),
+        [interimMsgId],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);

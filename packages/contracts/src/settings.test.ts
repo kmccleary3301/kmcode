@@ -841,6 +841,20 @@ describe("ClientSettings follow-up behavior", () => {
   });
 });
 
+describe("ClientSettings trackpad swipe navigation", () => {
+  it("defaults off and accepts opting in", () => {
+    expect(decodeClientSettings({}).trackpadSwipeNavigationEnabled).toBe(false);
+    expect(
+      decodeClientSettings({ trackpadSwipeNavigationEnabled: true }).trackpadSwipeNavigationEnabled,
+    ).toBe(true);
+    expect(
+      decodeClientSettingsPatch({ trackpadSwipeNavigationEnabled: true })
+        .trackpadSwipeNavigationEnabled,
+    ).toBe(true);
+    expect(() => decodeClientSettingsPatch({ trackpadSwipeNavigationEnabled: "yes" })).toThrow();
+  });
+});
+
 describe("ClientSettings composer collapse", () => {
   it("collapses on scroll by default and accepts opting out", () => {
     expect(decodeClientSettings({}).composerCollapseOnScroll).toBe(true);

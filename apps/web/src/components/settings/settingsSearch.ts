@@ -479,6 +479,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["queue steer running turn send default behavior composer"],
   },
   {
+    id: "trackpad-swipe-navigation",
+    title: "Trackpad swipe navigation",
+    to: "/settings/general",
+    searchTerms: ["swipe trackpad gesture back forward history chats horizontal scroll"],
+    desktopOnly: true,
+  },
+  {
     id: "provider-update-checks",
     title: "Provider update checks",
     to: "/settings/general",

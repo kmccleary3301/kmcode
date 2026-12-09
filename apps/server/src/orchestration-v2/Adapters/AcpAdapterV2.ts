@@ -3143,7 +3143,7 @@ export function makeAcpAdapterV2(
           sessionId: string,
           rootSessionId: string | null,
           toolCall: AcpToolCallState,
-          statusOverride?: OrchestrationV2TurnItem["status"],
+          statusOverride?: ProjectedToolStatus,
         ) {
           const nativeTaskId = subagent.task.nativeTaskRef?.nativeId ?? String(subagent.task.id);
           const key = `${nativeTaskId}:tool:${toolCall.toolCallId}`;

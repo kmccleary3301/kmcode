@@ -925,12 +925,21 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
             (candidate) =>
               candidate.id === input.checkpointId && candidate.scopeId === input.scopeId,
           )
-        : undefined) ?? findRevertCheckpoint(projection, input.turnCount);
+        : undefined) ??
+      findRevertCheckpoint(projection, input.turnCount) ??
+      (input.restoreFiles === false
+        ? projection.checkpoints.findLast(
+            (candidate) =>
+              candidate.ordinalWithinScope === input.turnCount &&
+              projection.checkpointScopes.some(
+                (scope) => scope.id === candidate.scopeId && scope.advancesAppRunCount,
+              ),
+          )
+        : undefined);
     if (
       checkpoint === undefined ||
-      (checkpoint.conversationOnly && input.restoreFiles !== false) ||
-      (checkpoint.status !== "ready" &&
-        !(input.restoreFiles === false && checkpoint.status !== "stale"))
+      ((checkpoint.conversationOnly || checkpoint.status !== "ready") &&
+        input.restoreFiles !== false)
     ) {
       const target =
         input.checkpointId === undefined

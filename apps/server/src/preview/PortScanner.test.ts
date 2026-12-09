@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Tracer from "effect/Tracer";
@@ -1073,7 +1074,7 @@ effectIt.effect.each(["linux", "linux-proc", "darwin"] as const)(
                     "p4300\ncclaude\nn127.0.0.1:43131\n" +
                     "p4400\ncvite\nn127.0.0.1:43132\n",
                   stderr: "",
-                  code: 0,
+                  code: ChildProcessSpawner.ExitCode(0),
                   timedOut: false,
                   stdoutTruncated: false,
                   stderrTruncated: false,
@@ -1089,7 +1090,7 @@ effectIt.effect.each(["linux", "linux-proc", "darwin"] as const)(
                   `  4300 ${process.pid} claude ${PortScanner.AGENT_THREAD_ENV}=${cliThread}\n` +
                   `  4400 4399 vite ${PortScanner.AGENT_THREAD_ENV}=${terminalThread}\n`,
                 stderr: "",
-                code: 0,
+                code: ChildProcessSpawner.ExitCode(0),
                 timedOut: false,
                 stdoutTruncated: false,
                 stderrTruncated: false,

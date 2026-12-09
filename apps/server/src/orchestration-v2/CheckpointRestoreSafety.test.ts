@@ -270,7 +270,11 @@ it.effect.each([
           providerThreads: [],
           providerSessions: [],
         }),
-      getThreadRecords: (requestedId, _fields, filter) =>
+      getThreadRecords: (
+        requestedId: ThreadId,
+        _fields: unknown,
+        filter?: { readonly turnItemStatuses?: ReadonlyArray<string> },
+      ) =>
         Effect.succeed({
           thread: childShell as never,
           providerThreads:

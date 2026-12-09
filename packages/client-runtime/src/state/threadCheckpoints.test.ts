@@ -371,7 +371,7 @@ describe("findRevertCheckpoint", () => {
           appRunOrdinal: 3,
         }),
       ],
-    } as unknown as Parameters<typeof findRevertCheckpoint>[0];
+    } as unknown as NonNullable<Parameters<typeof findRevertCheckpoint>[0]>;
 
     expect(findRevertCheckpoint(projection, 0)?.id).toBe("checkpoint-base-0");
     expect(findRevertCheckpoint(projection, 1)?.id).toBe("checkpoint-base-1-conv-only");
@@ -380,7 +380,7 @@ describe("findRevertCheckpoint", () => {
 
     const withoutConversationOnly = {
       ...projection,
-      checkpoints: projection!.checkpoints.filter((c) => !c.conversationOnly),
+      checkpoints: projection.checkpoints.filter((c) => !c.conversationOnly),
     };
     expect(findRevertCheckpoint(withoutConversationOnly, 1)).toBeUndefined();
   });

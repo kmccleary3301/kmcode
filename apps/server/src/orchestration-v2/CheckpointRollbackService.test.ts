@@ -986,10 +986,10 @@ it.effect(
                 resolve: () => Effect.succeed({} as never),
               }),
               Layer.mock(ProjectStore.ProjectStoreV2)({
-                get: () => Effect.succeed(null),
+                get: () => Effect.succeed(Option.none()),
               }),
-              Layer.mock(FileSystem.FileSystem)({}),
-              Layer.mock(Path.Path)({}),
+              FileSystem.layerNoop({}),
+              Path.layer,
             ),
           ),
         );

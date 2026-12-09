@@ -104,11 +104,7 @@ it("does not commit running state when inherited background routing cannot be re
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({}),
         Layer.mock(EventSink.EventSinkV2)({
           writeIfRunCurrent,
-          write: ({ events: incoming }) =>
-            Effect.sync(() => {
-              events.push(...incoming);
-              return [];
-            }),
+          write: () => Effect.succeed([]),
         }),
         IdAllocator.layer,
         Path.layer,
@@ -405,7 +401,6 @@ function makeLocalCommandHarness(input: {
           sourceThreadId: ThreadId.make("thread-fork-source"),
           targetThreadId: threadId,
           sourcePoint: {
-            type: "run",
             threadId: ThreadId.make("thread-fork-source"),
             runId: RunId.make("run-fork-source"),
           },
@@ -416,8 +411,7 @@ function makeLocalCommandHarness(input: {
           status: "consumed",
           resolution: {
             strategy: "portable_context",
-            handoffId: forkHandoffId,
-            resolvedAt: now,
+            contextHandoffId: forkHandoffId,
           },
           createdBy: "user",
           error: null,
@@ -434,13 +428,14 @@ function makeLocalCommandHarness(input: {
           strategy: "full_thread_summary",
           fromProviderThreadIds: [],
           toProviderThreadId: oldProviderThreadId,
-          fromProviderInstanceId: newInstanceId,
-          toProviderInstanceId: newInstanceId,
           coveredRunOrdinals: { from: 1, to: 1 },
           targetRunId: rewoundRunId,
+          summaryMessageId: null,
           summaryText: "Inherited fork history: home town is Oslo",
           status: "ready",
+          createdByProviderInstanceId: null,
           createdAt: now,
+          updatedAt: now,
         },
       ],
     };
@@ -511,8 +506,6 @@ function makeLocalCommandHarness(input: {
           strategy: "full_thread_summary",
           fromProviderThreadIds: [oldProviderThreadId],
           toProviderThreadId: providerThreadId,
-          fromProviderInstanceId: oldInstanceId,
-          toProviderInstanceId: newInstanceId,
           coveredRunOrdinals: { from: 1, to: 1 },
           targetRunId: rewoundRunId,
           summaryMessageId: null,

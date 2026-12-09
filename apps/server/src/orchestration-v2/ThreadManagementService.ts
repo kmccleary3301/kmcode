@@ -1067,12 +1067,6 @@ const make = Effect.gen(function* () {
           runs: all.runs.filter((run) => kept(run.id)),
           messages: all.messages.filter((message) => kept(message.runId)),
           subagents: all.subagents.filter((task) => kept(task.runId)),
-          providerThreads: all.providerThreads.map((thread) => ({
-            ...thread,
-            pendingBackgroundTasks: thread.pendingBackgroundTasks?.filter((task) =>
-              kept(task.runId),
-            ),
-          })),
         };
         const progress = delegatedTaskProgress(records);
         // A thread rolled back past all its work, with nothing left running, has no answer to wait for.

@@ -2703,7 +2703,7 @@ it.effect("finishes an empty worktree launch retried after a server restart", ()
       const retry = yield* launches.launch(input);
       assert.equal(retry.threadId, input.threadId);
       yield* tracker.stream(retry.threadId).pipe(
-        Stream.filter((snapshot) => snapshot.phase === "done"),
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
         Stream.runHead,
       );
       const { thread } = yield* threads.getThreadProjection(retry.threadId);

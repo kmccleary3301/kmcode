@@ -747,7 +747,7 @@ it.effect("Stop is claimable immediately behind an in-flight steer on the same t
       },
     ]);
 
-    const first = yield* outbox.claimNext({ workerId: "worker-steer" });
+    const first = yield* outbox.claimNext({ workerId: "worker-steer", leaseDurationMs: 30_000 });
     assert.equal(Option.getOrUndefined(first)?.request.type, "provider-turn.steer");
 
     yield* outbox.enqueue([
@@ -764,7 +764,7 @@ it.effect("Stop is claimable immediately behind an in-flight steer on the same t
       },
     ]);
 
-    const second = yield* outbox.claimNext({ workerId: "worker-stop" });
+    const second = yield* outbox.claimNext({ workerId: "worker-stop", leaseDurationMs: 30_000 });
     assert.equal(
       Option.getOrUndefined(second)?.request.type,
       "provider-turn.interrupt",
@@ -793,14 +793,16 @@ it.effect("Force stop succeeds when its target finishes before the interrupt", (
         settledBeforeInterrupt = true;
         return Effect.gen(function* () {
           const now = yield* DateTime.now;
-          yield* projections.apply({
-            id: EventId.make("event:force-stop-finished-target:completed"),
-            type: "run.updated",
-            threadId,
-            runId: run.id,
-            occurredAt: now,
-            payload: { ...run, status: "completed", startedAt: now, completedAt: now },
-          });
+          yield* projections
+            .apply({
+              id: EventId.make("event:force-stop-finished-target:completed"),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: now,
+              payload: { ...run, status: "completed", startedAt: now, completedAt: now },
+            })
+            .pipe(Effect.orDie);
           return yield* originalDispatch(command);
         });
       }

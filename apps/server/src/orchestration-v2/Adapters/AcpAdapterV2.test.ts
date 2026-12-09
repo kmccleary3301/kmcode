@@ -15182,7 +15182,7 @@ describe("AcpAdapterV2", () => {
             event.type === "subagent.updated" &&
             event.subagent.nativeTaskRef?.nativeId === "task-bg"
           ) {
-            childThreadId = event.subagent.childThreadId;
+            childThreadId = event.subagent.childThreadId ?? undefined;
           }
           if (event.type === "turn.terminal" && event.providerTurnId === firstProviderTurnId) {
             assert.equal(event.status, "completed");
@@ -15224,7 +15224,7 @@ describe("AcpAdapterV2", () => {
         });
         allowBackgroundCompletion = true;
         yield* sessionUpdateHandler!({
-          sessionId: providerThread.nativeThreadRef!.nativeId,
+          sessionId: providerThread.nativeThreadRef?.nativeId ?? "",
           update: {
             sessionUpdate: "tool_call_update",
             toolCallId: "tool-call-generic-1",

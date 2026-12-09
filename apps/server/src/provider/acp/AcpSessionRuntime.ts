@@ -1309,6 +1309,7 @@ export class AcpSessionRuntime extends Context.Service<
     readonly setConfigOption: (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ) => Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError>;
     /**
      * Selects the base model through the negotiated model configuration option.
@@ -1928,6 +1929,7 @@ export const make = (
     const validateConfigOptionValue = (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ): Effect.Effect<void, EffectAcpErrors.AcpError> =>
       Effect.gen(function* () {
         const configOption = findSessionConfigOption(yield* Ref.get(configOptionsRef), configId);
@@ -1958,6 +1960,9 @@ export const make = (
               receivedValue: value,
             },
           });
+        }
+        if (options?.allowUnlistedValue === true) {
+          return;
         }
         const allowedValues = collectSessionConfigOptionValues(configOption);
         if (allowedValues.includes(value)) {
@@ -2130,8 +2135,9 @@ export const make = (
     const setConfigOption = (
       configId: string,
       value: string | boolean,
+      options?: { readonly allowUnlistedValue?: boolean },
     ): Effect.Effect<EffectAcpSchema.SetSessionConfigOptionResponse, EffectAcpErrors.AcpError> =>
-      validateConfigOptionValue(configId, value).pipe(
+      validateConfigOptionValue(configId, value, options).pipe(
         Effect.flatMap(() => getStartedState),
         Effect.flatMap((started) =>
           Ref.get(configOptionsRef).pipe(

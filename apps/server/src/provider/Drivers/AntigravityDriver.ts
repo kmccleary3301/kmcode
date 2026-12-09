@@ -1,5 +1,6 @@
 import { withAgentDeviceEnvironment } from "../../mcp/McpProviderSession.ts";
 import {
+  ANTIGRAVITY_DEFAULT_MODEL,
   AntigravitySettings,
   ProviderDriverKind,
   type ProviderInstallState,
@@ -46,7 +47,9 @@ import {
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import {
+  antigravityModelOptions,
   antigravityServesT3Code,
+  legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
@@ -491,7 +494,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           updateChecksEnabled,
         ]).pipe(
           Effect.map(([manifest, state, manifestLatestVersion, checksEnabled]) => {
-            const snapshot = stampIdentity(ModelManifest.applyModelManifest(draft, manifest, DRIVER));
+            const listed = draft.models.map((model) => model.slug);
+            const snapshot = stampIdentity(
+              // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
+              ModelManifest.applyModelManifest(draft, manifest, DRIVER, {
+                family: (slug) =>
+                  listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+              }),
+            );
             const observation = draft.installed ? activeObservation : undefined;
             const canInstall =
               installation.supported &&
@@ -696,7 +706,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
 
       const publishCatalog = (
         started: AcpSessionRuntimeStartResult,
-        runtime: Pick<AcpSessionRuntime["Service"], "getEvents" | "drainEvents">,
+        runtime: Pick<AcpSessionRuntime["Service"], "getEvents" | "drainEvents" | "setModel">,
       ): Effect.Effect<void> =>
         Effect.gen(function* () {
           yield* provider.onSessionStarted(started);
@@ -705,12 +715,26 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
               return Deferred.succeed(event.acknowledge, undefined).pipe(Effect.asVoid);
             }
             if (event._tag === "ConfigOptionsUpdated") {
-              return provider.onConfigOptionsUpdated(event.configOptions);
+              return provider.onConfigOptionsUpdated(event.configOptions, {
+                fromCatalogProbe: true,
+              });
             }
             return event._tag === "AvailableCommandsUpdated"
               ? provider.onAvailableCommands(event.availableCommands)
               : Effect.void;
           }).pipe(Effect.forkScoped);
+          // Thinking levels differ per model and are reported only for the selected one.
+          const configOptions = started.sessionSetupResult.configOptions ?? [];
+          const current = configOptions.find((option) => option.id === "model")?.currentValue;
+          const otherModels = antigravityModelOptions(configOptions).filter(
+            (model) => model.value !== current,
+          );
+          if (typeof current === "string" && otherModels.length > 0) {
+            for (const model of otherModels) {
+              yield* runtime.setModel(model.value).pipe(Effect.ignore);
+            }
+            yield* runtime.setModel(current).pipe(Effect.ignore);
+          }
           yield* runtime.drainEvents;
         }).pipe(Effect.scoped);
 
@@ -886,8 +910,14 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             }),
         ),
       );
-      const defaultModel = modelManifest.current.pipe(
-        Effect.map((manifest) => ModelManifest.manifestDefaultModel(manifest, DRIVER)),
+      // The alias requests the model the picker shows as the default. The manifest default covers a
+      // snapshot that has no default yet.
+      const defaultModel = Effect.all([provider.snapshot.getSnapshot, modelManifest.current]).pipe(
+        Effect.map(
+          ([snapshot, manifest]) =>
+            snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
+              ?.slug ?? ModelManifest.manifestDefaultModel(manifest, DRIVER),
+        ),
       );
       const orchestrationAdapter = makeAntigravityAdapterV2({
         instanceId,

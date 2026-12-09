@@ -210,13 +210,26 @@ export const encodeManifestCache = Schema.encodeEffect(
   ),
 );
 
+export interface ManifestMatching {
+  readonly family?: (slug: string) => string;
+}
+
+function modelFamilyOf(
+  driverKind: ProviderDriverKind,
+  slug: string,
+  matching?: ManifestMatching,
+): string {
+  return matching?.family?.(slug) ?? (driverKind === "codex" ? codexModelFamily(slug) : slug);
+}
+
 /** True when the manifest classifies `slug` as legacy for `driverKind`. */
 function isLegacyModel(
   manifest: ModelManifestData,
   driverKind: ProviderDriverKind,
   slug: string,
+  matching?: ManifestMatching,
 ): boolean {
-  const family = driverKind === "codex" ? codexModelFamily(slug) : slug;
+  const family = modelFamilyOf(driverKind, slug, matching);
   const catalog = manifest.providers?.[driverKind]?.models;
   const catalogModel =
     catalog?.find((model) => model.slug === slug) ??
@@ -235,13 +248,15 @@ export function applyModelManifest(
   draft: ServerProviderDraft,
   manifest: ModelManifestData,
   driverKind: ProviderDriverKind,
+  matching?: ManifestMatching,
 ): ServerProviderDraft {
   return {
     ...draft,
     models: applyManifestDefault(
-      classifyModels(draft.models, manifest, driverKind),
+      classifyModels(draft.models, manifest, driverKind, matching),
       manifest,
       driverKind,
+      matching,
     ),
   };
 }
@@ -265,15 +280,18 @@ export function applyManifestDefault(
   models: ReadonlyArray<ServerProviderModel>,
   manifest: ModelManifestData,
   driverKind: ProviderDriverKind,
+  matching?: ManifestMatching,
 ): ReadonlyArray<ServerProviderModel> {
   const requestedSlug = manifestDefaultModel(manifest, driverKind);
   if (requestedSlug === undefined) return models;
   const slug =
     models.find((model) => model.slug === requestedSlug)?.slug ??
-    (driverKind === "codex"
+    (matching?.family !== undefined || driverKind === "codex"
       ? models.find(
           (model) =>
-            !model.isCustom && codexModelFamily(model.slug) === codexModelFamily(requestedSlug),
+            !model.isCustom &&
+            modelFamilyOf(driverKind, model.slug, matching) ===
+              modelFamilyOf(driverKind, requestedSlug, matching),
         )?.slug
       : undefined);
   if (slug === undefined) return models;
@@ -298,10 +316,11 @@ export function classifyModels(
   models: ReadonlyArray<ServerProviderModel>,
   manifest: ModelManifestData,
   driverKind: ProviderDriverKind,
+  matching?: ManifestMatching,
 ): ReadonlyArray<ServerProviderModel> {
   return models.map((model) => {
     if (model.isCustom) return model;
-    if (isLegacyModel(manifest, driverKind, model.slug)) {
+    if (isLegacyModel(manifest, driverKind, model.slug, matching)) {
       return model.isLegacy ? model : { ...model, isLegacy: true };
     }
     if (!model.isLegacy) return model;

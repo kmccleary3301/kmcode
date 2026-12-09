@@ -167,6 +167,11 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
           },
         ]),
         getEvents: () => Stream.fromQueue(events),
+        setConfigOption: (configId, value) =>
+          Effect.sync(() => {
+            if (configId === "model" && typeof value === "string") state.selectedModels.push(value);
+            return { configOptions: [] };
+          }),
         setModel: (model) =>
           Effect.sync(() => {
             state.selectedModels.push(model);

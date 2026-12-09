@@ -226,6 +226,25 @@ describe("Antigravity model catalog", () => {
       "gemini-pro-agent",
     );
   });
+
+  it("disambiguates duplicate model names using the model ID", () => {
+    const models = buildAntigravityModelsFromSession({
+      configOptions: [
+        {
+          ...modelConfig,
+          currentValue: "gemini-a",
+          options: [
+            { value: "gemini-a", name: "Gemini Pro" },
+            { value: "gemini-b", name: "Gemini Pro" },
+          ],
+        },
+      ],
+    });
+    expect(models.map((model) => [model.slug, model.name])).toEqual([
+      ["gemini-a", "Gemini Pro"],
+      ["gemini-b", "Gemini Pro (gemini-b)"],
+    ]);
+  });
 });
 
 it.layer(layerTest)("Antigravity provider snapshots", (it) => {
@@ -836,6 +855,83 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* refreshUsage({ fresh: true });
         expect((yield* fresh)?.usageLimits).toEqual(limits(30));
         expect(yield* Ref.get(reads)).toBe(2);
+      }),
+    ),
+  );
+
+  it.effect("learns per-model thinking levels from live sessions without overriding defaults", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const thoughtLevel = (currentValue: string, values: ReadonlyArray<string>) =>
+          ({
+            id: "thought_level",
+            name: "Thinking Level",
+            category: "thought_level",
+            type: "select",
+            currentValue,
+            options: values.map((value) => ({ value, name: value })),
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+        const modelsConfig = (currentValue: string) =>
+          ({
+            id: "model",
+            name: "Model",
+            category: "model",
+            type: "select",
+            currentValue,
+            options: [
+              { value: "gemini-flash", name: "Gemini Flash" },
+              { value: "gemini-carbon", name: "Gemini Carbon" },
+            ],
+          }) satisfies EffectAcpSchema.SessionConfigOption;
+        const harness = yield* makeHarness();
+        yield* harness.initialize;
+
+        // Initial session starts on the default model with authoritative thinking default "high".
+        yield* harness.provider.onSessionStarted({
+          ...started,
+          sessionSetupResult: {
+            sessionId: "session-1",
+            configOptions: [modelsConfig("gemini-flash"), thoughtLevel("high", ["low", "high"])],
+          },
+        });
+        // A live session switches to a non-default model with its own thinking levels.
+        yield* harness.provider.onConfigOptionsUpdated([
+          modelsConfig("gemini-carbon"),
+          thoughtLevel("low", ["low", "medium", "high"]),
+        ]);
+
+        const snapshot = yield* harness.provider.snapshot.getSnapshot;
+        const flash = snapshot.models.find((model) => model.slug === "gemini-flash");
+        const carbon = snapshot.models.find((model) => model.slug === "gemini-carbon");
+        expect(flash?.isDefault).toBe(true);
+        expect(flash?.capabilities?.optionDescriptors?.[0]).toMatchObject({
+          id: "thought_level",
+          currentValue: "high",
+        });
+        expect(carbon?.isDefault).toBeUndefined();
+        expect(carbon?.capabilities?.optionDescriptors).toEqual([
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            options: [
+              { id: "low", label: "low" },
+              { id: "medium", label: "medium" },
+              { id: "high", label: "high" },
+            ],
+          },
+        ]);
+
+        // Live session update on the default model keeps its recorded default when still offered.
+        yield* harness.provider.onConfigOptionsUpdated([
+          modelsConfig("gemini-flash"),
+          thoughtLevel("low", ["low", "high"]),
+        ]);
+        const afterFlashUpdate = yield* harness.provider.snapshot.getSnapshot;
+        expect(
+          afterFlashUpdate.models.find((model) => model.slug === "gemini-flash")?.capabilities
+            ?.optionDescriptors?.[0],
+        ).toMatchObject({ id: "thought_level", currentValue: "high" });
       }),
     ),
   );

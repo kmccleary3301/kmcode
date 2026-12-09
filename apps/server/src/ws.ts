@@ -1,4 +1,5 @@
 import { OrchestrationDispatchCommandError } from "@t3tools/contracts";
+import * as HttpObservability from "@t3tools/shared/httpObservability";
 import type * as Cause from "effect/Cause";
 import * as Crypto from "effect/Crypto";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -1852,14 +1853,16 @@ const layerWsRpc = (
                   config.otlpTracesUrl === undefined && ServerConfig.sampleRoutineSpans(config),
               },
               ...(config.otlpTracesUrl !== undefined
-                ? { otlpTracesUrl: config.otlpTracesUrl }
+                ? { otlpTracesUrl: HttpObservability.redactConfiguredUrl(config.otlpTracesUrl) }
                 : {}),
               otlpTracesEnabled: config.otlpTracesUrl !== undefined,
               ...(config.otlpMetricsUrl !== undefined
-                ? { otlpMetricsUrl: config.otlpMetricsUrl }
+                ? { otlpMetricsUrl: HttpObservability.redactConfiguredUrl(config.otlpMetricsUrl) }
                 : {}),
               otlpMetricsEnabled: config.otlpMetricsUrl !== undefined,
-              ...(config.otlpLogsUrl !== undefined ? { otlpLogsUrl: config.otlpLogsUrl } : {}),
+              ...(config.otlpLogsUrl !== undefined
+                ? { otlpLogsUrl: HttpObservability.redactConfiguredUrl(config.otlpLogsUrl) }
+                : {}),
               otlpLogsEnabled: config.otlpLogsUrl !== undefined,
             },
             settings,

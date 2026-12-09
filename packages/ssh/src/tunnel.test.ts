@@ -384,6 +384,15 @@ describe("ssh tunnel scripts", () => {
     });
     assert.include(launch, "T3_ARCHIVE_MODE=1");
     assert.include(launch, "T3_RELEASE_BASE_URL='https://mirror.example/t3'");
+    assert.include(launch, "T3_RELEASE_BASE_URL_SHOWN='https://mirror.example/t3'");
+    const secretLaunch = SshTunnel.buildRemoteT3RunnerScript({
+      ...ARCHIVE,
+      releaseBaseUrl: "https://mirror-user:mirror-secret@mirror.example/t3?sig=topsecret",
+    });
+    assert.include(
+      secretLaunch,
+      "T3_RELEASE_BASE_URL_SHOWN='https://REDACTED:REDACTED@mirror.example/t3?sig=REDACTED'",
+    );
     assert.include(launch, '"$RUNNER_FILE" __ssh-helper pick-port "$PORT_FILE"');
     assert.include(launch, '"$RUNNER_FILE" __ssh-helper wait-ready "$REMOTE_PORT"');
     assert.include(launch, '"$RUNNER_FILE" __ssh-helper runtime-port "$DEFAULT_RUNTIME_FILE"');

@@ -1,3 +1,4 @@
+import { routineSpan } from "@t3tools/shared/routineSpan";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -337,9 +338,9 @@ export const make = Effect.gen(function* () {
             return next;
           }),
         ),
-    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock"));
+    ).pipe(Effect.withSpan("EnvironmentRegistry.withLeaseLock", { attributes: routineSpan }));
 
-  const getEntry = Effect.fn("EnvironmentRegistry.getEntry")(function* (
+  const getEntry = Effect.fn("EnvironmentRegistry.getEntry", { attributes: routineSpan })(function* (
     environmentId: EnvironmentId,
   ) {
     const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
@@ -409,7 +410,9 @@ export const make = Effect.gen(function* () {
       ),
   );
 
-  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor")(function* (
+  const acquireSupervisor = Effect.fn("EnvironmentRegistry.acquireSupervisor", {
+    attributes: routineSpan,
+  })(function* (
     environmentId: EnvironmentId,
   ) {
     return yield* withLeaseLock(

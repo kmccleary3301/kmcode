@@ -11,6 +11,7 @@ import * as Tracer from "effect/Tracer";
 import { OtlpResource, OtlpTracer, OtlpSerialization } from "effect/observability";
 
 import { RotatingFileSink, RotatingFileSinkError } from "./logging.ts";
+import { keepRoutineSample, ROUTINE_ATTRIBUTE, SLOW_ROUTINE_SPAN_NANOS } from "./routineSpan.ts";
 
 const isRotatingFileSinkError = Schema.is(RotatingFileSinkError);
 
@@ -162,6 +163,7 @@ export interface TraceSink {
 export interface LocalFileTracerOptions extends TraceSinkOptions {
   readonly delegate?: Tracer.Tracer;
   readonly sink?: TraceSink;
+  readonly sampleRoutineSpans?: boolean;
 }
 
 type OtlpSpan = OtlpTracer.ScopeSpan["spans"][number];
@@ -576,6 +578,21 @@ export const makeTraceSink = Effect.fn("makeTraceSink")(function* (options: Trac
   } satisfies TraceSink;
 });
 
+export { routineSpan } from "./routineSpan.ts";
+
+/** The local file tracer's routine sampling, for client spans that reach the trace file over OTLP. */
+export function isDroppableRoutineOtlpRecord(record: OtlpTraceRecord): boolean {
+  return (
+    record.attributes[ROUTINE_ATTRIBUTE] === true &&
+    // Effect's OTLP exporter sends success and interruption as Unset; interruption also sets this.
+    record.status?.code === "0" &&
+    record.attributes["effect.fiber.interrupted"] !== true &&
+    record.events.length === 0 &&
+    record.durationMs < Number(SLOW_ROUTINE_SPAN_NANOS) / 1_000_000 &&
+    !keepRoutineSample(record.spanId)
+  );
+}
+
 class LocalFileSpan implements Tracer.Span {
   readonly _tag = "Span";
   readonly name: string;
@@ -591,14 +608,17 @@ class LocalFileSpan implements Tracer.Span {
   attributes: Map<string, unknown>;
   events: Array<[name: string, startTime: bigint, attributes: Record<string, unknown>]>;
   private readonly delegate: Tracer.Span;
+  private readonly sampleRoutineSpans: boolean;
   private readonly push: (record: EffectTraceRecord) => void;
 
   constructor(
     options: Parameters<Tracer.Tracer["span"]>[0],
     delegate: Tracer.Span,
     push: (record: EffectTraceRecord) => void,
+    sampleRoutineSpans: boolean,
   ) {
     this.delegate = delegate;
+    this.sampleRoutineSpans = sampleRoutineSpans;
     this.push = push;
     this.name = delegate.name;
     this.spanId = delegate.spanId;
@@ -627,9 +647,21 @@ class LocalFileSpan implements Tracer.Span {
     };
     this.delegate.end(endTime, redactExitCredentials(traceExit));
 
-    if (this.sampled) {
+    if (this.sampled && !(this.sampleRoutineSpans && this.isDroppableRoutine(endTime, traceExit))) {
       this.push(spanToTraceRecord(this));
     }
+  }
+
+  // Keyed per span: background fibers share the boot trace, and recurring ticks reuse one parent span.
+  private isDroppableRoutine(endTime: bigint, exit: Exit.Exit<unknown, unknown>): boolean {
+    return (
+      (this.attributes.get("db.system.name") === "sqlite" ||
+        this.attributes.get(ROUTINE_ATTRIBUTE) === true) &&
+      ExitRuntime.isSuccess(exit) &&
+      this.events.length === 0 &&
+      endTime - this.status.startTime < SLOW_ROUTINE_SPAN_NANOS &&
+      !keepRoutineSample(this.spanId)
+    );
   }
 
   attribute(key: string, value: unknown): void {
@@ -676,9 +708,10 @@ export const makeLocalFileTracer = Effect.fn("makeLocalFileTracer")(function* (
       span: (spanOptions) => new Tracer.NativeSpan(spanOptions),
     });
 
+  const sampleRoutineSpans = options.sampleRoutineSpans ?? false;
   return Tracer.make({
     span(spanOptions) {
-      return new LocalFileSpan(spanOptions, delegate.span(spanOptions), sink.push);
+      return new LocalFileSpan(spanOptions, delegate.span(spanOptions), sink.push, sampleRoutineSpans);
     },
     ...(delegate.context ? { context: delegate.context } : {}),
   });

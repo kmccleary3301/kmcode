@@ -29,6 +29,7 @@ import {
   cliReleaseDownloadBaseUrl,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
+import * as HttpObservability from "@t3tools/shared/httpObservability";
 import * as ProcessRunner from "../processRunner.ts";
 
 const SAFE_PACKAGE_NAME = /^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/u;
@@ -466,6 +467,8 @@ const fetchReleaseAsset = Effect.fn("cloud.pinned_runtime.fetch_release_asset")(
       duration: PINNED_RUNTIME_INSTALL_TIMEOUT,
       orElse: () => Effect.fail(new PinnedRuntimeInstallError({ step: `${step} (timed out)` })),
     }),
+    // A mirror's query can sign the download under any name, such as a token or signature.
+    HttpObservability.redactingEveryUrlParam,
   );
 });
 

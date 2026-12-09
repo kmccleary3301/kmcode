@@ -13,6 +13,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import { routineSpan } from "@t3tools/shared/observability";
 
 import { expandHomePathWith } from "../pathExpansion.ts";
 
@@ -187,7 +188,7 @@ export const make = Effect.gen(function* () {
   });
 
   const resolveRelativePathWithinRoot: WorkspacePaths["Service"]["resolveRelativePathWithinRoot"] =
-    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot")(function* (input) {
+    Effect.fn("WorkspacePaths.resolveRelativePathWithinRoot", { attributes: routineSpan })(function* (input) {
       const normalizedInputPath = input.relativePath.trim();
       if (path.isAbsolute(normalizedInputPath)) {
         return yield* new WorkspacePathOutsideRootError({

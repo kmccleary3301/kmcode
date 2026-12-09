@@ -8,6 +8,7 @@ import {
   EnvironmentHttpApi,
 } from "@t3tools/contracts";
 import { isDevProxiedPath } from "@t3tools/shared/devProxy";
+import * as HttpObservability from "@t3tools/shared/httpObservability";
 import { decodeOtlpTraceRecords } from "@t3tools/shared/observability";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
@@ -483,9 +484,11 @@ export const layerOtlpTracesProxyRoute = HttpRouter.add(
         Effect.tapError((cause) =>
           Effect.logWarning("Failed to export browser OTLP traces", {
             cause,
-            otlpTracesUrl,
+            otlpTracesUrl: HttpObservability.redactConfiguredUrl(otlpTracesUrl),
           }),
         ),
+        // The configured URL can carry a collector key under any query name.
+        HttpObservability.redactingEveryUrlParam,
         Effect.orElseSucceed(() =>
           HttpServerResponse.text("Trace export failed.", { status: 502 }),
         ),

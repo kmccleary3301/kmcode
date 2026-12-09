@@ -6,6 +6,7 @@
  *
  * @module ProjectFaviconResolver
  */
+import { routineSpan } from "@t3tools/shared/observability";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -168,7 +169,9 @@ export const make = Effect.gen(function* () {
     return [path.join("public", clean), clean];
   };
 
-  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile")(function* (
+  const findExistingFile = Effect.fn("ProjectFaviconResolver.findExistingFile", {
+    attributes: routineSpan,
+  })(function* (
     projectCwd: string,
     relativeCandidates: ReadonlyArray<string>,
     candidateScope: "workspace" | "filesystem",
@@ -255,25 +258,22 @@ export const make = Effect.gen(function* () {
     return yield* findExistingFile(projectCwd, resolveIconHref(href), "workspace");
   });
 
-  // Starts every probe at once and returns the first hit in list order. A miss
-  // costs one round of filesystem latency instead of one per probe, which
-  // matters when the disk is slow. Fibers are joined in order, so a hit returns
-  // without waiting for lower-ranked probes (the scope interrupts them), and a
-  // failure surfaces only when no earlier probe found a file.
-  const firstInOrder = <A>(
+  // Probe concurrently but join in list order so lower-ranked probes cannot delay a hit.
+  // A failure surfaces only if no earlier probe found a file. Probes are short file checks, so the
+  // rest finish on their own after a hit rather than being interrupted into failed trace spans.
+  const firstInOrder = Effect.fn("ProjectFaviconResolver.firstInOrder")(function* <A>(
     items: ReadonlyArray<A>,
     probe: (item: A) => Effect.Effect<string | null, ProjectFaviconResolutionError>,
-  ) =>
-    Effect.gen(function* () {
-      const fibers = yield* Effect.forEach(items, (item) => Effect.forkScoped(probe(item)));
-      for (const fiber of fibers) {
-        const found = yield* Fiber.join(fiber);
-        if (found) {
-          return found;
-        }
+  ) {
+    const fibers = yield* Effect.forEach(items, (item) => Effect.forkDetach(probe(item)));
+    for (const fiber of fibers) {
+      const found = yield* Fiber.join(fiber);
+      if (found) {
+        return found;
       }
-      return null;
-    }).pipe(Effect.scoped);
+    }
+    return null;
+  });
 
   const resolvePathUncached = Effect.fn("ProjectFaviconResolver.resolvePathUncached")(function* (
     cwd: string,

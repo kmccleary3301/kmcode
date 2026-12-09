@@ -27,7 +27,8 @@ import { environmentSession, readPreparedConnection } from "../../state/session"
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { downloadMedia, readMediaPng } from "./mediaContent";
+import { GENERIC_MIME_TYPES, imageMimeType } from "@t3tools/shared/image";
+import { downloadMedia, readMediaBlob, readMediaPng } from "./mediaContent";
 
 export interface MediaActionSource {
   readonly kind: "image" | "video";
@@ -109,7 +110,17 @@ export function useMediaActions(source: MediaActionSource) {
       new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
     ]);
   }, [actionUrl, assertCanReadMedia]);
-  return { save, copyImage, canReadMedia, assertCanReadMedia };
+  const readAttachmentFile = useCallback(async () => {
+    const blob = await readMediaBlob(await actionUrl());
+    const name = mediaFileName(source);
+    const reportedType = blob.type.split(";", 1)[0]?.trim() ?? "";
+    const resolvedType =
+      source.kind === "image" && (!reportedType || GENERIC_MIME_TYPES.has(reportedType))
+        ? (imageMimeType({ name, mimeType: reportedType }) ?? reportedType)
+        : reportedType;
+    return new File([blob], name, { type: resolvedType });
+  }, [actionUrl, source]);
+  return { save, copyImage, readAttachmentFile, canReadMedia, assertCanReadMedia };
 }
 
 /** Adds source-aware actions and a tooltip to the existing media element without a layout wrapper. */

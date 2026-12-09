@@ -82,6 +82,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
 import { environmentThreadDetails } from "~/state/threads";
 
+import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
 import { AudioPreview } from "./AudioPreview";
 import { BrowserDocumentFrame, isPdfPreviewFile } from "./BrowserDocumentFrame";
@@ -143,6 +144,7 @@ interface FilePreviewPanelProps {
   projectName: string;
   relativePath: string | null;
   attachment?: ChatFileAttachment;
+  onAttachFile?: AttachPreviewFile | undefined;
   threadRef: ScopedThreadRef;
   composerDraftTarget: ScopedThreadRef | DraftId;
   keybindings: ResolvedKeybindingsConfig;
@@ -1051,6 +1053,7 @@ export default function FilePreviewPanel({
   projectName,
   relativePath: requestedPath,
   attachment,
+  onAttachFile,
   threadRef,
   composerDraftTarget,
   keybindings,
@@ -1572,6 +1575,7 @@ export default function FilePreviewPanel({
               sizeBytes={attachment.sizeBytes}
               asset={{ environmentId, attachmentId: attachment.id }}
               htmlRender={attachment.htmlRender === true}
+              onAttachFile={onAttachFile}
             />
           ) : relativePath && isVideo && absolutePath ? (
             <WorkspaceVideoPreview

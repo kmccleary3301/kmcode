@@ -467,6 +467,7 @@ import { createPageScrollController, type PageScrollKey } from "./chat/pageScrol
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
+import { pendingDraftWork } from "./chat/pendingDraftWork";
 import { PullRequestThreadDialog } from "./PullRequestThreadDialog";
 import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
 import { MessagesTimeline, type MessagesTimelineHistoryControls } from "./chat/MessagesTimeline";
@@ -2029,9 +2030,12 @@ export default function ChatView(props: ChatViewProps) {
   );
   const [showScrollToBottom, setShowScrollToBottom] = useState(false);
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
-  const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
+  const [expandedImage, setExpandedImage] = useState<{
+    readonly preview: ExpandedImagePreview;
+    readonly fromTimeline: boolean;
+  } | null>(null);
   useEffect(() => {
-    const item = expandedImage?.images[expandedImage.index];
+    const item = expandedImage?.preview.images[expandedImage.preview.index];
     if (item?.type !== "video" || item.src === null || !item.src.startsWith("blob:")) return;
     const src = item.src;
     return () => revokeBlobPreviewUrl(src);
@@ -11577,8 +11581,61 @@ export default function ChatView(props: ChatViewProps) {
   };
 
   const onExpandTimelineImage = useCallback((preview: ExpandedImagePreview) => {
-    setExpandedImage(preview);
+    setExpandedImage({ preview, fromTimeline: true });
   }, []);
+  const onExpandDraftImage = useCallback((preview: ExpandedImagePreview) => {
+    setExpandedImage({ preview, fromTimeline: false });
+  }, []);
+  const canAttachPreviewFile =
+    canOperateThread && !isProviderSubagent && activeThreadRef !== null;
+  const onAttachPreviewFile = useCallback(
+    async (readFile: () => Promise<File>) => {
+      const draftKey = composerRef.current?.getAttachmentTargetKey();
+      if (!canAttachPreviewFile || draftKey === undefined) return;
+      pendingDraftWork.begin(draftKey);
+      const attach = async () => {
+        const file = await readFile();
+        if (
+          currentRouteThreadKeyRef.current !== routeThreadKey ||
+          composerRef.current?.getAttachmentTargetKey() !== draftKey ||
+          !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+        ) {
+          return;
+        }
+        const staging = composerRef.current?.attachFilesToThread(routeThreadRef, [file], {
+          focus: false,
+        });
+        if (staging) {
+          await staging;
+          return;
+        }
+        toastManager.add({
+          type: "error",
+          title: "Unable to add to chat",
+          description: "The chat isn't ready to accept input right now.",
+        });
+      };
+      await attach()
+        .catch((error: unknown) => {
+          if (
+            currentRouteThreadKeyRef.current !== routeThreadKey ||
+            composerRef.current?.getAttachmentTargetKey() !== draftKey
+          ) {
+            return;
+          }
+          toastManager.add({
+            type: "error",
+            title: "Unable to add to chat",
+            description:
+              error instanceof Error && error.message
+                ? error.message
+                : "The attachment is unavailable.",
+          });
+        })
+        .finally(() => pendingDraftWork.end(draftKey));
+    },
+    [canAttachPreviewFile, environmentId, routeThreadKey, routeThreadRef],
+  );
   const onOpenTurnDiff = useCallback(
     (runId: RunId, filePath?: string) => {
       if (!isServerThread || !activeThreadRef) return;
@@ -11797,6 +11854,7 @@ export default function ChatView(props: ChatViewProps) {
               : 0
           }
           onOpenFile={openFileSurface}
+          onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
           onPendingChange={handleFilePendingChange}
           selectedFilePending={
             renderedRightPanelSurface.kind === "file" &&
@@ -12534,7 +12592,7 @@ export default function ChatView(props: ChatViewProps) {
                               focusComposer={focusComposer}
                               scheduleComposerFocus={scheduleComposerFocus}
                               setThreadError={setThreadError}
-                              onExpandImage={onExpandTimelineImage}
+                              onExpandImage={onExpandDraftImage}
                               onFileOpen={openFileAttachment}
                               editingQueuedAttachments={composerEditingQueuedAttachments}
                               onRemoveEditingQueuedAttachment={removeEditingQueuedAttachment}
@@ -12875,9 +12933,12 @@ export default function ChatView(props: ChatViewProps) {
       <LinkPullRequestDialogHost />
       {expandedImage && (
         <ExpandedImageDialog
-          key={expandedImageKey(expandedImage)}
-          preview={expandedImage}
+          key={expandedImageKey(expandedImage.preview)}
+          preview={expandedImage.preview}
           onClose={closeExpandedImage}
+          onAttachFile={
+            expandedImage.fromTimeline && canAttachPreviewFile ? onAttachPreviewFile : undefined
+          }
         />
       )}
     </div>

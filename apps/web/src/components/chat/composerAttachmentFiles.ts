@@ -194,22 +194,43 @@ export function attachmentsToReleaseOnUploadCapabilityLoss(
  * and reports them, while a gate at this layer would swallow the paste with no
  * feedback.
  */
+/**
+ * macOS Universal Clipboard fetches a photo from the phone on demand, so a first paste can offer
+ * only an image Chromium cannot read yet: an item with no file, or an empty file.
+ */
+export function clipboardImageNotReady(input: {
+  readonly types: ReadonlyArray<string>;
+  readonly files: ReadonlyArray<File>;
+  readonly folders: ReadonlyArray<File>;
+  readonly unreadyImages: number;
+}): boolean {
+  // Text, HTML and links beside the image paste as usual.
+  if (input.types.some((type) => type !== "Files") || input.folders.length > 0) return false;
+  if (input.files.length === 0) return input.unreadyImages > 0;
+  return input.files.every(
+    (file) => file.size === 0 && classifyComposerAttachmentFile(file) === "image",
+  );
+}
+
 export function shouldHandleComposerAttachmentPaste(input: {
   readonly files: ReadonlyArray<File>;
   readonly plainText: string;
 }): boolean {
-  if (
-    input.files.some((file) => {
-      const classification = classifyComposerAttachmentFile(file);
-      return classification === "image" || classification === "unsupported-image";
-    })
-  ) {
+  const hasImage = input.files.some((file) => {
+    const classification = classifyComposerAttachmentFile(file);
+    return classification === "image" || classification === "unsupported-image";
+  });
+  if (hasImage) {
     return true;
   }
 
-  if (input.plainText.length > 0) {
-    return false;
+  const lines = input.plainText.split(/\r?\n/).filter((line) => line.length > 0);
+  if (lines.length === 0) {
+    return input.files.some((file) => classifyComposerAttachmentFile(file) === "file");
   }
-
-  return input.files.some((file) => classifyComposerAttachmentFile(file) === "file");
+  const names = new Set(input.files.map((file) => file.name));
+  if (lines.every((line) => names.has(line))) {
+    return input.files.some((file) => classifyComposerAttachmentFile(file) === "file");
+  }
+  return false;
 }

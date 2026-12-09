@@ -1,6 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
-import { folderDropTarget, resolveDroppedFolderPath } from "./folderDrop";
+import {
+  canFallbackLocalFileToPath,
+  folderDropTarget,
+  resolveDroppedFolderPath,
+  resolveLocalFilePath,
+} from "./folderDrop";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -46,10 +51,13 @@ describe("folderDropTarget", () => {
   });
 });
 
-describe("resolveDroppedFolderPath", () => {
+describe("resolveDroppedFolderPath / resolveLocalFilePath", () => {
   it("returns the native path when the bridge provides it", () => {
     const folder = new File([], "contracts");
     expect(resolveDroppedFolderPath(folder, () => "/tmp/project/contracts")).toBe(
+      "/tmp/project/contracts",
+    );
+    expect(resolveLocalFilePath(folder, () => "/tmp/project/contracts")).toBe(
       "/tmp/project/contracts",
     );
   });
@@ -62,5 +70,41 @@ describe("resolveDroppedFolderPath", () => {
   it("returns null when the bridge returns an empty path", () => {
     const folder = new File([], "contracts");
     expect(resolveDroppedFolderPath(folder, () => "")).toBeNull();
+  });
+});
+
+describe("canFallbackLocalFileToPath", () => {
+  it("allows local full-access composers that can insert text", () => {
+    expect(
+      canFallbackLocalFileToPath({
+        runtimeMode: "full-access",
+        canInsertComposerText: true,
+        target: "local",
+      }),
+    ).toBe(true);
+  });
+
+  it("blocks remote, approval-required, or non-editable composers", () => {
+    expect(
+      canFallbackLocalFileToPath({
+        runtimeMode: "full-access",
+        canInsertComposerText: true,
+        target: "remote",
+      }),
+    ).toBe(false);
+    expect(
+      canFallbackLocalFileToPath({
+        runtimeMode: "approval-required",
+        canInsertComposerText: true,
+        target: "local",
+      }),
+    ).toBe(false);
+    expect(
+      canFallbackLocalFileToPath({
+        runtimeMode: "full-access",
+        canInsertComposerText: false,
+        target: "local",
+      }),
+    ).toBe(false);
   });
 });

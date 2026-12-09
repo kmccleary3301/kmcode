@@ -5221,6 +5221,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("pending provider interruption", (
         ["user_message", "run_interrupt_request", "run_interrupt_result"],
       );
       assert.deepEqual(interrupted.providerTurns, []);
+      assert.isTrue(yield* effectWorker.runOnce);
+      const afterWorker = yield* orchestrator.getThreadProjection(threadId);
+      assert.deepEqual(afterWorker.providerTurns, []);
       assert.isFalse(yield* effectWorker.runOnce);
     }),
   );

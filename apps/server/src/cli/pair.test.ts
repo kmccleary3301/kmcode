@@ -372,6 +372,30 @@ describe("auth scope options", () => {
       }),
   );
 
+  it.effect("rejects administrative scopes for remembered devices", () =>
+    Effect.gen(function* () {
+      const baseDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "t3-cli-remembered-scope-test-"),
+      );
+      const error = yield* runCli([
+        "auth",
+        "pairing",
+        "create",
+        "--base-dir",
+        baseDir,
+        "--remember-device",
+        "--scope",
+        "access:write",
+      ]).pipe(Effect.flip);
+
+      const rendered = String(
+        typeof error === "object" && error !== null && "cause" in error ? error.cause : error,
+      );
+      assert.include(rendered, "only allows standard client scopes");
+      assert.deepEqual(NodeFS.readdirSync(baseDir), []);
+    }),
+  );
+
   it.effect.each(
     [["pair"], ["auth", "pairing", "create"], ["auth", "session", "issue"]].map((command) => ({
       command,

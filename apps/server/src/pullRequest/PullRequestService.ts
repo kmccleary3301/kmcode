@@ -412,7 +412,11 @@ interface WorkspaceProjects {
   /** Keyed by host, as the readable ones are: an unimplemented host is its own switcher entry. */
   readonly unimplemented: ReadonlyMap<
     string,
-    { readonly kind: SourceControlProviderKind; readonly projectCount: number }
+    {
+      readonly kind: SourceControlProviderKind;
+      readonly projectCount: number;
+      readonly projectIds: ReadonlyArray<ProjectId>;
+    }
   >;
   /**
    * Every checkout on a host, including the ones the listing de-duplicated away. Asking who is
@@ -421,6 +425,7 @@ interface WorkspaceProjects {
    * it happened to be the one the listing kept.
    */
   readonly viewerRoots: ReadonlyMap<string, ReadonlyArray<string>>;
+  readonly hostProjectIds: ReadonlyMap<string, ReadonlyArray<ProjectId>>;
 }
 
 // Inherited by fibers forked inside the scope, so it is closed, not just dropped, when the scope ends.

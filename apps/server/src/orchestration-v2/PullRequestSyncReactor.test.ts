@@ -1220,7 +1220,7 @@ describe("PullRequestSyncReactor", () => {
               ],
             }),
           ]),
-          summary: (ref) => Effect.succeed(makeSummary(ref.number, { url: hostUrl })),
+          summary: (ref) => Effect.succeed(makeSummary(ref, { url: hostUrl })),
         });
         yield* Effect.gen(function* () {
           yield* startAndSweep(fixture);

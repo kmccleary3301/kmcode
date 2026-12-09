@@ -499,7 +499,9 @@ export function QueuedRunsControl({
                                 size="xs"
                                 variant="ghost-muted"
                                 disabled={
-                                  props.workspaceMissing || item.runId === null || busyRunId !== null
+                                  props.workspaceMissing ||
+                                  item.runId === null ||
+                                  busyRunId !== null
                                 }
                                 onClick={() => {
                                   if (item.runId !== null) {

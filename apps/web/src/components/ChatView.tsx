@@ -2455,7 +2455,9 @@ export default function ChatView(props: ChatViewProps) {
   const missingPath = missingWorkspacePath(serverRuntime?.lastError);
   const workspaceError = missingPath !== undefined;
   const timelineThreadError =
-    (workspaceError && localServerError === null && visibleThreadError === serverRuntime?.lastError) ||
+    (workspaceError &&
+      localServerError === null &&
+      visibleThreadError === serverRuntime?.lastError) ||
     (serverRuntime?.status === "failed" &&
       serverRuntime.lastErrorClass === "usage_limit" &&
       activeThreadShell?.latestRun &&

@@ -67,48 +67,51 @@ export const layer = McpToolAccess.toLayer(
           }),
         { linkedCallers: "allowed" },
       ),
-  t3_thread_send_attachments: McpToolAccess.writesThreads(
-    (input) => [input.threadId],
-    (input) =>
-      Effect.gen(function* () {
-        const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
-        if (projection.thread.archivedAt !== null)
-          return yield* new OrchestratorMcpFailure({
-            code: "invalid_request",
-            message: "Unarchive the target thread before sending attachments.",
-          });
-        const attachments = yield* resolveAttachmentReferences(
-          input.attachments,
-          projection.messages.flatMap((message) => message.attachments),
-        );
-        const commandId = yield* newCommandId();
-        const messageId = MessageId.make(commandId);
-        const result = yield* ThreadMessageIntake.sendToThread({
-          projectId: projection.thread.projectId,
-          threadId: projection.thread.id,
-          commandId,
-          messageId,
-          ...(caller === undefined ? {} : { senderThreadId: caller.id }),
-          text: input.message ?? "",
-          attachments,
-          mode: "auto",
-          createdBy: "agent",
-          creationSource: "mcp",
-        }).pipe(
-          Effect.mapError((error) =>
-            error._tag === "AttachmentClaimError"
-              ? new OrchestratorMcpFailure({ code: "orchestration_error", message: error.message })
-              : unavailable(),
-          ),
-        );
-        return {
-          threadId: projection.thread.id,
-          messageId,
-          runId: result.run.id,
-          status: result.run.status,
-        };
-      }),
-  ),
+      t3_thread_send_attachments: McpToolAccess.writesThreads(
+        (input) => [input.threadId],
+        (input) =>
+          Effect.gen(function* () {
+            const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+            if (projection.thread.archivedAt !== null)
+              return yield* new OrchestratorMcpFailure({
+                code: "invalid_request",
+                message: "Unarchive the target thread before sending attachments.",
+              });
+            const attachments = yield* resolveAttachmentReferences(
+              input.attachments,
+              projection.messages.flatMap((message) => message.attachments),
+            );
+            const commandId = yield* newCommandId();
+            const messageId = MessageId.make(commandId);
+            const result = yield* ThreadMessageIntake.sendToThread({
+              projectId: projection.thread.projectId,
+              threadId: projection.thread.id,
+              commandId,
+              messageId,
+              ...(caller === undefined ? {} : { senderThreadId: caller.id }),
+              text: input.message ?? "",
+              attachments,
+              mode: "auto",
+              createdBy: "agent",
+              creationSource: "mcp",
+            }).pipe(
+              Effect.mapError((error) =>
+                error._tag === "AttachmentClaimError"
+                  ? new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.message,
+                    })
+                  : unavailable(),
+              ),
+            );
+            return {
+              threadId: projection.thread.id,
+              messageId,
+              runId: result.run.id,
+              status: result.run.status,
+            };
+          }),
+      ),
     };
   }),
 );

@@ -163,7 +163,9 @@ const makeTestLayer = (baseDir: string) => {
 };
 
 const withHarness = <A, E>(
-  body: (baseDir: string) => Effect.Effect<
+  body: (
+    baseDir: string,
+  ) => Effect.Effect<
     A,
     E,
     | ThreadWorkspaceService.ThreadWorkspaceService

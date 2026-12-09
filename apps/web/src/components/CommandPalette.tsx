@@ -2800,10 +2800,7 @@ function OpenCommandPaletteDialog(props: {
       if (!browseEnvironmentId) return;
       if (workspaceFolder !== null) {
         if (workspaceFolderSubmittingRef.current || !rawCwd.trim()) return;
-        const path = resolveProjectPathForDispatch(
-          rawCwd,
-          currentProjectCwdForBrowse,
-        );
+        const path = resolveProjectPathForDispatch(rawCwd, currentProjectCwdForBrowse);
         if (path.length === 0) return;
         const activeTarget = workspaceFolder;
         workspaceFolderSubmittingRef.current = true;

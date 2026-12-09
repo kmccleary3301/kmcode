@@ -6,7 +6,10 @@ import {
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchSubject } from "@t3tools/client-runtime/state/thread-search";
-import type { CommandPaletteLinkedThreads, WorkspaceFolderPickerTarget } from "../commandPaletteBus";
+import type {
+  CommandPaletteLinkedThreads,
+  WorkspaceFolderPickerTarget,
+} from "../commandPaletteBus";
 import {
   type EnvironmentId,
   type ProjectId,

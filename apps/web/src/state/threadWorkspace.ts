@@ -6,10 +6,7 @@ import type {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
-import {
-  openCommandPalette,
-  retainWorkspaceFolderCommandPalette,
-} from "../commandPaletteBus";
+import { openCommandPalette, retainWorkspaceFolderCommandPalette } from "../commandPaletteBus";
 import { registerThreadOverlay } from "../components/chat/threadOverlayRetention";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { projectEnvironment } from "./projects";

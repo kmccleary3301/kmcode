@@ -11,6 +11,7 @@ import {
   patchCortexStepPayloadStatus,
   repairAllAntigravityConversationDbs,
   repairAntigravitySessionDb,
+  trackLiveAntigravitySession,
 } from "./AntigravitySessionFiles.ts";
 
 function encodeVarint(value: number): Buffer {
@@ -51,11 +52,18 @@ function makeStepPayload(input: {
 function readTopLevelStatusField(payload: Uint8Array): number | undefined {
   let offset = 0;
   let status: number | undefined;
+  const readByte = () => {
+    const byte = payload[offset];
+    if (byte === undefined) throw new Error("Unexpected end of protobuf payload");
+    offset += 1;
+    return byte;
+  };
+
   while (offset < payload.length) {
     let tag = 0;
     let shift = 0;
     while (true) {
-      const byte = payload[offset++]!;
+      const byte = readByte();
       tag |= (byte & 0x7f) << shift;
       if ((byte & 0x80) === 0) break;
       shift += 7;
@@ -66,7 +74,7 @@ function readTopLevelStatusField(payload: Uint8Array): number | undefined {
       let value = 0;
       let valShift = 0;
       while (true) {
-        const byte = payload[offset++]!;
+        const byte = readByte();
         value |= (byte & 0x7f) << valShift;
         if ((byte & 0x80) === 0) break;
         valShift += 7;
@@ -78,7 +86,7 @@ function readTopLevelStatusField(payload: Uint8Array): number | undefined {
       let length = 0;
       let lenShift = 0;
       while (true) {
-        const byte = payload[offset++]!;
+        const byte = readByte();
         length |= (byte & 0x7f) << lenShift;
         if ((byte & 0x80) === 0) break;
         lenShift += 7;
@@ -147,15 +155,17 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
       ]);
       const patched = patchCortexStepPayloadStatus(original, 6);
       expect(patched).not.toBeNull();
-      expect(readTopLevelStatusField(patched!)).toBe(6);
-      expect(Buffer.from(patched!).includes(Buffer.from("session/task-125"))).toBe(true);
-      expect(Buffer.from(patched!).includes(Buffer.from("metadata-bytes"))).toBe(true);
+      if (patched === null) throw new Error("Expected patched CortexStep payload.");
+      expect(readTopLevelStatusField(patched)).toBe(6);
+      expect(Buffer.from(patched).includes(Buffer.from("session/task-125"))).toBe(true);
+      expect(Buffer.from(patched).includes(Buffer.from("metadata-bytes"))).toBe(true);
 
       // Appends field 4 when absent from the original payload.
       const withoutStatus = makeStepPayload({ stepType: 132 });
       const appended = patchCortexStepPayloadStatus(withoutStatus, 6);
       expect(appended).not.toBeNull();
-      expect(readTopLevelStatusField(appended!)).toBe(6);
+      if (appended === null) throw new Error("Expected appended CortexStep status.");
+      expect(readTopLevelStatusField(appended)).toBe(6);
 
       // Rejects truncated payloads without throwing.
       expect(patchCortexStepPayloadStatus(Buffer.from([0x2a, 0x10, 0x01]), 6)).toBeNull();
@@ -174,6 +184,7 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
         const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
         yield* fs.makeDirectory(conversationsDir, { recursive: true });
 
+        const instanceId = "antigravity-session-repair-test";
         const sessionId = "0b01a90d-09bf-4e97-849f-c1c60db96c56";
         const dbPath = path.join(conversationsDir, `${sessionId}.db`);
         const donePayload = makeStepPayload({ stepType: 21, status: 3 });
@@ -214,22 +225,31 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
           { idx: 620, stepType: 21, status: 1, stepFormat: 1, payload: nonRawPayload },
         ]);
 
-        const repaired = yield* repairAntigravitySessionDb({ profileDirectory, sessionId });
+        const repaired = yield* repairAntigravitySessionDb({
+          profileDirectory,
+          instanceId,
+          sessionId,
+        });
         expect(repaired).toBe(5);
 
         // Second repair is a no-op.
-        const repairedAgain = yield* repairAntigravitySessionDb({ profileDirectory, sessionId });
+        const repairedAgain = yield* repairAntigravitySessionDb({
+          profileDirectory,
+          instanceId,
+          sessionId,
+        });
         expect(repairedAgain).toBe(0);
 
         const db = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
         try {
-          const rows = db
-            .prepare("SELECT idx, status, step_payload FROM steps ORDER BY idx")
-            .all() as Array<{
-            idx: number;
-            status: number;
-            step_payload: Uint8Array;
-          }>;
+          const rows = db.prepare("SELECT idx, status, step_payload FROM steps ORDER BY idx").all();
+          const stepPayloadFor = (idx: number): Uint8Array => {
+            const payload = rows.find((row) => row.idx === idx)?.step_payload;
+            if (!(payload instanceof Uint8Array)) {
+              throw new Error(`Expected a protobuf payload for step ${idx}.`);
+            }
+            return payload;
+          };
           expect(rows.map((row) => [row.idx, row.status])).toEqual([
             [1, 3],
             [125, 6],
@@ -239,30 +259,68 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
             [610, 7],
             [620, 6],
           ]);
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 1)!.step_payload)).toBe(3);
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 125)!.step_payload)).toBe(
-            6,
-          );
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 291)!.step_payload)).toBe(
-            6,
-          );
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 523)!.step_payload)).toBe(
-            6,
-          );
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 600)!.step_payload)).toBe(
-            6,
-          );
-          expect(readTopLevelStatusField(rows.find((row) => row.idx === 610)!.step_payload)).toBe(
-            7,
-          );
+          expect(readTopLevelStatusField(stepPayloadFor(1))).toBe(3);
+          expect(readTopLevelStatusField(stepPayloadFor(125))).toBe(6);
+          expect(readTopLevelStatusField(stepPayloadFor(291))).toBe(6);
+          expect(readTopLevelStatusField(stepPayloadFor(523))).toBe(6);
+          expect(readTopLevelStatusField(stepPayloadFor(600))).toBe(6);
+          expect(readTopLevelStatusField(stepPayloadFor(610))).toBe(7);
           // Non-raw step_format payloads are left byte-identical.
-          expect(Buffer.from(rows.find((row) => row.idx === 620)!.step_payload)).toEqual(
-            nonRawPayload,
-          );
+          expect(Buffer.from(stepPayloadFor(620))).toEqual(nonRawPayload);
         } finally {
           db.close();
         }
       }),
+  );
+  it.effect("does not repair a session owned by a live KM Antigravity ACP runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-live-owner-",
+      });
+      const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversationsDir, { recursive: true });
+
+      const instanceId = "antigravity-live-owner-test";
+      const sessionId = "d5b62bea-1099-40ea-a5ba-75913de8222e";
+      const dbPath = path.join(conversationsDir, `${sessionId}.db`);
+      createConversationDb(dbPath, [
+        { idx: 7, stepType: 21, status: 2, payload: makeStepPayload({ stepType: 21, status: 2 }) },
+      ]);
+
+      // The exact KM owner lease is authoritative; process PIDs cannot identify which conversation DB they own.
+      const releaseOwner = yield* trackLiveAntigravitySession(instanceId, sessionId);
+      try {
+        const repairedWhileLive = yield* repairAllAntigravityConversationDbs({
+          profileDirectory,
+          instanceId,
+        });
+        expect(repairedWhileLive).toBe(0);
+
+        const liveDb = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+        try {
+          const row = liveDb.prepare("SELECT status, step_payload FROM steps WHERE idx = 7").get();
+          expect(row?.status).toBe(2);
+          const payload = row?.step_payload;
+          if (!(payload instanceof Uint8Array)) {
+            throw new Error("Expected the live step's protobuf payload.");
+          }
+          expect(readTopLevelStatusField(payload)).toBe(2);
+        } finally {
+          liveDb.close();
+        }
+      } finally {
+        yield* releaseOwner;
+      }
+
+      const repairedAfterExit = yield* repairAntigravitySessionDb({
+        profileDirectory,
+        instanceId,
+        sessionId,
+      });
+      expect(repairedAfterExit).toBe(1);
+    }),
   );
 
   it.effect("sweeps all valid conversation databases and ignores corrupt or non-UUID files", () =>
@@ -293,7 +351,10 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
       yield* fs.writeFileString(path.join(conversationsDir, `${corruptId}.db`), "not sqlite");
       yield* fs.writeFileString(path.join(conversationsDir, "not-a-uuid.db"), "ignored");
 
-      const totalRepaired = yield* repairAllAntigravityConversationDbs(profileDirectory);
+      const totalRepaired = yield* repairAllAntigravityConversationDbs({
+        profileDirectory,
+        instanceId: "antigravity-sweep-test",
+      });
       expect(totalRepaired).toBe(1);
     }),
   );

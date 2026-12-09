@@ -1752,12 +1752,13 @@ describe("extractMcpToolCallIdentity", () => {
   });
 
   it("recovers T3 MCP identity from Antigravity Running/Run titles", () => {
-    for (const [title, tool] of [
+    const titles: ReadonlyArray<readonly [string, string]> = [
       ["Running t3_thread_read", "t3_thread_read"],
       ["Running list_scheduled_tasks", "list_scheduled_tasks"],
       ["Running update_scheduled_task", "update_scheduled_task"],
       ["Run t3_thread_send?", "t3_thread_send"],
-    ] as const) {
+    ];
+    for (const [title, tool] of titles) {
       const toolCall = toolCallFromUpdate({
         sessionUpdate: "tool_call",
         toolCallId: `agy-${tool}`,

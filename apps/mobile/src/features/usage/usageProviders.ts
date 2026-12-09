@@ -23,34 +23,6 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   antigravity: "Antigravity",
 };
 
-export const DRIVER_LABEL: Partial<Record<string, string>> = {
-  codex: "Codex",
-  claudeAgent: "Claude",
-  grok: "Grok Build",
-  cursor: "Cursor",
-  opencode: "OpenCode",
-  antigravity: "Antigravity",
-};
-
-export function driverToUsageProviderKind(driver: string): UsageProviderKind | null {
-  switch (driver) {
-    case "codex":
-      return "codex";
-    case "claudeAgent":
-      return "claude";
-    case "grok":
-      return "grok";
-    case "cursor":
-      return "cursor";
-    case "opencode":
-      return "opencode";
-    case "antigravity":
-      return "antigravity";
-    default:
-      return null;
-  }
-}
-
 /**
  * Claude's brand orange holds in both themes; Codex and Grok are neutrals and
  * must flip with the theme or their bars vanish against the matching background.

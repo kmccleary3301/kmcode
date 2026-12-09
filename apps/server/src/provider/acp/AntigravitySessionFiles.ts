@@ -22,6 +22,58 @@ const ORPHANED_STEP_STATUS_SQL = `${CORTEX_STEP_STATUS_PENDING}, ${CORTEX_STEP_S
 const CORTEX_STEP_STATUS_FIELD_NUMBER = 4;
 const CORTEX_STEP_STATUS_TAG_BYTE = (CORTEX_STEP_STATUS_FIELD_NUMBER << 3) | 0;
 const RAW_PROTOBUF_STEP_FORMAT = 0;
+// Runtime leases identify which Antigravity profile databases KM may currently use.
+// New-session runtimes hold a profile-wide lease because their native session ID is not known yet.
+const liveSessionsByInstance = new Map<string, Map<string | undefined, number>>();
+
+export const trackLiveAntigravitySession = (instanceId: string, sessionId: string | undefined) =>
+  Effect.sync(() => {
+    const sessions =
+      liveSessionsByInstance.get(instanceId) ?? new Map<string | undefined, number>();
+    sessions.set(sessionId, (sessions.get(sessionId) ?? 0) + 1);
+    liveSessionsByInstance.set(instanceId, sessions);
+    return Effect.sync(() => {
+      const currentSessions = liveSessionsByInstance.get(instanceId);
+      const count = currentSessions?.get(sessionId);
+      if (currentSessions === undefined || count === undefined) return;
+      if (count > 1) {
+        currentSessions.set(sessionId, count - 1);
+      } else {
+        currentSessions.delete(sessionId);
+      }
+      if (currentSessions.size === 0) liveSessionsByInstance.delete(instanceId);
+    });
+  });
+
+function isLiveAntigravitySession(instanceId: string, sessionId: string): boolean {
+  const sessions = liveSessionsByInstance.get(instanceId);
+  return sessions?.has(undefined) === true || sessions?.has(sessionId) === true;
+}
+
+function decodeOrphanedStepRow(row: Record<string, unknown>): OrphanedStepRow | undefined {
+  const idx = row.idx;
+  const stepFormat = row.step_format;
+  const stepPayload = row.step_payload;
+  if (
+    typeof idx !== "number" ||
+    !Number.isSafeInteger(idx) ||
+    typeof stepFormat !== "number" ||
+    !Number.isSafeInteger(stepFormat) ||
+    (stepPayload !== null && !(stepPayload instanceof Uint8Array))
+  ) {
+    return undefined;
+  }
+  return { idx, step_format: stepFormat, step_payload: stepPayload };
+}
+
+function readOrphanedStepRows(
+  rows: ReadonlyArray<Record<string, unknown>>,
+): ReadonlyArray<OrphanedStepRow> {
+  return rows.flatMap((row) => {
+    const decoded = decodeOrphanedStepRow(row);
+    return decoded === undefined ? [] : [decoded];
+  });
+}
 
 interface OrphanedStepRow {
   readonly idx: number;
@@ -134,14 +186,14 @@ function repairAntigravityConversationDbFile(dbPath: string): number {
     const selectOrphans = db.prepare(
       `SELECT idx, step_format, step_payload FROM steps WHERE status IN (${ORPHANED_STEP_STATUS_SQL})`,
     );
-    const initialRows = selectOrphans.all() as unknown as ReadonlyArray<OrphanedStepRow>;
+    const initialRows = readOrphanedStepRows(selectOrphans.all());
     if (initialRows.length === 0) {
       return 0;
     }
 
     db.exec("BEGIN IMMEDIATE;");
     try {
-      const rows = selectOrphans.all() as unknown as ReadonlyArray<OrphanedStepRow>;
+      const rows = readOrphanedStepRows(selectOrphans.all());
       if (rows.length === 0) {
         db.exec("COMMIT;");
         return 0;
@@ -182,12 +234,15 @@ function repairAntigravityConversationDbFile(dbPath: string): number {
 }
 
 /**
- * Repairs orphaned in-flight steps in one Antigravity conversation database.
- * Must only be called when no live Antigravity process owns `sessionId` (e.g.,
- * right before spawning or resuming/loading that session on a fresh process).
+ * Repairs orphaned in-flight steps only when the KM runtime registry shows no
+ * live owner for this Antigravity instance and session.
  */
 export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb")(
-  function* (input: { readonly profileDirectory: string; readonly sessionId: string | undefined }) {
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly instanceId: string;
+    readonly sessionId: string | undefined;
+  }) {
     if (input.sessionId === undefined || !isNativeSessionId(input.sessionId)) {
       return 0;
     }
@@ -200,6 +255,10 @@ export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb"
       `${input.sessionId}.db`,
     );
     if (!(yield* fs.exists(dbPath))) {
+      return 0;
+    }
+    // Recheck after the async path lookup; SQLite repair runs synchronously after this guard.
+    if (isLiveAntigravitySession(input.instanceId, input.sessionId)) {
       return 0;
     }
     const repaired = yield* Effect.try(() => repairAntigravityConversationDbFile(dbPath));
@@ -224,7 +283,8 @@ export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb"
  * starts, before any Antigravity process for this instance is spawned.
  */
 export const repairAllAntigravityConversationDbs = Effect.fn("repairAllAntigravityConversationDbs")(
-  function* (profileDirectory: string) {
+  function* (input: { readonly profileDirectory: string; readonly instanceId: string }) {
+    const { profileDirectory, instanceId } = input;
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
@@ -243,6 +303,7 @@ export const repairAllAntigravityConversationDbs = Effect.fn("repairAllAntigravi
       }
       totalRepaired += yield* repairAntigravitySessionDb({
         profileDirectory,
+        instanceId,
         sessionId,
       });
     }

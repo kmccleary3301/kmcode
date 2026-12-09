@@ -20,7 +20,6 @@ import type * as EffectAcpSchema from "effect-acp/compat";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type { AcpSessionRuntimeStartResult } from "./acp/AcpSessionRuntime.ts";
-import type { AntigravityAccountReadResult } from "./antigravityUsageLimits.ts";
 import {
   buildAntigravityModelsFromSession,
   makeAntigravityProvider,
@@ -658,107 +657,5 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         expect(yield* Ref.get(harness.probeCalls)).toBe(1);
       }),
     ),
-  );
-
-  it.effect(
-    "reads usage limits during probe, preserves them across failures, and clears on sign-out",
-    () =>
-      Effect.scoped(
-        Effect.gen(function* () {
-          const usageCalls = yield* Ref.make(0);
-          const cacheClears = yield* Ref.make(0);
-          const nextUsage = yield* Ref.make<AntigravityAccountReadResult>({
-            email: "dev@example.com" as string | undefined,
-            plan: "Google AI Ultra" as string | undefined,
-            usageLimits: {
-              checkedAt: "2026-11-27T12:00:00.000Z",
-              windows: [
-                {
-                  id: "gemini_5h",
-                  kind: "session" as const,
-                  label: "Session · Gemini",
-                  windowDurationMins: 300,
-                  usedPercent: 12,
-                },
-              ],
-            },
-          });
-          const provider = yield* makeAntigravityProvider(decodeSettings({ enabled: true }), {
-            stampIdentity: (snapshot) => Effect.succeed({ ...snapshot, instanceId, driver }),
-            probe: Effect.succeed(initializeResult),
-            supportsTextGeneration: Effect.succeed(true),
-            readUsageLimits: Ref.update(usageCalls, (count) => count + 1).pipe(
-              Effect.andThen(Ref.get(nextUsage)),
-            ),
-            invalidateUsageCache: Ref.update(cacheClears, (count) => count + 1),
-          });
-
-          const initial = yield* provider.snapshot.refresh;
-          expect(initial.auth.email).toBe("dev@example.com");
-          expect(initial.auth.label).toBe("Google AI Ultra");
-          expect(initial.usageLimits?.windows).toHaveLength(1);
-          expect(initial.usageLimits?.windows[0]?.usedPercent).toBe(12);
-
-          // A failed usage probe keeps previously established windows.
-          yield* Ref.set(nextUsage, {
-            email: "dev@example.com",
-            plan: "Google AI Ultra",
-            usageLimits: {
-              checkedAt: "2026-11-27T12:05:00.000Z",
-              windows: [],
-              unavailable: {
-                reason: "probeFailed" as const,
-                message: "Antigravity could not read usage limits.",
-              },
-            },
-          });
-          const afterFailure = yield* provider.snapshot.refresh;
-          expect(afterFailure.usageLimits?.windows).toHaveLength(1);
-          expect(afterFailure.usageLimits?.windows[0]?.usedPercent).toBe(12);
-
-          // Sign-out clears usage limits and invalidates the usage cache.
-          const signedOutUpdate = yield* Stream.toPull(
-            provider.snapshot.streamChanges.pipe(
-              Stream.filter((snapshot) => snapshot.auth.status === "unauthenticated"),
-            ),
-          );
-          yield* provider.onSignedOut;
-          const [signedOutSnapshot] = yield* signedOutUpdate;
-          expect(signedOutSnapshot.usageLimits).toBeUndefined();
-          expect(yield* Ref.get(cacheClears)).toBe(1);
-
-          // Signing back in populates usage limits in the background without an extra health probe.
-          yield* Ref.set(nextUsage, {
-            email: "fresh@example.com",
-            plan: "Google AI Pro",
-            usageLimits: {
-              checkedAt: "2026-11-27T12:10:00.000Z",
-              windows: [
-                {
-                  id: "gemini_5h",
-                  kind: "session" as const,
-                  label: "Session · Gemini",
-                  windowDurationMins: 300,
-                  usedPercent: 30,
-                },
-              ],
-            },
-          });
-          const reloadedUsage = yield* Stream.toPull(
-            provider.snapshot.streamChanges.pipe(
-              Stream.filter(
-                (snapshot) =>
-                  snapshot.auth.status === "authenticated" &&
-                  snapshot.usageLimits?.windows[0]?.usedPercent === 30,
-              ),
-            ),
-          );
-          yield* provider.onSessionStarted(started);
-          const [reloaded] = yield* reloadedUsage;
-          expect(reloaded.auth.email).toBe("fresh@example.com");
-          expect(reloaded.auth.label).toBe("Google AI Pro");
-          expect(yield* Ref.get(usageCalls)).toBeGreaterThanOrEqual(3);
-        }),
-      ),
   );
 });

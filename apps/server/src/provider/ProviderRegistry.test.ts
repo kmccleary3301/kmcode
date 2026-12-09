@@ -1486,25 +1486,6 @@ it.layer(
         );
       });
 
-      it("merges newly discovered Antigravity email and plan label onto the carried account", () => {
-        const probeWithAccountMeta = {
-          ...restartProbe,
-          auth: {
-            status: "unknown",
-            type: "oauth-personal",
-            email: "dev@example.com",
-            label: "Google AI Ultra",
-          },
-        } satisfies ServerProvider;
-        const merged = ProviderRegistry.mergeProviderSnapshot(signedIn, probeWithAccountMeta);
-        assert.deepStrictEqual(merged.auth, {
-          ...signedIn.auth,
-          email: "dev@example.com",
-          label: "Google AI Ultra",
-        });
-        assert.equal(merged.status, "ready");
-      });
-
       it("carries the account through the boot probe and a failed probe without hiding them", () => {
         const booting = {
           ...restartProbe,

@@ -21,7 +21,6 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient } from "effect/http";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as BackgroundPolicy from "../../background/BackgroundPolicy.ts";
@@ -265,12 +264,6 @@ const layerTest = ServerConfig.layerTest(process.cwd(), {
   ),
   Layer.provideMerge(ModelManifest.layerTest),
   Layer.provideMerge(IdAllocator.layer),
-  Layer.provideMerge(
-    Layer.succeed(
-      HttpClient.HttpClient,
-      HttpClient.make(() => Effect.die("unexpected HTTP request in AntigravityDriver.test")),
-    ),
-  ),
 );
 
 it.layer(layerTest)("AntigravityDriver", (it) => {
@@ -598,7 +591,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         try {
           const row = verifyDb
             .prepare("SELECT status, step_payload FROM steps WHERE idx = 0")
-            .get() as { status: number; step_payload: Uint8Array };
+            .get();
+          if (
+            row === undefined ||
+            typeof row.status !== "number" ||
+            !(row.step_payload instanceof Uint8Array)
+          ) {
+            throw new Error("Expected the repaired SQLite step row.");
+          }
           expect(row.status).toBe(6);
           expect(Array.from(row.step_payload)).toEqual([0x08, 0x15, 0x20, 0x06]);
         } finally {

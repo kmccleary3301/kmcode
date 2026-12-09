@@ -1075,7 +1075,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
       const allIds: string[] = [];
       let lastToolPayload = "";
-      for (let turn = 1; turn <= 45; turn += 1) {
+      for (let turn = 1; turn <= 55; turn += 1) {
         const rows = Array.from({ length: 102 }, (_, offset) => {
           const ordinal = (turn - 1) * 102 + offset + 1;
           const id = `item:user-turn-pages:${ordinal}`;
@@ -1201,15 +1201,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         snapshotSequence: 0,
       });
       assert.lengthOf(bounded.projection.visibleTurnItems, 10 * 102);
-      assert.strictEqual(bounded.projection.visibleTurnItems[0]?.sourceItemId, allIds[35 * 102]);
+      assert.strictEqual(bounded.projection.visibleTurnItems[0]?.sourceItemId, allIds[45 * 102]);
       const loaded = bounded.projection.visibleTurnItems.map((row) => String(row.sourceItemId));
       let cursor = bounded.historyCursor;
-      for (const turns of [20, 15]) {
+      for (const turns of [40, 5]) {
         assert.isNotNull(cursor);
         const anchor = decodeThreadHistoryCursor(cursor!);
         const snapshot = yield* projectionStore.getThreadSnapshotWindow(threadId, {
           rowLimit: 77,
-          userTurnLimit: 20,
+          userTurnLimit: 40,
           anchorItemId: TurnItemId.make(anchor.si),
           anchorThreadId: ThreadId.make(anchor.st),
         });

@@ -100,7 +100,6 @@ it.layer(layerBase)("AntigravityInstallation PATH preference and large env", (it
 
         const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
           baseDir,
-          resolveAsset: () => Effect.succeed(null),
         }).pipe(
           Effect.provideService(HostProcessPlatform, hostPlatform),
           Effect.provideService(HostProcessArchitecture, "arm64"),
@@ -153,7 +152,6 @@ it.layer(layerBase)("AntigravityInstallation PATH preference and large env", (it
 
         const installation = yield* AntigravityInstallation.makeAntigravityInstallation({
           baseDir,
-          resolveAsset: () => Effect.succeed(null),
         }).pipe(
           Effect.provideService(HostProcessPlatform, hostPlatform),
           Effect.provideService(HostProcessArchitecture, "arm64"),

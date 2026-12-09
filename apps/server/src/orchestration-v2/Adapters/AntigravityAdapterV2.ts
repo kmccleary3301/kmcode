@@ -182,7 +182,7 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: Parameters<typeof runtime.handleSessionUpdate>[0] | undefined;
       return {
         ...runtime,
-        handleReadTextFile: (handler) =>
+        handleReadTextFile: (handler: Parameters<typeof runtime.handleReadTextFile>[0]) =>
           runtime.handleReadTextFile((request, context) =>
             handler(request, context).pipe(
               Effect.onExit((exit) => {
@@ -236,7 +236,7 @@ export function makeAntigravityAcpAdapterFlavor(
           reads.reset();
           return yield* runtime.prompt(payload, promptOptions);
         }),
-        handleSessionUpdate: (handler) => {
+        handleSessionUpdate: (handler: Parameters<typeof runtime.handleSessionUpdate>[0]) => {
           projectUpdate = handler;
           return runtime.handleSessionUpdate((notification) =>
             updates.withPermit(handler(reads.repair(notification))),

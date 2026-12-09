@@ -419,9 +419,6 @@ export class OrchestratorV2 extends Context.Service<OrchestratorV2, Orchestrator
   "t3/orchestration-v2/Orchestrator/OrchestratorV2",
 ) {}
 
-function nextRunOrdinal(projection: Pick<OrchestrationV2ThreadProjection, "runs">): number {
-  return projection.runs.length + 1;
-}
 
 /**
  * A wake (background notification, delegated task result, restart
@@ -1010,6 +1007,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
+  const nextRunOrdinal = (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  ) =>
+    projectionStore.getNextRunOrdinal(projection.thread.id).pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+      ),
+      Effect.map((next) =>
+        projection.runs.reduce(
+          (ordinal, run) => Math.max(ordinal, run.ordinal + 1),
+          next,
+        ),
+      ),
+    );
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
       Partial<Pick<OrchestrationV2ThreadProjection, "turnItems">>,
@@ -6241,7 +6252,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        const ordinal = nextRunOrdinal(projection);
+        const ordinal = yield* nextRunOrdinal(projection);
         const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
         const followThreadModelSelection = command.modelSelection === undefined;
         const queuedModelSelection = followThreadModelSelection
@@ -6558,7 +6569,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           },
         });
       }
-      const ordinal = nextRunOrdinal(projection);
+      const ordinal = yield* nextRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const latestCompletedRun = projection.runs.findLast((run) => run.status === "completed");
       const latestHandoffRun = projection.runs.findLast(isHandoffSourceRun);

@@ -445,6 +445,18 @@ export function normalizeAntigravityToolCall(
       editPath = rawPath.trim();
     }
   }
+  if (kind === "edit" && toolCall.status === "failed" && Array.isArray(data.content)) {
+    // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
+    // frame) would hide its error text.
+    data.content = data.content.filter(
+      (entry) =>
+        !(
+          Predicate.isObject(entry) &&
+          Predicate.isObject(entry.patch) &&
+          entry.patch.format === "omitted"
+        ),
+    );
+  }
   const hasExistingDiff =
     Array.isArray(data.content) &&
     data.content.some((entry) => Predicate.isObject(entry) && entry.type === "diff");
@@ -473,8 +485,17 @@ export function normalizeAntigravityToolCall(
       ];
     }
   }
+  // agy reports run_command as completed even when the shell exits non-zero.
+  const status =
+    kind === "execute" &&
+    toolCall.status === "completed" &&
+    exitCode !== undefined &&
+    exitCode !== 0
+      ? "failed"
+      : toolCall.status;
   return {
     ...toolCall,
+    ...(status !== undefined ? { status } : {}),
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
     ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),

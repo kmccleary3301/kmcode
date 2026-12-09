@@ -10,7 +10,11 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
-import { applyServerConfigProjection, expandServerConfigStreamEvent, reuseUnchanged } from "./serverConfigProjection.ts";
+import {
+  applyServerConfigProjection,
+  expandServerConfigStreamEvent,
+  reuseUnchanged,
+} from "./serverConfigProjection.ts";
 
 const encodeSettings = Schema.encodeSync(ServerSettings);
 const decodeSettings = Schema.decodeSync(ServerSettings);
@@ -49,9 +53,13 @@ describe("expandServerConfigStreamEvent", () => {
     const snapshot = expandServerConfigStreamEvent({
       version: 1,
       type: "compactSnapshot",
-      config: { providers, modelCapabilityProfiles },
+      config: { providers, modelCapabilityProfiles, settings: DEFAULT_SERVER_SETTINGS },
     } as unknown as ServerConfigStreamEvent);
-    expect(snapshot).toEqual({ version: 1, type: "snapshot", config: { providers: expected } });
+    expect(snapshot).toEqual({
+      version: 1,
+      type: "snapshot",
+      config: { providers: expected, settings: DEFAULT_SERVER_SETTINGS },
+    });
 
     const delta = expandServerConfigStreamEvent({
       version: 1,
@@ -68,7 +76,7 @@ describe("expandServerConfigStreamEvent", () => {
 
 describe("expandServerConfigStreamEvent compact keybindings and sparse settings", () => {
   it("hydrates keybindingsOverridesOnly and sparseSettings on compactSnapshot and patches", () => {
-    const customSettings = decodeSettings({ enableAssistantStreaming: false });
+    const customSettings = decodeSettings({ enableProviderUpdateChecks: false });
     const snapshot = expandServerConfigStreamEvent({
       version: 1,
       type: "compactSnapshot",

@@ -1118,8 +1118,7 @@ export const make = Effect.gen(function* () {
         api: withRateLimitBackoff(api, host, rateLimits),
         repository,
         host,
-        remote:
-          repositoryKey ?? normalizeGitRemoteUrl(`https://${host}/${repository}`),
+        remote: repositoryKey ?? normalizeGitRemoteUrl(`https://${host}/${repository}`),
         repositoryKey: canonicalKey,
       });
     }

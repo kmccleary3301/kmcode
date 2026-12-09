@@ -107,8 +107,9 @@ export function resolveModelAliases(
   const resolved = new Map<string, string>();
   for (const model of Object.keys(aliases)) {
     const seen = new Set([model]);
-    let target = aliases[model];
-    if (target === undefined) continue;
+    const initial = aliases[model];
+    if (initial === undefined) continue;
+    let target: string = initial;
     while (Object.hasOwn(aliases, target) && !seen.has(target)) {
       seen.add(target);
       const next = aliases[target];

@@ -370,12 +370,12 @@ describe("sparse server settings", () => {
     expect(encodeSparseServerSettings(DEFAULT_SERVER_SETTINGS)).toEqual({});
 
     const updated = Schema.decodeSync(ServerSettings)({
-      enableAssistantStreaming: false,
+      enableProviderUpdateChecks: false,
       observability: { otlpTracesUrl: "https://traces.example.test" },
     });
     const sparse = encodeSparseServerSettings(updated);
     expect(sparse).toEqual({
-      enableAssistantStreaming: false,
+      enableProviderUpdateChecks: false,
       observability: { otlpTracesUrl: "https://traces.example.test" },
     });
     expect(decodeSparseServerSettings(sparse)).toEqual(updated);
@@ -408,10 +408,7 @@ describe("serverProviderCheckStamps", () => {
     if (first === undefined || second === undefined) {
       throw new Error("Expected test providers");
     }
-    const polled = [
-      { ...first, checkedAt: "2026-04-10T00:05:00.000Z" },
-      second,
-    ];
+    const polled = [{ ...first, checkedAt: "2026-04-10T00:05:00.000Z" }, second];
     const stamps = serverProviderCheckStamps(initial, polled);
     expect(stamps).toEqual([
       { instanceId: first.instanceId, checkedAt: "2026-04-10T00:05:00.000Z" },

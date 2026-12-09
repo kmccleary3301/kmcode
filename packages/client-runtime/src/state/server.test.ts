@@ -580,7 +580,10 @@ describe("server state projection", () => {
       type: "snapshot",
       config: CONFIG,
     });
-    const settings = { ...CONFIG.settings };
+    const settings = {
+      ...CONFIG.settings,
+      enableProviderUpdateChecks: !CONFIG.settings.enableProviderUpdateChecks,
+    };
     const projected = applyServerConfigProjection(snapshot, {
       version: 1,
       type: "settingsUpdated",
@@ -588,7 +591,7 @@ describe("server state projection", () => {
     });
 
     const result = Option.getOrThrow(projected);
-    expect(result.config.settings).toBe(settings);
+    expect(result.config.settings).toEqual(settings);
     expect(result.latestEvent.type).toBe("settingsUpdated");
   });
 
@@ -1044,7 +1047,9 @@ describe("server state projection", () => {
             ),
             Stream.runHead,
           );
-          expect(Option.getOrThrow(Option.getOrThrow(projected)).config.providers).toBe(providers);
+          expect(Option.getOrThrow(Option.getOrThrow(projected)).config.providers).toEqual(
+            providers,
+          );
         }),
       );
 

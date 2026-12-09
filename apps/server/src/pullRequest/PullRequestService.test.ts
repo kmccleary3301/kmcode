@@ -17,7 +17,7 @@ import * as TestClock from "effect/testing/TestClock";
 import {
   SourceControlProviderKind,
   type OrchestrationProjectShell,
-  type ProjectId,
+  ProjectId,
   type PullRequestReviewCapabilities,
   type PullRequestReviewerCapabilities,
 } from "@t3tools/contracts";
@@ -4355,10 +4355,18 @@ it.effect("explicit and turn invalidations make the next listing ask the host ag
     yield* service.invalidate({ reference });
     yield* service.list({ state: "open" });
     assert.strictEqual(hostCalls, 2);
+    // A plain turn notifies readers but leaves listings on their TTL.
     yield* service.refreshAfterTurn("p1" as ProjectId);
-    const refresh = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshes));
+    const turnRefresh = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshes));
     yield* service.list({ state: "open" });
-    assert.isAbove(refresh, 0);
+    assert.isAbove(turnRefresh, 0);
+    assert.strictEqual(hostCalls, 2);
+
+    // A pushed turn invalidates listings so the next read asks the host again.
+    yield* service.refreshAfterTurn("p1" as ProjectId, { pushed: true });
+    const pushedRefresh = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshes));
+    yield* service.list({ state: "open" });
+    assert.isAbove(pushedRefresh, turnRefresh);
     assert.strictEqual(hostCalls, 3);
   }),
 );
@@ -8002,28 +8010,29 @@ it.effect("emits scoped refresh events for mutations, turns, and pushed turns", 
       ],
       providers: [
         fakeProvider("github", {
-          listChangeRequests: () => Effect.succeed({ items: [], nextCursor: null }),
+          listChangeRequests: () =>
+            Effect.succeed({ items: [], truncated: false, continues: true }),
           getChangeRequest: () => Effect.succeed(hostedChangeRequest("body")),
-          addComment: () => Effect.void,
+          comment: () => Effect.void,
         }),
       ],
     });
     // Warm the full workspace repo index so scoped refreshes know workspace membership.
     yield* service.list({ state: "open", involvement: "all" });
 
-    const ref = { projectId: "p1" as ProjectId, repository: "acme/web", number: 7 };
+    const ref = { projectId: ProjectId.make("p1"), repository: "acme/web", number: 7 };
     yield* service.comment({ ...ref, body: "ship it" });
     const mutationEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
     assert.strictEqual(mutationEvent.reason, "mutation");
     assert.strictEqual(mutationEvent.scope?.reference?.number, 7);
-    assert.deepStrictEqual(mutationEvent.scope?.projectIds, ["p1"]);
+    assert.deepStrictEqual(mutationEvent.scope?.projectIds, [ProjectId.make("p1")]);
 
-    yield* service.refreshAfterTurn("p1" as ProjectId);
+    yield* service.refreshAfterTurn(ProjectId.make("p1"));
     const turnEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
     assert.strictEqual(turnEvent.reason, "turn");
-    assert.deepStrictEqual(turnEvent.scope?.projectIds, ["p1"]);
+    assert.deepStrictEqual(turnEvent.scope?.projectIds, [ProjectId.make("p1")]);
 
-    yield* service.refreshAfterTurn("p1" as ProjectId, { pushed: true });
+    yield* service.refreshAfterTurn(ProjectId.make("p1"), { pushed: true });
     const pushedEvent = Option.getOrThrow(yield* Stream.runHead(service.subscribeRefreshEvents));
     assert.strictEqual(pushedEvent.reason, "turn-pushed");
     assert.strictEqual(pushedEvent.scope, undefined);

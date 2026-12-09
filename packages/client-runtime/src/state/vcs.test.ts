@@ -712,7 +712,8 @@ describe("shared VCS status streams", () => {
           const followStream: EnvironmentRegistry.EnvironmentRegistry["Service"]["followStream"] = (
             _environmentId,
             stream,
-          ) => Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
+          ) =>
+            Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor);
           const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
             followStream,
           } as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"]);

@@ -842,51 +842,53 @@ it.effect("rejects an update that waited on the lock while its project was delet
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
-it.effect("bumps topologyRevision on create, workspace/trackedFolder update, and delete, and stays idempotent on retry", () =>
-  Effect.gen(function* () {
-    const service = yield* ProjectService.ProjectService;
-    const projectId = ProjectId.make("project:topology-revision");
-    const createCommandId = CommandId.make("command:topology-revision:create");
-    const initial = yield* service.topologyRevision;
+it.effect(
+  "bumps topologyRevision on create, workspace/trackedFolder update, and delete, and stays idempotent on retry",
+  () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.make;
+      const projectId = ProjectId.make("project:topology-revision");
+      const createCommandId = CommandId.make("command:topology-revision:create");
+      const initial = yield* service.topologyRevision;
 
-    yield* service.create({
-      commandId: createCommandId,
-      projectId,
-      title: "Topology test",
-      workspaceRoot: "/work/topology-test",
-    });
-    assert.equal(yield* service.topologyRevision, initial + 1);
+      yield* service.create({
+        commandId: createCommandId,
+        projectId,
+        title: "Topology test",
+        workspaceRoot: "/work/topology-test",
+      });
+      assert.equal(yield* service.topologyRevision, initial + 1);
 
-    // Retrying the same command id replays the receipt without bumping topologyRevision again.
-    yield* service.create({
-      commandId: createCommandId,
-      projectId,
-      title: "Topology test",
-      workspaceRoot: "/work/topology-test",
-    });
-    assert.equal(yield* service.topologyRevision, initial + 1);
+      // Retrying the same command id replays the receipt without bumping topologyRevision again.
+      yield* service.create({
+        commandId: createCommandId,
+        projectId,
+        title: "Topology test",
+        workspaceRoot: "/work/topology-test",
+      });
+      assert.equal(yield* service.topologyRevision, initial + 1);
 
-    // Renaming title alone does not change workspace topology.
-    yield* service.update({
-      commandId: CommandId.make("command:topology-revision:rename"),
-      projectId,
-      title: "Topology renamed",
-    });
-    assert.equal(yield* service.topologyRevision, initial + 1);
+      // Renaming title alone does not change workspace topology.
+      yield* service.update({
+        commandId: CommandId.make("command:topology-revision:rename"),
+        projectId,
+        title: "Topology renamed",
+      });
+      assert.equal(yield* service.topologyRevision, initial + 1);
 
-    // Changing workspaceRoot bumps topologyRevision.
-    yield* service.update({
-      commandId: CommandId.make("command:topology-revision:move"),
-      projectId,
-      workspaceRoot: "/work/topology-test-moved",
-    });
-    assert.equal(yield* service.topologyRevision, initial + 2);
+      // Changing workspaceRoot bumps topologyRevision.
+      yield* service.update({
+        commandId: CommandId.make("command:topology-revision:move"),
+        projectId,
+        workspaceRoot: "/work/topology-test-moved",
+      });
+      assert.equal(yield* service.topologyRevision, initial + 2);
 
-    // Deleting bumps topologyRevision.
-    yield* service.delete({
-      commandId: CommandId.make("command:topology-revision:delete"),
-      projectId,
-    });
-    assert.equal(yield* service.topologyRevision, initial + 3);
-  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+      // Deleting bumps topologyRevision.
+      yield* service.delete({
+        commandId: CommandId.make("command:topology-revision:delete"),
+        projectId,
+      });
+      assert.equal(yield* service.topologyRevision, initial + 3);
+    }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );

@@ -599,8 +599,16 @@ describe("recordThreadOpen", () => {
     });
     // Decay and frequency dedupe stay anchored to scoredAt, not the quick reopen's openedAt.
     const uploadQuery = foldSearchQuery("upload");
-    const firstScore = scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: first }), NOW + DAY);
-    const reopenedScore = scoreThreadSearch(uploadQuery, thread("Upload notes", { opens: reopened }), NOW + DAY);
+    const firstScore = scoreThreadSearch(
+      uploadQuery,
+      thread("Upload notes", { opens: first }),
+      NOW + DAY,
+    );
+    const reopenedScore = scoreThreadSearch(
+      uploadQuery,
+      thread("Upload notes", { opens: reopened }),
+      NOW + DAY,
+    );
     expect(reopenedScore?.score).toBeCloseTo(firstScore?.score ?? -1, 9);
     const later = recordThreadOpen(reopened, NOW + SEARCH_RECENCY_HALF_LIFE_MS, "x".repeat(50));
     expect(later.score).toBe(1.5);

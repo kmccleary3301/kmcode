@@ -1,4 +1,5 @@
 import {
+  canonicalJsonDigest,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   UsageDay,
@@ -170,8 +171,9 @@ const makeHarness = Effect.fn("ServerUsageTest.makeHarness")(function* (
       type: "settingsUpdated",
       payload: { settings },
     });
+    const expectedDigest = canonicalJsonDigest(next);
     yield* AtomRegistry.toStream(registry, atoms.settingsValueAtom(TARGET.environmentId)).pipe(
-      Stream.filter((current) => current === next),
+      Stream.filter((current) => canonicalJsonDigest(current) === expectedDigest),
       Stream.runHead,
     );
   });

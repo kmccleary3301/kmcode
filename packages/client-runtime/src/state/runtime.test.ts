@@ -713,15 +713,17 @@ describe("environment query lifecycle", () => {
         const harness = yield* makeEnvironmentQueryHarness(Effect.void);
         const attached = yield* Deferred.make<void>();
         const detached = yield* Deferred.make<void>();
-        const subscribe = vi.spyOn(RpcClient, "subscribe").mockImplementation((tag) =>
-          tag === method
-            ? Stream.fromEffect(Deferred.succeed(attached, undefined)).pipe(
-                Stream.drain,
-                Stream.concat(Stream.never),
-                Stream.ensuring(Deferred.succeed(detached, undefined)),
-              )
-            : Stream.empty,
-        );
+        const subscribe = vi
+          .spyOn(RpcClient, "subscribe")
+          .mockImplementation((tag) =>
+            tag === method
+              ? Stream.fromEffect(Deferred.succeed(attached, undefined)).pipe(
+                  Stream.drain,
+                  Stream.concat(Stream.never),
+                  Stream.ensuring(Deferred.succeed(detached, undefined)),
+                )
+              : Stream.empty,
+          );
         const atoms = createTerminalEnvironmentAtoms(harness.runtime);
         const registry = AtomRegistry.make();
         yield* Effect.addFinalizer(() =>
@@ -787,8 +789,14 @@ describe("environment query lifecycle", () => {
         vi.advanceTimersByTime(5_000);
         expect(executions).toBe(2);
 
-        yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
-        yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
+        yield* SubscriptionRef.set(
+          harness.supervisorSession,
+          Option.some({ ...QUERY_RPC_SESSION }),
+        );
+        yield* SubscriptionRef.set(
+          harness.supervisorState,
+          queryConnectionState({ generation: 2 }),
+        );
         yield* Effect.yieldNow;
         expect(executions).toBe(2);
 

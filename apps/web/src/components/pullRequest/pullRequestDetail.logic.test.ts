@@ -1976,12 +1976,10 @@ describe("shouldLoadPullRequestActivity", () => {
     expect(pullRequestTabUsesActivity("guide")).toBe(false);
     expect(pullRequestTabUsesActivity("summary")).toBe(true);
     expect(shouldLoadPullRequestActivity({ activeTab: "guide" })).toBe(false);
-    expect(
-      shouldLoadPullRequestActivity({ activeTab: "guide", activityIntent: true }),
-    ).toBe(true);
-    expect(
-      shouldLoadPullRequestActivity({ activeTab: "summary", backgroundThread: true }),
-    ).toBe(false);
+    expect(shouldLoadPullRequestActivity({ activeTab: "guide", activityIntent: true })).toBe(true);
+    expect(shouldLoadPullRequestActivity({ activeTab: "summary", backgroundThread: true })).toBe(
+      false,
+    );
     expect(
       shouldLoadPullRequestActivity({
         activeTab: "guide",

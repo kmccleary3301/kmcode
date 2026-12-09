@@ -1202,11 +1202,11 @@ describe("UsageService", () => {
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
       const now = yield* DateTime.now;
-      const transcriptTime = DateTime.subtract(now, { days: 1 });
+      const transcriptTime = DateTime.subtract(now, { days: 10 });
       const transcriptTimestamp = DateTime.formatIso(transcriptTime);
       const transcriptDay = transcriptTimestamp.slice(0, 10);
-      const laterDay = DateTime.formatIso(DateTime.add(transcriptTime, { days: 1 })).slice(0, 10);
-      const lastWrite = (yield* Clock.currentTimeMillis) / 1000;
+      const laterDay = DateTime.formatIso(DateTime.add(transcriptTime, { days: 9 })).slice(0, 10);
+      const lastWrite = DateTime.toEpochMillis(transcriptTime) / 1000;
       yield* Effect.promise(async () => {
         await NodeFSP.writeFile(
           transcript,
@@ -1462,46 +1462,48 @@ describe("UsageService", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reuses recent summary and superset scans within maxStaleMs, and rescans when omitted", () =>
-    Effect.gen(function* () {
-      const { home, transcript, settings } = yield* setup;
-      yield* Effect.promise(() =>
-        NodeFSP.writeFile(transcript, claudeLine(1, 10) + claudeLine(2, 20)),
-      );
-      const service = yield* UsageService.make.pipe(
-        Effect.provide(
-          layerService({
-            prefix: "usage-service-max-stale-test",
-            home,
-            settings,
-            ratesDocument: {
-              "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
-            },
-          }),
-        ),
-      );
+  it.effect(
+    "reuses recent summary and superset scans within maxStaleMs, and rescans when omitted",
+    () =>
+      Effect.gen(function* () {
+        const { home, transcript, settings } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(transcript, claudeLine(1, 10) + claudeLine(2, 20)),
+        );
+        const service = yield* UsageService.make.pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-max-stale-test",
+              home,
+              settings,
+              ratesDocument: {
+                "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+              },
+            }),
+          ),
+        );
 
-      const wideWindow: UsageSummaryInput = {
-        timeZone: "UTC",
-        sinceDay: UsageDay.make("2026-07-01"),
-        untilDay: UsageDay.make("2026-08-05"),
-      };
-      const initial = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
-      assert.strictEqual(totalOutputTokens(initial), 30);
+        const wideWindow: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-07-01"),
+          untilDay: UsageDay.make("2026-08-05"),
+        };
+        const initial = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(initial), 30);
 
-      // Append a new line on disk; within maxStaleMs, exact and narrower window reads reuse the cached scan.
-      yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(3, 40)));
-      const cachedSame = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
-      assert.strictEqual(totalOutputTokens(cachedSame), 30);
-      assert.strictEqual(cachedSame.scanDurationMs, 0);
+        // Append a new line on disk; within maxStaleMs, exact and narrower window reads reuse the cached scan.
+        yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(3, 40)));
+        const cachedSame = yield* service.readSummary({ ...wideWindow, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(cachedSame), 30);
+        assert.strictEqual(cachedSame.scanDurationMs, 0);
 
-      const cachedNarrow = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
-      assert.strictEqual(totalOutputTokens(cachedNarrow), 30);
+        const cachedNarrow = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.strictEqual(totalOutputTokens(cachedNarrow), 30);
 
-      // Omitting maxStaleMs forces a fresh disk read and picks up the appended line.
-      const fresh = yield* service.readSummary(WINDOW);
-      assert.strictEqual(totalOutputTokens(fresh), 70);
-    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
+        // Omitting maxStaleMs forces a fresh disk read and picks up the appended line.
+        const fresh = yield* service.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(fresh), 70);
+      }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 
   it.effect("refreshes stale cached rates in the background without blocking readSummary", () =>
@@ -1564,21 +1566,20 @@ describe("UsageService", () => {
 
   it.effect("omits buckets and sets notModified when ifRevision matches", () =>
     Effect.gen(function* () {
-      const { home, layer } = yield* makeUsageFixture();
-      const claudeDir = path.join(home, ".claude", "projects", "demo");
-      yield* writeLines(path.join(claudeDir, "session.jsonl"), [
-        claudeLine({
-          timestamp: "2026-04-10T10:00:00Z",
-          sessionId: "s1",
-          messageId: "m1",
-          requestId: "r1",
-          model: "claude-sonnet-4-5",
-          input_tokens: 100,
-          output_tokens: 20,
-        }),
-      ]);
-
-      const service = yield* UsageService.make.pipe(Effect.provide(layer));
+      const { home, transcript, settings } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 20)));
+      const service = yield* UsageService.make.pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-if-revision-test",
+            home,
+            settings,
+            ratesDocument: {
+              "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+            },
+          }),
+        ),
+      );
       const first = yield* service.readSummary(WINDOW);
       assert.isDefined(first.revision);
       assert.isUndefined(first.notModified);
@@ -1589,21 +1590,11 @@ describe("UsageService", () => {
       assert.strictEqual(unchanged.notModified, true);
       assert.deepStrictEqual(unchanged.buckets, []);
 
-      yield* writeLines(path.join(claudeDir, "session-2.jsonl"), [
-        claudeLine({
-          timestamp: "2026-04-10T11:00:00Z",
-          sessionId: "s2",
-          messageId: "m2",
-          requestId: "r2",
-          model: "claude-sonnet-4-5",
-          input_tokens: 200,
-          output_tokens: 40,
-        }),
-      ]);
+      yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(2, 40)));
       const changed = yield* service.readSummary({ ...WINDOW, ifRevision: first.revision });
       assert.isUndefined(changed.notModified);
       assert.notStrictEqual(changed.revision, first.revision);
       assert.isAbove(changed.buckets.length, 0);
-    }).pipe(Effect.scoped),
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer())),
   );
 });

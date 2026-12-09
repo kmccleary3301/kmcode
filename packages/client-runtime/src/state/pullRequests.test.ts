@@ -2189,9 +2189,9 @@ describe("scoped pull request refresh log and matching", () => {
     };
     expect(pullRequestRefreshMatchesRef(mutationOnA, refA, refA.projectId)).toBe(true);
     expect(pullRequestRefreshMatchesRef(mutationOnA, refB, refB.projectId)).toBe(false);
-    expect(pullRequestRefreshMatchesStack(mutationOnA, { ...refA, number: 11 }, refA.projectId)).toBe(
-      true,
-    );
+    expect(
+      pullRequestRefreshMatchesStack(mutationOnA, { ...refA, number: 11 }, refA.projectId),
+    ).toBe(true);
     expect(pullRequestRefreshMatchesList(mutationOnA, { projectId: refA.projectId })).toBe(true);
     expect(pullRequestRefreshMatchesList(mutationOnA, { projectId: refB.projectId })).toBe(false);
     expect(pullRequestRefreshMatchesListStats(mutationOnA, { refs: [refA] })).toBe(true);

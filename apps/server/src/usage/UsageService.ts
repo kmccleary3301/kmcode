@@ -56,7 +56,7 @@ import { resolveAntigravityInstanceDirectories } from "../provider/antigravityAu
 import { mergeProviderInstanceEnvironment } from "../provider/ProviderInstanceEnvironment.ts";
 import { readOpenCodeUsage } from "./opencodeUsageReader.ts";
 import { readAntigravityUsage } from "./antigravityUsageReader.ts";
-import { readCursorAccountUsage, type CursorAccountUsageResult } from "./cursorUsageReader.ts";
+import { readCursorAccountUsage, type CursorAccountUsageReadResult } from "./cursorUsageReader.ts";
 import {
   makeUsageDayFormatter,
   preAggregateFileRecords,
@@ -366,7 +366,7 @@ export const make = Effect.gen(function* () {
     readonly key: string;
     readonly scannedAtMs: number;
     readonly windowStartMs: number;
-    readonly result: CursorAccountUsageResult;
+    readonly result: CursorAccountUsageReadResult;
   } | null = null;
 
   let cacheDirty = false;
@@ -841,25 +841,29 @@ export const make = Effect.gen(function* () {
               ),
             { concurrency: TRANSCRIPT_READ_CONCURRENCY },
           );
-          const parsedFiles: ScannedFile[] = read.map(({ path: filePath, records, cached, update }) => {
-            if (update === undefined) {
-              return cached === undefined ? { path: filePath, records } : { path: filePath, records, cached };
-            }
-            // A scan of another window may have cached its own read of this file
-            // meanwhile. Then keep whichever read saw the later file, so a slower
-            // scan never replaces newer usage with older.
-            const current = fileCache.get(filePath);
-            if (
-              current === update.replaces ||
-              current === undefined ||
-              !isLaterRead(current, update.entry)
-            ) {
-              setFileCache(filePath, update.entry);
-              cacheDirty = true;
-              return { path: filePath, records, cached: update.entry };
-            }
-            return { path: filePath, records };
-          });
+          const parsedFiles: ScannedFile[] = read.map(
+            ({ path: filePath, records, cached, update }) => {
+              if (update === undefined) {
+                return cached === undefined
+                  ? { path: filePath, records }
+                  : { path: filePath, records, cached };
+              }
+              // A scan of another window may have cached its own read of this file
+              // meanwhile. Then keep whichever read saw the later file, so a slower
+              // scan never replaces newer usage with older.
+              const current = fileCache.get(filePath);
+              if (
+                current === update.replaces ||
+                current === undefined ||
+                !isLaterRead(current, update.entry)
+              ) {
+                setFileCache(filePath, update.entry);
+                cacheDirty = true;
+                return { path: filePath, records, cached: update.entry };
+              }
+              return { path: filePath, records };
+            },
+          );
           recordFullScan(provider, dir, windowStartMs, yield* Clock.currentTimeMillis);
           return { provider, dir, volumeId, files: parsedFiles } satisfies ScannedDir;
         }),
@@ -1005,7 +1009,7 @@ export const make = Effect.gen(function* () {
         : cursorAuthPath;
     const cursorCacheKey =
       typeof cursorAuthTarget === "string" ? cursorAuthTarget : "darwin:keychain";
-    let account: CursorAccountUsageResult;
+    let account: CursorAccountUsageReadResult;
     if (loginUnavailable) {
       account = {
         accountKey: null,

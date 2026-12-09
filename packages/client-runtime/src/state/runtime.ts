@@ -14,7 +14,7 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
-import type { ConnectionAttemptError, EnvironmentConnectionState } from "../connection/model.ts";
+import type { ConnectionAttemptError, SupervisorConnectionState } from "../connection/model.ts";
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import {
@@ -501,8 +501,62 @@ const refreshOnSignalWhileRead =
     );
   };
 
+const refreshEvery =
+  (intervalMs: number) =>
+  <A>(self: Atom.Atom<A>): Atom.Atom<A> =>
+    Atom.transform(
+      self,
+      (get) => {
+        const value = get(self);
+        // @effect-diagnostics-next-line globalTimers:off - Mirrors `Atom.withRefresh`, outside an Effect runtime.
+        const handle = setTimeout(() => get.refresh(self), intervalMs);
+        get.addFinalizer(() => clearTimeout(handle));
+        return value;
+      },
+      { initialValueTarget: self },
+    );
+
+const isStale = (result: AsyncResult.AsyncResult<unknown, unknown>, staleTimeMs: number) => {
+  if (result.waiting) return false;
+  const success =
+    result._tag === "Failure" ? Option.getOrUndefined(result.previousSuccess) : result;
+  if (success?._tag !== "Success") return result._tag === "Failure";
+  // @effect-diagnostics-next-line globalDate:off - `AsyncResult` timestamps come from `Date.now`.
+  return Date.now() - success.timestamp >= staleTimeMs;
+};
+
+/**
+ * Stale-while-revalidate on every mount. `Atom.swr` checks only when its node builds, which an idle
+ * TTL skips on a remount; this layer has no TTL (a transform drops it) while `self` keeps the cache.
+ * It reads `self` as a dependency, not a subscription, so `self` goes idle with its last reader.
+ */
+export const revalidateOnMount =
+  (staleTimeMs: number) =>
+  <A, E>(
+    self: Atom.Atom<AsyncResult.AsyncResult<A, E>>,
+  ): Atom.Atom<AsyncResult.AsyncResult<A, E>> =>
+    Atom.transform(
+      self,
+      (get) => {
+        const current = get(self);
+        if (Option.isNone(get.self()) && isStale(current, staleTimeMs)) {
+          let active = true;
+          get.addFinalizer(() => {
+            active = false;
+          });
+          // Deferred out of the build, which runs while React renders. A plain read drops this
+          // node before the task runs, so only a mount refetches.
+          get.registry.schedulerAsync.makeDispatcher().scheduleTask(() => {
+            if (active && isStale(get.once(self), staleTimeMs)) get.refresh(self);
+          }, 0);
+        }
+        return current;
+      },
+      { initialValueTarget: self },
+    );
+
 type EnvironmentConnectionSnapshot = readonly [
-  EnvironmentConnectionState,
+  SupervisorConnectionState,
   Option.Option<RpcSession.RpcSession>,
 ];
 
@@ -658,22 +712,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         }
       })
       .pipe(Atom.setIdleTTL(idleTtlMs));
-    // Interval, trigger, and SWR wrappers stay outside the cache TTL so unmounted queries stop
-    // polling and drop their subscription to `queryAtom` immediately while `queryAtom` stays warm.
+    // Interval, trigger, and revalidation wrappers stay outside the cache TTL so unmounted queries
+    // stop polling and drop their subscription to `queryAtom` immediately while `queryAtom` stays warm.
     const intervalQuery =
       options.refreshIntervalMs === undefined
         ? queryAtom
-        : queryAtom.pipe(Atom.withRefresh(options.refreshIntervalMs));
+        : queryAtom.pipe(refreshEvery(options.refreshIntervalMs));
     const refreshTrigger = options.refreshTrigger?.(target);
     const active =
       refreshTrigger === undefined
         ? intervalQuery
         : intervalQuery.pipe(refreshOnSignalWhileRead(refreshTrigger));
     return active.pipe(
-      Atom.swr({
-        staleTime: options.staleTimeMs ?? 30_000,
-        revalidateOnMount: true,
-      }),
+      revalidateOnMount(options.staleTimeMs ?? 30_000),
       Atom.withLabel(`${options.label}:${key}`),
     );
   });

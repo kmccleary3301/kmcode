@@ -358,13 +358,13 @@ describe("buildResourceTelemetryHistory", () => {
   it("returns only incremental tail and boundary buckets when sinceTimestamp is provided", () => {
     const readAtMs = 60_000;
     const snapshots = [
-      snapshot({ sequence: 1, sampledAtUnixMs: 0, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 0 })] }),
-      snapshot({ sequence: 2, sampledAtUnixMs: 10_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 100 })] }),
-      snapshot({ sequence: 3, sampledAtUnixMs: 20_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 200 })] }),
-      snapshot({ sequence: 4, sampledAtUnixMs: 30_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 300 })] }),
-      snapshot({ sequence: 5, sampledAtUnixMs: 40_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 400 })] }),
-      snapshot({ sequence: 6, sampledAtUnixMs: 50_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 500 })] }),
-      snapshot({ sequence: 7, sampledAtUnixMs: 60_000, externalProcesses: [], processes: [proc(SERVER_PID, { cpuTimeMs: 600 })] }),
+      { ...snapshot(1, 0, 0, 0), externalProcesses: [] },
+      { ...snapshot(2, 10_000, 100, 0), externalProcesses: [] },
+      { ...snapshot(3, 20_000, 200, 0), externalProcesses: [] },
+      { ...snapshot(4, 30_000, 300, 0), externalProcesses: [] },
+      { ...snapshot(5, 40_000, 400, 0), externalProcesses: [] },
+      { ...snapshot(6, 50_000, 500, 0), externalProcesses: [] },
+      { ...snapshot(7, 60_000, 600, 0), externalProcesses: [] },
     ];
     const full = buildResourceTelemetryHistory({
       readAt: DateTime.makeUnsafe(readAtMs),
@@ -375,7 +375,7 @@ describe("buildResourceTelemetryHistory", () => {
       sidecarPid: Option.none(),
       desktopSnapshot: Option.none(),
       snapshots,
-      health: HEALTH,
+      health,
     });
     const inc = buildResourceTelemetryHistory({
       readAt: DateTime.makeUnsafe(readAtMs),
@@ -387,7 +387,7 @@ describe("buildResourceTelemetryHistory", () => {
       sidecarPid: Option.none(),
       desktopSnapshot: Option.none(),
       snapshots,
-      health: HEALTH,
+      health,
     });
     expect(full.incremental).toBeUndefined();
     expect(inc.incremental).toBe(true);

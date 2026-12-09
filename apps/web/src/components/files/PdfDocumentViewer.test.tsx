@@ -65,7 +65,7 @@ vi.mock("pdfjs-dist", () => {
   };
 });
 
-import PdfDocumentViewer from "./PdfDocumentViewer";
+import PdfDocumentViewer, { type PdfDocumentLoadResult } from "./PdfDocumentViewer";
 
 function makeMockPdf(pages: ReadonlyArray<string>, outline: ReadonlyArray<unknown> = []) {
   const destroy = vi.fn(async () => undefined);
@@ -144,7 +144,8 @@ describe("PdfDocumentViewer", () => {
     expect(toggleButton).not.toBeNull();
 
     await act(async () => {
-      toggleButton!.click();
+      if (toggleButton === null) throw new Error("PDF appearance toggle was not rendered.");
+      toggleButton.click();
     });
     expect(viewer?.dataset.pdfDark).toBe("false");
 
@@ -194,7 +195,8 @@ describe("PdfDocumentViewer", () => {
     expect(railToggle).not.toBeNull();
 
     await act(async () => {
-      railToggle!.click();
+      if (railToggle === null) throw new Error("PDF navigation toggle was not rendered.");
+      railToggle.click();
     });
 
     expect(container.querySelector("aside[aria-label='Document navigation']")).not.toBeNull();
@@ -204,7 +206,8 @@ describe("PdfDocumentViewer", () => {
     expect(outlineTab).toBeDefined();
 
     await act(async () => {
-      outlineTab!.click();
+      if (outlineTab === undefined) throw new Error("PDF outline tab was not rendered.");
+      outlineTab.click();
     });
     expect(container.textContent).toContain("Introduction");
   });
@@ -249,5 +252,50 @@ describe("PdfDocumentViewer", () => {
     });
 
     expect(onNotPdf).toHaveBeenCalledTimes(1);
+  });
+  it("shows refresh failures even while the previous PDF remains loaded", async () => {
+    const sampleBytes = new TextEncoder().encode("%PDF-1.7");
+    getDocumentMock.mockReturnValue(makeMockPdf(["Previously loaded document"]));
+    const initialLoadData = vi.fn(async (): Promise<PdfDocumentLoadResult> => ({
+      kind: "pdf",
+      data: sampleBytes,
+    }));
+
+    await act(async () => {
+      root.render(
+        <PdfDocumentViewer
+          src="https://preview.example.com/docs/current.pdf"
+          title="current.pdf"
+          loadData={initialLoadData}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(container.querySelector("[data-pdf-viewer='true']")).not.toBeNull();
+
+    const failingLoadData = vi.fn(async (): Promise<PdfDocumentLoadResult> => {
+      throw new Error("Refresh failed.");
+    });
+    await act(async () => {
+      root.render(
+        <PdfDocumentViewer
+          src="https://preview.example.com/docs/refreshed.pdf"
+          title="refreshed.pdf"
+          loadData={failingLoadData}
+        />,
+      );
+    });
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const failure = container.querySelector("[role='alert']");
+    expect(failure?.textContent).toContain("Unable to display PDF: Refresh failed.");
+    expect(container.querySelector("[data-pdf-viewer='true']")).toBeNull();
   });
 });

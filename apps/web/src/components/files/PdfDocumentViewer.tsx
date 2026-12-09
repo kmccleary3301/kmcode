@@ -228,7 +228,11 @@ export default function PdfDocumentViewer(props: {
   const pageElementsRef = useRef(new Map<number, HTMLDivElement>());
   const loadedDocRef = useRef<LoadedPdfDocument | null>(null);
   const previousIdentityRef = useRef<string | null>(null);
-  const invokeLoadData = useEffectEvent((signal: AbortSignal) => props.loadData!(signal));
+  const invokeLoadData = useEffectEvent((signal: AbortSignal) => {
+    const loadData = props.loadData;
+    if (!loadData) throw new Error("PDF data loader is unavailable.");
+    return loadData(signal);
+  });
   const notifyNotPdf = useEffectEvent(() => {
     props.onNotPdf?.();
   });
@@ -789,7 +793,7 @@ export default function PdfDocumentViewer(props: {
     );
   }
 
-  if (error && !doc) {
+  if (error) {
     return (
       <FileSurfaceFailure
         message={`Unable to display PDF: ${error}`}

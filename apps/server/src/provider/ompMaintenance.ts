@@ -15,13 +15,24 @@ export const manualOmpMaintenance = makeManualOnlyProviderMaintenanceCapabilitie
   provider,
   packageName: null,
 });
+const packageManagedOmpMaintenance = {
+  provider,
+  npmPackageName: OMP_DIALECT.npmPackage,
+  nativeUpdate: { args: ["update"] },
+};
+
+const resolvePackageManagedOmpMaintenance: ProviderMaintenanceCapabilitiesResolver["resolve"] = (
+  context,
+) => resolvePackageManagedProviderMaintenance(packageManagedOmpMaintenance, context);
+
+// Preserve the update action without querying OMP's update channel for its latest version.
+export const ompMaintenanceCapabilitiesResolver: ProviderMaintenanceCapabilitiesResolver = {
+  resolve: resolvePackageManagedOmpMaintenance,
+};
 
 export const ompMaintenanceResolver: ProviderMaintenanceCapabilitiesResolver = {
   resolve: Effect.fn("OmpMaintenance.resolve")(function* (context) {
-    const capabilities = yield* resolvePackageManagedProviderMaintenance(
-      { provider, npmPackageName: OMP_DIALECT.npmPackage, nativeUpdate: { args: ["update"] } },
-      context,
-    );
+    const capabilities = yield* resolvePackageManagedOmpMaintenance(context);
     const update = capabilities.update;
     if (!context || update?.lockKey !== "omp-native") return capabilities;
 

@@ -33,7 +33,7 @@ import {
   makeCachedProviderMaintenanceResolution,
   resolveProviderMaintenanceCapabilitiesEffect,
 } from "../providerMaintenance.ts";
-import { manualOmpMaintenance, ompMaintenanceResolver } from "../ompMaintenance.ts";
+import { ompMaintenanceCapabilitiesResolver, ompMaintenanceResolver } from "../ompMaintenance.ts";
 import {
   haveProviderSnapshotSettingsChanged,
   makeProviderSnapshotSettingsSource,
@@ -108,12 +108,24 @@ export const OmpDriver: ProviderDriver<OmpSettings, OmpDriverEnv> = {
           Effect.provideService(Path.Path, pathService),
         ),
       );
+      const resolveMaintenanceCapabilities = yield* makeCachedProviderMaintenanceResolution(
+        resolveProviderMaintenanceCapabilitiesEffect(ompMaintenanceCapabilitiesResolver, {
+          binaryPath: effectiveConfig.binaryPath,
+          env: processEnv,
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, pathService),
+        ),
+      );
       const resolveMaintenance: typeof resolveCheckedMaintenance = (options) =>
         serverSettings.getSettings.pipe(
-          Effect.map((settings) => enabled && settings.enableProviderUpdateChecks),
+          Effect.map((settings) => settings.enableProviderUpdateChecks),
           Effect.orElseSucceed(() => false),
-          Effect.flatMap((check) =>
-            check ? resolveCheckedMaintenance(options) : Effect.succeed(manualOmpMaintenance),
+          Effect.flatMap((checkLatestVersion) =>
+            checkLatestVersion
+              ? resolveCheckedMaintenance(options)
+              : resolveMaintenanceCapabilities(options),
           ),
         );
 

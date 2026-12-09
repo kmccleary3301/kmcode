@@ -457,14 +457,20 @@ const make = Effect.gen(function* () {
           .refreshStatus(worktreePath)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach);
 
+        const setupPermitted = projection.thread.runtimeMode === "full-access";
+        const setupSkippedForMode = (input.runSetupScript ?? true) && !setupPermitted;
         let setupScript: WorktreeMcpSetupScriptStatus = { status: "skipped" };
-        if (input.runSetupScript ?? true) {
+        if ((input.runSetupScript ?? true) && setupPermitted) {
           setupScript = yield* setupScriptRunner
             .runForThread({
               threadId: scope.thread.threadId,
               projectId: projection.thread.projectId,
               projectCwd,
               worktreePath,
+              canWriteCommand: threadManagement.getThreadShell(scope.thread.threadId).pipe(
+                Effect.map((current) => current !== null && current.runtimeMode === "full-access"),
+                Effect.orElseSucceed(() => false),
+              ),
               project: {
                 id: project.id,
                 workspaceRoot: project.workspaceRoot,
@@ -494,10 +500,15 @@ const make = Effect.gen(function* () {
           startedFromOrigin: startFromOrigin,
           setupScript,
           continuation,
-          note:
+          note: `${
             continuation.status === "scheduled"
               ? "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the queued continuation prompt then starts the next turn inside the worktree with the conversation preserved. The worktree is not removed automatically when the thread is deleted."
-              : "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the conversation continues inside the worktree when the thread receives its next message. Pass continuationPrompt to resume automatically. The worktree is not removed automatically when the thread is deleted.",
+              : "Handoff recorded. Changing the workspace detaches this provider session, so the current turn ends shortly after this call; the conversation continues inside the worktree when the thread receives its next message. Pass continuationPrompt to resume automatically. The worktree is not removed automatically when the thread is deleted."
+          }${
+            setupSkippedForMode
+              ? " Project setup scripts do not run for a handoff from a thread below Full access."
+              : ""
+          }`,
         };
         return result;
       }),

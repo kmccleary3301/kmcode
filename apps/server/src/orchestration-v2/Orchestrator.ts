@@ -11576,13 +11576,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         );
       if (projection.thread.deletedAt !== null) return undefined;
       // Queued after the interrupt, since a thread's effects run in order.
-      const stopDelegatedTasks = projection.subagents.some(
-        (task) =>
-          task.origin === "app_owned" &&
-          (task.childThreadId !== null || task.remoteChild !== undefined),
-      )
-        ? Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)])
-        : Effect.void;
+      const stopDelegatedTasks =
+        command.stopDelegatedTasks !== false &&
+        projection.subagents.some(
+          (task) =>
+            task.origin === "app_owned" &&
+            (task.childThreadId !== null || task.remoteChild !== undefined),
+        )
+          ? Ref.update(effects, (existing) => [...existing, delegatedTasksStopEffect(command)])
+          : Effect.void;
       // Queued messages never started and cannot own background work.
       const latestRun = projection.runs.findLast((run) => run.status !== "queued");
       const target =

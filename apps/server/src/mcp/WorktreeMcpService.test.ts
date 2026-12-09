@@ -59,6 +59,7 @@ interface ThreadFixture {
   readonly worktreePath?: string | null;
   readonly archivedAt?: string | null;
   readonly deletedAt?: string | null;
+  readonly runtimeMode?: "full-access" | "approval-required";
 }
 
 const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadProjection =>
@@ -71,6 +72,7 @@ const makeProjection = (overrides: ThreadFixture = {}): OrchestrationV2ThreadPro
       worktreePath: null,
       archivedAt: null,
       deletedAt: null,
+      runtimeMode: "full-access",
       ...overrides,
     },
   }) as OrchestrationV2ThreadProjection;
@@ -313,6 +315,10 @@ const makeHarness = (options: HarnessOptions = {}) => {
         Layer.mock(ThreadManagementService.ThreadManagementService)({
           dispatch,
           getThreadRecords,
+          getThreadShell: (id: ThreadId) =>
+            Effect.succeed(
+              id === threadId && thread !== null ? makeProjection(thread).thread : null,
+            ),
           sendToThread,
         } satisfies Partial<ThreadManagementService.ThreadManagementService["Service"]>),
         Layer.mock(ProjectService.ProjectService)({
@@ -432,13 +438,15 @@ describe("t3_worktree_handoff", () => {
           expectedWorktreePath: null,
         }),
       );
-      expect(harness.runForThread).toHaveBeenCalledWith({
-        threadId,
-        projectId,
-        projectCwd: workspaceRoot,
-        worktreePath: "/worktrees/project/feature/handoff",
-        project: { id: projectId, workspaceRoot, scripts: [] },
-      });
+      expect(harness.runForThread).toHaveBeenCalledWith(
+        expect.objectContaining({
+          threadId,
+          projectId,
+          projectCwd: workspaceRoot,
+          worktreePath: "/worktrees/project/feature/handoff",
+          project: { id: projectId, workspaceRoot, scripts: [] },
+        }),
+      );
       expect(harness.putTaskFolder).toHaveBeenCalledWith(
         expect.objectContaining({
           root: "/worktrees/project/feature/handoff",
@@ -982,6 +990,20 @@ describe("t3_worktree_handoff", () => {
       const result = yield* runHandoff(harness, { branch: "feature/setup-fails" });
       expect(result.setupScript.status).toBe("failed");
       expect(harness.dispatch).toHaveBeenCalled();
+    });
+  });
+
+  it.effect("skips setup scripts for a thread below full-access", () => {
+    const harness = makeHarness({
+      thread: { runtimeMode: "approval-required" },
+    });
+    return Effect.gen(function* () {
+      const result = yield* runHandoff(harness, { branch: "feature/supervised" });
+      expect(result.setupScript).toEqual({ status: "skipped" });
+      expect(harness.runForThread).not.toHaveBeenCalled();
+      expect(result.note).toContain(
+        "Project setup scripts do not run for a handoff from a thread below Full access.",
+      );
     });
   });
 

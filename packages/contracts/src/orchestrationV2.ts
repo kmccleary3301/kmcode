@@ -3735,6 +3735,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
     threadId: ThreadId,
+    stopDelegatedTasks: Schema.optional(Schema.Boolean),
     reason: Schema.optional(Schema.String),
   }),
   /**

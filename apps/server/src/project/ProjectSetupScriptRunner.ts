@@ -44,6 +44,7 @@ export interface ProjectSetupScriptRunnerResultStarted {
 export interface ProjectSetupScriptCompletion {
   readonly exitCode: number | null;
   readonly durationMs: number;
+  readonly skipped?: true;
 }
 
 export interface ProjectSetupScriptOutputLine {
@@ -62,6 +63,8 @@ export interface ProjectSetupScriptRunnerInput {
   readonly preferredTerminalId?: string;
   /** Which project script to run. Defaults to the worktree setup script. */
   readonly trigger?: "setup" | "settle";
+  /** Checked immediately before writing the command to the PTY; false skips execution. */
+  readonly canWriteCommand?: Effect.Effect<boolean>;
   readonly project?: {
     readonly id: ProjectId;
     readonly workspaceRoot: string;
@@ -231,13 +234,17 @@ export const make = Effect.gen(function* () {
       let lineBuffer = "";
       let settled = false;
 
-      const settle = (exitCode: number | null) =>
+      const settle = (exitCode: number | null, skipped?: true) =>
         Effect.suspend(() => {
           if (settled) return Effect.void;
           settled = true;
           return Clock.currentTimeMillis.pipe(
             Effect.flatMap((nowMs) =>
-              Deferred.succeed(done, { exitCode, durationMs: nowMs - startedAtMs }),
+              Deferred.succeed(done, {
+                exitCode,
+                durationMs: nowMs - startedAtMs,
+                ...(skipped === undefined ? {} : { skipped }),
+              }),
             ),
             Effect.asVoid,
           );
@@ -297,10 +304,11 @@ export const make = Effect.gen(function* () {
         }
         return Effect.void;
       });
-      const abandon = settle(null).pipe(
-        Effect.andThen(Deferred.succeed(promptReturned, undefined)),
-        Effect.andThen(Effect.sync(unsubscribe)),
-      );
+      const abandon = (skipped?: true) =>
+        settle(null, skipped).pipe(
+          Effect.andThen(Deferred.succeed(promptReturned, undefined)),
+          Effect.andThen(Effect.sync(unsubscribe)),
+        );
       const completion = Deferred.await(done).pipe(
         // A shell with an empty prompt never prints one; do not wait forever.
         Effect.tap(() => Deferred.await(promptReturned).pipe(Effect.timeoutOption("1 second"))),
@@ -441,13 +449,13 @@ export const make = Effect.gen(function* () {
     let completionShell: CompletionShell | null = null;
     let commandLine: string | null = null;
     if (shell === null) {
-      yield* observed?.abandon ?? Effect.void;
+      yield* observed?.abandon() ?? Effect.void;
     } else {
       completionShell = resolveCompletionShell(shell);
       commandLine = script.command;
       if (observe && completionToken) {
         if (completionShell === null) {
-          yield* observed?.abandon ?? Effect.void;
+          yield* observed?.abandon() ?? Effect.void;
           yield* terminalManager.closeIdle({ threadId: input.threadId, terminalId });
           return yield* new ProjectSetupScriptUnsupportedShellError({ shell });
         }
@@ -461,6 +469,13 @@ export const make = Effect.gen(function* () {
     }
 
     if (commandLine !== null) {
+      if (input.canWriteCommand !== undefined && !(yield* input.canWriteCommand)) {
+        yield* observed?.abandon(true) ?? Effect.void;
+        yield* terminalManager
+          .closeIdle({ threadId: input.threadId, terminalId })
+          .pipe(Effect.ignore);
+        return { status: "no-script" } as const;
+      }
       yield* terminalManager
         .write({
           threadId: input.threadId,

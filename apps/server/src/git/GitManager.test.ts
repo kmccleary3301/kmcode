@@ -674,6 +674,7 @@ function runStackedAction(
     action: "commit" | "push" | "create_pr" | "commit_push" | "commit_push_pr";
     actionId?: string;
     commitMessage?: string;
+    expectedBranch?: string;
     featureBranch?: boolean;
     filePaths?: readonly string[];
   },
@@ -6690,6 +6691,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const failure = yield* manager
           .runStackedAction(
             {
+              actionId: "test-feature-branch-race",
               cwd: repoDir,
               action: "commit",
               featureBranch: true,

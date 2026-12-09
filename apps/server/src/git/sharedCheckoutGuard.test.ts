@@ -8,6 +8,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -127,7 +128,7 @@ describe("sharedCheckoutGuard", () => {
       }),
       Layer.mock(ProjectService.ProjectService)({
         snapshot: Effect.succeed({
-          snapshotSequence: 0,
+          updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
           projects: (input.projects ?? defaultProjects).map((p) => ({
             id: p.id,
             title: p.id,
@@ -135,8 +136,9 @@ describe("sharedCheckoutGuard", () => {
             trackedFolders: [...(p.trackedFolders ?? [])],
             scripts: [],
             defaultModelSelection: null,
-            createdAt: "2026-01-01T00:00:00.000Z",
-            updatedAt: "2026-01-01T00:00:00.000Z",
+            createdAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+            updatedAt: DateTime.makeUnsafe("2026-01-01T00:00:00.000Z"),
+            deletedAt: null,
           })),
         }),
       }),
@@ -150,6 +152,7 @@ describe("sharedCheckoutGuard", () => {
                   candidate.worktreePath === options.worktreePath),
             );
             return {
+              schemaVersion: 1,
               snapshotSequence: 0,
               threads: matching.filter(
                 (candidate) => !candidate.archived,

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
+import { RunId, type OrchestrationV2PendingBackgroundTask } from "@t3tools/contracts";
 import {
   backgroundWorkHoldsCompletion,
   derivePendingBackgroundWork,
@@ -581,7 +581,7 @@ describe("derivePendingBackgroundWork kinds", () => {
 
     it("stops holding a thread whose watched pull request closed without merging", () => {
       const tasks = derivePendingBackgroundWork({
-        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        latestRun: { id: RunId.make("run-1"), ordinal: 1, status: "completed" },
         providerThreads: [],
         turnItems: [],
         pullRequests: [link(5, { state: "closed" })],

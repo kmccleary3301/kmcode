@@ -2,6 +2,7 @@ import {
   ChevronRightIcon,
   ChevronsLeftRightEllipsisIcon,
   EllipsisIcon,
+  PencilIcon,
   PlusIcon,
   QrCodeIcon,
   RouteIcon,
@@ -87,6 +88,7 @@ import {
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
 import { searchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
+import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { usePreparedConnection } from "~/state/session";
 import {
@@ -1590,6 +1592,7 @@ function SavedBackendListRow({
   onAddRoute,
 }: SavedBackendListRowProps) {
   const [routesOpen, setRoutesOpen] = useState(false);
+  const [renameOpen, setRenameOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const enabled = environment.entry.enabled && !unsupported;
@@ -1835,6 +1838,10 @@ function SavedBackendListRow({
             environmentId={environmentId}
             serverConfig={environment.serverConfig}
           />
+          <MenuItem onClick={() => setRenameOpen(true)}>
+            <PencilIcon />
+            Rename…
+          </MenuItem>
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
             <RouteIcon />
             {routesOpen ? "Hide routes" : "Routes"}
@@ -1851,6 +1858,15 @@ function SavedBackendListRow({
           </MenuItem>
         </MenuPopup>
       </Menu>
+      <RenameEnvironmentDialog
+        open={renameOpen}
+        onOpenChange={setRenameOpen}
+        target={{
+          environmentId,
+          label: environment.label,
+          serverConfig: isConnected ? environment.serverConfig : null,
+        }}
+      />
     </EnvironmentRow>
   );
 }
@@ -2113,6 +2129,7 @@ export function ConnectionsSettings() {
     reportFailure: false,
   });
   const primaryEnvironmentId = primaryEnvironment?.environmentId ?? null;
+  const [renamePrimaryOpen, setRenamePrimaryOpen] = useState(false);
   const primarySessionState = usePrimarySessionState();
   const currentSessionScopes = primarySessionState.data?.authenticated
     ? (primarySessionState.data.permissions ?? primarySessionState.data.scopes ?? null)
@@ -3707,6 +3724,20 @@ export function ConnectionsSettings() {
     <>
       {primaryEnvironmentId !== null ? (
         <>
+          {primaryEnvironment !== null ? (
+            <RenameEnvironmentDialog
+              open={renamePrimaryOpen}
+              onOpenChange={setRenamePrimaryOpen}
+              target={{
+                environmentId: primaryEnvironment.environmentId,
+                label: primaryEnvironment.label,
+                serverConfig:
+                  primaryEnvironment.connection.phase === "connected"
+                    ? primaryEnvironment.serverConfig
+                    : null,
+              }}
+            />
+          ) : null}
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={
@@ -3743,6 +3774,10 @@ export function ConnectionsSettings() {
                       environmentId={primaryEnvironmentId}
                       serverConfig={primaryServerConfig}
                     />
+                    <MenuItem onClick={() => setRenamePrimaryOpen(true)}>
+                      <PencilIcon />
+                      Rename…
+                    </MenuItem>
                   </MenuPopup>
                 </Menu>
               ) : null

@@ -353,7 +353,33 @@ export const withLateEditorConfig = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
   remoteOpenTargets?: Pick<RemoteOpenTargets.RemoteOpenTargets["Service"], "resolveTargets">,
+  environmentLabel?: Effect.Effect<string>,
 ) => {
+  // A settings change can rename the environment; its label rides along to the accumulator.
+  const labelledUpdates =
+    environmentLabel === undefined
+      ? liveUpdates
+      : liveUpdates.pipe(
+          Stream.mapEffect(
+            (
+              event,
+            ): Effect.Effect<
+              | ServerConfigStreamEvent
+              | {
+                  readonly type: "settingsUpdatedWithLabel";
+                  readonly event: Extract<ServerConfigStreamEvent, { type: "settingsUpdated" }>;
+                  readonly label: string;
+                }
+            > =>
+              event.type === "settingsUpdated"
+                ? Effect.map(environmentLabel, (label) => ({
+                    type: "settingsUpdatedWithLabel" as const,
+                    event,
+                    label,
+                  }))
+                : Effect.succeed(event),
+          ),
+        );
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
     Stream.filter(
       (editors) =>
@@ -383,7 +409,7 @@ export const withLateEditorConfig = <E, R>(
           })),
         );
 
-  return Stream.merge(liveUpdates, Stream.merge(lateEditorConfig, lateRemoteTargets)).pipe(
+  return Stream.merge(labelledUpdates, Stream.merge(lateEditorConfig, lateRemoteTargets)).pipe(
     Stream.mapAccum(
       (): ClientServerConfig => config,
       (current, event): readonly [ClientServerConfig, ReadonlyArray<ServerConfigStreamEvent>] => {
@@ -408,6 +434,16 @@ export const withLateEditorConfig = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdated":
             return [{ ...current, settings: event.payload.settings }, [event]];
+          case "settingsUpdatedWithLabel": {
+            const updated = { ...current, settings: event.event.payload.settings };
+            if (event.label === current.environment.label) return [updated, [event.event]];
+            // Clients read the environment's label from snapshots, so a rename resends one.
+            const next = {
+              ...updated,
+              environment: { ...current.environment, label: event.label },
+            };
+            return [next, [{ version: 1, type: "snapshot", config: next }]];
+          }
           // Themes and usage-limit sources never ride in a snapshot; clients
           // carry their projected values across one.
           default:
@@ -3312,9 +3348,15 @@ const layerWsRpc = (
 
               return Stream.concat(
                 rpcInitialItems([{ version: 1 as const, type: "snapshot" as const, config }]),
-                withLateEditorConfig(config, liveUpdates, externalLauncher, {
-                  resolveTargets: () => remoteOpenTargets.resolveSettledTargets(),
-                }),
+                withLateEditorConfig(
+                  config,
+                  liveUpdates,
+                  externalLauncher,
+                  {
+                    resolveTargets: () => remoteOpenTargets.resolveSettledTargets(),
+                  },
+                  serverEnvironment.getDescriptor.pipe(Effect.map((descriptor) => descriptor.label)),
+                ),
               );
             }),
           ),

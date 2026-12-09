@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { PullRequestGlyph } from "./pullRequestIcons";
+import { pullRequestReviewKey, usePullRequestReviewStore } from "./pullRequestReviewStore";
 
 export function PullRequestCommentForm({
   environmentId,
@@ -36,7 +37,12 @@ export function PullRequestCommentForm({
   onCommented: () => void;
   onClose: () => void;
 }) {
-  const [body, setBody] = useState("");
+  const reviewKey = pullRequestReviewKey(reference);
+  // Kept outside the form, which unmounts when the user leaves the pull request.
+  const body = usePullRequestReviewStore((store) => store.commentBodies[reviewKey] ?? "");
+  const setCommentBody = usePullRequestReviewStore((store) => store.setCommentBody);
+  const clearCommentBody = usePullRequestReviewStore((store) => store.clearCommentBody);
+  const setBody = (next: string) => setCommentBody(reviewKey, next);
   const [submitting, setSubmitting] = useState<"comment" | "close" | "reopen" | null>(null);
   const postComment = useAtomCommand(pullRequestEnvironment.comment, {
     reportFailure: false,
@@ -53,13 +59,14 @@ export function PullRequestCommentForm({
         : null;
 
   const submit = async (action: "comment" | "close" | "reopen") => {
-    const trimmed = body.trim();
+    const text = body;
+    const trimmed = text.trim();
     if (trimmed.length === 0 || submitting !== null || actionPending) return;
     setSubmitting(action);
     if (action !== "comment") {
       const result = await onCommentAction(trimmed, action);
       if (result.commentPosted) {
-        setBody("");
+        clearCommentBody(reviewKey, text);
         onClose();
       }
       setSubmitting(null);
@@ -77,7 +84,7 @@ export function PullRequestCommentForm({
       toastManager.add({ type: "error", title: "Could not post the comment" });
       return;
     }
-    setBody("");
+    clearCommentBody(reviewKey, text);
     setSubmitting(null);
     onClose();
     onCommented();

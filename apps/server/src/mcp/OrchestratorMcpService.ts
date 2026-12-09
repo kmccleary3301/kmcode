@@ -2779,7 +2779,7 @@ const make = Effect.gen(function* () {
           input.statuses === undefined || input.statuses.length === 0
             ? null
             : new Set(input.statuses);
-        const titleContains = input.titleContains?.toLocaleLowerCase();
+        const titleContains = input.titleContains?.normalize("NFC").toLocaleLowerCase();
         const filtered = projectThreads
           .filter(
             (thread) =>
@@ -2795,7 +2795,7 @@ const make = Effect.gen(function* () {
           .filter(
             (thread) =>
               titleContains === undefined ||
-              thread.title.toLocaleLowerCase().includes(titleContains),
+              thread.title.normalize("NFC").toLocaleLowerCase().includes(titleContains),
           );
         const cursor = input.cursor ?? 0;
         const limit = input.limit ?? DEFAULT_THREAD_LIST_LIMIT;

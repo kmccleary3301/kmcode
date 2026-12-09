@@ -805,3 +805,48 @@ it.effect(
     );
   },
 );
+
+it.effect("t3_thread_list titleContains matches composed queries against decomposed titles", () => {
+  const accented = {
+    ...McpToolAccessTestkit.liveThreadShell(ThreadId.make("accented-thread")),
+    title: "Re\u0301sume\u0301 parser fix",
+  };
+  const plain = McpToolAccessTestkit.liveThreadShell(ThreadId.make("plain-thread"));
+  return Effect.gen(function* () {
+    const server = yield* McpServer.McpServer;
+    const result = yield* server
+      .callTool({
+        name: "t3_thread_list",
+        arguments: { projectId: accented.projectId, titleContains: "R\u00e9sum\u00e9" },
+      })
+      .pipe(
+        Effect.provideService(
+          McpInvocationContext.McpInvocationContext,
+          clientScope("full-access"),
+        ),
+        Effect.provideService(McpSchema.McpServerClient, client),
+      );
+    expect(result.isError).toBe(false);
+    expect(result.structuredContent).toMatchObject({
+      threads: [{ threadId: accented.id, title: "Re\u0301sume\u0301 parser fix" }],
+      total: 1,
+    });
+  }).pipe(
+    Effect.provide(
+      layerOrchestratorToolkit.pipe(
+        Layer.provideMerge(McpServer.McpServer.layer),
+        Layer.provide(NodeCrypto.layer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            listProjectThreads: () => Effect.succeed([accented, plain]),
+          }),
+        ),
+        Layer.provide(Layer.mock(ProviderRegistry.ProviderRegistry)({})),
+        Layer.provide(Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({})),
+        Layer.provide(Layer.mock(ScheduledTaskService.ScheduledTaskService)({})),
+        Layer.provide(Layer.mock(ProjectService.ProjectService)({})),
+        Layer.provide(Layer.mock(SecretRequests.SecretRequests)({})),
+      ),
+    ),
+  );
+});

@@ -323,6 +323,10 @@
       "types": "./src/previewViewport.ts",
       "import": "./src/previewViewport.ts"
     },
+    "./latexMacros": {
+      "types": "./src/latexMacros.ts",
+      "import": "./src/latexMacros.ts"
+    },
     "./filePreview": {
       "types": "./src/filePreview.ts",
       "import": "./src/filePreview.ts"

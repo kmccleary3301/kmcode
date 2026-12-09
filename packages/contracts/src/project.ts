@@ -601,3 +601,13 @@ export class ProjectWriteFileError extends Schema.TaggedError<ProjectWriteFileEr
     } as any);
   }
 }
+
+export const ProjectMathMacrosInput = Schema.Struct({
+  cwd: Schema.optional(TrimmedNonEmptyString),
+});
+export type ProjectMathMacrosInput = typeof ProjectMathMacrosInput.Type;
+
+export const ProjectMathMacrosResult = Schema.Struct({
+  macros: Schema.Record(Schema.String, Schema.String),
+});
+export type ProjectMathMacrosResult = typeof ProjectMathMacrosResult.Type;

@@ -38,7 +38,7 @@ import {
   piRecordField as recordField,
   piRecordString as recordString,
 } from "../orchestration-v2/Adapters/PiRpc.ts";
-import { type PiDialect } from "./piDialect.ts";
+import { parseOmpVersion, type PiDialect } from "./piDialect.ts";
 import {
   buildServerProvider,
   isCommandMissingCause,
@@ -366,7 +366,9 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   const versionOutput = versionResult.success.value;
-  const version = parseGenericCliVersion(`${versionOutput.stdout}\n${versionOutput.stderr}`);
+  const version =
+    (binary === "omp" ? parseOmpVersion(versionOutput.stdout) : null) ??
+    parseGenericCliVersion(`${versionOutput.stdout}\n${versionOutput.stderr}`);
   if (versionOutput.code !== 0) {
     return buildServerProvider({
       presentation,

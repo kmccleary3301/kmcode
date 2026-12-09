@@ -36,3 +36,11 @@ export const OMP_DIALECT: PiDialect = {
   npmPackage: "@oh-my-pi/pi-coding-agent",
   agentDir: "~/.omp/agent",
 };
+
+/** OMP reports `omp/<semver>` for --version and bare versions in update --check. */
+export function parseOmpVersion(text: string): string | null {
+  const match = /^(?:omp\/)?v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/.exec(
+    text.trim(),
+  );
+  return match?.[1] ?? null;
+}

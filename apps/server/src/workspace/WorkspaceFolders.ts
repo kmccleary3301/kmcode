@@ -58,9 +58,12 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discoverFolders")(fun
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
-  const projectFile = yield* fileSystem
-    .readFileString(path.join(workspaceRoot, T3_PROJECT_FILE_NAME))
-    .pipe(Effect.orElseSucceed(() => null));
+  // Only a regular file is read: a FIFO with no writer would block the scan forever.
+  const projectFile = yield* fileSystem.stat(path.join(workspaceRoot, T3_PROJECT_FILE_NAME)).pipe(
+    Effect.filterOrFail((info) => info.type === "File"),
+    Effect.flatMap(() => fileSystem.readFileString(path.join(workspaceRoot, T3_PROJECT_FILE_NAME))),
+    Effect.orElseSucceed(() => null),
+  );
   const ignoredPaths = new Set(
     (projectFile === null ? [] : (parseT3ProjectFile(projectFile)?.ignoreRepositories ?? [])).map(
       (relativePath) => path.resolve(workspaceRoot, relativePath),
@@ -91,6 +94,15 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discoverFolders")(fun
   }
 
   return discovered;
+});
+
+/** Merges live-discovered repositories with user-added tracked folders for a project. */
+export const projectFolders = Effect.fn("WorkspaceFolders.projectFolders")(function* (input: {
+  readonly workspaceRoot: string;
+  readonly trackedFolders?: ReadonlyArray<ProjectTrackedFolder>;
+}) {
+  const discovered = yield* discoverFolders(input.workspaceRoot);
+  return mergeProjectFolders(discovered, input.trackedFolders ?? []);
 });
 
 /** Keeps server-discovered folders authoritative and preserves only unique user-added paths. */

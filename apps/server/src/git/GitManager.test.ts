@@ -6675,4 +6675,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
     20_000,
   );
+
+  it.effect(
+    "featureBranch commit stops without moving HEAD when the checkout switches branches during preparation",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const repoDir = yield* makeTempDir("t3code-feature-branch-race-");
+        yield* initRepo(repoDir);
+        yield* runGit(repoDir, ["branch", "other"]);
+        yield* fs.writeFileString(NodePath.join(repoDir, "dirty.txt"), "dirty\n");
+
+        const { manager } = yield* makeManager();
+        const failure = yield* manager
+          .runStackedAction(
+            {
+              cwd: repoDir,
+              action: "commit",
+              featureBranch: true,
+              commitMessage: "feat: race test",
+            },
+            {
+              beforeCheckout: runGit(repoDir, ["switch", "other"]).pipe(Effect.asVoid),
+            },
+          )
+          .pipe(Effect.flip);
+
+        expect(failure._tag).toBe("GitManagerError");
+        expect(failure.message).toContain("main is no longer checked out");
+        expect((yield* runGit(repoDir, ["branch", "--show-current"])).stdout.trim()).toBe("other");
+      }),
+  );
 });

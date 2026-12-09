@@ -4,7 +4,11 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { ProviderInstanceId } from "@t3tools/contracts";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import * as Effect from "effect/Effect";
+
+import { it } from "@effect/vitest";
+import { afterEach, describe, expect } from "vite-plus/test";
 
 import {
   OMP_TITLE_SLOT_BYTES,
@@ -212,32 +216,42 @@ describe("listNativeSessionFiles", () => {
     ).toEqual([]);
   });
 
-  it("lists a transcript moved elsewhere behind a link at its old path, and skips a broken link", async () => {
-    const agentDir = await agentDirectory();
-    const elsewhere = await agentDirectory();
-    const moved = NodePath.join(elsewhere, "moved.jsonl");
-    await NodeFSP.writeFile(moved, jsonl([{ type: "session", id: "moved", cwd: "/workspace" }]));
-    await writeSession(
-      agentDir,
-      "--workspace--/kept.jsonl",
-      jsonl([{ type: "session", id: "kept", cwd: "/workspace" }]),
-    );
-    await NodeFSP.symlink(
-      moved,
-      NodePath.join(agentDir, "sessions", "--workspace--", "moved.jsonl"),
-    );
-    await NodeFSP.symlink(
-      NodePath.join(elsewhere, "gone.jsonl"),
-      NodePath.join(agentDir, "sessions", "--workspace--", "gone.jsonl"),
-    );
+  it.effect.skipIf(!symlinksSupported)(
+    "lists a transcript moved elsewhere behind a link at its old path, and skips a broken link",
+    () =>
+      Effect.promise(async () => {
+        const agentDir = await agentDirectory();
+        const elsewhere = await agentDirectory();
+        const moved = NodePath.join(elsewhere, "moved.jsonl");
+        await NodeFSP.writeFile(
+          moved,
+          jsonl([{ type: "session", id: "moved", cwd: "/workspace" }]),
+        );
+        await writeSession(
+          agentDir,
+          "--workspace--/kept.jsonl",
+          jsonl([{ type: "session", id: "kept", cwd: "/workspace" }]),
+        );
+        await NodeFSP.symlink(
+          moved,
+          NodePath.join(agentDir, "sessions", "--workspace--", "moved.jsonl"),
+        );
+        await NodeFSP.symlink(
+          NodePath.join(elsewhere, "gone.jsonl"),
+          NodePath.join(agentDir, "sessions", "--workspace--", "gone.jsonl"),
+        );
 
-    const sessions = await listNativeSessionFiles(
-      location("omp", agentDir),
-      ProviderInstanceId.make("omp"),
-    );
+        const sessions = await listNativeSessionFiles(
+          location("omp", agentDir),
+          ProviderInstanceId.make("omp"),
+        );
 
-    expect(sessions.map((session) => session.summary.sessionId).sort()).toEqual(["kept", "moved"]);
-  });
+        expect(sessions.map((session) => session.summary.sessionId).sort()).toEqual([
+          "kept",
+          "moved",
+        ]);
+      }),
+  );
 });
 
 describe("readNativeHistory", () => {

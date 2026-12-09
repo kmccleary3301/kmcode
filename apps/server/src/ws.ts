@@ -1092,6 +1092,291 @@ const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.threadHandoffAdopt,
   WS_METHODS.threadHandoffCancel,
 );
+const wsRpcMethodSet = <const MethodTags extends ReadonlyArray<string>>(
+  ...methodTags: MethodTags
+) => methodTags;
+
+const coreWsRpcMethods = {
+  orchestration: wsRpcMethodSet(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    ORCHESTRATION_V2_WS_METHODS.getWorkflowScript,
+    ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
+    ORCHESTRATION_V2_WS_METHODS.getTurnItem,
+    ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript,
+    ORCHESTRATION_V2_WS_METHODS.getTurnDiff,
+    ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
+    ORCHESTRATION_V2_WS_METHODS.searchThreads,
+    ORCHESTRATION_V2_WS_METHODS.searchThread,
+    ORCHESTRATION_V2_WS_METHODS.searchThreadStream,
+    ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot,
+    ORCHESTRATION_V2_WS_METHODS.getThreadProjection,
+    ORCHESTRATION_V2_WS_METHODS.stopWorkflow,
+    ORCHESTRATION_V2_WS_METHODS.forceStopThread,
+    ORCHESTRATION_V2_WS_METHODS.launchThread,
+    ORCHESTRATION_V2_WS_METHODS.subscribeArchivedShell,
+    ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+    ORCHESTRATION_V2_WS_METHODS.subscribeThread,
+    ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive,
+  ),
+  scheduledTasks: wsRpcMethodSet(
+    WS_METHODS.scheduledTasksList,
+    WS_METHODS.scheduledTasksSubscribe,
+    WS_METHODS.scheduledTasksUpsert,
+    WS_METHODS.scheduledTasksSetEnabled,
+    WS_METHODS.scheduledTasksDelete,
+    WS_METHODS.scheduledTasksRunNow,
+    WS_METHODS.scheduledTasksRotateWebhookToken,
+    WS_METHODS.secretsAnswerRequest,
+    WS_METHODS.scheduledTasksListWebhookDeliveries,
+    WS_METHODS.scheduledTasksGetWebhookDelivery,
+    WS_METHODS.serverProbe,
+    WS_METHODS.serverGetConfig,
+    WS_METHODS.serverSearchAcpRegistry,
+    WS_METHODS.serverPrepareAcpRegistryAgent,
+    WS_METHODS.serverUninstallAcpRegistryManagedBinary,
+    WS_METHODS.serverAcceptAcpRegistryUrlAuth,
+    WS_METHODS.serverListAcpRegistrySessions,
+    WS_METHODS.serverImportAcpRegistrySession,
+    WS_METHODS.serverDeleteAcpRegistrySession,
+    WS_METHODS.serverListAcpRegistryProviders,
+    WS_METHODS.serverSetAcpRegistryProvider,
+    WS_METHODS.serverDisableAcpRegistryProvider,
+    WS_METHODS.serverLogoutAcpRegistry,
+    WS_METHODS.serverListNativeSessions,
+    WS_METHODS.serverOpenNativeSession,
+    WS_METHODS.serverRenameNativeSession,
+    WS_METHODS.serverForkNativeSession,
+    WS_METHODS.serverStopNativeSession,
+    WS_METHODS.serverArchiveNativeSession,
+    WS_METHODS.providerModelRoles,
+    WS_METHODS.providerSetModelRole,
+    WS_METHODS.serverRefreshProviders,
+    WS_METHODS.mcpAppsCallTool,
+    WS_METHODS.mcpAppsToolInfo,
+    WS_METHODS.mcpAppsUpdateModelContext,
+    WS_METHODS.mcpAppsReadResource,
+    WS_METHODS.providerMcpSignInStart,
+    WS_METHODS.providerMcpSignInComplete,
+    WS_METHODS.providerUploadFeedback,
+    WS_METHODS.serverUpdateProvider,
+    WS_METHODS.providerConsumeResetCredit,
+  ),
+  providerAndSettings: wsRpcMethodSet(
+    WS_METHODS.providerAuthStart,
+    WS_METHODS.providerAuthRespond,
+    WS_METHODS.providerAuthComplete,
+    WS_METHODS.chatGptReconnectProfile,
+    WS_METHODS.chatGptImportProfile,
+    WS_METHODS.chatGptHandoffSubscribe,
+    WS_METHODS.codexAuthCallbackSubscribe,
+    WS_METHODS.providerAuthCancel,
+    WS_METHODS.providerAuthLogout,
+    WS_METHODS.providerAuthSubscribe,
+    WS_METHODS.providerInstallStart,
+    WS_METHODS.providerInstallCancel,
+    WS_METHODS.providerInstallSubscribe,
+    WS_METHODS.providerInstallRemove,
+    WS_METHODS.serverUpdateServer,
+    WS_METHODS.serverGetNpmRelease,
+    WS_METHODS.serverUpdateServerWithProgress,
+    WS_METHODS.serverCommitDesktopUpdate,
+    WS_METHODS.serverUpsertKeybinding,
+    WS_METHODS.serverRemoveKeybinding,
+    WS_METHODS.serverGetSettings,
+    WS_METHODS.toolsAgentMcpServers,
+    WS_METHODS.serverUpdateSettings,
+    WS_METHODS.serverDiscoverSourceControl,
+    WS_METHODS.serverGetTraceDiagnostics,
+    WS_METHODS.serverGetProcessDiagnostics,
+    WS_METHODS.serverGetHostResources,
+    WS_METHODS.serverGetProcessResourceHistory,
+    WS_METHODS.serverGetResourceTelemetryHistory,
+    WS_METHODS.serverGetUsageSummary,
+    WS_METHODS.serverRefreshUsageRates,
+    WS_METHODS.serverRetryResourceTelemetry,
+    WS_METHODS.serverSignalProcess,
+    WS_METHODS.serverReportClientActivity,
+    WS_METHODS.serverReportHostPowerState,
+    WS_METHODS.serverGetBackgroundPolicy,
+    WS_METHODS.cloudGetRelayClientStatus,
+    WS_METHODS.cloudInstallRelayClient,
+  ),
+  pullRequests: wsRpcMethodSet(
+    WS_METHODS.pullRequestsList,
+    WS_METHODS.pullRequestsListStats,
+    WS_METHODS.pullRequestsRoutingIdentity,
+    WS_METHODS.pullRequestsRouting,
+    WS_METHODS.pullRequestsSummary,
+    WS_METHODS.pullRequestsStack,
+    WS_METHODS.pullRequestsLinkedThreads,
+    WS_METHODS.pullRequestsDetail,
+    WS_METHODS.pullRequestsPreview,
+    WS_METHODS.pullRequestsChecks,
+    WS_METHODS.pullRequestsTrace,
+    WS_METHODS.pullRequestsActivity,
+    WS_METHODS.pullRequestsThreadComments,
+    WS_METHODS.pullRequestsDiffFileContents,
+    WS_METHODS.pullRequestsFilesViewed,
+    WS_METHODS.pullRequestsSetFilesViewed,
+    WS_METHODS.pullRequestsRunAction,
+    WS_METHODS.pullRequestsUpdate,
+    WS_METHODS.pullRequestsComment,
+    WS_METHODS.pullRequestsUpdateComment,
+    WS_METHODS.pullRequestsSubmitReview,
+    WS_METHODS.pullRequestsReplyToThread,
+    WS_METHODS.pullRequestsSetThreadResolution,
+    WS_METHODS.pullRequestsSetReaction,
+    WS_METHODS.pullRequestsInvalidate,
+    WS_METHODS.pullRequestsSubscribeRefreshes,
+    WS_METHODS.pullRequestsReviewerCandidates,
+    WS_METHODS.pullRequestsRequestReviewers,
+    WS_METHODS.pullRequestsLabelCandidates,
+    WS_METHODS.pullRequestsSetLabels,
+  ),
+  projects: wsRpcMethodSet(
+    WS_METHODS.sourceControlLookupRepository,
+    WS_METHODS.sourceControlCloneRepository,
+    WS_METHODS.projectCloneStart,
+    WS_METHODS.projectsEnsureScratch,
+    WS_METHODS.projectsCreateNew,
+    WS_METHODS.threadsMoveWorkspace,
+    WS_METHODS.projectsCreateFromThread,
+    WS_METHODS.projectCloneCancel,
+    WS_METHODS.projectCloneRetry,
+    WS_METHODS.subscribeProjectClones,
+    WS_METHODS.sourceControlPublishRepository,
+    WS_METHODS.projectsSearchEntries,
+    WS_METHODS.projectsSearchContents,
+    WS_METHODS.projectsListEntries,
+    WS_METHODS.projectsMathMacros,
+    WS_METHODS.projectsReadFile,
+    WS_METHODS.projectsWriteFile,
+    WS_METHODS.projectsMutate,
+    WS_METHODS.shellOpenInEditor,
+    WS_METHODS.filesystemBrowse,
+    WS_METHODS.workspaceTaskFolder,
+    WS_METHODS.attachmentsCreateUploadUrl,
+    WS_METHODS.attachmentsDelete,
+    WS_METHODS.agentSessionsScan,
+    WS_METHODS.agentSessionsImport,
+    WS_METHODS.assetsCreateUrl,
+    WS_METHODS.assetsPersistChatAttachments,
+    WS_METHODS.subscribeVcsStatus,
+    WS_METHODS.subscribeWorktreeSetup,
+    WS_METHODS.worktreeSetupCancel,
+  ),
+  git: wsRpcMethodSet(
+    WS_METHODS.vcsRefreshStatus,
+    WS_METHODS.vcsPull,
+    WS_METHODS.gitRunStackedAction,
+    WS_METHODS.gitResolvePullRequest,
+    WS_METHODS.gitPreparePullRequestThread,
+    WS_METHODS.vcsListRefs,
+    WS_METHODS.vcsCreateWorktree,
+    WS_METHODS.vcsRemoveWorktree,
+    WS_METHODS.vcsCreateRef,
+    WS_METHODS.vcsSwitchRef,
+    WS_METHODS.vcsInit,
+    WS_METHODS.reviewGetDiffPreview,
+    WS_METHODS.reviewGetDiffFileContents,
+  ),
+  interactive: wsRpcMethodSet(
+    WS_METHODS.terminalOpen,
+    WS_METHODS.terminalAttach,
+    WS_METHODS.terminalWrite,
+    WS_METHODS.terminalResize,
+    WS_METHODS.terminalClear,
+    WS_METHODS.terminalRestart,
+    WS_METHODS.terminalClose,
+    WS_METHODS.terminalObserve,
+    WS_METHODS.subscribeTerminalEvents,
+    WS_METHODS.subscribeTerminalMetadata,
+    WS_METHODS.previewOpen,
+    WS_METHODS.previewNavigate,
+    WS_METHODS.previewResize,
+    WS_METHODS.previewAdjust,
+    WS_METHODS.previewRefresh,
+    WS_METHODS.previewClose,
+    WS_METHODS.previewList,
+    WS_METHODS.previewClearProfile,
+    WS_METHODS.previewReportStatus,
+    WS_METHODS.previewStopLocalServer,
+    WS_METHODS.subscribePreviewEvents,
+    WS_METHODS.deviceConfigure,
+    WS_METHODS.deviceTestHost,
+    WS_METHODS.deviceList,
+    WS_METHODS.deviceOpen,
+    WS_METHODS.deviceClose,
+    WS_METHODS.deviceShutdown,
+    WS_METHODS.deviceDetail,
+    WS_METHODS.deviceAction,
+    WS_METHODS.subscribeDeviceState,
+    WS_METHODS.subscribeDiscoveredLocalServers,
+    WS_METHODS.subscribeServerConfig,
+    WS_METHODS.subscribeServerLifecycle,
+    WS_METHODS.subscribeAuthAccess,
+    WS_METHODS.subscribeBackgroundPolicy,
+    WS_METHODS.subscribeResourceTelemetry,
+    WS_METHODS.serverSubscribeHostHealth,
+  ),
+};
+
+const ServerWsCoreOrchestrationRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.git,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCoreScheduledTasksRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.git,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCoreProviderAndSettingsRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.git,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCorePullRequestsRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.git,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCoreProjectsRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.git,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCoreGitRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.interactive,
+);
+const ServerWsCoreInteractiveRpcGroup = ServerWsCoreRpcGroup.omit(
+  ...coreWsRpcMethods.orchestration,
+  ...coreWsRpcMethods.scheduledTasks,
+  ...coreWsRpcMethods.providerAndSettings,
+  ...coreWsRpcMethods.pullRequests,
+  ...coreWsRpcMethods.projects,
+  ...coreWsRpcMethods.git,
+);
 
 function toAuthAccessStreamEvent(
   change: PairingGrantStore.BootstrapCredentialChange | SessionStore.SessionCredentialChange,
@@ -1950,7 +2235,7 @@ const layerWsRpc = (
   serverBrowser: ServerBrowser.ServerBrowser["Service"],
   hostHealth: HostHealth.HostHealthService["Service"],
 ) =>
-  ServerWsCoreRpcGroup.toLayer(
+  Layer.unwrap(
     Effect.gen(function* () {
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
@@ -2618,7 +2903,7 @@ const layerWsRpc = (
           }),
         );
 
-      const handlers = ServerWsCoreRpcGroup.of({
+      const orchestrationHandlers = ServerWsCoreOrchestrationRpcGroup.of({
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,
@@ -2855,6 +3140,8 @@ const layerWsRpc = (
               Effect.andThen(subscribeOrchestrationV2ThreadLive(input)),
             ),
           ),
+      });
+      const scheduledTasksHandlers = ServerWsCoreScheduledTasksRpcGroup.of({
         [WS_METHODS.scheduledTasksList]: (_input) =>
           scheduledTasks.list().pipe(Effect.map(withVisibleWebhookUrls)),
         [WS_METHODS.scheduledTasksSubscribe]: (_input) =>
@@ -3163,6 +3450,8 @@ const layerWsRpc = (
             );
             return { outcome };
           }),
+      });
+      const providerAndSettingsHandlers = ServerWsCoreProviderAndSettingsRpcGroup.of({
         [WS_METHODS.providerAuthStart]: (input) => providerAuth.start(input, currentSessionId),
         [WS_METHODS.providerAuthRespond]: (input) =>
           Effect.annotateCurrentSpan({ instanceId: input.instanceId }).pipe(
@@ -3308,6 +3597,8 @@ const layerWsRpc = (
                 Effect.forkScoped,
               ),
           ),
+      });
+      const pullRequestsHandlers = ServerWsCorePullRequestsRpcGroup.of({
         [WS_METHODS.pullRequestsList]: (input) => pullRequests.list(input),
         [WS_METHODS.pullRequestsListStats]: (input) => pullRequests.listStats(input),
         [WS_METHODS.pullRequestsRoutingIdentity]: (input) => pullRequests.routingIdentity(input),
@@ -3394,6 +3685,8 @@ const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.labelCandidates(input)),
         [WS_METHODS.pullRequestsSetLabels]: (input) =>
           withPullRequestViewer(input, pullRequests.setLabels(input)),
+      });
+      const projectsHandlers = ServerWsCoreProjectsRpcGroup.of({
         [WS_METHODS.sourceControlLookupRepository]: (input) =>
           sourceControlRepositories.lookupRepository(input),
         [WS_METHODS.sourceControlCloneRepository]: (input) =>
@@ -3668,6 +3961,8 @@ const layerWsRpc = (
           worktreeSetupTracker
             .cancel(input.threadId)
             .pipe(Effect.map((cancelled) => ({ cancelled }))),
+      });
+      const gitHandlers = ServerWsCoreGitRpcGroup.of({
         [WS_METHODS.vcsRefreshStatus]: (input) => vcsStatusBroadcaster.refreshStatus(input.cwd),
         [WS_METHODS.vcsPull]: (input) =>
           gitWorkflow.pullCurrentBranch(input.cwd).pipe(
@@ -3757,6 +4052,8 @@ const layerWsRpc = (
           vcsProvisioning.initRepository(input).pipe(Effect.tap(() => refreshGitStatus(input.cwd))),
         [WS_METHODS.reviewGetDiffPreview]: (input) => review.getDiffPreview(input),
         [WS_METHODS.reviewGetDiffFileContents]: (input) => review.getDiffFileContents(input),
+      });
+      const interactiveHandlers = ServerWsCoreInteractiveRpcGroup.of({
         [WS_METHODS.terminalOpen]: (input) => terminalManager.open(input),
         [WS_METHODS.terminalAttach]: (input, metadata) =>
           terminalManager.attachOutputStream(input, terminalViewerId(metadata)),
@@ -4057,7 +4354,17 @@ const layerWsRpc = (
             ),
           ),
       });
-      return handlers;
+      return Layer.mergeAll(
+        ServerWsCoreOrchestrationRpcGroup.toLayer(Effect.succeed(orchestrationHandlers)),
+        ServerWsCoreScheduledTasksRpcGroup.toLayer(Effect.succeed(scheduledTasksHandlers)),
+        ServerWsCoreProviderAndSettingsRpcGroup.toLayer(
+          Effect.succeed(providerAndSettingsHandlers),
+        ),
+        ServerWsCorePullRequestsRpcGroup.toLayer(Effect.succeed(pullRequestsHandlers)),
+        ServerWsCoreProjectsRpcGroup.toLayer(Effect.succeed(projectsHandlers)),
+        ServerWsCoreGitRpcGroup.toLayer(Effect.succeed(gitHandlers)),
+        ServerWsCoreInteractiveRpcGroup.toLayer(Effect.succeed(interactiveHandlers)),
+      );
     }),
   );
 const layerPeerLinksRpc = (currentSession: EnvironmentAuth.AuthenticatedSession) =>

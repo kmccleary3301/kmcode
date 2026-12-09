@@ -1,3 +1,5 @@
+import * as NodeHttp from "node:http";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
@@ -13,8 +15,10 @@ import {
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -638,6 +642,224 @@ describe("AntigravityAdapterV2 client file system under restrictive policies", (
         assert.isTrue(Exit.isFailure(outsideWrite), name);
         assert.isFalse(yield* fileSystem.exists(path.join(outside, "x.ts")), name);
       }
+    }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+describe("AntigravityAdapterV2 profile MCP wait", () => {
+  it.live.each(["ready", "stopped"] as const)(
+    "waits on the active process's MCP server states before the first prompt (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const crypto = yield* Crypto.Crypto;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const serverConfig = yield* ServerConfig.ServerConfig;
+        const selfInvocation = yield* resolveSelfInvocation();
+        const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+        const mcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fileSystem.makeDirectory(path.dirname(mcpConfig), { recursive: true });
+        yield* fileSystem.writeFileString(mcpConfig, '{"mcpServers":{"slow":{"command":"x"}}}');
+
+        let serverReady = false;
+        const requests: Array<string> = [];
+        const checked = Promise.withResolvers<void>();
+        const server = yield* Effect.acquireRelease(
+          Effect.promise(
+            () =>
+              new Promise<NodeHttp.Server>((resolve) => {
+                const server = NodeHttp.createServer((request, response) => {
+                  requests.push(request.url ?? "");
+                  response.setHeader("Content-Type", "application/json");
+                  response.end(
+                    JSON.stringify({
+                      states: [
+                        {
+                          spec: { serverName: "slow" },
+                          status: serverReady
+                            ? "MCP_SERVER_STATUS_READY"
+                            : "MCP_SERVER_STATUS_PENDING",
+                        },
+                      ],
+                    }),
+                  );
+                  checked.resolve();
+                });
+                server.listen(0, "127.0.0.1", () => resolve(server));
+              }),
+          ),
+          (server) =>
+            Effect.sync(() => {
+              server.close();
+              server.closeAllConnections();
+            }),
+        );
+        const address = server.address();
+        assert.isObject(address);
+        if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+        type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+        const calls: Array<string> = [];
+        const inner = {
+          prompt: () =>
+            Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+          cancel: Effect.sync(() => void calls.push("cancel")),
+        } as unknown as RuntimeService;
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
+          crypto,
+          fileSystem,
+          path,
+          idAllocator,
+          serverConfig,
+          selfInvocation,
+          makeRuntime: ({ profileMcpLogFile }) =>
+            Effect.gen(function* () {
+              assert.isDefined(profileMcpLogFile);
+              if (profileMcpLogFile === undefined) return inner;
+              yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile), {
+                recursive: true,
+              });
+              yield* fileSystem.writeFileString(
+                profileMcpLogFile,
+                `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+              );
+              return inner;
+            }).pipe(Effect.orDie),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.succeed(undefined),
+          profileDirectory,
+        });
+        const runtime = yield* flavor.makeRuntime({
+          cwd: profileDirectory,
+          mcpServers: [],
+        } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+        const dispatched = yield* Deferred.make<void>();
+        const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
+          startImmediately: true,
+        });
+
+        yield* Effect.promise(() => checked.promise);
+        assert.deepEqual(calls, []);
+        assert.deepEqual(requests, [
+          "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+        ]);
+
+        if (outcome === "stopped") {
+          yield* runtime.cancel;
+          assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
+          assert.isTrue(yield* Deferred.isDone(dispatched));
+          assert.deepEqual(calls, ["cancel"]);
+        } else {
+          serverReady = true;
+          assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "end_turn" });
+          assert.lengthOf(requests, 2);
+          assert.deepEqual(calls, ["prompt"]);
+        }
+      }).pipe(Effect.provide(layerSession), Effect.scoped),
+  );
+});
+
+describe("AntigravityAdapterV2 plugin MCP wait", () => {
+  it.live("holds the first prompt until a profile plugin's MCP server is ready", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const crypto = yield* Crypto.Crypto;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const selfInvocation = yield* resolveSelfInvocation();
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      const pluginDirectory = path.join(profileDirectory, "config", "plugins", "slowprobe");
+      yield* fileSystem.makeDirectory(pluginDirectory, { recursive: true });
+      yield* fileSystem.writeFileString(
+        path.join(pluginDirectory, "plugin.json"),
+        '{"name":"slowprobe"}',
+      );
+      yield* fileSystem.writeFileString(
+        path.join(pluginDirectory, "mcp_config.json"),
+        '{"mcpServers":{"srv":{"command":"x"}}}',
+      );
+      const checked = Promise.withResolvers<void>();
+      const server = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<NodeHttp.Server>((resolve) => {
+              const server = NodeHttp.createServer((_request, response) => {
+                response.setHeader("Content-Type", "application/json");
+                // agy names a plugin's server `<plugin>_<server>` in its MCP states.
+                response.end(
+                  JSON.stringify({
+                    states: [
+                      {
+                        spec: { serverName: "slowprobe_srv" },
+                        status: "MCP_SERVER_STATUS_PENDING",
+                      },
+                    ],
+                  }),
+                );
+                checked.resolve();
+              });
+              server.listen(0, "127.0.0.1", () => resolve(server));
+            }),
+        ),
+        (server) =>
+          Effect.sync(() => {
+            server.close();
+            server.closeAllConnections();
+          }),
+      );
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("Expected an HTTP listener");
+
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const calls: Array<string> = [];
+      const inner = {
+        prompt: () =>
+          Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+        cancel: Effect.sync(() => void calls.push("cancel")),
+      } as unknown as RuntimeService;
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-plugin-mcp-wait-test"),
+        crypto,
+        fileSystem,
+        path,
+        idAllocator,
+        serverConfig,
+        selfInvocation,
+        makeRuntime: ({ profileMcpLogFile }) =>
+          Effect.gen(function* () {
+            assert.isDefined(profileMcpLogFile);
+            if (profileMcpLogFile === undefined) return inner;
+            yield* fileSystem.makeDirectory(path.dirname(profileMcpLogFile), {
+              recursive: true,
+            });
+            yield* fileSystem.writeFileString(
+              profileMcpLogFile,
+              `I1207 12:00:00.000000      50 server.go:1427] Language server listening on random port at ${address.port} for HTTP\n`,
+            );
+            return inner;
+          }).pipe(Effect.orDie),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.succeed(undefined),
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }), {
+        startImmediately: true,
+      });
+
+      yield* Effect.raceFirst(
+        Effect.promise(() => checked.promise),
+        Fiber.await(prompt),
+      );
+      assert.deepEqual(calls, []);
+      yield* runtime.cancel;
+      yield* Fiber.join(prompt);
     }).pipe(Effect.provide(layerSession), Effect.scoped),
   );
 });

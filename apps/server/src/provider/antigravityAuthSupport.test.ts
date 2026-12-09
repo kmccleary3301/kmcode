@@ -133,6 +133,23 @@ describe("Antigravity process environment", () => {
       TMPDIR: profile.tempDirectory,
     });
     expect(spawn.env).not.toHaveProperty("ANTIGRAVITY_HARNESS_PATH");
+
+    const withLog = buildAntigravityAcpSpawnInput({
+      installation: { executablePath: "/usr/bin/agy", harnessPath: null },
+      profile,
+      cwd: "/project",
+      baseEnv: { PATH: "/usr/bin" },
+      logFile: "/tmp/acp-server.log",
+    });
+    expect(withLog.args).toEqual([
+      "acp",
+      "--gemini-dir",
+      profile.geminiHome,
+      "--app-data-dir",
+      "antigravity-acp",
+      "--log-file",
+      "/tmp/acp-server.log",
+    ]);
   });
 
   it("passes only the configured method's credential and keeps the GCP pair out of the environment", () => {
@@ -703,6 +720,34 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
             Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
           ),
         ).toBe(false);
+      }),
+  );
+
+  it.effect.skipIf(!symlinksSupported)(
+    "links the user's global MCP config over the CLI's empty placeholder only",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(temporaryDirectory, "home");
+        const profileDirectory = path.join(temporaryDirectory, "profile");
+        const userMcpConfig = path.join(userHome, ".gemini", "config", "mcp_config.json");
+        const profileMcpConfig = path.join(profileDirectory, "config", "mcp_config.json");
+        yield* fs.makeDirectory(path.dirname(userMcpConfig), { recursive: true });
+        yield* fs.makeDirectory(path.dirname(profileMcpConfig), { recursive: true });
+        yield* fs.writeFileString(userMcpConfig, '{"mcpServers":{"hub":{"serverUrl":"x"}}}');
+        yield* fs.writeFileString(profileMcpConfig, "");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readLink(profileMcpConfig)).toBe(userMcpConfig);
+
+        yield* fs.remove(profileMcpConfig);
+        yield* fs.writeFileString(profileMcpConfig, '{"mcpServers":{"own":{"command":"x"}}}');
+        yield* prepareAntigravityProfile({ profileDirectory, userHome });
+        expect(yield* fs.readFileString(profileMcpConfig)).toBe(
+          '{"mcpServers":{"own":{"command":"x"}}}',
+        );
       }),
   );
 

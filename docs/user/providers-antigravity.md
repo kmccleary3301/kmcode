@@ -114,6 +114,12 @@ Skills for every project go in `~/.gemini/config/skills` or
 `~/.gemini/antigravity-cli/skills`. Antigravity does not read `~/.agents/skills`,
 so a skill there only appears when the project itself is your home directory.
 
+Global MCP servers in `~/.gemini/config/mcp_config.json` are available in
+Antigravity threads. A new session gives its profile MCP servers up to 10 seconds
+to finish starting before the first turn. While that file lists servers,
+Antigravity does not write titles or commit messages, so KM Code uses another
+provider for them when one is ready.
+
 Antigravity receives images and audio directly, and reads PDFs and text files as
 documents. On macOS and Linux, the managed runtime sends MP4 videos up to 20 MiB
 to Gemini models as video. Other attachments, and videos for other models or

@@ -51,6 +51,7 @@ import {
   antigravityServesT3Code,
   legacyAntigravityFamily,
   makeAntigravityAcpRuntime,
+  readAntigravityProfileMcpNames,
   type AntigravityAcpRuntimeInput,
 } from "../acp/AntigravityAcpSupport.ts";
 import { removeOrphanedAntigravityCheckpoints } from "../acp/AntigravityCheckpointRepair.ts";
@@ -63,7 +64,10 @@ import {
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
 import * as ProviderContinuationRequests from "../../orchestration-v2/ProviderContinuationRequests.ts";
-import { makeAntigravityAdapterV2 } from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
+import {
+  makeAntigravityAdapterV2,
+  type AntigravityAdapterV2RuntimeInput,
+} from "../../orchestration-v2/Adapters/AntigravityAdapterV2.ts";
 import { makeAcpNativeLoggerFactory } from "../acp/AcpNativeLogging.ts";
 import { ProviderDriverError } from "../Errors.ts";
 import {
@@ -554,7 +558,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       );
 
       const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
-        input: Omit<AntigravityAcpRuntimeInput, "spawn" | "childProcessSpawner">,
+        input: AntigravityAdapterV2RuntimeInput,
       ): Effect.fn.Return<
         AcpSessionRuntime["Service"],
         AcpError | ProviderSetupError,
@@ -630,18 +634,35 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
                 ),
               ),
         );
+        const { profileMcpLogFile, ...runtimeInput } = input;
+        const logFile =
+          profileMcpLogFile === undefined
+            ? undefined
+            : yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+                Effect.flatMap((names) =>
+                  names.length === 0
+                    ? Effect.undefined
+                    : fileSystem
+                        .makeDirectory(path.dirname(profileMcpLogFile), { recursive: true })
+                        .pipe(Effect.as(profileMcpLogFile)),
+                ),
+                Effect.orElseSucceed(() => undefined),
+              );
         const runtime = yield* makeAntigravityAcpRuntime({
-          ...input,
+          ...runtimeInput,
           runtimeVersion: executable.version,
           authMethod: auth.authMethod,
           childProcessSpawner: spawner,
           spawn: buildAntigravityAcpSpawnInput({
             installation: executable,
             profile,
-            cwd: input.cwd,
-            baseEnv: withAgentDeviceEnvironment(processEnvironment, input),
+            cwd: runtimeInput.cwd,
+            baseEnv: withAgentDeviceEnvironment(processEnvironment, runtimeInput),
             auth,
             runtimeTempDirectory,
+            logFile,
           }),
         }).pipe(Effect.provideService(Crypto.Crypto, crypto));
         return {
@@ -928,6 +949,7 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         serverConfig,
         selfInvocation,
         makeRuntime,
+        profileDirectory,
         withProcess: authFlow.withProcess,
         defaultModel,
         supportsNativeGoals: provider.snapshot.getSnapshot.pipe(

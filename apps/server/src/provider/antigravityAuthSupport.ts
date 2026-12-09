@@ -305,26 +305,41 @@ export function antigravityUsageEnvironment(
 }
 
 /**
- * The agent reads its user-global skills under `GEMINI_HOME`, which T3 points
- * at the private profile. Link the two skill directories back to the user's
- * real `~/.gemini` so global skills load, while MCP servers, hooks, and
- * credentials stay isolated. Best effort: a link that cannot be made only
- * costs global skills, never the session. A real directory at the link path
- * is the user's own content and is left alone.
+ * The agent reads its user-global skills and MCP servers under `GEMINI_HOME`,
+ * which T3 points at the private profile. Link the skill directories and
+ * `config/mcp_config.json` back to the user's real `~/.gemini` so global
+ * skills and MCP servers load, while hooks and credentials stay isolated. Best
+ * effort: a link that cannot be made never breaks the session. Non-empty real
+ * content at the link path is the user's own content and is left alone.
  */
-const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(function* (input: {
+const linkAntigravityUserConfig = Effect.fn("linkAntigravityUserConfig")(function* (input: {
   readonly profileDirectory: string;
   readonly userHome: string;
   readonly platform: NodeJS.Platform;
 }): Effect.fn.Return<void, never, FileSystem.FileSystem | Path.Path> {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const userGemini = path.join(input.userHome, ".gemini");
   const links = antigravityUserSkillDirectories(path, input.profileDirectory);
-  const targets = antigravityUserSkillDirectories(path, path.join(input.userHome, ".gemini"));
-  for (const [link, target] of [
-    [links[0], targets[0]],
-    [links[1], targets[1]],
-  ] as const) {
+  const targets = antigravityUserSkillDirectories(path, userGemini);
+  const entries = [
+    {
+      link: links[0],
+      target: targets[0],
+      type: input.platform === "win32" ? ("junction" as const) : ("dir" as const),
+    },
+    {
+      link: links[1],
+      target: targets[1],
+      type: input.platform === "win32" ? ("junction" as const) : ("dir" as const),
+    },
+    {
+      link: path.join(input.profileDirectory, "config", "mcp_config.json"),
+      target: path.join(userGemini, "config", "mcp_config.json"),
+      type: "file" as const,
+    },
+  ];
+  for (const { link, target, type } of entries) {
     yield* Effect.gen(function* () {
       // The harness creates these folders itself, and mkdir fails on a dangling link.
       if (!(yield* fs.exists(target))) {
@@ -338,8 +353,14 @@ const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(functio
       const existing = yield* fs.readLink(link).pipe(
         Effect.map((value): string | undefined => path.resolve(path.dirname(link), value)),
         Effect.catchReason("PlatformError", "NotFound", () => Effect.undefined),
+        // An empty folder or file is the harness's placeholder from a launch without the link
+        // (the CLI writes a 0-byte mcp_config.json). rmdir refuses a non-empty folder.
         Effect.catch((error) =>
-          Effect.tryPromise(() => NodeFSP.rmdir(link)).pipe(
+          Effect.tryPromise(async () => {
+            const info = await NodeFSP.lstat(link);
+            if (info.isFile() && info.size === 0) return NodeFSP.unlink(link);
+            return NodeFSP.rmdir(link);
+          }).pipe(
             Effect.as(undefined),
             Effect.mapError(() => error),
           ),
@@ -350,14 +371,12 @@ const linkAntigravityUserSkills = Effect.fn("linkAntigravityUserSkills")(functio
         yield* fs.remove(link);
       }
       yield* fs.makeDirectory(path.dirname(link), { recursive: true });
-      yield* Effect.tryPromise(() =>
-        NodeFSP.symlink(target, link, input.platform === "win32" ? "junction" : "dir"),
-      );
+      yield* Effect.tryPromise(() => NodeFSP.symlink(target, link, type));
     }).pipe(
       // A non-symlink at the link path fails `readLink`; anything else is a
       // filesystem refusal. Both leave the profile usable.
       Effect.catch((error) =>
-        Effect.logWarning("Antigravity user skills are not linked into the profile.", {
+        Effect.logWarning("Antigravity user config is not linked into the profile.", {
           link,
           target,
           error,
@@ -492,7 +511,7 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
-  yield* linkAntigravityUserSkills({ profileDirectory: geminiHome, userHome, platform });
+  yield* linkAntigravityUserConfig({ profileDirectory: geminiHome, userHome, platform });
   return profile;
 });
 
@@ -508,12 +527,20 @@ export function buildAntigravityAcpSpawnInput(input: {
   readonly auth?: AntigravityAuthConfig;
   /** Per-process temp directory. Defaults to the profile's shared temp directory. */
   readonly runtimeTempDirectory?: string;
+  readonly logFile?: string | undefined;
 }): AcpSpawnInput {
   return {
     command: input.installation.executablePath,
     args:
       input.installation.harnessPath === null
-        ? ["acp", "--gemini-dir", input.profile.geminiHome, "--app-data-dir", "antigravity-acp"]
+        ? [
+            "acp",
+            "--gemini-dir",
+            input.profile.geminiHome,
+            "--app-data-dir",
+            "antigravity-acp",
+            ...(input.logFile === undefined ? [] : ["--log-file", input.logFile]),
+          ]
         : input.profile.platform === "linux"
           ? ["--uid="]
           : [],

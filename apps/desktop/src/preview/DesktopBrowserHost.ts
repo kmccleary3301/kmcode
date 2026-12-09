@@ -112,11 +112,17 @@ export const make = Effect.gen(function* () {
     };
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
-        send: (method, params, sessionId) => {
+        send: (method, params, sessionId, received) => {
           const reply =
             sessionId === undefined
               ? debuggee.sendCommand(method, params)
               : debuggee.sendCommand(method, params, sessionId);
+          if (method === "Page.getFrameTree" && received !== undefined) {
+            return reply.then((result) => {
+              received();
+              return result;
+            });
+          }
           return method === "Page.captureScreenshot"
             ? reply.then((result) => flattenScreenshot(result, params))
             : reply;

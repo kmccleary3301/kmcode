@@ -2016,8 +2016,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const prepareWebview = Effect.fn("PreviewManager.prepareWebview")(function* (
     wc: Electron.WebContents,
   ) {
-    yield* rendererHistory.register(wc, { surface: "preview" });
     const webContentsId = wc.id;
+    // A guest can start playing before registration associates it with a tab.
+    yield* attempt({ operation: "prepareWebview.muteAudio", webContentsId }, () =>
+      wc.setAudioMuted(true),
+    ).pipe(Effect.ignore);
+    yield* rendererHistory.register(wc, { surface: "preview" });
     // A guest destroyed before any tab claims it has no other cleanup path.
     wc.once("destroyed", () => {
       runFork(detachControlSession(webContentsId));

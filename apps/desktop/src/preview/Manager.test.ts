@@ -1843,6 +1843,7 @@ describe("PreviewManager", () => {
         const claimed = makeAttachingGuest(44);
         fromId.mockReturnValue(claimed.wc);
         yield* manager.prepareWebview(claimed.wc);
+        expect(claimed.wc.setAudioMuted).toHaveBeenCalledWith(true);
         expect(claimed.attach).toHaveBeenCalledTimes(1);
         expect(claimed.sendCommand.mock.calls[0]).toEqual([
           "Emulation.setDefaultBackgroundColorOverride",

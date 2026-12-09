@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off - realpathSync.native resolves Windows 8.3 short names, which the Effect realPath does not.
 import * as NodeFS from "node:fs";
+import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { assert, it, describe } from "@effect/vitest";
@@ -5533,4 +5534,86 @@ describe("Windows long path configuration", () => {
       );
     }
   });
+});
+
+it.layer(layerTest)("srv-plat-10 automatic Git refresh SSH settings (#49273)", (it) => {
+  it.effect(
+    "pins trusted SSH settings on background fetch and remote HEAD refresh while ignoring repo-local config",
+    () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const initialBranch = yield* git(cwd, ["branch", "--show-current"]);
+        yield* git(cwd, ["remote", "add", "origin", "https://example.invalid/repo.git"]);
+        yield* git(cwd, ["update-ref", `refs/remotes/origin/${initialBranch}`, "HEAD"]);
+        yield* git(cwd, ["branch", "--set-upstream-to", `origin/${initialBranch}`]);
+
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const networkCommands: Array<ChildProcess.StandardCommand> = [];
+        const makeHandle = (stdout: string) =>
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(1),
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            isRunning: Effect.succeed(false),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            stdout: Stream.encodeText(Stream.make(stdout)),
+            stderr: Stream.empty,
+            all: Stream.encodeText(Stream.make(stdout)),
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          });
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (ChildProcess.isStandardCommand(command)) {
+            if (command.args.includes("--show-scope")) {
+              const config = [
+                "global",
+                "core.sshcommand\nglobal-ssh",
+                "local",
+                "core.sshcommand\nlocal-malicious-ssh",
+                "worktree",
+                "ssh.variant\nplink",
+                "",
+              ].join("\0");
+              return Effect.succeed(makeHandle(config));
+            }
+            if (command.args.includes("fetch") || command.args.includes("ls-remote")) {
+              networkCommands.push(command);
+              return Effect.succeed(makeHandle(""));
+            }
+          }
+          return delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const hostEnv = yield* HostProcessEnvironment;
+        yield* Effect.gen(function* () {
+          yield* driver.statusDetailsRemote(cwd);
+          yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+        }).pipe(
+          Effect.provideService(HostProcessEnvironment, {
+            ...hostEnv,
+            GIT_SSH_COMMAND: undefined,
+            GIT_SSH: undefined,
+            GIT_SSH_VARIANT: undefined,
+          }),
+        );
+
+        assert.deepStrictEqual(
+          networkCommands.map((command) =>
+            command.args.includes("ls-remote") ? "ls-remote" : "fetch",
+          ),
+          ["fetch", "ls-remote", "fetch", "ls-remote"],
+        );
+        for (const command of networkCommands.slice(0, 2)) {
+          assert.strictEqual(command.options.env?.GIT_SSH_COMMAND, "global-ssh");
+          assert.strictEqual(command.options.env?.GIT_SSH_VARIANT, "auto");
+        }
+        for (const command of networkCommands.slice(2)) {
+          assert.isUndefined(command.options.env?.GIT_SSH_COMMAND);
+          assert.isUndefined(command.options.env?.GIT_SSH_VARIANT);
+        }
+      }),
+  );
 });

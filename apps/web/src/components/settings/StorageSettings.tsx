@@ -2,6 +2,7 @@ import type { StorageCleanupSettings, WorktreeCleanupRules } from "@t3tools/cont
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { useRef, useState } from "react";
 import { useDebouncedValue } from "../../state/queries";
+import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { AnimatedHeight } from "../AnimatedHeight";
 
 import { Input } from "../ui/input";
@@ -127,6 +128,7 @@ function RetentionControl({
               aria-label={`${label} in days`}
               size={5}
               className="w-auto grow-0 text-right"
+              onKeyDown={commitNumberFieldOnEnter}
             />
             <span aria-hidden="true" className="self-center pr-2 text-xs">
               days

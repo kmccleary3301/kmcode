@@ -936,9 +936,11 @@ export function useSettingsRestore(onRestored?: () => void) {
 function BackgroundActivityAdvancedDialog({
   open,
   onOpenChange,
+  finalFocus,
 }: {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  readonly finalFocus: () => HTMLElement | null;
 }) {
   const canWriteSettings = useScopedSettingsWriteAllowed();
   const settings = useScopedSettings();
@@ -960,7 +962,7 @@ function BackgroundActivityAdvancedDialog({
 
   return (
     <Dialog open={open && canWriteSettings} onOpenChange={onOpenChange}>
-      <DialogPopup className="max-w-xl">
+      <DialogPopup className="max-w-xl" finalFocus={finalFocus}>
         <DialogHeader>
           <DialogTitle>Background Activity</DialogTitle>
           <DialogDescription>
@@ -2443,6 +2445,8 @@ export function GeneralSettingsPanel() {
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
   const [backgroundActivityDialogOpen, setBackgroundActivityDialogOpen] = useState(false);
+  const backgroundActivityProfileTriggerRef = useRef<HTMLButtonElement>(null);
+  const backgroundActivityConfigureButtonRef = useRef<HTMLButtonElement>(null);
   const mixedResponseStreamingMode = useScopedSettingsMixed(["responseStreamingMode"]);
   const lastEnabledProjectGroupingMode = useRef<SidebarProjectGroupingMode>(
     readLastEnabledProjectGroupingMode(),
@@ -3303,6 +3307,7 @@ export function GeneralSettingsPanel() {
                 }}
               >
                 <SelectTrigger
+                  ref={backgroundActivityProfileTriggerRef}
                   size="sm"
                   className="w-full sm:w-40"
                   aria-label="Background activity profile"
@@ -3335,6 +3340,7 @@ export function GeneralSettingsPanel() {
                   <TooltipTrigger
                     render={
                       <Button
+                        ref={backgroundActivityConfigureButtonRef}
                         size="icon-sm"
                         variant="outline"
                         aria-label="Configure advanced background activity"
@@ -3350,6 +3356,10 @@ export function GeneralSettingsPanel() {
               <BackgroundActivityAdvancedDialog
                 open={backgroundActivityDialogOpen && isEnvironmentScope}
                 onOpenChange={setBackgroundActivityDialogOpen}
+                finalFocus={() =>
+                  backgroundActivityConfigureButtonRef.current ??
+                  backgroundActivityProfileTriggerRef.current
+                }
               />
             </>
           }

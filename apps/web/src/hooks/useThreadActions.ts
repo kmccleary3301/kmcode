@@ -170,24 +170,27 @@ export class ThreadActiveReorderUnsupportedError extends Schema.TaggedError<Thre
   }
 }
 
-export async function requestThreadUnpinConfirmation(input: {
-  enabled: boolean;
-  title: string;
-  confirm: ((message: string) => Promise<boolean>) | null;
-}) {
+export async function requestThreadUnpinConfirmation(
+  input: (
+    | { readonly title: string; readonly message?: undefined }
+    | { readonly message: string; readonly title?: undefined }
+  ) & {
+    readonly enabled: boolean;
+    readonly confirm: ((message: string) => Promise<boolean>) | null;
+  },
+) {
   const { confirm } = input;
   if (!input.enabled || confirm === null) {
     return AsyncResult.success(true);
   }
 
-  return settlePromise(() =>
-    confirm(
-      [
-        `Unpin thread "${input.title}"?`,
-        "This will move the thread out of your pinned section.",
-      ].join("\n"),
-    ),
-  );
+  const message =
+    input.message ??
+    [
+      `Unpin thread "${input.title}"?`,
+      "This will move the thread out of your pinned section.",
+    ].join("\n");
+  return settlePromise(() => confirm(message));
 }
 
 /** Report navigation separately so a completed deletion can still finish worktree cleanup. */
@@ -888,17 +891,42 @@ export function useThreadActions() {
     ],
   );
 
+  const requestUnpinConfirmation = useCallback(
+    (message: string) => {
+      const localApi = readLocalApi();
+      return requestThreadUnpinConfirmation({
+        enabled: confirmThreadUnpin,
+        message,
+        confirm: localApi ? (text) => localApi.dialogs.confirm(text) : null,
+      });
+    },
+    [confirmThreadUnpin],
+  );
+
+  /** Asks once for a whole group; pass the result to confirmAndUnpinThread for each member. */
+  const requestThreadGroupUnpinConfirmation = useCallback(
+    (groupName: string) =>
+      requestUnpinConfirmation(
+        [
+          `Unpin group "${groupName}"?`,
+          "This will move the group's threads out of your pinned section.",
+        ].join("\n"),
+      ),
+    [requestUnpinConfirmation],
+  );
+
   const confirmAndUnpinThread = useCallback(
-    async (target: ScopedThreadRef) => {
+    async (target: ScopedThreadRef, confirmation?: ReturnType<typeof requestUnpinConfirmation>) => {
       const permissionFailure = threadOperationFailure(target);
       if (permissionFailure) return permissionFailure;
-      const localApi = readLocalApi();
-      const resolved = resolveThreadTarget(target);
-      const confirmationResult = await requestThreadUnpinConfirmation({
-        enabled: confirmThreadUnpin,
-        title: resolved?.thread.title ?? "this thread",
-        confirm: localApi ? (message) => localApi.dialogs.confirm(message) : null,
-      });
+      const title = resolveThreadTarget(target)?.thread.title ?? "this thread";
+      const confirmationResult = await (confirmation ??
+        requestUnpinConfirmation(
+          [
+            `Unpin thread "${title}"?`,
+            "This will move the thread out of your pinned section.",
+          ].join("\n"),
+        ));
       if (confirmationResult._tag === "Failure") {
         return confirmationResult;
       }
@@ -907,7 +935,7 @@ export function useThreadActions() {
       }
       return unpinThread(target);
     },
-    [confirmThreadUnpin, resolveThreadTarget, unpinThread],
+    [requestUnpinConfirmation, resolveThreadTarget, unpinThread],
   );
 
   const reorderPinnedThread = useCallback(
@@ -1047,6 +1075,7 @@ export function useThreadActions() {
       pinThread,
       unpinThread,
       confirmAndUnpinThread,
+      requestThreadGroupUnpinConfirmation,
       reorderPinnedThread,
       reorderActiveThread,
       markThreadUnread,
@@ -1056,6 +1085,7 @@ export function useThreadActions() {
       archiveThread,
       confirmAndDeleteThread,
       confirmAndUnpinThread,
+      requestThreadGroupUnpinConfirmation,
       deleteThread,
       markThreadUnread,
       pinThread,

@@ -51,6 +51,13 @@ to copy its URL and `mod+shift+k` to copy its number with a `#` prefix.
 Both shortcuts can be changed in Settings. Search for “Copy Link or Thread ID”
 or “Copy Number”. They copy the selected PR and leave terminal input alone.
 
+## Jump within a conversation
+
+On web and desktop, `mod+↑` jumps to the top of the chat and `mod+↓` jumps to the
+latest message and resumes following new replies. At the top of a long thread,
+choose **Load earlier turns** for older history. Both shortcuts work from an empty
+composer; while editing a draft, they move the cursor as usual.
+
 ## Find in a conversation
 
 When viewing a server-backed thread with thread find enabled, press `mod+f` to

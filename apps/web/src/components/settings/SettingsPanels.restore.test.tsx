@@ -1,10 +1,13 @@
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts";
+import type { OptionalNavigationEntry } from "@t3tools/client-runtime/navigation-entries";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { reactHookHarness as hooks } from "../../test/reactHookHarness";
 
 const state = vi.hoisted(() => ({
   settings: null as UnifiedSettings | null,
+  hiddenNavigationEntries: [] as OptionalNavigationEntry[],
+  setHiddenNavigationEntries: vi.fn(),
   update: vi.fn(),
   confirm: vi.fn(),
 }));
@@ -23,6 +26,11 @@ vi.mock("react/compiler-runtime", async () => {
   const { reactHookHarness } = await import("../../test/reactHookHarness");
   return { c: reactHookHarness.useMemoCache };
 });
+
+vi.mock("../../hooks/useHiddenNavigationEntries", () => ({
+  useHiddenNavigationEntries: () =>
+    [state.hiddenNavigationEntries, state.setHiddenNavigationEntries] as const,
+}));
 
 vi.mock("../../hooks/useTheme", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../hooks/useTheme")>()),
@@ -57,6 +65,7 @@ beforeEach(() => {
   hooks.reset();
   vi.clearAllMocks();
   state.settings = { ...DEFAULT_UNIFIED_SETTINGS };
+  state.hiddenNavigationEntries = [];
   state.confirm.mockResolvedValue(true);
 });
 
@@ -93,6 +102,18 @@ describe("restoring V2 settings", () => {
     expect(state.update.mock.calls[0]?.[0].threadTitleInstructions).toBe(
       DEFAULT_UNIFIED_SETTINGS.threadTitleInstructions,
     );
+  });
+
+  it("restores hidden navigation entries", async () => {
+    state.hiddenNavigationEntries = ["usage"];
+    hooks.beginRender();
+    const restore = useSettingsRestore();
+
+    expect(restore.changedSettingLabels).toEqual(["Navigation entries"]);
+    await restore.restoreDefaults();
+
+    expect(state.confirm.mock.calls[0]?.[0]).toContain("Navigation entries");
+    expect(state.setHiddenNavigationEntries).toHaveBeenCalledWith([]);
   });
 
   it("does not reset settings after cancellation", async () => {

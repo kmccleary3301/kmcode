@@ -15,6 +15,10 @@
       "types": "./src/handoff.ts",
       "default": "./src/handoff.ts"
     },
+    "./navigation-entries": {
+      "types": "./src/navigationEntries.ts",
+      "default": "./src/navigationEntries.ts"
+    },
     "./activity-details": {
       "types": "./src/activityDetails.ts",
       "default": "./src/activityDetails.ts"

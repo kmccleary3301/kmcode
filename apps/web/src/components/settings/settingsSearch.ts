@@ -325,6 +325,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "navigation-entries",
+    title: "Navigation entries",
+    to: "/settings/general",
+    searchTerms: ["hide show sidebar tabs pull requests usage"],
+  },
+  {
     id: "project-grouping",
     title: "Project grouping",
     to: "/settings/general",

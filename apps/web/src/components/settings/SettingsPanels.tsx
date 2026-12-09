@@ -83,7 +83,9 @@ import {
   readThemePreference,
   useTheme,
 } from "../../hooks/useTheme";
+import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
 import {
   useScopedSettings,
   useScopedSettingsMixed,
@@ -543,6 +545,7 @@ function AboutVersionSection() {
 }
 
 export function useSettingsRestore(onRestored?: () => void) {
+  const [hiddenNavigationEntries, setHiddenNavigationEntries] = useHiddenNavigationEntries();
   const {
     theme,
     setTheme,
@@ -565,6 +568,7 @@ export function useSettingsRestore(onRestored?: () => void) {
 
   const changedSettingLabels = useMemo(
     () => [
+      ...(hiddenNavigationEntries.length > 0 ? ["Navigation entries"] : []),
       ...(theme !== "system" ? ["Theme"] : []),
       ...(!followSystem ? ["Follow system"] : []),
       ...(themeHalves !== null ? ["Theme mix"] : []),
@@ -766,6 +770,7 @@ export function useSettingsRestore(onRestored?: () => void) {
       settings.notificationMode,
       settings.inAppNotificationsEnabled,
       settings.wordWrap,
+      hiddenNavigationEntries.length,
       followSystem,
       theme,
       themeHalves,
@@ -907,12 +912,14 @@ export function useSettingsRestore(onRestored?: () => void) {
       // rather than discovering it later.
       enableAgentBrowserAccess: DEFAULT_UNIFIED_SETTINGS.enableAgentBrowserAccess,
     });
+    setHiddenNavigationEntries([]);
     onRestored?.();
   }, [
     changedSettingLabels,
     clearThemeHalves,
     onRestored,
     setFollowSystem,
+    setHiddenNavigationEntries,
     setTheme,
     setThemeHalf,
     theme,
@@ -2528,6 +2535,7 @@ export function GeneralSettingsPanel() {
         />
       </SettingsSection>
       <SettingsSection id="organization" title="Organization">
+        <SidebarNavigationSettings />
         <SettingsRow
           {...searchableSetting("project-grouping")}
           description="Combine matching repositories across environments."

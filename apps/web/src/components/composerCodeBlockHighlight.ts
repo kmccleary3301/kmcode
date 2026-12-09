@@ -73,7 +73,8 @@ export function composerCodeBlockHighlight(options: {
           key: composerCodeBlockHighlightKey,
 
           state: {
-            init: () => DecorationSet.empty,
+            // A swapped-in draft may hold fences already cached, which no tokenization repaints.
+            init: (_config, state) => buildDecorations(state, cache, options.resolveTheme()),
             apply(transaction, value, _oldState, newState) {
               if (!transaction.docChanged && !transaction.getMeta(composerCodeBlockHighlightKey)) {
                 return value.map(transaction.mapping, transaction.doc);

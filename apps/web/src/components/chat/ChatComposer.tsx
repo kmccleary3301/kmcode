@@ -1889,6 +1889,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // happened while they awaited.
   const composerDraftTargetKeyRef = useRef("");
   composerDraftTargetKeyRef.current = composerDraftTargetKey;
+  const committedComposerDraftTargetRef = useRef(composerDraftTarget);
+  useLayoutEffect(() => {
+    committedComposerDraftTargetRef.current = composerDraftTarget;
+  });
   const composerMountedRef = useRef(true);
   useEffect(() => {
     composerMountedRef.current = true;
@@ -6778,6 +6782,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           });
           return;
         }
+        let insertedAny = false;
         for (const folder of folders) {
           const path = resolveLocalFilePath(folder, window.desktopBridge?.getPathForFile);
           if (path === null) {
@@ -6788,11 +6793,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             });
             continue;
           }
-          insertComposerTextAtEnd(`${serializeComposerFileLink(path)} `, {
-            ensureLeadingBoundary: true,
-          });
+          if (
+            insertComposerTextAtEnd(`${serializeComposerFileLink(path)} `, {
+              ensureLeadingBoundary: true,
+            })
+          ) {
+            insertedAny = true;
+          }
         }
-        focusComposer();
+        // An insert focuses the editor next frame; focusing now would write the old prompt back.
+        if (!insertedAny) focusComposer();
       },
       hasPendingAttachments: () =>
         (pendingImageCompressionsRef.current.get(attachmentTargetKey) ?? 0) > 0,
@@ -7881,6 +7891,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 ) : null}
                 <ComposerContextActionsContext value={composerContextActions}>
                   <ComposerPromptEditor
+                    draftKey={composerDraftTargetKey}
+                    answeringQuestion={activePendingProgress !== null}
+                    onCitationDraftSave={(replacedValue, savedValue, draftKey) => {
+                      if (draftKey !== composerDraftTargetKey) {
+                        const previousTarget = committedComposerDraftTargetRef.current;
+                        if (composerTargetKey(previousTarget) !== draftKey) return;
+                        if (getComposerDraft(previousTarget)?.prompt !== replacedValue) return;
+                        setComposerDraftPrompt(previousTarget, savedValue);
+                        return;
+                      }
+                      if (replacedValue !== prompt) return;
+                      if (promptRef.current === replacedValue) promptRef.current = savedValue;
+                      setPrompt(savedValue);
+                    }}
                     ariaLabel="Message"
                     suggestionListId={composerSuggestionListId}
                     activeSuggestionId={

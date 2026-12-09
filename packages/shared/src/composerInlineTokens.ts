@@ -151,3 +151,14 @@ export function collectComposerInlineTokens(
 
   return [...matches].sort((left, right) => left.start - right.start);
 }
+
+const TRAILING_TOKEN_DELIMITER_REGEX = /^\s*$/;
+
+export function restoreTrailingTokenSpace(
+  text: string,
+  collect: (text: string) => ReadonlyArray<{ readonly end: number }>,
+): string {
+  const endsInToken = (value: string) =>
+    collect(value).some((token) => TRAILING_TOKEN_DELIMITER_REGEX.test(text.slice(token.end)));
+  return !endsInToken(text) && endsInToken(`${text} `) ? `${text} ` : text;
+}

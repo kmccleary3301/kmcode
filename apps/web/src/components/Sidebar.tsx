@@ -970,7 +970,11 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
               </Tooltip>
             </span>
           </div>
-          <div aria-hidden className="mt-0.5 truncate text-sm font-medium text-foreground/90">
+          <div
+            aria-hidden
+            dir="auto"
+            className="mt-0.5 truncate text-start text-sm font-medium text-foreground/90"
+          >
             {preview}
           </div>
         </div>

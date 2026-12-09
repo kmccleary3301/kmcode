@@ -434,10 +434,12 @@ export function QueuedRunsControl({
                       </span>
                     ) : null}
                     <Tooltip>
-                      <TooltipTrigger render={<span className="min-w-0 flex-1 truncate" />}>
+                      <TooltipTrigger
+                        render={<span dir="auto" className="min-w-0 flex-1 truncate text-start" />}
+                      >
                         {previewText}
                       </TooltipTrigger>
-                      <TooltipPopup side="top" className="max-w-96 break-words">
+                      <TooltipPopup side="top" dir="auto" className="max-w-96 break-words text-start">
                         {previewText}
                       </TooltipPopup>
                     </Tooltip>

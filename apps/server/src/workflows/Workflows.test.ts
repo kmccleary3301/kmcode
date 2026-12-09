@@ -94,34 +94,38 @@ layer("durable workflows", (it) => {
     }),
   );
 
-  it.effect("opens infinite waits, rejects infinite sleep, handles infinite ttl and duplicate signals", () =>
-    Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const forever = yield* Effect.exit(sleep("z", "Infinity") as unknown as Effect.Effect<void>);
-      assert.include(
-        String(Exit.isFailure(forever) ? Cause.squash(forever.cause) : ""),
-        'sleep("z") needs a finite duration. Use wait(...) to wait without a timeout.',
-      );
+  it.effect(
+    "opens infinite waits, rejects infinite sleep, handles infinite ttl and duplicate signals",
+    () =>
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const forever = yield* Effect.exit(
+          sleep("z", "Infinity") as unknown as Effect.Effect<void>,
+        );
+        assert.include(
+          String(Exit.isFailure(forever) ? Cause.squash(forever.cause) : ""),
+          'sleep("z") needs a finite duration. Use wait(...) to wait without a timeout.',
+        );
 
-      const { runId } = yield* workflows.start("wait-infinity", {}, { idempotencyKey: "inf-1" });
-      yield* workflows.waitFor(runId, (run) => run.status === "waiting");
-      assert.equal(
-        yield* workflows.signal({ runId, wait: "reply" }, "hello", {
-          id: "sig-inf-1",
-          ttl: Duration.infinity,
-        }),
-        "delivered",
-      );
-      assert.equal(
-        yield* workflows.signal({ runId, wait: "reply" }, "hello", {
-          id: "sig-inf-1",
-          ttl: Duration.infinity,
-        }),
-        "already_delivered",
-      );
-      const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
-      assert.equal(done.result, "hello");
-    }),
+        const { runId } = yield* workflows.start("wait-infinity", {}, { idempotencyKey: "inf-1" });
+        yield* workflows.waitFor(runId, (run) => run.status === "waiting");
+        assert.equal(
+          yield* workflows.signal({ runId, wait: "reply" }, "hello", {
+            id: "sig-inf-1",
+            ttl: Duration.infinity,
+          }),
+          "delivered",
+        );
+        assert.equal(
+          yield* workflows.signal({ runId, wait: "reply" }, "hello", {
+            id: "sig-inf-1",
+            ttl: Duration.infinity,
+          }),
+          "already_delivered",
+        );
+        const done = yield* workflows.waitFor(runId, (run) => run.status === "completed");
+        assert.equal(done.result, "hello");
+      }),
   );
 
   it.effect("takes the oldest kept signal across direct and channel addresses", () =>
@@ -168,45 +172,51 @@ layer("durable workflows", (it) => {
     }),
   );
 
-  it.effect("keeps large run results full in get while shortening snapshot previews and supports keyset paging", () =>
-    Effect.gen(function* () {
-      const workflows = yield* Workflows.Workflows;
-      const largeResult = `${"a".repeat(3_000)}\nsecond line`;
-      const large = yield* workflows.start(
-        "echo",
-        { value: largeResult },
-        { idempotencyKey: "large-result-1" },
-      );
-      yield* workflows.waitFor(large.runId, (run) => run.status === "completed");
+  it.effect(
+    "keeps large run results full in get while shortening snapshot previews and supports keyset paging",
+    () =>
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const largeResult = `${"a".repeat(3_000)}\nsecond line`;
+        const large = yield* workflows.start(
+          "echo",
+          { value: largeResult },
+          { idempotencyKey: "large-result-1" },
+        );
+        yield* workflows.waitFor(large.runId, (run) => run.status === "completed");
 
-      const detail = yield* workflows.get(large.runId);
-      assert.equal(detail.run.result, largeResult);
+        const detail = yield* workflows.get(large.runId);
+        assert.equal(detail.run.result, largeResult);
 
-      const snapshotOption = yield* workflows.watch.pipe(Stream.runHead);
-      if (Option.isNone(snapshotOption)) {
-        assert.fail("Expected workflow snapshot");
-        return;
-      }
-      const previewRun = snapshotOption.value.runs.find((item) => item.runId === large.runId);
-      if (previewRun === undefined || typeof previewRun.result !== "string") {
-        assert.fail("Expected string result preview in snapshot");
-        return;
-      }
-      assert.isAtMost(previewRun.result.length, 300);
-      assert.isTrue(previewRun.result.endsWith("…"));
+        const snapshotOption = yield* workflows.watch.pipe(Stream.runHead);
+        if (Option.isNone(snapshotOption)) {
+          assert.fail("Expected workflow snapshot");
+          return;
+        }
+        const previewRun = snapshotOption.value.runs.find((item) => item.runId === large.runId);
+        if (previewRun === undefined || typeof previewRun.result !== "string") {
+          assert.fail("Expected string result preview in snapshot");
+          return;
+        }
+        assert.isAtMost(previewRun.result.length, 300);
+        assert.isTrue(previewRun.result.endsWith("…"));
 
-      const firstPage = yield* workflows.list({ limit: 2 });
-      assert.equal(firstPage.length, 2);
-      const cursor = firstPage[1];
-      if (cursor === undefined) {
-        assert.fail("Expected second run in first page");
-        return;
-      }
-      const secondPage = yield* workflows.list({ before: cursor.runId, limit: 2 });
-      assert.isTrue(secondPage.every((run) => !firstPage.some((seen) => seen.runId === run.runId)));
+        const firstPage = yield* workflows.list({ limit: 2 });
+        assert.equal(firstPage.length, 2);
+        const cursor = firstPage[1];
+        if (cursor === undefined) {
+          assert.fail("Expected second run in first page");
+          return;
+        }
+        const secondPage = yield* workflows.list({ before: cursor.runId, limit: 2 });
+        assert.isTrue(
+          secondPage.every((run) => !firstPage.some((seen) => seen.runId === run.runId)),
+        );
 
-      const missingBefore = yield* Effect.exit(workflows.list({ before: "workflow-run:missing" }));
-      assert.isTrue(Exit.isFailure(missingBefore));
-    }),
+        const missingBefore = yield* Effect.exit(
+          workflows.list({ before: "workflow-run:missing" }),
+        );
+        assert.isTrue(Exit.isFailure(missingBefore));
+      }),
   );
 });

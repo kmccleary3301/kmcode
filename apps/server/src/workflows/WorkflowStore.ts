@@ -252,9 +252,7 @@ export class WorkflowStore extends Context.Service<
       readonly sender?: SignalSender;
       readonly expiresAt: string;
     }) => Effect.Effect<void>;
-    readonly mailNext: (
-      address: SignalAddress | ReadonlyArray<SignalAddress>,
-    ) => Effect.Effect<
+    readonly mailNext: (address: SignalAddress | ReadonlyArray<SignalAddress>) => Effect.Effect<
       | {
           readonly signalId: string;
           readonly value: Schema.Json;
@@ -662,7 +660,9 @@ export const make = Effect.gen(function* () {
       }),
     mailNext: (address) =>
       Effect.gen(function* () {
-        const addresses: ReadonlyArray<SignalAddress> = Array.isArray(address) ? address : [address];
+        const addresses: ReadonlyArray<SignalAddress> = Array.isArray(address)
+          ? address
+          : [address];
         if (addresses.length === 0) return undefined;
         const at = yield* now;
         const [row] = yield* sql<{

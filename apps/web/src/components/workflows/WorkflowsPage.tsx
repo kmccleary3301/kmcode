@@ -720,7 +720,10 @@ function WorkflowDefinitions({
   }, [baseline, file?.source, loadedFile, selectedFile, source]);
   if (environmentId === null)
     return (
-      <p className="m-auto p-8 text-sm text-muted-foreground" role={starting ? "status" : undefined}>
+      <p
+        className="m-auto p-8 text-sm text-muted-foreground"
+        role={starting ? "status" : undefined}
+      >
         {starting ? "Loading the workflow files…" : "No connected workflow environment."}
       </p>
     );

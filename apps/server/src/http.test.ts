@@ -827,9 +827,6 @@ describe("MCP app asset responses", () => {
       }
       const fetched = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
       expect(yield* Effect.promise(() => fetched.text())).not.toContain(proof);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.merge(NodeServices.layer, NodeHttpPlatform.layer)),
-    ),
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(NodeServices.layer, NodeHttpPlatform.layer))),
   );
 });

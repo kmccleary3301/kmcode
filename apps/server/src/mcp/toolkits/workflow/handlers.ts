@@ -70,9 +70,7 @@ const readers = McpToolAccess.reads((input: WorkflowReadInput) =>
             ...(paged ? { limit: limit + 1 } : {}),
           })
           .pipe(Effect.mapError(workflowFailure));
-        return asJson(
-          paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : runs,
-        );
+        return asJson(paged ? { runs: runs.slice(0, limit), more: runs.length > limit } : runs);
       }
       case "read": {
         const runId = yield* required(input.runId, "runId");

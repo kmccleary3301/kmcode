@@ -52,7 +52,10 @@ const suggestedThreadId = (threadId: ThreadId) => {
   return encodedDelegatedTaskId(threadId);
 };
 
-const linkCandidateThreadIds = (raw: string, environmentId: EnvironmentId): ReadonlyArray<ThreadId> => {
+const linkCandidateThreadIds = (
+  raw: string,
+  environmentId: EnvironmentId,
+): ReadonlyArray<ThreadId> => {
   const hrefs = raw.match(threadLinkPattern) ?? [raw];
   const ids: Array<ThreadId> = [];
   for (const href of hrefs) {

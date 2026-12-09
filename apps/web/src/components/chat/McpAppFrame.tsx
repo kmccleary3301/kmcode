@@ -130,14 +130,22 @@ export function McpAppFrame(props: {
   // The frame keeps its first URL: a re-minted one would reload the app.
   const [appDocument, setAppDocument] = useState<{ src: string; proof: string } | null>(null);
   const asset = useAssetUrlState(appDocument === null ? props.environmentId : null, resource);
-  const refreshAsset = useAssetUrlRefresh(appDocument === null ? props.environmentId : null, resource);
+  const refreshAsset = useAssetUrlRefresh(
+    appDocument === null ? props.environmentId : null,
+    resource,
+  );
   const [mintFailed, setMintFailed] = useState(false);
   const minting = useRef(false);
   const cachedUrl = asset._tag === "Success" ? asset.url : null;
   const cachedExpiresAt = asset._tag === "Success" ? asset.expiresAt : 0;
   const cachedProof = asset._tag === "Success" ? asset.mcpAppDocumentProof : undefined;
   useEffect(() => {
-    if (appDocument !== null || cachedUrl === null || cachedProof === undefined || minting.current) {
+    if (
+      appDocument !== null ||
+      cachedUrl === null ||
+      cachedProof === undefined ||
+      minting.current
+    ) {
       return;
     }
     if (cachedExpiresAt - Date.now() > MIN_URL_LIFE_MS) {
@@ -271,210 +279,210 @@ export function McpAppFrame(props: {
     (frame: HTMLIFrameElement) => {
       if (appDocument === null) return;
       frameRef.current = frame;
-    const hostContext = (): McpAppHostContext => {
-      const current = latest.current;
-      return {
-        theme: current.theme.appearance,
-        styles: { variables: mcpAppStyleVariables(current.theme.variables) },
-        displayMode: current.displayMode,
-        availableDisplayModes: fullscreenSupported ? ["inline", "fullscreen"] : ["inline"],
-        containerDimensions:
-          current.displayMode === "fullscreen"
-            ? {
-                width: frameRef.current?.clientWidth || window.innerWidth,
-                height: frameRef.current?.clientHeight || window.innerHeight,
-              }
-            : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
-        platform: isElectron ? "desktop" : "web",
-        locale: navigator.language,
-        timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-        userAgent: `t3-code/${APP_VERSION}`,
-        deviceCapabilities: {
-          touch: window.matchMedia("(pointer: coarse)").matches,
-          hover: window.matchMedia("(hover: hover)").matches,
-        },
-        safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
-        ...(current.toolDefinition === undefined
-          ? {}
-          : { toolInfo: { tool: current.toolDefinition } }),
-      };
-    };
-    // Approvals render in the page, beneath the top layer a full-screen app
-    // occupies, so the app returns inline before T3 asks.
-    const ask = async (message: string) => {
-      flushSync(() => setDisplayMode("inline"));
-      const approved = await requestConfirmDialog(message);
-      // No dialog host is mounted, so nobody was asked; say so rather than
-      // reporting that the user declined.
-      if (approved === undefined) {
-        throw new McpAppHostRefusal("T3 could not ask for approval here.");
-      }
-      return approved;
-    };
-    const scope = () => {
-      const { environmentId, threadId, itemId } = latest.current.props;
-      return { environmentId, input: { threadId, itemId } };
-    };
-    const requireCurrentDocument = () => {
-      if (hostRef.current !== host) {
-        throw new McpAppHostRefusal("The app document was closed.");
-      }
-    };
-    const documentLink = attachMcpAppDocumentLink(
-      frame,
-      appDocument.proof,
-      (data) => host.receive(data),
-      (reason) => {
-        hostRef.current = null;
-        host.dispose();
-        if (reason === "missing") setBridgeMissing(true);
-        else setNavigatedAway(true);
-        setDisplayMode("inline");
-      },
-    );
-    const host = makeMcpAppHost({
-      app,
-      hostVersion: APP_VERSION,
-      post: (message) => documentLink.post(message),
-      hostContext,
-      callTool: async ({ name, arguments: args }) => {
-        const { environmentId, input } = scope();
-        const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
-        requireCurrentDocument();
-        if (info._tag !== "Success") throw commandFailure(info);
-        if (!info.value.callable) throw new McpAppHostRefusal("This app cannot call that tool.");
-        if (!info.value.readOnly) {
-          const approved = await ask(
-            `Allow ${app.server} to run ${info.value.title ?? name}?\n${JSON.stringify(args, null, 2)}`,
-          );
-          if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
-        }
-        requireCurrentDocument();
-        const result = await latest.current.callTool({
-          environmentId,
-          input: { ...input, name, arguments: args },
-        });
-        if (result._tag !== "Success") throw commandFailure(result);
-        return result.value;
-      },
-      readResource: async ({ uri }) => {
-        const { environmentId, input } = scope();
-        const result = await latest.current.readResource({
-          environmentId,
-          input: { ...input, uri },
-        });
-        if (result._tag !== "Success") throw commandFailure(result);
-        return result.value;
-      },
-      openLink: async (url) => {
-        // Only right after the reader used this frame, as with HTML renders.
-        if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
-          throw new McpAppHostRefusal("Links open only from a click in the app.");
-        }
-        const { environmentId } = latest.current.props;
-        const link = parseThreadLinkHref(url);
-        if (link !== null && link.environmentId === environmentId) {
-          void latest.current.navigate({
-            to: "/$environmentId/$threadId",
-            params: { environmentId: link.environmentId, threadId: link.threadId },
-          });
-          return;
-        }
-        window.open(url, "_blank", "noopener,noreferrer");
-      },
-      sendMessage: async (text) => {
-        const send = latest.current.props.onSendMessage;
-        if (send === undefined) throw new McpAppHostRefusal("Messages are not available here.");
-        const approved = await ask(`Send this message from ${app.server}?\n${text}`);
-        if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
-        requireCurrentDocument();
-        await send(text);
-      },
-      updateModelContext: async (context) => {
-        const { environmentId, input } = scope();
-        const result = await latest.current.updateModelContext({
-          environmentId,
-          input: {
-            ...input,
-            ...context,
-            conversationThreadId: latest.current.props.conversationThreadId,
+      const hostContext = (): McpAppHostContext => {
+        const current = latest.current;
+        return {
+          theme: current.theme.appearance,
+          styles: { variables: mcpAppStyleVariables(current.theme.variables) },
+          displayMode: current.displayMode,
+          availableDisplayModes: fullscreenSupported ? ["inline", "fullscreen"] : ["inline"],
+          containerDimensions:
+            current.displayMode === "fullscreen"
+              ? {
+                  width: frameRef.current?.clientWidth || window.innerWidth,
+                  height: frameRef.current?.clientHeight || window.innerHeight,
+                }
+              : { width: current.width, maxHeight: MCP_APP_MAX_HEIGHT },
+          platform: isElectron ? "desktop" : "web",
+          locale: navigator.language,
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+          userAgent: `t3-code/${APP_VERSION}`,
+          deviceCapabilities: {
+            touch: window.matchMedia("(pointer: coarse)").matches,
+            hover: window.matchMedia("(hover: hover)").matches,
           },
-        });
-        if (result._tag !== "Success") throw commandFailure(result);
-      },
-      requestDisplayMode: async (mode) => {
-        // Full screen would cover the approval or question the agent waits
-        // on, or a confirmation any app is waiting on. Another app already
-        // full screen keeps the page; two would stack.
-        const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
-        if (
-          mode === "fullscreen" &&
-          (latest.current.props.awaitingUser === true ||
-            isConfirmDialogActive() ||
-            (otherFullscreen !== null && otherFullscreen !== boxRef.current))
-        ) {
-          return latest.current.displayMode;
+          safeAreaInsets: { top: 0, right: 0, bottom: 0, left: 0 },
+          ...(current.toolDefinition === undefined
+            ? {}
+            : { toolInfo: { tool: current.toolDefinition } }),
+        };
+      };
+      // Approvals render in the page, beneath the top layer a full-screen app
+      // occupies, so the app returns inline before T3 asks.
+      const ask = async (message: string) => {
+        flushSync(() => setDisplayMode("inline"));
+        const approved = await requestConfirmDialog(message);
+        // No dialog host is mounted, so nobody was asked; say so rather than
+        // reporting that the user declined.
+        if (approved === undefined) {
+          throw new McpAppHostRefusal("T3 could not ask for approval here.");
         }
-        setDisplayMode(mode);
-        return mode;
-      },
-      downloadFile: async (files) => {
-        const names = files.map((file) => file.name).join(", ");
-        const approved = await ask(`Save ${names} from ${app.server}?`);
-        if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
-        for (const file of files) {
-          requireCurrentDocument();
-          // A linked file is read from the app's own server, like its other reads.
-          let bytes: Uint8Array | undefined;
-          let mimeType = file.mimeType ?? "application/octet-stream";
-          if (file._tag === "embedded") {
-            bytes = file.bytes;
-          } else {
-            const { environmentId, input } = scope();
-            const read = await latest.current.readResource({
-              environmentId,
-              input: { ...input, uri: file.uri },
-            });
-            if (read._tag !== "Success") throw commandFailure(read);
-            const content = read.value.contents[0];
-            bytes = mcpResourceBytes(content);
-            const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
-            if (typeof declared === "string") mimeType = declared;
-          }
-          if (bytes === undefined) throw new McpAppHostRefusal(`${file.name} has no contents.`);
-          if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
-            throw new McpAppHostRefusal(`${file.name} is too large to save.`);
-          }
-          requireCurrentDocument();
-          // A copy backed by a plain ArrayBuffer, which Blob requires.
-          saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
+        return approved;
+      };
+      const scope = () => {
+        const { environmentId, threadId, itemId } = latest.current.props;
+        return { environmentId, input: { threadId, itemId } };
+      };
+      const requireCurrentDocument = () => {
+        if (hostRef.current !== host) {
+          throw new McpAppHostRefusal("The app document was closed.");
         }
-      },
-      onRequestTeardown: () => {
-        if (latest.current.displayMode === "fullscreen") {
+      };
+      const documentLink = attachMcpAppDocumentLink(
+        frame,
+        appDocument.proof,
+        (data) => host.receive(data),
+        (reason) => {
+          hostRef.current = null;
+          host.dispose();
+          if (reason === "missing") setBridgeMissing(true);
+          else setNavigatedAway(true);
           setDisplayMode("inline");
-          return;
-        }
-        // The app asked to go, so it gets its teardown before the frame does.
-        void host.teardown().then(() => setClosed(true));
-      },
-      onSizeChanged: (size) => {
-        // Full screen is a fixed box; what the app reports there would leave
-        // the inline row its full-screen height on the way back.
-        if (latest.current.displayMode === "fullscreen") return;
-        if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
-      },
-    });
-    hostRef.current = host;
-    return () => {
-      hostRef.current = null;
-      frameRef.current = null;
-      // An unmount cannot wait: the request goes out before the frame does,
-      // which is all a list that recycles rows can offer the app.
-      void host.teardown();
-      host.dispose();
-      documentLink.dispose();
-    };
+        },
+      );
+      const host = makeMcpAppHost({
+        app,
+        hostVersion: APP_VERSION,
+        post: (message) => documentLink.post(message),
+        hostContext,
+        callTool: async ({ name, arguments: args }) => {
+          const { environmentId, input } = scope();
+          const info = await latest.current.toolInfo({ environmentId, input: { ...input, name } });
+          requireCurrentDocument();
+          if (info._tag !== "Success") throw commandFailure(info);
+          if (!info.value.callable) throw new McpAppHostRefusal("This app cannot call that tool.");
+          if (!info.value.readOnly) {
+            const approved = await ask(
+              `Allow ${app.server} to run ${info.value.title ?? name}?\n${JSON.stringify(args, null, 2)}`,
+            );
+            if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+          }
+          requireCurrentDocument();
+          const result = await latest.current.callTool({
+            environmentId,
+            input: { ...input, name, arguments: args },
+          });
+          if (result._tag !== "Success") throw commandFailure(result);
+          return result.value;
+        },
+        readResource: async ({ uri }) => {
+          const { environmentId, input } = scope();
+          const result = await latest.current.readResource({
+            environmentId,
+            input: { ...input, uri },
+          });
+          if (result._tag !== "Success") throw commandFailure(result);
+          return result.value;
+        },
+        openLink: async (url) => {
+          // Only right after the reader used this frame, as with HTML renders.
+          if (document.activeElement !== frameRef.current || !navigator.userActivation?.isActive) {
+            throw new McpAppHostRefusal("Links open only from a click in the app.");
+          }
+          const { environmentId } = latest.current.props;
+          const link = parseThreadLinkHref(url);
+          if (link !== null && link.environmentId === environmentId) {
+            void latest.current.navigate({
+              to: "/$environmentId/$threadId",
+              params: { environmentId: link.environmentId, threadId: link.threadId },
+            });
+            return;
+          }
+          window.open(url, "_blank", "noopener,noreferrer");
+        },
+        sendMessage: async (text) => {
+          const send = latest.current.props.onSendMessage;
+          if (send === undefined) throw new McpAppHostRefusal("Messages are not available here.");
+          const approved = await ask(`Send this message from ${app.server}?\n${text}`);
+          if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+          requireCurrentDocument();
+          await send(text);
+        },
+        updateModelContext: async (context) => {
+          const { environmentId, input } = scope();
+          const result = await latest.current.updateModelContext({
+            environmentId,
+            input: {
+              ...input,
+              ...context,
+              conversationThreadId: latest.current.props.conversationThreadId,
+            },
+          });
+          if (result._tag !== "Success") throw commandFailure(result);
+        },
+        requestDisplayMode: async (mode) => {
+          // Full screen would cover the approval or question the agent waits
+          // on, or a confirmation any app is waiting on. Another app already
+          // full screen keeps the page; two would stack.
+          const otherFullscreen = document.querySelector("[data-mcp-app-fullscreen]");
+          if (
+            mode === "fullscreen" &&
+            (latest.current.props.awaitingUser === true ||
+              isConfirmDialogActive() ||
+              (otherFullscreen !== null && otherFullscreen !== boxRef.current))
+          ) {
+            return latest.current.displayMode;
+          }
+          setDisplayMode(mode);
+          return mode;
+        },
+        downloadFile: async (files) => {
+          const names = files.map((file) => file.name).join(", ");
+          const approved = await ask(`Save ${names} from ${app.server}?`);
+          if (approved !== true) throw new McpAppHostRefusal("Declined by the user.");
+          for (const file of files) {
+            requireCurrentDocument();
+            // A linked file is read from the app's own server, like its other reads.
+            let bytes: Uint8Array | undefined;
+            let mimeType = file.mimeType ?? "application/octet-stream";
+            if (file._tag === "embedded") {
+              bytes = file.bytes;
+            } else {
+              const { environmentId, input } = scope();
+              const read = await latest.current.readResource({
+                environmentId,
+                input: { ...input, uri: file.uri },
+              });
+              if (read._tag !== "Success") throw commandFailure(read);
+              const content = read.value.contents[0];
+              bytes = mcpResourceBytes(content);
+              const declared = (content as { readonly mimeType?: unknown } | undefined)?.mimeType;
+              if (typeof declared === "string") mimeType = declared;
+            }
+            if (bytes === undefined) throw new McpAppHostRefusal(`${file.name} has no contents.`);
+            if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
+              throw new McpAppHostRefusal(`${file.name} is too large to save.`);
+            }
+            requireCurrentDocument();
+            // A copy backed by a plain ArrayBuffer, which Blob requires.
+            saveBlob(new Blob([bytes.slice()], { type: mimeType }), file.name);
+          }
+        },
+        onRequestTeardown: () => {
+          if (latest.current.displayMode === "fullscreen") {
+            setDisplayMode("inline");
+            return;
+          }
+          // The app asked to go, so it gets its teardown before the frame does.
+          void host.teardown().then(() => setClosed(true));
+        },
+        onSizeChanged: (size) => {
+          // Full screen is a fixed box; what the app reports there would leave
+          // the inline row its full-screen height on the way back.
+          if (latest.current.displayMode === "fullscreen") return;
+          if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
+        },
+      });
+      hostRef.current = host;
+      return () => {
+        hostRef.current = null;
+        frameRef.current = null;
+        // An unmount cannot wait: the request goes out before the frame does,
+        // which is all a list that recycles rows can offer the app.
+        void host.teardown();
+        host.dispose();
+        documentLink.dispose();
+      };
     },
     [appDocument, app],
   );

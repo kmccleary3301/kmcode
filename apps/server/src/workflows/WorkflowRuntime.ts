@@ -212,7 +212,8 @@ const loadProblem = (
   // Node names the place as `file:///…/name.ts:12` or `…/name.ts:12:5`, with a `?n` when reloaded.
   const match = new RegExp(`(?:^|[\\\\/])${escaped}(?:\\?\\d+)?:(\\d+)`).exec(stack);
   const line = match === null ? undefined : Number(match[1]);
-  const message = cause instanceof Error && cause.message.length > 0 ? cause.message : error.message;
+  const message =
+    cause instanceof Error && cause.message.length > 0 ? cause.message : error.message;
   return { message, file, ...(line === undefined ? {} : { line }) };
 };
 
@@ -253,7 +254,11 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* (where: string) 
         const source = yield* fs.readFileString(filePath).pipe(Effect.orElseSucceed(() => ""));
         const imports = new Set<string>();
         const loaded = yield* Effect.result(
-          Effect.provideService(loadDefinitions(filePath, ++loadSequence, imports), Path.Path, path),
+          Effect.provideService(
+            loadDefinitions(filePath, ++loadSequence, imports),
+            Path.Path,
+            path,
+          ),
         );
         if (loaded._tag === "Failure") {
           const old = good.get(name) ?? [];
@@ -332,8 +337,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* (where: string) 
   const watch = Effect.suspend(() =>
     Stream.runForEach(
       fs.watch(directory, { recursive: !single }).pipe(Stream.debounce(Duration.millis(100))),
-      () =>
-      refresh.pipe(Effect.ignoreCause({ log: true })),
+      () => refresh.pipe(Effect.ignoreCause({ log: true })),
     ),
   ).pipe(
     Effect.ignoreCause({ log: true }),

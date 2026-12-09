@@ -9,12 +9,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import {
-  isDefinitionFileName,
-  make,
-  WorkflowDefinitions,
-  gate,
-} from "./WorkflowRuntime.ts";
+import { isDefinitionFileName, make, WorkflowDefinitions, gate } from "./WorkflowRuntime.ts";
 import * as WorkflowStore from "./WorkflowStore.ts";
 import * as Workflows from "./Workflows.ts";
 

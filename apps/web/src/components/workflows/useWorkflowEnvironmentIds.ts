@@ -28,7 +28,8 @@ const environmentStartingAtom = Atom.family((environmentId: EnvironmentId) =>
     );
     const unreachable =
       catalog.isReady &&
-      (!catalog.entries.has(environmentId) || catalog.entries.get(environmentId)?.enabled === false);
+      (!catalog.entries.has(environmentId) ||
+        catalog.entries.get(environmentId)?.enabled === false);
     return environmentStarting({
       phase: presentation?.connection.phase ?? null,
       unreachable,

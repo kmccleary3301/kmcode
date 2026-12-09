@@ -2248,7 +2248,9 @@ const make = Effect.gen(function* () {
         const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
         const settings = Option.isSome(serverSettingsOption)
           ? yield* serverSettingsOption.value.getSettings.pipe(
-              Effect.mapError(() => failure("orchestration_error", "Unable to read server settings.")),
+              Effect.mapError(() =>
+                failure("orchestration_error", "Unable to read server settings."),
+              ),
             )
           : undefined;
         const enabledForCaller = (provider: ServerProvider) =>
@@ -2279,9 +2281,10 @@ const make = Effect.gen(function* () {
           input.search?.normalize("NFD").toLowerCase().split(/\s+/).filter(Boolean) ?? [];
         const filterModels = (provider: ServerProvider): ReadonlyArray<ServerProviderModel> => {
           if (searchTerms.length === 0) return provider.models;
-          const providerText = `${provider.instanceId} ${provider.driver} ${provider.displayName ?? ""}`
-            .normalize("NFD")
-            .toLowerCase();
+          const providerText =
+            `${provider.instanceId} ${provider.driver} ${provider.displayName ?? ""}`
+              .normalize("NFD")
+              .toLowerCase();
           // Whole ids like "codex-work" and their parts both name the provider.
           const providerWords = new Set([
             ...providerText.split(/\s+/),

@@ -19,7 +19,8 @@ import {
 } from "./azureDevOpsPullRequests.ts";
 import * as SourceControlProvider from "./SourceControlProvider.ts";
 
-const DEFAULT_TIMEOUT_MS = 30_000;
+// Endpoint security that scans each of the ~800 files az opens can make it take a minute to start.
+export const AZ_TIMEOUT_MS = 120_000;
 
 const azureDevOpsCommandErrorFields = {
   operation: Schema.Literal("execute"),
@@ -314,6 +315,73 @@ function normalizeRepositoryCloneUrls(
   };
 }
 
+function scopeFromRemoteUrl(remote: string) {
+  try {
+    const scp = /^(?:[^@/]+@)?([^/:]+):(.+)$/u.exec(remote);
+    const url = new URL(
+      remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote,
+    );
+    if (url.search || url.hash) return null;
+    const legacy = url.hostname.endsWith(".visualstudio.com");
+    const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
+    let organization: string | undefined;
+    if (
+      url.protocol === "ssh:" &&
+      (url.hostname === "ssh.dev.azure.com" || url.hostname === "vs-ssh.visualstudio.com")
+    ) {
+      if (parts.length !== 4 || parts.shift() !== "v3") return null;
+      organization = parts.shift();
+    } else if (url.protocol === "https:") {
+      if (url.hostname === "dev.azure.com") organization = parts.shift();
+      else {
+        organization = /^([^.]+)\.visualstudio\.com$/u.exec(url.hostname)?.[1];
+        if (!organization) return null;
+        if (parts[0]?.toLowerCase() === "defaultcollection") parts.shift();
+      }
+      if (parts.length === 2 && parts[0] === "_git" && parts[1]) parts.unshift(parts[1]);
+      if (parts.length !== 3 || parts[1] !== "_git") return null;
+      parts.splice(1, 1);
+    } else return null;
+    const [project, repository] = parts;
+    if (!organization || !project || !repository) return null;
+    // `az` replaces a value starting with `@` by the contents of that local file.
+    if ([organization, project, repository].some((part) => /^@|[\p{Cc}/\\]/u.test(part))) {
+      return null;
+    }
+    if (legacy && !/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/u.test(organization))
+      return null;
+    return {
+      // az keys organization-scoped credentials by the original host family.
+      organization: legacy
+        ? `https://${organization}.visualstudio.com`
+        : `https://dev.azure.com/${encodeURIComponent(organization)}`,
+      project,
+      repository,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function repositoryScopeArgs(repositoryInput: string, nameOption: "--repository" | "--name"): ReadonlyArray<string> {
+  const scope = scopeFromRemoteUrl(repositoryInput.trim());
+  if (scope) {
+    // scopeFromRemoteUrl rejects values starting with `@`, so none of these reads a file.
+    return [
+      `${nameOption}=${scope.repository}`,
+      `--project=${scope.project}`,
+      "--organization",
+      scope.organization,
+    ];
+  }
+  const repository = parseRepositorySpecifier(repositoryInput);
+  return [
+    nameOption,
+    repository.name,
+    ...(repository.project ? ["--project", repository.project] : []),
+  ];
+}
+
 function parseRepositorySpecifier(repository: string): {
   readonly project: string | null;
   readonly name: string;
@@ -362,7 +430,7 @@ export const make = Effect.gen(function* () {
         command: "az",
         args: input.args,
         cwd: input.cwd,
-        timeoutMs: input.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        timeoutMs: input.timeoutMs ?? AZ_TIMEOUT_MS,
         ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       })
       .pipe(
@@ -461,18 +529,15 @@ export const make = Effect.gen(function* () {
           ),
         ),
       ),
-    getRepositoryCloneUrls: (input) => {
-      const repository = parseRepositorySpecifier(input.repository);
-      return executeJson({
+    getRepositoryCloneUrls: (input) =>
+      executeJson({
         cwd: input.cwd,
         args: [
           "repos",
           "show",
           "--detect",
           "true",
-          "--repository",
-          repository.name,
-          ...(repository.project ? ["--project", repository.project] : []),
+          ...repositoryScopeArgs(input.repository, "--repository"),
         ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -485,24 +550,20 @@ export const make = Effect.gen(function* () {
           ),
         ),
         Effect.map(normalizeRepositoryCloneUrls),
-      );
-    },
-    createRepository: (input) => {
-      const repository = parseRepositorySpecifier(input.repository);
+      ),
+    createRepository: (input) =>
       // Azure Repos access is governed by project/organization permissions.
       // `az repos create` does not expose a per-repository visibility flag, so
       // the generic source-control visibility input is intentionally not
       // translated into CLI args for this provider.
-      return executeJson({
+      executeJson({
         cwd: input.cwd,
         args: [
           "repos",
           "create",
           "--detect",
           "true",
-          "--name",
-          repository.name,
-          ...(repository.project ? ["--project", repository.project] : []),
+          ...repositoryScopeArgs(input.repository, "--name"),
         ],
       }).pipe(
         Effect.map((result) => result.stdout.trim()),
@@ -510,8 +571,7 @@ export const make = Effect.gen(function* () {
           decodeAzureDevOpsJson(raw, RawAzureDevOpsRepositorySchema, "createRepository", input.cwd),
         ),
         Effect.map(normalizeRepositoryCloneUrls),
-      );
-    },
+      ),
     createPullRequest: (input) =>
       execute({
         cwd: input.cwd,

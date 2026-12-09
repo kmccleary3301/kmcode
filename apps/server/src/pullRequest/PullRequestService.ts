@@ -1080,7 +1080,7 @@ export const make = Effect.gen(function* () {
       if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
         continue;
       }
-      const registered = registry.get(kind);
+      const registered = yield* registry.get(kind);
       const api = registered?.servesHost?.(host) === false ? null : registered;
       // Recorded before the de-duplication below, so the viewer lookup keeps the alternates
       // the listing is about to drop.

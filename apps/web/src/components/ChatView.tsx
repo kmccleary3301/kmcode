@@ -338,7 +338,6 @@ import {
   shortcutLabelForCommand,
 } from "../keybindings";
 import { closeOpenPopups } from "./ui/open-popups";
-import ThreadTerminalDrawer from "./ThreadTerminalDrawer";
 import {
   AlarmClockIcon,
   CheckCircle2Icon,

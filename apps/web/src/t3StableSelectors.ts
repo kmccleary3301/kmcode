@@ -23,6 +23,7 @@ export const T3_SURFACES = [
   "tabs",
   "timeline",
   "timeline-status",
+  "subagent-transcript",
   "composer",
   "composer-body",
   "autocomplete",

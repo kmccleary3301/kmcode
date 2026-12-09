@@ -287,6 +287,18 @@ const staticAuditAllowances: readonly StaticAuditAllowance[] = [
     reason:
       "provider brand marks keep their vendor colors; no semantic provider-color token exists",
   })),
+  {
+    file: "components/files/pdfViewer.css",
+    rule: "raw authored CSS color",
+    match: "#ffffff",
+    reason: "PDF paper must stay white when the app is in dark mode",
+  },
+  {
+    file: "components/files/pdfViewer.css",
+    rule: "raw authored CSS color",
+    match: "rgb(0 0 0 / 0.24)",
+    reason: "PDF placeholder ink stays translucent black on white paper",
+  },
 ];
 
 function ruleMatches(line: string, pattern: RegExp): ReadonlyArray<string> {
@@ -347,6 +359,7 @@ const requiredRenderedHooks = [
   "timeline-approval",
   "timeline-checkpoint",
   "timeline-status",
+  "subagent-transcript",
   "timeline-markdown",
   "composer",
   "composer-body",

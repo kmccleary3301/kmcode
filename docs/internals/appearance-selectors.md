@@ -31,7 +31,7 @@ Stable values are static and nonsecret. A hook may identify a route or state cla
 
 ### Timeline and composer
 
-`timeline`, `timeline-message`, `timeline-tool-call`, `timeline-approval`, `timeline-checkpoint`, `timeline-status`, `timeline-markdown`, `markdown`, `code`, `heading`, `label`, `composer`, `composer-body`, `prompt-editor`, `autocomplete`, `attachments`, `composer-banner`, `mode-control`, `send-button`, `stop-button`.
+`timeline`, `timeline-message`, `timeline-tool-call`, `timeline-approval`, `timeline-checkpoint`, `timeline-status`, `subagent-transcript`, `timeline-markdown`, `markdown`, `code`, `heading`, `label`, `composer`, `composer-body`, `prompt-editor`, `autocomplete`, `attachments`, `composer-banner`, `mode-control`, `send-button`, `stop-button`.
 
 ### Settings and interaction chrome
 

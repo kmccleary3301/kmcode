@@ -56,14 +56,14 @@
 }
 
 /* Manual override: dark pages while Base is in light mode. */
-:root:not(.dark) [data-pdf-slot="page"][data-pdf-dark="true"],
-:root:not(.dark) [data-pdf-slot="thumbnail"][data-pdf-dark="true"],
-:root:not(.dark) [data-pdf-slot="page-placeholder"][data-pdf-dark="true"] {
-  background-color: #18181b;
+::root:not(.dark) [data-pdf-slot="page"][data-pdf-dark="true"],
+::root:not(.dark) [data-pdf-slot="thumbnail"][data-pdf-dark="true"],
+::root:not(.dark) [data-pdf-slot="page-placeholder"][data-pdf-dark="true"] {
+  background-color: var(--foreground);
 }
 
-:root:not(.dark) [data-pdf-slot="page-placeholder"][data-pdf-dark="true"] {
-  color: rgb(255 255 255 / 0.28);
+::root:not(.dark) [data-pdf-slot="page-placeholder"][data-pdf-dark="true"] {
+  color: color-mix(in srgb, var(--background) 28%, transparent);
 }
 
 [data-pdf-slot="canvas"] {
@@ -172,15 +172,15 @@
 
 /* Search match overlays rendered inside the text layer without disturbing selection geometry. */
 [data-pdf-slot="text-layer"] mark[data-pdf-match] {
-  background: rgb(250 204 21 / 0.36);
+  background: color-mix(in srgb, var(--warning) 36%, transparent);
   color: transparent;
   border-radius: 3px;
   padding: 0;
 }
 
 [data-pdf-slot="text-layer"] mark[data-pdf-match="active"] {
-  background: rgb(249 115 22 / 0.55);
-  box-shadow: 0 0 0 1.5px rgb(249 115 22 / 0.85);
+  background: color-mix(in srgb, var(--warning) 55%, transparent);
+  box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--warning) 85%, transparent);
 }
 
 /* Clickable PDF link annotations layered cleanly above text selection when hovered. */

@@ -2839,8 +2839,8 @@ form[data-t3-surface="composer"] {
   }
 
   html[data-code-theme="vscode-default-high-contrast"] .chat-markdown .chat-markdown-codeblock pre {
-    background-color: #000;
-    color: #fff;
+    background-color: var(--color-black);
+    color: var(--color-white);
   }
 }
 

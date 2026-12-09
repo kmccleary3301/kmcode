@@ -892,6 +892,8 @@ const CHAT_VIEW_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set([
   "thread.steerQueuedMessage",
   "thread.editQueuedMessage",
   "thread.stop",
+  "chat.scrollToTop",
+  "chat.scrollToBottom",
 ]);
 
 function eventPathContainsSelector(event: Event, selector: string): boolean {

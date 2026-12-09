@@ -9,7 +9,7 @@
 // @effect-diagnostics nodeBuiltinImport:off - Terminal history paths need a synchronous stable hash.
 import * as NodeCrypto from "node:crypto";
 
-import { withWorkspaceLease } from "../workspace/workspaceLease.ts";
+import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import {
   DEFAULT_TERMINAL_ID,
   retainedTerminalHistory,
@@ -171,8 +171,10 @@ export class TerminalManager extends Context.Service<
      * Reuses an existing session for the same thread/terminal id and restores
      * persisted history on first open.
      */
+    /** `closeOnInterrupt` closes what a cancelled open started before another open can reuse it. */
     readonly open: (
       input: TerminalOpenInput,
+      options?: { readonly closeOnInterrupt?: boolean },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
     /** Return the shell that successfully started this terminal session. */
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
@@ -774,8 +776,10 @@ function deriveSubprocessInspectResult(
   const shellName = commandName(terminalPid);
   // Async prompt themes fork the shell into a helper that waits with no
   // children of its own. That copy is not a command the user started.
+  // Windows never forks, so a shell-named child there is a nested shell.
   const childPid = (snapshot.childrenByParent.get(terminalPid) ?? []).find(
     (pid) =>
+      platform === "win32" ||
       shellName === null ||
       commandName(pid) !== shellName ||
       (snapshot.childrenByParent.get(pid)?.length ?? 0) > 0,
@@ -1995,7 +1999,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     }),
   });
 
-  const queuePersist = Effect.fn("terminal.queuePersist")(function* (
+  // Runs for every output chunk; a span each would flood the trace file.
+  const queuePersist = Effect.fnUntraced(function* (
     threadId: string,
     terminalId: string,
     history: BoundedTerminalHistory,
@@ -2246,7 +2251,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     },
   );
 
-  const drainProcessEvents = Effect.fn("terminal.drainProcessEvents")(function* (
+  // Runs for every output burst; a span each would flood the trace file.
+  const drainProcessEvents = Effect.fnUntraced(function* (
     session: TerminalSessionState,
     expectedPid: number,
   ) {
@@ -2937,15 +2943,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const openLocked = (input: TerminalOpenInput) =>
-    withWorkspaceLease(
+    withTerminalLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input),
     );
 
-  const open: TerminalManager["Service"]["open"] = (input) =>
+  const open: TerminalManager["Service"]["open"] = (input, options) =>
     withThreadLock(
       input.threadId,
-      resolveLaunchInputEnvironment(input).pipe(Effect.flatMap(openLocked)),
+      resolveLaunchInputEnvironment(input).pipe(
+        Effect.flatMap(openLocked),
+        options?.closeOnInterrupt
+          ? Effect.onInterrupt(() =>
+              closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),
+            )
+          : (effect) => effect,
+      ),
     );
   const getShell: TerminalManager["Service"]["getShell"] = Effect.fn("terminal.getShell")(
     function* (input: TerminalObserveInput) {
@@ -3486,7 +3499,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       input.threadId,
       resolveLaunchInputEnvironment(input).pipe(
         Effect.flatMap((resolved) =>
-          withWorkspaceLease(
+          withTerminalLease(
             path.resolve(resolved.worktreePath ?? resolved.cwd),
             restartResolved(resolved),
           ),

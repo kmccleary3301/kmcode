@@ -421,14 +421,17 @@ export const make = Effect.gen(function* () {
         : undefined;
 
     const shell = yield* terminalManager
-      .open({
-        threadId: input.threadId,
-        terminalId,
-        cwd,
-        worktreePath: input.worktreePath,
-        // Setup may run before a terminal client attaches to answer color probes.
-        env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
-      })
+      .open(
+        {
+          threadId: input.threadId,
+          terminalId,
+          cwd,
+          worktreePath: input.worktreePath,
+          // Setup may run before a terminal client attaches to answer color probes.
+          env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
+        },
+        { closeOnInterrupt: true },
+      )
       .pipe(
         Effect.andThen(() =>
           terminalManager.getShell({ threadId: input.threadId, terminalId }).pipe(

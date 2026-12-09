@@ -42,6 +42,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
+import * as WindowsProcessEnvironment from "../process/windowsProcessEnvironment.ts";
 import * as ProcessRunner from "../processRunner.ts";
 
 export class PortDiscovery extends Context.Service<
@@ -386,6 +387,20 @@ export const stoppableProcessGroup = (
   return group;
 };
 
+const windowsListenerProcessIds = (raw: string): ReadonlyArray<number> => {
+  const pids = new Set<number>();
+  for (const line of raw.split(/\r?\n/g)) {
+    const [hostRaw, portRaw, pidRaw] = line.trim().split("|", 4);
+    const host = hostRaw?.trim() ?? "";
+    if (!LSOF_LOCAL_HOST_TOKENS.has(host) && host !== "::") continue;
+    const port = Number(portRaw);
+    const pid = Number(pidRaw);
+    if (!Number.isInteger(port) || port <= 0 || port >= 65536) continue;
+    if (Number.isInteger(pid) && pid > 0) pids.add(pid);
+  }
+  return [...pids];
+};
+
 const parseWindowsListenerOutput = (
   raw: string,
   owners: ReadonlyMap<number, ServerOwner> = new Map(),
@@ -447,7 +462,8 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const net = yield* Net.NetService;
   const processRunner = yield* ProcessRunner.ProcessRunner;
   const hostPlatform = yield* HostProcessPlatform;
-  const listenerDiscovery = (yield* HostProcessEnvironment)[PORT_DISCOVERY_ENV] !== "0";
+  const hostEnvironment = yield* HostProcessEnvironment;
+  const listenerDiscovery = hostEnvironment[PORT_DISCOVERY_ENV] !== "0";
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const fileSystem = yield* FileSystem.FileSystem;
   const stateRef = yield* Ref.make<ScannerState>({
@@ -474,6 +490,29 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   ) {
     const cached = yield* Ref.get(agentThreadsRef);
     const unread = pids.filter((pid) => refresh || !cached.has(pid));
+    const readWindowsThreads = WindowsProcessEnvironment.queryWindowsProcessEnvironments(
+      processRunner,
+      hostEnvironment,
+      unread,
+      AGENT_THREAD_ENV,
+    ).pipe(
+      Effect.map((processes) =>
+        processes === null
+          ? null
+          : new Map<number, ThreadId | null>(
+              [...processes].map(([pid, { value }]) => {
+                const trimmed = value?.trim() ?? "";
+                return [pid, trimmed.length > 0 ? ThreadId.make(trimmed) : null] as const;
+              }),
+            ),
+      ),
+      Effect.orElseSucceed(() => null),
+      Effect.map((threads) => {
+        if (threads !== null) return threads;
+        agentScanPending = true;
+        return new Map<number, ThreadId | null>();
+      }),
+    );
     const read: ReadonlyMap<number, ThreadId | null> =
       unread.length === 0
         ? new Map()
@@ -490,20 +529,22 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
                 { concurrency: 16 },
               ),
             )
-          : yield* processRunner
-              .run({
-                command: "ps",
-                args: ["-E", "-ww", "-o", "pid=,command=", "-p", unread.join(",")],
-                timeout: Duration.millis(PS_TIMEOUT_MS),
-                maxOutputBytes: PS_MAX_OUTPUT_BYTES,
-              })
-              .pipe(
-                Effect.map((result) => parsePsEnvironmentThreads(result.stdout)),
-                Effect.orElseSucceed(() => {
-                  agentScanPending = true;
-                  return new Map<number, ThreadId | null>();
-                }),
-              );
+          : hostPlatform === "win32"
+            ? yield* readWindowsThreads
+            : yield* processRunner
+                .run({
+                  command: "ps",
+                  args: ["-E", "-ww", "-o", "pid=,command=", "-p", unread.join(",")],
+                  timeout: Duration.millis(PS_TIMEOUT_MS),
+                  maxOutputBytes: PS_MAX_OUTPUT_BYTES,
+                })
+                .pipe(
+                  Effect.map((result) => parsePsEnvironmentThreads(result.stdout)),
+                  Effect.orElseSucceed(() => {
+                    agentScanPending = true;
+                    return new Map<number, ThreadId | null>();
+                  }),
+                );
     const next = new Map<number, ThreadId | null>();
     for (const pid of pids) {
       const threadId = !refresh && cached.has(pid) ? cached.get(pid) : read.get(pid);
@@ -817,11 +858,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
       }
     }
     const agentsPossible =
-      hostPlatform !== "win32" &&
-      (forceRefreshOwners ||
-        runningAgents > 0 ||
-        agentScanPending ||
-        [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null));
+      forceRefreshOwners ||
+      runningAgents > 0 ||
+      agentScanPending ||
+      [...(yield* Ref.get(agentThreadsRef)).values()].some((threadId) => threadId !== null);
     const resolveOwners = (pids: ReadonlyArray<number>) =>
       agentsPossible
         ? withAgentOwners(terminalOwners, pids, forceRefreshOwners)
@@ -840,7 +880,11 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
           outputMode: "truncate",
         })
         .pipe(
-          Effect.map((result) => parseWindowsListenerOutput(result.stdout, terminalOwners)),
+          Effect.flatMap((result) =>
+            resolveOwners(windowsListenerProcessIds(result.stdout)).pipe(
+              Effect.map((owners) => parseWindowsListenerOutput(result.stdout, owners)),
+            ),
+          ),
           Effect.catchTags({
             ProcessSpawnError: recoverWindowsProbeFailure,
             ProcessStdinError: recoverWindowsProbeFailure,

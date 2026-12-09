@@ -7151,6 +7151,35 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("single-run turn item reads seek the run instead of walking the thread", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const suffix = "single-run-turn-items";
+    const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+    const trace = traceProjectionSql();
+    yield* store
+      .getThreadRecords(threadId, ["turnItems"], {
+        turnItemTypes: ["secret_request"],
+        turnItemRunId: RunId.make(`run:${suffix}:rolled-back`),
+        turnItemStatuses: ["waiting"],
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, trace.transformer));
+    const statement = trace.statements.find(([query]) =>
+      query.includes("FROM orchestration_v2_projection_turn_items"),
+    );
+    assert.isDefined(statement);
+    if (statement === undefined) return;
+    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${statement[0]}`,
+      statement[1],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(plan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("runtime recovery candidate selection scans only indexed unfinished rows", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;

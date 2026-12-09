@@ -3530,7 +3530,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
                   readsConversationItemsOnly(filter)
                     ? sql`INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
                 WHERE thread_id = ${threadId} AND type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}`
-                    : sql`WHERE ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}`
+                    : filter?.turnItemRunId !== undefined && filter.turnItemNodeIds === undefined
+                      ? // Without planner stats SQLite prefers thread_ordinal_idx to skip the sort, which
+                        // reads every row of the thread; one run's rows are cheap to sort.
+                        sql`INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+                WHERE thread_id = ${threadId}`
+                      : sql`WHERE ${threadColumn(filter?.turnItemNodeIds)} = ${threadId}`
                 }
                   ${turnItemPredicates}
                 ORDER BY ordinal ASC, turn_item_id ASC

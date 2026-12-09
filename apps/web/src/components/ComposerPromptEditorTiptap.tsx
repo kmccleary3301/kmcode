@@ -88,7 +88,7 @@ import {
 import { collectInlineContextIds } from "~/lib/composerContextReferences";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { cn, isMacPlatform } from "~/lib/utils";
-import { basenameOfPath } from "~/pierre-icons";
+import { fileBasename } from "@t3tools/client-runtime/markdown-links";
 import { FileTagChipContent } from "./chat/FileTagChip";
 import { SkillChipIcon } from "./chat/SkillInlineText";
 import { AssistantCitationChip } from "./chat/AssistantCitationChip";
@@ -268,7 +268,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
     >
       <FileTagChipContent
         path={path}
-        label={basenameOfPath(path)}
+        label={fileBasename(path).normalize("NFC")}
         theme={resolvedThemeFromDocument()}
       />
     </ContextChip>

@@ -1,4 +1,5 @@
 import {
+  extractMarkdownLinkHrefs,
   fileBasename,
   formatFilePathPosition,
   inlineCodeFilePathCandidate,
@@ -14,10 +15,7 @@ import {
 import { formatWorkspaceRelativePath } from "./filePathDisplay";
 import { isTerminalLinkActivation, resolvePathLinkTarget } from "./terminal-links";
 
-export { normalizeMarkdownLinkDestination };
-
-const MARKDOWN_LINK_HREF_PATTERN =
-  /\[[^\]]*]\(\s*(?:<([^>\n]+)>|([^\s)]+))(?:\s+["'][^"']*["'])?\s*\)/g;
+export { extractMarkdownLinkHrefs, normalizeMarkdownLinkDestination };
 
 export interface MarkdownFileLinkMeta {
   filePath: string;
@@ -27,15 +25,6 @@ export interface MarkdownFileLinkMeta {
   basename: string;
   line?: number;
   column?: number;
-}
-
-export function extractMarkdownLinkHrefs(markdown: string): string[] {
-  const hrefs: string[] = [];
-  for (const match of markdown.matchAll(MARKDOWN_LINK_HREF_PATTERN)) {
-    const href = (match[1] ?? match[2])?.trim();
-    if (href) hrefs.push(href);
-  }
-  return hrefs;
 }
 
 export function shouldOpenMarkdownFileLinkInEditor(

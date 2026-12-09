@@ -397,8 +397,8 @@ const summarizeGroup = (
           THEN 1 ELSE 0 END), 0) AS has_failure,
         MIN(CASE WHEN ${activityItem(sql)} THEN json_extract(item.payload_json, '$.startedAt') END) AS started_activity,
         MAX(CASE WHEN ${activityItem(sql)} THEN json_extract(item.payload_json, '$.completedAt') END) AS completed_activity,
-        MIN(json_extract(item.payload_json, '$.startedAt')) AS started_all,
-        MAX(json_extract(item.payload_json, '$.completedAt')) AS completed_all
+        MIN(CASE WHEN item.type <> 'handoff' THEN json_extract(item.payload_json, '$.startedAt') END) AS started_all,
+        MAX(CASE WHEN item.type <> 'handoff' THEN json_extract(item.payload_json, '$.completedAt') END) AS completed_all
       FROM orchestration_v2_projection_turn_items AS item
       WHERE ${groupScope(sql, group)}
     `.pipe(Effect.mapError(readError));

@@ -7868,8 +7868,9 @@ const summarizeMemoryActivityGroup = (
       removed += item.deletions ?? 0;
     }
   }
-  // Timestamps come from activity rows when there are any, else from the whole group.
-  const timedRows = activityRows.length > 0 ? activityRows : group;
+  // Conversation rows can supply a fallback duration, but handoff dividers cannot.
+  const timedRows =
+    activityRows.length > 0 ? activityRows : group.filter((row) => row.item.type !== "handoff");
   const runId = head.item.runId;
   return {
     sourceThreadId: head.sourceThreadId,

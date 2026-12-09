@@ -1,6 +1,7 @@
 import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
+  ContextHandoffId,
   EventId,
   CommandId,
   CheckpointId,
@@ -454,6 +455,78 @@ it.effect("memory recovery selection includes unfinished items from missing runs
   }).pipe(Effect.provide(ProjectionStore.layerMemory)),
 );
 
+const addHandoffOnlyActivityThread = Effect.fn("addHandoffOnlyActivityThread")(function* (
+  suffix: string,
+) {
+  const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+  const now = yield* DateTime.now;
+  const completedAt = DateTime.add(now, { seconds: 20 });
+  const threadId = ThreadId.make(`thread:${suffix}:handoff-only`);
+  yield* projectionStore.apply({
+    id: EventId.make(`event:${suffix}:thread-created`),
+    type: "thread.created",
+    threadId,
+    occurredAt: now,
+    payload: {
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId: ProjectId.make(`project:${suffix}`),
+      title: "Handoff-only activity",
+      providerInstanceId,
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: threadId,
+      },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    },
+  });
+  yield* projectionStore.apply({
+    id: EventId.make(`event:${suffix}:handoff`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: TurnItemId.make(`turn-item:${suffix}:handoff`),
+      threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 100,
+      status: "completed",
+      title: "Provider handoff",
+      startedAt: now,
+      completedAt: completedAt,
+      updatedAt: completedAt,
+      type: "handoff",
+      contextHandoffId: ContextHandoffId.make(`handoff:${suffix}`),
+      fromProviderThreadIds: [],
+      toProviderThreadId: ProviderThreadId.make(`provider-thread:${suffix}`),
+      fromProviderInstanceIds: [],
+      toProviderInstanceId: providerInstanceId,
+      strategy: "full_thread_summary",
+    },
+  });
+  return threadId;
+});
+
 const nullRunActivitySummaryWindow = Effect.gen(function* () {
   const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
   const threadId = yield* addNullRunActivityThread("null-run-summary");
@@ -589,6 +662,25 @@ it.effect("memory summary-v1 window groups null-run activity and compacts rows",
 
 it.effect("memory activity page pages a null-run group by cursor", () =>
   nullRunActivityPaging.pipe(Effect.provide(ProjectionStore.layerMemory)),
+);
+
+it.effect.each([
+  ["memory", ProjectionStore.layerMemory],
+  ["SQL", layerTest],
+] as const)("%s summary-v1 omits handoff-only timestamps", ([, layer]) =>
+  Effect.gen(function* () {
+    const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const threadId = yield* addHandoffOnlyActivityThread("handoff-only-summary");
+    const compact = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+      rowLimit: 50,
+      activityMode: "summary-v1",
+    });
+    assert.lengthOf(compact.activitySummaries ?? [], 1);
+    const [summary] = compact.activitySummaries ?? [];
+    assert.equal(summary?.activityCount, 0);
+    assert.isNull(summary?.startedAt ?? null);
+    assert.isNull(summary?.endedAt ?? null);
+  }).pipe(Effect.provide(layer)),
 );
 
 it.effect.each([

@@ -30,7 +30,7 @@ export const APP_BUNDLE_ID = isDevelopment
   ? `${productIdentity.bundleIdentifier}.dev.${devBundleIdSuffix || "local"}`
   : productIdentity.bundleIdentifier;
 const APP_PROTOCOL_SCHEMES = isDevelopment ? [productSchemes[1]] : [productSchemes[0]];
-const LAUNCHER_VERSION = 19;
+const LAUNCHER_VERSION = 20;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -297,6 +297,9 @@ function patchMainBundleInfoPlist(appBundlePath, iconPath, executableName) {
       CFBundleURLSchemes: APP_PROTOCOL_SCHEMES,
     },
   ]);
+  // macOS 26 offers Messages and Mail one-time codes in every focused text
+  // field unless the app limits them to one-time-code fields.
+  setPlistJson(infoPlistPath, "NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac", true);
 
   const resourcesDir = NodePath.join(appBundlePath, "Contents", "Resources");
   NodeFS.copyFileSync(iconPath, NodePath.join(resourcesDir, "icon.icns"));

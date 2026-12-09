@@ -2795,6 +2795,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
         NSScreenCaptureUsageDescription: `${identity.baseName} captures the active window when you use the window capture shortcut.`,
         NSMicrophoneUsageDescription: `${identity.baseName} uses the microphone for dictation.`,
         NSSpeechRecognitionUsageDescription: `${identity.baseName} uses Apple Speech to transcribe dictation on your Mac.`,
+        // macOS 26 offers Messages and Mail one-time codes in every focused
+        // text field unless the app limits them to one-time-code fields.
+        NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: true,
       },
       protocols: [
         {

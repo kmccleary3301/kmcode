@@ -134,6 +134,29 @@ it.effect("sends no late snapshot when the scan matches the snapshot", () =>
   }),
 );
 
+it.effect("delivers refreshed editors when the snapshot saw an expired cache", () =>
+  Effect.gen(function* () {
+    const events = yield* withLateEditorConfig(
+      snapshotConfig({ availableEditors: [] }),
+      Stream.empty,
+      {
+        resolveAvailableEditors: () => Effect.succeed([]),
+        resolveSettledAvailableEditors: () => Effect.succeed(["file-manager"]),
+        resolveFileManagerRevealKind: () => Effect.succeed(undefined),
+        resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer"),
+      },
+    ).pipe(Stream.runCollect);
+
+    const [late] = Array.from(events);
+    assert.equal(events.length, 1);
+    assert.equal(late?.type, "snapshot");
+    if (late?.type === "snapshot") {
+      assert.deepEqual(late.config.availableEditors, ["file-manager"]);
+      assert.equal(late.config.shellRevealInFileManagerKind, "file-explorer");
+    }
+  }),
+);
+
 it.effect("resends a file manager reveal kind that missed the snapshot", () =>
   Effect.gen(function* () {
     const events = yield* withLateEditorConfig(

@@ -305,7 +305,13 @@ const resolveFileManagerRevealKindForConfig = <E, R>(
 type EditorDiscovery = Pick<
   ExternalLauncher.ExternalLauncher["Service"],
   "resolveAvailableEditors" | "resolveFileManagerRevealKind"
->;
+> &
+  Partial<
+    Pick<
+      ExternalLauncher.ExternalLauncher["Service"],
+      "resolveSettledAvailableEditors" | "resolveSettledFileManagerRevealKind"
+    >
+  >;
 
 // The config fields that follow from which editors are installed.
 const resolveEditorConfig = <E, R>(
@@ -340,17 +346,18 @@ export const withLateEditorConfig = <E, R>(
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
 ) => {
-  const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
+  const resolveSettledEditors = () =>
+    (launcher.resolveSettledAvailableEditors ?? launcher.resolveAvailableEditors)();
+  const resolveSettledRevealKind = () =>
+    (launcher.resolveSettledFileManagerRevealKind ?? launcher.resolveFileManagerRevealKind)();
+  // The snapshot may hold stale editors from an expired cache; wait for its refresh and deliver it.
+  const lateEditorConfig = Stream.fromEffect(resolveSettledEditors()).pipe(
     Stream.filter(
       (editors) =>
         editors.join() !== config.availableEditors.join() ||
         (editors.includes("file-manager") && config.shellRevealInFileManagerKind === undefined),
     ),
-    // Unbounded, unlike the snapshot: the reveal-kind probe is not shared, so
-    // a timeout here would cancel a probe that outlasts it every time.
-    Stream.mapEffect((editors) =>
-      resolveEditorConfig(editors, launcher.resolveFileManagerRevealKind()),
-    ),
+    Stream.mapEffect((editors) => resolveEditorConfig(editors, resolveSettledRevealKind())),
     Stream.filter(
       (editorConfig) =>
         editorConfig.availableEditors.join() !== config.availableEditors.join() ||

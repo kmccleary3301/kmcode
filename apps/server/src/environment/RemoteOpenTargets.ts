@@ -71,7 +71,10 @@ export const make = Effect.gen(function* () {
   });
 
   // These targets are advertised during connect; refresh slow probes in the service scope.
-  const resolveTargets = yield* makeStaleWhileRevalidate(discoverTargets, TARGETS_CACHE_TTL);
+  const { read: resolveTargets } = yield* makeStaleWhileRevalidate(
+    discoverTargets,
+    TARGETS_CACHE_TTL,
+  );
 
   return RemoteOpenTargets.of({ resolveTargets: () => resolveTargets });
 });

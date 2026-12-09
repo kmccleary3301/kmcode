@@ -397,10 +397,21 @@ it.effect("reveals a file in File Explorer through PowerShell on Windows", () =>
     const decodedCommand = Buffer.from(encodedCommand, "base64").toString("utf16le");
     // explorer.exe expects `/select,"<path>"` with only the path quoted;
     // PowerShell 5.1's Start-Process passes the argument string verbatim.
-    assert.equal(
+    assert.include(decodedCommand, "$folderVerb = 'Directory', 'Folder'");
+    assert.include(
       decodedCommand,
-      "$ProgressPreference = 'SilentlyContinue'; Start-Process 'explorer.exe' -ArgumentList ('/select,\"' + 'C:\\workspace with spaces\\media\\author''s clip.mp4' + '\"')",
+      "Invoke-Item -LiteralPath 'C:\\workspace with spaces\\media'",
     );
+    assert.include(
+      decodedCommand,
+      "Start-Process 'explorer.exe' -ArgumentList ('/select,\"' + 'C:\\workspace with spaces\\media\\author''s clip.mp4' + '\"')",
+    );
+    const driveRootSource = ExternalLauncher.buildFileExplorerRevealPowerShellSource(
+      "explorer.exe",
+      "C:\\root.txt",
+      "C:\\",
+    );
+    assert.include(driveRootSource, "$folderVerb = 'Drive', 'Folder'");
     assert.equal(spawned.options.shell, false);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
@@ -1357,9 +1368,9 @@ it.effect("memoizes editor discovery and refreshes after the cache window", () =
     assert.deepEqual([...second], [...first]);
     assert.equal(statCalls, statCallsAfterFirstScan);
 
-    // Past the discovery cache window the next call rescans.
+    // Past the discovery cache window a settled read waits for the refreshed scan.
     yield* TestClock.adjust("30 seconds");
-    yield* launcher.resolveAvailableEditors();
+    yield* launcher.resolveSettledAvailableEditors();
     assert.isAbove(statCalls, statCallsAfterFirstScan);
   }).pipe(
     Effect.provide(

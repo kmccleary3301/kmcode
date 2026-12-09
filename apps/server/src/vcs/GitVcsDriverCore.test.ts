@@ -4910,6 +4910,144 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
   });
 });
 
+it.layer(layerTest)("srv-plat-02 checkout, upstream, and ref snapshot regressions", (it) => {
+  it.effect(
+    "refreshCheckedOutBranch leaves another branch alone and flags same-commit switch as off target",
+    () =>
+      Effect.gen(function* () {
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const cwd = yield* makeTmpDir("git-refresh-branch-");
+        const remote = yield* makeTmpDir("git-refresh-remote-");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        yield* git(remote, ["init", "--bare"]);
+        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+        const originalHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+        yield* git(cwd, ["checkout", "-b", "advance"]);
+        yield* writeTextFile(cwd, "next.txt", "next\n");
+        yield* git(cwd, ["add", "next.txt"]);
+        yield* git(cwd, ["commit", "-m", "Advance commit"]);
+        const remoteHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["push", "origin", `advance:${initialBranch}`]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* git(cwd, ["branch", "-D", "advance"]);
+
+        yield* git(cwd, ["switch", "-c", "separate-work"]);
+        const skipped = yield* driver.refreshCheckedOutBranch({
+          cwd,
+          branch: initialBranch,
+          targetCommit: remoteHead,
+          resetWhenHeadCommit: originalHead,
+        });
+        assert.deepStrictEqual(skipped, {
+          headCommit: originalHead,
+          moved: false,
+          onTarget: false,
+        });
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), originalHead);
+
+        yield* git(cwd, ["switch", "-c", "same-commit-other", remoteHead]);
+        const sameCommit = yield* driver.refreshCheckedOutBranch({
+          cwd,
+          branch: initialBranch,
+          targetCommit: remoteHead,
+          resetWhenHeadCommit: originalHead,
+        });
+        assert.deepStrictEqual(sameCommit, {
+          headCommit: remoteHead,
+          moved: false,
+          onTarget: false,
+        });
+
+        yield* git(cwd, ["switch", initialBranch]);
+        const moved = yield* driver.refreshCheckedOutBranch({
+          cwd,
+          branch: initialBranch,
+          targetCommit: remoteHead,
+          resetWhenHeadCommit: originalHead,
+        });
+        assert.deepStrictEqual(moved, {
+          headCommit: remoteHead,
+          moved: true,
+          onTarget: true,
+        });
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+      }),
+  );
+
+  it.effect("pullCurrentBranch pulls a configured upstream whose tracking ref is missing", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeTmpDir("git-pull-missing-tracking-");
+      const remote = yield* makeTmpDir("git-pull-missing-remote-");
+      const { initialBranch } = yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+
+      const peer = yield* makeTmpDir("git-pull-missing-peer-");
+      yield* git(peer, ["clone", remote, "."]);
+      yield* git(peer, ["config", "user.name", "Test User"]);
+      yield* git(peer, ["config", "user.email", "test@example.com"]);
+      yield* writeTextFile(peer, "peer.txt", "peer\n");
+      yield* git(peer, ["add", "peer.txt"]);
+      yield* git(peer, ["commit", "-m", "Peer commit"]);
+      yield* git(peer, ["push", "origin", initialBranch]);
+      const remoteHead = yield* git(peer, ["rev-parse", "HEAD"]);
+
+      yield* git(cwd, ["update-ref", "-d", `refs/remotes/origin/${initialBranch}`]);
+
+      const pulled = yield* driver.pullCurrentBranch(cwd);
+      assert.equal(pulled.status, "pulled");
+      assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
+    }),
+  );
+
+  it.effect("fetchRemote follows a remote that changed its default branch", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeTmpDir("git-default-change-");
+      const remote = yield* makeTmpDir("git-default-remote-");
+      yield* initRepoWithCommit(cwd);
+      yield* git(remote, ["init", "--bare"]);
+      yield* git(cwd, ["branch", "-M", "main"]);
+      yield* git(cwd, ["remote", "add", "origin", remote]);
+      yield* git(cwd, ["push", "-u", "origin", "main", "main:develop"]);
+      yield* git(cwd, ["remote", "set-head", "origin", "main"]);
+      yield* git(remote, ["--git-dir=.", "symbolic-ref", "HEAD", "refs/heads/develop"]);
+
+      yield* driver.fetchRemote({ cwd, remoteName: "origin" });
+
+      assert.equal(yield* driver.resolveDefaultBranchName(cwd, "origin"), "develop");
+      const refs = yield* driver.listRefs({ cwd, refresh: true });
+      assert.equal(refs.refs.find((ref) => ref.isDefault)?.name, "origin/develop");
+    }),
+  );
+
+  it.effect("readRefSnapshot invalidates cached listRefs after external branch deletion", () =>
+    Effect.gen(function* () {
+      const driver = yield* GitVcsDriver.GitVcsDriver;
+      const cwd = yield* makeTmpDir("git-ref-snapshot-");
+      yield* initRepoWithCommit(cwd);
+      yield* git(cwd, ["branch", "old-feature"]);
+
+      const before = yield* driver.listRefs({ cwd, refresh: true });
+      assert.isTrue(before.refs.some((ref) => ref.name === "old-feature"));
+      const snapBefore = yield* driver.readRefSnapshot(cwd);
+      assert.isNotNull(snapBefore);
+
+      yield* git(cwd, ["branch", "-d", "old-feature"]);
+      const snapAfter = yield* driver.readRefSnapshot(cwd);
+      assert.isNotNull(snapAfter);
+      assert.notEqual(snapAfter, snapBefore);
+
+      const after = yield* driver.listRefs({ cwd });
+      assert.isFalse(after.refs.some((ref) => ref.name === "old-feature"));
+    }),
+  );
+});
+
 describe("Windows long path configuration", () => {
   const readGitConfig = Effect.fn("readGitConfig")(function* (
     platform: NodeJS.Platform,

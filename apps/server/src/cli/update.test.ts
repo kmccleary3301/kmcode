@@ -106,4 +106,41 @@ it.layer(NodeServices.layer)("t3 update launcher", (it) => {
       assert.equal(absent, undefined);
     }).pipe(Effect.scoped, Effect.provideService(HostProcessPlatform, "linux")),
   );
+
+  it.effect("repointLauncher updates every PATH launcher pointing at the old runtime", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-multi-" });
+      const versionsDir = path.join(root, "runtime/versions");
+      const oldExe = path.join(versionsDir, "1.0.0/t3");
+      const newExe = path.join(versionsDir, "2.0.0/t3");
+      for (const file of [oldExe, newExe]) {
+        yield* fs.makeDirectory(path.dirname(file), { recursive: true });
+        yield* fs.writeFileString(file, "");
+      }
+      const binA = path.join(root, "bin-a");
+      const binB = path.join(root, "bin-b");
+      yield* fs.makeDirectory(binA, { recursive: true });
+      yield* fs.makeDirectory(binB, { recursive: true });
+      const launcherA = path.join(binA, "t3");
+      const launcherB = path.join(binB, "t3");
+      yield* fs.symlink(oldExe, launcherA);
+      yield* fs.symlink(oldExe, launcherB);
+
+      const repointed = yield* repointLauncher({
+        launchedAs: launcherA,
+        versionsDir,
+        targetEntryPath: newExe,
+      }).pipe(
+        Effect.provideService(HostProcessEnvironment, {
+          HOME: root,
+          PATH: `${binA}:${binB}`,
+        }),
+      );
+      assert.equal(Option.getOrUndefined(repointed), launcherA);
+      assert.equal(yield* fs.readLink(launcherA), newExe);
+      assert.equal(yield* fs.readLink(launcherB), newExe);
+    }).pipe(Effect.scoped, Effect.provideService(HostProcessPlatform, "linux")),
+  );
 });

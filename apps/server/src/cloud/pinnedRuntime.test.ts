@@ -18,6 +18,7 @@ import {
   ensurePinnedRuntimeInstalled,
   pinnedRuntimeCommand,
   pinnedRuntimePaths,
+  pointServicePathAtRuntime,
   type RuntimeFetch,
   PinnedRuntimeInstallError,
   type PinnedRuntimeProgress,
@@ -563,5 +564,28 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
         assert.equal(result._tag, "Failure");
         assert.isFalse(ranInstaller);
       }),
+  );
+
+  it.effect("pointServicePathAtRuntime rewrites old runtime version directories on PATH", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-path-rewrite-" });
+      const baseDir = path.join(root, "home");
+      const oldVersionDir = path.join(baseDir, "runtime", "versions", "1.0.0");
+      yield* fs.makeDirectory(oldVersionDir, { recursive: true });
+      const env: NodeJS.ProcessEnv = {
+        [SERVICE_LAUNCHER_CONTEXT_ENV]: "{}",
+        PATH: `${oldVersionDir}:/usr/bin`,
+      };
+      yield* pointServicePathAtRuntime(baseDir, "2.0.0").pipe(
+        Effect.provideService(HostProcessPlatform, "darwin"),
+        Effect.provideService(HostProcessEnvironment, env),
+      );
+      assert.equal(
+        env["PATH"],
+        `${path.join(baseDir, "runtime", "versions", "2.0.0")}:/usr/bin`,
+      );
+    }).pipe(Effect.scoped),
   );
 });

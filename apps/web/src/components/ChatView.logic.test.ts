@@ -102,6 +102,7 @@ import {
   shouldWriteThreadErrorToCurrentServerThread,
   waitForRevertedMessage,
   prepareRevertedMessageAttachments,
+  getRevertActionBlockReason,
 } from "./ChatView.logic";
 
 const environmentId = EnvironmentId.make("environment-local");
@@ -451,6 +452,16 @@ describe("getStartedThreadModelChangeBlockReason", () => {
       description:
         "This provider does not allow switching models after a conversation has started.",
     });
+  });
+});
+describe("getRevertActionBlockReason", () => {
+  it("explains when this connection cannot operate on the thread", () => {
+    expect(
+      getRevertActionBlockReason({
+        isRevertingCheckpoint: false,
+        canOperateThread: false,
+      }),
+    ).toBe("This connection does not have permission to edit this thread.");
   });
 });
 

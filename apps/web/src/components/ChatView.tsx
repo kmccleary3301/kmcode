@@ -2,6 +2,7 @@ import { ThreadFind, ThreadFindCanvas, type ThreadFindControls } from "./chat/Th
 import { usageLimitRecoveryBannerItem } from "./chat/UsageLimitRecoveryBanner";
 import {
   resolveBackgroundDraftWorkspaceOptions,
+  getRevertActionBlockReason,
   resolveDraftHeroState,
   shouldDockDraftHeroForSubmission,
   holdWorktreeSetupSnapshot,
@@ -9248,7 +9249,7 @@ export default function ChatView(props: ChatViewProps) {
 
   const [pendingRevert, setPendingRevert] = useState<{
     turnCount: number;
-    messageId: MessageId;
+    message: ChatMessage;
     routeThreadKey: string;
     restoreFilesAvailable: boolean;
   } | null>(null);
@@ -9258,30 +9259,27 @@ export default function ChatView(props: ChatViewProps) {
   }
 
   const onRevertToTurnCount = useCallback(
-    async (turnCount: number, messageId: MessageId, restoreFiles?: boolean) => {
-      const localApi = readLocalApi();
-      if (
-        !localApi ||
-        !activeThread ||
-        isRevertingCheckpoint ||
-        !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-      )
+    async (turnCount: number, message: ChatMessage, restoreFiles?: boolean) => {
+      if (!activeThread) return;
+      if (!readLocalApi()) {
+        setThreadError(
+          activeThread.id,
+          "The chat interface is unavailable. Reopen it to edit here.",
+        );
         return;
-      const sourceMessage = serverProjection?.messages.find((message) => message.id === messageId);
-      const message = sourceMessage
-        ? {
-            id: sourceMessage.id,
-            role: sourceMessage.role,
-            text: sourceMessage.text,
-            attachments: sourceMessage.attachments,
-            context: sourceMessage.context,
-            runId: sourceMessage.runId,
-            streaming: false,
-            createdAt: DateTime.formatIso(sourceMessage.createdAt),
-            updatedAt: DateTime.formatIso(sourceMessage.updatedAt),
-          }
-        : undefined;
-      if (!message || message.role !== "user") return;
+      }
+      const blockReason = getRevertActionBlockReason({
+        isRevertingCheckpoint,
+        canOperateThread: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+      });
+      if (blockReason !== null) {
+        setThreadError(activeThread.id, blockReason);
+        return;
+      }
+      if (message.role !== "user") {
+        setThreadError(activeThread.id, "Only user messages can be edited from here.");
+        return;
+      }
 
       if (!supportsConversationRollback) {
         setThreadError(
@@ -9305,7 +9303,7 @@ export default function ChatView(props: ChatViewProps) {
         const targetCheckpoint = findRevertCheckpoint(serverProjection, turnCount);
         setPendingRevert({
           turnCount,
-          messageId,
+          message,
           routeThreadKey,
           restoreFilesAvailable:
             targetCheckpoint?.status === "ready" && !targetCheckpoint.conversationOnly,
@@ -9340,7 +9338,7 @@ export default function ChatView(props: ChatViewProps) {
           );
         }
         const commandId = CommandId.make(randomUUID());
-        await waitForRevertedMessage(routeThreadRef, messageId, turnCount, commandId, async () => {
+        await waitForRevertedMessage(routeThreadRef, message.id, turnCount, commandId, async () => {
           const result = await revertThreadCheckpoint({
             environmentId,
             input: { commandId, threadId: activeThread.id, turnCount, restoreFiles },
@@ -12069,8 +12067,8 @@ export default function ChatView(props: ChatViewProps) {
   // reference is fully stable and never busts TimelineRowCtx identity.
   const onRevertToTurnCountRef = useRef(onRevertToTurnCount);
   onRevertToTurnCountRef.current = onRevertToTurnCount;
-  const onRevertTimelineTurn = useCallback((targetTurnCount: number, messageId: MessageId) => {
-    void onRevertToTurnCountRef.current(targetTurnCount, messageId);
+  const onRevertTimelineTurn = useCallback((targetTurnCount: number, message: ChatMessage) => {
+    void onRevertToTurnCountRef.current(targetTurnCount, message);
   }, []);
 
   const pendingSidebarFileDrops = useSidebarPendingFileDropStore((state) => state.pending);
@@ -13377,7 +13375,7 @@ export default function ChatView(props: ChatViewProps) {
                 onClick={() => {
                   if (!pendingRevert || pendingRevert.routeThreadKey !== routeThreadKey) return;
                   setPendingRevert(null);
-                  void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.messageId, true);
+                  void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.message, true);
                 }}
               >
                 Revert files too
@@ -13387,7 +13385,7 @@ export default function ChatView(props: ChatViewProps) {
               onClick={() => {
                 if (!pendingRevert || pendingRevert.routeThreadKey !== routeThreadKey) return;
                 setPendingRevert(null);
-                void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.messageId, false);
+                void onRevertToTurnCount(pendingRevert.turnCount, pendingRevert.message, false);
               }}
             >
               Revert and keep changes

@@ -112,6 +112,32 @@ export const jsonText = Schema.encodeSync(jsonString);
 export const jsonValue = Schema.decodeUnknownSync(jsonString);
 export const jsonValueEffect = Schema.decodeUnknownEffect(jsonString);
 export const subjectOf = Schema.decodeUnknownSync(Schema.fromJsonString(WorkflowRunSubject));
+
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+const splitsSurrogatePair = (text: string, index: number): boolean => {
+  if (index <= 0 || index >= text.length) return false;
+  const previous = text.charCodeAt(index - 1);
+  const next = text.charCodeAt(index);
+  return previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+};
+
+// Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+const cutGraphemes = (text: string, maxLength: number): string => {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  let end = 0;
+  for (const { index, segment } of textGraphemes.segment(text)) {
+    if (index + segment.length > maxLength) break;
+    end = index + segment.length;
+  }
+  if (end === 0) {
+    end = splitsSurrogatePair(text, maxLength) ? maxLength - 1 : maxLength;
+  }
+  return text.slice(0, end);
+};
+
+export const detailCut = (text: string): string => cutGraphemes(text, 2_000);
 const now = Effect.map(DateTime.now, DateTime.formatIso);
 const addressText = (address: SignalAddress) =>
   jsonText(
@@ -384,7 +410,7 @@ export const make = Effect.gen(function* () {
           .withTransaction(
             Effect.gen(function* () {
               const rows = yield* sql`
-              UPDATE workflow_runs SET status = 'paused', detail = ${detail.slice(0, 2000)},
+              UPDATE workflow_runs SET status = 'paused', detail = ${detailCut(detail)},
                 pauses = pauses + 1, held = ${held === undefined ? sql`held` : held ? 1 : 0}, updated_at = ${at}
               WHERE run_id = ${runId} AND ended_at IS NULL AND status != 'paused' RETURNING run_id
             `;
@@ -424,7 +450,7 @@ export const make = Effect.gen(function* () {
         const at = yield* now;
         yield* write(
           runId,
-          sql`UPDATE workflow_runs SET title = ${title.slice(0, 300)}, updated_at = ${at} WHERE run_id = ${runId}`,
+          sql`UPDATE workflow_runs SET title = ${cutGraphemes(title, 300)}, updated_at = ${at} WHERE run_id = ${runId}`,
         );
       }),
     runTags: (runId, tags) =>
@@ -441,7 +467,7 @@ export const make = Effect.gen(function* () {
           kind: subject.kind,
           key: subject.key,
           address: subject.address,
-          title: subject.title.slice(0, 200),
+          title: cutGraphemes(subject.title, 200),
           url: subject.url ?? null,
         }).pipe(Effect.orDie);
         const at = yield* now;

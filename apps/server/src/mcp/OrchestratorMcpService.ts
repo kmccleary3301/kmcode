@@ -671,6 +671,8 @@ function stableOperationMessageId(input: {
   );
 }
 
+const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
 function threadTitle(input: {
   readonly parentTitle: string;
   readonly prompt: string | undefined;
@@ -679,7 +681,13 @@ function threadTitle(input: {
 }): string {
   const detail = input.title?.trim() || input.prompt?.trim();
   if (!detail) return `${input.parentTitle} thread ${input.index + 1}`;
-  return detail.length > 80 ? `${detail.slice(0, 77)}...` : detail;
+  if (detail.length <= 80) return detail;
+  let prefix = "";
+  for (const { segment } of titleGraphemes.segment(detail)) {
+    if (prefix.length + segment.length > 77) break;
+    prefix += segment;
+  }
+  return `${prefix}...`;
 }
 
 function taskPrompt(input: OrchestratorMcpDelegateTaskInput): string {

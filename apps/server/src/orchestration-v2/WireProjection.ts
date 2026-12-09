@@ -31,11 +31,26 @@ function truncateDetail(
   }
   // UTF-8 needs at least one byte per UTF-16 code unit. Only encode the prefix
   // that could fit, rather than allocating a buffer for the complete output.
-  const prefix = Buffer.from(value.slice(0, maxBytes), "utf8")
-    .subarray(0, maxBytes)
-    .toString("utf8")
-    .replace(/\uFFFD$/u, "");
+  // Streaming without a flush drops only a split final sequence, not a literal U+FFFD.
+  const prefix = new TextDecoder("utf-8", { ignoreBOM: true }).decode(
+    Buffer.from(value.slice(0, maxBytes), "utf8").subarray(0, maxBytes),
+    { stream: true },
+  );
   return `${prefix}\n… output truncated for transport`;
+}
+
+const previewGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function cutPreviewGraphemes(text: string, limit: number): string {
+  const boundaries = [0];
+  for (const { index, segment } of previewGraphemes.segment(text)) {
+    if (index + segment.length > limit) break;
+    boundaries.push(index + segment.length);
+  }
+  // Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter; drop the letter too.
+  let end = boundaries.pop() ?? 0;
+  while (end > 0 && /^\p{M}/u.test(text.slice(end, end + 2))) end = boundaries.pop() ?? 0;
+  return `${text.slice(0, end).trimEnd()}…`;
 }
 
 function summarizeDynamicValue(value: unknown): unknown {
@@ -72,7 +87,7 @@ function summarizeDynamicValue(value: unknown): unknown {
     if (firstLine.length > 160) break;
   }
   return {
-    summary: firstLine.length <= 160 ? firstLine : `${firstLine.slice(0, 159).trimEnd()}…`,
+    summary: firstLine.length <= 160 ? firstLine : cutPreviewGraphemes(firstLine, 159),
     truncated: true,
   };
 }

@@ -369,6 +369,30 @@ describe("orchestration V2 wire projection", () => {
       "a".repeat(32_767) + "\n… output truncated for transport",
     );
     expect(item.progress).toBe(progress);
+
+    const literal = "a".repeat(32_768 - 3) + "\uFFFD";
+    const withLiteral = projectTurnItemForWire({ ...item, progress: literal + "x".repeat(100) });
+    expect(withLiteral.type === "subagent" ? withLiteral.progress : null).toBe(
+      literal + "\n… output truncated for transport",
+    );
+  });
+
+  it("keeps grapheme clusters whole when summarizing oversized dynamic input", () => {
+    for (const [prefixLength, cluster] of [
+      [157, "🇺🇸"],
+      [156, "👩‍💻"],
+      [158, "e\u0301"],
+      [158, "\u1000\u102b"],
+    ] as const) {
+      const projected = projectTurnItemForWire({
+        ...base,
+        input: `${"a".repeat(prefixLength)}${cluster}${"b".repeat(20_000)}`,
+      });
+      expect(projected.type === "dynamic_tool" ? projected.input : null).toEqual({
+        summary: `${"a".repeat(prefixLength)}…`,
+        truncated: true,
+      });
+    }
   });
 
   it.each(["", "small output", "x".repeat(1_048_576)])(

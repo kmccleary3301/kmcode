@@ -908,7 +908,7 @@ it.layer(
           { slug: "anthropic/claude-opus-4-6", name: "Claude Opus", isCustom: false, capabilities: null },
         ],
         slashCommands: [{ name: "compact", description: "Compact context" }],
-        skills: [{ name: "review", description: "Code review", path: "/skills/review" }],
+        skills: [{ name: "review", description: "Code review", path: "/skills/review", enabled: true }],
       };
       const timedOutBootProbe: ServerProvider = {
         ...healthyOmp,

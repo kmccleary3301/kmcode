@@ -8274,7 +8274,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       parent.runs.filter(isBlockingRun).toSorted((a, b) => b.ordinal - a.ordinal)[0] ??
       latestExecutedRun(parent.runs);
     if (owner === null || owner.rootNodeId === null) return;
-    let ownerProviderTurnId: ProviderTurnId | null = null;
+    let ownerProviderTurnId: OrchestrationV2ProviderTurn["id"] | null = null;
     if (owner.activeAttemptId !== null) {
       const ownerRecords = yield* projectionStore
         .getThreadRecords(parentThreadId, ["attempts", "providerTurns"], {

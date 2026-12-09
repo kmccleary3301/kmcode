@@ -73,7 +73,9 @@ export function shortcutKeyFromEvent(event: Pick<ShortcutEventLike, "key" | "cod
 export function resolveEventKeys(event: ShortcutEventLike): Set<string> {
   const layoutKey = normalizeEventKey(event.key);
   const keys = new Set([layoutKey]);
-  const letterCode = event.code?.match(/^Key([A-Z])$/)?.[1];
+  // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
+  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   if (letterCode && !/^[a-z]$/.test(layoutKey)) {
     keys.add(letterCode.toLowerCase());
   }
@@ -97,19 +99,39 @@ export function matchesKeybindingShortcutModifiers(
   );
 }
 
+export interface KeybindingShortcutMatcher {
+  /** Every shortcut key this event can match; a shortcut with another key never matches. */
+  readonly keys: ReadonlySet<string>;
+  readonly matches: (shortcut: KeybindingShortcut) => boolean;
+}
+
+/** Reads everything a shortcut match needs from the event once, for testing many shortcuts. */
+export function createKeybindingShortcutMatcher(
+  event: ShortcutEventLike,
+  platform: string,
+): KeybindingShortcutMatcher {
+  const isMac = isMacPlatform(platform);
+  const keys =
+    !isMac && event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)
+      ? new Set<string>()
+      : resolveEventKeys(event);
+  return {
+    keys,
+    matches: (shortcut) =>
+      keys.has(shortcut.key) &&
+      event.metaKey === (shortcut.metaKey || (shortcut.modKey && isMac)) &&
+      event.ctrlKey === (shortcut.ctrlKey || (shortcut.modKey && !isMac)) &&
+      event.shiftKey === shortcut.shiftKey &&
+      event.altKey === shortcut.altKey,
+  };
+}
+
 export function matchesKeybindingShortcut(
   event: ShortcutEventLike,
   shortcut: KeybindingShortcut,
   platform: string,
 ): boolean {
-  if (
-    !isMacPlatform(platform) &&
-    event.getModifierState?.("AltGraph") &&
-    !/^[a-z0-9]$/i.test(event.key)
-  )
-    return false;
-  if (!matchesKeybindingShortcutModifiers(event, shortcut, platform)) return false;
-  return resolveEventKeys(event).has(shortcut.key);
+  return createKeybindingShortcutMatcher(event, platform).matches(shortcut);
 }
 
 type WhenToken =

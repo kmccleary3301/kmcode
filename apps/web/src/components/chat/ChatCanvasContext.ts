@@ -9,8 +9,11 @@ export const ChatCanvasContext = createContext<{
   previewKey: string | null;
   reportPreview: (preview: ChatCanvasPreview) => void;
   clearPreview: (key: string) => void;
-  registerTimeline: (element: HTMLElement | null) => void;
   reportDetailsCard: (card: PreviewMiniPlayerObstacles["detailsCard"]) => void;
 } | null>(null);
 
 export const useChatCanvas = () => useContext(ChatCanvasContext);
+
+export const ChatCanvasTimelineContext = createContext<{
+  registerTimeline: (element: HTMLElement | null) => void;
+} | null>(null);

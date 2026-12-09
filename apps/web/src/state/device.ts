@@ -5,7 +5,7 @@ import {
   type DeviceHubAccess,
   resolveDeviceHubAccess,
 } from "@t3tools/client-runtime/state/deviceHubAccess";
-import type { DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
+import type { DeviceServiceState, EnvironmentId, ServerSettings } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -28,6 +28,21 @@ const EMPTY_DEVICE_STATE: DeviceServiceState = {
   hubBasePath: "/api/device-hub",
   revision: 0,
 };
+
+export function readLoadedDeviceState(environmentId: EnvironmentId): DeviceServiceState | null {
+  const atom = deviceEnvironment.state({ environmentId, input: {} });
+  if (!appAtomRegistry.getNodes().has(atom)) return null;
+  return AsyncResult.getOrElse(appAtomRegistry.get(atom), () => null);
+}
+
+export function needsDeviceSetup(
+  loadedState: Pick<DeviceServiceState, "onboardingCompleted" | "hostStatus"> | null,
+  serverSettings: Pick<ServerSettings, "enableDeviceSupport" | "deviceOnboardingCompleted"> | null,
+): boolean {
+  return loadedState !== null
+    ? !loadedState.onboardingCompleted || loadedState.hostStatus === "disabled"
+    : !serverSettings?.enableDeviceSupport || !serverSettings.deviceOnboardingCompleted;
+}
 
 export function useDeviceState(environmentId: EnvironmentId | null): {
   readonly state: DeviceServiceState;

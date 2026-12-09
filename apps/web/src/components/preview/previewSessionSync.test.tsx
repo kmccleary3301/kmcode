@@ -61,7 +61,10 @@ vi.mock("~/state/preview", async () => {
 import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
-import { useDesktopHostedPreviewSessions } from "./usePreviewSession";
+import {
+  PREVIEW_SESSION_SYNC_IDLE_TTL_MS,
+  useDesktopHostedPreviewSessions,
+} from "./usePreviewSession";
 
 describe("desktop-hosted preview session sync", () => {
   let renderer: ReactTestRenderer | null = null;
@@ -150,7 +153,7 @@ describe("desktop-hosted preview session sync", () => {
     expect(isListMounted()).toBe(true);
 
     await emit("closed", "second");
-    await act(async () => vi.advanceTimersByTimeAsync(5_000));
+    await act(async () => vi.advanceTimersByTimeAsync(PREVIEW_SESSION_SYNC_IDLE_TTL_MS + 1_000));
     expect(readThreadPreviewState(ref).sessions).toEqual({});
     expect(isListMounted()).toBe(false);
 

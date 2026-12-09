@@ -8,8 +8,14 @@ let renderer: ReactTestRenderer | null = null;
 let pendingFrames: FrameRequestCallback[] = [];
 let observed: boolean[] = [];
 
-function SuppressionProbe({ navigationKey }: { navigationKey: string }) {
-  const suppressed = usePanelNavigationSuppression(navigationKey);
+function SuppressionProbe({
+  navigationKey,
+  animated = true,
+}: {
+  navigationKey: string;
+  animated?: boolean;
+}) {
+  const suppressed = usePanelNavigationSuppression(navigationKey, animated);
   useLayoutEffect(() => {
     observed.push(suppressed);
   }, [suppressed]);
@@ -42,7 +48,7 @@ async function paintPendingFrame() {
 describe("usePanelNavigationSuppression", () => {
   it("suppresses initial and navigated panel state until each route has painted", async () => {
     await act(() => {
-      renderer = create(<SuppressionProbe navigationKey="/thread/one" />);
+      renderer = create(<SuppressionProbe navigationKey="/thread/one" animated />);
     });
     expect(observed.at(-1)).toBe(true);
 
@@ -52,7 +58,7 @@ describe("usePanelNavigationSuppression", () => {
     expect(observed.at(-1)).toBe(false);
 
     await act(() => {
-      renderer?.update(<SuppressionProbe navigationKey="/thread/two" />);
+      renderer?.update(<SuppressionProbe navigationKey="/thread/two" animated />);
     });
     expect(observed.at(-1)).toBe(true);
 
@@ -60,5 +66,19 @@ describe("usePanelNavigationSuppression", () => {
     expect(observed.at(-1)).toBe(true);
     await paintPendingFrame();
     expect(observed.at(-1)).toBe(false);
+  });
+
+  it("never suppresses while panel animations are disabled", async () => {
+    await act(() => {
+      renderer = create(<SuppressionProbe navigationKey="/thread/one" animated={false} />);
+    });
+    expect(observed).toEqual([false]);
+    expect(pendingFrames).toHaveLength(0);
+
+    await act(() => {
+      renderer?.update(<SuppressionProbe navigationKey="/thread/two" animated={false} />);
+    });
+    expect(observed).toEqual([false]);
+    expect(pendingFrames).toHaveLength(0);
   });
 });

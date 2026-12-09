@@ -158,7 +158,7 @@ import {
 } from "./composerContextUndo";
 import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { ComposerBanner } from "./ComposerBanner";
-import { ComposerSurface } from "./ComposerSurface";
+import { composerMainSurfaceClassName } from "./ComposerSurface";
 import {
   ComposerBannerStack,
   type ComposerBannerStackContent,
@@ -5886,11 +5886,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   useEffect(() => {
     const handler = (event: globalThis.KeyboardEvent) => {
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) => candidate === "composer.stash",
+        readContext: () => ({
           terminalFocus: getTerminalFocusOwner() !== null,
           terminalOpen,
           modelPickerOpen: isComposerModelPickerOpen,
-        },
+        }),
       });
       if (command !== "composer.stash") return;
       // Always claim the shortcut so the browser save dialog never opens,
@@ -6941,6 +6942,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     ],
   );
 
+  // Resolved outside the footer's JSX so typing does not recompute it on every keystroke.
+  const alternateSendShortcutLabel = useMemo(
+    () =>
+      shortcutLabelForCommand(keybindings, "composer.sendAlternate", {
+        context: {
+          composerFocus: true,
+          draftThreadRoute: routeKind === "draft",
+          turnRunning: true,
+        },
+      }),
+    [keybindings, routeKind],
+  );
+
   // Render
   // ------------------------------------------------------------------
   return (
@@ -7209,13 +7223,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       </ComposerBanner.Dock>
       <div className="relative">
-        <ComposerSurface.Main
+        <div
+          data-chat-composer-main-surface="true"
           ref={composerMainSurfaceRef}
           data-inline-resting-controls={restingControlsHost === null ? "true" : undefined}
           data-model-only-strip={
             restingControlsHost?.closest("[data-composer-model-strip]") ? "true" : undefined
           }
-          className={composerProviderState.composerFrameClassName}
+          className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
         >
           <div
             ref={composerSurfaceRef}
@@ -7998,17 +8013,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     forceStopAvailable={props.forceStopAvailable === true}
                     forceStopping={props.forceStopping === true}
                     followUpBehavior={followUpBehavior}
-                    alternateShortcutLabel={shortcutLabelForCommand(
-                      keybindings,
-                      "composer.sendAlternate",
-                      {
-                        context: {
-                          composerFocus: true,
-                          draftThreadRoute: routeKind === "draft",
-                          turnRunning: true,
-                        },
-                      },
-                    )}
+                    alternateShortcutLabel={alternateSendShortcutLabel}
                     showPlanFollowUpPrompt={
                       pendingUserInputs.length === 0 && showPlanFollowUpPrompt
                     }
@@ -8067,7 +8072,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               </div>
             ) : null}
           </div>
-        </ComposerSurface.Main>
+        </div>
       </div>
     </form>
   );

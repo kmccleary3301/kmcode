@@ -4718,9 +4718,11 @@ export function useComposerThreadDraft(threadRef: ComposerThreadTarget): Compose
  * boolean so the sidebar row that reads it re-renders only when the draft
  * appears or disappears, not on every keystroke.
  */
-export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef): boolean {
+export function useThreadHasUnsentDraft(threadRef: ScopedThreadRef | null): boolean {
   return useComposerDraftStore((state) =>
-    composerDraftHasUserContent(getComposerDraftState(state, threadRef)),
+    threadRef === null
+      ? false
+      : composerDraftHasUserContent(getComposerDraftState(state, threadRef)),
   );
 }
 

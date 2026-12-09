@@ -7,6 +7,7 @@ import { PREVIEW_PAGE_ROWS, type TextPreviewResult } from "./largeTextProtocol";
 import VirtualTablePreview from "./VirtualTablePreview";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
+const PREFIX_WAIT_MS = 1_000;
 
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
@@ -81,8 +82,12 @@ export default function LargeTextViewer(props: {
         complete: false,
       });
     };
+    let workerStarted = false;
+    let prefixTimer: ReturnType<typeof setTimeout> | undefined;
     const startWorker = () => {
-      if (controller.signal.aborted) return;
+      clearTimeout(prefixTimer);
+      if (workerStarted || controller.signal.aborted) return;
+      workerStarted = true;
       const engine = new Worker(new URL("./largeText.worker.ts", import.meta.url), {
         type: "module",
       });
@@ -156,10 +161,18 @@ export default function LargeTextViewer(props: {
       );
       scheduleWorker();
     } else if (props.src) {
-      void fetch(props.src, {
+      const src = props.src;
+      // A stalled prefix must neither hold back the worker nor keep its connection busy.
+      const prefix = new AbortController();
+      controller.signal.addEventListener("abort", () => prefix.abort(), { once: true });
+      prefixTimer = setTimeout(() => {
+        prefix.abort();
+        startWorker();
+      }, PREFIX_WAIT_MS);
+      void fetch(src, {
         headers: { Range: `bytes=0-${FIRST_SCREEN_BYTES - 1}` },
         cache: "no-store",
-        signal: controller.signal,
+        signal: prefix.signal,
       })
         .then(async (response) => {
           if (
@@ -180,6 +193,7 @@ export default function LargeTextViewer(props: {
     } else startWorker();
     return () => {
       controller.abort();
+      clearTimeout(prefixTimer);
       copyPending.current?.reject(new Error("Preview closed."));
       copyPending.current = null;
       worker.current?.terminate();

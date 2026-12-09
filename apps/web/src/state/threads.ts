@@ -1,6 +1,13 @@
 import { useAtomValue } from "@effect/atom-react";
-import { enabledEnvironmentIds } from "@t3tools/client-runtime/state/connections";
-import { arrayElementsEqual, parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
+import {
+  type EnvironmentCatalogState,
+  enabledEnvironmentIds,
+} from "@t3tools/client-runtime/state/connections";
+import {
+  arrayElementsEqual,
+  parseThreadKey,
+  threadKey,
+} from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -20,6 +27,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../connection/catalog";
+import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentSnapshotAtom } from "./shell";
@@ -98,6 +106,43 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
 }
 
 /**
+ * Keep-alive only targets primary and desktop-managed local backends (primary
+ * and local WSL): loopback streams preserve instant thread switches without
+ * burning wire bandwidth on secondary remote, relay, or SSH-tunnel environments.
+ * Active viewed threads, previews, and floating devices remain subscribed
+ * independently regardless of environment type.
+ */
+export function localKeepAliveEnvironmentIds(
+  catalog: EnvironmentCatalogState,
+): ReadonlyArray<EnvironmentId> {
+  const environmentIds: Array<EnvironmentId> = [];
+  for (const environmentId of enabledEnvironmentIds(catalog)) {
+    const entry = catalog.entries.get(environmentId);
+    if (
+      entry !== undefined &&
+      entry.unsupportedReason === undefined &&
+      (entry.target._tag === "PrimaryConnectionTarget" ||
+        isDesktopLocalConnectionTarget(entry.target))
+    ) {
+      environmentIds.push(environmentId);
+    }
+  }
+  return environmentIds;
+}
+
+export function createLocalKeepAliveEnvironmentIdsAtom(
+  catalogValueAtom: Atom.Atom<EnvironmentCatalogState>,
+) {
+  let previous: ReadonlyArray<EnvironmentId> = [];
+  return Atom.make((get): ReadonlyArray<EnvironmentId> => {
+    const next = localKeepAliveEnvironmentIds(get(catalogValueAtom));
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
+}
+
+/**
  * Keeps the thread state atom mounted for each running thread in the listed
  * environments. Mount the result; its value is only bookkeeping.
  *
@@ -155,11 +200,9 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
 
-/** Mounted by `RunningThreadKeepAlive` on desktop, for every enabled environment. */
+/** Mounted by `RunningThreadKeepAlive` on desktop, for primary and desktop-local environments. */
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
-  environmentIdsAtom: Atom.map(environmentCatalog.catalogValueAtom, (catalog) => [
-    ...enabledEnvironmentIds(catalog),
-  ]),
+  environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
 });

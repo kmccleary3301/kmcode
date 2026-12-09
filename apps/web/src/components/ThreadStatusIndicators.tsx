@@ -29,6 +29,10 @@ import {
 import { useRender } from "@base-ui/react/use-render";
 import { type ReactNode, type AnimationEvent, type MouseEvent, type ReactElement } from "react";
 import { cn } from "../lib/utils";
+import {
+  preloadPullRequestDetailPanel,
+  preloadThreadPullRequestsPanel,
+} from "./chat/rightPanelSurfacePreload";
 
 import { parseChangeRequestUrl } from "../lib/openPullRequestLink";
 import { useEnvironmentQuery } from "../state/query";
@@ -81,14 +85,14 @@ export interface LinkedThreadPullRequestStatus {
 }
 
 /** Linked badges use persisted snapshots; only branch and legacy fallbacks lease summary reads. */
-export function useLinkedThreadPullRequest(
+export function useLinkedThreadPullRequestWithSupport(
   environmentId: EnvironmentId | null,
   linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
-  enabled = true,
-  pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
-  branchPullRequest?: ThreadLinkedPullRequest | null,
+  enabled: boolean,
+  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  branchPullRequest: ThreadLinkedPullRequest | null | undefined,
+  supportsLinks: boolean,
 ): LinkedThreadPullRequestStatus | null {
-  const supportsLinks = useSupportsMultiplePullRequests(environmentId);
   const current = useMemo(
     () => (supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null),
     [pullRequests, supportsLinks],
@@ -123,6 +127,24 @@ export function useLinkedThreadPullRequest(
           sourceControlProvider: { kind: detail.provider, name: detail.provider, baseUrl: "" },
         };
   }, [current, detail]);
+}
+
+export function useLinkedThreadPullRequest(
+  environmentId: EnvironmentId | null,
+  linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
+  enabled = true,
+  pullRequests?: ReadonlyArray<ThreadPullRequestLink>,
+  branchPullRequest?: ThreadLinkedPullRequest | null,
+): LinkedThreadPullRequestStatus | null {
+  const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+  return useLinkedThreadPullRequestWithSupport(
+    environmentId,
+    linkedPullRequest,
+    enabled,
+    pullRequests,
+    branchPullRequest,
+    supportsLinks,
+  );
 }
 
 export function linkedPullRequestSnapshotStatus(
@@ -288,11 +310,14 @@ function PullRequestBadge({
   );
   // The caller's control (InlineButton, ComposerControl) renders as the link or stack button
   // through its own render prop; useRender merges the badge's behavior into it.
+  const preloadTarget = opensList ? preloadThreadPullRequestsPanel : preloadPullRequestDetailPanel;
   const control = useRender({
     render,
     props: {
       render: element,
       "aria-label": presentation.label,
+      onPointerEnter: preloadTarget,
+      onFocus: preloadTarget,
       onPointerDown: (event: MouseEvent<HTMLElement>) => event.stopPropagation(),
       onClick,
     },
@@ -428,6 +453,8 @@ function ThreadPullRequestMiniListItem({
           target="_blank"
           rel="noopener noreferrer"
           className="flex min-w-0 items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+          onPointerEnter={preloadPullRequestDetailPanel}
+          onFocus={preloadPullRequestDetailPanel}
           onPointerDown={(event) => event.stopPropagation()}
           onClick={(event) => onOpenPullRequest(event, url)}
         >

@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
-import { useLocation, useNavigate, useParams } from "@tanstack/react-router";
+import { useLocation, useMatches, useNavigate, useParams } from "@tanstack/react-router";
 
 import { isElectron } from "../env";
 import { getLocalStorageItem, removeLocalStorageItem } from "../hooks/useLocalStorage";
@@ -98,6 +98,13 @@ function SidebarControl() {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
       if (
+        resolveShortcutCommand(event, keybindings, {
+          matchCommand: (candidate) => candidate === "sidebar.toggle",
+          readContext: () => ({ usagePageOpen }),
+        }) !== "sidebar.toggle"
+      )
+        return;
+      if (
         event.target instanceof HTMLElement &&
         event.target.closest("[data-keybinding-capture]")
       ) {
@@ -112,11 +119,6 @@ function SidebarControl() {
         // available everywhere else, including the plain-text composer.
         return;
       }
-      if (
-        resolveShortcutCommand(event, keybindings, { context: { usagePageOpen } }) !==
-        "sidebar.toggle"
-      )
-        return;
 
       event.preventDefault();
       event.stopPropagation();
@@ -171,14 +173,10 @@ function NavigationHistoryShortcuts() {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented) return;
-      if (
-        event.target instanceof HTMLElement &&
-        event.target.closest("[data-keybinding-capture]")
-      ) {
-        return;
-      }
       const command = resolveShortcutCommand(event, keybindings, {
-        context: {
+        matchCommand: (candidate) =>
+          candidate === "navigation.back" || candidate === "navigation.forward",
+        readContext: () => ({
           terminalFocus: isTerminalFocused(),
           terminalOpen: routeThreadRef
             ? selectThreadTerminalUiState(
@@ -193,9 +191,15 @@ function NavigationHistoryShortcuts() {
             : false,
           editableFocus: isEditableFocused(event.target),
           modelPickerOpen: isModelPickerOpen(),
-        },
+        }),
       });
       if (command !== "navigation.back" && command !== "navigation.forward") return;
+      if (
+        event.target instanceof HTMLElement &&
+        event.target.closest("[data-keybinding-capture]")
+      ) {
+        return;
+      }
 
       event.preventDefault();
       event.stopPropagation();
@@ -228,7 +232,13 @@ export function AppSidebarLayout({ children }: { children: ReactNode }) {
   // Seeds server-side visited tracking from this browser's localStorage the
   useThreadVisitedMigration();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
+  // The rendered route, not the location: a navigation moves the location one commit before
+  // its route renders, and suppressing from there rendered the outgoing thread once more.
+  const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const panelAnimationsSuppressed = usePanelNavigationSuppression(
+    renderedPathname,
+    panelAnimationsActive,
+  );
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isOnSettings = pathname === "/settings" || pathname.startsWith("/settings/");
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);

@@ -1,4 +1,5 @@
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 /**
  * The thread details panel's pull request row: what the thread's pull request is, and the one
@@ -339,6 +340,8 @@ export function ThreadDetailsPrRow({
             size="sm"
             part={part}
             aria-label={openAriaLabel}
+            onPointerEnter={preloadPullRequestDetailPanel}
+            onFocus={preloadPullRequestDetailPanel}
             onClick={onOpen}
           />
         }

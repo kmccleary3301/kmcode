@@ -11,7 +11,11 @@ import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 
 import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
-import { renderUrlHandlerDesktopEntry } from "./DesktopLinuxUrlHandler.ts";
+import {
+  appImageUrlHandlerPath,
+  renderAppImageUrlHandler,
+  renderUrlHandlerDesktopEntry,
+} from "./DesktopLinuxUrlHandler.ts";
 import * as ElectronProtocol from "../electron/ElectronProtocol.ts";
 
 export interface DesktopPreReadyCommandLineReader {
@@ -90,6 +94,29 @@ export const make = Effect.gen(function* () {
             // Icon installation is optional; registration retries after readiness.
           }
         }
+        const appImagePath = process.env.APPIMAGE?.trim() || undefined;
+        let execTarget = process.execPath;
+        if (appImagePath !== undefined) {
+          const handlerPath = appImageUrlHandlerPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          // Only the instance holding the single-instance lock records itself, after startup.
+          if (!NodeFS.existsSync(handlerPath)) {
+            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+            NodeFS.writeFileSync(
+              handlerPath,
+              renderAppImageUrlHandler({
+                appImagePath,
+                executablePath: process.execPath,
+                pid: process.pid,
+              }),
+              { encoding: "utf8", mode: 0o755 },
+            );
+          }
+          execTarget = handlerPath;
+        }
         NodeFS.writeFileSync(
           NodePath.posix.join(applicationsDir, linux.linuxDesktopEntryName),
           renderUrlHandlerDesktopEntry({
@@ -98,7 +125,7 @@ export const make = Effect.gen(function* () {
               isDevelopment: linux.isDevelopment,
               appVersion: Electron.app.getVersion(),
             }).displayName,
-            execTarget: process.env.APPIMAGE?.trim() || process.execPath,
+            execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment, linux.profile),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),

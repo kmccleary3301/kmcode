@@ -105,6 +105,48 @@ export function renderUrlHandlerDesktopEntry(input: {
   ].join("\n");
 }
 
+export const appImageUrlHandlerPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+// The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
+// A running app's own mount needs no new one; a cold start extracts instead. /tmp paths outlive
+// the app and anyone can recreate them: reach the mount through /proc/<pid>/root, which stops
+// resolving when our process exits, and extract into a private directory.
+export function renderAppImageUrlHandler(input: {
+  readonly appImagePath: string;
+  readonly executablePath: string;
+  readonly pid: number;
+}): string {
+  return [
+    "#!/bin/sh",
+    "# Written by T3 Code: opens links in the AppImage without mounting it again.",
+    `app=${shellWord(input.appImagePath)}`,
+    `exe=${shellWord(input.executablePath)}`,
+    `pid=${input.pid}`,
+    'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
+    '  mount="/proc/$pid/root${exe%/*}"',
+    '  APPDIR="$mount" APPIMAGE="$app" "$mount/AppRun" "$@"',
+    "  status=$?",
+    // 126/127: the app exited before AppRun started, so launch it instead.
+    '  [ "$status" -eq 126 ] || [ "$status" -eq 127 ] || exit "$status"',
+    "fi",
+    "if ! grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
+    '  exec "$app" "$@"',
+    "fi",
+    "tmp=$(mktemp -d) || exit 1",
+    'TMPDIR="$tmp" APPIMAGE_EXTRACT_AND_RUN=1 "$app" "$@"',
+    "status=$?",
+    'rm -rf "$tmp"',
+    'exit "$status"',
+    "",
+  ].join("\n");
+}
+
 export class DesktopLinuxUrlHandler extends Context.Service<
   DesktopLinuxUrlHandler,
   {
@@ -127,13 +169,39 @@ export const make = Effect.gen(function* () {
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
   );
+  const appImageHandlerPath = appImageUrlHandlerPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
 
   const writeDesktopEntry = Effect.gen(function* () {
     // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must launch the AppImage itself.
-    const execTarget = Option.getOrElse(environment.appImagePath, () => process.execPath);
+    // /tmp/.mount_* path — the handler must reach the AppImage itself.
+    const appImagePath = Option.getOrUndefined(environment.appImagePath);
+    let execTarget = process.execPath;
+    if (appImagePath !== undefined) {
+      const script = renderAppImageUrlHandler({
+        appImagePath,
+        executablePath: process.execPath,
+        pid: process.pid,
+      });
+      const currentScript = yield* fileSystem
+        .readFileString(appImageHandlerPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (currentScript !== script) {
+        yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
+          recursive: true,
+        });
+        // A link opened now must not read a half-written script.
+        const staging = `${appImageHandlerPath}.${process.pid}.tmp`;
+        yield* fileSystem.writeFileString(staging, script, { mode: 0o755 });
+        yield* fileSystem.rename(staging, appImageHandlerPath);
+      }
+      execTarget = appImageHandlerPath;
+    }
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,
       execTarget,

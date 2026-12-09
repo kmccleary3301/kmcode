@@ -3,6 +3,7 @@ import {
   registerConnectionInCatalog,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
   removeCatalogValue,
   replaceCatalogValue,
@@ -27,10 +28,12 @@ function targetPersistenceError(
   operation:
     | "list-targets"
     | "list-disabled-targets"
+    | "list-pinned-targets"
     | "register-connection"
     | "set-connection-routes"
     | "remove-connection"
-    | "set-connection-enabled",
+    | "set-connection-enabled"
+    | "set-connection-pinned",
   error: ConnectionTransientError,
 ) {
   return new Persistence.ConnectionPersistenceError({
@@ -57,6 +60,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((error) => targetPersistenceError("list-disabled-targets", error)),
       ),
+      listPinned: catalog.read.pipe(
+        Effect.map((document) => document.pinnedEnvironmentIds),
+        Effect.mapError((error) => targetPersistenceError("list-pinned-targets", error)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: (registration, routes) =>
@@ -77,6 +84,10 @@ export const layer = Layer.effectContext(
           .pipe(
             Effect.mapError((error) => targetPersistenceError("set-connection-enabled", error)),
           ),
+      setPinned: (environmentId, pinned) =>
+        catalog
+          .update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned))
+          .pipe(Effect.mapError((error) => targetPersistenceError("set-connection-pinned", error))),
     });
     const profileStore = ProfileStore.make({
       get: (connectionId) =>

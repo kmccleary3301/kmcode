@@ -844,19 +844,14 @@ describe("PreviewView navigation", () => {
   });
 
   it("recognizes HTTP(S) PDF URLs for themed preview rendering", () => {
-    expect(
-      isPdfPreviewUrl(
-        "https://preview.example.com/docs/report.pdf",
-      ),
-    ).toBe(true);
+    expect(isPdfPreviewUrl("https://preview.example.com/docs/report.pdf")).toBe(true);
     expect(isPdfPreviewUrl("https://example.com/paper.PDF?v=2#page=3")).toBe(true);
     expect(isPdfPreviewUrl("https://example.com/index.html")).toBe(false);
     expect(isPdfPreviewUrl("file:///tmp/context_ablation.pdf")).toBe(false);
   });
 
   it("mounts the themed PDF viewer and hides the webview slot for PDF browser tabs", () => {
-    mocks.tabUrl =
-      "https://preview.example.com/docs/report.pdf";
+    mocks.tabUrl = "https://preview.example.com/docs/report.pdf";
     const pdfHtml = renderToStaticMarkup(
       <PreviewView threadRef={TEST_THREAD_REF} tabId="tab-1" visible />,
     );

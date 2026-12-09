@@ -811,9 +811,19 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
       const base = makeShell("t1");
       const emitted = Array.from(
         yield* Stream.fromIterable([
-          { kind: "thread.updated" as const, sequence: 1, location: "active" as const, thread: base },
+          {
+            kind: "thread.updated" as const,
+            sequence: 1,
+            location: "active" as const,
+            thread: base,
+          },
           { advanceMs: 5_000 },
-          { kind: "thread.updated" as const, sequence: 2, location: "active" as const, thread: base },
+          {
+            kind: "thread.updated" as const,
+            sequence: 2,
+            location: "active" as const,
+            thread: base,
+          },
         ]).pipe(
           Stream.mapEffect((step) =>
             "advanceMs" in step

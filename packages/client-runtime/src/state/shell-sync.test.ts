@@ -1106,7 +1106,9 @@ describe("environment shell synchronization", () => {
         // Duplicate synchronized markers while already live must not advance the cursor.
         yield* Queue.offer(events, { kind: "synchronized", throughSequence: 999 });
         for (let attempt = 0; attempt < 10; attempt += 1) yield* Effect.yieldNow;
-        expect(Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence).toBe(500);
+        expect(
+          Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence,
+        ).toBe(500);
 
         // Next foreground wakeup resumes from 500, not 10.
         yield* Queue.offer(wakeups, "application-active");
@@ -1126,7 +1128,9 @@ describe("environment shell synchronization", () => {
           Stream.filter((value) => value.status === "live"),
           Stream.runHead,
         );
-        expect(Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence).toBe(600);
+        expect(
+          Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot).snapshotSequence,
+        ).toBe(600);
       }),
   );
 

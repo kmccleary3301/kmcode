@@ -1369,7 +1369,8 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
               .pipe(
                 Effect.map((snapshot) => {
                   const snapshotItem = buildBoundedThreadStreamSnapshot({
-                    ...(input.activityMode === "summary-v1" && snapshot.activityMode === "summary-v1"
+                    ...(input.activityMode === "summary-v1" &&
+                    snapshot.activityMode === "summary-v1"
                       ? snapshot
                       : {
                           snapshotSequence: snapshot.snapshotSequence,
@@ -1750,14 +1751,15 @@ export const subscribeOrchestrationV2Shell = Effect.fn("ws.orchestrationV2.subsc
       const replayed =
         input.afterSequence < highWater
           ? Array.from(
-              yield* (resume.kind === "changes"
-                ? Stream.fromIterable(shellReplayFromChanges(resume.changes, input.afterSequence))
-                : applicationEvents
-                    .readApplicationEvents({
-                      afterSequence: input.afterSequence,
-                      throughSequence: highWater,
-                    })
-                    .pipe(Stream.map(toShellApplicationEvent))
+              yield* (
+                resume.kind === "changes"
+                  ? Stream.fromIterable(shellReplayFromChanges(resume.changes, input.afterSequence))
+                  : applicationEvents
+                      .readApplicationEvents({
+                        afterSequence: input.afterSequence,
+                        throughSequence: highWater,
+                      })
+                      .pipe(Stream.map(toShellApplicationEvent))
               ).pipe(Stream.runCollect),
             )
           : undefined;

@@ -93,12 +93,7 @@ export function subscribeLocalStorageKey(key: string, onChange: () => void): () 
   const handleLocalChange = (event: Event) => {
     if (!(event instanceof CustomEvent)) return;
     const detail: unknown = event.detail;
-    if (
-      detail !== null &&
-      typeof detail === "object" &&
-      "key" in detail &&
-      detail.key === key
-    ) {
+    if (detail !== null && typeof detail === "object" && "key" in detail && detail.key === key) {
       onChange();
     }
   };
@@ -122,7 +117,6 @@ function dispatchLocalStorageChange(key: string) {
     throw new LocalStorageOperationError({ operation: "notify", storageKey: key, cause });
   }
 }
-
 
 export function useLocalStorage<T, E>(
   key: string,

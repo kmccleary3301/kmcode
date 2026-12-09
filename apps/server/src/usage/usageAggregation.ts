@@ -29,9 +29,7 @@ import { priceUsageWithCacheSavings, type RateTable } from "./usagePricing.ts";
  * `en-CA` yields ISO-ordered parts, which is why it is used here rather than
  * assembling the day from `Date` getters (those are host-local only).
  */
-export function makeUsageDayFormatter(
-  timeZone: string,
-): (timestampMs: number) => string | null {
+export function makeUsageDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-CA", {

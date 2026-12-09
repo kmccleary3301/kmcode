@@ -309,7 +309,6 @@ function truncateDetail(
   return `${prefix}\n… output truncated for transport`;
 }
 
-
 function summarizeDynamicValue(value: unknown): unknown {
   let serialized: string;
   try {
@@ -354,7 +353,6 @@ type CheckpointTurnItem = Extract<OrchestrationV2TurnItem, { readonly type: "che
 
 const cappedCheckpoints = new WeakMap<OrchestrationV2Checkpoint, OrchestrationV2Checkpoint>();
 const cappedCheckpointItems = new WeakMap<CheckpointTurnItem, CheckpointTurnItem>();
-
 
 function capCheckpointFiles<T extends CheckpointFiles>(value: T): T {
   if (value.files.length <= MAX_WIRE_CHECKPOINT_FILES || value.filesTotal !== undefined) {

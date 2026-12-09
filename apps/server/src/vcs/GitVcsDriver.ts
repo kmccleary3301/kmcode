@@ -1162,7 +1162,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
             GIT_COMMITTER_EMAIL: "t3code@users.noreply.github.com",
           };
 
-
           // Forced process termination can leave Git's private index lock behind.
           const cleanupTempIndex = Effect.forEach(
             [tempIndexPath, `${tempIndexPath}.lock`, keptIndexPath],

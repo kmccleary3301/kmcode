@@ -2007,8 +2007,7 @@ describe("EnvironmentThreads", () => {
         yield* awaitThreadState(
           harness.observed,
           (value) =>
-            value.status === "live" &&
-            Option.getOrNull(value.data)?.thread.title === "Repaired 1",
+            value.status === "live" && Option.getOrNull(value.data)?.thread.title === "Repaired 1",
         );
 
         // Second mismatch hits MAX_TEXT_DELTA_RESYNCS and disables acceptTextDeltas

@@ -291,10 +291,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     onSome: (service) =>
       service.changes.pipe(Stream.filter(ConnectionWakeups.shouldResubscribeAfterWakeup)),
   });
-  const resubscriptions = Stream.merge(
-    foregroundResubscriptions,
-    Stream.fromQueue(reloadRequests),
-  );
+  const resubscriptions = Stream.merge(foregroundResubscriptions, Stream.fromQueue(reloadRequests));
 
   yield* setSynchronizing;
   yield* Effect.forkScoped(
@@ -332,7 +329,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           );
           const httpSnapshot = yield* snapshotLoader.load(prepared);
           if (Option.isSome(httpSnapshot)) {
-            yield* applyItems([{ kind: "snapshot", snapshot: httpSnapshot.value }], { fromHttp: true });
+            yield* applyItems([{ kind: "snapshot", snapshot: httpSnapshot.value }], {
+              fromHttp: true,
+            });
             canResume = true;
             current = yield* SubscriptionRef.get(state);
           }

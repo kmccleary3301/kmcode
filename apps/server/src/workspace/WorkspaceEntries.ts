@@ -21,7 +21,7 @@ import type {
 } from "@t3tools/contracts";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import { isExplicitRelativePath, isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { normalizeSearchQuery } from "@t3tools/shared/searchRanking";
+import { normalizeSearchQuery, PATH_QUERY_PREFIX_PATTERN } from "@t3tools/shared/searchRanking";
 
 import { expandHomePathWith } from "../pathExpansion.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
@@ -238,7 +238,7 @@ export const make = Effect.gen(function* () {
     function* (input) {
       const normalizedCwd = yield* normalizeWorkspaceRoot(input.cwd);
       const normalizedQuery = normalizeSearchQuery(input.query, {
-        trimLeadingPattern: /^[@./]+/,
+        trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
       });
       return yield* Effect.gen(function* () {
         const searchIndex = yield* WorkspaceSearchIndex.WorkspaceSearchIndex;
@@ -375,18 +375,22 @@ export const make = Effect.gen(function* () {
           },
           catch: toError,
         });
-        // Use stdin so large directories cannot exceed the command-line argument limit.
+        // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
+        // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
+        // Use stdin for plain paths so large directories cannot exceed the command-line limit.
         // Ignore classification is optional in non-git workspaces or when git is unavailable.
+        const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
         const ignored = new Set<string>();
-        for (let offset = 0; offset < entries.length; offset += 1000) {
-          const chunk = entries.slice(offset, offset + 1000);
+        const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
+        for (let offset = 0; offset < plainPaths.length; offset += 1000) {
+          const chunk = plainPaths.slice(offset, offset + 1000);
           const result = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
               args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
               cwd: normalizedCwd,
-              stdin: `${chunk.map((entry) => entry.path).join("\0")}\0`,
+              stdin: `${chunk.join("\0")}\0`,
               allowNonZeroExit: true,
               timeoutMs: 10_000,
               maxOutputBytes: 16 * 1024 * 1024,
@@ -394,6 +398,83 @@ export const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => undefined));
           if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
           for (const ignoredPath of result.stdout.split("\0")) ignored.add(ignoredPath);
+        }
+        // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
+        const globBatches: Array<Array<string>> = [];
+        let batchLength = Number.POSITIVE_INFINITY;
+        for (const entry of entries) {
+          if (!isGlobPath(entry.path)) continue;
+          if (batchLength + entry.path.length > 16_000) {
+            globBatches.push([]);
+            batchLength = 0;
+          }
+          globBatches.at(-1)?.push(entry.path);
+          batchLength += entry.path.length + 1;
+        }
+        // status prints paths from the repository root, while pathspecs are read from cwd.
+        const statusPrefix =
+          globBatches.length === 0
+            ? undefined
+            : yield* vcsProcess
+                .run({
+                  operation: "WorkspaceEntries.list",
+                  command: "git",
+                  args: ["rev-parse", "--show-prefix"],
+                  cwd: normalizedCwd,
+                  allowNonZeroExit: true,
+                  timeoutMs: 10_000,
+                })
+                .pipe(
+                  Effect.map((result) =>
+                    result.exitCode === 0 ? result.stdout.replace(/\n$/, "") : undefined,
+                  ),
+                  Effect.orElseSucceed(() => undefined),
+                );
+        for (const batch of globBatches) {
+          if (statusPrefix === undefined) break;
+          // `matching` reports a folder as `name/` only when a rule matches the folder itself.
+          const result = yield* vcsProcess
+            .run({
+              operation: "WorkspaceEntries.list",
+              command: "git",
+              args: [
+                "--no-optional-locks",
+                "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
+                "status",
+                "--porcelain=v1",
+                "-z",
+                "--no-renames",
+                "--ignored=matching",
+                // status.showUntrackedFiles=no would otherwise reject --ignored.
+                "--untracked-files=normal",
+                "--",
+                ...batch,
+              ],
+              cwd: normalizedCwd,
+              allowNonZeroExit: true,
+              timeoutMs: 10_000,
+              maxOutputBytes: 16 * 1024 * 1024,
+            })
+            .pipe(Effect.orElseSucceed(() => undefined));
+          // A cut-off answer cannot say which paths are missing from it, so leave them unlabelled.
+          if (!result || result.exitCode !== 0 || result.stdoutTruncated) continue;
+          const ignoredPaths = new Set(
+            result.stdout
+              .split("\0")
+              .filter((record) => record.startsWith(`!! ${statusPrefix}`))
+              .map((record) => record.slice(3 + statusPrefix.length)),
+          );
+          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
+          for (const gitPath of batch) {
+            if (
+              ignoredPaths.has(gitPath) ||
+              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            ) {
+              ignored.add(gitPath);
+            }
+          }
         }
         return {
           entries: entries.map((entry) =>

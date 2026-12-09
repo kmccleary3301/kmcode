@@ -87,10 +87,20 @@ const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
  */
 const MENTION = /[\p{Sc}@]|(?<=^|\s)\/(?=[^\s/]+(?:\s|$))|t3-context(?=:)|webhook(?=-data)/giu;
 
+// The string constructor drops one leading "?", which in bare query or form text is data.
+const parseParams = (text: string) => new URLSearchParams(`?${text}`);
+
+// Match URLSearchParams.get, which named placeholders use: a repeated name keeps its first value.
+function paramsObject(params: URLSearchParams): Record<string, string> {
+  const first = new Map<string, string>();
+  for (const [name, value] of params) if (!first.has(name)) first.set(name, value);
+  return Object.fromEntries(first);
+}
+
 function parseBody(request: WebhookRequest): unknown {
   const contentType = (request.headers["content-type"] ?? "").toLowerCase();
   if (contentType.includes("application/x-www-form-urlencoded")) {
-    return Object.fromEntries(new URLSearchParams(request.bodyText));
+    return paramsObject(parseParams(request.bodyText));
   }
   // Senders are inconsistent about content types, so any body that parses
   // as JSON is addressable.
@@ -153,9 +163,9 @@ export function renderWebhookPrompt(
       }
       case "query": {
         if (segments.length === 0) {
-          return Object.fromEntries(new URLSearchParams(redactQuery(request.query)));
+          return paramsObject(parseParams(redactQuery(request.query)));
         }
-        return new URLSearchParams(request.query).get(segments.join(".")) ?? undefined;
+        return parseParams(request.query).get(segments.join(".")) ?? undefined;
       }
       default:
         return undefined;

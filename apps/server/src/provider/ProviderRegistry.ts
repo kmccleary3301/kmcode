@@ -63,6 +63,7 @@ import {
   writeProviderStatusCache,
 } from "./providerStatusCache.ts";
 import type { ProviderInstance, ProviderWorkspaceSnapshot } from "./ProviderDriver.ts";
+import { shouldRetainSnapshotOnTransientTimeout } from "./makeManagedServerProvider.ts";
 import {
   makeManualOnlyProviderMaintenanceCapabilities,
   type ProviderMaintenanceCapabilities,
@@ -278,9 +279,22 @@ const shouldRetainMissingProviderModels = (provider: ServerProvider): boolean =>
   );
 };
 
-const shouldRetainMissingOpenCodeMetadata = (provider: ServerProvider): boolean =>
-  provider.driver === ProviderDriverKind.make("opencode") &&
-  shouldRetainMissingProviderModels(provider);
+const shouldRetainMissingDiscoveredMetadata = (provider: ServerProvider): boolean => {
+  if (provider.driver === ProviderDriverKind.make("opencode")) {
+    return shouldRetainMissingProviderModels(provider);
+  }
+  if (
+    provider.driver === ProviderDriverKind.make("pi") ||
+    provider.driver === ProviderDriverKind.make("omp")
+  ) {
+    return (
+      provider.enabled &&
+      provider.installed &&
+      (provider.status === "error" || provider.auth.status === "unknown")
+    );
+  }
+  return false;
+};
 
 const mergeProviderModels = (
   provider: ServerProvider,
@@ -372,6 +386,9 @@ export const mergeProviderSnapshot = (
   if (!previousProvider) {
     return nextProvider;
   }
+  if (shouldRetainSnapshotOnTransientTimeout(previousProvider, nextProvider)) {
+    return previousProvider;
+  }
   const savedAccount = carrySavedAntigravityAccount(previousProvider, nextProvider);
   // "Google account access is not checked yet" describes the probe, not the
   // account; it must not outlive the state it explained.
@@ -385,7 +402,7 @@ export const mergeProviderSnapshot = (
       : previousProvider.workspaceSnapshots !== undefined
         ? { workspaceSnapshots: previousProvider.workspaceSnapshots }
         : {}),
-    ...(shouldRetainMissingOpenCodeMetadata(nextProvider)
+    ...(shouldRetainMissingDiscoveredMetadata(nextProvider)
       ? {
           slashCommands:
             nextProvider.slashCommands.length === 0

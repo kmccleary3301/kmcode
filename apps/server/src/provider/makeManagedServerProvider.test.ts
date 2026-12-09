@@ -928,4 +928,128 @@ describe("makeManagedServerProvider", () => {
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
+
+  it.effect(
+    "retains the last known good snapshot on a transient probe timeout, while still surfacing uninstalls",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const probeCount = yield* Ref.make(0);
+          const healthySnapshot: ServerProvider = {
+            ...refreshedSnapshot,
+            status: "ready",
+            installed: true,
+            version: "19.4.1",
+            message: undefined,
+          };
+          const timedOutSnapshot: ServerProvider = {
+            ...refreshedSnapshot,
+            status: "error",
+            installed: true,
+            version: null,
+            auth: { status: "unknown" },
+            models: [],
+            slashCommands: [],
+            skills: [],
+            message: "Oh My Pi CLI is installed but timed out while running `omp --version`.",
+          };
+          const uninstalledSnapshot: ServerProvider = {
+            ...refreshedSnapshot,
+            status: "error",
+            installed: false,
+            version: null,
+            auth: { status: "unknown" },
+            message: "Oh My Pi CLI (`omp`) is not installed or not on PATH.",
+          };
+          const provider = yield* makeManagedServerProvider<TestSettings>({
+            resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+            getSettings: Effect.succeed({ enabled: true }),
+            streamSettings: Stream.empty,
+            haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+            initialSnapshot: () => Effect.succeed(initialSnapshot),
+            checkProvider: Ref.updateAndGet(probeCount, (count) => count + 1).pipe(
+              Effect.map((count) => {
+                if (count === 1) return healthySnapshot;
+                if (count === 2) return timedOutSnapshot;
+                return uninstalledSnapshot;
+              }),
+            ),
+            refreshInterval: "1 hour",
+          });
+          // Wait for startup probe to land as healthy.
+          yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+          const ready = yield* provider.getSnapshot;
+          assert.strictEqual(ready.status, "ready");
+          assert.strictEqual(ready.version, "19.4.1");
+
+          // Second probe times out under IO stall: keep the last known good snapshot.
+          const afterTimeout = yield* provider.refresh;
+          assert.strictEqual(afterTimeout.status, "ready");
+          assert.strictEqual(afterTimeout.version, "19.4.1");
+          assert.deepStrictEqual(afterTimeout.models, healthySnapshot.models);
+
+          // Third probe reports the binary missing: surface the error immediately.
+          const afterUninstall = yield* provider.refresh;
+          assert.strictEqual(afterUninstall.status, "error");
+          assert.strictEqual(afterUninstall.installed, false);
+        }),
+      ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("surfaces a probe timeout when settings changed", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        interface BinarySettings {
+          readonly enabled: boolean;
+          readonly binaryPath: string;
+        }
+        const settingsQueue = yield* Queue.unbounded<BinarySettings>();
+        const settingsRef = yield* Ref.make<BinarySettings>({
+          enabled: true,
+          binaryPath: "omp",
+        });
+        const healthySnapshot: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "ready",
+          installed: true,
+          version: "19.4.1",
+        };
+        const timedOutSnapshot: ServerProvider = {
+          ...refreshedSnapshot,
+          status: "error",
+          installed: true,
+          version: null,
+          auth: { status: "unknown" },
+          message: "Oh My Pi CLI is installed but timed out while running `broken-omp --version`.",
+        };
+        const provider = yield* makeManagedServerProvider<BinarySettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Ref.get(settingsRef),
+          streamSettings: Stream.fromQueue(settingsQueue),
+          haveSettingsChanged: (previous, next) =>
+            previous.enabled !== next.enabled || previous.binaryPath !== next.binaryPath,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(settingsRef).pipe(
+            Effect.map((current) =>
+              current.binaryPath === "omp" ? healthySnapshot : timedOutSnapshot,
+            ),
+          ),
+          refreshInterval: "1 hour",
+        });
+        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        assert.strictEqual((yield* provider.getSnapshot).status, "ready");
+
+        const nextSettings: BinarySettings = { enabled: true, binaryPath: "broken-omp" };
+        yield* Ref.set(settingsRef, nextSettings);
+        yield* Queue.offer(settingsQueue, nextSettings);
+        const updated = yield* Stream.take(provider.streamChanges, 1).pipe(
+          Stream.runCollect,
+          Effect.map((chunk) => Array.from(chunk)[0]),
+        );
+        assert.isDefined(updated);
+        assert.strictEqual(updated?.status, "error");
+        assert.include(updated?.message ?? "", "timed out");
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
 });

@@ -27,9 +27,10 @@ import {
   decodeThreadHistoryCursor,
   type ThreadHistoryCursorPayload,
   InvalidThreadHistoryCursorError,
-  selectHistoryPageFromCursor,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  OLDER_THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
   OLDER_THREAD_USER_TURN_LIMIT,
-  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+  selectHistoryPageFromCursor,
 } from "../orchestration-v2/threadHistoryPaging.ts";
 import { projectThreadProjectionForWire } from "../orchestration-v2/WireProjection.ts";
 
@@ -149,8 +150,9 @@ const historyRoute = HttpRouter.add(
     const threads = yield* ThreadManagement.ThreadManagementService;
     const snapshot = yield* threads
       .getThreadSnapshotWindow(admitted.threadId, {
-        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        rowLimit: OLDER_THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
         userTurnLimit: OLDER_THREAD_USER_TURN_LIMIT,
+        maxRawTurns: OLDER_THREAD_HISTORY_PAGE_POLICY.maxRawTurns,
         anchorItemId: TurnItemId.make(decodedCursor.si),
         anchorThreadId: ThreadId.make(decodedCursor.st),
       })
@@ -170,6 +172,8 @@ const historyRoute = HttpRouter.add(
             items: snapshot.value.projection.visibleTurnItems,
             cursor,
             snapshotSequence: snapshot.value.snapshotSequence,
+            olderRowsBeforeItems: snapshot.value.hasOlderTimelineRows,
+            prefix: snapshot.value.olderTimelinePrefix,
           }),
         };
       } catch (cause) {
@@ -197,6 +201,7 @@ const historyRoute = HttpRouter.add(
       })),
       nextCursor: page.nextCursor,
       hasMoreHistory: page.hasMoreHistory,
+      ...(page.hasEarlierUserMessage === true ? { hasEarlierUserMessage: true as const } : {}),
       subagents: snapshot.value.projection.subagents,
     }).pipe(Effect.option);
     if (body._tag === "None") return refusal(500, "thread_read_failed");

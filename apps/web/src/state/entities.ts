@@ -3,6 +3,7 @@ import type {
   EnvironmentProject,
   EnvironmentThread,
   EnvironmentThreadShell,
+  EnvironmentThreadStructure,
 } from "@t3tools/client-runtime/state/shell";
 import {
   EMPTY_THREAD_ACTIVITY_STATE,
@@ -41,6 +42,9 @@ const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).p
 );
 const EMPTY_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThread | null>(null).pipe(
   Atom.withLabel("web-thread-projection:empty"),
+);
+const EMPTY_QUIET_THREAD_PROJECTION_ATOM = Atom.make<EnvironmentThreadStructure | null>(null).pipe(
+  Atom.withLabel("web-quiet-thread-projection:empty"),
 );
 const EMPTY_THREAD_STATUS_ATOM = Atom.make<EnvironmentThreadStatus>("empty").pipe(
   Atom.withLabel("web-thread-status:empty"),
@@ -119,6 +123,30 @@ export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | n
 export function useThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
   return useAtomValue(
     ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.threadShellAtom(ref),
+  );
+}
+
+/** Thread shell held through streaming ticks and recorded opens; see quietThreadShellAtom. */
+export function useQuietThreadShell(ref: ScopedThreadRef | null): EnvironmentThreadShell | null {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELL_ATOM : environmentThreadShells.quietThreadShellAtom(ref),
+  );
+}
+
+/** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */
+export function useQuietThreadShells(live = false): ReadonlyArray<EnvironmentThreadShell> {
+  return useAtomValue(
+    live ? environmentThreadShells.threadShellsAtom : environmentThreadShells.quietThreadShellsAtom,
+  );
+}
+
+export function useQuietThreadProjection(
+  ref: ScopedThreadRef | null,
+): EnvironmentThreadStructure | null {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_QUIET_THREAD_PROJECTION_ATOM
+      : environmentThreadDetails.quietThreadAtom(ref),
   );
 }
 

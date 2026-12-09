@@ -111,7 +111,14 @@ const NOOP_OPEN_NATIVE_TERMINAL = (
   _fallback: NonNullable<WorkLogEntry["nativeTerminalFallback"]>,
 ) => {};
 import type { CodexArtifactTemplate } from "@t3tools/client-runtime/codex-artifact-templates";
-import type { ThreadActivityPageRequest } from "@t3tools/client-runtime/state/threads";
+import {
+  INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  transitionThreadHistoryAutoLoad,
+  type ThreadActivityPageRequest,
+  type ThreadHistoryAutoLoadBoundary,
+  type ThreadHistoryAutoLoadState,
+  type ThreadHistoryAutoLoadViewport,
+} from "@t3tools/client-runtime/state/threads";
 import type { TimelineActivityGroup } from "./timelineActivity";
 import {
   type ChatMessage,
@@ -1132,9 +1139,20 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   // A live excerpt stays open EXCERPT_FOLD_DELAY_MS after its step settles, then folds.
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(EMPTY_EXCERPT_FOLD);
+  const rowsProjectionCacheRef = useRef(
+    new WeakMap<
+      ReadonlyArray<TimelineEntry>,
+      {
+        readonly threadKey: string;
+        readonly workspaceRoot: string | undefined;
+        readonly projection: MessagesTimelineRowsProjection;
+      }
+    >(),
+  );
   const rowsProjectionRef = useRef<{
     readonly threadKey: string;
     readonly workspaceRoot: string | undefined;
+    readonly entries: ReadonlyArray<TimelineEntry>;
     readonly projection: MessagesTimelineRowsProjection;
   } | null>(null);
   const pendingApprovalsByRequestId = useMemo(() => {
@@ -1150,6 +1168,26 @@ export const MessagesTimeline = memo(function MessagesTimeline({
   );
   const rawRows = useMemo(() => {
     const previous = rowsProjectionRef.current;
+    if (
+      previous !== null &&
+      previous.threadKey !== listIdentityKey &&
+      previous.entries.length > 0
+    ) {
+      rowsProjectionCacheRef.current.set(previous.entries, {
+        threadKey: previous.threadKey,
+        workspaceRoot: previous.workspaceRoot,
+        projection: previous.projection,
+      });
+    }
+    const restored =
+      previous?.threadKey === listIdentityKey && previous.workspaceRoot === workspaceRoot
+        ? previous.projection
+        : (() => {
+            const cached = rowsProjectionCacheRef.current.get(timelineEntries);
+            return cached?.threadKey === listIdentityKey && cached.workspaceRoot === workspaceRoot
+              ? cached.projection
+              : null;
+          })();
     const projection = deriveMessagesTimelineRowsWithState(
       {
         timelineEntries,
@@ -1160,8 +1198,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         expandedRunIds: paintedExpandedRunIds,
         expandedActivityGroupKeys: paintedExpandedActivityGroupKeys,
         activityGroups,
-        expandedAttemptIds,
-        expandedWorkGroupIds,
+        expandedAttemptIds: paintedExpandedAttemptIds,
+        expandedWorkGroupIds: paintedExpandedWorkGroupIds,
         explicitActivityCache: workGroupViewState.expandedEntries,
         isWorking,
         activityStatus,
@@ -1177,11 +1215,14 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         excerptsKeptOpen,
         layout: transcriptStyle === "terminal" ? "flat" : "grouped",
       },
-      previous?.threadKey === listIdentityKey && previous.workspaceRoot === workspaceRoot
-        ? previous.projection
-        : null,
+      restored,
     );
-    rowsProjectionRef.current = { threadKey: listIdentityKey, workspaceRoot, projection };
+    rowsProjectionRef.current = {
+      threadKey: listIdentityKey,
+      workspaceRoot,
+      entries: timelineEntries,
+      projection,
+    };
     return projection.rows;
   }, [
     rowsProjectionRef,
@@ -1195,8 +1236,8 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     paintedExpandedRunIds,
     paintedExpandedActivityGroupKeys,
     activityGroups,
-    expandedAttemptIds,
-    expandedWorkGroupIds,
+    paintedExpandedAttemptIds,
+    paintedExpandedWorkGroupIds,
     workGroupViewState.expandedEntries,
     isWorking,
     activityStatus,
@@ -1650,6 +1691,58 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     onContentOverflowChange?.(measureContentOverflow());
   }, [cancelContentOverflowFrame, measureContentOverflow, onContentOverflowChange, rows.length]);
 
+  const historyAutoLoadSuppressed =
+    restoringThreadPosition || findActive || citationPositioning || anchoredEndSpace !== undefined;
+  const historyAutoLoadRef = useRef<ThreadHistoryAutoLoadState>(
+    INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
+  );
+  const autoLoadThreadKeyRef = useRef(listIdentityKey);
+  const autoLoadSettleFrameRef = useRef<number | null>(null);
+  const cancelAutoLoadSettleFrame = useCallback(() => {
+    if (autoLoadSettleFrameRef.current !== null) {
+      cancelAnimationFrame(autoLoadSettleFrameRef.current);
+      autoLoadSettleFrameRef.current = null;
+    }
+  }, []);
+  const firstHistoryRow = rows[0];
+  const historyLeadingItemId =
+    firstHistoryRow === undefined
+      ? null
+      : firstHistoryRow.kind === "work" || firstHistoryRow.kind === "work-live"
+        ? (firstHistoryRow.groupedEntries[0]?.id ?? firstHistoryRow.id)
+        : firstHistoryRow.id;
+  const dispatchHistoryAutoLoad = (type: "scroll" | "intent-up" | "sync" | "layout-settled") => {
+    if (historyControls === undefined && historyAutoLoadRef.current.phase === "idle") return;
+    const listState = listRef.current?.getState?.();
+    const scrollNode = listRef.current?.getScrollableNode();
+    if (!listState || !scrollNode || listState.data !== timelineData) return;
+    const viewport: ThreadHistoryAutoLoadViewport = {
+      scrollOffset: scrollNode.scrollTop,
+      viewportSize: scrollNode.clientHeight,
+      contentSize: scrollNode.scrollHeight,
+      timestampMs: performance.now(),
+      suppressed: historyAutoLoadSuppressed,
+    };
+    const boundary: ThreadHistoryAutoLoadBoundary = {
+      hasMoreHistory: historyControls?.hasMoreHistory ?? false,
+      loading: historyControls?.loading ?? false,
+      error: historyControls?.error ?? null,
+      leadingItemId: historyLeadingItemId,
+      gaps: [],
+    };
+    const next = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
+      type,
+      viewport,
+      boundary,
+    });
+    historyAutoLoadRef.current = next.state;
+    if (next.effect?.type === "load" && historyControls && next.effect.target.kind === "top") {
+      historyControls.onLoadEarlier();
+    }
+  };
+  const dispatchHistoryAutoLoadRef = useRef(dispatchHistoryAutoLoad);
+  dispatchHistoryAutoLoadRef.current = dispatchHistoryAutoLoad;
+
   const handleScroll = useCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== timelineData) return;
@@ -1679,6 +1772,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       onIsAtEndChange(isAtEnd);
     }
     reportContentOverflow();
+    dispatchHistoryAutoLoadRef.current("scroll");
     if (!state || minimapItems.length === 0) {
       return;
     }
@@ -1733,10 +1827,58 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     reportContentOverflow,
   ]);
 
+  const handleScrollRef = useRef(handleScroll);
+  handleScrollRef.current = handleScroll;
+  const citationPositioningIdentityRef = useRef<string | null>(null);
+  // Citation positioning suppresses onIsAtEndChange during scroll, and settling emits no further scroll event.
+  useLayoutEffect(() => {
+    if (citationPositioning) {
+      citationPositioningIdentityRef.current = listIdentityKey;
+      return;
+    }
+    const settledSameThread = citationPositioningIdentityRef.current === listIdentityKey;
+    citationPositioningIdentityRef.current = null;
+    if (settledSameThread) handleScrollRef.current();
+  }, [citationPositioning, listIdentityKey]);
+
   useEffect(() => {
     const frame = requestAnimationFrame(handleScroll);
     return () => cancelAnimationFrame(frame);
   }, [handleScroll, rows.length]);
+
+  const historyHasMore = historyControls?.hasMoreHistory ?? false;
+  const historyLoading = historyControls?.loading ?? false;
+  const historyError = historyControls?.error ?? null;
+  useEffect(() => {
+    if (autoLoadThreadKeyRef.current !== listIdentityKey) {
+      autoLoadThreadKeyRef.current = listIdentityKey;
+      cancelAutoLoadSettleFrame();
+      historyAutoLoadRef.current = transitionThreadHistoryAutoLoad(historyAutoLoadRef.current, {
+        type: "reset",
+      }).state;
+    }
+    dispatchHistoryAutoLoadRef.current("sync");
+    if (historyAutoLoadRef.current.phase !== "settling") {
+      cancelAutoLoadSettleFrame();
+      return undefined;
+    }
+    cancelAutoLoadSettleFrame();
+    autoLoadSettleFrameRef.current = requestAnimationFrame(() => {
+      autoLoadSettleFrameRef.current = null;
+      if (historyAutoLoadRef.current.phase === "settling") {
+        dispatchHistoryAutoLoadRef.current("layout-settled");
+      }
+    });
+    return () => cancelAutoLoadSettleFrame();
+  }, [
+    cancelAutoLoadSettleFrame,
+    historyAutoLoadSuppressed,
+    historyError,
+    historyHasMore,
+    historyLeadingItemId,
+    historyLoading,
+    listIdentityKey,
+  ]);
 
   useEffect(() => {
     if (!timelineViewportElement) {
@@ -1973,6 +2115,50 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     [listRef, registerTimeline],
   );
 
+  useEffect(() => {
+    if (!timelineScroller) return;
+    const onWheel = (event: WheelEvent) => {
+      if (event.deltaY < 0 && timelineScroller.scrollTop <= 1) {
+        dispatchHistoryAutoLoadRef.current("intent-up");
+      }
+    };
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (timelineScroller.scrollTop > 1) return;
+      const isUpKey =
+        event.key === "ArrowUp" ||
+        event.key === "PageUp" ||
+        event.key === "Home" ||
+        (event.key === " " && event.shiftKey);
+      if (!isUpKey) return;
+      if (
+        event.target instanceof Element &&
+        event.target.closest(
+          event.key === " "
+            ? "input, textarea, [contenteditable=true], button, a[href], select, summary, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']"
+            : "input, textarea, [contenteditable=true]",
+        )
+      ) {
+        return;
+      }
+      dispatchHistoryAutoLoadRef.current("intent-up");
+    };
+    timelineScroller.addEventListener("wheel", onWheel, { passive: true });
+    timelineScroller.ownerDocument.addEventListener("keydown", onKeyDown);
+    return () => {
+      timelineScroller.removeEventListener("wheel", onWheel);
+      timelineScroller.ownerDocument.removeEventListener("keydown", onKeyDown);
+      cancelAutoLoadSettleFrame();
+    };
+  }, [cancelAutoLoadSettleFrame, timelineScroller]);
+
+  const handleListLoad = useCallback(() => {
+    onCitationListLoad();
+    if (historyAutoLoadRef.current.phase === "settling") {
+      cancelAutoLoadSettleFrame();
+      dispatchHistoryAutoLoadRef.current("layout-settled");
+    }
+  }, [cancelAutoLoadSettleFrame, onCitationListLoad]);
+
   // One owner for the live end (see useEndFollow). LegendList's own
   // maintainScrollAtEnd stays off: it scrolls from a frame callback against
   // its estimated content size, so two writers disagreed for a frame. Keeping
@@ -2073,7 +2259,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
                   // Legend needs a data refresh to mount new pins without a scroll event.
                   dataVersion={readyCitationRequest?.key ?? listIdentityKey}
                   {...(alwaysRender ? { alwaysRender } : {})}
-                  onLoad={onCitationListLoad}
+                  onLoad={handleListLoad}
                   {...(anchoredEndSpace ? { anchoredEndSpace } : {})}
                   contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
                   maintainVisibleContentPosition={
@@ -6273,23 +6459,44 @@ function useStableTimelineRunTimings(
 
 /** Returns a structurally-shared copy of `rows`: for each row whose content
  *  hasn't changed since last call, the previous object reference is reused. */
-function useStableRows(rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] {
-  const prevState = useRef<StableMessagesTimelineRowsState>({
-    byId: new Map<string, MessagesTimelineRow>(),
-    result: [],
-  });
-  const prevIdentity = useRef(identity);
+function createStableRowsProjector() {
+  let currentIdentity = "";
+  let currentSource: MessagesTimelineRow[] | null = null;
+  let currentStable: StableMessagesTimelineRowsState = { byId: new Map(), result: [] };
+  const cachedBySource = new WeakMap<
+    MessagesTimelineRow[],
+    { readonly identity: string; readonly stable: StableMessagesTimelineRowsState }
+  >();
+  return (rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] => {
+    if (currentIdentity === identity && currentSource === rows) {
+      return currentStable.result;
+    }
+    if (currentIdentity !== identity) {
+      if (currentSource && currentSource.length > 0) {
+        cachedBySource.set(currentSource, { identity: currentIdentity, stable: currentStable });
+      }
+      const restored = cachedBySource.get(rows);
+      if (restored && restored.identity === identity) {
+        currentIdentity = identity;
+        currentSource = rows;
+        currentStable = restored.stable;
+        return currentStable.result;
+      }
+    }
+    const stable = computeStableMessagesTimelineRows(
+      rows,
+      currentIdentity === identity ? currentStable : { byId: new Map(), result: [] },
+    );
+    currentIdentity = identity;
+    currentSource = rows;
+    currentStable = stable;
+    return stable.result;
+  };
+}
 
-  return useMemo(() => {
-    const previous =
-      prevIdentity.current === identity
-        ? prevState.current
-        : { byId: new Map<string, MessagesTimelineRow>(), result: [] };
-    prevIdentity.current = identity;
-    const nextState = computeStableMessagesTimelineRows(rows, previous);
-    prevState.current = nextState;
-    return nextState.result;
-  }, [identity, rows]);
+function useStableRows(rows: MessagesTimelineRow[], identity: string): MessagesTimelineRow[] {
+  const [project] = useState(createStableRowsProjector);
+  return project(rows, identity);
 }
 
 // ---------------------------------------------------------------------------

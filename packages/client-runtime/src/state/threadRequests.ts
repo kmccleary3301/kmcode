@@ -9,6 +9,7 @@ import type {
   RuntimeRequestId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import type { ThreadStructureTurnItem } from "./models.ts";
 import type { AtomCommandResult } from "./runtime.ts";
 
 export type ApprovalResponse = AtomCommandResult<unknown, unknown> | undefined;
@@ -151,28 +152,33 @@ export function derivePendingThreadRequests(
 }
 
 /** Older V2 answers were saved on requests without updating their timeline items. */
-export function createQuestionHistoryProjector() {
-  type Rows = OrchestrationV2ThreadProjection["visibleTurnItems"];
+export function createQuestionHistoryProjector<
+  Row extends {
+    readonly item: ThreadStructureTurnItem;
+  } = OrchestrationV2ThreadProjection["visibleTurnItems"][number],
+>() {
+  type Rows = ReadonlyArray<Row>;
   type Requests = OrchestrationV2ThreadProjection["runtimeRequests"];
   let previousRows: Rows | undefined;
   let previousRequests: Requests | undefined;
   let previousResult: Rows | undefined;
-  const cache = new WeakMap<Rows[number], { request: Requests[number]; row: Rows[number] }>();
-  return (
-    projection: Pick<OrchestrationV2ThreadProjection, "visibleTurnItems" | "runtimeRequests">,
-  ): Rows => {
+  const cache = new WeakMap<Row, { request: Requests[number]; row: Row }>();
+  return (projection: {
+    readonly visibleTurnItems: Rows;
+    readonly runtimeRequests: Requests;
+  }): Rows => {
     const { visibleTurnItems: rows, runtimeRequests: requests } = projection;
     if (rows === previousRows && requests === previousRequests && previousResult)
       return previousResult;
     const byId = new Map(requests.map((request) => [request.id, request]));
-    let result: Rows[number][] | undefined;
+    let result: Row[] | undefined;
     for (const [index, row] of rows.entries()) {
       const item = row.item;
       const request =
         item.type === "user_input_request" && !item.questionAnswer
           ? byId.get(item.requestId)
           : undefined;
-      let next = row;
+      let next: Row = row;
       if (
         item.type === "user_input_request" &&
         request?.status === "resolved" &&

@@ -5,10 +5,16 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+type ErrorTurnItem = Extract<OrchestrationV2TurnItem, { type: "error" }>;
+/** Only error items are read, so callers may pass items stripped of other fields. */
+type FailureScanTurnItem =
+  | ErrorTurnItem
+  | { readonly type: Exclude<OrchestrationV2TurnItem["type"], "error"> };
+
 /** Only a failed root turn of the current run owns the thread's failure state. */
 export function latestRootProviderFailure(
   run: OrchestrationV2Run | null,
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
 ): OrchestrationV2ProviderFailure | null {
   if (run?.status !== "failed") return null;
   let latest: Extract<OrchestrationV2TurnItem, { type: "error" }> | null = null;
@@ -84,7 +90,7 @@ export function runRanAfter(
  */
 export function usageLimitBlockedRun(
   runs: ReadonlyArray<OrchestrationV2Run>,
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const executed = latestExecutedRun(runs);
@@ -100,7 +106,7 @@ export function usageLimitBlockedRun(
  */
 export function usageLimitRunPresentedAsLatest(
   runs: ReadonlyArray<OrchestrationV2Run>,
-  turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
+  turnItems: ReadonlyArray<FailureScanTurnItem>,
   sessionError: string | null,
 ): OrchestrationV2Run | null {
   const blocked = usageLimitBlockedRun(runs, turnItems, sessionError);

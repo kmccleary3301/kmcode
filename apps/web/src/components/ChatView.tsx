@@ -90,6 +90,7 @@ import {
   resolveProjectProviderInstanceEnabled,
   RuntimeMode,
   TerminalOpenInput,
+  type OrchestrationV2ProjectedTurnItem,
   type WorktreeSetupSnapshot,
 } from "@t3tools/contracts";
 import { type EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
@@ -155,11 +156,6 @@ import {
   resolveProjectScripts,
 } from "@t3tools/shared/projectScripts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
-import { derivePendingBackgroundWork } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-import {
-  latestUnheldRun,
-  usageLimitRunPresentedAsLatest,
-} from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { sourceControlRepositorySelector } from "@t3tools/shared/sourceControl";
 import { truncate } from "@t3tools/shared/String";
@@ -190,6 +186,7 @@ import { useShallow } from "zustand/react/shallow";
 import {
   isAtomCommandInterrupted,
   mapAtomCommandResult,
+  runAtomCommand,
   settlePromise,
   squashAtomCommandFailure,
   type AtomCommandResult,
@@ -200,6 +197,7 @@ import { isElectron } from "../env";
 import { readLocalApi } from "../localApi";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { useActiveThreadRef } from "../hooks/useActiveThreadRef";
+import { useIncrementalTimelineEntries } from "../hooks/useIncrementalTimelineEntries";
 import { AgentsPanel, type SubagentTurnItem } from "./AgentsPanel";
 import {
   type ComposerSubmissionIntent,
@@ -210,10 +208,10 @@ import {
   derivePendingApprovals,
   derivePendingUserInputs,
   derivePhase,
-  deriveTimelineEntriesFromVisibleTurnItemsWithState,
+  deriveTimelineEntriesFromVisibleTurnItems,
+  type TimelineEntry,
   type WorkLogEntry,
   selectHandoffImageResources,
-  type TimelineEntriesProjection,
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestProposedPlan,
@@ -438,7 +436,11 @@ import {
   serverEnvironment,
 } from "../state/server";
 import { terminalEnvironment } from "../state/terminal";
-import { reviveDeletedThreadDetail, threadEnvironment } from "../state/threads";
+import {
+  environmentThreadDetails,
+  reviveDeletedThreadDetail,
+  threadEnvironment,
+} from "../state/threads";
 import { orchestrationEnvironment } from "../state/orchestration";
 import { workspacePreparationRetryRunIds } from "@t3tools/client-runtime/state/turn-item-presentation";
 import { resolveProviderSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
@@ -463,6 +465,10 @@ import {
 } from "../state/entities";
 import { environmentShell } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import {
+  buildComposerPromptHistoryEntries,
+  type ComposerPromptHistory,
+} from "./chat/composerPromptHistory";
 import { createPageScrollController, type PageScrollKey } from "./chat/pageScrollController";
 import { isTimelineScrollTarget } from "./chat/timelineScrollTarget";
 import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -565,6 +571,7 @@ import {
   collectUserMessageBlobPreviewUrls,
   createLocalDispatchSnapshot,
   deriveCommittedServerUserMessageIds,
+  deriveThreadPendingBackgroundTasks,
   shouldAcknowledgeComposerModelSelectionOverride,
   snapshotPendingComposerModelSelectionOverride,
   deriveComposerSendState,
@@ -772,6 +779,21 @@ const TYPE_TO_FOCUS_EDITABLE_SELECTOR = [
   '[contenteditable="true"]',
   '[contenteditable="plaintext-only"]',
   '[role="textbox"]',
+].join(",");
+// Controls where Space / Shift+Space activates the widget instead of scrolling the viewport.
+const SPACE_ACTIVATED_SELECTOR = [
+  "button",
+  "summary",
+  "audio[controls]",
+  "video[controls]",
+  '[role="application"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="switch"]',
+  '[role="tab"]',
 ].join(",");
 const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   "button",
@@ -1634,6 +1656,51 @@ function releaseChatTimelineAnchor<T extends { readonly messageId: MessageId | n
 /** Runs with a workspace preparation retry in flight, across ChatView instances. */
 const retryingWorkspacePreparationRunIds = new Set<RunId>();
 
+function createPromptHistoryReader(input: {
+  readonly threadRef: ScopedThreadRef | null;
+  readonly entries: ReadonlyArray<TimelineEntry>;
+  readonly renderedRows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
+}) {
+  const { threadRef, entries, renderedRows } = input;
+  return (): ComposerPromptHistory => {
+    const history =
+      threadRef && appAtomRegistry.get(environmentThreadDetails.historyAtom(threadRef));
+    const rows =
+      threadRef && appAtomRegistry.get(environmentThreadDetails.visibleTurnItemsAtom(threadRef));
+    // A completed page can reach the store before React commits its timeline entries.
+    const currentEntries =
+      rows === null || rows === renderedRows
+        ? entries
+        : deriveTimelineEntriesFromVisibleTurnItems({
+            visibleTurnItems: rows,
+            optimisticMessages: [],
+          });
+    const cursor = history?.hasMoreHistory ? history.historyCursor : null;
+    return {
+      entries: buildComposerPromptHistoryEntries(
+        currentEntries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
+      ),
+      earlier:
+        threadRef && cursor !== null
+          ? {
+              cursor,
+              load: async () => {
+                await runAtomCommand(
+                  appAtomRegistry,
+                  threadEnvironment.loadEarlierHistory,
+                  {
+                    environmentId: threadRef.environmentId,
+                    input: { threadId: threadRef.threadId },
+                  },
+                  { reportFailure: false },
+                );
+              },
+            }
+          : null,
+    };
+  };
+}
+
 export default function ChatView(props: ChatViewProps) {
   const {
     environmentId,
@@ -2021,7 +2088,9 @@ export default function ChatView(props: ChatViewProps) {
     },
     [composerRef],
   );
-  const [showScrollToBottom, setShowScrollToBottom] = useState(false);
+  const [showScrollToBottom, setShowScrollToBottom] = useState(
+    () => readTimelinePosition(routeThreadKey)?.atEnd === false,
+  );
   const [isWorkspaceFileDragActive, setIsWorkspaceFileDragActive] = useState(false);
   const [expandedImage, setExpandedImage] = useState<ExpandedImagePreview | null>(null);
   useEffect(() => {
@@ -2138,7 +2207,7 @@ export default function ChatView(props: ChatViewProps) {
   // False while a status bar stands in for the composer (a native subagent).
   const composerMountedRef = useRef(true);
   const [scrollToEndClearance, setScrollToEndClearance] = useState(0);
-  const isAtEndRef = useRef(true);
+  const isAtEndRef = useRef(readTimelinePosition(routeThreadKey)?.atEnd !== false);
   const isTimelineAtLogicalEnd = useCallback(
     () => resolveTimelineIsAtEnd(legendListRef.current?.getState()) ?? isAtEndRef.current,
     [],
@@ -3883,31 +3952,10 @@ export default function ChatView(props: ChatViewProps) {
       ),
     [activeThreadLiveTokenUsage, serverVisibleTurnItems, serverProjection],
   );
-  const pendingBackgroundTasks = useMemo(() => {
-    if (serverProjection === null || serverProjection === undefined) {
-      return [];
-    }
-    const sessionError =
-      serverProjection.providerSessions.findLast(
-        (session) => session.providerInstanceId === serverProjection.thread.providerInstanceId,
-      )?.lastError ?? null;
-    const latestRun =
-      usageLimitRunPresentedAsLatest(
-        serverProjection.runs,
-        serverProjection.turnItems,
-        sessionError,
-      ) ?? latestUnheldRun(serverProjection.runs);
-    return [
-      ...derivePendingBackgroundWork({
-        latestRun,
-        providerThreads: serverProjection.providerThreads,
-        turnItems: serverProjection.turnItems,
-        activeProviderThreadId: serverProjection.thread.activeProviderThreadId,
-        runs: serverProjection.runs,
-        pullRequests: serverProjection.thread.pullRequests,
-      }),
-    ];
-  }, [serverProjection]);
+  const pendingBackgroundTasks = useMemo(
+    () => deriveThreadPendingBackgroundTasks(serverProjection ?? null, activeThreadShell),
+    [activeThreadShell, serverProjection],
+  );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -4160,38 +4208,24 @@ export default function ChatView(props: ChatViewProps) {
       ),
     [feedbackSubmissions],
   );
-  const timelineProjectionRef = useRef<{
-    readonly threadKey: string | null;
-    readonly projection: TimelineEntriesProjection;
-  } | null>(null);
-  const serverTimelineEntries = useMemo(() => {
-    const previous = timelineProjectionRef.current;
-    const projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
-      {
-        visibleTurnItems: activityVisibleTurnItems,
-        optimisticMessages: optimisticUserMessages,
-        anchoredMessages: anchoredTimelineMessages,
-        attachmentUrlById: timelineAttachmentUrlById,
-        ...(serverProjection === null
-          ? {}
-          : {
-              attempts: serverProjection.attempts,
-              nodes: serverProjection.nodes,
-              plans: serverProjection.plans,
-            }),
-      },
-      previous?.threadKey === activeThreadKey ? previous.projection : null,
-    );
-    timelineProjectionRef.current = { threadKey: activeThreadKey, projection };
-    return projection.entries;
-  }, [
+  const rememberedServerTimeline = peekRememberedThreadTimeline<TimelineEntry[]>(activeThreadKey);
+  const serverTimelineEntries = useIncrementalTimelineEntries(
     activeThreadKey,
-    anchoredTimelineMessages,
-    optimisticUserMessages,
-    activityVisibleTurnItems,
-    serverProjection,
-    timelineAttachmentUrlById,
-  ]);
+    {
+      visibleTurnItems: activityVisibleTurnItems,
+      optimisticMessages: optimisticUserMessages,
+      anchoredMessages: anchoredTimelineMessages,
+      attachmentUrlById: timelineAttachmentUrlById,
+      ...(serverProjection === null
+        ? {}
+        : {
+            attempts: serverProjection.attempts,
+            nodes: serverProjection.nodes,
+            plans: serverProjection.plans,
+          }),
+    },
+    rememberedServerTimeline,
+  );
   const draftTimelineEntries = useMemo(
     () =>
       optimisticUserMessages.map(
@@ -4206,6 +4240,15 @@ export default function ChatView(props: ChatViewProps) {
     [optimisticUserMessages],
   );
   const timelineEntries = isServerThread ? serverTimelineEntries : draftTimelineEntries;
+  const readPromptHistory = useMemo(
+    () =>
+      createPromptHistoryReader({
+        threadRef: isServerThread ? routeThreadDetailRef : null,
+        entries: timelineEntries,
+        renderedRows: serverVisibleTurnItems,
+      }),
+    [isServerThread, routeThreadDetailRef, serverVisibleTurnItems, timelineEntries],
+  );
   const timelineMessages = useMemo(
     () => timelineEntries.flatMap((entry) => (entry.kind === "message" ? [entry.message] : [])),
     [timelineEntries],
@@ -4214,7 +4257,7 @@ export default function ChatView(props: ChatViewProps) {
     loading: timelineEntries.length === 0 && threadSyncPhase !== null,
     activeThreadKey,
     nextEntries: timelineEntries,
-    rememberedForActive: peekRememberedThreadTimeline<typeof timelineEntries>(activeThreadKey),
+    rememberedForActive: rememberedServerTimeline,
   });
   const displayedTimelineKey = displayedTimeline.displayThreadKey ?? routeThreadKey;
   const paintOnlyDisplayedTimeline = isPaintOnlyThreadTimeline(
@@ -6852,11 +6895,15 @@ export default function ChatView(props: ChatViewProps) {
     new Debouncer(() => setShowScrollToBottom(true), { wait: 150 }),
   );
   const timelineScrollIntentRef = useRef<"toward-end" | "away-from-end" | null>(null);
-  const timelineScrollModeRef = useRef<TimelineScrollMode>("following-end");
+  const timelineScrollModeRef = useRef<TimelineScrollMode>(
+    readTimelinePosition(routeThreadKey)?.atEnd === false ? "free-scrolling" : "following-end",
+  );
   // State mirror of the follow mode refs. LegendList's maintainScrollAtEnd
   // re-pins on its own (independent of the refs), so the timeline needs a
   // render-visible flag to switch it off once the user scrolls away.
-  const [timelineLiveFollowEnabled, setTimelineLiveFollowEnabled] = useState(true);
+  const [timelineLiveFollowEnabled, setTimelineLiveFollowEnabled] = useState(
+    () => readTimelinePosition(routeThreadKey)?.atEnd !== false,
+  );
   const pendingTimelineAnchorRef = useRef<MessageId | null>(null);
   const positionedTimelineAnchorRef = useRef<MessageId | null>(null);
   const settledTimelineAnchorRef = useRef<MessageId | null>(null);
@@ -6864,7 +6911,9 @@ export default function ChatView(props: ChatViewProps) {
   const observedTimelineActivityRef = useRef<TimelineRunObservation | null>(null);
   const anchorUserScrollGenerationRef = useRef(0);
   const cancelPositionRestoreRef = useRef<(() => void) | null>(null);
-  const liveFollowUserScrollGenerationRef = useRef<number | null>(0);
+  const liveFollowUserScrollGenerationRef = useRef<number | null>(
+    readTimelinePosition(routeThreadKey)?.atEnd === false ? null : 0,
+  );
   const pendingAnchorScrollRestoreRef = useRef<{
     readonly messageId: MessageId;
     readonly offset: number;
@@ -7074,12 +7123,31 @@ export default function ChatView(props: ChatViewProps) {
             handleManualNavigation();
           }
         };
+        // A text selection dragged past the viewport's edge scrolls it with no wheel, key or touch
+        // event, so that scroll counts while the mouse button that started the selection is held.
+        let mouseHeld = false;
+        const releaseMouse = () => {
+          mouseHeld = false;
+        };
+        const handleSelectionScroll = () => {
+          if (!mouseHeld) return;
+          const selection = document.getSelection();
+          if (
+            selection !== null &&
+            !selection.isCollapsed &&
+            scrollNode.contains(selection.anchorNode) &&
+            viewportIsAwayFromEnd()
+          ) {
+            handleManualNavigation();
+          }
+        };
         // Scrollbar drags produce no wheel/touch events; they are the only
         // pointerdowns whose target is the scroll node itself rather than a
         // message row. Content clicks break follow only away from the end
         // (reading or selecting up there must hold position); clicking near
         // the live edge keeps following.
         const handlePointerDown = (event: PointerEvent) => {
+          mouseHeld = event.button === 0 && event.pointerType === "mouse";
           if (event.target === scrollNode) {
             const scrollbarHit =
               scrollNode.getBoundingClientRect().right - event.clientX <=
@@ -7093,11 +7161,12 @@ export default function ChatView(props: ChatViewProps) {
             handleManualNavigation();
           }
         };
-        // Keyboard scrolling (PageUp/Home/ArrowUp) bypasses wheel and
+        // Keyboard scrolling (PageUp/Home/ArrowUp/Shift+Space) bypasses wheel and
         // pointer events entirely; without this the timeline yanks back to
         // the end on the next stream chunk. Clicking message text can leave
         // DOM focus on body, so these keys must also be heard at document.
         const handleKeyDown = (event: KeyboardEvent) => {
+          const shiftSpace = event.key === " " && event.shiftKey;
           if (
             !(event.target instanceof Node) ||
             (!scrollNode.contains(event.target) &&
@@ -7108,44 +7177,39 @@ export default function ChatView(props: ChatViewProps) {
             event.altKey ||
             event.ctrlKey ||
             event.metaKey ||
-            event.shiftKey ||
+            (event.shiftKey && !shiftSpace) ||
             eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
+            (event.key === " " && eventPathContainsSelector(event, SPACE_ACTIVATED_SELECTOR)) ||
             document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
           ) {
             return;
           }
-          if (!["PageUp", "Home", "ArrowUp", "PageDown", "End", "ArrowDown"].includes(event.key))
+          if (
+            !["PageUp", "Home", "ArrowUp", "PageDown", "End", "ArrowDown", " "].includes(event.key)
+          )
             return;
-          const scrollDirection = ["PageUp", "Home", "ArrowUp"].includes(event.key) ? -1 : 1;
+          const scrollDirection =
+            ["PageUp", "Home", "ArrowUp"].includes(event.key) || shiftSpace ? -1 : 1;
           if (
             scrollNode.contains(event.target) &&
             !isTimelineScrollTarget(event.target, scrollNode, scrollDirection)
           )
             return;
-          switch (event.key) {
-            case "PageUp":
-            case "Home":
-            case "ArrowUp":
-              timelineScrollIntentRef.current = "away-from-end";
-              if (contentScrollsUp()) {
-                handleManualNavigation();
-                composerRef.current?.collapseForTimelineScrollKey(event.key);
-              }
-              break;
-            case "PageDown":
-            case "End":
-            case "ArrowDown":
-              timelineScrollIntentRef.current = "toward-end";
-              if (viewportIsAwayFromEnd()) {
-                handleManualNavigation();
-              }
+          if (scrollDirection === -1) {
+            timelineScrollIntentRef.current = "away-from-end";
+            if (contentScrollsUp()) {
+              handleManualNavigation();
               composerRef.current?.collapseForTimelineScrollKey(event.key);
-              if (isTimelineAtLogicalEnd()) {
-                composerRef.current?.restoreAfterTimelineReachedEnd();
-              }
-              break;
-            default:
-              break;
+            }
+          } else {
+            timelineScrollIntentRef.current = "toward-end";
+            if (viewportIsAwayFromEnd()) {
+              handleManualNavigation();
+            }
+            composerRef.current?.collapseForTimelineScrollKey(event.key);
+            if (isTimelineAtLogicalEnd()) {
+              composerRef.current?.restoreAfterTimelineReachedEnd();
+            }
           }
         };
         scrollNode.addEventListener("wheel", handleWheel, {
@@ -7157,11 +7221,19 @@ export default function ChatView(props: ChatViewProps) {
         scrollNode.addEventListener("pointerdown", handlePointerDown, {
           passive: true,
         });
+        scrollNode.addEventListener("scroll", handleSelectionScroll, {
+          passive: true,
+        });
+        window.addEventListener("pointerup", releaseMouse, true);
+        window.addEventListener("pointercancel", releaseMouse, true);
         document.addEventListener("keydown", handleKeyDown);
         removeListeners = () => {
           scrollNode.removeEventListener("wheel", handleWheel);
           scrollNode.removeEventListener("touchmove", handleTouchMove);
           scrollNode.removeEventListener("pointerdown", handlePointerDown);
+          scrollNode.removeEventListener("scroll", handleSelectionScroll);
+          window.removeEventListener("pointerup", releaseMouse, true);
+          window.removeEventListener("pointercancel", releaseMouse, true);
           document.removeEventListener("keydown", handleKeyDown);
         };
       });
@@ -7345,12 +7417,10 @@ export default function ChatView(props: ChatViewProps) {
 
   useEffect(() => {
     if (!activeThread?.id || terminalUiState.terminalOpen) return;
-    const frame = window.requestAnimationFrame(() => {
-      focusComposer();
-    });
-    return () => {
-      window.cancelAnimationFrame(frame);
-    };
+    // Keep focus on a sidebar rename input or the draft project picker trigger.
+    const active = document.activeElement;
+    if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
+    focusComposer();
   }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
 
   // Tabbing back into the app lands focus wherever it last was, often the right panel or the
@@ -12375,7 +12445,7 @@ export default function ChatView(props: ChatViewProps) {
                               activeThreadEnvironmentId={activeThread?.environmentId}
                               activeThread={activeThread}
                               activeThreadShell={activeThreadShell}
-                              promptHistoryMessages={timelineMessages}
+                              readPromptHistory={readPromptHistory}
                               isServerThread={isServerThread}
                               isLocalDraftThread={isLocalDraftThread}
                               forceExpandedOnMobile={

@@ -1,12 +1,43 @@
-import {
+import type {
+  OrchestrationProjectShell,
+  OrchestrationV2ShellSnapshot,
+  OrchestrationV2ShellStreamItem,
   OrchestrationV2ThreadShell,
-  type OrchestrationProjectShell,
-  type OrchestrationV2ShellSnapshot,
-  type OrchestrationV2ShellStreamItem,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
-const sameThreadShell = Schema.toEquivalence(OrchestrationV2ThreadShell);
+import { sameData } from "./sameData.ts";
+
+export function sameThreadPullRequests(
+  left: OrchestrationV2ThreadShell["pullRequests"],
+  right: OrchestrationV2ThreadShell["pullRequests"],
+): boolean {
+  return left === right || sameData(left, right);
+}
+
+/**
+ * Reuses prior thread shell objects across snapshots when their wire content is unchanged,
+ * keeping prior pull requests when a deferred snapshot omits them.
+ */
+export function reuseUnchangedThreadShells(
+  previous: OrchestrationV2ShellSnapshot | null,
+  next: OrchestrationV2ShellSnapshot,
+): OrchestrationV2ShellSnapshot {
+  if (previous === null || previous.threads.length === 0) return next;
+  const previousById = new Map(previous.threads.map((thread) => [thread.id, thread] as const));
+  let changed = false;
+  const threads = next.threads.map((thread) => {
+    const prior = previousById.get(thread.id);
+    if (prior === undefined) return thread;
+    const candidate =
+      thread.pullRequests === undefined && prior.pullRequests !== undefined
+        ? { ...thread, pullRequests: prior.pullRequests }
+        : thread;
+    const retained = sameData(prior, candidate) ? prior : candidate;
+    if (retained !== thread) changed = true;
+    return retained;
+  });
+  return changed ? { ...next, threads } : next;
+}
 
 function upsertById<T extends { readonly id: unknown }>(
   items: ReadonlyArray<T>,
@@ -65,35 +96,40 @@ export function mergeShellSnapshotProjects(
 
   if (isEnrichment) {
     const nextById = new Map(next.projects.map((project) => [project.id, project] as const));
-    return {
-      ...previous,
-      projects: previous.projects.map((project) => {
-        const candidate = nextById.get(project.id);
-        if (candidate === undefined || candidate.workspaceRoot !== project.workspaceRoot) {
+    const projects = previous.projects.map((project) => {
+      const candidate = nextById.get(project.id);
+      if (candidate === undefined || candidate.workspaceRoot !== project.workspaceRoot) {
+        return project;
+      }
+      if (resolvedRootSet?.has(project.workspaceRoot) === true) {
+        // Refreshes re-resolve every root; an unchanged identity keeps the project's identity
+        // so every subscriber (each pull request row, the sidebar) skips re-rendering.
+        if (sameData(project.repositoryIdentity, candidate.repositoryIdentity)) {
           return project;
         }
-        if (resolvedRootSet?.has(project.workspaceRoot) === true) {
-          return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-        }
-        if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
-          return { ...project, repositoryIdentity: candidate.repositoryIdentity };
-        }
-        return project;
-      }),
-    };
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+      }
+      if (project.repositoryIdentity == null && candidate.repositoryIdentity != null) {
+        return { ...project, repositoryIdentity: candidate.repositoryIdentity };
+      }
+      return project;
+    });
+    return projects.every((project, index) => project === previous.projects[index])
+      ? previous
+      : { ...previous, projects };
   }
 
   const previousById = new Map(previous.projects.map((project) => [project.id, project] as const));
-  return {
-    ...next,
-    projects: next.projects.map((project) => {
-      const prior = previousById.get(project.id);
-      if (resolvedRootSet?.has(project.workspaceRoot) === true) {
-        return project;
-      }
-      return retainRepositoryIdentity(prior, project);
-    }),
-  };
+  // Project atoms and shell persistence compare by reference, so unchanged projects keep their objects.
+  const projects = next.projects.map((project) => {
+    const prior = previousById.get(project.id);
+    const merged = retainRepositoryIdentity(prior, project);
+    return prior !== undefined && sameData(prior, merged) ? prior : merged;
+  });
+  const unchanged =
+    projects.length === previous.projects.length &&
+    projects.every((project, index) => project === previous.projects[index]);
+  return { ...next, projects: unchanged ? previous.projects : projects };
 }
 
 /** Applies one committed V2 shell delta while preserving active/archive exclusivity. */
@@ -114,6 +150,9 @@ export function applyShellStreamEvent(
       // grouping does not split until a full snapshot refresh arrives.
       const previous = snapshot.projects.find((project) => project.id === event.project.id);
       const project = retainRepositoryIdentity(previous, event.project);
+      if (previous !== undefined && sameData(previous, project)) {
+        return { ...snapshot, snapshotSequence: event.sequence };
+      }
       return {
         ...snapshot,
         projects: upsertById(snapshot.projects, project),
@@ -133,7 +172,7 @@ export function applyShellStreamEvent(
         event.location === "active"
           ? snapshot.threads.find((thread) => thread.id === event.thread.id)
           : undefined;
-      if (existing !== undefined && sameThreadShell(existing, event.thread)) {
+      if (existing !== undefined && sameData(existing, event.thread)) {
         return { ...snapshot, snapshotSequence: event.sequence };
       }
       const withoutThread = (threads: OrchestrationV2ShellSnapshot["threads"]) =>

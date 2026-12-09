@@ -219,8 +219,17 @@ export function mcpAppFromToolItem(item: {
   readonly toolName: string | null | undefined;
   readonly output?: unknown;
 }): McpAppReference | undefined {
+  // Valid MCP app tool names always carry a server qualifier (`server.tool` or `mcp__server__tool`).
+  const toolName = item.toolName;
+  if (
+    item.output == null ||
+    !toolName ||
+    (!toolName.includes(".") && !toolName.startsWith("mcp__"))
+  ) {
+    return undefined;
+  }
   const app = compactDynamicToolOutput(item.output)?.[MCP_APP_OUTPUT_KEY];
-  return app !== undefined && item.toolName === `${app.server}.${app.tool}` ? app : undefined;
+  return app !== undefined && toolName === `${app.server}.${app.tool}` ? app : undefined;
 }
 
 /** Some providers report completion even when command output describes a failure. */

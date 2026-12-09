@@ -21,6 +21,8 @@ import {
   projectedRowEncodedBytes,
   selectHistoryPageFromCursor,
   selectRecentTimelineWindow,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
+  OLDER_THREAD_USER_TURN_LIMIT,
   THREAD_HISTORY_CURSOR_MAX_LENGTH,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
@@ -698,5 +700,119 @@ describe("threadHistoryPaging", () => {
       detailInTurnItem: true,
     });
     expect(bounded.payloadBudgetExceeded).toBe(false);
+  });
+
+  it("doubles earlier-page turn limits and flags hasEarlierUserMessage across work-only and steered pages", () => {
+    expect(OLDER_THREAD_USER_TURN_LIMIT).toBe(40);
+    expect(OLDER_THREAD_HISTORY_PAGE_POLICY.maxUserTurns).toBe(40);
+    expect(OLDER_THREAD_HISTORY_PAGE_POLICY.maxItems).toBe(150);
+
+    const makeUserMessage = (
+      index: number,
+      createdBy: "user" | "agent",
+      inputIntent: "turn_start" | "steer",
+    ): OrchestrationV2ProjectedTurnItem => {
+      const id = TurnItemId.make(`item-${index}`);
+      return {
+        position: index,
+        visibility: "local",
+        sourceThreadId: THREAD,
+        sourceItemId: id,
+        item: {
+          id,
+          type: "user_message",
+          threadId: THREAD,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          status: "completed",
+          title: null,
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+          createdBy,
+          creationSource: "web",
+          inputIntent,
+          messageId: MessageId.make(`msg-${index}`),
+          text: `Message ${index}`,
+          attachments: [],
+        },
+      };
+    };
+
+    const items: OrchestrationV2ProjectedTurnItem[] = [
+      makeUserMessage(0, "user", "turn_start"),
+      makeRow(1),
+      makeUserMessage(2, "user", "steer"),
+      makeRow(3),
+      makeRow(4),
+    ];
+    const cursorAt4 = encodeThreadHistoryCursor({
+      snapshotSequence: 1,
+      sourceThreadId: THREAD,
+      sourceItemId: items[4]!.sourceItemId,
+      position: 4,
+    });
+    // Work-only page with an earlier human steer/turn sets hasEarlierUserMessage.
+    const workPage = selectHistoryPageFromCursor({
+      items,
+      cursor: cursorAt4,
+      snapshotSequence: 1,
+      policy: { maxItems: 1, maxEncodedBytes: 1_048_576 },
+    });
+    expect(workPage.hasEarlierUserMessage).toBe(true);
+
+    // Page containing a human steer with an earlier human turn still sets hasEarlierUserMessage.
+    const steerPage = selectHistoryPageFromCursor({
+      items,
+      cursor: workPage.nextCursor!,
+      snapshotSequence: 1,
+      policy: { maxItems: 1, maxEncodedBytes: 1_048_576 },
+    });
+    expect(steerPage.items[0]?.sourceItemId).toBe("item-2");
+    expect(steerPage.hasEarlierUserMessage).toBe(true);
+
+    // Lone human steer with only an earlier agent turn does NOT set hasEarlierUserMessage.
+    const agentOnlyItems: OrchestrationV2ProjectedTurnItem[] = [
+      makeUserMessage(0, "agent", "turn_start"),
+      makeRow(1),
+      makeUserMessage(2, "user", "steer"),
+      makeRow(3),
+    ];
+    const cursorAt3 = encodeThreadHistoryCursor({
+      snapshotSequence: 1,
+      sourceThreadId: THREAD,
+      sourceItemId: agentOnlyItems[3]!.sourceItemId,
+      position: 3,
+    });
+    const loneSteerPage = selectHistoryPageFromCursor({
+      items: agentOnlyItems,
+      cursor: cursorAt3,
+      snapshotSequence: 1,
+      policy: { maxItems: 1, maxEncodedBytes: 1_048_576 },
+    });
+    expect(loneSteerPage.items[0]?.sourceItemId).toBe("item-2");
+    expect(loneSteerPage.hasEarlierUserMessage).toBeUndefined();
+
+    // Prefix metadata propagates hasEarlierUserMessage when older rows were omitted from the window.
+    const prefixPage = selectHistoryPageFromCursor({
+      items: [makeRow(10), makeRow(11)],
+      cursor: encodeThreadHistoryCursor({
+        snapshotSequence: 1,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make("item-11"),
+        position: 1,
+      }),
+      snapshotSequence: 1,
+      olderRowsBeforeItems: true,
+      prefix: { hasUserTurn: false, hasHumanUserMessage: true },
+      policy: { maxItems: 1, maxEncodedBytes: 1_048_576 },
+    });
+    expect(prefixPage.hasMoreHistory).toBe(true);
+    expect(prefixPage.hasEarlierUserMessage).toBe(true);
   });
 });

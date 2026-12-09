@@ -243,8 +243,8 @@ export function useEndFollow({
     scroller.addEventListener("wheel", onIntent, { passive: true });
     scroller.addEventListener("touchmove", onIntent, { passive: true });
     scroller.addEventListener("pointerdown", onPointerDown, { passive: true });
-    doc.addEventListener("pointerup", onPointerUp);
-    doc.addEventListener("pointercancel", onPointerUp);
+    window.addEventListener("pointerup", onPointerUp, true);
+    window.addEventListener("pointercancel", onPointerUp, true);
     doc.addEventListener("keydown", onKeyIntent);
     scheduleRef.current = schedule;
     return () => {
@@ -257,8 +257,8 @@ export function useEndFollow({
       scroller.removeEventListener("wheel", onIntent);
       scroller.removeEventListener("touchmove", onIntent);
       scroller.removeEventListener("pointerdown", onPointerDown);
-      doc.removeEventListener("pointerup", onPointerUp);
-      doc.removeEventListener("pointercancel", onPointerUp);
+      window.removeEventListener("pointerup", onPointerUp, true);
+      window.removeEventListener("pointercancel", onPointerUp, true);
       doc.removeEventListener("keydown", onKeyIntent);
     };
   }, [scroller, footer]);

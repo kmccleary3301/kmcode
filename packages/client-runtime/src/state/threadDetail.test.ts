@@ -1,3 +1,4 @@
+import * as DateTime from "effect/DateTime";
 import {
   EnvironmentId,
   NodeId,
@@ -17,7 +18,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { v2Projection, v2Now } from "./orchestrationV2TestFixtures.ts";
 import { EMPTY_THREAD_HISTORY_META } from "./threadHistoryMerge.ts";
 import { EMPTY_THREAD_ACTIVITY_STATE } from "./threadActivityMerge.ts";
-import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
+import { createEnvironmentThreadDetailAtoms, sameThreadStructure } from "./threadDetail.ts";
 import type { EnvironmentThreadState } from "./threads.ts";
 
 const ref: ScopedThreadRef = {
@@ -330,4 +331,101 @@ it("keeps worktree and pending requests stable during output updates, then refle
   expect(registry.get(details.worktreePathAtom(ref))).toBe("/workspace/moved");
   dispose();
   registry.dispose();
+});
+
+it("keeps quiet thread structure stable through streamed text, visit marks, and recorded opens", () => {
+  const later = DateTime.add(v2Now, { seconds: 5 });
+  const assistantItem: Extract<
+    OrchestrationV2ThreadProjection["turnItems"][number],
+    { readonly type: "assistant_message" }
+  > = {
+    id: TurnItemId.make("assistant-stream"),
+    threadId: v2Projection.thread.id,
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "running",
+    title: null,
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+    type: "assistant_message",
+    messageId: MessageId.make("assistant-stream-msg"),
+    text: "hel",
+    streaming: true,
+  };
+  const withAssistant = (
+    item: typeof assistantItem,
+    threadPatch: Partial<OrchestrationV2ThreadProjection["thread"]> = {},
+  ): OrchestrationV2ThreadProjection => ({
+    ...v2Projection,
+    updatedAt: item.updatedAt,
+    thread: { ...v2Projection.thread, ...threadPatch },
+    turnItems: [item],
+    visibleTurnItems: [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: v2Projection.thread.id,
+        sourceItemId: item.id,
+        item,
+      },
+    ],
+  });
+
+  const before = withAssistant(assistantItem, {
+    opens: { openedAt: 1_000, score: 1, picks: [] },
+  });
+  const streamed = withAssistant({ ...assistantItem, text: "hello world", updatedAt: later });
+  expect(sameThreadStructure(before, streamed)).toBe(true);
+
+  const reopened = withAssistant(assistantItem, {
+    opens: {
+      openedAt: 2_000,
+      score: 1.9,
+      picks: [{ query: "bench", at: 2_000 }],
+    },
+    lastVisitedAt: later,
+    updatedAt: later,
+  });
+  expect(sameThreadStructure(before, reopened)).toBe(true);
+
+  const renamed = withAssistant(assistantItem, { title: "Renamed" });
+  expect(sameThreadStructure(before, renamed)).toBe(false);
+
+  const source = Atom.make(
+    AsyncResult.success(
+      threadState({ data: Option.some(before), status: "live", error: Option.none() }),
+    ),
+  );
+  const details = createEnvironmentThreadDetailAtoms(() => source);
+  const registry = AtomRegistry.make();
+  const dispose = registry.mount(details.quietThreadAtom(ref));
+  try {
+    const first = registry.get(details.quietThreadAtom(ref));
+    expect(first).not.toBeNull();
+    registry.set(
+      source,
+      AsyncResult.success(
+        threadState({ data: Option.some(reopened), status: "live", error: Option.none() }),
+      ),
+    );
+    expect(registry.get(details.quietThreadAtom(ref))).toBe(first);
+
+    registry.set(
+      source,
+      AsyncResult.success(
+        threadState({ data: Option.some(renamed), status: "live", error: Option.none() }),
+      ),
+    );
+    expect(registry.get(details.quietThreadAtom(ref))).not.toBe(first);
+    expect(registry.get(details.quietThreadAtom(ref))?.projection.thread.title).toBe("Renamed");
+  } finally {
+    dispose();
+    registry.dispose();
+  }
 });

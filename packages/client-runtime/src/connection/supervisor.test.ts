@@ -1,3 +1,4 @@
+import * as Fiber from "effect/Fiber";
 import { AuthStandardClientScopes, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
 import { RelayClientTracer } from "@t3tools/shared/relayTracing";
 import { describe, expect, it } from "@effect/vitest";
@@ -2214,5 +2215,44 @@ describe("EnvironmentSupervisor routes", () => {
         `learned:${TARGET.environmentId}:http://192.168.1.10:3773`,
       ]);
     }),
+  );
+
+  it.effect("publishes each step of a reconnect once", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness();
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+
+      const states = yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.takeUntil((state) => state.phase === "connected" && state.generation === 2),
+        Stream.map((state) => [state.phase, state.stage]),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+      let cleared = 0;
+      const leases = yield* SubscriptionRef.changes(supervisor.prepared).pipe(
+        Stream.takeUntil((prepared) => Option.isNone(prepared) && ++cleared === 2),
+        Stream.map(Option.isSome),
+        Stream.runCollect,
+        Effect.forkChild({ startImmediately: true }),
+      );
+
+      yield* harness.closeLatestSession();
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(states)).toEqual([
+        ["connected", null],
+        ["backoff", null],
+        ["connecting", "preparing"],
+        ["connecting", "opening"],
+        ["connecting", "synchronizing"],
+        ["connected", null],
+      ]);
+
+      yield* supervisor.disconnect;
+      expect(yield* Fiber.join(leases)).toEqual([true, false, true, false]);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 });

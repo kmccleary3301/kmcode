@@ -1,12 +1,14 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import { buildPlanImplementationPrompt } from "../../proposedPlan";
 import {
   buildComposerPromptHistoryEntries,
   recallableComposerPrompt,
+  navigateComposerPromptHistory,
   stepComposerPromptHistory,
   type ComposerPromptHistoryPosition,
+  type ComposerPromptHistoryTargetPosition,
 } from "./composerPromptHistory";
 
 const entries = buildComposerPromptHistoryEntries([
@@ -191,5 +193,186 @@ describe("stepComposerPromptHistory", () => {
       currentPrompt: "A",
     });
     expect(step?.prompt).toBe("first");
+  });
+});
+
+describe("navigateComposerPromptHistory", () => {
+  function makeFocusedTarget() {
+    class FakeElement {
+      readonly ownerDocument: { activeElement: FakeElement | null };
+      constructor() {
+        this.ownerDocument = { activeElement: this };
+      }
+    }
+    vi.stubGlobal("HTMLElement", FakeElement);
+    return new FakeElement();
+  }
+
+  function makeEvent(target: unknown) {
+    return {
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      ctrlKey: false,
+      isComposing: false,
+      target: target as EventTarget | null,
+    };
+  }
+
+  it("loads an earlier history page and recalls an older prompt when at the oldest loaded entry", async () => {
+    try {
+      const target = makeFocusedTarget();
+      let loaded = false;
+      const load = vi.fn(async () => {
+        loaded = true;
+      });
+      const promptRef = { current: "recent" };
+      const promptHistoryPositionRef: { current: ComposerPromptHistoryTargetPosition | null } = {
+        current: { targetKey: "thread-1", position: { entryId: "m2", recalled: "recent" } },
+      };
+      const pendingPromptHistoryRef: { current: { readonly targetKey: string } | null } = {
+        current: null,
+      };
+      const replaced: string[] = [];
+      let resolveAfterLoad!: () => void;
+      const readAfterLoad = new Promise<void>((resolve) => {
+        resolveAfterLoad = resolve;
+      });
+
+      const handled = navigateComposerPromptHistory({
+        direction: "backward",
+        event: makeEvent(target),
+        targetKey: "thread-1",
+        canRecallPromptHistory: () => true,
+        readPromptHistory: () => {
+          if (loaded) resolveAfterLoad();
+          return {
+            entries: loaded
+              ? [
+                  { id: "m1", prompt: "older prompt" },
+                  { id: "m2", prompt: "recent" },
+                ]
+              : [{ id: "m2", prompt: "recent" }],
+            earlier: loaded ? null : { cursor: "cursor-1", load },
+          };
+        },
+        promptRef,
+        promptHistoryPositionRef,
+        pendingPromptHistoryRef,
+        replacePromptFromHistory: (prompt) => {
+          promptRef.current = prompt;
+          replaced.push(prompt);
+        },
+      });
+
+      expect(handled).toBe(true);
+      await readAfterLoad;
+      await Promise.resolve();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(replaced).toEqual(["older prompt"]);
+      expect(promptHistoryPositionRef.current).toEqual({
+        targetKey: "thread-1",
+        position: { entryId: "m1", recalled: "older prompt" },
+      });
+      expect(pendingPromptHistoryRef.current).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("loads at most one earlier page per ArrowUp keypress even if that page has no typed prompts", async () => {
+    try {
+      const target = makeFocusedTarget();
+      const cursors = ["cursor-1", "cursor-2"];
+      let loaded = 0;
+      const load = vi.fn(async () => {
+        loaded += 1;
+      });
+      const promptRef = { current: "" };
+      const promptHistoryPositionRef: { current: ComposerPromptHistoryTargetPosition | null } = {
+        current: null,
+      };
+      const pendingPromptHistoryRef: { current: { readonly targetKey: string } | null } = {
+        current: null,
+      };
+      let markReadAfterLoad!: () => void;
+      const readAfterLoad = new Promise<void>((resolve) => {
+        markReadAfterLoad = resolve;
+      });
+
+      const handled = navigateComposerPromptHistory({
+        direction: "backward",
+        event: makeEvent(target),
+        targetKey: "thread-1",
+        canRecallPromptHistory: () => true,
+        readPromptHistory: () => {
+          if (loaded > 0) markReadAfterLoad();
+          const cursor = cursors[loaded];
+          return {
+            entries: [],
+            earlier: cursor !== undefined ? { cursor, load } : null,
+          };
+        },
+        promptRef,
+        promptHistoryPositionRef,
+        pendingPromptHistoryRef,
+        replacePromptFromHistory: () => {},
+      });
+
+      expect(handled).toBe(true);
+      await readAfterLoad;
+      await Promise.resolve();
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(pendingPromptHistoryRef.current).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cancels pending recall if the editor blurs before the earlier page arrives", async () => {
+    try {
+      const target = makeFocusedTarget();
+      let resolveLoad!: () => void;
+      const load = vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            resolveLoad = resolve;
+          }),
+      );
+      const promptRef = { current: "" };
+      const promptHistoryPositionRef: { current: ComposerPromptHistoryTargetPosition | null } = {
+        current: null,
+      };
+      const pendingPromptHistoryRef: { current: { readonly targetKey: string } | null } = {
+        current: null,
+      };
+      const replaced: string[] = [];
+
+      const handled = navigateComposerPromptHistory({
+        direction: "backward",
+        event: makeEvent(target),
+        targetKey: "thread-1",
+        canRecallPromptHistory: () => true,
+        readPromptHistory: () => ({
+          entries: [],
+          earlier: { cursor: "cursor-1", load },
+        }),
+        promptRef,
+        promptHistoryPositionRef,
+        pendingPromptHistoryRef,
+        replacePromptFromHistory: (prompt) => replaced.push(prompt),
+      });
+
+      expect(handled).toBe(true);
+      // Simulate editor blur clearing pending ref and focus.
+      target.ownerDocument.activeElement = null;
+      pendingPromptHistoryRef.current = null;
+      resolveLoad();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(replaced).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

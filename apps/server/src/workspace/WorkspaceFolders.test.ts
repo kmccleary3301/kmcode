@@ -86,3 +86,27 @@ it.effect("recognizes a worktree .git pointer and rejects an invalid .git file",
     ]);
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+it.effect("bounds long discovered folder names at grapheme boundaries", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "workspace-folders-" }),
+    );
+    // Labels are cut at 128 UTF-16 units; an emoji or flag across the cut is left out whole.
+    const cut = `${"a".repeat(127)}🚀`;
+    const fits = `${"b".repeat(126)}🚀`;
+    const flag = `${"c".repeat(126)}🇩🇪`;
+    const joined = `${"d".repeat(126)}👩‍💻`;
+    for (const folder of [cut, fits, flag, joined]) {
+      yield* fileSystem.makeDirectory(path.join(root, folder, ".git"), { recursive: true });
+    }
+
+    assert.deepEqual(yield* discoverFolders(root), [
+      { path: path.join(root, cut), name: "a".repeat(127), discovered: true },
+      { path: path.join(root, fits), name: fits, discovered: true },
+      { path: path.join(root, flag), name: "c".repeat(126), discovered: true },
+      { path: path.join(root, joined), name: "d".repeat(126), discovered: true },
+    ]);
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

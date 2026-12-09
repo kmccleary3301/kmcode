@@ -8,11 +8,36 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+const nameGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+// What `ProjectTrackedFolder.name` allows.
+const FOLDER_NAME_MAX = 128;
+
+const splitsSurrogatePair = (text: string, index: number): boolean => {
+  if (index <= 0 || index >= text.length) return false;
+  const previous = text.charCodeAt(index - 1);
+  const next = text.charCodeAt(index);
+  return previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+};
+
+const boundedName = (name: string) => {
+  const trimmed = name.trim();
+  if (trimmed.length <= FOLDER_NAME_MAX) return trimmed;
+  // Cut between grapheme clusters so a flag, joined emoji, or combining mark is never split.
+  let end = 0;
+  for (const { segment } of nameGraphemes.segment(trimmed)) {
+    if (end + segment.length > FOLDER_NAME_MAX) break;
+    end += segment.length;
+  }
+  if (end === 0) {
+    // A single cluster past the limit (possible on NTFS) still needs a non-empty bounded name.
+    end = splitsSurrogatePair(trimmed, FOLDER_NAME_MAX) ? FOLDER_NAME_MAX - 1 : FOLDER_NAME_MAX;
+  }
+  return trimmed.slice(0, end).trimEnd();
+};
+
 const folderName = (folderPath: string, path: Path.Path) => {
   const name = path.basename(folderPath).trim();
-  return Array.from(name || folderPath)
-    .slice(0, 128)
-    .join("");
+  return boundedName(name || folderPath);
 };
 
 /** Discovers a project-root repository and repositories one or two folders below it. */

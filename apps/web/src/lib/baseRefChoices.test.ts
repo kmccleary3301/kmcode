@@ -49,4 +49,17 @@ describe("filterBaseRefChoices", () => {
       "main",
     ]);
   });
+
+  it("matches Greek prefixes ending in sigma and decomposed accents", () => {
+    const choices = buildBaseRefChoices(
+      [ref("feature/οσμος"), ref("feature/café")],
+      [ref("origin/feature/οσμος", "origin")],
+    );
+    expect(filterBaseRefChoices(choices, "ΟΣ").map((choice) => choice.label)).toEqual([
+      "feature/οσμος",
+    ]);
+    expect(filterBaseRefChoices(choices, "cafe\u0301").map((choice) => choice.label)).toEqual([
+      "feature/café",
+    ]);
+  });
 });

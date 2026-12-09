@@ -2,6 +2,7 @@ import type { VcsStatusRemoteResult, VcsStatusResult } from "@t3tools/contracts"
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  refSearchMatches,
   applyGitStatusStreamEvent,
   formatGeneratedBranchName,
   buildTemporaryWorktreeBranchName,
@@ -349,5 +350,15 @@ describe("formatGeneratedBranchName", () => {
         instructions: "",
       }),
     ).toBe(branch);
+  });
+});
+
+describe("refSearchMatches", () => {
+  it("matches Greek final sigma prefixes and composed/decomposed accents", () => {
+    expect(refSearchMatches("feature/οσμος", "ΟΣ")).toBe(true);
+    expect(refSearchMatches("feature/café", "cafe\u0301")).toBe(true);
+    expect(refSearchMatches("feature/cafe\u0301", "café")).toBe(true);
+    expect(refSearchMatches("feature/café\u0327", "café")).toBe(true);
+    expect(refSearchMatches("feature/main", "dev")).toBe(false);
   });
 });

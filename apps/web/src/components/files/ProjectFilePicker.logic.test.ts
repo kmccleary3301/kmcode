@@ -80,4 +80,15 @@ describe("getProjectFilePickerMatches", () => {
       [0, 1, 2],
     );
   });
+
+  it("highlights accented file names when typed without accents or with decomposed accents", () => {
+    const composed = getProjectFilePickerMatches([{ kind: "file", path: "docs/Café.md" }], "cafe");
+    assert.deepEqual(composed[0]?.nameMatchIndices, [0, 1, 2, 3]);
+
+    const decomposed = getProjectFilePickerMatches(
+      [{ kind: "file", path: "docs/Cafe\u0301.md" }],
+      "cafe",
+    );
+    assert.deepEqual(decomposed[0]?.nameMatchIndices, [0, 1, 2, 3, 4]);
+  });
 });

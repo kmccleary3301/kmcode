@@ -259,6 +259,7 @@ const buildHandlers = (
           threadId,
           projectId,
           title: input.title,
+          ...(input.generateTitle === true ? { generateTitle: true } : {}),
           modelSelection,
           runtimeMode: startedRuntimeMode,
           interactionMode,

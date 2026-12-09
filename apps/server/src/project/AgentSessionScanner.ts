@@ -262,6 +262,26 @@ function splitTranscriptRecords(contents: string, limit: number): string[] {
   return records.split("\n", limit);
 }
 
+// Claude Desktop injects this reminder into sessions without a chosen folder.
+const CLAUDE_DESKTOP_SCRATCH_REMINDER =
+  /^<system-reminder>\s*The user started this session without choosing a project folder, so your working directory is a scratch workspace the app created for it:[\s\S]*?<\/system-reminder>(?:\r?\n)?/;
+
+// Claude Desktop project context can precede the actual request.
+const CLAUDE_PROJECT_TITLE_PREAMBLE =
+  /^<project id="chan_[^"\s]+" type="project">(?:[\s\S]*?<\/project>\s*|$)/;
+
+function stripClaudeScratchReminder(text: string): string {
+  const reminder = CLAUDE_DESKTOP_SCRATCH_REMINDER.exec(text);
+  return reminder === null ? text : text.slice(reminder[0].length);
+}
+
+function deriveImportedTitle(source: AgentSessionSource, text: string): string | undefined {
+  const request =
+    source === "claudeAgent" ? text.replace(CLAUDE_PROJECT_TITLE_PREAMBLE, "") : text;
+  const line = request.trim().split("\n")[0]?.slice(0, 100).trim();
+  return line && line.length > 0 ? line : undefined;
+}
+
 function extractText(
   content: string | ReadonlyArray<typeof TranscriptContentBlock.Type> | undefined,
 ): string {
@@ -363,6 +383,7 @@ function parseAgentSessionRecords(
   let firstUserMessage:
     | (AgentSessionThreadMessage & { readonly codexResponseUser: boolean })
     | undefined;
+  let derivedTitle: string | undefined;
   // A Codex response item can include generated setup text beside the real
   // prompt. Suppress response-user records only when the shared turn ID and a
   // verbatim event copy prove which prompt the user submitted.
@@ -422,8 +443,13 @@ function parseAgentSessionRecords(
   const retainMessage = (
     message: AgentSessionThreadMessage & { readonly codexResponseUser: boolean },
   ) => {
-    if (firstUserMessage === undefined && message.role === "user") {
-      firstUserMessage = message;
+    if (message.role === "user") {
+      if (firstUserMessage === undefined) {
+        firstUserMessage = message;
+      }
+      if (derivedTitle === undefined) {
+        derivedTitle = deriveImportedTitle(input.source, message.text);
+      }
     }
     messages.push(message);
     if (messages.length > MAX_IMPORTED_MESSAGES) messages.shift();
@@ -478,8 +504,9 @@ function parseAgentSessionRecords(
         continue;
       }
 
-      const text = extractText(record.message?.content);
-      if (text.length === 0) continue;
+      const rawText = extractText(record.message?.content);
+      const text = record.type === "user" ? stripClaudeScratchReminder(rawText) : rawText;
+      if (text.trim().length === 0) continue;
       retainMessage({
         role: record.type,
         text,
@@ -511,7 +538,10 @@ function parseAgentSessionRecords(
         const message = messages[index];
         if (message?.role === "assistant") break;
         if (message?.codexResponseUser === true && message.text.trim() === text.trim()) {
-          if (firstUserMessage === message) firstUserMessage = undefined;
+          if (firstUserMessage === message) {
+            firstUserMessage = undefined;
+            derivedTitle = undefined;
+          }
           messages.splice(index, 1);
           break;
         }
@@ -557,13 +587,11 @@ function parseAgentSessionRecords(
   const retainedMessages = firstUserMessageRetained
     ? visibleMessages
     : [visibleFirstUserMessage, ...visibleMessages.slice(-(MAX_IMPORTED_MESSAGES - 1))];
-  const derivedTitle = visibleFirstUserMessage.text.trim().split("\n")[0]?.slice(0, 100).trim();
-
   return {
     source: input.source,
     providerInstanceId: input.providerInstanceId,
     providerSessionId,
-    title: title ?? (derivedTitle && derivedTitle.length > 0 ? derivedTitle : "Imported thread"),
+    title: title ?? derivedTitle ?? "Imported thread",
     model,
     createdAt: retainedMessages[0]?.createdAt ?? fallbackTimestamp,
     updatedAt: fallbackTimestamp,

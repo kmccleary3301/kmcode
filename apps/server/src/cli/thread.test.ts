@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import { vi } from "vite-plus/test";
 
 import {
+  launchTitle,
   readLatestMessages,
   ThreadToolFailedError,
   type ThreadTools,
@@ -309,3 +310,18 @@ it.effect("show returns a --messages count larger than one call can spread", () 
     );
   }),
 );
+
+it("start lets a /compact launch be retitled unless --title chose it", () => {
+  assert.deepStrictEqual(launchTitle(Option.none(), "/compact"), {
+    title: "/compact",
+    generateTitle: true,
+  });
+  assert.deepStrictEqual(launchTitle(Option.some("/compact"), "/compact"), {
+    title: "/compact",
+    generateTitle: false,
+  });
+  assert.deepStrictEqual(launchTitle(Option.none(), "Fix the build"), {
+    title: "Fix the build",
+    generateTitle: false,
+  });
+});

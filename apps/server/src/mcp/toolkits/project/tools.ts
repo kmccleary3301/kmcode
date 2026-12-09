@@ -137,6 +137,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     title: TrimmedNonEmptyString,
+    generateTitle: Schema.optional(Schema.Boolean),
     clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
     delegatedFrom: Schema.optional(
       OrchestrationV2DelegatedFrom.annotate({

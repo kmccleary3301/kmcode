@@ -145,7 +145,11 @@ import {
   isUnsupportedWindowsProjectPath,
   resolveProjectPathForDispatch,
 } from "../lib/projectPaths";
-import { onOpenCommandPalette, type WorkspaceFolderPickerTarget } from "../commandPaletteBus";
+import {
+  onOpenCommandPalette,
+  onRetainWorkspaceFolderCommandPalette,
+  type WorkspaceFolderPickerTarget,
+} from "../commandPaletteBus";
 import { findForMessageMatch, requestThreadFindQuery } from "./chat/threadFindActionBus";
 import { isPreviewFocused } from "../lib/previewFocus";
 import {
@@ -764,6 +768,27 @@ function OpenCommandPaletteDialog(props: {
   const [workspaceFolderPending, setWorkspaceFolderPending] = useState(false);
   const [workspaceFolderError, setWorkspaceFolderError] = useState<string | null>(null);
   const workspaceFolderSubmittingRef = useRef(false);
+  const workspaceFolderMountedRef = useRef(true);
+  const workspaceFolderRef = useRef(workspaceFolder);
+  workspaceFolderRef.current = workspaceFolder;
+
+  useEffect(() => {
+    workspaceFolderMountedRef.current = true;
+    return () => {
+      workspaceFolderMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(
+    () =>
+      onRetainWorkspaceFolderCommandPalette((threadKey) => {
+        const active = workspaceFolderRef.current;
+        if (active !== null && scopedThreadKey(active.thread) !== threadKey) {
+          setOpen(false);
+        }
+      }),
+    [setOpen],
+  );
   const { scratchEnvironmentId, scratchWorkspaceRootFor, startScratchThread } = useScratchProject();
   const lookupRepository = useAtomQueryRunner(sourceControlEnvironment.repository, {
     reportFailure: false,
@@ -2780,33 +2805,48 @@ function OpenCommandPaletteDialog(props: {
           currentProjectCwdForBrowse,
         );
         if (path.length === 0) return;
+        const activeTarget = workspaceFolder;
         workspaceFolderSubmittingRef.current = true;
         setWorkspaceFolderPending(true);
         setWorkspaceFolderError(null);
         const result = await moveWorkspace({
-          environmentId: workspaceFolder.thread.environmentId,
+          environmentId: activeTarget.thread.environmentId,
           input: {
-            threadId: workspaceFolder.thread.threadId,
-            target: { type: workspaceFolder.mode, path },
+            threadId: activeTarget.thread.threadId,
+            target: { type: activeTarget.mode, path },
           },
         });
         workspaceFolderSubmittingRef.current = false;
         setWorkspaceFolderPending(false);
+        const isStillShowingTarget =
+          workspaceFolderMountedRef.current && workspaceFolderRef.current === activeTarget;
         if (result._tag === "Failure") {
           const failure = squashAtomCommandFailure(result);
-          setWorkspaceFolderError(
-            failure instanceof Error ? failure.message : "Could not change the workspace.",
-          );
+          const message =
+            failure instanceof Error ? failure.message : "Could not change the workspace.";
+          if (isStillShowingTarget) {
+            setWorkspaceFolderError(message);
+          } else {
+            toastManager.add(
+              stackedThreadToast({
+                type: "error",
+                title: "Could not change the workspace.",
+                description: message,
+              }),
+            );
+          }
           return;
         }
         toastManager.add({
           type: "success",
           title:
-            workspaceFolder.mode === "project-directory"
+            activeTarget.mode === "project-directory"
               ? "Project folder updated"
               : "Thread workspace updated",
         });
-        setOpen(false);
+        if (isStillShowingTarget) {
+          setOpen(false);
+        }
         return;
       }
       await handleAddProjectForEnvironment({

@@ -1,3 +1,4 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off
 import * as NodeFs from "node:fs/promises";
 import {
   MAX_HANDOFF_SUBAGENT_BRANCHES,
@@ -1589,14 +1590,11 @@ const make = Effect.gen(function* () {
                 ? ("File" as const)
                 : ("Unknown" as const),
         })),
-      catch: (cause) => cause,
+      catch: (cause) =>
+        cause instanceof Error ? (cause as NodeJS.ErrnoException) : new Error(String(cause)),
     }).pipe(
       Effect.catchIf(
-        (cause): cause is NodeJS.ErrnoException =>
-          typeof cause === "object" &&
-          cause !== null &&
-          "code" in cause &&
-          (cause as NodeJS.ErrnoException).code === "ENOENT",
+        (cause) => (cause as NodeJS.ErrnoException).code === "ENOENT",
         () => Effect.succeed(null),
       ),
       Effect.mapError((cause) => new HandoffGitStepError({ step: "submodule", cause })),

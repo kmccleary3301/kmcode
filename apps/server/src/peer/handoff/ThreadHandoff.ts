@@ -16,7 +16,7 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
-import * as NodeCrypto from "node:crypto";
+import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -192,6 +192,7 @@ const make = Effect.gen(function* () {
   const git = yield* HandoffGit.HandoffGit;
   const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
+  const crypto = yield* Crypto.Crypto;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
@@ -948,7 +949,7 @@ const make = Effect.gen(function* () {
       yield* recordRequest(
         {
           id: TurnItemId.make(
-            `turn-item:handoff-request:${NodeCrypto.randomUUID().replaceAll("-", "")}`,
+            `turn-item:handoff-request:${(yield* crypto.randomUUIDv4).replaceAll("-", "")}`,
           ),
           threadId,
           runId: run.id,
@@ -1015,7 +1016,7 @@ const make = Effect.gen(function* () {
         thread.projectId,
         projectHint,
       );
-      const handoffId = NodeCrypto.randomUUID().replaceAll("-", "");
+      const handoffId = (yield* crypto.randomUUIDv4).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
           run.status === "running" ||

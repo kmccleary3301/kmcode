@@ -6,7 +6,9 @@ import {
   sessionGrantsScope,
   type SessionGrantInput,
 } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
+import { request } from "../rpc/client.ts";
 
 import type {
   EnvironmentConnectionPhase,
@@ -21,7 +23,10 @@ import {
   hasTrailingPathSeparator,
   isFilesystemBrowseQuery,
 } from "./projects.ts";
-import { createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 const BROWSE_IDLE_TTL_MS = 5_000;
 
@@ -117,6 +122,21 @@ export function createFilesystemEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
   return {
+    workspaceRecovery: createEnvironmentQueryAtomFamily(runtime, {
+      label: "environment-data:filesystem:workspace-recovery",
+      execute: ({ path }: { readonly path: string; readonly failureKey: string }) => {
+        const separator = path.includes("\\") && !path.includes("/") ? "\\" : "/";
+        const partialPath = /[\\/]$/.test(path) ? path : `${path}${separator}`;
+        return request(WS_METHODS.filesystemBrowse, { partialPath }).pipe(
+          Effect.as({ isDirectory: true as const }),
+          Effect.catchIf(
+            (error) =>
+              error._tag === "FilesystemBrowseError" && error.failure === "read_directory_failed",
+            () => Effect.succeed({ isDirectory: false as const }),
+          ),
+        );
+      },
+    }),
     browse: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:filesystem:browse",
       tag: WS_METHODS.filesystemBrowse,

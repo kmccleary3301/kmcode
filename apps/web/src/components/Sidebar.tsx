@@ -3493,22 +3493,37 @@ export default function Sidebar() {
       const settledKeys = settledThreadKeysRef.current;
       const snoozedKeys = snoozedThreadKeysRef.current;
       const currentIndex = orderedKeys.indexOf(threadKey);
-      const nextCardKey =
+      const nextCardRefs =
         currentIndex === -1
-          ? null
-          : ([
+          ? []
+          : [
               ...orderedKeys.slice(currentIndex + 1),
               ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
-            ].find(
-              (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
-            ) ?? null);
-      const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
-      return nextThread
-        ? () => navigateToThread(scopeThreadRef(nextThread.environmentId, nextThread.id))
-        : shell
-          ? () =>
-              void handleNewThreadRef.current(scopeProjectRef(shell.environmentId, shell.projectId))
-          : () => void router.navigate({ to: "/" });
+            ].flatMap((key) => {
+              const thread = threadByKeyRef.current.get(key);
+              return thread &&
+                !settledKeys.has(key) &&
+                !snoozedKeys.has(key) &&
+                !coParkingKeys?.has(key)
+                ? [scopeThreadRef(thread.environmentId, thread.id)]
+                : [];
+            });
+      return () => {
+        // Another client can delete, settle or snooze a candidate while the park is pending.
+        const now = new Date().toISOString();
+        const nextRef = nextCardRefs.find((ref) => {
+          const thread = readThreadShell(ref);
+          return (
+            thread !== null &&
+            thread.settledOverride !== "settled" &&
+            !effectiveSnoozed(thread, { now })
+          );
+        });
+        if (nextRef) navigateToThread(nextRef);
+        else if (shell)
+          void handleNewThreadRef.current(scopeProjectRef(shell.environmentId, shell.projectId));
+        else void router.navigate({ to: "/" });
+      };
     },
     [navigateToThread, router],
   );

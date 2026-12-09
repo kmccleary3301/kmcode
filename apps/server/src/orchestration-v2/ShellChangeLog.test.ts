@@ -16,6 +16,7 @@ const occurredAt = DateTime.makeUnsafe(occurredAtIso);
 
 const threadEvent = (sequence: number, threadId: ThreadId): ApplicationStoredEvent => ({
   sequence,
+  commandId: null,
   event: {
     id: EventId.make(`event:${sequence}`),
     type: "thread.deleted",

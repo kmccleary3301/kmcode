@@ -951,7 +951,7 @@ export function TerminalViewport({
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = keybindingsRef.current;
         const terminalOpen = selectThreadTerminalUiState(
-          useTerminalUiStateStore.getState().terminalStateByThreadKey,
+          useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
           threadRef,
         ).terminalOpen;
         const options = { context: { terminalFocus: true, terminalOpen } };

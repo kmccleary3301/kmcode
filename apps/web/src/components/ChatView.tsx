@@ -12988,9 +12988,7 @@ export default function ChatView(props: ChatViewProps) {
           {rightPanelContent}
         </RightPanelTabs>
       ) : null}
-      {activeThreadRef && !embedded ? (
-        <RightPanelTerminalReconciler threadRef={activeThreadRef} />
-      ) : null}
+      {activeThreadRef ? <RightPanelTerminalReconciler threadRef={activeThreadRef} /> : null}
       {rightPanelPresent && shouldUsePlanSidebarSheet && activeThreadRef ? (
         <RightPanelSheet
           animationDurationMs={panelAnimationsActive ? panelAnimationDurationMs : 0}

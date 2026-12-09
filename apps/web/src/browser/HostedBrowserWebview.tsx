@@ -217,6 +217,8 @@ export function HostedBrowserWebview(props: {
   const active = presentation.visible && presentation.rect !== null;
   const lastRect = presentation.rect;
   const normalizedZoomFactor = Number.isFinite(zoomFactor) && zoomFactor > 0 ? zoomFactor : 1;
+  const viewportWidth = viewport._tag === "fill" ? null : viewport.width;
+  const viewportHeight = viewport._tag === "fill" ? null : viewport.height;
   const lockedAspectRatio = lockedViewportAspectRatio(aspectRatio, viewport);
   if (viewport._tag !== "fill" && lockedAspectRatio !== aspectRatio) {
     setAspectRatio(lockedAspectRatio);

@@ -16,6 +16,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import { withoutParentSpan } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { applyUsageLimitsUpdate, resolveUsageLimitsAfterProbe } from "./providerUsageLimits.ts";
 import type { ServerProviderShape } from "./ServerProvider.ts";
@@ -284,13 +285,14 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
       Stream.changes,
       Stream.runForEach(() => Queue.offer(refreshIntervalChanges, undefined).pipe(Effect.asVoid)),
+      withoutParentSpan,
       Effect.forkScoped,
     );
   }
 
   yield* Stream.runForEach(input.streamSettings, (nextSettings) =>
     Effect.asVoid(applySnapshot(nextSettings)).pipe(Effect.ignoreCause({ log: true })),
-  ).pipe(Effect.forkScoped);
+  ).pipe(withoutParentSpan, Effect.forkScoped);
 
   yield* Effect.forever(
     getRefreshInterval.pipe(
@@ -319,7 +321,11 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       ),
       Effect.ignoreCause({ log: true }),
     ),
-  ).pipe(Effect.forkScoped);
+  ).pipe(
+    // Runs for the provider's lifetime; under this span every check would join one endless trace.
+    withoutParentSpan,
+    Effect.forkScoped,
+  );
 
   yield* applySnapshot(initialSettings, { forceRefresh: true }).pipe(
     Effect.ignoreCause({ log: true }),

@@ -4,7 +4,7 @@ import StarterKit from "@tiptap/starter-kit";
 import { type Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { newlineInCode, splitBlockKeepMarks } from "@tiptap/pm/commands";
 import {
-  type EditorState,
+  EditorState,
   NodeSelection,
   Plugin,
   PluginKey,
@@ -1105,25 +1105,6 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
             ]
           : []),
       ],
-      content: buildDocJson(
-        value,
-        (name) => {
-          const normalized = name.startsWith("$") ? name.slice(1) : name;
-          const found = skills.find((candidate) => candidate.name === normalized);
-          if (!found) {
-            return {
-              label: formatProviderSkillDisplayName({ name: normalized }),
-              description: null,
-            };
-          }
-          const shortDescription = found.shortDescription?.trim();
-          return {
-            label: formatProviderSkillDisplayName(found),
-            description: shortDescription || found.description?.trim() || null,
-          };
-        },
-        { styling: richText },
-      ),
       editable: !disabled,
       editorProps: {
         attributes: editorAttributes,
@@ -1513,7 +1494,15 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     isApplyingControlledUpdateRef.current = true;
     const pendingCitation =
       citationRequestRef.current?.value === value ? citationRequestRef.current : null;
-    if (previousSnapshot.value !== value) {
+    if (initialSelection && value.length > 0) {
+      // Hydrate initial drafts here instead of passing content to useEditor, which would rebuild doc JSON on every render.
+      editor.view.updateState(
+        EditorState.create({
+          doc: editor.schema.nodeFromJSON(buildDocJson(value, skillLabelFor, { styling: richText })),
+          plugins: editor.state.plugins,
+        }),
+      );
+    } else if (previousSnapshot.value !== value) {
       editor.commands.setContent(buildDocJson(value, skillLabelFor, { styling: richText }), {
         emitUpdate: false,
       });

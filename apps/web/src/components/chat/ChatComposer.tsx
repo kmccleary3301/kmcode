@@ -1901,7 +1901,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // A question answer has no chips: its files live in the question draft and show in the
   // strip. Only the thread prompt's references decide which files leave the strip.
   const inlineFileIdSet = useMemo(() => {
-    if (questionAttachmentTarget) return new Set<string>();
+    if (questionAttachmentTarget || composerFiles.length === 0) return new Set<string>();
     const contextIds = new Set(collectInlineContextIds(prompt));
     return new Set(
       composerFiles
@@ -3880,6 +3880,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (promptHistoryPositionRef.current?.recalled !== nextPrompt) {
         promptHistoryPositionRef.current = null;
       }
+      setComposerCursor(nextCursor);
+      setComposerTrigger(
+        cursorAdjacentToMention ? null : detectComposerTrigger(nextPrompt, expandedCursor),
+      );
+      if (
+        contextIds.length === 0 &&
+        composerTerminalContexts.length === 0 &&
+        composerThreadContexts.length === 0 &&
+        composerReviewComments.length === 0 &&
+        composerPreviewAnnotations.length === 0 &&
+        composerFiles.length === 0 &&
+        composerImages.length === 0
+      ) {
+        return;
+      }
       const referenced = new Set(contextIds);
       const retained = removedContextPayloadsRef.current;
 
@@ -3970,10 +3985,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (attachmentChanges.filesToRestore.length > 0) {
         addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
       }
-      setComposerCursor(nextCursor);
-      setComposerTrigger(
-        cursorAdjacentToMention ? null : detectComposerTrigger(nextPrompt, expandedCursor),
-      );
     },
     [
       activePendingProgress?.activeQuestion,

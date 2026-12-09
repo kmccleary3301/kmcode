@@ -906,7 +906,7 @@ describe("DesktopWindow", () => {
     }),
   );
 
-  it.effect("ignores macOS horizontal swipes by default and navigates when enabled", () =>
+  it.effect("ignores macOS horizontal swipes when disabled and navigates by default", () =>
     Effect.gen(function* () {
       const disabledWindow = makeFakeBrowserWindow();
       const disabledLayer = layerTest({
@@ -914,6 +914,10 @@ describe("DesktopWindow", () => {
         createCount: yield* Ref.make(0),
         mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
         platform: "darwin",
+        clientSettings: Option.some({
+          ...DEFAULT_CLIENT_SETTINGS,
+          trackpadSwipeNavigationEnabled: false,
+        }),
       });
 
       yield* Effect.gen(function* () {
@@ -936,10 +940,6 @@ describe("DesktopWindow", () => {
         createCount: yield* Ref.make(0),
         mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
         platform: "darwin",
-        clientSettings: Option.some({
-          ...DEFAULT_CLIENT_SETTINGS,
-          trackpadSwipeNavigationEnabled: true,
-        }),
       });
 
       yield* Effect.gen(function* () {

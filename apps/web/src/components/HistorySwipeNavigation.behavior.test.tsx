@@ -81,7 +81,7 @@ afterEach(async () => {
 });
 
 describe("HistorySwipeNavigation", () => {
-  it("stays disabled by default and ignores horizontal trackpad swipes", async () => {
+  it("navigates on horizontal trackpad swipes by default", async () => {
     await act(() => {
       root.render(<HistorySwipeNavigation />);
     });
@@ -90,9 +90,8 @@ describe("HistorySwipeNavigation", () => {
       dispatchHorizontalSwipeBack();
     });
 
-    expect(scrollEndListener).toBeNull();
-    expect(navigationHistoryMocks.navigateHistory).not.toHaveBeenCalled();
-    expect(container.innerHTML).toBe("");
+    expect(navigationHistoryMocks.navigateHistory).toHaveBeenCalledTimes(1);
+    expect(navigationHistoryMocks.navigateHistory).toHaveBeenCalledWith("back");
   });
 
   it("navigates on horizontal trackpad swipes when enabled in settings and stops when disabled again", async () => {

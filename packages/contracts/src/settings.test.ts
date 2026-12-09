@@ -842,15 +842,16 @@ describe("ClientSettings follow-up behavior", () => {
 });
 
 describe("ClientSettings trackpad swipe navigation", () => {
-  it("defaults off and accepts opting in", () => {
-    expect(decodeClientSettings({}).trackpadSwipeNavigationEnabled).toBe(false);
+  it("defaults on and accepts opting out", () => {
+    expect(decodeClientSettings({}).trackpadSwipeNavigationEnabled).toBe(true);
     expect(
-      decodeClientSettings({ trackpadSwipeNavigationEnabled: true }).trackpadSwipeNavigationEnabled,
-    ).toBe(true);
-    expect(
-      decodeClientSettingsPatch({ trackpadSwipeNavigationEnabled: true })
+      decodeClientSettings({ trackpadSwipeNavigationEnabled: false })
         .trackpadSwipeNavigationEnabled,
-    ).toBe(true);
+    ).toBe(false);
+    expect(
+      decodeClientSettingsPatch({ trackpadSwipeNavigationEnabled: false })
+        .trackpadSwipeNavigationEnabled,
+    ).toBe(false);
     expect(() => decodeClientSettingsPatch({ trackpadSwipeNavigationEnabled: "yes" })).toThrow();
   });
 });

@@ -461,7 +461,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   // Desktop-only. Horizontal trackpad swipes navigate history back and forward.
   trackpadSwipeNavigationEnabled: Schema.Boolean.pipe(
-    Schema.withDecodingDefault(Effect.succeed(false)),
+    Schema.withDecodingDefault(Effect.succeed(true)),
   ),
   confirmThreadArchive: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   confirmThreadDelete: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),

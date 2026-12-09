@@ -136,6 +136,7 @@ import {
 import { useAcknowledgeThreadWoke, useThreadActions } from "../hooks/useThreadActions";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useTerminalFocus } from "../hooks/useTerminalFocus";
+import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
@@ -3473,7 +3474,11 @@ export default function Sidebar() {
   // was the last active one. Callers snapshot the plan BEFORE the command
   // mutates the partition; background parks never navigate (null plan).
   const planForwardNavigation = useCallback(
-    (threadKey: string, coParkingKeys?: ReadonlySet<string>): (() => void) | null => {
+    (
+      threadKey: string,
+      coParkingKeys?: ReadonlySet<string>,
+      wrap = true,
+    ): (() => void) | null => {
       if (routeThreadKeyRef.current !== threadKey) return null;
       const shell = threadByKeyRef.current.get(threadKey);
       const orderedKeys = orderedThreadKeysRef.current;
@@ -3483,7 +3488,10 @@ export default function Sidebar() {
       const nextCardKey =
         currentIndex === -1
           ? null
-          : ([...orderedKeys.slice(currentIndex + 1), ...orderedKeys.slice(0, currentIndex)].find(
+          : ([
+              ...orderedKeys.slice(currentIndex + 1),
+              ...(wrap ? orderedKeys.slice(0, currentIndex) : []),
+            ].find(
               (key) => !settledKeys.has(key) && !snoozedKeys.has(key) && !coParkingKeys?.has(key),
             ) ?? null);
       const nextThread = nextCardKey ? threadByKeyRef.current.get(nextCardKey) : null;
@@ -3495,6 +3503,16 @@ export default function Sidebar() {
           : () => void router.navigate({ to: "/" });
     },
     [navigateToThread, router],
+  );
+
+  // Send-and-next stops at the end of the list (new thread) instead of wrapping to the top.
+  useEffect(
+    () =>
+      registerAdvanceToNextThread(
+        (threadRef) =>
+          planForwardNavigation(scopedThreadKey(threadRef), undefined, false) ?? (() => {}),
+      ),
+    [planForwardNavigation],
   );
 
   const attemptSettle = useCallback(

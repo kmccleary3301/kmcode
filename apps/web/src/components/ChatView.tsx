@@ -21,6 +21,7 @@ import {
   recallCheckoutIsRepo,
   rememberCheckoutIsRepo,
 } from "./ChatView.logic";
+import { planAdvanceToNextThread } from "../advanceToNextThread";
 import { useLoadBalancedEnvironment } from "../hooks/useLoadBalancedEnvironment";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -9725,6 +9726,11 @@ export default function ChatView(props: ChatViewProps) {
       const followUpReviewComments = [...composerReviewComments];
       const followUpPreviewAnnotations = [...composerPreviewAnnotations];
       const followUpThreadContexts = [...composerThreadContexts];
+      const followUpAdvanceToNextThread =
+        submissionIntent === "next" && !isLocalDraftThread
+          ? (planAdvanceToNextThread(scopeThreadRef(activeThread.environmentId, activeThread.id)) ??
+            handleNewThreadInActiveProject)
+          : null;
       const followUpMessageId = newMessageId();
       recordPendingModelSelectionOverrideForMessage(followUpMessageId, ctxSelectedModelSelection);
       promptRef.current = "";
@@ -9764,11 +9770,12 @@ export default function ChatView(props: ChatViewProps) {
             setComposerDraftThreadContexts(composerDraftTarget, [...records]),
           resetCursor: (options) => composerRef.current?.resetCursorState(options),
         });
-      } else if (
-        submissionIntent === "background" &&
-        currentRouteThreadKeyRef.current === routeThreadKey
-      ) {
-        handleNewThreadInActiveProject();
+      } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+        if (submissionIntent === "background") {
+          handleNewThreadInActiveProject();
+        } else {
+          followUpAdvanceToNextThread?.();
+        }
       }
       return;
     }
@@ -10625,6 +10632,12 @@ export default function ChatView(props: ChatViewProps) {
                 : {}),
             }
           : undefined;
+      // Snapshot the next thread now; starting a turn can move this thread in the list.
+      const advanceToNextThread =
+        submissionIntent === "next" && !isLocalDraftThread
+          ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+            handleNewThreadInActiveProject)
+          : null;
       const backgroundThreadRef =
         submissionIntent === "background" && isLocalDraftThread
           ? scopeThreadRef(environmentId, threadIdForSend)
@@ -10737,12 +10750,13 @@ export default function ChatView(props: ChatViewProps) {
               }),
             );
           }
-        } else if (
-          submissionIntent === "background" &&
-          currentRouteThreadKeyRef.current === routeThreadKey
-        ) {
-          // An existing thread keeps running; open a fresh composer like a draft does.
-          handleNewThreadInActiveProject();
+        } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          if (submissionIntent === "background") {
+            // An existing thread keeps running; open a fresh composer like a draft does.
+            handleNewThreadInActiveProject();
+          } else {
+            advanceToNextThread?.();
+          }
         }
       }
     }

@@ -1553,6 +1553,31 @@ describe("composer and pull request shortcuts", () => {
         }),
         "composer.sendBackground",
       );
+      assert.strictEqual(
+        resolveShortcutCommand(backgroundKey, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: {
+            terminalFocus: false,
+            draftThreadRoute: false,
+            composerFocus: true,
+            turnRunning: false,
+          },
+        }),
+        "composer.sendAndNextThread",
+      );
+      assert.strictEqual(
+        resolveShortcutCommand(queuedKey, DEFAULT_RESOLVED_KEYBINDINGS, {
+          platform,
+          context: {
+            terminalFocus: false,
+            draftThreadRoute: false,
+            composerFocus: true,
+            turnRunning: false,
+            composerRequiresModifier: true,
+          },
+        }),
+        "composer.sendAndNextThread",
+      );
     },
   );
 

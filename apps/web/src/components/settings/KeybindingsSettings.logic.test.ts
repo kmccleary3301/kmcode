@@ -26,6 +26,7 @@ describe("KeybindingsSettings.logic", () => {
     for (const command of [
       "composer.sendAlternate",
       "composer.sendBackground",
+      "composer.sendAndNextThread",
       "thread.steerQueuedMessage",
       "thread.editQueuedMessage",
       "composer.host",

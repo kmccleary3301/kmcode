@@ -88,6 +88,7 @@ import {
   type ComposerTrigger,
   type ComposerSubmissionIntent,
   collapseExpandedComposerCursor,
+  composerRequiresModifier,
   composerSubmissionIntentForKey,
   composerStateAtPromptEnd,
   detectComposerTrigger,
@@ -4746,6 +4747,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return navigatePromptHistory(key === "ArrowUp" ? "backward" : "forward", event);
     }
     if (submissionIntent) {
+      // Send-and-next shares Mod+Shift+Enter with the queue shortcut when sending needs a modifier.
+      if (
+        submissionIntent === "next" &&
+        composerRequiresModifier(settings.sendShortcut, promptRef.current) &&
+        !activePendingProgress &&
+        promptRef.current.trim().length === 0 &&
+        composerImagesRef.current.length === 0 &&
+        composerFilesRef.current.length === 0 &&
+        composerTerminalContextsRef.current.length === 0
+      ) {
+        return false;
+      }
       submitComposer(
         undefined,
         resolveComposerDispatchMode({

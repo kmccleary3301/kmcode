@@ -1581,24 +1581,30 @@ const make = Effect.gen(function* () {
   const lstatIfExists = (targetPath: string) =>
     Effect.tryPromise({
       try: () =>
-        NodeFs.lstat(targetPath).then((stat) => ({
-          type: stat.isSymbolicLink()
-            ? ("SymbolicLink" as const)
-            : stat.isDirectory()
-              ? ("Directory" as const)
-              : stat.isFile()
-                ? ("File" as const)
-                : ("Unknown" as const),
-        })),
-      catch: (cause) =>
-        cause instanceof Error ? (cause as NodeJS.ErrnoException) : new Error(String(cause)),
-    }).pipe(
-      Effect.catchIf(
-        (cause) => (cause as NodeJS.ErrnoException).code === "ENOENT",
-        () => Effect.succeed(null),
-      ),
-      Effect.mapError((cause) => new HandoffGitStepError({ step: "submodule", cause })),
-    );
+        NodeFs.lstat(targetPath).then(
+          (stat) => ({
+            type: stat.isSymbolicLink()
+              ? ("SymbolicLink" as const)
+              : stat.isDirectory()
+                ? ("Directory" as const)
+                : stat.isFile()
+                  ? ("File" as const)
+                  : ("Unknown" as const),
+          }),
+          (cause: unknown) => {
+            if (
+              cause !== null &&
+              typeof cause === "object" &&
+              "code" in cause &&
+              cause.code === "ENOENT"
+            ) {
+              return null;
+            }
+            throw cause;
+          },
+        ),
+      catch: (cause) => new HandoffGitStepError({ step: "submodule", cause }),
+    });
 
   // Mirror Git's submodule checkout and metadata path guards before probing or cloning:
   // reject symlinks anywhere in the checkout or metadata paths, non-empty checkout targets,

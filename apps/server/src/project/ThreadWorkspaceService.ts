@@ -85,7 +85,7 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const realPath = (folder: string) =>
     fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
-  const randomId = crypto.randomUUIDv4;
+  const randomId = crypto.randomUUIDv4.pipe(Effect.orDie);
 
   const fail = (reason: string) => (cause: unknown) => new ThreadWorkspaceError({ reason, cause });
 

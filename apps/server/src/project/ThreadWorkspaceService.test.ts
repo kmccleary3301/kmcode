@@ -20,6 +20,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -178,6 +179,7 @@ const withHarness = <A, E>(
     | SqlClient.SqlClient
     | FileSystem.FileSystem
     | Path.Path
+    | Scope.Scope
   >,
 ) =>
   Effect.gen(function* () {

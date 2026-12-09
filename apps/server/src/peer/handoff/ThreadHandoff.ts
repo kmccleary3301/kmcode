@@ -949,7 +949,7 @@ const make = Effect.gen(function* () {
       yield* recordRequest(
         {
           id: TurnItemId.make(
-            `turn-item:handoff-request:${(yield* crypto.randomUUIDv4).replaceAll("-", "")}`,
+            `turn-item:handoff-request:${(yield* crypto.randomUUIDv4.pipe(Effect.orDie)).replaceAll("-", "")}`,
           ),
           threadId,
           runId: run.id,
@@ -1016,7 +1016,7 @@ const make = Effect.gen(function* () {
         thread.projectId,
         projectHint,
       );
-      const handoffId = (yield* crypto.randomUUIDv4).replaceAll("-", "");
+      const handoffId = (yield* crypto.randomUUIDv4.pipe(Effect.orDie)).replaceAll("-", "");
       const busy = records.runs.some(
         (run) =>
           run.status === "running" ||

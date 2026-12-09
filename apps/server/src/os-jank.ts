@@ -5,6 +5,7 @@ import {
 } from "@t3tools/contracts";
 import { HostProcessEnvironment, HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import {
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathEntries,
   readPathFromLoginShell,
@@ -22,11 +23,20 @@ function logPathHydrationWarning(message: string, error?: unknown): void {
   );
 }
 
-function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void {
+export function hydratePosixPath(
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform,
+  readers: {
+    readonly readLoginShell?: (shell: string) => string | undefined;
+    readonly readLaunchctl?: () => string | undefined;
+  } = {},
+): void {
+  const readLoginShell = readers.readLoginShell ?? readPathFromLoginShell;
+  const readLaunchctl = readers.readLaunchctl ?? readPathFromLaunchctl;
   let shellPath: string | undefined;
   for (const shell of listLoginShellCandidates(platform, env.SHELL)) {
     try {
-      shellPath = readPathFromLoginShell(shell);
+      shellPath = readLoginShell(shell);
     } catch (error) {
       logPathHydrationWarning(`Failed to read PATH from login shell ${shell}.`, error);
     }
@@ -34,10 +44,18 @@ function hydratePosixPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): vo
     if (shellPath) break;
   }
 
-  const launchctlPath = platform === "darwin" && !shellPath ? readPathFromLaunchctl() : undefined;
+  const launchctlPath = platform === "darwin" && !shellPath ? readLaunchctl() : undefined;
   const mergedPath = mergePathEntries(shellPath ?? launchctlPath, env.PATH, platform);
   if (mergedPath) {
     env.PATH = mergedPath;
+  }
+  if (!shellPath && !launchctlPath) {
+    const withCliDirs = mergePathEntries(
+      env.PATH,
+      listExistingPosixCliDirs(env, platform).join(":"),
+      platform,
+    );
+    if (withCliDirs) env.PATH = withCliDirs;
   }
 }
 

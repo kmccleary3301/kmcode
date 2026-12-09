@@ -88,9 +88,38 @@ export class WorktreeSetupTracker extends Context.Service<
 
 const TAIL_LINE_LIMIT = 4;
 
+const textGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+const MARK = /^\p{M}/u;
+const MAX_GRAPHEME_UNITS = 32;
+
+function splitsSurrogatePair(text: string, offset: number): boolean {
+  const before = text.charCodeAt(offset - 1);
+  const after = text.charCodeAt(offset);
+  return before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff;
+}
+
+// Cuts at a grapheme boundary, segmenting only near the cut since output lines can be huge.
+// Segmenter splits some dependent vowel signs (Myanmar ါ) off their letter, so a cut never
+// lands before a mark. A cluster longer than MAX_GRAPHEME_UNITS falls back to a surrogate-safe cut.
+export function cutGraphemes(value: string, maxLength: number): string {
+  if (value.length <= maxLength) return value;
+  const probe = value.slice(0, maxLength + MAX_GRAPHEME_UNITS);
+  let cut = 0;
+  for (const { index, segment } of textGraphemes.segment(probe)) {
+    const end = index + segment.length;
+    if (end > maxLength) break;
+    if (!MARK.test(probe.slice(end, end + 2))) cut = end;
+  }
+  if (maxLength - cut > MAX_GRAPHEME_UNITS) {
+    return value.slice(0, splitsSurrogatePair(value, maxLength) ? maxLength - 1 : maxLength);
+  }
+  return value.slice(0, cut);
+}
+
 /** Keeps free text inside the contract limit, ending in an ellipsis when cut. */
 function clampText(text: string, maxLength: number): string {
-  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1)}\u2026`;
+  if (text.length <= maxLength) return text;
+  return `${cutGraphemes(text, maxLength - 1)}\u2026`;
 }
 
 const clampDetail = (detail: string | null): string | null =>

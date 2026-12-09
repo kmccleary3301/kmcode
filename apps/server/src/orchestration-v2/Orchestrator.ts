@@ -3739,6 +3739,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.link.unpin": {
           const canonicalUrl = normalizePinnedThreadUrl(command.url);
           if (canonicalUrl === null) return thread;
+          const links = thread.pinnedLinks ?? [];
           if (!links.some((entry) => entry.url === canonicalUrl)) {
             return thread;
           }
@@ -6242,8 +6243,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         const now = yield* DateTime.now;
         const ordinal = nextRunOrdinal(projection);
         const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
-        const followThreadModelSelection =
-          command.modelSelection === undefined && steerOnStartOfAttemptId === undefined;
+        const followThreadModelSelection = command.modelSelection === undefined;
         const queuedModelSelection = followThreadModelSelection
           ? (queuedRunsInDeliveryOrder(projection).at(-1)?.modelSelection ?? modelSelection)
           : modelSelection;

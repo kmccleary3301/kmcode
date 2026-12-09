@@ -696,6 +696,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           Effect.provide(
             Layer.mock(AntigravityInstallation.AntigravityInstallation)({
               managedDirectory: config.stateDir,
+              supported: true,
               resolve: () => Effect.die("unused"),
               acquire: () => Effect.die("unused"),
             }),

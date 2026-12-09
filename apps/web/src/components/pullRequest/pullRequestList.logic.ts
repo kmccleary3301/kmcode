@@ -18,6 +18,9 @@ import type {
   PullRequestListFilters,
   PullRequestListState,
   PullRequestState,
+  PullRequestSummary,
+  SourceControlProviderKind,
+  ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 
 import { toSortableTimestamp } from "../../lib/threadSort";
@@ -694,10 +697,14 @@ export const readPullRequestDiffStat = <Stat>(
  * to the host that issued it, and two machines can hold the same repository. `viewers` is not —
  * a host names one account, and the same host reached from two machines is the same account.
  */
+export const pullRequestProjectRefKey = (environmentId: EnvironmentId, projectId: ProjectId) =>
+  JSON.stringify([environmentId, projectId]);
+
 export interface MergedPullRequestList {
   /** Keyed `"<environmentId> <host>"`, so one host's two accounts stay two accounts. */
   readonly viewers: PullRequestViewers;
   readonly providers: PullRequestListResult["providers"];
+  readonly refinedProjectKeys?: ReadonlySet<string> | undefined;
   readonly entries: ReadonlyArray<EnvironmentPullRequestEntry>;
   readonly errors: ReadonlyArray<EnvironmentPullRequestError>;
   readonly truncated: boolean;
@@ -722,6 +729,7 @@ export function mergePullRequestLists(
   const viewers: Record<string, string> = {};
   const truncatedEnvironments: string[] = [];
   const providers = new Map<string, PullRequestListResult["providers"][number]>();
+  const refinedProjectKeys = new Set<string>();
   const entries: EnvironmentPullRequestEntry[] = [];
   const errors: EnvironmentPullRequestError[] = [];
   const nextCursors: Record<string, PullRequestListCursors> = {};
@@ -731,6 +739,9 @@ export function mergePullRequestLists(
       viewers[`${environmentId} ${host}`] = login;
     }
     for (const provider of answer.providers) {
+      for (const id of provider.projectIds ?? []) {
+        refinedProjectKeys.add(pullRequestProjectRefKey(environmentId, id));
+      }
       const held = providers.get(provider.host);
       providers.set(
         provider.host,
@@ -755,6 +766,7 @@ export function mergePullRequestLists(
   return {
     viewers,
     providers: [...providers.values()],
+    refinedProjectKeys,
     entries: entries.toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     errors,
     truncated,
@@ -883,8 +895,10 @@ export function writePullRequestListSnapshot(
       JSON.stringify({
         scope: snapshot.scope,
         data: {
-          ...snapshot.data,
+          viewers: snapshot.data.viewers,
+          providers: snapshot.data.providers,
           entries: snapshot.data.entries.slice(0, SNAPSHOT_MAX_ENTRIES),
+          truncated: snapshot.data.truncated,
           // A failure is never cached and yesterday's is not this morning's; a cursor names a
           // position in a listing the host has long since forgotten.
           errors: [],
@@ -1295,4 +1309,51 @@ export function settlePullRequestOverrides<Entry extends PullRequestListEntry>(
     if (!agrees && !outranked) kept.set(key, override);
   }
   return kept.size === overrides.size ? overrides : kept;
+}
+
+export function mergePullRequestHosts<
+  Host extends {
+    readonly host: string;
+    readonly kind: SourceControlProviderKind;
+    readonly projectKeys?: ReadonlyArray<string>;
+  },
+>(
+  base: ReadonlyArray<Host>,
+  incoming: PullRequestListResult["providers"],
+  refined?: ReadonlySet<string>,
+): ReadonlyArray<Host | PullRequestListResult["providers"][number]> {
+  const byHost = new Map(incoming.map((entry) => [entry.host.toLowerCase(), entry] as const));
+  const seen = new Set(base.map((entry) => entry.host.toLowerCase()));
+  return [
+    ...base.flatMap(
+      (entry) =>
+        byHost.get(entry.host.toLowerCase()) ??
+        (entry.projectKeys?.length && entry.projectKeys.every((key) => refined?.has(key))
+          ? []
+          : entry),
+    ),
+    ...[...byHost.values()].filter((entry) => !seen.has(entry.host.toLowerCase())),
+  ];
+}
+
+export const UNDATED_PULL_REQUEST_UPDATED_AT = "1970-01-01T00:00:00.000Z";
+
+// The live summary wins; null in it is an explicit clear, absent falls back to the saved snapshot.
+export function linkedPullRequestRowDetails(
+  summary: PullRequestSummary | null,
+  snapshot: ThreadPullRequestSnapshot | null,
+) {
+  return {
+    checksState: summary?.checksState !== undefined ? summary.checksState : snapshot?.checksState,
+    reviewDecision:
+      summary?.reviewDecision !== undefined ? summary.reviewDecision : snapshot?.reviewDecision,
+    author: summary?.author !== undefined ? summary.author : snapshot?.author,
+    additions: summary?.additions ?? snapshot?.additions ?? 0,
+    deletions: summary?.deletions ?? snapshot?.deletions ?? 0,
+    // Undated saved links are seeded with the epoch; keep them undated.
+    updatedAt:
+      summary !== null && summary.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
+        ? summary.updatedAt
+        : snapshot?.updatedAt,
+  };
 }

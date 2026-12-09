@@ -40,6 +40,7 @@ import {
   RotateCcwIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import { flushSync } from "react-dom";
 import {
   lazy,
   Suspense,
@@ -64,7 +65,10 @@ import {
   type ShortcutMatchContext,
 } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
-import { usePullRequestDefaultMergeMethodResolver } from "./usePullRequestActions";
+import {
+  awaitCancelableCheckout,
+  usePullRequestDefaultMergeMethodResolver,
+} from "./usePullRequestActions";
 import { changeRequestRepositoryUrl, gitHubPullRequestBrowserUrl } from "~/lib/openPullRequestLink";
 import { usePreparePullRequestThreadAction } from "~/lib/sourceControlActions";
 import { cn } from "~/lib/utils";
@@ -343,6 +347,7 @@ function PullRequestBaseFreshnessWarning({
   freshness,
   pending,
   onUpdate,
+  hidden = false,
   iconClassName,
   className,
   children,
@@ -354,11 +359,14 @@ function PullRequestBaseFreshnessWarning({
   };
   readonly pending: boolean;
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
+  readonly hidden?: boolean;
   readonly iconClassName?: string;
   readonly className?: string;
   /** What the warning is about, drawn in the same amber before the mark: the base branch. */
   readonly children?: ReactNode;
 }) {
+  const [open, setOpen] = useState(false);
+  if (hidden && open) setOpen(false);
   const behind =
     freshness.behindBy === null
       ? ""
@@ -367,7 +375,7 @@ function PullRequestBaseFreshnessWarning({
         }`;
   const summary = `This branch is out-of-date with ${baseBranch}${behind}.`;
   return (
-    <Popover>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger
         openOnHover
         delay={0}
@@ -1029,11 +1037,17 @@ export function PullRequestDetailPanel({
     return { commentPosted: true };
   };
 
+  const titleEditButtonRef = useRef<HTMLButtonElement>(null);
+  const closeTitleEditor = () => {
+    flushSync(() => setTitleScope(null));
+    titleEditButtonRef.current?.focus({ preventScroll: true });
+  };
+
   const saveTitle = async (next: string) => {
     const title = next.trim();
     if (!canWriteSourceControl || detail === null || titleSaving) return;
     if (title.length === 0 || title === detail.title) {
-      setTitleScope(null);
+      closeTitleEditor();
       return;
     }
     setTitleSaving(true);
@@ -1052,7 +1066,7 @@ export function PullRequestDetailPanel({
       });
       return;
     }
-    setTitleScope(null);
+    closeTitleEditor();
     refreshDetail();
   };
 
@@ -1205,12 +1219,17 @@ export function PullRequestDetailPanel({
       return;
     }
     setHandoff(kind);
+    // Dismissing the loading toast cancels the handoff before it touches a draft.
+    const cancel = new AbortController();
+    const onDismiss = () => cancel.abort();
     // The menu closes on the press and takes its "Preparing..." label with it, so this is the
     // only thing answering for the checkout. It carries no timeout of its own: a loading toast
     // never expires, and an explicit one would survive the update and pin the result on screen.
     const toastId = toastManager.add({
       type: "loading",
       title: "Preparing the pull request checkout...",
+      onClose: onDismiss,
+      data: { onClose: onDismiss },
     });
     // Wherever the reader chose to act: the thread, the checkout it is pointed at and the composer
     // the task lands in are all one server's, and picking another one moves all three.
@@ -1225,6 +1244,10 @@ export function PullRequestDetailPanel({
       (session) => session,
       () => null,
     );
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
     if (opened === null) {
       setHandoff(null);
       // Without a thread there is nowhere for the checkout to belong: its setup script would not
@@ -1237,11 +1260,21 @@ export function PullRequestDetailPanel({
       });
       return;
     }
-    const prepared = await prepareThread.run({
+    const checkout = prepareThread.run({
       reference: handoffSummary.url,
       mode,
       threadId: opened.threadId,
     });
+    const prepared = await awaitCancelableCheckout(mode, checkout, cancel.signal);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
+      return;
+    }
     if (prepared._tag === "Failure") {
       setHandoff(null);
       // The server says what to do about it — that the branch is already checked out in the main
@@ -1265,6 +1298,10 @@ export function PullRequestDetailPanel({
       (session) => session !== null,
       () => false,
     );
+    if (cancel.signal.aborted) {
+      setHandoff(null);
+      return;
+    }
     if (!pointed) {
       setHandoff(null);
       // The checkout is on disk; only the thread failed to move onto it. Writing the task now
@@ -2288,6 +2325,7 @@ export function PullRequestDetailPanel({
                         freshness={freshness}
                         pending={actionPending}
                         onUpdate={(method) => void perform("update-branch", undefined, method)}
+                        hidden={!condensed}
                         iconClassName="size-3"
                         className="max-w-[40%]"
                       >
@@ -2398,6 +2436,7 @@ export function PullRequestDetailPanel({
                     </Tooltip>
                     {canEditPullRequestChangeRequest(detail) ? (
                       <PullRequestEditButton
+                        ref={titleEditButtonRef}
                         aria-label="Edit title"
                         onClick={() => setTitleScope({ pullRequestKey, text: detail.title })}
                       />
@@ -2406,7 +2445,21 @@ export function PullRequestDetailPanel({
                 ) : (
                   // A title is one line of text, not markdown, so it takes an input rather than
                   // the editor the description and the remarks share.
-                  <div className="space-y-2">
+                  <div
+                    className="space-y-2"
+                    onKeyDown={(event) => {
+                      if (
+                        event.key !== "Escape" ||
+                        event.nativeEvent.isComposing ||
+                        event.keyCode === 229
+                      ) {
+                        return;
+                      }
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeTitleEditor();
+                    }}
+                  >
                     <Input
                       autoFocus
                       size="sm"
@@ -2420,9 +2473,6 @@ export function PullRequestDetailPanel({
                         if (event.key === "Enter") {
                           event.preventDefault();
                           void saveTitle(titleDraft);
-                        } else if (event.key === "Escape") {
-                          event.preventDefault();
-                          setTitleScope(null);
                         }
                       }}
                     />
@@ -2431,7 +2481,7 @@ export function PullRequestDetailPanel({
                         size="xs"
                         variant="ghost"
                         disabled={titleSaving}
-                        onClick={() => setTitleScope(null)}
+                        onClick={closeTitleEditor}
                       >
                         Cancel
                       </Button>
@@ -2478,6 +2528,7 @@ export function PullRequestDetailPanel({
                         freshness={freshness}
                         pending={actionPending}
                         onUpdate={(method) => void perform("update-branch", undefined, method)}
+                        hidden={condensed}
                         className="max-w-[40%]"
                       >
                         {isStackedPullRequest ? (

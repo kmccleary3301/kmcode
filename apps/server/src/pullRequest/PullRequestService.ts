@@ -931,8 +931,9 @@ export const make = Effect.gen(function* () {
         const supported: SupportedProject[] = [];
         const unimplemented = new Map<
           string,
-          { kind: SourceControlProviderKind; projectCount: number }
+          { kind: SourceControlProviderKind; projectCount: number; projectIds: ProjectId[] }
         >();
+        const hostProjectIds = new Map<string, ProjectId[]>();
         const viewerRoots = new Map<string, string[]>();
         const seen = new Set<string>();
         for (const project of projects) {
@@ -961,6 +962,9 @@ export const make = Effect.gen(function* () {
           if (filter.host !== undefined && host !== filter.host.toLowerCase()) {
             continue;
           }
+          const idsForHost = hostProjectIds.get(host);
+          if (idsForHost === undefined) hostProjectIds.set(host, [project.id]);
+          else if (!idsForHost.includes(project.id)) idsForHost.push(project.id);
           const registered = registry.get(kind);
           const api = registered?.servesHost?.(host) === false ? null : registered;
           // Recorded before the de-duplication below, so the viewer lookup keeps the alternates
@@ -978,8 +982,12 @@ export const make = Effect.gen(function* () {
           seen.add(key);
           if (api === null) {
             const counted = unimplemented.get(host);
-            if (counted === undefined) unimplemented.set(host, { kind, projectCount: 1 });
-            else counted.projectCount += 1;
+            if (counted === undefined) {
+              unimplemented.set(host, { kind, projectCount: 1, projectIds: [project.id] });
+            } else {
+              counted.projectCount += 1;
+              if (!counted.projectIds.includes(project.id)) counted.projectIds.push(project.id);
+            }
             continue;
           }
           supported.push({
@@ -994,7 +1002,7 @@ export const make = Effect.gen(function* () {
                 : normalizeGitRemoteUrl(`https://${host}/${repository}`),
           });
         }
-        return { supported, unimplemented, viewerRoots };
+        return { supported, unimplemented, viewerRoots, hostProjectIds };
       }),
     );
 
@@ -1341,6 +1349,7 @@ export const make = Effect.gen(function* () {
         supported: projects,
         unimplemented,
         viewerRoots,
+        hostProjectIds,
       } = yield* listWorkspaceProjects(input);
       const projectCounts = new Map<string, number>();
       for (const { host } of projects) {
@@ -1363,14 +1372,16 @@ export const make = Effect.gen(function* () {
             projects.find((project) => project.host === result.host)?.api.capabilities.search ??
             false,
           projectCount: projectCounts.get(result.host) ?? 1,
+          projectIds: hostProjectIds.get(result.host) ?? [],
           configured: result.viewer !== null,
           detail: result.error === null ? null : providerDetail(result.error),
         })),
-        ...[...unimplemented].map(([host, { kind, projectCount }]) => ({
+        ...[...unimplemented].map(([host, { kind, projectCount, projectIds }]) => ({
           host,
           kind,
           searchesOnHost: false,
           projectCount,
+          projectIds: hostProjectIds.get(host) ?? projectIds,
           configured: false,
           detail: "This host cannot be browsed here yet.",
         })),

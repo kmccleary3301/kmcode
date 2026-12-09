@@ -59,6 +59,8 @@ import {
   parsePullRequestQuery,
   narrowPullRequestsToFilters,
   mergePullRequestDiffStats,
+  mergePullRequestHosts,
+  pullRequestProjectRefKey,
   partitionPullRequestsWithPriority,
   readPullRequestDiffStat,
   pullRequestEntryKey,
@@ -1108,10 +1110,12 @@ function PullRequestsRouteView() {
   // A grown page is read by the list and nothing else: the baseline always asks for one page, so
   // a host with no cursor to continue from — where "more" means asking for a longer page — would
   // have its extra rows thrown away for the ninety-nine the baseline keeps answering with.
+  const activeQuery =
+    sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
+      ? baselineQuery
+      : listQuery;
   const answered =
-    (sentQuery.length === 0 && sentCursors === null && pageSize === PAGE_SIZE
-      ? baselineQuery.data
-      : listQuery.data) ??
+    activeQuery.data ??
     (loaded?.scope === scopeKey && loaded.query === sentQuery ? loaded.data : null);
   // Clearing a search returns to a list that has already been read, so it comes back at once
   // rather than after another round trip: the search was the temporary state, not the list.
@@ -1796,33 +1800,58 @@ function PullRequestsRouteView() {
     setRightPanelMaximized((maximized) => !maximized);
   };
 
-  // The provider list is the workspace's hosts, not the filtered ones, so switching to a host
-  // cannot make the switcher that got you there disappear.
-  const [hosts, setHosts] = useState<PullRequestListResult["providers"]>([]);
-  useEffect(() => {
-    // Only from an answer to these filters. Rows carried over from the previous ones bring the
-    // host summaries of the question they answered, and coming back from one host to all of them
-    // would take the switcher's other hosts out of it on the strength of the narrowed answer.
-    if (answered === null) return;
-    // An unfiltered response is the full set of hosts. A filtered one only seeds the switcher
-    // when there is nothing to seed it with, which is a link that arrived already scoped.
-    setHosts((previous) =>
-      search.host === undefined || previous.length === 0 ? answered.providers : previous,
-    );
-  }, [answered, search.host]);
-  const showProvider = hosts.length > 1;
   // The workspace's own projects already name their hosts, so the row's shape is known before
   // the list is. Only its shape: which hosts can actually be read still comes from the server.
   const expectedHosts = useMemo(() => {
-    const byHost = new Map<string, PullRequestExpectedHost>();
-    for (const project of projects) {
+    const byHost = new Map<string, PullRequestExpectedHost & { projectKeys: string[] }>();
+    for (const project of scopedProject ? [scopedProject] : scopedProjectId ? [] : projects) {
       const kind = project.repositoryIdentity?.provider as SourceControlProviderKind | undefined;
       if (kind === undefined) continue;
       const host = pullRequestHostOf(project.repositoryIdentity, kind);
-      if (!byHost.has(host)) byHost.set(host, { host, kind });
+      const entry = byHost.get(host) ?? { host, kind, projectKeys: [] };
+      entry.projectKeys.push(pullRequestProjectRefKey(project.environmentId, project.id));
+      byHost.set(host, entry);
     }
     return [...byHost.values()];
-  }, [projects]);
+  }, [projects, scopedProject, scopedProjectId]);
+  const hostScopeKey = `${environmentKey}:${scopedProject ? pullRequestProjectKey(scopedProject) : (scopedProjectId ?? "")}`;
+  const allHostsAnswered =
+    !sentCursors && !activeQuery.isPending && !activeQuery.error && activeQuery.data !== null;
+  // The provider list is the workspace's hosts, not the filtered ones, so switching to a host
+  // or reopening with a saved host filter cannot make the switcher's other hosts disappear.
+  const [hostsState, setHostsState] = useState<{
+    readonly scope: string;
+    readonly source: MergedPullRequestList | null;
+    readonly complete: boolean;
+    readonly hosts: PullRequestListResult["providers"];
+    readonly refined?: ReadonlySet<string> | undefined;
+  }>({ scope: hostScopeKey, source: null, complete: false, hosts: [] });
+  const sameHostScope = hostsState.scope === hostScopeKey;
+  const completeHosts = !search.host && allHostsAnswered && !!answered?.providers.length;
+  const nextCompleteHosts = (sameHostScope && hostsState.complete) || completeHosts;
+  const dirtyHosts =
+    answered !== null &&
+    (hostsState.source !== answered || hostsState.complete !== nextCompleteHosts);
+  if (!sameHostScope || dirtyHosts) {
+    const reset = !sameHostScope || completeHosts;
+    const providers = answered?.providers ?? [];
+    const prevRefined = reset ? [] : (hostsState.refined ?? []);
+    setHostsState({
+      scope: hostScopeKey,
+      source: answered,
+      complete: nextCompleteHosts,
+      hosts: reset ? providers : mergePullRequestHosts(hostsState.hosts, providers),
+      refined: new Set([...prevRefined, ...(answered?.refinedProjectKeys ?? [])]),
+    });
+  }
+  const { hosts, refined: refinedHostProjects } = sameHostScope
+    ? hostsState
+    : { hosts: [], refined: undefined };
+  const hostEntries =
+    sameHostScope && hostsState.complete
+      ? hosts
+      : mergePullRequestHosts(expectedHosts, hosts, refinedHostProjects);
+  const showProvider = hostEntries.length > 1;
 
   /** Reported per project rather than as a count, so the reader can see which one it was. */
   const unavailableProjects = useMemo(
@@ -2025,13 +2054,12 @@ function PullRequestsRouteView() {
   // The same names and glyphs the host pills wear, so the compact menu and the pills read as
   // one control: "GitHub" with its mark, never the bare hostname — unless two installs of one
   // kind force the hostname to tell them apart.
-  const hostEntries = hosts.length > 0 ? hosts : expectedHosts;
   const hostMenuOptions: ReadonlyArray<PullRequestFilterOption<string>> = [
     { value: "", label: "All", Icon: Plug2Icon },
     ...hostEntries.map((entry) => {
       // `expectedHosts` stands in before the server has answered, and nothing is known to be
       // unreadable yet; once the summaries arrive they carry whether each one could be read.
-      const summary = hosts.find((host) => host.host === entry.host);
+      const summary = "configured" in entry ? entry : undefined;
       return {
         value: entry.host,
         label: pullRequestHostLabel(hostEntries, entry),

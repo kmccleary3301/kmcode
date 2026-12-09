@@ -18,6 +18,7 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
+import { LRUCache } from "~/lib/lruCache";
 import { cn } from "~/lib/utils";
 import { useOpenLink } from "~/browser/useOpenLink";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -134,6 +135,7 @@ function reviewStateLabel(state: string): string {
 
 /** What every remark in the conversation needs to be rewritten where it sits. */
 interface CommentEditing {
+  readonly viewKey: string;
   readonly cwd: string;
   readonly environmentId: EnvironmentId;
   readonly threadRef: ScopedThreadRef | null;
@@ -176,6 +178,7 @@ function CommentBody({
     <div className={cn("flex items-start gap-1", className)}>
       <PullRequestCommentBody
         key={comment.id}
+        expandedKey={`${editing.viewKey}:${comment.id}`}
         className="min-w-0 flex-1"
         text={comment.body}
         cwd={editing.cwd}
@@ -189,6 +192,9 @@ function CommentBody({
   );
 }
 
+// Right-panel tabs unmount when switched away, so an opened card outlives the component.
+const openConversations = new LRUCache<boolean>(256, 64 * 1024);
+
 /** Finished work — a resolved conversation or a dismissed review — opens collapsed. */
 function CollapsedComment({
   comment,
@@ -198,6 +204,7 @@ function CollapsedComment({
   reactionBar,
   detail,
   thread,
+  openKey,
 }: {
   comment: PullRequestComment;
   editing: CommentEditing;
@@ -207,8 +214,13 @@ function CollapsedComment({
   reactionBar: ReactNode;
   detail: PullRequestDetailView;
   thread: PullRequestReviewThread | undefined;
+  openKey: string;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(() => openConversations.get(openKey) ?? false);
+  const setOpen = (next: boolean) => {
+    openConversations.set(openKey, next, 8 + openKey.length * 2);
+    setOpenState(next);
+  };
   const statusTriggerRef = useRef<HTMLButtonElement>(null);
   return (
     <Collapsible open={open} onOpenChange={setOpen}>
@@ -281,21 +293,28 @@ function MetaRow({
   );
 }
 
+// Right-panel tabs unmount when switched away, so section open state outlives the component.
+const openSections = new LRUCache<boolean>(256, 64 * 1024);
+
 function Section({
   title,
+  openKey,
   defaultOpen = true,
   keepMounted = false,
   actions,
   children,
 }: {
   title: string;
+  openKey?: string;
   defaultOpen?: boolean;
   keepMounted?: boolean;
   /** Heading controls stay separate from the collapse trigger so they remain independently usable. */
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const [open, setOpen] = useState(defaultOpen);
+  const [open, setOpen] = useState(() =>
+    openKey === undefined ? defaultOpen : (openSections.get(openKey) ?? defaultOpen),
+  );
   const headingRef = useRef<HTMLDivElement>(null);
   const setOpenWithScrollAnchor = (nextOpen: boolean) => {
     if (!nextOpen) {
@@ -314,6 +333,7 @@ function Section({
         if (target !== null) scroller.scrollTop = target;
       }
     }
+    if (openKey !== undefined) openSections.set(openKey, nextOpen, 8 + openKey.length * 2);
     setOpen(nextOpen);
   };
   return (
@@ -607,7 +627,9 @@ export function PullRequestSummaryTab({
     onRefresh();
   };
 
+  const viewKey = `${environmentId}:${detail.url}`;
   const commentEditing: CommentEditing = {
+    viewKey,
     cwd: detail.workspaceRoot,
     environmentId,
     threadRef,
@@ -823,7 +845,12 @@ export function PullRequestSummaryTab({
         </div>
       </section>
 
-      <Section key={`description:${detail.url}`} title="Description" keepMounted>
+      <Section
+        key={`description:${detail.url}`}
+        openKey={`${viewKey}:description`}
+        title="Description"
+        keepMounted
+      >
         <div className="group">
           {bodyScope === detail.url ? (
             <PullRequestMarkdownEditor
@@ -861,7 +888,12 @@ export function PullRequestSummaryTab({
         </div>
       </Section>
 
-      <Section key={`checks:${detail.url}`} title="Checks" defaultOpen={false}>
+      <Section
+        key={`checks:${detail.url}`}
+        openKey={`${viewKey}:checks`}
+        title="Checks"
+        defaultOpen={false}
+      >
         {checksStale ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">
             <span>Check details are out of date.</span>
@@ -920,6 +952,8 @@ export function PullRequestSummaryTab({
       </Section>
 
       <Section
+        key={`comments:${detail.url}`}
+        openKey={`${viewKey}:comments`}
         title={`Comments (${detail.commentCount})`}
         actions={
           <Button
@@ -1025,6 +1059,7 @@ export function PullRequestSummaryTab({
                         return (
                           <CollapsedComment
                             key={comment.id}
+                            openKey={`${commentEditing.viewKey}:${comment.kind}:${comment.id}`}
                             comment={comment}
                             editing={commentEditing}
                             detail={detail}

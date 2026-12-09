@@ -1,10 +1,21 @@
-import type { EnvironmentId, ProjectId, PullRequestListEntry } from "@t3tools/contracts";
+import { SourceControlProviderKind } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestListEntry,
+  PullRequestSummary,
+  ThreadPullRequestSnapshot,
+} from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   filterPullRequestsByInvolvement,
   findScopedProject,
+  linkedPullRequestRowDetails,
+  mergePullRequestHosts,
   mergePullRequestLists,
+  pullRequestProjectRefKey,
+  UNDATED_PULL_REQUEST_UPDATED_AT,
   samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestEnvironmentSetKey,
@@ -1836,5 +1847,150 @@ describe("pull request list override settlement", () => {
     const swapped = reusePullRequestEntries(previous, [entry(2, "open"), entry(1, "open")], key);
     expect(swapped).not.toBe(previous);
     expect(swapped.map((row) => row.number)).toEqual([2, 1]);
+  });
+});
+
+describe("linked pull request row details", () => {
+  const alice = { login: "alice", name: null, avatarUrl: null };
+  const bob = { login: "bob", name: null, avatarUrl: null };
+  const snapshot: ThreadPullRequestSnapshot = {
+    state: "open",
+    title: "Saved",
+    headBranch: "feat",
+    baseBranch: "main",
+    isDraft: false,
+    updatedAt: "2026-07-01T00:00:00Z",
+    syncedAt: "2026-07-01T00:00:00Z",
+    author: alice,
+    additions: 1,
+    deletions: 2,
+    checksState: "pending",
+    reviewDecision: "review-required",
+  };
+  const live = (overrides: Partial<PullRequestSummary>): PullRequestSummary => ({
+    provider: SourceControlProviderKind.make("github"),
+    projectId: "project-1" as ProjectId,
+    repository: "pingdotgg/t3code",
+    number: 1,
+    url: "https://github.com/pingdotgg/t3code/pull/1",
+    title: "Live",
+    headBranch: "feat",
+    baseBranch: "main",
+    state: "open",
+    updatedAt: "2026-07-02T00:00:00Z",
+    ...overrides,
+  });
+
+  it("prefers the live summary, honours its explicit clears, and falls back to the snapshot", () => {
+    expect(
+      linkedPullRequestRowDetails(
+        live({
+          author: bob,
+          additions: 10,
+          deletions: 20,
+          checksState: "passing",
+          reviewDecision: "approved",
+        }),
+        snapshot,
+      ),
+    ).toEqual({
+      checksState: "passing",
+      reviewDecision: "approved",
+      author: bob,
+      additions: 10,
+      deletions: 20,
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+    expect(
+      linkedPullRequestRowDetails(
+        live({ author: null, additions: 0, deletions: 0, checksState: null, reviewDecision: null }),
+        snapshot,
+      ),
+    ).toEqual({
+      checksState: null,
+      reviewDecision: null,
+      author: null,
+      additions: 0,
+      deletions: 0,
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+    expect(
+      linkedPullRequestRowDetails(live({ updatedAt: UNDATED_PULL_REQUEST_UPDATED_AT }), {
+        ...snapshot,
+        updatedAt: null,
+      }),
+    ).toEqual({
+      checksState: "pending",
+      reviewDecision: "review-required",
+      author: alice,
+      additions: 1,
+      deletions: 2,
+      updatedAt: null,
+    });
+  });
+});
+
+describe("mergePullRequestHosts", () => {
+  const envId = "env-1" as EnvironmentId;
+  const projectA = "proj-a" as ProjectId;
+  const projectB = "proj-b" as ProjectId;
+
+  it("keeps other workspace hosts when reopening with a filtered host answer", () => {
+    const expected = [
+      {
+        host: "github.com",
+        kind: SourceControlProviderKind.make("github"),
+        projectKeys: [pullRequestProjectRefKey(envId, projectA)],
+      },
+      {
+        host: "gitlab.com",
+        kind: SourceControlProviderKind.make("gitlab"),
+        projectKeys: [pullRequestProjectRefKey(envId, projectB)],
+      },
+    ];
+    const merged = mergePullRequestHosts(
+      expected,
+      [
+        {
+          host: "github.com",
+          kind: SourceControlProviderKind.make("github"),
+          searchesOnHost: true,
+          projectCount: 1,
+          projectIds: [projectA],
+          configured: true,
+          detail: null,
+        },
+      ],
+      new Set([pullRequestProjectRefKey(envId, projectA)]),
+    );
+    expect(merged.map((entry) => entry.host)).toEqual(["github.com", "gitlab.com"]);
+    expect("configured" in merged[0]! && merged[0].configured).toBe(true);
+  });
+
+  it("drops an expected SSH host once every project behind it was refined to another host", () => {
+    const key = pullRequestProjectRefKey(envId, projectB);
+    const expected = [
+      {
+        host: "ssh.forge.local",
+        kind: SourceControlProviderKind.make("forgejo"),
+        projectKeys: [key],
+      },
+    ];
+    const merged = mergePullRequestHosts(
+      expected,
+      [
+        {
+          host: "forge.local",
+          kind: SourceControlProviderKind.make("forgejo"),
+          searchesOnHost: true,
+          projectCount: 1,
+          projectIds: [projectB],
+          configured: true,
+          detail: null,
+        },
+      ],
+      new Set([key]),
+    );
+    expect(merged.map((entry) => entry.host)).toEqual(["forge.local"]);
   });
 });

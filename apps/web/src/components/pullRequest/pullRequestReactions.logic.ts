@@ -80,6 +80,28 @@ export function pullRequestReactionTooltip(reaction: PullRequestReaction): strin
   return `${joinNames(parts)} reacted with ${pullRequestReactionName(reaction.content)} emoji`;
 }
 
+/** One toggle awaiting the host. Its identity tells it apart from a later toggle of the same reaction. */
+export interface PendingPullRequestReaction {
+  readonly reacted: boolean;
+  /** The host saved it, so the next reactions it reports already account for it. */
+  readonly saved?: boolean;
+}
+
+/** The toggles still worth showing once the host reports new reactions. */
+export function retainPendingPullRequestReactions(
+  reactions: ReadonlyArray<PullRequestReaction>,
+  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
+): ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction> {
+  const reacted = new Set(
+    reactions.filter((reaction) => reaction.viewerHasReacted).map((reaction) => reaction.content),
+  );
+  return new Map(
+    [...pending].filter(
+      ([content, entry]) => !entry.saved && reacted.has(content) !== entry.reacted,
+    ),
+  );
+}
+
 /**
  * The list as it should be drawn while a reaction is still in flight. Reading a change request
  * back from the host takes seconds, and a pill that does not move until then reads as a press
@@ -87,11 +109,11 @@ export function pullRequestReactionTooltip(reaction: PullRequestReaction): strin
  */
 export function applyPendingPullRequestReactions(
   reactions: ReadonlyArray<PullRequestReaction>,
-  pending: ReadonlyMap<PullRequestReactionContent, boolean>,
+  pending: ReadonlyMap<PullRequestReactionContent, PendingPullRequestReaction>,
 ): ReadonlyArray<PullRequestReaction> {
   if (pending.size === 0) return reactions;
   const byContent = new Map(reactions.map((reaction) => [reaction.content, reaction] as const));
-  for (const [content, reacted] of pending) {
+  for (const [content, { reacted }] of pending) {
     const current = byContent.get(content);
     if (current === undefined) {
       if (reacted) {

@@ -1208,4 +1208,245 @@ describe("VcsStatusBroadcaster", () => {
       assert.isTrue(Option.isSome(yield* Deferred.poll(remoteInterrupted)));
     }).pipe(Effect.provide(layerTest));
   });
+
+  it.effect(
+    "omits workingTree.files and includes digest/count when omitWorkingTreeFiles is set (#48480)",
+    () => {
+      const state = {
+        currentLocalStatus: {
+          ...baseLocalStatus,
+          hasWorkingTreeChanges: true,
+          workingTree: {
+            files: [
+              { path: "a.ts", insertions: 3, deletions: 1 },
+              { path: "b.ts", insertions: 2, deletions: 0 },
+            ],
+            insertions: 5,
+            deletions: 1,
+          },
+        },
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+      };
+      const layerTest = layerTestFor(state);
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const scope = yield* Scope.make();
+        const first = yield* broadcaster
+          .streamStatus({ cwd: "/repo", includeRemote: false, omitWorkingTreeFiles: true })
+          .pipe(Stream.take(1), Stream.runCollect);
+
+        assert.equal(first.length, 1);
+        const snapshot = first[0]!;
+        assert.equal(snapshot._tag, "snapshot");
+        if (snapshot._tag === "snapshot") {
+          assert.deepStrictEqual(snapshot.local.workingTree.files, []);
+          assert.equal(snapshot.local.workingTree.filesOmitted, true);
+          assert.equal(snapshot.local.workingTree.fileCount, 2);
+          assert.isString(snapshot.local.workingTree.filesDigest);
+          assert.equal(snapshot.local.workingTree.insertions, 5);
+          assert.equal(snapshot.local.workingTree.deletions, 1);
+        }
+        yield* Scope.close(scope, Exit.void);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect(
+    "keeps newer snapshot when a status update lands before stream subscription reads cache (#49526)",
+    () => {
+      const state = {
+        currentLocalStatus: baseLocalStatus,
+        currentRemoteStatus: baseRemoteStatus,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+      };
+      let pauseFirstLoad: Deferred.Deferred<void> | null = null;
+      let firstLoadPaused: Deferred.Deferred<void> | null = null;
+      const layerTest = VcsStatusBroadcaster.layer.pipe(
+        Layer.provideMerge(NodeServices.layer),
+        Layer.provide(layerBackgroundPolicy(() => false)),
+        Layer.provide(
+          Layer.mock(GitWorkflowService.GitWorkflowService)({
+            localStatus: () =>
+              Effect.gen(function* () {
+                state.localStatusCalls += 1;
+                if (state.localStatusCalls === 1 && pauseFirstLoad && firstLoadPaused) {
+                  yield* Deferred.succeed(firstLoadPaused, undefined);
+                  yield* Deferred.await(pauseFirstLoad);
+                }
+                return state.currentLocalStatus;
+              }),
+            currentBranch: () => Effect.sync(() => state.currentLocalStatus.refName),
+            remoteStatus: () => Effect.succeed(state.currentRemoteStatus),
+            invalidateLocalStatus: () => Effect.void,
+            invalidateRemoteStatus: () => Effect.void,
+          }),
+        ),
+      );
+
+      return Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        pauseFirstLoad = yield* Deferred.make<void>();
+        firstLoadPaused = yield* Deferred.make<void>();
+        const events: Array<VcsStatusStreamEvent> = [];
+        const snapshotReceived = yield* Deferred.make<VcsStatusStreamEvent>();
+        const finalUpdateReceived = yield* Deferred.make<void>();
+        const scope = yield* Scope.make();
+
+        yield* Stream.runForEach(
+          broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+          (event) =>
+            Effect.gen(function* () {
+              events.push(event);
+              if (event._tag === "snapshot") {
+                yield* Deferred.succeed(snapshotReceived, event).pipe(Effect.ignore);
+              }
+              if (event._tag === "localUpdated" && event.local.hasWorkingTreeChanges) {
+                yield* Deferred.succeed(finalUpdateReceived, undefined).pipe(Effect.ignore);
+              }
+            }),
+        ).pipe(Effect.forkIn(scope));
+
+        yield* Deferred.await(firstLoadPaused);
+        // Publish an older branch into PubSub while streamStatus is still loading its initial snapshot.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/old-branch" };
+        yield* broadcaster.refreshLocalStatus("/repo");
+        // Now move to new-branch before streamStatus resumes its load.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "feature/new-branch" };
+        yield* Deferred.succeed(pauseFirstLoad, undefined);
+
+        const snapshot = yield* Deferred.await(snapshotReceived);
+        assert.equal(snapshot._tag, "snapshot");
+        if (snapshot._tag === "snapshot") {
+          assert.equal(snapshot.local.refName, "feature/new-branch");
+        }
+        // Publish one more change to ensure any queued pre-snapshot PubSub events have been processed.
+        state.currentLocalStatus = {
+          ...baseLocalStatus,
+          refName: "feature/new-branch",
+          hasWorkingTreeChanges: true,
+        };
+        yield* broadcaster.refreshLocalStatus("/repo");
+        yield* Deferred.await(finalUpdateReceived);
+
+        // Must never have rolled back to feature/old-branch.
+        for (const event of events) {
+          if (event._tag === "snapshot" || event._tag === "localUpdated") {
+            assert.equal(event.local.refName, "feature/new-branch");
+          }
+        }
+        yield* Scope.close(scope, Exit.void);
+      }).pipe(Effect.provide(layerTest));
+    },
+  );
+
+  it.effect("bounds missed changes for a stalled subscriber and emits catchUp (#50772)", () => {
+    const state = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+    const layerTest = layerTestFor(state);
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const scope = yield* Scope.make();
+      const firstReady = yield* Deferred.make<void>();
+      const resumeConsumer = yield* Deferred.make<void>();
+      const received: Array<VcsStatusStreamEvent> = [];
+      const caughtUp = yield* Deferred.make<void>();
+
+      yield* Stream.runForEach(
+        broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+        (event) =>
+          Effect.gen(function* () {
+            received.push(event);
+            if (received.length === 1) {
+              yield* Deferred.succeed(firstReady, undefined);
+              yield* Deferred.await(resumeConsumer);
+            } else if (event._tag === "localUpdated" && event.local.refName === "branch-25") {
+              yield* Deferred.succeed(caughtUp, undefined);
+            }
+          }),
+      ).pipe(Effect.forkIn(scope));
+
+      yield* Deferred.await(firstReady);
+      // Flood more than MAX_PENDING_CHANGES (16) local status changes while subscriber is stalled.
+      for (let i = 1; i <= 25; i++) {
+        state.currentLocalStatus = { ...baseLocalStatus, refName: `branch-${i}` };
+        yield* broadcaster.refreshLocalStatus("/repo");
+      }
+      yield* Deferred.succeed(resumeConsumer, undefined);
+      yield* Deferred.await(caughtUp);
+
+      // Should have received far fewer than 25 updates (caught up via catchUp instead of replaying all 25).
+      assert.isBelow(received.length, 10);
+      const last = received[received.length - 1]!;
+      assert.equal(last._tag, "localUpdated");
+      if (last._tag === "localUpdated") {
+        assert.equal(last.local.refName, "branch-25");
+      }
+      yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.provide(layerTest));
+  });
+
+  it.effect("notices a Git repository initialized in a watched plain folder (#47624)", () => {
+    const state = {
+      currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+      currentRemoteStatus: null as VcsStatusRemoteResult | null,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+    const layerTest = layerTestFor(state);
+
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const folder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-git-init-watch-" });
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const snapshotReceived = yield* Deferred.make<VcsStatusStreamEvent>();
+      const repoDetected = yield* Deferred.make<VcsStatusStreamEvent>();
+      const scope = yield* Scope.make();
+
+      yield* Stream.runForEach(
+        broadcaster.streamStatus({ cwd: folder, includeRemote: false }),
+        (event) =>
+          event._tag === "snapshot"
+            ? Deferred.succeed(snapshotReceived, event).pipe(Effect.ignore)
+            : event._tag === "localUpdated" && event.local.isRepo
+              ? Deferred.succeed(repoDetected, event).pipe(Effect.ignore)
+              : Effect.void,
+      ).pipe(Effect.forkIn(scope));
+
+      const snapshot = yield* Deferred.await(snapshotReceived);
+      assert.equal(snapshot._tag, "snapshot");
+      if (snapshot._tag === "snapshot") {
+        assert.equal(snapshot.local.isRepo, false);
+      }
+
+      // Simulate `git init` in the terminal by creating .git and flipping workflow status to isRepo: true.
+      state.currentLocalStatus = { ...baseLocalStatus, isRepo: true, refName: "main" };
+      yield* fs.makeDirectory(path.join(folder, ".git"), { recursive: true });
+
+      const updated = yield* Deferred.await(repoDetected);
+      assert.equal(updated._tag, "localUpdated");
+      if (updated._tag === "localUpdated") {
+        assert.equal(updated.local.isRepo, true);
+        assert.equal(updated.local.refName, "main");
+      }
+      yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.scoped, Effect.provide(layerTest));
+  });
 });

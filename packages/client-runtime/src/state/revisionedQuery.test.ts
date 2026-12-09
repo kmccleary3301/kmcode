@@ -47,3 +47,33 @@ it("rereads the Uncommitted list when Git status reports a commit no mutation ma
   expect(reads).toBe(2);
   dirty();
 });
+
+it("uses filesDigest when workingTree.files are omitted (#48480)", () => {
+  const first = decodeStatus({
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: false,
+    refName: "dev",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+      filesDigest: "0123456789abcdef0123456789abcdef",
+      insertions: 4,
+      deletions: 1,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  });
+  const second = decodeStatus({
+    ...first,
+    workingTree: {
+      ...first.workingTree,
+      filesDigest: "fedcba9876543210fedcba9876543210",
+    },
+  });
+  expect(workingTreeStatusRevision(first)).not.toBe(workingTreeStatusRevision(second));
+});

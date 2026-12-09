@@ -115,6 +115,8 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
   ...VcsStatusInput.fields,
   /** Passive observers receive cached remote status without retaining its refresh loop. */
   includeRemote: Schema.optional(Schema.Boolean),
+  /** Omit `workingTree.files` from stream payloads; summary counts and digest remain. */
+  omitWorkingTreeFiles: Schema.optional(Schema.Boolean),
 });
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
@@ -241,6 +243,9 @@ const VcsStatusLocalShape = {
         deletions: NonNegativeInt,
       }),
     ),
+    filesOmitted: Schema.optional(Schema.Boolean),
+    fileCount: Schema.optional(NonNegativeInt),
+    filesDigest: Schema.optional(TrimmedNonEmptyStringSchema),
     insertions: NonNegativeInt,
     deletions: NonNegativeInt,
   }),

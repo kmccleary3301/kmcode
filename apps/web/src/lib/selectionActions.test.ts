@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { observeSelectionActions, resolveSelectionActionPosition } from "./selectionActions";
+import {
+  observeSelectionActions,
+  resolveSelectionActionPosition,
+  resolveSelectionToolbarMaxWidth,
+  resolveSelectionToolbarPosition,
+} from "./selectionActions";
 
 function event(type: string, values: Record<string, unknown> = {}) {
   return Object.assign(new Event(type, { cancelable: true }), values);
@@ -433,5 +438,65 @@ describe("selection action positioning", () => {
         viewport,
       }),
     ).toEqual({ x: 1016, y: 8 });
+  });
+});
+
+describe("selection toolbar placement", () => {
+  const bounds = { left: 100, top: 50, right: 600, bottom: 270 };
+  const viewport = { width: 1024, height: 768 };
+  const size = { width: 120, height: 32 };
+
+  it("places the toolbar above the selection at the message anchor left", () => {
+    expect(
+      resolveSelectionToolbarPosition({
+        bounds,
+        viewport,
+        selection: { top: 140, bottom: 160 },
+        anchorLeft: 132,
+        size,
+      }),
+    ).toEqual({ x: 132, y: 102 });
+  });
+
+  it("falls back below the selection when there is no room above", () => {
+    expect(
+      resolveSelectionToolbarPosition({
+        bounds,
+        viewport,
+        selection: { top: 64, bottom: 84 },
+        anchorLeft: 132,
+        size,
+      }),
+    ).toEqual({ x: 132, y: 90 });
+  });
+
+  it("pins to the top margin when the selection fills the viewport", () => {
+    expect(
+      resolveSelectionToolbarPosition({
+        bounds,
+        viewport,
+        selection: { top: 40, bottom: 280 },
+        anchorLeft: 132,
+        size,
+      }),
+    ).toEqual({ x: 132, y: 58 });
+  });
+
+  it("clamps horizontal placement and computes max width inside visible bounds", () => {
+    expect(
+      resolveSelectionToolbarPosition({
+        bounds,
+        viewport,
+        selection: { top: 140, bottom: 160 },
+        anchorLeft: 560,
+        size,
+      }),
+    ).toEqual({ x: 472, y: 102 });
+    expect(
+      resolveSelectionToolbarMaxWidth({
+        bounds: { left: -20, top: 0, right: 420, bottom: 300 },
+        viewport: { width: 400, height: 300 },
+      }),
+    ).toBe(384);
   });
 });

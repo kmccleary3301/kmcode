@@ -218,6 +218,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["transparent transparency solid menus dialogs composer"],
   },
   {
+    id: "code-theme",
+    title: "Code theme",
+    to: "/settings/appearance",
+    searchTerms: ["syntax highlighting files diffs VS Code default high contrast"],
+  },
+  {
     id: "diff-color-scheme",
     title: "Diff colors",
     to: "/settings/appearance",

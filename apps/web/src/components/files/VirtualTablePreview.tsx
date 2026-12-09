@@ -75,6 +75,7 @@ export default function VirtualTablePreview(props: {
   return (
     <div
       ref={ref}
+      data-large-source-preview={props.source || undefined}
       className="relative min-h-0 flex-1 overflow-x-auto contain-strict"
       onScroll={(event) => {
         event.currentTarget.style.setProperty(

@@ -4,6 +4,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { ComposerPromptEditor, type ComposerPromptEditorHandle } from "../ComposerPromptEditor";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
+import { useCodeThemeOverride } from "../../hooks/useCodeThemeOverride";
 import { useTheme } from "../../hooks/useTheme";
 import { DISCONNECTED_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { resolveDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
@@ -137,7 +138,7 @@ function StaticDiffHtml({ html }: { html: string }) {
 /** The diff panel's file diff, statically rendered by its real pipeline. */
 export function CodeFontPreview() {
   const { resolvedTheme } = useTheme();
-  const themeName = resolveDiffThemeName(resolvedTheme);
+  const themeName = useCodeThemeOverride()?.theme ?? resolveDiffThemeName(resolvedTheme);
   const [htmlByFile, setHtmlByFile] = useState<readonly string[] | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -150,7 +151,7 @@ export function CodeFontPreview() {
   }, [themeName]);
   if (htmlByFile === null) return null;
   return (
-    <div className="mt-1 mb-2 space-y-2">
+    <div className="code-font-preview mt-1 mb-2 space-y-2">
       {htmlByFile.map((html) => (
         <StaticDiffHtml key={html} html={html} />
       ))}

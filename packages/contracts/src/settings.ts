@@ -354,6 +354,7 @@ export const LoadBalancingWeights = Schema.Record(
 );
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
+const CodeTheme = Schema.Literals(["app", "vscode-default-high-contrast"]);
 
 /** Maximum width of the chat timeline and composer on wide screens. */
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
@@ -386,6 +387,7 @@ export const ClientSettingsSchema = Schema.Struct({
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
+  codeTheme: CodeTheme.pipe(Schema.withDecodingDefault(Effect.succeed("app" as const))),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
   transcriptStyle: TranscriptStyle.pipe(
     Schema.withDecodingDefault(Effect.succeed("minimal" as const)),
@@ -2322,6 +2324,7 @@ export const ClientSettingsPatch = Schema.Struct({
   notificationMode: Schema.optionalKey(NotificationMode),
   inAppNotificationsEnabled: Schema.optionalKey(Schema.Boolean),
   diffColorScheme: Schema.optionalKey(DiffColorScheme),
+  codeTheme: Schema.optionalKey(CodeTheme),
   chatWidth: Schema.optionalKey(ChatWidth),
   transcriptStyle: Schema.optionalKey(TranscriptStyle),
   liveStepsKeptOpen: Schema.optionalKey(LiveStepsKeptOpen),

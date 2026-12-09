@@ -357,6 +357,10 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
   color: var(--diffs-header-fg, var(--diffs-fg)) !important;
 }
 
+:is([data-diff], [data-file]) [data-gutter] {
+  border-inline-end: var(--code-gutter-guide);
+}
+
 :is([data-diff], [data-file]) [data-gutter-buffer],
 :is([data-diff], [data-file])
   [data-column-number]:not([data-line-type="change-addition"]):not([data-line-type="change-deletion"]) {

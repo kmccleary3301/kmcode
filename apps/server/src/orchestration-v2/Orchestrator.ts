@@ -3441,7 +3441,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           };
         }
         case "thread.link.pin": {
-          const canonicalUrl = normalizePinnedThreadUrl(command.url)!;
+          const canonicalUrl = normalizePinnedThreadUrl(command.url);
+          if (canonicalUrl === null) return thread;
           const normalizedTitle = normalizePinnedThreadLinkTitle(command.title);
           const links = thread.pinnedLinks ?? [];
           const existing = links.find((entry) => entry.url === canonicalUrl);
@@ -3463,8 +3464,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           return { ...thread, pinnedLinks: [nextLink, ...links], updatedAt: now };
         }
         case "thread.link.unpin": {
-          const canonicalUrl = normalizePinnedThreadUrl(command.url)!;
-          const links = thread.pinnedLinks ?? [];
+          const canonicalUrl = normalizePinnedThreadUrl(command.url);
+          if (canonicalUrl === null) return thread;
           if (!links.some((entry) => entry.url === canonicalUrl)) {
             return thread;
           }

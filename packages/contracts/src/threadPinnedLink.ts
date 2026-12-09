@@ -32,11 +32,12 @@ export function normalizePinnedThreadLinkTitle(raw: unknown): string | null {
   if (typeof raw !== "string") return null;
   const collapsed = raw.replace(/[\p{Cc}\s]+/gu, " ").trim();
   if (!collapsed) return null;
-  const chars = Array.from(collapsed);
-  const capped =
-    chars.length <= MAX_THREAD_PINNED_LINK_TITLE_LENGTH
-      ? collapsed
-      : chars.slice(0, MAX_THREAD_PINNED_LINK_TITLE_LENGTH).join("").trim();
+  let codeUnitLength = 0;
+  for (const char of collapsed) {
+    if (codeUnitLength + char.length > MAX_THREAD_PINNED_LINK_TITLE_LENGTH) break;
+    codeUnitLength += char.length;
+  }
+  const capped = collapsed.slice(0, codeUnitLength).trim();
   return capped.length > 0 ? capped : null;
 }
 

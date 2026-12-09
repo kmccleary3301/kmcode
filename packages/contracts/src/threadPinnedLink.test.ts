@@ -6,6 +6,7 @@ import {
   normalizePinnedThreadLinkTitle,
   normalizePinnedThreadUrl,
   ThreadPinnedLink,
+  ThreadPinnedLinkTitle,
 } from "./threadPinnedLink.ts";
 
 describe("threadPinnedLink contracts", () => {
@@ -42,6 +43,10 @@ describe("threadPinnedLink contracts", () => {
     expect(normalizePinnedThreadLinkTitle(null)).toBeNull();
     const long = "a".repeat(MAX_THREAD_PINNED_LINK_TITLE_LENGTH + 40);
     expect(normalizePinnedThreadLinkTitle(long)).toHaveLength(MAX_THREAD_PINNED_LINK_TITLE_LENGTH);
+    const astral = normalizePinnedThreadLinkTitle("😀".repeat(101));
+    expect(astral).toBe("😀".repeat(100));
+    expect(astral).toHaveLength(MAX_THREAD_PINNED_LINK_TITLE_LENGTH);
+    expect(Schema.decodeUnknownSync(ThreadPinnedLinkTitle)(astral)).toBe(astral);
   });
 
   it("decodes valid ThreadPinnedLink values and rejects invalid URLs", () => {

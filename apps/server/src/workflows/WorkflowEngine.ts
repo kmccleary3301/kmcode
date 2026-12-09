@@ -29,7 +29,11 @@ import {
 } from "@t3tools/contracts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { timingSafeEqualBase64Url } from "../auth/utils.ts";
-import { nextScheduledRunAt } from "../scheduledTasks/Schedule.ts";
+import {
+  currentFixedTimeSlot,
+  isMissedFixedTimeRun,
+  nextScheduledRunAt,
+} from "../scheduledTasks/Schedule.ts";
 import * as WorkflowAgents from "./WorkflowAgents.ts";
 import * as Workflows from "./Workflows.ts";
 import {
@@ -686,13 +690,19 @@ export const make = (registered: ReadonlyArray<WorkflowDefinitionSource>) =>
           }
           const due = DateTime.makeUnsafe(nextAt);
           if (DateTime.isLessThan(now, due)) continue;
-          const key = `trigger:${id}:${nextAt}`;
-          const started = yield* start(
-            definition.name,
-            { scheduledAt: nextAt },
-            { idempotencyKey: key, version: definition.version },
-          ).pipe(Effect.result);
-          if (started._tag === "Failure") continue;
+          const missed = isMissedFixedTimeRun(trigger.schedule, due, now);
+          // A missed daily time does not skip a later one the server is back in time for.
+          const slot = missed ? currentFixedTimeSlot(trigger.schedule, now) : due;
+          if (slot !== null) {
+            const scheduledAt = missed ? DateTime.formatIso(slot) : nextAt;
+            const key = `trigger:${id}:${scheduledAt}`;
+            const started = yield* start(
+              definition.name,
+              { scheduledAt },
+              { idempotencyKey: key, version: definition.version },
+            ).pipe(Effect.result);
+            if (started._tag === "Failure") continue;
+          }
           const next =
             trigger.schedule.type === "interval"
               ? DateTime.addDuration(now, Duration.millis(trigger.schedule.everyMs))

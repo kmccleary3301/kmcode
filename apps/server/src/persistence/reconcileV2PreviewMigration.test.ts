@@ -63,6 +63,7 @@ describe("V2 preview upgrade", () => {
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
         [82, "RuntimeRecoveryCandidateIndexes"],
+        [440, "ScheduledTaskPendingOutcome"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -168,6 +169,7 @@ describe("V2 preview upgrade", () => {
         [80, "PeerLinkReachabilityErrors"],
         [81, "ForkHistoryMembership"],
         [82, "RuntimeRecoveryCandidateIndexes"],
+        [440, "ScheduledTaskPendingOutcome"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

@@ -1,6 +1,8 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderDriverKind,
+  type AgentMcpServer,
   type ServerSettings,
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
@@ -17,14 +19,29 @@ type UpdateSettings = (request: {
 const state = vi.hoisted(() => ({
   settings: null as ServerSettings | null,
   canConfigure: true,
+  agentServers: [] as ReadonlyArray<AgentMcpServer>,
   updateSettings: vi.fn<UpdateSettings>(),
 }));
 
 vi.mock("../../hooks/useSettings", () => ({
   useEnvironmentSettings: () => state.settings?.mcpServers ?? {},
 }));
+vi.mock("../../state/query", () => ({
+  useEnvironmentQuery: () => ({
+    data: { servers: state.agentServers },
+    dataUpdatedAt: 0,
+    error: null,
+    failure: null,
+    isPending: false,
+    isSuccess: true,
+    refresh: () => undefined,
+  }),
+}));
 vi.mock("../../state/server", () => ({
-  serverEnvironment: { updateSettings: "updateSettings" },
+  serverEnvironment: {
+    updateSettings: "updateSettings",
+    agentMcpServers: () => "agentMcpServers",
+  },
 }));
 vi.mock("../../state/session", () => ({
   useEnvironmentScope: () => state.canConfigure,
@@ -88,6 +105,7 @@ describe("MCP server settings", () => {
       },
     };
     state.canConfigure = true;
+    state.agentServers = [];
     state.updateSettings.mockReset().mockResolvedValue({ _tag: "Success" });
   });
 
@@ -132,6 +150,7 @@ describe("MCP server settings", () => {
       },
     });
   });
+
   it("saves a registered OAuth client with an HTTP MCP server", async () => {
     const renderer = await render();
     const transport = renderer.root
@@ -185,6 +204,101 @@ describe("MCP server settings", () => {
                     sensitive: true,
                   },
                 },
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it("allows editing and saving HTTP MCP servers whose URL uses an environment variable", async () => {
+    const renderer = await render();
+    const transport = renderer.root
+      .findAllByType("select")
+      .find((element) => element.props.value === "stdio");
+    if (transport === undefined) throw new Error("Missing MCP transport selector.");
+
+    await act(async () => {
+      transport.props.onValueChange("http");
+    });
+    const url = renderer.root.findByProps({ id: "mcp-url-docs" });
+    expect(url.props.type).toBe("text");
+
+    await act(async () => {
+      url.props.onChange({ target: { value: "${MCP_URL:-https://docs.example/mcp}" } });
+    });
+    await act(async () => {
+      await renderer.root.findByType("form").props.onSubmit({ preventDefault: () => undefined });
+    });
+
+    expect(state.updateSettings).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        patch: {
+          mcpServers: {
+            docs: {
+              enabled: true,
+              transport: {
+                type: "http",
+                url: "${MCP_URL:-https://docs.example/mcp}",
+                headers: [],
+              },
+            },
+          },
+        },
+      },
+    });
+  });
+
+  it("imports discovered agent MCP servers and keeps distinct project args importable", async () => {
+    state.agentServers = [
+      {
+        name: "docs",
+        transport: {
+          type: "stdio",
+          command: "docs-mcp",
+          args: ["--project", "beta"],
+          env: [],
+        },
+        valuesToEnter: [],
+        dropped: [],
+        sources: [
+          {
+            agent: "Claude",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            file: "~/.claude.json",
+            project: "~/work/beta",
+          },
+        ],
+      },
+    ];
+    const renderer = await render();
+    const importButton = renderer.root
+      .findAllByType("button")
+      .find((element) => element.props["aria-label"] === "Import docs");
+    if (importButton === undefined) throw new Error("Missing Import docs button.");
+
+    await act(async () => {
+      importButton.props.onClick();
+    });
+    await act(async () => {
+      await renderer.root.findByType("form").props.onSubmit({ preventDefault: () => undefined });
+    });
+
+    expect(state.updateSettings).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        patch: {
+          mcpServers: {
+            docs: state.settings?.mcpServers.docs,
+            "docs-2": {
+              enabled: true,
+              transport: {
+                type: "stdio",
+                command: "docs-mcp",
+                args: ["--project", "beta"],
+                env: [],
               },
             },
           },

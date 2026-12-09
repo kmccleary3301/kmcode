@@ -1,18 +1,21 @@
 import {
+  AuthProvidersManageScope,
   AuthSettingsWriteScope,
-  McpServerConfig,
-  McpServerName,
+  mcpServerTransportSummary,
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type EnvironmentId,
+  type McpServerConfig,
   type McpServerOAuth,
   type McpServerTransport,
   type McpServerVariable,
   type McpServers,
-  type EnvironmentId,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 import { PlusIcon, Trash2Icon } from "lucide-react";
 import { useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
+import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -22,9 +25,14 @@ import { Label } from "../ui/label";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
-
-const isValidServerName = Schema.is(McpServerName);
-const isValidServerConfig = Schema.is(McpServerConfig);
+import {
+  formatAgentSourcesCompact,
+  formatAgentSourcesDetail,
+  groupConfiguredMcpServers,
+  isAgentMcpServerImported,
+  sortAgentMcpServers,
+  validMcpServerSettings,
+} from "./mcpServerForm.logic";
 
 function createServerName(servers: McpServers): string {
   let suffix = 1;
@@ -78,12 +86,6 @@ function emptyTransport(type: "stdio" | "http"): McpServerTransport {
   return type === "stdio"
     ? { type: "stdio", command: "", args: [], env: [] }
     : { type: "http", url: "", headers: [] };
-}
-
-function validSettings(servers: McpServers): boolean {
-  return Object.entries(servers).every(
-    ([name, config]) => isValidServerName(name) && isValidServerConfig(config),
-  );
 }
 
 function VariableList({
@@ -251,6 +253,12 @@ function RegisteredOAuthClient({
 export function McpServersSettings({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const saved = useEnvironmentSettings(environmentId, (settings) => settings.mcpServers);
   const canConfigure = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const canDiscoverAgents = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const agentServersQuery = useEnvironmentQuery(
+    canDiscoverAgents && typeof serverEnvironment.agentMcpServers === "function"
+      ? serverEnvironment.agentMcpServers({ environmentId, input: {} })
+      : null,
+  );
   const updateSettings = useAtomCommand(serverEnvironment.updateSettings, {
     label: "save MCP server settings",
     reportFailure: false,
@@ -262,7 +270,9 @@ export function McpServersSettings({ environmentId }: { readonly environmentId: 
     readonly message: string;
   } | null>(null);
   const servers = draft ?? saved;
-  const isValid = validSettings(servers);
+  const isValid = validMcpServerSettings(servers);
+  const groupedServers = groupConfiguredMcpServers(servers);
+  const discoveredServers = sortAgentMcpServers(agentServersQuery.data?.servers ?? [], servers);
   const updateServers = (update: (current: McpServers) => McpServers) => {
     setFeedback(null);
     setDraft((current) => update(current ?? saved));
@@ -320,6 +330,21 @@ export function McpServersSettings({ environmentId }: { readonly environmentId: 
       },
     }));
 
+  const importAgentServer = (server: AgentMcpServer) => {
+    const transport = server.transport;
+    if (transport === undefined) return;
+    updateServers((current) => {
+      const nextName = suggestMcpServerName(server.name, new Set(Object.keys(current)));
+      return {
+        ...current,
+        [nextName]: {
+          enabled: true,
+          transport,
+        },
+      };
+    });
+  };
+
   return (
     <form
       className="grid gap-4 px-3 py-3 sm:px-4"
@@ -332,6 +357,38 @@ export function McpServersSettings({ environmentId }: { readonly environmentId: 
         Configure servers for agents in this environment. Mark credentials as secret to store them
         in the KM secret store; saved secret values are never shown again.
       </p>
+      {groupedServers.length > 0 ? (
+        <div className="rounded-xl border border-border/60">
+          <div className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] gap-3 border-b border-border/50 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
+            <span>Server</span>
+            <span>Address</span>
+            <span>Status</span>
+          </div>
+          {groupedServers.map((group) => (
+            <div key={group.group}>
+              {groupedServers.length > 1 ? (
+                <p className="border-b border-border/40 bg-muted/30 px-3 py-1 text-[11px] font-medium text-muted-foreground">
+                  {group.group === "enabled" ? "Enabled" : "Disabled"}
+                </p>
+              ) : null}
+              {group.entries.map(([serverName, config]) => (
+                <div
+                  key={serverName}
+                  className="grid grid-cols-[minmax(0,11rem)_minmax(0,1fr)_auto] items-center gap-3 border-b border-border/40 px-3 py-1.5 text-xs last:border-b-0"
+                >
+                  <span className="truncate font-mono font-medium">{serverName}</span>
+                  <span className="truncate font-mono text-muted-foreground">
+                    {mcpServerTransportSummary(config.transport) || "—"}
+                  </span>
+                  <span className="text-muted-foreground">
+                    {config.enabled ? "Enabled" : "Disabled"}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+      ) : null}
       <fieldset disabled={!canConfigure || saving} className="contents">
         {Object.entries(servers).map(([serverName, config]) => (
           <div key={serverName} className="grid gap-3 rounded-xl border border-border/60 p-3">
@@ -450,7 +507,7 @@ export function McpServersSettings({ environmentId }: { readonly environmentId: 
                   <Input
                     id={`mcp-url-${serverName}`}
                     size="sm"
-                    type="url"
+                    type="text"
                     autoComplete="url"
                     value={config.transport.url}
                     onChange={(event) => {
@@ -551,6 +608,77 @@ export function McpServersSettings({ environmentId }: { readonly environmentId: 
             </Button>
           </div>
         </div>
+        {discoveredServers.length > 0 ? (
+          <section className="grid gap-2 border-t border-border/60 pt-4">
+            <div>
+              <h3 className="text-sm font-medium">From agent configs</h3>
+              <p className="text-xs text-muted-foreground">
+                Import servers configured in Claude, Codex, Cursor, Kiro, Antigravity or fx. Written
+                secrets stay behind for you to enter again.
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/60">
+              <div className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,10rem)_auto] gap-3 border-b border-border/50 px-3 py-1.5 text-[11px] font-medium text-muted-foreground">
+                <span>Server</span>
+                <span>Address</span>
+                <span>From</span>
+                <span>Action</span>
+              </div>
+              {discoveredServers.map((server, index) => {
+                const imported = isAgentMcpServerImported(server, servers);
+                const summary =
+                  server.transport !== undefined
+                    ? mcpServerTransportSummary(server.transport)
+                    : server.unsupported === "sse"
+                      ? "Unsupported SSE transport"
+                      : "Unsupported";
+                const notices = [
+                  ...(server.valuesToEnter.length > 0
+                    ? [`Re-enter: ${server.valuesToEnter.join(", ")}`]
+                    : []),
+                  ...(server.dropped.length > 0 ? [`Omitted: ${server.dropped.join(", ")}`] : []),
+                ];
+                return (
+                  <div
+                    key={`${server.name}-${index}`}
+                    className="grid grid-cols-[minmax(0,10rem)_minmax(0,1fr)_minmax(0,10rem)_auto] items-center gap-3 border-b border-border/40 px-3 py-2 text-xs last:border-b-0"
+                  >
+                    <span className="truncate font-mono font-medium">{server.name}</span>
+                    <div className="min-w-0">
+                      <p className="truncate font-mono text-muted-foreground">{summary}</p>
+                      {notices.length > 0 ? (
+                        <p className="truncate text-[11px] text-muted-foreground">
+                          {notices.join(" · ")}
+                        </p>
+                      ) : null}
+                    </div>
+                    <span
+                      className="truncate text-muted-foreground"
+                      title={formatAgentSourcesDetail(server.sources)}
+                    >
+                      {formatAgentSourcesCompact(server.sources)}
+                    </span>
+                    {server.transport === undefined ? (
+                      <span className="text-muted-foreground">Unsupported</span>
+                    ) : imported ? (
+                      <span className="text-muted-foreground">Added</span>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        aria-label={`Import ${server.name}`}
+                        onClick={() => importAgentServer(server)}
+                      >
+                        Import
+                      </Button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
       </fieldset>
     </form>
   );

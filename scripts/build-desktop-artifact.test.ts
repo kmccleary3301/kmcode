@@ -6,8 +6,10 @@ import { createPackageWithOptions } from "@electron/asar";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";
+import * as Cause from "effect/Cause";
 import * as FileSystem from "effect/FileSystem";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
@@ -30,6 +32,9 @@ import {
   LINUX_CAPTURE_EXTRA_RESOURCES,
   MAC_APPLE_SPEECH_EXTRA_RESOURCES,
   LINUX_BROWSER_SECRET_EXTRA_RESOURCES,
+  LINUX_REQUIRED_RESOURCE_EXECUTABLES,
+  LinuxPackagedAppMissingError,
+  LinuxPackagedPayloadValidationError,
   LINUX_FILE_EXCLUSIONS,
   MAC_FILE_EXCLUSIONS,
   InvalidMacPasskeyRpDomainError,
@@ -77,6 +82,7 @@ import {
   LinuxBrowserSecretHostError,
   stageAppleSpeech,
   stageBrowserSecret,
+  validateLinuxPackagedPayload,
   validateMacPackagedPayload,
   validateWindowsPackagedPayload,
   WindowsPrimaryNativeProbeError,
@@ -1855,6 +1861,134 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.include(error.output, "t3code-deliberately-missing-package");
       }),
     ).pipe(Effect.provideService(HostProcessPlatform, "linux")),
+  );
+
+  const elfHeader = (machine: number) => {
+    const header = new Uint8Array(64);
+    header.set([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1]);
+    header[16] = 3;
+    header[18] = machine & 0xff;
+    header[19] = machine >> 8;
+    return header;
+  };
+  const ELF_MACHINE_X64 = 0x3e;
+  const ELF_MACHINE_AARCH64 = 0xb7;
+
+  const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture")(
+    function* (input: {
+      readonly nativeElfMachine: number;
+      readonly includeHelpers?: boolean;
+      readonly includeCrossArchPrebuild?: boolean;
+      readonly targetDirName?: string;
+    }) {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const tempDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-linux-payload-test-" });
+      const sourceDir = path.join(tempDir, "app-source");
+      const serverEntryPath = path.join(sourceDir, "apps/server/dist/bin.mjs");
+      yield* fs.makeDirectory(path.dirname(serverEntryPath), { recursive: true });
+      yield* fs.writeFileString(serverEntryPath, "console.log('server');\n");
+      const nativePath = path.join(sourceDir, "node_modules/native/addon.node");
+      yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
+      yield* fs.writeFile(nativePath, elfHeader(input.nativeElfMachine));
+      if (input.includeCrossArchPrebuild) {
+        const prebuildPath = path.join(
+          sourceDir,
+          "node_modules/pkg/prebuilds/linux-arm64/binding.node",
+        );
+        yield* fs.makeDirectory(path.dirname(prebuildPath), { recursive: true });
+        yield* fs.writeFile(prebuildPath, elfHeader(ELF_MACHINE_AARCH64));
+      }
+
+      // x64 is electron-builder's default Linux arch, staged as plain linux-unpacked.
+      const stageDistDir = path.join(tempDir, "dist");
+      const resourcesDir = path.join(
+        stageDistDir,
+        input.targetDirName ?? "linux-unpacked",
+        "resources",
+      );
+      yield* fs.makeDirectory(resourcesDir, { recursive: true });
+      const asarPath = path.join(resourcesDir, "app.asar");
+      yield* Effect.promise(() =>
+        createPackageWithOptions(sourceDir, asarPath, { unpack: "*.node" }),
+      );
+      if (input.includeHelpers) {
+        for (const helper of LINUX_REQUIRED_RESOURCE_EXECUTABLES) {
+          const helperPath = path.join(resourcesDir, ...helper.split("/"));
+          yield* fs.makeDirectory(path.dirname(helperPath), { recursive: true });
+          yield* fs.writeFile(helperPath, elfHeader(input.nativeElfMachine));
+        }
+      }
+      return { stageDistDir } as const;
+    },
+  );
+
+  it.effect("rejects a Linux x64 app whose unpacked native is an aarch64 ELF", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeLinuxPackagedAppFixture({
+          nativeElfMachine: ELF_MACHINE_AARCH64,
+        });
+        const exit = yield* validateLinuxPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+        }).pipe(Effect.exit);
+
+        assert.isTrue(Exit.isFailure(exit), "validation accepted an aarch64 native in the x64 app");
+        if (Exit.isFailure(exit)) {
+          assert.include(Cause.pretty(exit.cause), "node_modules/native/addon.node");
+        }
+      }),
+    ),
+  );
+
+  it.effect("rejects a Linux stage without a packaged app", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stageDistDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-linux-empty-" });
+        const error = yield* validateLinuxPackagedPayload({ stageDistDir }).pipe(Effect.flip);
+
+        assert.instanceOf(error, LinuxPackagedAppMissingError);
+      }),
+    ),
+  );
+
+  it.effect("rejects a Linux app missing required helper executables", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fixture = yield* makeLinuxPackagedAppFixture({
+          nativeElfMachine: ELF_MACHINE_X64,
+          includeHelpers: false,
+        });
+        const error = yield* validateLinuxPackagedPayload({
+          stageDistDir: fixture.stageDistDir,
+        }).pipe(Effect.flip);
+
+        assert.instanceOf(error, LinuxPackagedPayloadValidationError);
+        assert.deepEqual(error.missingFiles, [...LINUX_REQUIRED_RESOURCE_EXECUTABLES]);
+        assert.deepEqual(error.wrongArchitectureFiles, []);
+      }),
+    ),
+  );
+
+  it.effect(
+    "accepts a valid Linux x64 app with matching helpers and cross-arch node-gyp-build prebuilds",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fixture = yield* makeLinuxPackagedAppFixture({
+            nativeElfMachine: ELF_MACHINE_X64,
+            includeHelpers: true,
+            includeCrossArchPrebuild: true,
+          });
+          yield* validateLinuxPackagedPayload({
+            stageDistDir: fixture.stageDistDir,
+          });
+        }),
+      ).pipe(
+        Effect.provideService(HostProcessPlatform, "linux"),
+        Effect.provideService(HostProcessArchitecture, "x64"),
+      ),
   );
 
   it.effect("rejects a macOS app whose packaged server bundle cannot resolve", () =>

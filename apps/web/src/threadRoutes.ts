@@ -1,5 +1,6 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import type { DraftId } from "./composerDraftStore";
@@ -20,7 +21,7 @@ type DraftThreadRouteState = {
   promotedTo?: ScopedThreadRef | null;
 };
 
-export type ThreadRouteRenderState = "loading" | "ready" | "missing";
+export type ThreadRouteRenderState = "loading" | "ready" | "missing" | "failed";
 
 /**
  * Returns true only when the shell query has resolved authoritative live metadata.
@@ -48,6 +49,7 @@ export function resolveThreadRouteRenderState(input: {
   serverThreadDeleted: boolean;
   draftThreadExists: boolean;
   canonicalThreadPresent?: boolean;
+  unlistedThreadDetail?: Pick<EnvironmentThreadState, "status" | "data" | "error">;
 }): ThreadRouteRenderState {
   if (!input.bootstrapComplete) {
     return "loading";
@@ -63,6 +65,18 @@ export function resolveThreadRouteRenderState(input: {
   }
   if (input.canonicalThreadPresent) {
     return "loading";
+  }
+  if (input.unlistedThreadDetail !== undefined) {
+    if (input.unlistedThreadDetail.status === "deleted") {
+      return "missing";
+    }
+    const projection = Option.getOrNull(input.unlistedThreadDetail.data);
+    if (projection === null) {
+      return Option.isSome(input.unlistedThreadDetail.error) ? "failed" : "loading";
+    }
+    return projection.thread.deletedAt !== null || projection.thread.archivedAt !== null
+      ? "missing"
+      : "ready";
   }
   return "missing";
 }

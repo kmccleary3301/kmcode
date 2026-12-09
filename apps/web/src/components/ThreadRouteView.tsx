@@ -1,11 +1,13 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type { ScopedThreadRef } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
 import { resolveDraftPromotionNavigationTarget, threadHasStarted } from "./ChatView.logic";
 import { waitForDraftHeroTransition } from "./chat/draftHeroTransition";
+import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { retainThreadOverlaysForThread } from "./chat/threadOverlayRetention";
 import {
@@ -15,15 +17,40 @@ import {
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
-import { useEnvironmentThreadRefs, useThreadRefs, useThreadShell } from "../state/entities";
+import { useThreadRefs, useThreadShell } from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentShell } from "../state/shell";
+import { useEnvironmentThread } from "../state/threads";
 import {
   buildThreadRouteParams,
   isThreadRouteBootstrapComplete,
   resolveThreadRouteRenderState,
+  type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+
+/**
+ * The load error of an unloaded thread, or null. Each retry clears the error while it runs, so
+ * the failure stays until a retry succeeds or the thread changes.
+ */
+export function useThreadLoadFailure(
+  threadRef: ScopedThreadRef | null,
+  renderState: ThreadRouteRenderState,
+  error: Option.Option<string>,
+): string | null {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  const [last, setLast] = useState<{ key: string; error: string } | null>(null);
+  const next =
+    renderState === "failed" && key !== null && Option.isSome(error)
+      ? last?.key === key && last.error === error.value
+        ? last
+        : { key, error: error.value }
+      : renderState === "loading" && last?.key === key
+        ? last
+        : null;
+  if (next !== last) setLast(next);
+  return next?.error ?? null;
+}
 
 /**
  * The single chat surface behind both `/draft/$draftId` and
@@ -78,7 +105,6 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     serverThreadRef && shell.data?.snapshot._tag === "Some"
       ? shell.data.snapshot.value.threads.some((t) => t.id === serverThreadRef.threadId)
       : false;
-  const environmentThreadRefs = useEnvironmentThreadRefs(serverThreadRef?.environmentId ?? null);
   const bootstrapComplete = isThreadRouteBootstrapComplete(shell);
   const draftThread = useComposerDraftStore((store) =>
     serverThreadRef ? store.getDraftThreadByRef(serverThreadRef) : null,
@@ -102,8 +128,14 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
   if (nextChatViewKey !== chatViewKey) {
     setChatViewKey(nextChatViewKey);
   }
-  const environmentHasDraftThreads = useComposerDraftStore((store) =>
-    serverThreadRef ? store.hasDraftThreadsInEnvironment(serverThreadRef.environmentId) : false,
+  // Until the shell lists the thread, its own load decides whether it exists or failed to load.
+  const unlistedThreadRef =
+    target.kind === "server" && serverThreadShell === null && !draftThread
+      ? target.threadRef
+      : null;
+  const unlistedThreadDetail = useEnvironmentThread(
+    unlistedThreadRef?.environmentId ?? null,
+    unlistedThreadRef?.threadId ?? null,
   );
   const renderState = resolveThreadRouteRenderState({
     bootstrapComplete,
@@ -111,9 +143,14 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     serverThreadDeleted: serverThreadShell?.deletedAt != null,
     draftThreadExists: draftThread !== null,
     canonicalThreadPresent,
+    ...(unlistedThreadRef === null ? {} : { unlistedThreadDetail }),
   });
+  const loadFailure = useThreadLoadFailure(
+    unlistedThreadRef,
+    renderState,
+    unlistedThreadDetail.error,
+  );
   const serverThreadStarted = threadHasStarted(serverThreadShell);
-  const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
 
   useEffect(() => {
     retainThreadOverlaysForThread(overlayThreadKey);
@@ -163,11 +200,9 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     if (renderState === "missing") {
       const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
       clearPendingFileDropsForThread(target.threadRef);
-      if (environmentHasAnyThreads) {
-        void navigate({ to: "/", replace: true });
-      }
+      void navigate({ to: "/", replace: true });
     }
-  }, [bootstrapComplete, environmentHasAnyThreads, navigate, renderState, target]);
+  }, [bootstrapComplete, navigate, renderState, target]);
 
   useEffect(() => {
     if (target.kind !== "server" || !serverThreadStarted || !draftThread) {
@@ -190,6 +225,8 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
         />
       );
     }
+  } else if (loadFailure !== null) {
+    view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -205,5 +242,16 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     <SidebarInset className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh">
       {view}
     </SidebarInset>
+  );
+}
+
+function ThreadLoadFailedState({ error }: { error: string }) {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>Could not load this thread</EmptyTitle>
+        <EmptyDescription>{error}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }

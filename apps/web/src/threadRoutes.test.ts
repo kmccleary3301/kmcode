@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 import { ThreadId } from "@t3tools/contracts";
 import { DraftId } from "./composerDraftStore";
 
@@ -235,5 +236,41 @@ describe("threadRoutes", () => {
         canonicalThreadPresent: true,
       }),
     ).toBe("ready");
+  });
+
+  it("distinguishes unlisted thread load failures, deleted status, and loading", () => {
+    const base = {
+      bootstrapComplete: true,
+      serverThreadExists: false,
+      serverThreadDeleted: false,
+      draftThreadExists: false,
+    };
+    expect(
+      resolveThreadRouteRenderState({
+        ...base,
+        unlistedThreadDetail: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          error: Option.some("Connection interrupted"),
+        },
+      }),
+    ).toBe("failed");
+    expect(
+      resolveThreadRouteRenderState({
+        ...base,
+        unlistedThreadDetail: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          status: "deleted",
+        },
+      }),
+    ).toBe("missing");
+    expect(
+      resolveThreadRouteRenderState({
+        ...base,
+        unlistedThreadDetail: {
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          status: "synchronizing",
+        },
+      }),
+    ).toBe("loading");
   });
 });

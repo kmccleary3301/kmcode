@@ -294,7 +294,15 @@ if (!Number.isInteger(configuredPort) || configuredPort <= 0 || !baseDir) {
   process.exit(2);
 }
 
-const server = http.createServer((_request, response) => {
+const server = http.createServer((request, response) => {
+  if (request.url === "/stop") {
+    server.close();
+    // A server in its teardown has already acted on SIGTERM; another one changes nothing.
+    process.removeAllListeners("SIGTERM");
+    process.on("SIGTERM", () => {});
+    setInterval(() => {}, 1 << 30);
+    response.setHeader("connection", "close");
+  }
   response.statusCode = 200;
   response.end("ready");
 });
@@ -479,7 +487,7 @@ describe("ssh tunnel scripts", () => {
 
     assert.include(
       launch,
-      '[ -n "$REMOTE_PID" ] && [ -n "$REMOTE_PORT" ] && server_running "$REMOTE_PID"',
+      '[ -n "$REMOTE_PID" ] && [ -n "$REMOTE_PORT" ] && managed_server_running "$REMOTE_PID"',
     );
     assert.include(launch, "server_running()");
     assert.include(launch, "RUNNER_CHANGED=1");
@@ -842,6 +850,175 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it.effect("replaces a forward whose ssh exited without probing its old port", () =>
+    Effect.gen(function* () {
+      let forwards = 0;
+      let firstForwardAlive = true;
+      let staleRequests = 0;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          if (!commandArgs(command).includes("-N")) {
+            return makeSuccessfulProcess('{"remotePort":3773}\n');
+          }
+          const first = ++forwards === 1;
+          return ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(123),
+            stdout: Stream.empty,
+            stderr: Stream.empty,
+            all: Stream.empty,
+            exitCode: Effect.never,
+            isRunning: Effect.sync(() => !first || firstForwardAlive),
+            kill: () => Effect.void,
+            stdin: Sink.drain,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+            unref: Effect.succeed(Effect.void),
+          });
+        }),
+      );
+      const httpClient = HttpClient.make((request) =>
+        Effect.sync(() => {
+          if (!firstForwardAlive && forwards === 1) staleRequests++;
+          return HttpClientResponse.fromWeb(request, new Response("", { status: 200 }));
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, httpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+      yield* Effect.gen(function* () {
+        const manager = yield* SshEnvironmentManager;
+        const added = yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+        firstForwardAlive = false;
+        yield* manager.ensureEnvironment(added.target);
+        assert.equal(forwards, 2);
+        assert.equal(staleRequests, 0);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.live.skipIf(HostProcessPlatform.defaultValue() === "win32")(
+    "starts a fresh server instead of adopting an unvouched recorded external port",
+    () => {
+      const home = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "km-ssh-unvouched-external-test-"),
+      );
+      const fixturePath = NodePath.join(home, "server-fixture.cjs");
+      const target = {
+        alias: "unvouched-external",
+        hostname: "unvouched-external.example.com",
+        username: null,
+        port: null,
+      } as const;
+      const runner = { nodeScriptPath: fixturePath } as const;
+
+      return Effect.gen(function* () {
+        const stateKey = yield* remoteStateKey(target);
+        yield* Effect.promise(async () => {
+          let externalServer: NodeHttp.Server | undefined;
+          let launchedPid: number | undefined;
+          try {
+            writeServerFixture(fixturePath);
+            const server = NodeHttp.createServer((_req, res) => {
+              res.statusCode = 200;
+              res.end("other-account");
+            });
+            externalServer = server;
+            await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+            const address = externalServer.address();
+            if (address === null || typeof address === "string") {
+              throw new Error("Expected numeric external port.");
+            }
+            const stateDir = NodePath.join(home, ".t3", "ssh-launch", stateKey);
+            NodeFS.mkdirSync(stateDir, { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(stateDir, "managed"), "external\n", "utf8");
+            NodeFS.writeFileSync(NodePath.join(stateDir, "port"), `${address.port}\n`, "utf8");
+
+            const launched = await runPosixScript(home, buildRemoteLaunchScript(runner), [stateKey]);
+            assert.equal(launched.exitCode, 0, launched.stderr);
+            const result = parseLaunchResult(launched.stdout);
+            assert.equal(result.serverKind, "managed");
+            assert.notEqual(result.remotePort, address.port);
+            launchedPid = readRuntimeInfo(home)?.pid;
+          } finally {
+            externalServer?.close();
+            if (launchedPid !== undefined && isProcessAlive(launchedPid)) {
+              try {
+                process.kill(launchedPid, "SIGKILL");
+              } catch {}
+            }
+            NodeFS.rmSync(home, { recursive: true, force: true });
+          }
+        });
+      }).pipe(Effect.provide(NodeServices.layer));
+    },
+  );
+
+  it.live.skipIf(HostProcessPlatform.defaultValue() === "win32")(
+    "replaces a previous managed server stuck shutting down",
+    () => {
+      const home = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "km-ssh-stuck-teardown-test-"),
+      );
+      const fixturePath = NodePath.join(home, "server-fixture.cjs");
+      const target = {
+        alias: "stuck-teardown",
+        hostname: "stuck-teardown.example.com",
+        username: null,
+        port: null,
+      } as const;
+      const runner = { nodeScriptPath: fixturePath } as const;
+
+      return Effect.gen(function* () {
+        const stateKey = yield* remoteStateKey(target);
+        yield* Effect.promise(async () => {
+          let stuckPid: number | undefined;
+          let newPid: number | undefined;
+          try {
+            writeServerFixture(fixturePath);
+            const first = await runPosixScript(home, buildRemoteLaunchScript(runner), [stateKey]);
+            assert.equal(first.exitCode, 0, first.stderr);
+            const firstRuntime = readRuntimeInfo(home);
+            if (firstRuntime === undefined) {
+              throw new Error("Expected initial runtime info.");
+            }
+            stuckPid = firstRuntime.pid;
+            assert.equal(await requestStatus(`${firstRuntime.origin}/stop`), 200);
+
+            const second = await runPosixScript(home, buildRemoteLaunchScript(runner), [stateKey]);
+            assert.equal(second.exitCode, 0, second.stderr);
+            const secondResult = parseLaunchResult(second.stdout);
+            assert.equal(secondResult.serverKind, "managed");
+            const secondRuntime = readRuntimeInfo(home);
+            newPid = secondRuntime?.pid;
+            assert.isDefined(newPid);
+            assert.notEqual(newPid, stuckPid);
+            assert.isFalse(isProcessAlive(stuckPid), "the stuck server was left running");
+          } finally {
+            for (const pid of new Set([stuckPid, newPid])) {
+              if (pid !== undefined && isProcessAlive(pid)) {
+                try {
+                  process.kill(pid, "SIGKILL");
+                } catch {}
+              }
+            }
+            NodeFS.rmSync(home, { recursive: true, force: true });
+          }
+        });
+      }).pipe(Effect.provide(NodeServices.layer));
+    },
+    15_000,
+  );
+
   it.live.skipIf(HostProcessPlatform.defaultValue() === "win32")(
     "leaves a live managed server running when it does not become ready",
     () => {
@@ -873,7 +1050,9 @@ describe("ssh tunnel scripts", () => {
 
             const launch = buildRemoteLaunchScript(runner);
             assert.include(launch, 'wait_ready "60000"');
-            const reconnectScript = launch.replaceAll('wait_ready "60000"', 'wait_ready "1500"');
+            const reconnectScript = launch
+              .replaceAll('wait_ready "60000"', 'wait_ready "1500"')
+              .replaceAll('wait_ready "2000"', 'wait_ready "500"');
             process.kill(serverPid, "SIGSTOP");
             const reconnect = await runPosixScript(home, reconnectScript, [stateKey]);
 

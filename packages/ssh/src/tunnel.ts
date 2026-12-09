@@ -736,8 +736,10 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   // process fails at once: its closed port would keep the readiness poll
   // spinning until its timeout.
   const tunnelFailure = Effect.fn("ssh/tunnel.tunnelFailure")(function* (entry: SshTunnelEntry) {
-    const running = yield* Effect.exit(entry.process.isRunning);
-    if (Exit.isSuccess(running) && !running.value) {
+    // Once ssh exits, its local port is free and another OS account may listen there, so
+    // whatever answers on a forward whose ssh is gone is never probed or reused.
+    const sshRunning = yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false));
+    if (!sshRunning) {
       return "ssh process exited";
     }
     const readiness = yield* Effect.exit(

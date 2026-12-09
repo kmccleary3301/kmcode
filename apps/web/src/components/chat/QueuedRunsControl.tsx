@@ -314,7 +314,9 @@ export function QueuedRunsControl({
                 ? ""
                 : trimMessageText(
                     replaceComposerContextReferences(item.text, (reference) =>
-                      reference.kind === "image" && item.thumbnails.length > 0 ? "" : reference.label,
+                      reference.kind === "image" && item.thumbnails.length > 0
+                        ? ""
+                        : reference.label,
                     ),
                   );
               const rowRunId = item.runId;

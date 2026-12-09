@@ -1205,11 +1205,7 @@ it.layer(NodeServices.layer)("providerMaintenanceRunner", (it) => {
         instanceId: ProviderInstanceId.make("codex-disabled"),
         enabled: false,
       };
-      const { registry } = yield* makeRegistry([
-        baseProvider,
-        siblingEnabled,
-        siblingDisabled,
-      ]);
+      const { registry } = yield* makeRegistry([baseProvider, siblingEnabled, siblingDisabled]);
       const updater = yield* makeTestRunner(registry);
       const result = yield* updater.updateProvider({
         provider: CODEX_DRIVER,

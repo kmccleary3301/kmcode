@@ -423,8 +423,6 @@ it.effect("includes error.data details in failed sign-in state (#50575)", () =>
       Stream.runHead,
       Effect.map(Option.getOrThrow),
     );
-    assert.isTrue(
-      failed.message?.includes("Account license expired on provider side.") ?? false,
-    );
+    assert.isTrue(failed.message?.includes("Account license expired on provider side.") ?? false);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

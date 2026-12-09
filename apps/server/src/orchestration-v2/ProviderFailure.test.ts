@@ -261,7 +261,7 @@ it("surfaces Codex managed requirements rejections for simple and compound polic
   const sandboxFailure = makeProviderFailure({
     cause: Cause.fail(
       codexRejection(
-        "invalid thread settings override: invalid value for `sandbox_mode`: `WorkspaceWrite { writable_roots: [\"/private/secret\"] }` is not in the allowed set [ReadOnly]",
+        'invalid thread settings override: invalid value for `sandbox_mode`: `WorkspaceWrite { writable_roots: ["/private/secret"] }` is not in the allowed set [ReadOnly]',
       ),
     ),
   });

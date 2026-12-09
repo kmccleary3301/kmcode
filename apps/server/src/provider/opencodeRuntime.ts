@@ -1,7 +1,15 @@
 import * as NodeURL from "node:url";
 
-import type { ChatAttachment, ModelSelection, ProviderApprovalDecision, RuntimeMode } from "@t3tools/contracts";
-import { DEFAULT_VARIANT_CHOICE_ID, getModelSelectionStringOptionValue } from "@t3tools/shared/model";
+import type {
+  ChatAttachment,
+  ModelSelection,
+  ProviderApprovalDecision,
+  RuntimeMode,
+} from "@t3tools/contracts";
+import {
+  DEFAULT_VARIANT_CHOICE_ID,
+  getModelSelectionStringOptionValue,
+} from "@t3tools/shared/model";
 import {
   createOpencodeClient,
   type Agent,

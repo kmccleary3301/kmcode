@@ -3647,7 +3647,7 @@ export function makeClaudeAdapterV2(
         // CronCreate and /loop jobs live only in the Claude process; each turn's Stop hook reports
         // the full list, so the latest one replaces this record.
         const sessionCronNativeThreads = new Set<string>();
-                const markOpenedNativeThread = (nativeThreadId: string) =>
+        const markOpenedNativeThread = (nativeThreadId: string) =>
           Ref.update(openedNativeThreads, (current) =>
             current.has(nativeThreadId) ? current : new Set(current).add(nativeThreadId),
           );
@@ -4291,7 +4291,7 @@ export function makeClaudeAdapterV2(
           },
         ) {
           sessionCronNativeThreads.delete(nativeThreadId);
-                    const hadRoster =
+          const hadRoster =
             rosterForNativeThread(
               yield* Ref.get(pendingBackgroundTasksByNativeThread),
               nativeThreadId,
@@ -7413,7 +7413,9 @@ export function makeClaudeAdapterV2(
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
                 : resultFailure;
-            const status = interrupted ? "interrupted" : terminalStatusFromResult(message, failureHint);
+            const status = interrupted
+              ? "interrupted"
+              : terminalStatusFromResult(message, failureHint);
             const preInitFailure =
               status === "failed" && message.num_turns === 0 && claudeQueryLeftNoSession(liveQuery);
             if (preInitFailure) {
@@ -8304,7 +8306,7 @@ export function makeClaudeAdapterV2(
                 return {};
               }),
             );
-                    const queryOptions = makeClaudeQueryOptions({
+          const queryOptions = makeClaudeQueryOptions({
             modelSelection: turnInput.modelSelection,
             nativeThreadId,
             resume: shouldResume,
@@ -8950,7 +8952,9 @@ export function makeClaudeAdapterV2(
           return undefined;
         });
 
-        const undoRemovedAutoMemoryWrites = Effect.fn("ClaudeAdapterV2.undoRemovedAutoMemoryWrites")(
+        const undoRemovedAutoMemoryWrites = Effect.fn(
+          "ClaudeAdapterV2.undoRemovedAutoMemoryWrites",
+        )(
           function* (rollbackTarget: {
             readonly nativeThreadId: string;
             readonly providerThread: OrchestrationV2ProviderThread;
@@ -8959,7 +8963,9 @@ export function makeClaudeAdapterV2(
             const located = yield* locateClaudeTranscript(rollbackTarget.nativeThreadId);
             if (located === undefined) return;
             const restores = claudeAutoMemoryRestores({
-              transcriptLines: (yield* fileSystem.readFileString(located.transcriptPath)).split("\n"),
+              transcriptLines: (yield* fileSystem.readFileString(located.transcriptPath)).split(
+                "\n",
+              ),
               headUuid: yield* getNativeConversationHeadId(rollbackTarget.providerThread),
               cursorUuid: rollbackTarget.cursorUuid,
               isMemoryPath: (filePath) => {

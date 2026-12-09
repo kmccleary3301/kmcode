@@ -5068,9 +5068,7 @@ export function makePiAdapterV2(
         get providerSession() {
           return sessionEntity;
         },
-        ...(driver === PI_DRIVER_KIND
-          ? { idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS }
-          : {}),
+        ...(driver === PI_DRIVER_KIND ? { idleTimeoutMs: PI_IDLE_CACHE_WARMING_MS } : {}),
         events: Stream.fromQueue(events),
         getModelContextWindow: (selection) => {
           if (selection.instanceId !== options.instanceId) return undefined;
@@ -5125,10 +5123,7 @@ export function makePiAdapterV2(
           }),
         startTurn: (turnInput) =>
           Effect.gen(function* () {
-            if (
-              driver === PI_DRIVER_KIND &&
-              turnInput.runtimePolicy.interactionMode === "plan"
-            ) {
+            if (driver === PI_DRIVER_KIND && turnInput.runtimePolicy.interactionMode === "plan") {
               return yield* protocolError("Pi does not support dedicated Plan mode");
             }
             const registeredState = threadState;

@@ -1391,7 +1391,10 @@ export const CODEX_THREAD_CONFIG = { "tools.update_plan.enabled": true } as cons
 
 export function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
-  readonly modelSelection?: { readonly model: string; readonly options?: ModelSelection["options"] };
+  readonly modelSelection?: {
+    readonly model: string;
+    readonly options?: ModelSelection["options"];
+  };
   readonly runtimePolicy?: ProviderAdapterV2RuntimePolicy;
   readonly reasoningEffort?: string | undefined;
 }): {
@@ -1978,7 +1981,12 @@ export function makeCodexAdapterV2(adapterOptions: CodexAdapterV2Options): Provi
             context.nativeTurnId,
           ).hasSubagents = true;
         };
-        const pendingRootTurns = yield* Ref.make(new Map<string, { readonly turnInput: ProviderAdapterV2TurnInput; startSent?: boolean }>());
+        const pendingRootTurns = yield* Ref.make(
+          new Map<
+            string,
+            { readonly turnInput: ProviderAdapterV2TurnInput; startSent?: boolean }
+          >(),
+        );
         const turnWaiters = yield* Ref.make(new Map<string, Deferred.Deferred<void, never>>());
         const subagentThreads = yield* Ref.make(new Map<string, CodexSubagentThreadContext>());
         const subagentModels = new Map<string, string>();

@@ -766,7 +766,6 @@ const promptOf = (turn: OrchestrationV2ProviderTurn) => {
  * so no cut is safe.
  */
 
-
 // Errors already in the adapter channel keep their tag; only lower-level ones are wrapped.
 const isProviderAdapterError = Schema.is(ProviderAdapter.ProviderAdapterV2Error);
 

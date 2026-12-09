@@ -3157,7 +3157,12 @@ describe("OpenCode2 adapter", () => {
       const dropped = "msg_t3_turn_run-attempt:dropped:1";
       const { runtime, thread } = yield* resumed([
         out("session.message.get", { sessionID: SESSION, messageID: dropped }),
-        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
+        replyData("session.message.get", {
+          id: dropped,
+          time: { created: 2 },
+          text: "second",
+          type: "user",
+        }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3222,7 +3227,12 @@ describe("OpenCode2 adapter", () => {
       const offers: Array<ProviderContinuationRequest> = [];
       const { runtime, thread } = yield* resumed([
         out("session.message.get", { sessionID: SESSION, messageID: dropped }),
-        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
+        replyData("session.message.get", {
+          id: dropped,
+          time: { created: 2 },
+          text: "second",
+          type: "user",
+        }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3392,7 +3402,12 @@ describe("OpenCode2 adapter", () => {
           ? []
           : [
               out("session.message.get", { sessionID: SESSION, messageID: prompt }),
-              replyData("session.message.get", { id: prompt, time: { created: 1 }, text: "hi", type: "user" }),
+              replyData("session.message.get", {
+                id: prompt,
+                time: { created: 1 },
+                text: "hi",
+                type: "user",
+              }),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: prompt,
@@ -3551,7 +3566,12 @@ describe("OpenCode2 adapter", () => {
         event("session.execution.started", { sessionID: SESSION }),
         event("session.execution.succeeded", { sessionID: SESSION }),
         out("session.message.get", { sessionID: SESSION, messageID: dropped }),
-        replyData("session.message.get", { id: dropped, time: { created: 2 }, text: "second", type: "user" }),
+        replyData("session.message.get", {
+          id: dropped,
+          time: { created: 2 },
+          text: "second",
+          type: "user",
+        }),
         out("session.revert.stage", { sessionID: SESSION, messageID: dropped, files: false }),
         replyData("session.revert.stage", { messageID: dropped, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3607,7 +3627,12 @@ describe("OpenCode2 adapter", () => {
       // reads or cuts the history fails it.
       const { runtime, thread } = yield* resumed([
         out("session.message.get", { sessionID: SESSION, messageID: prompted }),
-        replyData("session.message.get", { id: prompted, time: { created: 1 }, text: "earlier", type: "user" }),
+        replyData("session.message.get", {
+          id: prompted,
+          time: { created: 1 },
+          text: "earlier",
+          type: "user",
+        }),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
         replyData("session.revert.stage", { messageID: prompted, files: [] }),
         out("session.revert.commit", { sessionID: SESSION }),
@@ -3673,7 +3698,12 @@ describe("OpenCode2 adapter", () => {
               replyData("session.get", sessionInfo()),
               ...noOpenRequests,
               out("session.message.get", { sessionID: SESSION, messageID: second }),
-              replyData("session.message.get", { id: second, time: { created: 2 }, text: "second", type: "user" }),
+              replyData("session.message.get", {
+                id: second,
+                time: { created: 2 },
+                text: "second",
+                type: "user",
+              }),
               out("session.revert.stage", {
                 sessionID: SESSION,
                 messageID: second,
@@ -3777,7 +3807,12 @@ describe("OpenCode2 adapter", () => {
       const prompted = `msg_t3_turn_${SESSION}:attempt:earlier`;
       const { runtime, thread } = yield* resumed([
         out("session.message.get", { sessionID: SESSION, messageID: prompted }),
-        replyData("session.message.get", { id: prompted, time: { created: 1 }, text: "earlier", type: "user" }),
+        replyData("session.message.get", {
+          id: prompted,
+          time: { created: 1 },
+          text: "earlier",
+          type: "user",
+        }),
         out("session.revert.stage", { sessionID: SESSION, messageID: prompted, files: false }),
         reply("session.revert.stage", "<hang>"),
         // The stalled stage is cleared, which runs its empty execution.

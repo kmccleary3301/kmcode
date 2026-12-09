@@ -416,13 +416,18 @@ export const CodexDriver: ProviderDriver<CodexSettings, CodexDriverEnv> = {
         Stream.suspend(() => {
           const replaced = homeWatched;
           homeWatched = true;
-          return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
+          return authChanges(replaced).pipe(
+            Stream.as(undefined),
+            Stream.ignoreCause({ log: true }),
+          );
         }),
       );
       if (effectiveConfig.enabled) {
         yield* homeChanges.pipe(
           Stream.debounce(Duration.millis(250)),
-          Stream.runForEach(() => snapshot.refresh.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }))),
+          Stream.runForEach(() =>
+            snapshot.refresh.pipe(Effect.asVoid, Effect.ignoreCause({ log: true })),
+          ),
           Effect.ignoreCause({ log: true }),
           Effect.forkScoped,
         );

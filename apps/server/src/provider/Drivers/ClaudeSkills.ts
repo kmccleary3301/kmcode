@@ -471,11 +471,7 @@ export const discoverClaudeSkills = Effect.fn("discoverClaudeSkills")(function* 
   const path = yield* Path.Path;
   const env = environment ?? process.env;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, env, cwd);
-  const { skillOverrides, syncedSkillsHidden } = yield* readSkillSettings(
-    configDirPath,
-    cwd,
-    env,
-  );
+  const { skillOverrides, syncedSkillsHidden } = yield* readSkillSettings(configDirPath, cwd, env);
   const syncedSkillRoots = syncedSkillsHidden
     ? []
     : yield* discoverSyncedSkillRoot(config, configDirPath, env);

@@ -28,29 +28,34 @@ const makeResult = (
 });
 
 describe("AcpRegistrySessionPages", () => {
-  it.effect("paginates an oversized agent page across continuation cursors without refetching", () =>
-    Effect.gen(function* () {
-      const pages = yield* makeAcpRegistrySessionPages;
-      let fetchCount = 0;
-      const fetch = () =>
-        Effect.sync(() => {
-          fetchCount += 1;
-          return makeResult(300, "agent-cursor-2");
-        });
+  it.effect(
+    "paginates an oversized agent page across continuation cursors without refetching",
+    () =>
+      Effect.gen(function* () {
+        const pages = yield* makeAcpRegistrySessionPages;
+        let fetchCount = 0;
+        const fetch = () =>
+          Effect.sync(() => {
+            fetchCount += 1;
+            return makeResult(300, "agent-cursor-2");
+          });
 
-      const page1 = yield* pages.list({ cwd: "/repo" }, fetch);
-      assert.strictEqual(fetchCount, 1);
-      assert.strictEqual(page1.sessions.length, 256);
-      assert.strictEqual(page1.sessions[0]?.sessionId, "session-0");
-      assert.isNotNull(page1.nextCursor);
-      assert.isTrue(page1.nextCursor?.startsWith("t3-sessions-"));
+        const page1 = yield* pages.list({ cwd: "/repo" }, fetch);
+        assert.strictEqual(fetchCount, 1);
+        assert.strictEqual(page1.sessions.length, 256);
+        assert.strictEqual(page1.sessions[0]?.sessionId, "session-0");
+        assert.isNotNull(page1.nextCursor);
+        assert.isTrue(page1.nextCursor?.startsWith("t3-sessions-"));
 
-      const page2 = yield* pages.list({ cwd: "/repo", cursor: page1.nextCursor ?? undefined }, fetch);
-      assert.strictEqual(fetchCount, 1);
-      assert.strictEqual(page2.sessions.length, 44);
-      assert.strictEqual(page2.sessions[0]?.sessionId, "session-256");
-      assert.strictEqual(page2.nextCursor, "agent-cursor-2");
-    }).pipe(Effect.provide(NodeServices.layer)),
+        const page2 = yield* pages.list(
+          { cwd: "/repo", cursor: page1.nextCursor ?? undefined },
+          fetch,
+        );
+        assert.strictEqual(fetchCount, 1);
+        assert.strictEqual(page2.sessions.length, 44);
+        assert.strictEqual(page2.sessions[0]?.sessionId, "session-256");
+        assert.strictEqual(page2.nextCursor, "agent-cursor-2");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("drops deleted sessions from cached continuations and expires old cursors", () =>

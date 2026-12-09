@@ -11,6 +11,7 @@ import {
   removeCatalogValue,
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
+  setConnectionPinnedInCatalog,
   setRoutesInCatalog,
   replaceCatalogValue,
   Persistence,
@@ -86,10 +87,12 @@ function persistenceError(
   operation:
     | "list-targets"
     | "list-disabled-targets"
+    | "list-pinned-targets"
     | "register-connection"
     | "set-connection-routes"
     | "remove-connection"
     | "set-connection-enabled"
+    | "set-connection-pinned"
     | "load-shell"
     | "save-shell"
     | "load-thread"
@@ -618,6 +621,10 @@ export const layer = Layer.effectContext(
         Effect.map((document) => document.disabledEnvironmentIds),
         Effect.mapError((cause) => persistenceError("list-disabled-targets", cause)),
       ),
+      listPinned: catalog.read.pipe(
+        Effect.map((document) => document.pinnedEnvironmentIds),
+        Effect.mapError((cause) => persistenceError("list-pinned-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: (registration, routes) =>
@@ -628,14 +635,18 @@ export const layer = Layer.effectContext(
         catalog
           .update((document) => setRoutesInCatalog(document, environmentId, routes))
           .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause))),
-      remove: (environmentId) =>
+      remove: (environmentId, options) =>
         catalog
-          .update((document) => removeConnectionFromCatalog(document, environmentId))
+          .update((document) => removeConnectionFromCatalog(document, environmentId, options))
           .pipe(Effect.mapError((cause) => persistenceError("remove-connection", cause))),
       setEnabled: (environmentId, enabled) =>
         catalog
           .update((document) => setConnectionEnabledInCatalog(document, environmentId, enabled))
           .pipe(Effect.mapError((cause) => persistenceError("set-connection-enabled", cause))),
+      setPinned: (environmentId, pinned) =>
+        catalog
+          .update((document) => setConnectionPinnedInCatalog(document, environmentId, pinned))
+          .pipe(Effect.mapError((cause) => persistenceError("set-connection-pinned", cause))),
     });
     const profileStore = ProfileStore.make({
       get: (connectionId) =>

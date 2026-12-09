@@ -161,6 +161,11 @@ export interface CommandPaletteItem {
 export interface CommandPaletteActionItem extends CommandPaletteItem {
   readonly kind: "action";
   readonly keepOpen?: boolean;
+  readonly pin?: {
+    readonly name: string;
+    readonly pinned: boolean;
+    readonly toggle: () => void;
+  };
   readonly run: () => Promise<void>;
 }
 

@@ -57,6 +57,29 @@ describe("provider environment selection", () => {
     ).toEqual([primaryId, relayId, sshId]);
   });
 
+  it("places pinned environments first in option order without changing fallback selection", () => {
+    const pinnedEnvironments = [
+      { environmentId: sshId, label: "Zulu SSH", pinned: true },
+      { environmentId: relayId, label: "Alpha Relay" },
+      { environmentId: primaryId, label: "This device" },
+    ] as const;
+
+    const options = buildProviderEnvironmentOptions(pinnedEnvironments, primaryId);
+    expect(options.map((environment) => environment.environmentId)).toEqual([
+      sshId,
+      primaryId,
+      relayId,
+    ]);
+    expect(resolveSelectedProviderEnvironmentId(options, null, primaryId)).toBe(primaryId);
+    expect(
+      resolveSelectedProviderEnvironmentId(
+        options.filter((environment) => environment.environmentId !== primaryId),
+        null,
+        primaryId,
+      ),
+    ).toBe(relayId);
+  });
+
   it("keeps a valid selection, then falls back to primary or the first environment", () => {
     const options = buildProviderEnvironmentOptions(environments, primaryId);
 

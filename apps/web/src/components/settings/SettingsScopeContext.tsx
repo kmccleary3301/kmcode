@@ -5,7 +5,12 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { createContext, type ReactNode, useContext, useMemo } from "react";
 
-import { useEnvironments, usePrimaryEnvironmentId } from "../../state/environments";
+import { environmentCatalog } from "../../connection/catalog";
+import {
+  type EnvironmentPresentation,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import { getProjectFileQueryAtom, optimisticFileAtom } from "../files/projectFilesQueryState";
 import { useSettingsProjectGroups } from "./useSettingsProjectGroups";
 import { resolveScopedSettingsTargets, selectScopedSettingsEnvironments } from "./scopedSettings";
@@ -56,7 +61,20 @@ function useMemberProjectFiles(scope: ReturnType<typeof resolveSettingsScope>) {
 
 function useResolvedSettingsScope(rawSearch: SettingsScopeSearch, singleEnvironment: boolean) {
   const groups = useSettingsProjectGroups();
-  const { environments: availableEnvironments } = useEnvironments();
+  const catalogEntries = useAtomValue(environmentCatalog.catalogValueAtom).entries;
+  const { environments: orderedEnvironments } = useEnvironments();
+  const availableEnvironments = useMemo(() => {
+    const environmentById = new Map(
+      orderedEnvironments.map((environment) => [environment.environmentId, environment]),
+    );
+    // Keep implicit target resolution in catalog order so pinning only changes picker order.
+    const catalogOrdered = [...catalogEntries.keys()]
+      .map((id) => environmentById.get(id))
+      .filter((environment): environment is EnvironmentPresentation => environment !== undefined);
+    return catalogOrdered.length === orderedEnvironments.length
+      ? catalogOrdered
+      : orderedEnvironments;
+  }, [catalogEntries, orderedEnvironments]);
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const search = useMemo(
     () =>

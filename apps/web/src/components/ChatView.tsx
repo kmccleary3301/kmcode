@@ -2938,6 +2938,7 @@ export default function ChatView(props: ChatViewProps) {
         projectId,
         label: environment?.label ?? environmentId,
         isPrimary: environmentId === primaryEnvironmentId,
+        pinned: environment?.pinned === true,
         machine: resolveEnvironmentMachineKind(environment?.serverConfig ?? null),
       });
     };
@@ -2972,10 +2973,13 @@ export default function ChatView(props: ChatViewProps) {
         pushEnvironment(p.environmentId, p.id);
       }
     }
-    // Sort: primary first, then alphabetical
+    // Sort: pinned first, then primary, then alphabetical
     envs.sort((a, b) => {
+      const aPinned = a.pinned === true;
+      const bPinned = b.pinned === true;
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
       if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
-      return a.label.localeCompare(b.label);
+      return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
     });
     return envs;
   }, [
@@ -4611,6 +4615,10 @@ export default function ChatView(props: ChatViewProps) {
                     provider.availability !== "unavailable",
                 )
               );
+            })
+            .toSorted((a, b) => {
+              if (a.isPrimary !== b.isPrimary) return a.isPrimary ? -1 : 1;
+              return a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId);
             })
             .map((candidate) => candidate.environmentId)
         : [],

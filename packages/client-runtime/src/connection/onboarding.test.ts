@@ -167,12 +167,14 @@ function layerPairingOnboarding(
   const targetStore = Persistence.ConnectionTargetStore.of({
     list: Effect.succeed([]),
     listDisabled: Effect.succeed([]),
+    listPinned: Effect.succeed([]),
   });
   const registrationStore = Persistence.ConnectionRegistrationStore.of({
     register: () => Effect.void,
     setRoutes: () => Effect.void,
     remove: () => Effect.void,
     setEnabled: () => Effect.void,
+    setPinned: () => Effect.void,
   });
   const cacheStore = Persistence.EnvironmentCacheStore.of({
     loadShell: () => Effect.succeedNone,

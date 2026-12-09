@@ -777,6 +777,26 @@ export function useThreadActions() {
     [pinThread, unpinThreadMutation],
   );
 
+  const reorderActiveThread = useCallback(
+    async (target: ScopedThreadRef, orderKey: string) => {
+      if (!readEnvironmentSupportsActiveReorder(target.environmentId)) {
+        return AsyncResult.failure(
+          Cause.fail(
+            new ThreadActiveReorderUnsupportedError({
+              environmentId: target.environmentId,
+              threadId: target.threadId,
+            }),
+          ),
+        );
+      }
+      return reorderActiveThreadMutation({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, orderKey },
+      });
+    },
+    [reorderActiveThreadMutation],
+  );
+
   const settleThread = useCallback(
     async (target: ScopedThreadRef) => {
       // Version skew: never send the command to a server that predates it —
@@ -795,10 +815,12 @@ export function useThreadActions() {
       const wokeAt = resolved
         ? threadWokeAt(resolved.thread, { now: new Date().toISOString() })
         : null;
-      // Settling also drops the pin and the snooze server-side, so Undo
-      // has to put those back as well.
+      // Settling also drops the pin, active order, and snooze server-side, so
+      // Undo has to put those back as well. The server rejects active reorders
+      // while pinned, so the active order goes first.
       const pinOrderKey = resolved?.thread.pinnedAt != null ? resolved.thread.pinOrderKey : null;
       const wasPinned = resolved?.thread.pinnedAt != null;
+      const activeOrderKey = resolved?.thread.activeOrderKey ?? null;
       const snoozedUntil = resolved?.thread.snoozedUntil ?? null;
       // An older unpin/snooze Undo would re-pin or re-snooze, and the server
       // treats either as a promotion that un-settles; settling supersedes them.
@@ -822,6 +844,10 @@ export function useThreadActions() {
         undo: async () => {
           const unsettled = await unsettleThread(target);
           if (unsettled._tag !== "Success") return unsettled;
+          if (activeOrderKey !== null) {
+            const reordered = await reorderActiveThread(target, activeOrderKey);
+            if (reordered._tag !== "Success") return reordered;
+          }
           if (wasPinned) {
             const pinned = await pinThread(
               target,
@@ -844,6 +870,7 @@ export function useThreadActions() {
     [
       markThreadVisited,
       pinThread,
+      reorderActiveThread,
       resolveThreadTarget,
       settleThreadMutation,
       snoozeThreadMutation,
@@ -895,26 +922,6 @@ export function useThreadActions() {
       });
     },
     [reorderPinnedThreadMutation],
-  );
-
-  const reorderActiveThread = useCallback(
-    async (target: ScopedThreadRef, orderKey: string) => {
-      if (!readEnvironmentSupportsActiveReorder(target.environmentId)) {
-        return AsyncResult.failure(
-          Cause.fail(
-            new ThreadActiveReorderUnsupportedError({
-              environmentId: target.environmentId,
-              threadId: target.threadId,
-            }),
-          ),
-        );
-      }
-      return reorderActiveThreadMutation({
-        environmentId: target.environmentId,
-        input: { threadId: target.threadId, orderKey },
-      });
-    },
-    [reorderActiveThreadMutation],
   );
 
   const unsnoozeThread = useCallback(

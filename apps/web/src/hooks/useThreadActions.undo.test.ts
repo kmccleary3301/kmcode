@@ -14,6 +14,7 @@ const commands = vi.hoisted(() => ({
   unarchive: vi.fn(),
   delete: vi.fn(),
   settle: vi.fn(),
+  reorderActive: vi.fn(),
   unsettle: vi.fn(),
   snooze: vi.fn(),
   unsnooze: vi.fn(),
@@ -48,6 +49,7 @@ vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnviron
 const threadShell = vi.hoisted(() => ({
   title: "Thread",
   pinOrderKey: "a0",
+  activeOrderKey: null as string | null,
   pinnedAt: null as string | null,
   snoozedUntil: null as string | null,
   id: "thread",
@@ -62,6 +64,7 @@ vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   readEnvironmentSupportsPinning: () => true,
   readEnvironmentSupportsPinReorder: () => true,
+  readEnvironmentSupportsActiveReorder: () => true,
   readEnvironmentSupportsSettlement: () => true,
   readEnvironmentSupportsSnooze: () => true,
   readThreadShell: () => (shellLoaded.current ? threadShell : null),
@@ -83,6 +86,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.settle;
       case threadEnvironment.unsettle:
         return commands.unsettle;
+      case threadEnvironment.reorderActive:
+        return commands.reorderActive;
       case threadEnvironment.snooze:
         return commands.snooze;
       case threadEnvironment.unsnooze:
@@ -112,6 +117,7 @@ beforeEach(() => {
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
   threadShell.pinnedAt = null;
+  threadShell.activeOrderKey = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
 });
@@ -194,6 +200,37 @@ describe("settle and snooze Undo", () => {
     await actions.unsettleThread(target);
     await undo();
     expect(commands.unsettle).toHaveBeenCalledOnce();
+  });
+
+  it("restores a pinned thread's active order before its pin when undoing settle", async () => {
+    const order: Array<string> = [];
+    commands.unsettle.mockImplementation(async () => {
+      order.push("unsettle");
+      return { _tag: "Success", value: undefined };
+    });
+    commands.reorderActive.mockImplementation(async () => {
+      order.push("reorderActive");
+      return { _tag: "Success", value: undefined };
+    });
+    commands.pin.mockImplementation(async () => {
+      order.push("pin");
+      return { _tag: "Success", value: undefined };
+    });
+    threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+    threadShell.activeOrderKey = "a1";
+    const actions = useThreadActions();
+    await actions.settleThread(target);
+    await currentUndo()();
+    // The server rejects active reorders on pinned threads, so the order must precede the pin.
+    expect(order).toEqual(["unsettle", "reorderActive", "pin"]);
+    expect(commands.reorderActive).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, orderKey: "a1" },
+    });
+    expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, orderKey: "a0" },
+    });
   });
 
   it("re-pins and re-snoozes a thread that settling had cleared", async () => {

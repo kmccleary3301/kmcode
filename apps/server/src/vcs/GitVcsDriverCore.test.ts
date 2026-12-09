@@ -5146,6 +5146,44 @@ it.layer(layerTest)("srv-plat-04 worktree validation and submodule recovery regr
   );
 });
 
+it.layer(layerTest)("srv-plat-05 bare-repository worktree removal regressions", (it) => {
+  it.effect(
+    "removes a worktree of a bare repository even under safe.bareRepository=explicit (#47403)",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* makeTmpDir("git-bare-wt-");
+        const seedRepo = path.join(root, "seed");
+        const bareRepo = path.join(root, "repo.git");
+        const worktreeDir = path.join(root, "wt-feature");
+        yield* fs.makeDirectory(seedRepo, { recursive: true });
+        const { initialBranch } = yield* initRepoWithCommit(seedRepo);
+        yield* git(root, ["clone", "--bare", seedRepo, bareRepo]);
+        yield* git(bareRepo, [
+          `--git-dir=${bareRepo}`,
+          "worktree",
+          "add",
+          "-b",
+          "feature/bare",
+          worktreeDir,
+          initialBranch,
+        ]);
+        // Enforce safe.bareRepository=explicit in the bare repo config.
+        yield* git(bareRepo, [
+          `--git-dir=${bareRepo}`,
+          "config",
+          "safe.bareRepository",
+          "explicit",
+        ]);
+
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* driver.removeWorktree({ cwd: bareRepo, path: worktreeDir, force: false });
+        assert.isFalse(yield* fs.exists(worktreeDir));
+      }),
+  );
+});
+
 describe("Windows long path configuration", () => {
   const readGitConfig = Effect.fn("readGitConfig")(function* (
     platform: NodeJS.Platform,

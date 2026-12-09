@@ -4951,9 +4951,28 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"] = Effect.fn(
     "removeWorktree",
   )(function* (input) {
+    // `safe.bareRepository=explicit` refuses to discover a bare repository from its own folder.
+    // When `input.cwd` IS the worktree's common bare git dir, pass `--git-dir` explicitly so Git
+    // accepts it without loosening ownership verification for any other repository.
+    const explicitBareGitDir = yield* Effect.gen(function* () {
+      const worktreeCommon = yield* readGitCommonDir(input.path).pipe(
+        Effect.orElseSucceed(() => null),
+      );
+      if (worktreeCommon === null) return null;
+      const realCwd = yield* fileSystem
+        .realPath(input.cwd)
+        .pipe(Effect.orElseSucceed(() => path.resolve(input.cwd)));
+      return path.relative(realCwd, worktreeCommon) === "" ? worktreeCommon : null;
+    });
     // Git refuses to remove a worktree with untracked files unless forced, but
     // its check honors `status.showUntrackedFiles=no` and would delete them.
-    const args = ["-c", "status.showUntrackedFiles=normal", "worktree", "remove"];
+    const args = [
+      ...(explicitBareGitDir !== null ? [`--git-dir=${explicitBareGitDir}`] : []),
+      "-c",
+      "status.showUntrackedFiles=normal",
+      "worktree",
+      "remove",
+    ];
     if (input.force) {
       args.push("--force");
     }

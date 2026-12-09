@@ -12,6 +12,7 @@ import * as NodeHttp from "node:http";
 
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as AsarSafeFileSystem from "./AsarSafeFileSystem.ts";
 import { EnvironmentHttpApi, type RepositoryIdentity } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Duration from "effect/Duration";
@@ -292,7 +293,8 @@ const layerHttpServer = Layer.unwrap(
   }),
 );
 
-const layerPlatformServices = NodeServices.layer;
+const layerFileSystem = AsarSafeFileSystem.layer.pipe(Layer.provide(NodeServices.layer));
+const layerPlatformServices = Layer.merge(NodeServices.layer, layerFileSystem);
 
 const layerPersistence = Layer.empty.pipe(
   Layer.provideMerge(SqlitePersistence.layerConfigExclusive),

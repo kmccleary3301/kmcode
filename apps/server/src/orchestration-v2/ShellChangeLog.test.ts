@@ -11,20 +11,19 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { makeShellChangeLog, shellReplayFromChanges } from "./ShellChangeLog.ts";
 
-const occurredAt = DateTime.makeUnsafe("2026-12-06T00:00:00.000Z");
+const occurredAtIso = "2026-12-06T00:00:00.000Z";
+const occurredAt = DateTime.makeUnsafe(occurredAtIso);
 
 const threadEvent = (sequence: number, threadId: ThreadId): ApplicationStoredEvent => ({
   sequence,
   event: {
     id: EventId.make(`event:${sequence}`),
-    type: "thread.updated",
+    type: "thread.deleted",
     threadId,
     providerInstanceId: ProviderInstanceId.make("codex"),
     occurredAt,
     payload: {
-      id: threadId,
-      title: `Thread ${sequence}`,
-      updatedAt: occurredAt,
+      archivedAt: null,
     },
   },
 });
@@ -34,15 +33,15 @@ const projectEvent = (sequence: number, projectId: ProjectId): ApplicationStored
   eventId: EventId.make(`event:${sequence}`),
   aggregateKind: "project",
   aggregateId: projectId,
-  type: "project.updated",
-  occurredAt,
+  type: "project.deleted",
+  occurredAt: occurredAtIso,
   commandId: CommandId.make(`command:${sequence}`),
   causationEventId: null,
   correlationId: null,
   metadata: {},
   payload: {
     projectId,
-    updatedAt: occurredAt,
+    deletedAt: occurredAtIso,
   },
 });
 
@@ -68,7 +67,7 @@ describe("ShellChangeLog", () => {
       {
         aggregateKind: "project",
         aggregateId: projectA,
-        type: "project.updated",
+        type: "project.deleted",
         sequence: 1_211,
       },
       { sequence: 1_212, event: { threadId: threadB } },

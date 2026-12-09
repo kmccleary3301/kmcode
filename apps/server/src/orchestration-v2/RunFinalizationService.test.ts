@@ -21,11 +21,6 @@ it.effect("refreshes workspace after checkpoint capture without reading history"
   const scopeId = CheckpointScopeId.make("scope_finalize");
   const capture = vi.fn(() => Effect.void);
   const refresh = vi.fn(() => Effect.void);
-  const checkpointContext = {
-    runs: [],
-    checkpointScopes: [{ id: scopeId, runId, kind: "root_run" as const, cwd: "/repo" }],
-    checkpoints: [],
-  };
   const layer = RunFinalization.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -33,7 +28,10 @@ it.effect("refreshes workspace after checkpoint capture without reading history"
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getThreadProjection: () =>
             Effect.die("workspace refresh must not load transcript history"),
-          getCheckpointContext: () => Effect.succeed(checkpointContext),
+          getCheckpointRefresh: () =>
+            Effect.succeed({
+              scopes: [{ id: scopeId, cwd: "/repo", hasCheckpointForRun: false }],
+            }),
         }),
         Layer.succeed(RunFinalization.RunFinalizationObserver, {
           refresh,

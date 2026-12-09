@@ -7099,7 +7099,7 @@ it.effect("runtime recovery candidate selection scans only indexed unfinished ro
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("compaction reads keep queued, held, live, and explicit runs plus every turn item", () =>
+it.effect("recentCommandRuns reads stay bounded without compaction", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const threadId = yield* addRolledBackRecoveryCandidate("compaction-window");
@@ -7337,27 +7337,27 @@ it.effect("compaction reads keep queued, held, live, and explicit runs plus ever
         ["runs", "attempts", "nodes", "providerTurns", "messages", "turnItems"],
         {
           messageRoles: ["user"],
-          sinceLastCompaction: { keepRunIds: [keepRunId], keepMessageId },
+          recentCommandRuns: { keepRunIds: [keepRunId], keepMessageId },
         },
       );
-    const allRecentIds = runCases.map((runCase) => runCase.ordinal);
+    const retainedOrdinals = [2, 3, 5, 9];
     const beforeCompaction = yield* read();
     assert.lengthOf(beforeCompaction.runs, 9);
     assert.deepEqual(
       beforeCompaction.attempts.map((attempt) => attempt.runId).toSorted(),
-      allRecentIds.map(runId).toSorted(),
+      retainedOrdinals.map(runId).toSorted(),
     );
     assert.deepEqual(
       beforeCompaction.nodes.map((node) => node.runId).toSorted(),
-      allRecentIds.map(runId).toSorted(),
+      retainedOrdinals.map(runId).toSorted(),
     );
     assert.deepEqual(
       beforeCompaction.providerTurns.map((turn) => turn.id).toSorted(),
-      allRecentIds.map((ordinal) => `provider-turn:compaction-window:${ordinal}`).toSorted(),
+      retainedOrdinals.map((ordinal) => `provider-turn:compaction-window:${ordinal}`).toSorted(),
     );
     assert.deepEqual(
       beforeCompaction.messages.map((message) => message.id).toSorted(),
-      allRecentIds.map(messageId).toSorted(),
+      retainedOrdinals.map(messageId).toSorted(),
     );
     assert.lengthOf(beforeCompaction.turnItems, 9);
 
@@ -7390,8 +7390,8 @@ it.effect("compaction reads keep queued, held, live, and explicit runs plus ever
       },
     });
 
+    // Compaction items do not widen recentCommandRuns back out to older completed runs.
     const compacted = yield* read();
-    const retainedOrdinals = [2, 3, 4, 5, 7, 8, 9];
     assert.lengthOf(compacted.runs, 9);
     assert.deepEqual(
       compacted.attempts.map((attempt) => attempt.runId).toSorted(),
@@ -7588,7 +7588,7 @@ it.effect("omitting settled subagents retains their shared provider session thre
     assert.notInclude(providerThreadPlan, "SCAN orchestration_v2_projection_provider_threads");
   }).pipe(Effect.provide(layerTest)),
 );
-it.effect("only the latest completed compaction from a live run moves the read window", () =>
+it.effect("compaction items do not widen recentCommandRuns", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const suffix = "latest-compaction";
@@ -7685,25 +7685,23 @@ it.effect("only the latest completed compaction from a live run moves the read w
       store
         .getThreadRecords(threadId, ["messages"], {
           messageRoles: ["user"],
-          sinceLastCompaction: {
+          recentCommandRuns: {
             keepRunIds: [],
             keepMessageId: MessageId.make(`message:${suffix}:missing`),
           },
         })
         .pipe(Effect.map((records) => records.messages.map((message) => message.id)));
 
-    assert.deepEqual(yield* readMessageIds(), [2, 3, 4, 5, 6, 7, 8].map(messageId));
+    assert.deepEqual(yield* readMessageIds(), [8].map(messageId));
     yield* addCompaction(3, "completed");
-    assert.deepEqual(yield* readMessageIds(), [3, 4, 5, 6, 7, 8].map(messageId));
+    assert.deepEqual(yield* readMessageIds(), [8].map(messageId));
 
-    // The newer completed compaction moves the boundary; the old completed row no longer wins.
     yield* addCompaction(5, "completed");
-    assert.deepEqual(yield* readMessageIds(), [5, 6, 7, 8].map(messageId));
+    assert.deepEqual(yield* readMessageIds(), [8].map(messageId));
 
-    // A completed item on a rolled-back run, and failed or live items, do not move it again.
     yield* addCompaction(6, "completed");
     yield* addCompaction(7, "failed");
     yield* addCompaction(8, "running");
-    assert.deepEqual(yield* readMessageIds(), [5, 6, 7, 8].map(messageId));
+    assert.deepEqual(yield* readMessageIds(), [8].map(messageId));
   }).pipe(Effect.provide(layerTest)),
 );

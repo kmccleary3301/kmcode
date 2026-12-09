@@ -123,6 +123,12 @@ it("does not commit running state when inherited background routing cannot be re
             projectionReadCount += 1;
             return Effect.succeed({
               ...projection,
+              routableSubagents: (projection.subagents ?? [])
+                .filter((subagent) => subagent.status === "completed")
+                .map(({ childThreadId, providerThreadId }) => ({
+                  childThreadId,
+                  providerThreadId,
+                })),
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
@@ -130,7 +136,7 @@ it("does not commit running state when inherited background routing cannot be re
               ),
             });
           },
-          getRuntimeRecoveryProjection: () => {
+          getInheritedBackgroundTurnItems: () => {
             projectionReadCount += 1;
             return Effect.fail(
               new ProjectionStore.ProjectionStoreReadError({
@@ -522,12 +528,29 @@ function makeLocalCommandHarness(input: {
           getTurnStartContext: () =>
             Effect.succeed({
               ...projection,
+              routableSubagents: (projection.subagents ?? [])
+                .filter((subagent) => subagent.status === "completed")
+                .map(({ childThreadId, providerThreadId }) => ({
+                  childThreadId,
+                  providerThreadId,
+                })),
               hasConversation: projection.messages.some(
                 (m) =>
                   m.role === "user" &&
                   (m.text.trim().toLowerCase() !== "/compact" || m.attachments.length > 0),
               ),
             }),
+          getInheritedBackgroundTurnItems: (params) =>
+            Effect.as(
+              failReadIfRunning,
+              RunExecutionService.selectInheritedBackgroundTurnItems({
+                threadId: params.threadId,
+                currentProviderThreadId: params.currentProviderThreadId,
+                currentRunOrdinal: params.currentRunOrdinal,
+                runs: projection.runs,
+                turnItems: projection.turnItems,
+              }),
+            ),
           getRuntimeRecoveryProjection: () =>
             Effect.as(failReadIfRunning, {
               ...projection,

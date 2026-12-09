@@ -735,6 +735,7 @@ export const make = Effect.gen(function* () {
     const shellSnapshot = yield* threads.getShellSnapshot({
       location: "active",
       threadIds: topLevelThreadIds,
+      omitSnapshotSequence: true,
     });
     const activeThreadIds = resolveAgentAwarenessRelayActiveThreadIds({
       environmentId,

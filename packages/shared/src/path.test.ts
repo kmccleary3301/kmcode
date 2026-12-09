@@ -5,8 +5,10 @@ import {
   isWindowsAbsolutePath,
   isWindowsDrivePath,
   newProjectFolderName,
+  normalizeFileMetadataPath,
   normalizeProjectPathForComparison,
   normalizeProjectPathForDispatch,
+  workspaceRelativeFilePath,
 } from "./path.ts";
 
 describe("path helpers", () => {
@@ -43,6 +45,20 @@ describe("path helpers", () => {
     expect(normalizeProjectPathForComparison("C:")).toBe(normalizeProjectPathForComparison("C:/"));
     // Non-root drive paths keep their trailing separator trimmed as before.
     expect(normalizeProjectPathForDispatch("C:\\repo\\")).toBe("C:\\repo");
+  });
+
+  it("preserves trailing spaces on POSIX paths in normalizeFileMetadataPath", () => {
+    expect(normalizeFileMetadataPath("/repo /")).toBe("/repo ");
+    expect(normalizeFileMetadataPath("/repo ")).toBe("/repo ");
+    expect(normalizeFileMetadataPath("C:\\Repo\\")).toBe("c:\\repo");
+  });
+
+  it("computes workspace-relative paths without escaping the workspace root", () => {
+    expect(workspaceRelativeFilePath("/work/packages/api", "/work")).toBe("packages/api");
+    expect(workspaceRelativeFilePath("/work", "/work")).toBe(".");
+    expect(workspaceRelativeFilePath("/other/api", "/work")).toBeNull();
+    expect(workspaceRelativeFilePath("/work/../other", "/work")).toBeNull();
+    expect(workspaceRelativeFilePath("C:\\Work\\Packages\\Api", "C:\\work")).toBe("Packages/Api");
   });
 
   it("names a new project's folder from any typed name", () => {

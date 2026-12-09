@@ -17,6 +17,16 @@ const EMPTY_CAPABILITIES = {
 };
 
 describe("resolveFileContextMenuAbsolutePath", () => {
+  it("keeps a literal tilde folder inside the repository", () => {
+    expect(
+      resolveFileContextMenuAbsolutePath({
+        ...BASE_TARGET,
+        filePath: "~/notes.txt",
+        workspaceRoot: "/home/alex/repo",
+      }),
+    ).toBe("/home/alex/repo/~/notes.txt");
+  });
+
   it("joins workspace-relative diff paths onto the workspace root", () => {
     expect(resolveFileContextMenuAbsolutePath(BASE_TARGET)).toBe("/workspace/project/src/index.ts");
   });

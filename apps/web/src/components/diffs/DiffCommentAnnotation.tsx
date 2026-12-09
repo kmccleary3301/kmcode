@@ -88,6 +88,19 @@ export function DiffCommentAnnotation({
       className="px-3 py-2 font-sans text-foreground"
       contentEditable={false}
       onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (
+          event.key !== "Escape" ||
+          event.defaultPrevented ||
+          !(event.target instanceof Node) ||
+          !event.currentTarget.contains(event.target)
+        ) {
+          return;
+        }
+        event.preventDefault();
+        event.stopPropagation();
+        onCancel();
+      }}
     >
       <Textarea
         ref={textareaRef}
@@ -102,10 +115,6 @@ export function DiffCommentAnnotation({
           event.currentTarget.setSelectionRange(end, end);
         }}
         onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            onCancel();
-          }
           if (isCommentSubmitShortcut(event, trimmedText, pending)) {
             event.preventDefault();
             onComment(trimmedText);

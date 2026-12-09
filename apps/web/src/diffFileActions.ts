@@ -1,8 +1,7 @@
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
+import { isWindowsAbsolutePath, normalizeFileMetadataPath } from "@t3tools/shared/path";
 
 import { useRightPanelStore } from "./rightPanelStore";
-import { resolvePathLinkTarget } from "./terminal-links";
 
 interface OpenDiffFilePrimaryActionInput {
   readonly threadRef: ScopedThreadRef | null;
@@ -31,8 +30,8 @@ function repositoryRelativeWorkspaceSegments(
 ): ReadonlyArray<string> | null {
   if (!workspaceRoot || !repositoryRoot) return null;
 
-  const normalizedWorkspaceRoot = normalizeProjectPathForComparison(workspaceRoot);
-  const normalizedRepositoryRoot = normalizeProjectPathForComparison(repositoryRoot);
+  const normalizedWorkspaceRoot = normalizeFileMetadataPath(workspaceRoot);
+  const normalizedRepositoryRoot = normalizeFileMetadataPath(repositoryRoot);
   if (normalizedWorkspaceRoot === normalizedRepositoryRoot) return [];
 
   const separator = normalizedRepositoryRoot.includes("\\") ? "\\" : "/";
@@ -77,6 +76,15 @@ export function resolveDiffPathForWorkspace(input: {
   return relativeSegments.length > 0 ? relativeSegments.join("/") : null;
 }
 
+export function joinDiffFilePath(cwd: string, relativePath: string): string {
+  if (isWindowsAbsolutePath(cwd)) {
+    const cleanBase = cwd.replace(/[\\/]+$/, "");
+    return `${cleanBase}\\${relativePath.replaceAll("/", "\\")}`;
+  }
+  const cleanBase = cwd.replace(/\/+$/, "");
+  return `${cleanBase}/${relativePath.replace(/^\/+/, "")}`;
+}
+
 export function openDiffFilePrimaryAction({
   threadRef,
   filePath,
@@ -96,5 +104,5 @@ export function openDiffFilePrimaryAction({
     return;
   }
 
-  openInEditor(activeCwd ? resolvePathLinkTarget(workspaceFilePath, activeCwd) : workspaceFilePath);
+  openInEditor(activeCwd ? joinDiffFilePath(activeCwd, workspaceFilePath) : workspaceFilePath);
 }

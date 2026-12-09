@@ -13,7 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { useCallback, useMemo } from "react";
 
-import { resolveDiffPathForWorkspace } from "./diffFileActions";
+import { joinDiffFilePath, resolveDiffPathForWorkspace } from "./diffFileActions";
 import {
   revealInFileExplorerLabelForKind,
   revealInFileExplorerLabelForOs,
@@ -22,7 +22,6 @@ import { readLocalApi } from "./localApi";
 import { serverEnvironment } from "./state/server";
 import { shellEnvironment } from "./state/shell";
 import { useAtomCommand } from "./state/use-atom-command";
-import { resolvePathLinkTarget } from "./terminal-links";
 import { toastManager } from "./components/ui/toast";
 import { useAtomValue } from "@effect/atom-react";
 
@@ -60,7 +59,7 @@ export function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget
       ? workspaceFilePath
       : null;
   }
-  return resolvePathLinkTarget(workspaceFilePath, target.workspaceRoot);
+  return joinDiffFilePath(target.workspaceRoot, workspaceFilePath);
 }
 
 const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));

@@ -34,7 +34,11 @@ import { useFileContextMenuHandler } from "../fileContextMenu";
 import { type DraftId } from "../composerDraftStore";
 import { openDiffFilePrimaryAction } from "../diffFileActions";
 import { useCheckpointDiff } from "~/lib/checkpointDiffState";
-import { selectTurnDiffPatch, shouldEnableTurnDiff } from "./DiffPanel.logic";
+import {
+  resolveRepositoryFileTarget,
+  selectTurnDiffPatch,
+  shouldEnableTurnDiff,
+} from "./DiffPanel.logic";
 import { cn } from "~/lib/utils";
 import {
   selectThreadDiffPanelSelection,
@@ -53,7 +57,11 @@ import {
   resolveFileDiffPath,
 } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
-import { areAllDiffFilesCollapsed, toggleAllDiffFiles } from "../lib/diffCollapse";
+import {
+  areAllDiffFilesCollapsed,
+  toggleAllDiffFiles,
+  withNewFilesFolded,
+} from "../lib/diffCollapse";
 import { useTurnDiffSummaries } from "../hooks/useTurnDiffSummaries";
 import { useProject, useThreadProjection, useThreadShell } from "../state/entities";
 import { resolveThreadRouteRef } from "../threadRoutes";
@@ -127,6 +135,7 @@ function getCachedFileEntry(fileDiff: FileDiffMetadata) {
 interface CollapsedDiffFilesState {
   readonly scopeKey: string | null;
   readonly fileKeys: ReadonlySet<string>;
+  readonly knownFileKeys: ReadonlySet<string>;
 }
 
 const EMPTY_COLLAPSED_DIFF_FILE_KEYS: ReadonlySet<string> = new Set();
@@ -227,6 +236,7 @@ export default function DiffPanel({
   const [collapsedDiffFiles, setCollapsedDiffFiles] = useState<CollapsedDiffFilesState>(() => ({
     scopeKey: null,
     fileKeys: EMPTY_COLLAPSED_DIFF_FILE_KEYS,
+    knownFileKeys: EMPTY_COLLAPSED_DIFF_FILE_KEYS,
   }));
   const [codeViewRevision, setCodeViewRevision] = useState(0);
   const [codeView, setCodeView] = useState<AnnotatableCodeViewHandle | null>(null);
@@ -587,10 +597,11 @@ export default function DiffPanel({
         : EMPTY_COLLAPSED_DIFF_FILE_KEYS,
     [renderableFileEntries, settings.diffFilesCollapsed],
   );
-  const collapsedDiffFileKeys =
-    collapsedDiffFiles.scopeKey === collapseScopeKey
-      ? collapsedDiffFiles.fileKeys
-      : defaultCollapsedDiffFileKeys;
+  const collapsedDiffFileKeys = withNewFilesFolded(
+    collapsedDiffFiles.scopeKey === collapseScopeKey ? collapsedDiffFiles.fileKeys : undefined,
+    collapsedDiffFiles.scopeKey === collapseScopeKey ? collapsedDiffFiles.knownFileKeys : undefined,
+    defaultCollapsedDiffFileKeys,
+  );
   const renderLoadingBoundary = useCallback(
     () =>
       settledFileCount < renderableFiles.length ? (
@@ -670,11 +681,23 @@ export default function DiffPanel({
       const file = renderableFileEntries[index];
       if (!file) return;
       setCollapsedDiffFiles((current) => {
+        const isCurrentScope = current.scopeKey === collapseScopeKey;
         const next = new Set(
-          current.scopeKey === collapseScopeKey ? current.fileKeys : defaultCollapsedDiffFileKeys,
+          withNewFilesFolded(
+            isCurrentScope ? current.fileKeys : undefined,
+            isCurrentScope ? current.knownFileKeys : undefined,
+            defaultCollapsedDiffFileKeys,
+          ),
         );
         next.delete(file.fileKey);
-        return { scopeKey: collapseScopeKey, fileKeys: next };
+        return {
+          scopeKey: collapseScopeKey,
+          fileKeys: next,
+          knownFileKeys: new Set([
+            ...(isCurrentScope ? current.knownFileKeys : []),
+            ...renderableFileEntries.map((entry) => entry.fileKey),
+          ]),
+        };
       });
       if (lazySource && index >= settledFileCount) {
         requestFile(index);
@@ -707,11 +730,21 @@ export default function DiffPanel({
 
   const openDiffFile = useCallback(
     (filePath: string) => {
+      const repositoryFile =
+        selectedRunId === null && selectedRepositoryScope !== undefined
+          ? resolveRepositoryFileTarget({
+              filePath,
+              repositoryCwd: selectedRepositoryScope.cwd,
+              activeCwd,
+            })
+          : null;
       openDiffFilePrimaryAction({
-        threadRef: routeThreadRef,
-        filePath,
-        activeCwd,
-        repositoryRoot: activeRepositoryRoot,
+        // The file viewer reads below the thread folder; a repository outside it opens in the editor.
+        threadRef: repositoryFile?.threadPath === null ? null : routeThreadRef,
+        filePath:
+          repositoryFile === null ? filePath : (repositoryFile.threadPath ?? repositoryFile.path),
+        activeCwd: repositoryFile?.threadPath === null ? repositoryFile.cwd : activeCwd,
+        repositoryRoot: repositoryFile ? undefined : activeRepositoryRoot,
         openInEditor: (targetPath) => {
           void (async () => {
             const result = await openInPreferredEditor(targetPath);
@@ -731,51 +764,86 @@ export default function DiffPanel({
         },
       });
     },
-    [activeCwd, activeRepositoryRoot, openInPreferredEditor, routeThreadRef],
+    [
+      activeCwd,
+      activeRepositoryRoot,
+      openInPreferredEditor,
+      routeThreadRef,
+      selectedRepositoryScope,
+      selectedRunId,
+    ],
   );
-  const collapseDefaultsRef = useRef({ collapseScopeKey, defaultCollapsedDiffFileKeys });
+  const collapseDefaultsRef = useRef({
+    collapseScopeKey,
+    defaultCollapsedDiffFileKeys,
+    diffFileKeys,
+  });
   useLayoutEffect(() => {
-    collapseDefaultsRef.current = { collapseScopeKey, defaultCollapsedDiffFileKeys };
-  }, [collapseScopeKey, defaultCollapsedDiffFileKeys]);
+    collapseDefaultsRef.current = { collapseScopeKey, defaultCollapsedDiffFileKeys, diffFileKeys };
+  }, [collapseScopeKey, defaultCollapsedDiffFileKeys, diffFileKeys]);
   const toggleDiffFileCollapsed = useCallback((fileKey: string) => {
-    const { collapseScopeKey, defaultCollapsedDiffFileKeys } = collapseDefaultsRef.current;
+    const { collapseScopeKey, defaultCollapsedDiffFileKeys, diffFileKeys } =
+      collapseDefaultsRef.current;
     setCollapsedDiffFiles((current) => {
+      const isCurrentScope = current.scopeKey === collapseScopeKey;
       const next = new Set(
-        current.scopeKey === collapseScopeKey ? current.fileKeys : defaultCollapsedDiffFileKeys,
+        withNewFilesFolded(
+          isCurrentScope ? current.fileKeys : undefined,
+          isCurrentScope ? current.knownFileKeys : undefined,
+          defaultCollapsedDiffFileKeys,
+        ),
       );
       if (next.has(fileKey)) {
         next.delete(fileKey);
       } else {
         next.add(fileKey);
       }
-      return { scopeKey: collapseScopeKey, fileKeys: next };
+      return {
+        scopeKey: collapseScopeKey,
+        fileKeys: next,
+        knownFileKeys: new Set([...(isCurrentScope ? current.knownFileKeys : []), ...diffFileKeys]),
+      };
     });
   }, []);
   // Find can ask again before the unfolded file reaches the viewer, so this must never fold.
   const unfoldDiffFile = useCallback((fileKey: string) => {
-    const { collapseScopeKey, defaultCollapsedDiffFileKeys } = collapseDefaultsRef.current;
+    const { collapseScopeKey, defaultCollapsedDiffFileKeys, diffFileKeys } =
+      collapseDefaultsRef.current;
     setCollapsedDiffFiles((current) => {
-      const fileKeys =
-        current.scopeKey === collapseScopeKey ? current.fileKeys : defaultCollapsedDiffFileKeys;
+      const isCurrentScope = current.scopeKey === collapseScopeKey;
+      const fileKeys = withNewFilesFolded(
+        isCurrentScope ? current.fileKeys : undefined,
+        isCurrentScope ? current.knownFileKeys : undefined,
+        defaultCollapsedDiffFileKeys,
+      );
       if (!fileKeys.has(fileKey)) return current;
       const next = new Set(fileKeys);
       next.delete(fileKey);
-      return { scopeKey: collapseScopeKey, fileKeys: next };
+      return {
+        scopeKey: collapseScopeKey,
+        fileKeys: next,
+        knownFileKeys: new Set([...(isCurrentScope ? current.knownFileKeys : []), ...diffFileKeys]),
+      };
     });
   }, []);
 
   const toggleDiffFileCollapse = useCallback(() => {
     setCodeViewRevision((current) => current + 1);
     setCollapsedDiffFiles((current) => {
-      const currentKeys =
-        current.scopeKey === collapseScopeKey ? current.fileKeys : defaultCollapsedDiffFileKeys;
+      const isCurrentScope = current.scopeKey === collapseScopeKey;
+      const currentKeys = withNewFilesFolded(
+        isCurrentScope ? current.fileKeys : undefined,
+        isCurrentScope ? current.knownFileKeys : undefined,
+        defaultCollapsedDiffFileKeys,
+      );
 
       return {
         scopeKey: collapseScopeKey,
         fileKeys: toggleAllDiffFiles(shownFileKeys, currentKeys),
+        knownFileKeys: new Set([...(isCurrentScope ? current.knownFileKeys : []), ...diffFileKeys]),
       };
     });
-  }, [collapseScopeKey, defaultCollapsedDiffFileKeys, shownFileKeys]);
+  }, [collapseScopeKey, defaultCollapsedDiffFileKeys, diffFileKeys, shownFileKeys]);
 
   const selectTurn = (runId: RunId) => {
     if (!routeThreadRef) return;
@@ -843,33 +911,38 @@ export default function DiffPanel({
                 <span>Latest turn</span>
               </DropdownMenuRadioItem>
             </DropdownMenuRadioGroup>
-            <DropdownMenuSub>
-              <DropdownMenuSubTrigger>Turn</DropdownMenuSubTrigger>
-              <DropdownMenuSubContent>
-                <DropdownMenuRadioGroup value={selectedTurnValue} onValueChange={selectScopeValue}>
-                  {orderedTurnDiffSummaries.map((summary) => {
-                    const turnCount =
-                      summary.checkpointTurnCount ??
-                      inferredCheckpointTurnCountByRunId[summary.runId] ??
-                      "?";
-                    return (
-                      <DropdownMenuRadioItem
-                        key={summary.runId}
-                        value={`turn:${summary.runId}`}
-                        closeOnClick
-                      >
-                        <span className="flex items-center gap-2">
-                          <span>Turn {turnCount}</span>
-                          <span className="ml-auto text-xs tabular-nums text-muted-foreground">
-                            {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
+            {orderedTurnDiffSummaries.length > 0 ? (
+              <DropdownMenuSub>
+                <DropdownMenuSubTrigger>Turn</DropdownMenuSubTrigger>
+                <DropdownMenuSubContent>
+                  <DropdownMenuRadioGroup
+                    value={selectedTurnValue}
+                    onValueChange={selectScopeValue}
+                  >
+                    {orderedTurnDiffSummaries.map((summary) => {
+                      const turnCount =
+                        summary.checkpointTurnCount ??
+                        inferredCheckpointTurnCountByRunId[summary.runId] ??
+                        "?";
+                      return (
+                        <DropdownMenuRadioItem
+                          key={summary.runId}
+                          value={`turn:${summary.runId}`}
+                          closeOnClick
+                        >
+                          <span className="flex items-center gap-2">
+                            <span>Turn {turnCount}</span>
+                            <span className="ml-auto text-xs tabular-nums text-muted-foreground">
+                              {formatShortTimestamp(summary.completedAt, settings.timestampFormat)}
+                            </span>
                           </span>
-                        </span>
-                      </DropdownMenuRadioItem>
-                    );
-                  })}
-                </DropdownMenuRadioGroup>
-              </DropdownMenuSubContent>
-            </DropdownMenuSub>
+                        </DropdownMenuRadioItem>
+                      );
+                    })}
+                  </DropdownMenuRadioGroup>
+                </DropdownMenuSubContent>
+              </DropdownMenuSub>
+            ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
         {repositoryScopes.length > 0 ? (
@@ -1288,8 +1361,14 @@ export default function DiffPanel({
                       {
                         environmentId: activeThread?.environmentId ?? null,
                         filePath,
-                        workspaceRoot: activeCwd,
-                        repositoryRoot: activeRepositoryRoot,
+                        workspaceRoot:
+                          selectedRunId === null && selectedRepositoryScope !== undefined
+                            ? selectedRepositoryScope.cwd
+                            : activeCwd,
+                        repositoryRoot:
+                          selectedRunId === null && selectedRepositoryScope !== undefined
+                            ? undefined
+                            : activeRepositoryRoot,
                       },
                       event,
                     );

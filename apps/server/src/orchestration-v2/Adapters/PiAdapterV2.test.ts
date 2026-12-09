@@ -1751,6 +1751,129 @@ describe("PiAdapterV2", () => {
     }).pipe(Effect.scoped, Effect.provide(layerTest)),
   );
 
+  it.effect("streams OMP narration and reconciles compact thinking against the final message", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi;
+      yield* fake.emit({ type: "ready", protocolVersion: 1, supportedProtocolVersions: [1, 2] });
+      const { runtime, takeEvent, takeFlushedEvent } = yield* openRuntime(
+        fake,
+        "default",
+        THREAD_ID,
+        SESSION_ID,
+        undefined,
+        OMP_DIALECT,
+      );
+      const providerThread = yield* runtime.ensureThread({
+        threadId: THREAD_ID,
+        modelSelection: modelSelection("default"),
+        runtimePolicy,
+      });
+      yield* startTurn(runtime, providerThread);
+      yield* fake.takeRequest("prompt");
+      yield* fake.emit({ type: "agent_start" });
+      yield* fake.emit({ type: "message_start", message: { role: "assistant", content: [] } });
+      const update = (assistantMessageEvent: PiRpcRecord) =>
+        fake.emit({
+          type: "message_update",
+          message: { role: "assistant" },
+          assistantMessageEvent,
+        });
+      const narration = { type: "thinking", narration: true };
+      yield* update({
+        type: "thinking_start",
+        contentIndex: 0,
+        block: { ...narration, thinking: "" },
+      });
+      yield* update({ type: "thinking_delta", contentIndex: 0, delta: "Checking." });
+      const live = yield* takeFlushedEvent(
+        (event) => event.type === "message.updated" && event.message.streaming,
+      );
+      assert.isTrue(live.type === "message.updated" && live.message.text === "Checking.");
+      yield* update({
+        type: "thinking_end",
+        contentIndex: 0,
+        content: "Checking.",
+        block: narration,
+      });
+      // No block or partial snapshot in these updates. Only message_end disambiguates them.
+      for (const [contentIndex, text] of [
+        [1, "Private plan"],
+        [2, "Found it."],
+      ] as const) {
+        yield* update({ type: "thinking_delta", contentIndex, delta: text });
+        yield* update({ type: "thinking_end", contentIndex, content: text });
+      }
+      yield* update({ type: "text_end", contentIndex: 3, content: "Done." });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { ...narration, thinking: "Checking." },
+            { type: "thinking", thinking: "Private plan" },
+            { ...narration, thinking: "Found it." },
+            { type: "text", text: "Done." },
+          ],
+        },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", narration: "true", thinking: "Also private" },
+            { ...narration, thinking: "End only." },
+          ],
+        },
+      });
+      yield* fake.emit({
+        type: "message_end",
+        message: { role: "assistant", content: [{ type: "text", text: "Plain end." }] },
+      });
+      yield* fake.emit({ type: "agent_end", isTerminal: true });
+
+      const items = new Map<string, { ordinal: number; type: string; text: string }>();
+      const messages: { id: string; text: string }[] = [];
+      while (true) {
+        const event = yield* takeEvent(() => true);
+        if (event.type === "turn.terminal") break;
+        if (event.type === "message.updated") {
+          assert.notInclude(event.message.text.toLowerCase(), "private");
+          if (!event.message.streaming) messages.push(event.message);
+        }
+        if (
+          event.type === "turn_item.updated" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
+          !event.turnItem.streaming
+        ) {
+          items.set(event.turnItem.id, event.turnItem);
+        }
+      }
+      const ordered = [...items.values()].sort((a, b) => a.ordinal - b.ordinal);
+      assert.deepEqual(
+        ordered.map(({ type, text }) => [type, text]),
+        [
+          ["assistant_message", "Checking."],
+          ["reasoning", "Private plan"],
+          ["assistant_message", "Found it."],
+          ["assistant_message", "Done."],
+          ["reasoning", "Also private"],
+          ["assistant_message", "End only."],
+          ["assistant_message", "Plain end."],
+        ],
+      );
+      assert.sameMembers(
+        messages.map((message) => message.text),
+        ["Checking.", "Found it.", "Done.", "End only.", "Plain end."],
+      );
+      assert.equal(new Set(messages.map((message) => message.id)).size, messages.length);
+      assert.equal(
+        messages.find((message) => message.text === "Checking.")?.id,
+        live.type === "message.updated" ? live.message.id : null,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerTest)),
+  );
+
   it.effect("streams OMP child-agent previews and transcript files onto subagent items", () =>
     Effect.gen(function* () {
       const fake = yield* makeFakePi;
@@ -1885,6 +2008,30 @@ describe("PiAdapterV2", () => {
           (event) => subagentItem(event)?.liveContent !== undefined,
         ),
       );
+
+      yield* fake.emit({
+        type: "subagent_event",
+        payload: {
+          id: "0-Scout",
+          event: {
+            type: "message_end",
+            message: {
+              role: "assistant",
+              content: [
+                { type: "thinking", thinking: "Private layout" },
+                { type: "thinking", thinking: "Found the layout.", narration: true },
+              ],
+            },
+          },
+        },
+      });
+      const narration = yield* takeOverlayItem(
+        (item) => item.kind === "subagent-live" && item.liveContent?.text === "Found the layout.",
+      );
+      assert.deepEqual(narration.kind === "subagent-live" ? narration.liveContent : null, {
+        kind: "assistant",
+        text: "Found the layout.",
+      });
 
       const longAnswer = `${"x".repeat(9_000)}END`;
       yield* fake.emit({

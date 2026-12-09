@@ -73,6 +73,10 @@ evidence-backed repair rather than another model request.
 
 ## Native OMP displays
 
+OMP can send a progress reply between tool calls. Code shows it in the conversation without
+expanding the agent’s reasoning. In threads recorded by older Code builds, those replies may
+still be inside the work log; expand the reasoning rows there to read them.
+
 OMP task panes show reported names, roles, current tools, completion percentage, requests,
 context usage, and API-equivalent cost. Missing values stay absent. Sparse waiting snapshots
 retain previously reported task metadata; a new activation starts with fresh progress.

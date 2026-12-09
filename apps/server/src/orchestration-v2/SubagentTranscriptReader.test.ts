@@ -73,6 +73,40 @@ describe("SubagentTranscriptReader", () => {
     }),
   );
 
+  effectIt.live("only shows OMP child narration as assistant text", () =>
+    Effect.gen(function* () {
+      const filePath = NodePath.join(tempDir, "narration.jsonl");
+      const line = JSON.stringify({
+        type: "message",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "Private reasoning" },
+            { type: "thinking", thinking: "Here is the update", narration: true },
+          ],
+        },
+      });
+      NodeFS.writeFileSync(filePath, `${line}\n`);
+      for (const driver of ["omp", "pi"]) {
+        const page = yield* readSubagentTranscript(
+          { threadId: ThreadId.make("thread-1"), turnItemId: TurnItemId.make("child") },
+          {
+            lookupTurnItem: () =>
+              Effect.succeed({ type: "subagent", driver, transcriptFile: filePath }),
+          },
+        ).pipe(Effect.provideService(SqlClient.SqlClient, dummySql));
+        assert.deepEqual(
+          page.entries.map(({ kind, text }) => [kind, text]),
+          [
+            ["reasoning", "Private reasoning"],
+            [driver === "omp" ? "assistant" : "reasoning", "Here is the update"],
+          ],
+        );
+      }
+    }),
+  );
+
   effectIt.live("parses tool calls and results with arguments and status", () =>
     Effect.gen(function* () {
       const filePath = NodePath.join(tempDir, "tool-test.jsonl");

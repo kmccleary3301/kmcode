@@ -245,7 +245,10 @@ describe("readNativeHistory", () => {
             role: "assistant",
             content: [
               { type: "thinking", thinking: "plan" },
+              { type: "thinking", narration: true, thinking: "  Public update.\n" },
               { type: "thinking", thinking: "more plan" },
+              { type: "thinking", narration: "true", thinking: "not boolean" },
+              { type: "thinking", narration: false, thinking: "not narration" },
               { type: "text", text: "active answer" },
               { type: "toolCall", id: "c", name: "bash", arguments: { command: "false" } },
               { type: "text", text: "after the call" },
@@ -269,9 +272,15 @@ describe("readNativeHistory", () => {
       ]),
     );
 
-    expect(await readNativeHistory(filePath)).toEqual([
+    expect(await readNativeHistory(filePath, "omp")).toEqual([
       { role: "user", text: "active prompt", createdAt: "2026-08-01T12:00:02.000Z" },
-      { role: "reasoning", text: "plan\n\nmore plan", createdAt: "2026-08-01T12:00:03.000Z" },
+      { role: "reasoning", text: "plan", createdAt: "2026-08-01T12:00:03.000Z" },
+      { role: "assistant", text: "  Public update.\n", createdAt: "2026-08-01T12:00:03.000Z" },
+      {
+        role: "reasoning",
+        text: "more plan\n\nnot boolean\n\nnot narration",
+        createdAt: "2026-08-01T12:00:03.000Z",
+      },
       { role: "assistant", text: "active answer", createdAt: "2026-08-01T12:00:03.000Z" },
       {
         role: "tool",
@@ -293,6 +302,16 @@ describe("readNativeHistory", () => {
         toolName: "read",
         args: { path: "a" },
         result: undefined,
+        createdAt: "2026-08-01T12:00:03.000Z",
+      },
+    ]);
+
+    // A Pi session must not opt into OMP's narration extension.
+    const piHistory = await readNativeHistory(filePath, "pi");
+    expect(piHistory.filter((entry) => entry.role === "reasoning")).toEqual([
+      {
+        role: "reasoning",
+        text: "plan\n\n  Public update.\n\n\nmore plan\n\nnot boolean\n\nnot narration",
         createdAt: "2026-08-01T12:00:03.000Z",
       },
     ]);

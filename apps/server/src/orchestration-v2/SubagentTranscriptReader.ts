@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isOmpNarration } from "../provider/ompNarration.ts";
 
 interface RawMessageRecord {
   readonly role?: unknown;
@@ -46,8 +47,9 @@ function boundText(text: string): { readonly text: string; readonly truncated?: 
   };
 }
 
-export function parseSubagentTranscriptLines(
+function parseSubagentTranscriptLines(
   lines: ReadonlyArray<string>,
+  driver: string | undefined,
 ): ReadonlyArray<OrchestrationV2SubagentTranscriptEntry> {
   const entries: OrchestrationV2SubagentTranscriptEntry[] = [];
 
@@ -201,12 +203,14 @@ export function parseSubagentTranscriptLines(
         continue;
       }
 
+      const isReasoningPart =
+        partType === "reasoning" ||
+        (partType === "thinking" && !(driver === "omp" && isOmpNarration(part)));
       for (const text of extractTextParts([part])) {
         const kind: OrchestrationV2SubagentTranscriptEntryKind =
           role === "user"
             ? "user"
-            : role === "reasoning" ||
-                (role === "assistant" && (partType === "thinking" || partType === "reasoning"))
+            : role === "reasoning" || (role === "assistant" && isReasoningPart)
               ? "reasoning"
               : role === "assistant"
                 ? "assistant"
@@ -262,6 +266,7 @@ export function readSubagentTranscriptFile(
   transcriptFile: string,
   cursor?: string,
   threadId: ThreadId = ThreadId.make("thread:subagent-transcript"),
+  driver?: string,
 ): Effect.Effect<
   OrchestrationV2GetSubagentTranscriptResult,
   OrchestrationV2GetSubagentTranscriptError
@@ -318,7 +323,10 @@ export function readSubagentTranscriptFile(
             if (lastNewlineIndex !== -1) {
               const completeSlice = readBuffer.subarray(0, lastNewlineIndex + 1);
               return {
-                entries: parseSubagentTranscriptLines(completeSlice.toString("utf8").split("\n")),
+                entries: parseSubagentTranscriptLines(
+                  completeSlice.toString("utf8").split("\n"),
+                  driver,
+                ),
                 nextCursor: String(startByte + completeSlice.byteLength),
                 reset,
               };
@@ -337,6 +345,7 @@ export function readSubagentTranscriptFile(
 
 const TranscriptTurnItemRef = Schema.Struct({
   type: Schema.String,
+  driver: Schema.optional(Schema.NullOr(Schema.String)),
   transcriptFile: Schema.optional(Schema.String),
 });
 type TranscriptTurnItemRef = typeof TranscriptTurnItemRef.Type;
@@ -421,7 +430,12 @@ export const readSubagentTranscript = Effect.fn("orchestration.readSubagentTrans
     );
   }
 
-  return yield* readSubagentTranscriptFile(transcriptFile, input.cursor, input.threadId).pipe(
+  return yield* readSubagentTranscriptFile(
+    transcriptFile,
+    input.cursor,
+    input.threadId,
+    turnItem.driver ?? undefined,
+  ).pipe(
     Effect.mapError(
       (err) =>
         new OrchestrationV2GetSubagentTranscriptError({

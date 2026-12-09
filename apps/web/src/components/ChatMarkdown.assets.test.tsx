@@ -66,7 +66,6 @@ async function waitForMarkdownSnapshot(renderer: ReactTestRenderer) {
   });
 }
 
-
 it("opens host media through server authorization before the client grant loads", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   mint.mockResolvedValue(

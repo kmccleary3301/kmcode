@@ -129,9 +129,7 @@ it("toggles checks from their heading and resets sections for another pull reque
 
 it("keeps an unsaved description when collapsed and reopened", () => {
   act(() => {
-    renderer = create(
-      render({ ...detail, url: "https://github.com/owner/repo/pull/3" }),
-    );
+    renderer = create(render({ ...detail, url: "https://github.com/owner/repo/pull/3" }));
   });
   act(() => renderer.root.findByProps({ "aria-label": "Edit description" }).props.onClick());
   act(() =>

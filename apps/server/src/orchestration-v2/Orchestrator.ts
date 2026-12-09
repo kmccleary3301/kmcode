@@ -419,7 +419,6 @@ export class OrchestratorV2 extends Context.Service<OrchestratorV2, Orchestrator
   "t3/orchestration-v2/Orchestrator/OrchestratorV2",
 ) {}
 
-
 /**
  * A wake (background notification, delegated task result, restart
  * continuation) carries on the work of the run that started last, so it keeps
@@ -1007,18 +1006,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const projects = yield* ProjectStore.ProjectStoreV2;
   const projectionStore = yield* ProjectionStoreV2;
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
-  const nextRunOrdinal = (
-    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
-  ) =>
+  const nextRunOrdinal = (projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">) =>
     projectionStore.getNextRunOrdinal(projection.thread.id).pipe(
       Effect.mapError(
         (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
       ),
       Effect.map((next) =>
-        projection.runs.reduce(
-          (ordinal, run) => Math.max(ordinal, run.ordinal + 1),
-          next,
-        ),
+        projection.runs.reduce((ordinal, run) => Math.max(ordinal, run.ordinal + 1), next),
       ),
     );
   const nextTurnItemOrdinal = (

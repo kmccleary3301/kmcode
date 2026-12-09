@@ -573,9 +573,7 @@ export interface ProjectionStoreV2Shape {
   readonly getNextTurnItemOrdinal: (
     threadId: ThreadId,
   ) => Effect.Effect<number, ProjectionStoreV2Error>;
-  readonly getNextRunOrdinal: (
-    threadId: ThreadId,
-  ) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getNextRunOrdinal: (threadId: ThreadId) => Effect.Effect<number, ProjectionStoreV2Error>;
   /** One persisted turn item, or null when the thread has no such item. */
   readonly getTurnItem: (input: {
     readonly threadId: ThreadId;

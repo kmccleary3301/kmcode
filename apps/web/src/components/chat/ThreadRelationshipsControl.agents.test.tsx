@@ -34,10 +34,10 @@ vi.mock("../../lib/archivedThreadsState", () => ({
 }));
 vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => state.command }));
 vi.mock("../../hooks/useSubagentLiveContent", () => ({
-  useSubagentLiveContent: (
-    _threadRef: unknown,
-    input: { readonly persisted?: unknown },
-  ) => ({ liveContent: input.persisted ?? null, rateLimited: false }),
+  useSubagentLiveContent: (_threadRef: unknown, input: { readonly persisted?: unknown }) => ({
+    liveContent: input.persisted ?? null,
+    rateLimited: false,
+  }),
   LiveViewPausedNote: () => null,
 }));
 vi.mock("../ui/tooltip", () => ({
@@ -180,8 +180,7 @@ it.each(["codex", "claudeAgent"])(
     await act(async () => renderer.update(cloneElement(panel)));
     expect(
       renderer.root.findAll(
-        (node) =>
-          node.type === "button" && node.props["aria-label"] === "Stop subagent Worker",
+        (node) => node.type === "button" && node.props["aria-label"] === "Stop subagent Worker",
       ),
     ).toHaveLength(1);
     state.projection = {
@@ -484,7 +483,10 @@ it("keeps a completed child activation settled until a newer shell activation be
       (node) => node.type === "button" && node.props["aria-label"] === "Stop subagent Checker",
     );
   expect(stopButtons()).toHaveLength(0);
-  const collapsedGroup = renderer.root.findAllByProps({ type: "button", "aria-expanded": false })[0];
+  const collapsedGroup = renderer.root.findAllByProps({
+    type: "button",
+    "aria-expanded": false,
+  })[0];
   if (collapsedGroup) await act(async () => collapsedGroup.props.onClick());
   expect(stopButtons()).toHaveLength(0);
   expect(text()).toContain("completed");

@@ -27,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
@@ -153,6 +154,19 @@ function layerExecutorFor(input: {
       ThreadTitleRegenerationService.ThreadTitleRegenerationService,
       ThreadTitleRegenerationService.ThreadTitleRegenerationService.of({
         execute: () => Effect.void,
+      }),
+    ),
+    Layer.succeed(
+      ProjectionMaintenance.ProjectionMaintenanceV2,
+      ProjectionMaintenance.ProjectionMaintenanceV2.of({
+        pruneEventStore: () =>
+          Effect.succeed({
+            deletedEventCount: 0,
+            deletedReceiptCount: 0,
+            purgedRowCount: 0,
+            reclaimableBytes: 0,
+          }),
+        purgeDeletedThread: () => Effect.succeed(0),
       }),
     ),
   );

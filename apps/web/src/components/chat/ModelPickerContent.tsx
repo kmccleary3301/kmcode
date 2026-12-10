@@ -212,6 +212,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   onInstanceModelChange: (instanceId: ProviderInstanceId, model: string) => void;
   /** Environment serving the picker; enables OMP model roles. */
   environmentId?: EnvironmentId | undefined;
+  onAddProvider?: () => void;
 }) {
   const {
     keybindings: providedKeybindings,
@@ -1055,6 +1056,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             instanceEntries={sidebarInstanceEntries}
             showFavorites
             showRecent
+            {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
             rolesInstanceIds={roleInstanceIds}
             selectedRolesInstanceId={rolesInstanceId}
             onSelectRoles={handleSelectRoles}

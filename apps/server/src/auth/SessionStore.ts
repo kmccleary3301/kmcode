@@ -516,6 +516,64 @@ export const make = Effect.gen(function* () {
   const LAST_CONNECTED_PERSIST_INTERVAL_MS = 30_000;
   const lastConnectedAtBySession = new Map<AuthSessionId, DateTime.Utc>();
   const lastPersistedConnectedAtMs = new Map<AuthSessionId, number>();
+  const pendingLastConnectedAtPersists = new Set<AuthSessionId>();
+  const forgetSessionCaches = (sessionId: AuthSessionId) => {
+    lastConnectedAtBySession.delete(sessionId);
+    lastPersistedConnectedAtMs.delete(sessionId);
+    pendingLastConnectedAtPersists.delete(sessionId);
+    recordedClientConnections.delete(sessionId);
+  };
+  const persistLatestLastConnectedAt = (sessionId: AuthSessionId): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const latest = lastConnectedAtBySession.get(sessionId);
+      if (latest === undefined) {
+        pendingLastConnectedAtPersists.delete(sessionId);
+        return Effect.void;
+      }
+      const latestMs = latest.epochMilliseconds;
+      const persistedMs = lastPersistedConnectedAtMs.get(sessionId);
+      if (persistedMs !== undefined && latestMs <= persistedMs) {
+        pendingLastConnectedAtPersists.delete(sessionId);
+        return Effect.void;
+      }
+      lastPersistedConnectedAtMs.set(sessionId, latestMs);
+      return authSessions.setLastConnectedAt({ sessionId, lastConnectedAt: latest }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to persist session lastConnectedAt.").pipe(
+            Effect.annotateLogs({ sessionId, cause }),
+          ),
+        ),
+        Effect.andThen(
+          Effect.suspend(() => {
+            const newest = lastConnectedAtBySession.get(sessionId);
+            const newestPersistedMs = lastPersistedConnectedAtMs.get(sessionId);
+            if (
+              newest !== undefined &&
+              newestPersistedMs !== undefined &&
+              newest.epochMilliseconds > newestPersistedMs
+            ) {
+              return persistLatestLastConnectedAt(sessionId);
+            }
+            pendingLastConnectedAtPersists.delete(sessionId);
+            return Effect.void;
+          }),
+        ),
+      );
+    });
+  const scheduleLastConnectedAtPersist = (sessionId: AuthSessionId, delayMs: number) => {
+    if (pendingLastConnectedAtPersists.has(sessionId)) return Effect.void;
+    pendingLastConnectedAtPersists.add(sessionId);
+    return Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(persistLatestLastConnectedAt(sessionId)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to persist session lastConnectedAt.").pipe(
+          Effect.annotateLogs({ sessionId, cause }),
+        ),
+      ),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
   const recordedClientConnections = new Map<
     AuthSessionId,
     { readonly surface: ClientSurface | null; readonly appVersion: string | null }
@@ -528,11 +586,6 @@ export const make = Effect.gen(function* () {
     if (cached === undefined) return stored;
     if (stored === null) return cached;
     return cached.epochMilliseconds >= stored.epochMilliseconds ? cached : stored;
-  };
-  const forgetSessionCaches = (sessionId: AuthSessionId) => {
-    lastConnectedAtBySession.delete(sessionId);
-    lastPersistedConnectedAtMs.delete(sessionId);
-    recordedClientConnections.delete(sessionId);
   };
   const cookieInput = {
     mode: serverConfig.mode,
@@ -628,7 +681,10 @@ export const make = Effect.gen(function* () {
                   previousPersistedMs !== undefined &&
                   nowMs - previousPersistedMs < LAST_CONNECTED_PERSIST_INTERVAL_MS
                 ) {
-                  return Effect.void;
+                  return scheduleLastConnectedAtPersist(
+                    sessionId,
+                    LAST_CONNECTED_PERSIST_INTERVAL_MS - (nowMs - previousPersistedMs),
+                  );
                 }
                 lastPersistedConnectedAtMs.set(sessionId, nowMs);
                 return authSessions

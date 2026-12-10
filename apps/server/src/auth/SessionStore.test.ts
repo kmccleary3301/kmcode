@@ -625,6 +625,7 @@ it.layer(NodeServices.layer)("SessionStore.layer", (it) => {
   it.effect("persists lastConnectedAt on first connect and updates it after reconnect", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;
+      const authSessions = yield* AuthSessions.AuthSessionRepository;
       const issued = yield* sessions.issue({
         subject: "reconnect-test",
         method: "bearer-access-token",
@@ -661,6 +662,16 @@ it.layer(NodeServices.layer)("SessionStore.layer", (it) => {
       expect(afterReconnect[0]?.connected).toBe(true);
       expect(afterReconnect[0]?.lastConnectedAt).not.toBeNull();
       expect(afterReconnect[0]?.lastConnectedAt?.toString()).not.toBe(firstConnectedAt?.toString());
+      yield* TestClock.adjust(Duration.seconds(30));
+      const persistedAfterReconnect = yield* authSessions.getById({
+        sessionId: issued.sessionId,
+      });
+      expect(Option.isSome(persistedAfterReconnect)).toBe(true);
+      if (Option.isSome(persistedAfterReconnect)) {
+        expect(persistedAfterReconnect.value.lastConnectedAt?.toString()).not.toBe(
+          firstConnectedAt?.toString(),
+        );
+      }
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 

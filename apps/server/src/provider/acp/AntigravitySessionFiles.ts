@@ -45,9 +45,12 @@ export const trackLiveAntigravitySession = (instanceId: string, sessionId: strin
     });
   });
 
-function isLiveAntigravitySession(instanceId: string, sessionId: string): boolean {
-  const sessions = liveSessionsByInstance.get(instanceId);
-  return sessions?.has(undefined) === true || sessions?.has(sessionId) === true;
+function hasSessionLease(instanceId: string, sessionId: string): boolean {
+  return liveSessionsByInstance.get(instanceId)?.has(sessionId) === true;
+}
+
+function hasNewSessionLease(instanceId: string): boolean {
+  return liveSessionsByInstance.get(instanceId)?.has(undefined) === true;
 }
 
 function decodeOrphanedStepRow(row: Record<string, unknown>): OrphanedStepRow | undefined {
@@ -234,8 +237,10 @@ function repairAntigravityConversationDbFile(dbPath: string): number {
 }
 
 /**
- * Repairs orphaned in-flight steps only when the KM runtime registry shows no
- * live owner for this Antigravity instance and session.
+ * Repairs one existing conversation's orphaned in-flight steps unless a live KM
+ * runtime has resumed it. A new-session runtime writes only a conversation it
+ * creates, so its profile-wide lease does not block repairing an existing one.
+ * Call before a process loads the session.
  */
 export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb")(
   function* (input: {
@@ -258,7 +263,7 @@ export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb"
       return 0;
     }
     // Recheck after the async path lookup; SQLite repair runs synchronously after this guard.
-    if (isLiveAntigravitySession(input.instanceId, input.sessionId)) {
+    if (hasSessionLease(input.instanceId, input.sessionId)) {
       return 0;
     }
     const repaired = yield* Effect.try(() => repairAntigravityConversationDbFile(dbPath));
@@ -298,7 +303,8 @@ export const repairAllAntigravityConversationDbs = Effect.fn("repairAllAntigravi
         continue;
       }
       const sessionId = entry.slice(0, -".db".length);
-      if (!isNativeSessionId(sessionId)) {
+      // A live new-session runtime may own any conversation it has created.
+      if (!isNativeSessionId(sessionId) || hasNewSessionLease(instanceId)) {
         continue;
       }
       totalRepaired += yield* repairAntigravitySessionDb({

@@ -323,6 +323,40 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles", (it) => {
     }),
   );
 
+  it.effect("repairs a conversation before resume while a new-session runtime is live", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-resume-repair-",
+      });
+      const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversationsDir, { recursive: true });
+
+      const instanceId = "antigravity-resume-repair-test";
+      const sessionId = "6a1f0c5e-3b0d-4c4e-9a59-2f3c8d7e9b10";
+      createConversationDb(path.join(conversationsDir, `${sessionId}.db`), [
+        { idx: 7, stepType: 21, status: 2, payload: makeStepPayload({ stepType: 21, status: 2 }) },
+      ]);
+
+      // A restarted process holds the profile-wide lease while it opens a new session,
+      // then resumes the thread's existing conversation in place.
+      const releaseNewSession = yield* trackLiveAntigravitySession(instanceId, undefined);
+      try {
+        const swept = yield* repairAllAntigravityConversationDbs({ profileDirectory, instanceId });
+        expect(swept).toBe(0);
+        const repaired = yield* repairAntigravitySessionDb({
+          profileDirectory,
+          instanceId,
+          sessionId,
+        });
+        expect(repaired).toBe(1);
+      } finally {
+        yield* releaseNewSession;
+      }
+    }),
+  );
+
   it.effect("sweeps all valid conversation databases and ignores corrupt or non-UUID files", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

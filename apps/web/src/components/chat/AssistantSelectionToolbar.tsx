@@ -7,6 +7,8 @@ import {
 import { QuoteIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
+import { usePortalContainer } from "../ui/portal-container";
 import {
   captureAssistantTextSelection,
   type AssistantCitationSourceAnchor,
@@ -37,11 +39,13 @@ export function AssistantSelectionToolbar({
   } | null>(null);
   const toolbarRef = useRef<HTMLButtonElement>(null);
   const actionsRef = useRef<ReturnType<typeof observeSelectionActions> | null>(null);
+  const ownerWindow = useOwnerWindow();
+  const portalContainer = usePortalContainer();
 
   useLayoutEffect(() => {
     const toolbar = toolbarRef.current;
-    if (!toolbar || !selection) return;
-    const viewport = { width: window.innerWidth, height: window.innerHeight };
+    if (!toolbar || !selection || !ownerWindow) return;
+    const viewport = { width: ownerWindow.innerWidth, height: ownerWindow.innerHeight };
     // Set before measuring: a narrow timeline wraps the actions, which changes the height, and
     // an earlier position near the right edge would wrap them sooner.
     toolbar.style.left = "0px";
@@ -56,10 +60,11 @@ export function AssistantSelectionToolbar({
   });
 
   useEffect(() => {
-    if (!viewport) return;
+    if (!viewport || !ownerWindow) return;
+    const ownerDocument = ownerWindow.document;
     const clear = () => setSelection(null);
     const update = () => {
-      const nativeSelection = window.getSelection();
+      const nativeSelection = ownerWindow.getSelection();
       const captured = captureAssistantTextSelection(viewport, nativeSelection);
       const messageId = captured?.source.dataset.assistantCitationSource;
       if (!captured || !messageId) {
@@ -106,7 +111,7 @@ export function AssistantSelectionToolbar({
         event.isComposing ||
         event.defaultPrevented ||
         !toolbar ||
-        toolbar.contains(event.target as Node)
+        (isElementOfAnyWindow(event.target) && toolbar.contains(event.target))
       ) {
         return;
       }
@@ -115,17 +120,17 @@ export function AssistantSelectionToolbar({
       event.stopPropagation();
       toolbar.focus({ preventScroll: true });
     };
-    document.addEventListener("keydown", focusActions, true);
-    document.addEventListener("selectionchange", actions.selectionChanged);
+    ownerDocument.addEventListener("keydown", focusActions, true);
+    ownerDocument.addEventListener("selectionchange", actions.selectionChanged);
     return () => {
-      document.removeEventListener("keydown", focusActions, true);
-      document.removeEventListener("selectionchange", actions.selectionChanged);
+      ownerDocument.removeEventListener("keydown", focusActions, true);
+      ownerDocument.removeEventListener("selectionchange", actions.selectionChanged);
       actions.dispose();
       actionsRef.current = null;
     };
-  }, [threadRef, viewport]);
+  }, [ownerWindow, threadRef, viewport]);
 
-  if (!selection) return null;
+  if (!selection || !portalContainer) return null;
   const tooLong = selection.citation.text.length > ASSISTANT_CITATION_MAX_TEXT_LENGTH;
   const dismiss = () => {
     actionsRef.current?.cancel();
@@ -133,7 +138,7 @@ export function AssistantSelectionToolbar({
   };
   const cite = () => {
     if (tooLong || !onCite(selection.citation, selection.sourceAnchor)) return false;
-    window.getSelection()?.removeAllRanges();
+    ownerWindow?.getSelection()?.removeAllRanges();
     dismiss();
     return true;
   };
@@ -159,6 +164,6 @@ export function AssistantSelectionToolbar({
       <QuoteIcon aria-hidden="true" className="size-3.5" />
       {tooLong ? "Shorten selection" : "Cite"}
     </Button>,
-    document.body,
+    portalContainer,
   );
 }

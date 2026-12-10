@@ -5,47 +5,77 @@ export interface DocumentActivity {
 
 const ALWAYS_ACTIVE: DocumentActivity = { visible: true, focused: true };
 
-const listeners = new Set<() => void>();
-let snapshot: DocumentActivity = ALWAYS_ACTIVE;
+type ActivityStore = {
+  snapshot: DocumentActivity;
+  listeners: Set<() => void>;
+  removeListeners: (() => void) | null;
+};
 
-function readActivity(): DocumentActivity {
-  if (typeof document === "undefined") return ALWAYS_ACTIVE;
+const activityByWindow = new WeakMap<Window, ActivityStore>();
+
+function defaultOwnerWindow(): Window | null {
+  return typeof window === "undefined" ? null : window;
+}
+
+function getStore(ownerWindow: Window): ActivityStore {
+  let store = activityByWindow.get(ownerWindow);
+  if (!store) {
+    store = { snapshot: ALWAYS_ACTIVE, listeners: new Set(), removeListeners: null };
+    activityByWindow.set(ownerWindow, store);
+  }
+  return store;
+}
+
+function readActivity(ownerWindow: Window, previous: DocumentActivity): DocumentActivity {
+  const document = ownerWindow.document;
   const visible = document.visibilityState === "visible";
   const focused = document.hasFocus();
-  return snapshot.visible === visible && snapshot.focused === focused
-    ? snapshot
+  return previous.visible === visible && previous.focused === focused
+    ? previous
     : { visible, focused };
 }
 
-function handleActivityEvent() {
-  const next = readActivity();
-  if (next === snapshot) return;
-  snapshot = next;
-  for (const listener of listeners) listener();
-}
-
 /** Whether the user is looking at this window: the tab is visible and the window has focus. */
-export function getDocumentActivity(): DocumentActivity {
+export function getDocumentActivity(
+  ownerWindow: Window | null = defaultOwnerWindow(),
+): DocumentActivity {
+  if (!ownerWindow) return ALWAYS_ACTIVE;
+  const store = getStore(ownerWindow);
   // Without listeners the cached snapshot is not kept current.
-  if (listeners.size === 0) snapshot = readActivity();
-  return snapshot;
+  if (store.listeners.size === 0) store.snapshot = readActivity(ownerWindow, store.snapshot);
+  return store.snapshot;
 }
 
-/** One visibilitychange/focus/blur listener set shared by every subscriber. */
-export function subscribeDocumentActivity(listener: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
-  if (listeners.size === 0) {
-    snapshot = readActivity();
+/** One visibilitychange/focus/blur listener set shared by every subscriber in a window. */
+export function subscribeDocumentActivity(
+  listener: () => void,
+  ownerWindow: Window | null = defaultOwnerWindow(),
+): () => void {
+  if (!ownerWindow) return () => {};
+  const store = getStore(ownerWindow);
+  if (store.listeners.size === 0) {
+    store.snapshot = readActivity(ownerWindow, store.snapshot);
+    const document = ownerWindow.document;
+    const handleActivityEvent = () => {
+      const next = readActivity(ownerWindow, store.snapshot);
+      if (next === store.snapshot) return;
+      store.snapshot = next;
+      for (const subscriber of store.listeners) subscriber();
+    };
     document.addEventListener("visibilitychange", handleActivityEvent);
-    window.addEventListener("focus", handleActivityEvent);
-    window.addEventListener("blur", handleActivityEvent);
+    ownerWindow.addEventListener("focus", handleActivityEvent);
+    ownerWindow.addEventListener("blur", handleActivityEvent);
+    store.removeListeners = () => {
+      document.removeEventListener("visibilitychange", handleActivityEvent);
+      ownerWindow.removeEventListener("focus", handleActivityEvent);
+      ownerWindow.removeEventListener("blur", handleActivityEvent);
+    };
   }
-  listeners.add(listener);
+  store.listeners.add(listener);
   return () => {
-    if (!listeners.delete(listener) || listeners.size > 0) return;
-    document.removeEventListener("visibilitychange", handleActivityEvent);
-    window.removeEventListener("focus", handleActivityEvent);
-    window.removeEventListener("blur", handleActivityEvent);
+    if (!store.listeners.delete(listener) || store.listeners.size > 0) return;
+    store.removeListeners?.();
+    store.removeListeners = null;
   };
 }
 
@@ -55,15 +85,19 @@ export function subscribeDocumentActivity(listener: () => void): () => void {
  * focus coming back from an iframe, or an alt-tab whose blur was missed, still
  * counts as a return.
  */
-export function subscribeDocumentReturn(listener: () => void): () => void {
-  if (typeof document === "undefined") return () => {};
+export function subscribeDocumentReturn(
+  listener: () => void,
+  ownerWindow: Window | null = defaultOwnerWindow(),
+): () => void {
+  if (!ownerWindow) return () => {};
+  const document = ownerWindow.document;
   const handleVisibilityChange = () => {
     if (document.visibilityState === "visible") listener();
   };
-  window.addEventListener("focus", listener);
+  ownerWindow.addEventListener("focus", listener);
   document.addEventListener("visibilitychange", handleVisibilityChange);
   return () => {
-    window.removeEventListener("focus", listener);
+    ownerWindow.removeEventListener("focus", listener);
     document.removeEventListener("visibilitychange", handleVisibilityChange);
   };
 }

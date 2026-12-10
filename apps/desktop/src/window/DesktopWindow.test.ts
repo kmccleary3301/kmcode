@@ -92,6 +92,9 @@ function makeFakeBrowserWindow(
 ) {
   const windowListeners = new Map<string, (...args: readonly unknown[]) => void>();
   const webContentsListeners = new Map<string, (...args: readonly unknown[]) => void>();
+  let windowOpenHandler:
+    | ((details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse)
+    | undefined;
   let zoomLevel = 0;
   const webContents = {
     copyImageAt: vi.fn(),
@@ -119,13 +122,18 @@ function makeFakeBrowserWindow(
     replaceMisspelling: vi.fn(),
     send: vi.fn(),
     setBackgroundThrottling: vi.fn(),
-    setWindowOpenHandler: vi.fn(),
+    setWindowOpenHandler: vi.fn(
+      (handler: (details: Electron.HandlerDetails) => Electron.WindowOpenHandlerResponse) => {
+        windowOpenHandler = handler;
+      },
+    ),
   };
 
   const window = {
     close: vi.fn(),
     focus: vi.fn(),
     getBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
+    getBackgroundColor: vi.fn(() => "#000000"),
     getNormalBounds: vi.fn(() => ({ x: 0, y: 0, width: 1100, height: 780 })),
     isDestroyed: vi.fn(() => false),
     isFullScreen: vi.fn(() => false),
@@ -175,6 +183,7 @@ function makeFakeBrowserWindow(
     webContentsListeners,
     webContentsOnce: webContents.once,
     windowListeners,
+    getWindowOpenHandler: () => windowOpenHandler,
   };
 }
 
@@ -1910,6 +1919,41 @@ describe("DesktopWindow", () => {
 
         assert.isTrue(prevented);
         assert.deepEqual(openedExternalUrls, ["https://accounts.microsoft.com/oauth"]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("allows a thread pop-out only once after authorization", () =>
+    Effect.gen(function* () {
+      const fakeWindow = makeFakeBrowserWindow();
+      const createCount = yield* Ref.make(0);
+      const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const layer = layerTest({
+        window: fakeWindow.window,
+        createCount,
+        mainWindow,
+      });
+
+      yield* Effect.gen(function* () {
+        const desktopWindow = yield* DesktopWindow.DesktopWindow;
+        yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
+        const openHandler = fakeWindow.getWindowOpenHandler();
+        if (!openHandler) {
+          return yield* Effect.die("window-open handler was not registered");
+        }
+
+        const popout: Electron.HandlerDetails = {
+          url: "about:blank",
+          frameName: "km-thread-popout:1",
+          features: "",
+          disposition: "new-window",
+          referrer: { url: "", policy: "default" },
+        };
+        assert.deepEqual(openHandler(popout), { action: "deny" });
+        yield* desktopWindow.allowThreadPopout(popout.frameName);
+        assert.deepEqual(openHandler({ ...popout, frameName: "other" }), { action: "deny" });
+        assert.equal(openHandler(popout).action, "allow");
+        assert.deepEqual(openHandler(popout), { action: "deny" });
       }).pipe(Effect.provide(layer));
     }),
   );

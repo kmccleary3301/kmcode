@@ -294,7 +294,7 @@ release_state_lock() {
 acquire_state_lock() {
   local lock_status=""
   coproc LOCK_PROC {
-    node --input-type=commonjs -e '
+    exec node --input-type=commonjs -e '
       const { DatabaseSync } = require("node:sqlite");
       const lockPath = process.argv[1];
       const db = new DatabaseSync(lockPath);

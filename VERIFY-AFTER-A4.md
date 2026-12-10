@@ -107,7 +107,7 @@ apps/server/scripts/km-sqlite-cutover.sh --db "$DB" --tmpdir "$TMP_WORK" --min-h
 
 # R1 #1: holding .t3-state-directory-lock.sqlite blocks cutover immediately
 coproc EXT_LOCK {
-  node --input-type=commonjs -e '\''
+  exec node --input-type=commonjs -e '\''
     const { DatabaseSync } = require("node:sqlite");
     const db = new DatabaseSync(process.argv[1]);
     db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;");

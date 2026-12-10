@@ -8840,12 +8840,9 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       const command = resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
-        matchCommand:
-          scriptKeybindings.length === 0
-            ? (candidate) => CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate)
-            : (candidate) =>
-                CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate) ||
-                projectScriptIdFromCommand(candidate) !== null,
+        matchCommand: (candidate) =>
+          CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate) ||
+          projectScriptIdFromCommand(candidate) !== null,
         readContext: readShortcutContext,
       });
       if (!command) return;

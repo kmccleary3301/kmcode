@@ -1591,6 +1591,73 @@ it("excludes subagents from navigation, search and ordering while retaining user
   ).toEqual([fork.id, root.id]);
 });
 
+it("filters non-searchable and deleted threads from title search while keeping user forks", () => {
+  const listed = makeThread({ id: ThreadId.make("listed"), title: "Shared title" });
+  const fork = makeThread({
+    id: ThreadId.make("fork"),
+    title: "Shared title",
+    lineage: {
+      rootThreadId: listed.id,
+      parentThreadId: listed.id,
+      relationshipToParent: "fork",
+    },
+  });
+  const delegated = makeThread({
+    id: ThreadId.make("delegated"),
+    title: "Shared title",
+    delegatedFrom: {
+      environmentId: EnvironmentId.make("environment-2"),
+      threadId: listed.id,
+      title: "Shared title",
+    },
+  });
+  const workflow = makeThread({
+    id: ThreadId.make("workflow"),
+    title: "Shared title",
+    lineage: {
+      rootThreadId: listed.id,
+      parentThreadId: null,
+      relationshipToParent: null,
+      workflowStep: true,
+    },
+  });
+  const departed = makeThread({
+    id: ThreadId.make("departed"),
+    title: "Shared title",
+    handoff: {
+      handoffId: "handoff-1",
+      state: "departed",
+      environmentId: EnvironmentId.make("environment-2"),
+      label: "Other",
+      threadId: ThreadId.make("continued"),
+    },
+  });
+  const deleted = makeThread({
+    id: ThreadId.make("deleted"),
+    title: "Shared title",
+    deletedAt: NOW,
+  });
+  const options = {
+    environmentId: null,
+    now: NOW,
+    searchQuery: "shared title",
+  } satisfies Pick<
+    Parameters<typeof buildThreadListV2Items>[0],
+    "environmentId" | "now" | "searchQuery"
+  >;
+
+  const actual = buildThreadListV2Items({
+    ...options,
+    threads: [listed, fork, delegated, workflow, departed, deleted],
+  }).items.map((item) => item.thread.id);
+  const expected = buildThreadListV2Items({
+    ...options,
+    threads: [listed, fork],
+  }).items.map((item) => item.thread.id);
+
+  expect(actual).toEqual(expected);
+});
+
 /* ─── Recycled-list equality + per-row clock scoping ─────────────────── */
 
 const BASE_MS = Date.parse(NOW);

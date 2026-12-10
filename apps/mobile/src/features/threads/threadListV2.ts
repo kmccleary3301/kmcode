@@ -10,7 +10,10 @@ import {
 import type { SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { resolveThreadProviderStack } from "@t3tools/client-runtime/state/models";
-import { threadSearchMatchKey } from "@t3tools/client-runtime/state/thread-search";
+import {
+  filterSearchableThreads,
+  threadSearchMatchKey,
+} from "@t3tools/client-runtime/state/thread-search";
 import {
   createInboxReturnTracker,
   isThreadWorking,
@@ -664,6 +667,8 @@ export function buildThreadListV2Items(input: {
           }),
         );
   const query = input.searchQuery.trim().toLocaleLowerCase();
+  const isSearching = query.length > 0;
+  const searchableThreads = isSearching ? filterSearchableThreads(input.threads) : input.threads;
   const projectKeys = input.projectRefs
     ? new Set(input.projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`))
     : null;
@@ -675,15 +680,20 @@ export function buildThreadListV2Items(input: {
   const settled: EnvironmentThreadShell[] = [];
   const snoozed: EnvironmentThreadShell[] = [];
   let nextSnoozeWakeAt: string | null = null;
-  for (const thread of input.threads) {
-    if (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent") continue;
+  for (const thread of searchableThreads) {
+    if (
+      !isSearching &&
+      (thread.archivedAt !== null || thread.lineage.relationshipToParent === "subagent")
+    )
+      continue;
+    if (isSearching && thread.deletedAt !== null) continue;
     // The server stamps settledOverride for the tail.
     if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
     if (projectKeys !== null && !projectKeys.has(`${thread.environmentId}:${thread.projectId}`)) {
       continue;
     }
     if (
-      query.length > 0 &&
+      isSearching &&
       !thread.title.toLocaleLowerCase().includes(query) &&
       !threadPullRequestSearchTerms(thread).some((term) =>
         term.toLocaleLowerCase().includes(query),

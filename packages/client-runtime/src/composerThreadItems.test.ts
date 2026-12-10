@@ -1,9 +1,48 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { matchComposerThreadItems } from "./composerThreadItems.ts";
+import {
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+  type ComposerProjectCandidate,
+} from "./composerThreadItems.ts";
 
 const env = EnvironmentId.make("env-1");
+
+it("references project folders on the same environment while leaving out its scratch folder", () => {
+  const project: ComposerProjectCandidate = {
+    id: ProjectId.make("common"),
+    environmentId: env,
+    title: "Common library",
+    workspaceRoot: "/work/Shared code",
+  };
+  const projects = [
+    project,
+    { ...project, id: ProjectId.make("remote"), environmentId: EnvironmentId.make("other") },
+    { ...project, id: ProjectId.make("scratch"), title: "Scratch", workspaceRoot: "/work/Scratch" },
+  ];
+  const input = {
+    projects,
+    environmentId: env,
+    scratchWorkspaceRoot: "/work/Scratch/",
+    query: " COMMON ",
+  };
+  const expected = [
+    {
+      id: "project:env-1:common",
+      type: "path",
+      path: "/work/Shared code",
+      label: "Common library",
+      description: "/work/Shared code",
+    },
+  ];
+  expect(matchComposerProjectItems(input)).toEqual(expected);
+  expect(matchComposerProjectItems({ ...input, query: "shared" })).toEqual(expected);
+  expect(matchComposerProjectItems({ ...input, query: "scratch" })).toEqual([]);
+  expect(matchComposerProjectItems({ ...input, query: "" })).toEqual([]);
+  expect(matchComposerProjectItems({ ...input, query: "missing" })).toEqual([]);
+});
+
 const otherEnv = EnvironmentId.make("env-2");
 const shell = (
   id: string,

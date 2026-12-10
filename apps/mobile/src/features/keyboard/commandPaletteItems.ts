@@ -1,3 +1,6 @@
+import { filterSearchableThreads } from "@t3tools/client-runtime/state/thread-search";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+
 export interface CommandPaletteItem {
   readonly key: string;
   readonly kind: "action" | "project" | "thread";
@@ -5,6 +8,12 @@ export interface CommandPaletteItem {
   readonly detail?: string;
   readonly searchTerms: ReadonlyArray<string>;
   readonly run: () => void;
+}
+
+export function filterCommandPaletteThreads(
+  threads: ReadonlyArray<EnvironmentThreadShell>,
+): EnvironmentThreadShell[] {
+  return filterSearchableThreads(threads).filter((thread) => thread.deletedAt === null);
 }
 
 /** `>` narrows to actions, matching the desktop palette. Stable ties retain recent-thread order. */

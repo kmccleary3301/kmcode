@@ -1,7 +1,10 @@
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
+import { makeThreadShellFixture } from "../../test-fixtures";
 import {
   filterCommandPaletteItems,
+  filterCommandPaletteThreads,
   nextPaletteIndex,
   type CommandPaletteItem,
 } from "./commandPaletteItems";
@@ -62,6 +65,95 @@ describe("filterCommandPaletteItems", () => {
       filterCommandPaletteItems(items, "message content", matches).map((item) => item.key),
     ).toEqual(["siva:one"]);
     expect(filterCommandPaletteItems(items, "> message content", matches)).toEqual([]);
+  });
+});
+
+describe("filterCommandPaletteThreads", () => {
+  it("filters archived, delegated, workflow, departed, and deleted threads while retaining forks", () => {
+    const environmentId = EnvironmentId.make("environment-1");
+    const listed = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("listed"),
+      title: "Shared title",
+    });
+    const fork = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("fork"),
+      title: "Shared title",
+      lineage: {
+        rootThreadId: listed.id,
+        parentThreadId: listed.id,
+        relationshipToParent: "fork",
+      },
+    });
+    const archived = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("archived"),
+      title: "Shared title",
+      archivedAt: "2026-06-01T00:00:00.000Z",
+    });
+    const subagent = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("subagent"),
+      title: "Shared title",
+      lineage: {
+        rootThreadId: listed.id,
+        parentThreadId: listed.id,
+        relationshipToParent: "subagent",
+      },
+    });
+    const delegated = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("delegated"),
+      title: "Shared title",
+      delegatedFrom: {
+        environmentId: EnvironmentId.make("environment-2"),
+        threadId: listed.id,
+        title: "Shared title",
+      },
+    });
+    const workflow = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("workflow"),
+      title: "Shared title",
+      lineage: {
+        rootThreadId: listed.id,
+        parentThreadId: null,
+        relationshipToParent: null,
+        workflowStep: true,
+      },
+    });
+    const departed = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("departed"),
+      title: "Shared title",
+      handoff: {
+        handoffId: "handoff-1",
+        state: "departed",
+        environmentId: EnvironmentId.make("environment-2"),
+        label: "Other",
+        threadId: ThreadId.make("continued"),
+      },
+    });
+    const deleted = makeThreadShellFixture({
+      environmentId,
+      id: ThreadId.make("deleted"),
+      title: "Shared title",
+      deletedAt: "2026-06-01T00:00:00.000Z",
+    });
+
+    expect(
+      filterCommandPaletteThreads([
+        listed,
+        fork,
+        archived,
+        subagent,
+        delegated,
+        workflow,
+        departed,
+        deleted,
+      ]).map((thread) => thread.id),
+    ).toEqual([listed.id, fork.id]);
   });
 });
 

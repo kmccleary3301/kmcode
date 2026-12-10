@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
@@ -45,6 +46,7 @@ import type {
 } from "@t3tools/contracts";
 import {
   AuthOrchestrationOperateScope,
+  AuthProvidersManageScope,
   ProviderDriverKind,
   ProviderInstanceId,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -69,6 +71,8 @@ import { splitTransferredFiles } from "./workspaceFileDrop";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import {
+  lazy,
+  Suspense,
   memo,
   type ComponentProps,
   type ReactNode,
@@ -259,9 +263,12 @@ import {
   threadContextRecord,
   threadContextReference,
 } from "~/lib/composerContextRecords";
-import { matchComposerThreadItems } from "@t3tools/client-runtime/composerThreadItems";
+import {
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t3tools/client-runtime/composerThreadItems";
 import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "./threadContextDrag";
-import { readThreadShell, useThreadShells } from "~/state/entities";
+import { readThreadShell, useProjects, useThreadShells } from "~/state/entities";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type { ComposerContextClipboardFragment, ComposerContextRecord } from "@t3tools/contracts";
@@ -1227,7 +1234,7 @@ import { useDelayedStatus } from "../../hooks/useDelayedStatus";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { usePanelAnimationSettings } from "../../panelAnimations";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { readEnvironmentScope } from "../../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
 
 const WORKSPACE_SNAPSHOT_RETRY_COOLDOWN_MS = 10_000;
@@ -1834,6 +1841,12 @@ export interface ChatComposerProps {
   onFileOpen: (attachment: ChatFileAttachment) => void;
 }
 
+const LazyComposerAddProviderDialog = lazy(() =>
+  import("./ComposerAddProviderDialog").then((module) => ({
+    default: module.ComposerAddProviderDialog,
+  })),
+);
+
 // --------------------------------------------------------------------------
 // Component
 // --------------------------------------------------------------------------
@@ -2333,6 +2346,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ? providerInstanceEntries.find((entry) => hasProviderSetup(entry.snapshot))?.instanceId
         : undefined))
     : undefined;
+  const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const [addProviderRequest, setAddProviderRequest] = useState<{
+    readonly environmentId: EnvironmentId;
+  } | null>(null);
+  const openAddProvider = useCallback(
+    () => setAddProviderRequest({ environmentId }),
+    [environmentId],
+  );
   const resolvedCompactDisabledReason =
     compactDisabledReason ?? (noProviderAvailable ? "Compacting is unavailable right now" : null);
   // The driver kind follows the instance that will actually run the turn,
@@ -2818,6 +2839,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isPathTrigger = composerTriggerKind === "path";
   // Thread shells only feed `@` thread matches, so skip shell updates otherwise.
   const environmentThreadShells = useThreadShells(isPathTrigger);
+  const projects = useProjects();
+  const composerServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const scratchWorkspaceRoot = composerServerConfig?.scratchWorkspaceRoot ?? null;
   const workspaceEntries = useComposerPathSearch({
     environmentId,
     cwd: isPathTrigger ? gitCwd : null,
@@ -2909,6 +2933,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           excludeThreadId: activeThreadId,
           query: composerTrigger.query,
         }),
+        ...matchComposerProjectItems({
+          projects,
+          environmentId,
+          scratchWorkspaceRoot,
+          query: composerTrigger.query,
+        }).map((item): ComposerCommandItem => ({
+          ...item,
+          pathKind: "directory",
+        })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
@@ -3081,6 +3114,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     environmentThreadShells,
     exactPullRequest,
+    projects,
+    scratchWorkspaceRoot,
     planModeUiEnabled,
     pullRequestLookup.data,
     pullRequestProjectId,
@@ -5968,6 +6003,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           onProviderModelSelect(instanceId, model);
         }}
         onOpenProviderSetup={onOpenProviderSetup}
+        {...(canManageProviders ? { onAddProvider: openAddProvider } : {})}
       />
 
       <>
@@ -7222,7 +7258,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
 
   // Render
   // ------------------------------------------------------------------
-  return (
+  const composerForm = (
     <form
       data-t3-surface="composer"
       ref={composerFormRef}
@@ -8354,5 +8390,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         </div>
       </div>
     </form>
+  );
+  return (
+    <>
+      {composerForm}
+      {addProviderRequest ? (
+        <Suspense fallback={null}>
+          <LazyComposerAddProviderDialog
+            environmentId={addProviderRequest.environmentId}
+            onClose={() =>
+              setAddProviderRequest((current) => (current === addProviderRequest ? null : current))
+            }
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 });

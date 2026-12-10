@@ -5,7 +5,19 @@ import {
   fileBreadcrumbParent,
   fileBreadcrumbs,
   isHostHomePath,
+  joinHostPath,
 } from "./filePath";
+
+describe("joinHostPath", () => {
+  it.each([
+    ["/repo/", "src/main.ts", "/repo/src/main.ts"],
+    ["C:\\repo\\", "src/main.ts", "C:\\repo\\src\\main.ts"],
+    ["/", "README.md", "/README.md"],
+    ["C:\\", "README.md", "C:\\README.md"],
+  ])("joins %j and %j", (basePath, relativePath, expected) => {
+    expect(joinHostPath(basePath, relativePath)).toBe(expected);
+  });
+});
 
 describe("fileBreadcrumbs", () => {
   it("builds project, directory, and file crumbs", () => {

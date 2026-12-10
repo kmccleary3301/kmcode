@@ -33,6 +33,7 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { ThreadSearchMatchExcerpt } from "../threads/thread-search-match";
 import {
   filterCommandPaletteItems,
+  filterCommandPaletteThreads,
   nextPaletteIndex,
   type CommandPaletteItem,
 } from "./commandPaletteItems";
@@ -316,8 +317,7 @@ export function CommandPalette(props: {
           },
         }),
     }));
-    const threadItems: CommandPaletteItem[] = threads
-      .filter((thread) => thread.archivedAt === null)
+    const threadItems: CommandPaletteItem[] = filterCommandPaletteThreads(threads)
       .sort((left, right) =>
         (right.latestUserMessageAt ?? right.updatedAt).localeCompare(
           left.latestUserMessageAt ?? left.updatedAt,

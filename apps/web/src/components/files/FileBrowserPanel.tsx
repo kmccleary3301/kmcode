@@ -23,6 +23,8 @@ import { readLocalApi } from "~/localApi";
 import { T3_PIERRE_ICONS } from "~/pierre-icons";
 import { PIERRE_TREE_UNSAFE_CSS, pierreTreeStyle } from "~/pierre-tree-theme";
 
+import { joinHostPath } from "./filePath";
+import { isMarkdownPreviewFile } from "./filePreviewMode";
 import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import { areAllDirectoriesExpanded, setAllDirectoriesExpanded } from "./fileTreeExpansion";
 import { buildFileTreePathUpdates } from "./fileTreePathReconciliation";
@@ -40,6 +42,7 @@ interface FileBrowserPanelProps {
   /** Bumped when the same path should be revealed again (e.g. re-opened from search). */
   selectedPathRevealId: number;
   onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
+  onOpenFilePreview?: (relativePath: string) => void;
   onRefreshSelectedFile?: () => void;
   workspaceMutationId: string | null;
 }
@@ -104,6 +107,7 @@ export default function FileBrowserPanel({
   selectedPath,
   selectedPathRevealId,
   onOpenFile,
+  onOpenFilePreview,
   onRefreshSelectedFile,
   workspaceMutationId,
 }: FileBrowserPanelProps) {
@@ -183,19 +187,29 @@ export default function FileBrowserPanel({
       : { x: anchorRect.left, y: anchorRect.bottom };
     const fileTarget = { environmentId, filePath: relativePath, workspaceRoot: cwd };
     const fileMenuItems = fileContextMenu.buildItems(fileTarget);
+    const canOpenPreview =
+      onOpenFilePreview !== undefined &&
+      item.kind === "file" &&
+      isMarkdownPreviewFile(relativePath);
     context.close({ restoreFocus: !pointerIsFresh });
     const clicked = await api.contextMenu.show(
       [
+        ...(canOpenPreview ? [{ id: "open-preview", label: "Open preview" }] : []),
         ...fileMenuItems,
         ...(downloadFile && item.kind !== "directory"
           ? [{ id: "download", label: "Download" }]
           : []),
+        { id: "copy-path", label: "Copy path" },
         { id: "copy-mention", label: "Copy mention" },
         { id: "add-to-chat", label: "Add to chat" },
       ],
       position,
     );
     if (clicked === null) return;
+    if (clicked === "open-preview") {
+      onOpenFilePreview?.(relativePath);
+      return;
+    }
     // "Open with" submenu selections report the child id ("editor:<id>"),
     // which is not present in the top-level item list.
     const isFileMenuAction =
@@ -206,6 +220,20 @@ export default function FileBrowserPanel({
     }
     if (clicked === "download") {
       downloadFile?.(cwd, relativePath);
+      return;
+    }
+    if (clicked === "copy-path") {
+      const path = joinHostPath(cwd, relativePath);
+      try {
+        await writeTextToClipboard(path);
+        toastManager.add({ type: "success", title: "Path copied", description: path });
+      } catch (error) {
+        toastManager.add({
+          type: "error",
+          title: "Failed to copy path",
+          description: error instanceof Error ? error.message : "An error occurred.",
+        });
+      }
       return;
     }
     if (clicked === "copy-mention") {

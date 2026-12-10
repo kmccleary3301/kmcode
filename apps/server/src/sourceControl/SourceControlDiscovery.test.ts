@@ -1,6 +1,9 @@
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import type * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -1762,4 +1765,37 @@ it.effect(
       Effect.scoped,
       Effect.provide(VcsProcess.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     ),
+);
+
+it.effect("runs VCS and provider discovery probes in parallel", () =>
+  Effect.gen(function* () {
+    const discovery = yield* SourceControlDiscovery.SourceControlDiscovery;
+    const fiber = yield* Effect.forkChild(discovery.discover);
+    yield* TestClock.adjust("3 seconds");
+    assert.isDefined(fiber.pollUnsafe(), "discovery waited on probes in series");
+    const result = yield* Fiber.join(fiber);
+    const git = result.versionControlSystems.find((item) => item.kind === "git");
+    assert.strictEqual(git?.status, "available");
+  }).pipe(
+    Effect.provide(
+      SourceControlDiscovery.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            ServerConfig.layerTest(process.cwd(), {
+              prefix: "t3-source-control-parallel-test-",
+            }).pipe(Layer.provide(NodeServices.layer)),
+            Layer.mock(VcsProcess.VcsProcess)({
+              run: (input) =>
+                Effect.succeed(processOutput("git version 2.47.0")).pipe(
+                  Effect.delay(input.command === "git" ? Duration.seconds(2) : Duration.seconds(1)),
+                ),
+            }),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              discover: Effect.succeed([]).pipe(Effect.delay(Duration.seconds(3))),
+            }),
+          ),
+        ),
+      ),
+    ),
+  ),
 );

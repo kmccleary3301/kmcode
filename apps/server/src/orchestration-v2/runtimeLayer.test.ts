@@ -16,6 +16,7 @@ import {
   TurnItemId,
   type ModelSelection,
   type OrchestrationV2Run,
+  type OrchestrationV2ProviderTurn,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2RuntimeRequest,
   ProjectId,
@@ -1012,7 +1013,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           assert.deepEqual(yield* outbox.listByCommandId(commandId), []);
 
           const conversationCommandId = CommandId.make(`runtime-rollback-conversation-${status}`);
-          const conversationOnly = yield* orchestrator.dispatch({
+          const conversationOnly = orchestrator.dispatch({
             type: "checkpoint.rollback",
             commandId: conversationCommandId,
             threadId,
@@ -1020,19 +1021,160 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
             scopeId: scope.id,
             restoreFiles: false,
           });
-          assert.deepEqual(
-            conversationOnly.storedEvents.map((stored) => stored.event.type),
-            ["thread.metadata-updated", "checkpoint.rollback-requested"],
-          );
-          assert.deepEqual(
-            (yield* outbox.listByCommandId(conversationCommandId)).map(
-              (effect) => effect.request.type,
-            ),
-            ["provider-thread.rollback"],
-          );
+          if (status === "stale") {
+            const staleError = yield* conversationOnly.pipe(Effect.flip);
+            assert.instanceOf(staleError, Orchestrator.OrchestratorDispatchError);
+            assert.equal(
+              staleError.cause,
+              `Checkpoint ${checkpointId} is stale and cannot be restored.`,
+            );
+            assert.equal(yield* orchestrator.getThreadEventSequence(threadId), previousSequence);
+            assert.deepEqual(yield* outbox.listByCommandId(conversationCommandId), []);
+          } else {
+            const accepted = yield* conversationOnly;
+            assert.deepEqual(
+              accepted.storedEvents.map((stored) => stored.event.type),
+              ["thread.metadata-updated", "checkpoint.rollback-requested"],
+            );
+            assert.deepEqual(
+              (yield* outbox.listByCommandId(conversationCommandId)).map(
+                (effect) => effect.request.type,
+              ),
+              ["provider-thread.rollback"],
+            );
+          }
         }
       }
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+  it.effect("rewinds a recoverable intermediate baseline through its settled provider turn", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("runtime-rollback-recoverable-baseline");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-rollback-recoverable-baseline-create"),
+        threadId,
+        projectId: ProjectId.make("runtime-rollback-recoverable-baseline-project"),
+        title: "Recoverable checkpoint baseline",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: "/tmp/runtime-rollback-recoverable-baseline",
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-rollback-recoverable-baseline-message"),
+        threadId,
+        messageId: MessageId.make("runtime-rollback-recoverable-baseline-message"),
+        text: "Create a provider turn for this checkpoint.",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = projection.runs[0];
+      const providerThread = projection.providerThreads[0];
+      const scope = projection.checkpointScopes[0];
+      assert.isDefined(run);
+      assert.isDefined(providerThread);
+      assert.isDefined(scope);
+      if (run === undefined || providerThread === undefined || scope === undefined) return;
+      const rootNodeId = run.rootNodeId;
+      const attemptId = run.activeAttemptId;
+      assert.isNotNull(rootNodeId);
+      assert.isNotNull(attemptId);
+      if (rootNodeId === null || attemptId === null) return;
+      const now = yield* DateTime.now;
+      const checkpointId = CheckpointId.make("checkpoint:runtime-rollback-recoverable-baseline");
+      const providerTurn = {
+        id: ProviderTurnId.make("provider-turn:runtime-rollback-recoverable-baseline"),
+        providerThreadId: providerThread.id,
+        nodeId: rootNodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      } satisfies OrchestrationV2ProviderTurn;
+      yield* eventSink.write({
+        commandId: CommandId.make("runtime-rollback-recoverable-baseline-seed"),
+        events: [
+          {
+            id: EventId.make("runtime-rollback-recoverable-baseline-run"),
+            type: "run.updated",
+            threadId,
+            runId: run.id,
+            nodeId: rootNodeId,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              status: "completed",
+              startedAt: now,
+              completedAt: now,
+              checkpointId,
+            },
+          },
+          {
+            id: EventId.make("runtime-rollback-recoverable-baseline-turn"),
+            type: "provider-turn.updated",
+            threadId,
+            runId: run.id,
+            occurredAt: now,
+            payload: providerTurn,
+          },
+          {
+            id: EventId.make("runtime-rollback-recoverable-baseline-checkpoint"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: rootNodeId,
+            driver,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: checkpointId,
+              threadId,
+              scopeId: scope.id,
+              runId: null,
+              nodeId: rootNodeId,
+              parentCheckpointId: null,
+              ordinalWithinScope: run.ordinal,
+              appRunOrdinal: null,
+              ref: CheckpointRef.make("refs/t3/runtime-rollback-recoverable-baseline"),
+              status: "missing",
+              files: [],
+              capturedAt: now,
+            },
+          },
+        ],
+      });
+
+      const commandId = CommandId.make("runtime-rollback-recoverable-baseline-rewind");
+      const rollback = yield* orchestrator.dispatch({
+        type: "checkpoint.rollback",
+        commandId,
+        threadId,
+        checkpointId,
+        scopeId: scope.id,
+        restoreFiles: false,
+      });
+      assert.deepEqual(
+        rollback.storedEvents.map((stored) => stored.event.type),
+        ["thread.metadata-updated", "checkpoint.rollback-requested"],
+      );
+      assert.deepEqual(
+        (yield* outbox.listByCommandId(commandId)).map((effect) => effect.request.type),
+        ["provider-thread.rollback"],
+      );
+    }),
   );
   it.effect("queues and starts fresh work after native execution ends", () =>
     Effect.gen(function* () {

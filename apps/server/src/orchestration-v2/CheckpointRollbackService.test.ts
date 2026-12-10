@@ -8,6 +8,8 @@ import {
   MessageId,
   NodeId,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderTurn,
+  type OrchestrationV2RunAttempt,
   type OrchestrationV2ThreadProjection,
   PlanId,
   ProjectId,
@@ -15,6 +17,7 @@ import {
   ProviderInstanceId,
   ProviderSessionId,
   ProviderThreadId,
+  ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
@@ -777,11 +780,42 @@ it.effect(
       const run1NodeId = NodeId.make("node:handoff-rewind:1");
       const run2NodeId = NodeId.make("node:handoff-rewind:2");
       const run2AttemptId = RunAttemptId.make("attempt:handoff-rewind:2");
+      const run1AttemptId = RunAttemptId.make("attempt:handoff-rewind:1");
+      const run1ProviderTurnId = ProviderTurnId.make("provider-turn:handoff-rewind:1");
       const handoffId = ContextHandoffId.make("handoff:handoff-rewind:1");
       const writtenEvents: Array<OrchestrationV2DomainEvent> = [];
       let rollbackTargetSeen: unknown = null;
 
-      const makeLayer = (handoffDeliveryStatus: "inline" | "injected") => {
+      const run1ProviderTurn = {
+        id: run1ProviderTurnId,
+        providerThreadId: providerBThreadId,
+        nodeId: run1NodeId,
+        runAttemptId: run1AttemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      } satisfies OrchestrationV2ProviderTurn;
+      const run1Attempt = {
+        id: run1AttemptId,
+        nativeThreadId: "native:b",
+        runId: run1Id,
+        attemptOrdinal: 1,
+        rootNodeId: run1NodeId,
+        providerInstanceId: instanceB,
+        providerThreadId: providerBThreadId,
+        providerTurnId: run1ProviderTurnId,
+        reason: "initial",
+        status: "completed",
+        startedAt: now,
+        completedAt: now,
+      } satisfies OrchestrationV2RunAttempt;
+
+      const makeLayer = (
+        handoffDeliveryStatus: "inline" | "injected",
+        recoverableBaseline = false,
+      ) => {
         const providerThread = {
           id: providerBThreadId,
           appThreadId: threadId,
@@ -790,9 +824,9 @@ it.effect(
           providerInstanceId: instanceB,
           providerSessionId,
           nativeThreadRef: { nativeId: "native:b" },
-          firstRunOrdinal: 2,
+          firstRunOrdinal: recoverableBaseline ? 1 : 2,
           lastRunOrdinal: 2,
-          handoffIds: [handoffId],
+          handoffIds: recoverableBaseline ? [] : [handoffId],
           forkedFrom: null,
           status: "active" as const,
           createdAt: now,
@@ -843,7 +877,9 @@ it.effect(
                         runId: run1Id,
                         nodeId: run1NodeId,
                         parentScopeId: null,
-                        providerThreadId: providerAThreadId,
+                        providerThreadId: recoverableBaseline
+                          ? providerBThreadId
+                          : providerAThreadId,
                         kind: "root_run" as const,
                         ordinalWithinParent: 0,
                         advancesAppRunCount: true,
@@ -886,18 +922,22 @@ it.effect(
                         id: run1Id,
                         threadId,
                         ordinal: 1,
-                        providerInstanceId: instanceA,
-                        modelSelection: { instanceId: instanceA, model: "claude-opus-4-6" },
-                        providerThreadId: providerAThreadId,
+                        providerInstanceId: recoverableBaseline ? instanceB : instanceA,
+                        modelSelection: recoverableBaseline
+                          ? { instanceId: instanceB, model: "gpt-5.4" }
+                          : { instanceId: instanceA, model: "claude-opus-4-6" },
+                        providerThreadId: recoverableBaseline
+                          ? providerBThreadId
+                          : providerAThreadId,
                         userMessageId: MessageId.make("msg:handoff-rewind:1"),
                         rootNodeId: run1NodeId,
-                        activeAttemptId: null,
-                        status: "failed" as const,
+                        activeAttemptId: recoverableBaseline ? run1AttemptId : null,
+                        status: recoverableBaseline ? "completed" : "failed",
                         requestedAt: now,
                         startedAt: now,
                         completedAt: now,
                         queuePosition: null,
-                        checkpointId: null,
+                        checkpointId: recoverableBaseline ? baselineCheckpointId : null,
                         contextHandoffId: null,
                       },
                       {
@@ -916,10 +956,10 @@ it.effect(
                         completedAt: now,
                         queuePosition: null,
                         checkpointId: run2CheckpointId,
-                        contextHandoffId: handoffId,
+                        contextHandoffId: recoverableBaseline ? null : handoffId,
                       },
                     ],
-                    attempts: [],
+                    attempts: recoverableBaseline ? [run1Attempt] : [],
                     nodes: [
                       {
                         id: run2NodeId,
@@ -936,34 +976,36 @@ it.effect(
                         createdAt: now,
                       },
                     ],
-                    providerTurns: [],
+                    providerTurns: recoverableBaseline ? [run1ProviderTurn] : [],
                     plans: [],
-                    contextHandoffs: [
-                      {
-                        id: handoffId,
-                        threadId,
-                        transferId: null,
-                        fromProviderThreadIds: [providerAThreadId],
-                        toProviderThreadId: providerBThreadId,
-                        fromProviderInstanceId: instanceA,
-                        toProviderInstanceId: instanceB,
-                        targetRunId: run2Id,
-                        coveredRunOrdinals: { from: 1, to: 1 },
-                        strategy: "full_thread_summary" as const,
-                        status: "ready" as const,
-                        summaryMessageId: null,
-                        summaryText: "Run 1 context",
-                        delivery: {
-                          nativeThreadId: "native:b",
-                          status: handoffDeliveryStatus,
-                          runId: run2Id,
-                          itemIds: [],
-                        },
-                        createdByProviderInstanceId: null,
-                        createdAt: now,
-                        updatedAt: now,
-                      },
-                    ],
+                    contextHandoffs: recoverableBaseline
+                      ? []
+                      : [
+                          {
+                            id: handoffId,
+                            threadId,
+                            transferId: null,
+                            fromProviderThreadIds: [providerAThreadId],
+                            toProviderThreadId: providerBThreadId,
+                            fromProviderInstanceId: instanceA,
+                            toProviderInstanceId: instanceB,
+                            targetRunId: run2Id,
+                            coveredRunOrdinals: { from: 1, to: 1 },
+                            strategy: "full_thread_summary" as const,
+                            status: "ready" as const,
+                            summaryMessageId: null,
+                            summaryText: "Run 1 context",
+                            delivery: {
+                              nativeThreadId: "native:b",
+                              status: handoffDeliveryStatus,
+                              runId: run2Id,
+                              itemIds: [],
+                            },
+                            createdByProviderInstanceId: null,
+                            createdAt: now,
+                            updatedAt: now,
+                          },
+                        ],
                   } as never),
               }),
               Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
@@ -1045,6 +1087,26 @@ it.effect(
         type: "thread_start",
         checkpointId: baselineCheckpointId,
         appRunOrdinal: 0,
+      });
+
+      rollbackTargetSeen = null;
+      yield* CheckpointRollbackService.CheckpointRollbackServiceV2.pipe(
+        Effect.flatMap((service) =>
+          service.execute({
+            threadId,
+            providerThreadId: providerBThreadId,
+            checkpointId: baselineCheckpointId,
+            scopeId,
+            restoreFiles: false,
+          }),
+        ),
+        Effect.provide(makeLayer("injected", true)),
+      );
+      assert.deepEqual(rollbackTargetSeen, {
+        type: "provider_turn",
+        checkpointId: baselineCheckpointId,
+        appRunOrdinal: 1,
+        providerTurn: run1ProviderTurn,
       });
       const threadUpdate = writtenEvents.find((event) => event.type === "provider-thread.updated");
       assert.equal(threadUpdate?.payload.firstRunOrdinal, 2);

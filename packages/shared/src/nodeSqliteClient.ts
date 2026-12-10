@@ -72,7 +72,7 @@ export interface SqliteClientConfig {
   /**
    * Run statements outside transactions that only read on a pool of query-only worker connections.
    * WAL readers never wait for the writer, and independent workers avoid read queues.
-   * Requires `workerConnection`: the writer worker classifies each statement once for routing.
+   * Requires `workerConnection`: reader workers classify candidate plain reads on their own authorizer.
    */
   readonly readerConnection?: boolean | undefined;
   /**
@@ -304,24 +304,32 @@ parentPort.on("message", (message) => {
     }
     return;
   }
-  if (message.type === "classify") {
-    let plainRead = false;
-    try {
-      if (db !== undefined) {
-        plainRead = classifications.get(prepare(message.sql, true))?.notPlainRead === false;
-      }
-    } catch {
-      // A statement that fails to prepare is not a plain read; the writer reports the error.
-    }
-    parentPort.postMessage({ id: message.id, type: "classified", plainRead });
-    return;
-  }
-  const { id, sql, params, cached, values, raw, safeIntegers } = message;
+  const { id, sql, params, cached, values, raw, safeIntegers, requirePlainRead } = message;
   let operation = "open";
   try {
     if (db === undefined) throw new Error("database worker is unavailable");
     operation = "prepare";
-    const statement = prepare(sql, cached);
+    let statement;
+    if (requirePlainRead) {
+      let plainRead = false;
+      let cacheable = false;
+      try {
+        statement = prepare(sql, cached);
+        const classification = classifications.get(statement);
+        plainRead = classification?.notPlainRead === false;
+        cacheable = classification?.notPlainRead === true;
+      } catch {
+        plainRead = false;
+        cacheable = false;
+      }
+      if (!plainRead) {
+        statements.delete(sql);
+        parentPort.postMessage({ id, type: "notPlainRead", cacheable });
+        return;
+      }
+    } else {
+      statement = prepare(sql, cached);
+    }
     operation = "execute";
     statement.setReadBigInts(safeIntegers);
     if (statement.columns().length > 0) {
@@ -361,11 +369,7 @@ interface SqliteWorkerRequest {
   readonly cached: boolean;
   readonly values: boolean;
   readonly raw: boolean;
-}
-
-interface SqliteWorkerClassifyRequest {
-  readonly type: "classify";
-  readonly sql: string;
+  readonly requirePlainRead?: boolean | undefined;
 }
 
 type SqliteWorkerStartup =
@@ -387,7 +391,7 @@ type SqliteWorkerResult =
   | { readonly type: "rows"; readonly rows: ReadonlyArray<object> }
   | { readonly type: "values"; readonly rows: ReadonlyArray<ReadonlyArray<unknown>> }
   | { readonly type: "raw"; readonly result: unknown }
-  | { readonly type: "classified"; readonly plainRead: boolean };
+  | { readonly type: "notPlainRead"; readonly cacheable: boolean };
 
 type SqliteWorkerReply =
   | (SqliteWorkerResult & { readonly id: number })
@@ -436,13 +440,17 @@ const rawFromWorker = (reply: SqliteWorkerResult): Effect.Effect<unknown, SqlErr
       ? Effect.succeed(reply.rows)
       : Effect.fail(unexpectedWorkerResult());
 
-const classifiedFromWorker = (reply: SqliteWorkerResult): Effect.Effect<boolean, SqlError> =>
-  reply.type === "classified"
-    ? Effect.succeed(reply.plainRead)
-    : Effect.fail(unexpectedWorkerResult());
-
 // Classifications are booleans keyed by SQL text, so they can outlive prepared statements.
 const CLASSIFICATION_CACHE_SIZE = 1024;
+// Obvious non-read statements skip reader workers completely; SQLite's authorizer on the reader
+// still guards every candidate (catching e.g. SELECT last_insert_rowid() or WITH ... INSERT).
+const MAYBE_PLAIN_READ_RE =
+  /^\s*(?:--[^\n]*\n\s*|\/\*[\s\S]*?\*\/\s*)*(?:SELECT|WITH|VALUES)\b/i;
+
+interface ReaderHandle {
+  readonly connection: Connection;
+  readonly request: (input: SqliteWorkerRequest) => Effect.Effect<SqliteWorkerResult, SqlError>;
+}
 
 const makeReader = Effect.fnUntraced(function* (
   options: SqliteClientConfig,
@@ -451,7 +459,7 @@ const makeReader = Effect.fnUntraced(function* (
   let current:
     | {
         readonly worker: NodeWorkerThreads.Worker;
-        readonly connection: Connection;
+        readonly handle: ReaderHandle;
         readonly started: Promise<SqliteWorkerStartup>;
       }
     | undefined;
@@ -467,6 +475,7 @@ const makeReader = Effect.fnUntraced(function* (
         readOnly: true,
         allowExtension: false,
         requireWal: true,
+        classify: true,
       },
     });
     let announce: (startup: SqliteWorkerStartup) => void = () => {};
@@ -581,7 +590,7 @@ const makeReader = Effect.fnUntraced(function* (
         return Stream.die(new UnsupportedNodeSqliteOperationError());
       },
     });
-    current = { worker, connection, started };
+    current = { worker, handle: { connection, request }, started };
     return current;
   };
 
@@ -633,7 +642,7 @@ const makeReader = Effect.fnUntraced(function* (
     });
   }
 
-  function acquire(retry: boolean): Effect.Effect<Connection | undefined> {
+  function acquire(retry: boolean): Effect.Effect<ReaderHandle | undefined> {
     return Effect.suspend(() => {
       if (pool.permanentFailure !== undefined || (pool.unavailable && !retry)) {
         return Effect.succeed(undefined);
@@ -649,11 +658,11 @@ const makeReader = Effect.fnUntraced(function* (
           Effect.promise(() => reader.started),
           startupTimeout,
         ),
-        (startup): Effect.Effect<Connection | undefined> => {
+        (startup): Effect.Effect<ReaderHandle | undefined> => {
           if (!retry && pool.unavailable) return Effect.succeed(undefined);
           if (Option.isSome(startup) && startup.value.type === "ready") {
             return current === reader
-              ? Effect.succeed(reader.connection)
+              ? Effect.succeed(reader.handle)
               : Effect.succeed(undefined);
           }
           const unavailable =
@@ -722,7 +731,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
           readOnly: false,
           allowExtension: options.allowExtension ?? false,
           requireWal: false,
-          classify: options.readerConnection === true,
+          classify: false,
         },
       }),
     catch: (cause) => workerSqlError({ operation: "open", message: String(cause) }),
@@ -832,7 +841,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
     );
   }
 
-  const request = (input: SqliteWorkerRequest | SqliteWorkerClassifyRequest) =>
+  const request = (input: SqliteWorkerRequest) =>
     Effect.withFiber<SqliteWorkerResult, SqlError>((fiber) => {
       if (closing) {
         return Effect.fail(
@@ -868,15 +877,12 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
         };
         pending.set(id, { complete });
         if (pending.size === 1) worker.ref();
-        const message =
-          "type" in input
-            ? { id, ...input }
-            : {
-                id,
-                safeIntegers,
-                ...input,
-                cached: input.cached && !hasLargeBinding(input.params),
-              };
+        const message = {
+          id,
+          safeIntegers,
+          ...input,
+          cached: input.cached && !hasLargeBinding(input.params),
+        };
         try {
           // oxlint-disable-next-line unicorn/require-post-message-target-origin -- Node workers do not accept a target origin.
           worker.postMessage(message);
@@ -932,21 +938,7 @@ const makeWorkerConnection = Effect.fnUntraced(function* (options: SqliteClientC
     },
   });
 
-  if (options.readerConnection !== true) return { connection, isPlainRead: undefined };
-  const classifications = yield* Cache.makeWith(
-    (sql: string) => request({ type: "classify", sql }).pipe(Effect.flatMap(classifiedFromWorker)),
-    {
-      capacity: CLASSIFICATION_CACHE_SIZE,
-      // A worker failure must not pin a statement to the writer.
-      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-    },
-  );
-  return {
-    connection,
-    /** Whether `sql` is a plain read, classified on the writer worker. */
-    isPlainRead: (sql: string) =>
-      Cache.get(classifications, sql).pipe(Effect.orElseSucceed(() => false)),
-  };
+  return { connection };
 });
 
 const make = Effect.fn("makeWithDatabase")(function* (
@@ -1100,9 +1092,9 @@ const make = Effect.fn("makeWithDatabase")(function* (
     );
   }
   const semaphore = yield* Semaphore.make(1);
-  const { connection, isPlainRead } = options.workerConnection
+  const { connection } = options.workerConnection
     ? yield* makeWorkerConnection(options)
-    : { ...(yield* makeConnection()), isPlainRead: undefined };
+    : yield* makeConnection();
   const readerPool: {
     unavailable: boolean;
     retrying: boolean;
@@ -1120,55 +1112,85 @@ const make = Effect.fn("makeWithDatabase")(function* (
         )
       : [];
 
+  const classificationCache = new Map<string, boolean>();
+  const getCachedPlainRead = (sql: string): boolean | undefined => {
+    const value = classificationCache.get(sql);
+    if (value !== undefined) {
+      classificationCache.delete(sql);
+      classificationCache.set(sql, value);
+    }
+    return value;
+  };
+  const setCachedPlainRead = (sql: string, value: boolean): void => {
+    classificationCache.delete(sql);
+    if (classificationCache.size >= CLASSIFICATION_CACHE_SIZE) {
+      const oldest = classificationCache.keys().next().value;
+      if (oldest !== undefined) classificationCache.delete(oldest);
+    }
+    classificationCache.set(sql, value);
+  };
+  const pickUnreservedReaderSlot = () => {
+    let best: (typeof readers)[number] | undefined;
+    for (const candidate of readers) {
+      if (candidate.reserved) continue;
+      if (best === undefined || candidate.claims < best.claims) best = candidate;
+    }
+    return best;
+  };
+
   const writerBorrower: Borrower = (use) =>
     semaphore.withPermits(1)(Effect.suspend(() => use(connection)));
   // Borrowed statements never run inside a transaction (the client routes those to the
-  // transaction's connection), so a plain read can use a worker's latest committed snapshot.
+  // transaction's connection), so a plain read classifies and runs on a reader worker
+  // without ever queueing behind the writer worker.
   const routed = <A>(
     sql: string,
     params: ReadonlyArray<unknown>,
-    onRead: (
-      run: <Mode extends StatementMode>(
-        mode: Mode,
-      ) => Effect.Effect<StatementResult<Mode>, SqlError>,
-    ) => Effect.Effect<A, SqlError>,
+    mode: StatementMode,
+    decode: (reply: SqliteWorkerResult) => Effect.Effect<A, SqlError>,
     onWrite: (writer: Connection) => Effect.Effect<A, SqlError>,
   ): Effect.Effect<A, SqlError> =>
-    readers.length === 0 || isPlainRead === undefined || readerPool.unavailable
-      ? writerBorrower(onWrite)
-      : Effect.flatMap(isPlainRead(sql), (plain) => {
-          if (!plain) return writerBorrower(onWrite);
-          let slot = readers.find((candidate) => !candidate.reserved)!;
-          for (const candidate of readers) {
-            if (!candidate.reserved && candidate.claims < slot.claims) slot = candidate;
-          }
-          slot.claims++;
-          return Effect.uninterruptibleMask((restore) =>
-            restore(
-              Effect.flatMap(slot.acquire, (reader) => {
-                if (reader === undefined) return writerBorrower(onWrite);
-                const run = <Mode extends StatementMode>(
-                  mode: Mode,
-                ): Effect.Effect<StatementResult<Mode>, SqlError> => {
-                  const effect =
-                    mode === "raw"
-                      ? reader.executeRaw(sql, params)
-                      : mode === "values"
-                        ? reader.executeValues(sql, params)
-                        : reader.execute(sql, params, undefined);
-                  return effect as Effect.Effect<StatementResult<Mode>, SqlError>;
-                };
-                return onRead(run);
+    Effect.suspend(() => {
+      if (readers.length === 0 || readerPool.unavailable || !MAYBE_PLAIN_READ_RE.test(sql)) {
+        return writerBorrower(onWrite);
+      }
+      const cached = getCachedPlainRead(sql);
+      if (cached === false) return writerBorrower(onWrite);
+      const slot = pickUnreservedReaderSlot();
+      if (slot === undefined) return writerBorrower(onWrite);
+      slot.claims++;
+      return Effect.uninterruptibleMask((restore) =>
+        restore(
+          Effect.flatMap(slot.acquire, (reader) => {
+            if (reader === undefined) return writerBorrower(onWrite);
+            return Effect.flatMap(
+              reader.request({
+                sql,
+                params,
+                cached: true,
+                values: mode === "values",
+                raw: mode === "raw",
+                requirePlainRead: cached === undefined,
               }),
-            ).pipe(
-              Effect.ensuring(
-                Effect.sync(() => {
-                  slot.claims--;
-                }),
-              ),
-            ),
-          );
-        });
+              (reply) => {
+                if (reply.type === "notPlainRead") {
+                  if (reply.cacheable) setCachedPlainRead(sql, false);
+                  return writerBorrower(onWrite);
+                }
+                if (cached === undefined) setCachedPlainRead(sql, true);
+                return decode(reply);
+              },
+            );
+          }),
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              slot.claims--;
+            }),
+          ),
+        ),
+      );
+    });
   const readerOwner = {};
   const borrower: Borrower =
     readers.length === 0
@@ -1185,21 +1207,27 @@ const make = Effect.fn("makeWithDatabase")(function* (
                   routed(
                     sql,
                     params,
-                    (run) => (rowTransform ? Effect.map(run("rows"), rowTransform) : run("rows")),
+                    "rows",
+                    (reply) => {
+                      const effect = rowsFromWorker(reply);
+                      return rowTransform ? Effect.map(effect, rowTransform) : effect;
+                    },
                     (writer) => writer.execute(sql, params, rowTransform),
                   ),
                 executeRaw: (sql, params) =>
                   routed(
                     sql,
                     params,
-                    (run) => run("raw"),
+                    "raw",
+                    rawFromWorker,
                     (writer) => writer.executeRaw(sql, params),
                   ),
                 executeValues: (sql, params) =>
                   routed(
                     sql,
                     params,
-                    (run) => run("values"),
+                    "values",
+                    valuesFromWorker,
                     (writer) => writer.executeValues(sql, params),
                   ),
                 executeValuesUnprepared: (sql, params) =>
@@ -1266,7 +1294,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
             return Effect.flatMap(restore(slot.acquire), (reader) => {
               if (reader === undefined) return restore(client.withTransaction(effect));
               const control = (statement: "BEGIN" | "COMMIT" | "ROLLBACK") =>
-                reader.executeUnprepared(statement, [], undefined);
+                reader.connection.executeUnprepared(statement, [], undefined);
               // BEGIN stays uninterruptible: the worker runs it even if this fiber stops waiting,
               // and an unclosed snapshot would serve stale reads to every later plain read.
               return Effect.andThen(
@@ -1274,7 +1302,7 @@ const make = Effect.fn("makeWithDatabase")(function* (
                 restore(
                   Effect.provideService(effect, ReadSnapshotReader, {
                     owner: readerOwner,
-                    connection: reader,
+                    connection: reader.connection,
                   }),
                 ).pipe(
                   Effect.onExit((exit) =>

@@ -893,6 +893,88 @@ it.layer(
       );
     });
 
+    it("retains cached healthy OMP snapshot on transient boot timeout and preserves commands on degraded discovery", () => {
+      const healthyOmp: ServerProvider = {
+        instanceId: ProviderInstanceId.make("omp"),
+        driver: ProviderDriverKind.make("omp"),
+        status: "ready",
+        enabled: true,
+        installed: true,
+        auth: { status: "authenticated", type: "pi" },
+        checkedAt: "2026-12-09T22:20:00.000Z",
+        version: "19.4.1",
+        models: [
+          { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
+          {
+            slug: "anthropic/claude-opus-4-6",
+            name: "Claude Opus",
+            isCustom: false,
+            capabilities: null,
+          },
+        ],
+        slashCommands: [{ name: "compact", description: "Compact context" }],
+        skills: [
+          { name: "review", description: "Code review", path: "/skills/review", enabled: true },
+        ],
+      };
+      const timedOutBootProbe: ServerProvider = {
+        ...healthyOmp,
+        status: "error",
+        version: null,
+        auth: { status: "unknown" },
+        checkedAt: "2026-12-09T22:20:30.000Z",
+        models: [
+          { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+        message: "Oh My Pi CLI is installed but timed out while running `omp --version`.",
+      };
+      const degradedRpcProbe: ServerProvider = {
+        ...healthyOmp,
+        status: "ready",
+        auth: { status: "unknown" },
+        checkedAt: "2026-12-09T22:28:00.000Z",
+        models: [
+          { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
+        ],
+        slashCommands: [],
+        skills: [],
+        message: "Oh My Pi is available, but KM Code could not refresh its models and commands.",
+      };
+      const uninstalledProbe: ServerProvider = {
+        ...timedOutBootProbe,
+        installed: false,
+        message: "Oh My Pi CLI (`omp`) is not installed or not on PATH.",
+      };
+
+      const afterTimeout = ProviderRegistry.mergeProviderSnapshot(healthyOmp, timedOutBootProbe);
+      assert.strictEqual(afterTimeout.status, "ready");
+      assert.strictEqual(afterTimeout.version, "19.4.1");
+      assert.deepStrictEqual(afterTimeout.models, healthyOmp.models);
+      assert.deepStrictEqual(afterTimeout.slashCommands, healthyOmp.slashCommands);
+      assert.deepStrictEqual(afterTimeout.skills, healthyOmp.skills);
+      const persistentTimeoutProbe: ServerProvider = {
+        ...timedOutBootProbe,
+        checkedAt: "2026-12-09T22:26:00.000Z",
+      };
+      const afterPersistentTimeout = ProviderRegistry.mergeProviderSnapshot(
+        healthyOmp,
+        persistentTimeoutProbe,
+      );
+      assert.strictEqual(afterPersistentTimeout.status, "error");
+      assert.strictEqual(afterPersistentTimeout.message, persistentTimeoutProbe.message);
+
+      const afterDegradedRpc = ProviderRegistry.mergeProviderSnapshot(healthyOmp, degradedRpcProbe);
+      assert.strictEqual(afterDegradedRpc.status, "ready");
+      assert.deepStrictEqual(afterDegradedRpc.slashCommands, healthyOmp.slashCommands);
+      assert.deepStrictEqual(afterDegradedRpc.skills, healthyOmp.skills);
+
+      const afterUninstall = ProviderRegistry.mergeProviderSnapshot(healthyOmp, uninstalledProbe);
+      assert.strictEqual(afterUninstall.status, "error");
+      assert.strictEqual(afterUninstall.installed, false);
+    });
+
     it("retains ACP Registry models while discovery has not completed", () => {
       const previousProvider = {
         instanceId: ProviderInstanceId.make("acpRegistry_codex"),

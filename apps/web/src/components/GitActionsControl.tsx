@@ -181,6 +181,9 @@ interface InlineGitActionSuccess {
 }
 
 const GIT_STATUS_WINDOW_REFRESH_DEBOUNCE_MS = 250;
+const GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS = 5_000;
+const inFlightPassiveVcsRefreshes = new Set<string>();
+const lastPassiveVcsRefreshAtByKey = new Map<string, number>();
 
 type RefreshVcsStatus = (target: {
   readonly environmentId: ScopedThreadRef["environmentId"];
@@ -191,11 +194,30 @@ function requestVcsStatusRefresh(
   refresh: RefreshVcsStatus,
   environmentId: ScopedThreadRef["environmentId"] | null,
   cwd: string | null,
+  options?: { readonly passive?: boolean },
 ): void {
   if (environmentId === null || cwd === null) {
     return;
   }
-  void refresh({ environmentId, input: { cwd } });
+  const key = `${environmentId}\0${cwd}`;
+  const now = Date.now();
+  if (options?.passive) {
+    if (inFlightPassiveVcsRefreshes.has(key)) {
+      return;
+    }
+    const lastAt = lastPassiveVcsRefreshAtByKey.get(key);
+    if (lastAt !== undefined && now - lastAt < GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS) {
+      return;
+    }
+    inFlightPassiveVcsRefreshes.add(key);
+  }
+  lastPassiveVcsRefreshAtByKey.set(key, now);
+  void refresh({ environmentId, input: { cwd } }).finally(() => {
+    if (options?.passive) {
+      inFlightPassiveVcsRefreshes.delete(key);
+      lastPassiveVcsRefreshAtByKey.set(key, Date.now());
+    }
+  });
 }
 const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
 
@@ -1316,7 +1338,7 @@ export default function GitActionsControl({
       }
       refreshTimeout = window.setTimeout(() => {
         refreshTimeout = null;
-        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+        requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd, { passive: true });
       }, GIT_STATUS_WINDOW_REFRESH_DEBOUNCE_MS);
     };
     const handleVisibilityChange = () => {

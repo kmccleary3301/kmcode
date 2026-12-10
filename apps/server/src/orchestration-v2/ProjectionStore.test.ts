@@ -7151,33 +7151,275 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("single-run turn item reads seek the run instead of walking the thread", () =>
+it.effect("single-run, multi-run, and active-status turn item reads seek narrow indexes", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
     const sql = yield* SqlClient.SqlClient;
     const suffix = "single-run-turn-items";
     const threadId = yield* addRolledBackRecoveryCandidate(suffix);
-    const trace = traceProjectionSql();
+    const runId = RunId.make(`run:${suffix}:rolled-back`);
+    const explainTurnItems = (filter: Parameters<typeof store.getThreadRecords>[2]) =>
+      Effect.gen(function* () {
+        const trace = traceProjectionSql();
+        yield* store
+          .getThreadRecords(threadId, ["turnItems"], filter)
+          .pipe(Effect.provideService(Statement.CurrentTransformer, trace.transformer));
+        const statement = trace.statements.find(([query]) =>
+          query.includes("FROM orchestration_v2_projection_turn_items"),
+        );
+        assert.isDefined(statement);
+        if (statement === undefined) return "";
+        return (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${statement[0]}`,
+          statement[1],
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+      });
+
+    // Active single-run reads use the partial active_run_idx.
+    const activeRunPlan = yield* explainTurnItems({
+      turnItemTypes: ["secret_request"],
+      turnItemRunId: runId,
+      turnItemStatuses: ["waiting"],
+    });
+    assert.include(activeRunPlan, "turn_items_active_run_idx (thread_id=? AND run_id=?)");
+
+    // Non-active single-run conversation reads seek thread_run_idx instead of conversation_idx.
+    const singleRunPlan = yield* explainTurnItems({
+      turnItemTypes: ["assistant_message", "error"],
+      turnItemRunId: runId,
+    });
+    assert.include(singleRunPlan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
+
+    // Multi-run non-null turnItemRunIds reads seek thread_run_idx.
+    const multiRunPlan = yield* explainTurnItems({
+      turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+      turnItemRunIds: [runId, RunId.make(`run:${suffix}:other`)],
+    });
+    assert.include(multiRunPlan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
+
+    // Thread-wide active status reads (including conversation types like link_request) seek active_ordinal_idx.
+    const activeOrdinalPlan = yield* explainTurnItems({
+      turnItemTypes: ["link_request"],
+      turnItemStatuses: ["waiting"],
+    });
+    assert.include(activeOrdinalPlan, "turn_items_active_ordinal_idx (thread_id=?)");
+
+    // getTurnStartContext turnItems query also seeks thread_run_idx.
+    const startTrace = traceProjectionSql();
     yield* store
-      .getThreadRecords(threadId, ["turnItems"], {
-        turnItemTypes: ["secret_request"],
-        turnItemRunId: RunId.make(`run:${suffix}:rolled-back`),
-        turnItemStatuses: ["waiting"],
-      })
-      .pipe(Effect.provideService(Statement.CurrentTransformer, trace.transformer));
-    const statement = trace.statements.find(([query]) =>
+      .getTurnStartContext(threadId, runId)
+      .pipe(Effect.provideService(Statement.CurrentTransformer, startTrace.transformer));
+    const startItemsStatement = startTrace.statements.find(([query]) =>
       query.includes("FROM orchestration_v2_projection_turn_items"),
     );
-    assert.isDefined(statement);
-    if (statement === undefined) return;
-    const plan = (yield* sql.unsafe<{ readonly detail: string }>(
-      `EXPLAIN QUERY PLAN ${statement[0]}`,
-      statement[1],
+    assert.isDefined(startItemsStatement);
+    if (startItemsStatement === undefined) return;
+    const startPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${startItemsStatement[0]}`,
+      startItemsStatement[1],
     ))
       .map((row) => row.detail)
       .join("\n");
-    assert.include(plan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
+    assert.include(startPlan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("providerTurns attempt reads seek thread_idx and messageOrdinals stay bounded", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const suffix = "provider-turns-and-message-ordinals";
+    const threadId = yield* addRolledBackRecoveryCandidate(suffix);
+    const runId = RunId.make(`run:${suffix}:rolled-back`);
+
+    // providerTurns filtered by attempt must use thread_idx, never full-scan provider_turns.
+    const ptTrace = traceProjectionSql();
+    yield* store
+      .getThreadRecords(threadId, ["providerTurns"], {
+        providerTurnAttemptIds: [RunAttemptId.make(`attempt:${suffix}:1`)],
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, ptTrace.transformer));
+    const ptStatement = ptTrace.statements.find(([query]) =>
+      query.includes("FROM orchestration_v2_projection_provider_turns"),
+    );
+    assert.isDefined(ptStatement);
+    if (ptStatement === undefined) return;
+    const ptPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${ptStatement[0]}`,
+      ptStatement[1],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(ptPlan, "orchestration_v2_projection_provider_turns_thread_idx (thread_id=?)");
+    assert.notInclude(ptPlan, "SCAN orchestration_v2_projection_provider_turns");
+
+    // Seed two assistant messages on the same run to exercise messageOrdinals paths.
+    const createdAt = DateTime.makeUnsafe("2026-04-02T00:00:00.000Z");
+    const firstMsgId = MessageId.make(`message:${suffix}:a1`);
+    const secondMsgId = MessageId.make(`message:${suffix}:a2`);
+    const messageRows: ReadonlyArray<readonly [number, MessageId]> = [
+      [10, firstMsgId],
+      [11, secondMsgId],
+    ];
+    for (const [idx, messageId] of messageRows) {
+      yield* store.apply({
+        id: EventId.make(`event:${suffix}:msg:${idx}`),
+        type: "message.updated",
+        threadId,
+        occurredAt: createdAt,
+        payload: {
+          id: messageId,
+          threadId,
+          runId,
+          nodeId: null,
+          role: "assistant",
+          createdBy: "agent",
+          creationSource: "provider",
+          text: `reply ${idx}`,
+          attachments: [],
+          streaming: false,
+          createdAt,
+          updatedAt: createdAt,
+        },
+      });
+      yield* store.apply({
+        id: EventId.make(`event:${suffix}:item:${idx}`),
+        type: "turn-item.updated",
+        threadId,
+        occurredAt: createdAt,
+        payload: {
+          id: TurnItemId.make(`item:${suffix}:a:${idx}`),
+          threadId,
+          runId,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: idx,
+          status: "completed",
+          title: null,
+          startedAt: createdAt,
+          completedAt: createdAt,
+          updatedAt: createdAt,
+          type: "assistant_message",
+          messageId,
+          text: `reply ${idx}`,
+          streaming: false,
+        },
+      });
+    }
+
+    // 1. Single-run assistant messages + assistant_message turnItems skips MIN(ordinal) completely.
+    const coveredTrace = traceProjectionSql();
+    const covered = yield* store
+      .getThreadRecords(threadId, ["messages", "turnItems"], {
+        messageRoles: ["assistant"],
+        messageRunIds: [runId],
+        turnItemRunId: runId,
+        turnItemTypes: ["assistant_message", "error"],
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, coveredTrace.transformer));
+    assert.deepEqual(
+      covered.messages.map((message) => message.id),
+      [firstMsgId, secondMsgId],
+    );
+    assert.isFalse(
+      coveredTrace.statements.some(([statement]) => statement.includes("MIN(ordinal)")),
+    );
+
+    // 2. Bounded non-null run messages without turnItems seeks thread_run_idx instead of conversation_idx.
+    const boundedTrace = traceProjectionSql();
+    const bounded = yield* store
+      .getThreadRecords(threadId, ["messages"], {
+        messageRoles: ["assistant"],
+        messageRunIds: [runId],
+      })
+      .pipe(Effect.provideService(Statement.CurrentTransformer, boundedTrace.transformer));
+    assert.deepEqual(
+      bounded.messages.map((message) => message.id),
+      [firstMsgId, secondMsgId],
+    );
+    const ordinalStatement = boundedTrace.statements.find(([statement]) =>
+      statement.includes("MIN(ordinal)"),
+    );
+    assert.isDefined(ordinalStatement);
+    if (ordinalStatement === undefined) return;
+    const ordinalPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+      `EXPLAIN QUERY PLAN ${ordinalStatement[0]}`,
+      ordinalStatement[1],
+    ))
+      .map((row) => row.detail)
+      .join("\n");
+    assert.include(ordinalPlan, "turn_items_thread_run_idx (thread_id=? AND run_id=?)");
+    assert.include(ordinalStatement[0], "type = 'assistant_message'");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "shell and limit recovery last_error subqueries seek bindings by thread instead of scanning provider sessions",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const shellTrace = traceProjectionSql();
+      yield* store
+        .getShellSnapshot({ location: "active" })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, shellTrace.transformer));
+      const shellStatement = shellTrace.statements.find(([query]) =>
+        query.includes("AS last_error"),
+      );
+      assert.isDefined(shellStatement);
+      if (shellStatement === undefined) return;
+      const shellPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${shellStatement[0]}`,
+        shellStatement[1],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        shellPlan,
+        "orchestration_v2_projection_provider_session_bindings_thread_idx (thread_id=?)",
+      );
+      assert.notInclude(
+        shellPlan,
+        "orchestration_v2_projection_provider_sessions_instance_status_idx",
+      );
+
+      const recoveryTrace = traceProjectionSql();
+      yield* store
+        .getLimitRecoveryCandidates({
+          now: DateTime.makeUnsafe("2026-12-09T00:00:00.000Z"),
+          autoResume: true,
+          snooze: false,
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, recoveryTrace.transformer));
+      const recoveryStatement = recoveryTrace.statements.find(([query]) =>
+        query.includes("AS last_error"),
+      );
+      assert.isDefined(recoveryStatement);
+      if (recoveryStatement === undefined) return;
+      const recoveryPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${recoveryStatement[0]}`,
+        recoveryStatement[1],
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(
+        recoveryPlan,
+        "orchestration_v2_projection_provider_session_bindings_thread_idx (thread_id=?)",
+      );
+      assert.notInclude(
+        recoveryPlan,
+        "orchestration_v2_projection_provider_sessions_instance_status_idx",
+      );
+      assert.include(
+        recoveryPlan,
+        "orchestration_v2_projection_turn_items_thread_run_idx (thread_id=? AND run_id=?)",
+      );
+    }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect("runtime recovery candidate selection scans only indexed unfinished rows", () =>
@@ -8047,11 +8289,16 @@ it.effect(
         [interimMsgId],
       );
 
-      // Anchoring directly on the deferred interim assistant message also resolves it.
-      const anchored = yield* store.getThreadActivityPage({
-        threadId,
-        anchorItemId: interimItemId,
-      });
+      // Anchoring directly on the deferred interim assistant message also resolves it,
+      // and turn-start / assistant-count probes use conversation_idx instead of walking tools.
+      const sql = yield* SqlClient.SqlClient;
+      const activityTrace = traceProjectionSql();
+      const anchored = yield* store
+        .getThreadActivityPage({
+          threadId,
+          anchorItemId: interimItemId,
+        })
+        .pipe(Effect.provideService(Statement.CurrentTransformer, activityTrace.transformer));
       assert.include(
         anchored.items.map((row) => row.sourceItemId),
         interimItemId,
@@ -8060,5 +8307,22 @@ it.effect(
         anchored.messages?.map((message) => message.id),
         [interimMsgId],
       );
+      const conversationProbes = activityTrace.statements.filter(
+        ([query]) =>
+          query.includes("FROM orchestration_v2_projection_turn_items AS item") &&
+          (query.includes("IN ('turn_start', 'queued_turn')") ||
+            (query.includes("SELECT COUNT(*) AS count") &&
+              query.includes("item.type = 'assistant_message'"))),
+      );
+      assert.isAtLeast(conversationProbes.length, 3);
+      for (const [query, params] of conversationProbes) {
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+          `EXPLAIN QUERY PLAN ${query}`,
+          params,
+        ))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(plan, "orchestration_v2_projection_turn_items_conversation_idx");
+      }
     }).pipe(Effect.provide(layerTest)),
 );

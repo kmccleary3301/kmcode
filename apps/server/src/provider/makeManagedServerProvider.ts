@@ -44,6 +44,39 @@ function withUsageLimits(
   return usageLimits ? { ...rest, usageLimits } : rest;
 }
 
+/**
+ * Under heavy host IO stall, CLI `--version` probes (e.g. `omp --version`) can
+ * exceed their timeout even though the installed provider is healthy. Retaining
+ * the last known good snapshot on a transient probe timeout avoids flipping a
+ * working provider to an error banner while still surfacing uninstalls, bad
+ * versions, non-zero exits, or setting changes immediately.
+ */
+export function shouldRetainSnapshotOnTransientTimeout(
+  previous: ServerProvider,
+  next: ServerProvider,
+): boolean {
+  const previousHealthy =
+    previous.enabled &&
+    previous.installed &&
+    (previous.status === "ready" || (previous.status === "warning" && previous.version !== null));
+  const nextIsProbeTimeout =
+    next.enabled &&
+    next.installed &&
+    next.status === "error" &&
+    next.version === null &&
+    next.message !== undefined &&
+    next.message.toLowerCase().includes("timed out");
+  const previousCheckedAt = Date.parse(previous.checkedAt);
+  const nextCheckedAt = Date.parse(next.checkedAt);
+  const timeoutWithinGrace =
+    Number.isFinite(previousCheckedAt) &&
+    Number.isFinite(nextCheckedAt) &&
+    nextCheckedAt >= previousCheckedAt &&
+    nextCheckedAt - previousCheckedAt <=
+      Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+  return previousHealthy && nextIsProbeTimeout && timeoutWithinGrace;
+}
+
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {
   const known = previous.versionAdvisory;
   return probed.enabled &&
@@ -209,7 +242,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ): Effect.fn.Return<ServerProvider, ServerSettingsError> {
     const forceRefresh = options?.forceRefresh === true;
     const previousSettings = yield* Ref.get(settingsRef);
-    if (!forceRefresh && !input.haveSettingsChanged(previousSettings, nextSettings)) {
+    const settingsChanged = input.haveSettingsChanged(previousSettings, nextSettings);
+    if (!forceRefresh && !settingsChanged) {
       yield* Ref.set(settingsRef, nextSettings);
       return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
     }
@@ -230,6 +264,25 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     }
 
     const probedSnapshot = yield* input.checkProvider;
+    if (!settingsChanged) {
+      const currentState = yield* Ref.get(snapshotStateRef);
+      if (shouldRetainSnapshotOnTransientTimeout(currentState.snapshot, probedSnapshot)) {
+        yield* Effect.logWarning(
+          "Provider health check timed out; retaining last known good status.",
+          {
+            provider: currentState.snapshot.driver,
+            instanceId: currentState.snapshot.instanceId,
+            version: currentState.snapshot.version,
+            message: probedSnapshot.message,
+          },
+        );
+        yield* Ref.set(settingsRef, nextSettings);
+        if (!currentState.published) {
+          yield* publishPendingSnapshot(currentState.enrichmentGeneration);
+        }
+        return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
+      }
+    }
     const deferPublish =
       options?.deferPublish === true &&
       input.enrichSnapshot !== undefined &&

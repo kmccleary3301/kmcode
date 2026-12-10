@@ -1592,6 +1592,27 @@ export function isIntermediateCheckpointBaseline(
   );
 }
 
+export function isRecoverableCheckpointBaseline(input: {
+  readonly checkpoint: Pick<
+    OrchestrationV2Checkpoint,
+    "id" | "appRunOrdinal" | "ordinalWithinScope" | "runId"
+  >;
+  readonly run: OrchestrationV2Run | undefined;
+  readonly providerTurn: OrchestrationV2ProviderTurn | undefined;
+  readonly providerThreadId: ProviderThreadId;
+}): boolean {
+  const { checkpoint, run, providerTurn, providerThreadId } = input;
+  return (
+    isIntermediateCheckpointBaseline(checkpoint) &&
+    run !== undefined &&
+    run.ordinal === checkpoint.ordinalWithinScope &&
+    run.checkpointId === checkpoint.id &&
+    (run.status === "completed" || run.status === "interrupted") &&
+    providerTurn !== undefined &&
+    providerTurn.providerThreadId === providerThreadId
+  );
+}
+
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,
   predecessor: OrchestrationV2Run | undefined,

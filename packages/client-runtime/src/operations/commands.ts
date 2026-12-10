@@ -983,6 +983,7 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
         : undefined);
     if (
       checkpoint === undefined ||
+      checkpoint.status === "stale" ||
       ((checkpoint.conversationOnly || checkpoint.status !== "ready") &&
         input.restoreFiles !== false)
     ) {

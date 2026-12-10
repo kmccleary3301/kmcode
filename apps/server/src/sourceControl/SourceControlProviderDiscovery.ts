@@ -246,46 +246,38 @@ export function probeSourceControlProvider(input: {
 
   const spec = input.spec;
 
-  return probeCli({
+  const version = probeCli({
     spec,
     process: input.process,
     cwd: input.cwd,
-  }).pipe(
-    Effect.flatMap((item) => {
-      if (item.status !== "available") {
-        return Effect.succeed({
-          ...item,
-          auth: unknownAuth("Hosting integration command was not found on the server PATH."),
-        } satisfies SourceControlProviderDiscoveryItem);
-      }
+  });
+  const auth = input.process
+    .run({
+      operation: "source-control.discovery.auth",
+      command: spec.executable,
+      args: spec.authArgs,
+      cwd: input.cwd,
+      allowNonZeroExit: true,
+      timeoutMs: probeTimeoutMs(spec),
+      maxOutputBytes: 8_000,
+      appendTruncationMarker: true,
+    })
+    .pipe(
+      Effect.map((result) => spec.parseAuth(result)),
+      Effect.catch((cause) =>
+        Effect.succeed(unknownAuth(Option.getOrUndefined(detailFromCause(cause)))),
+      ),
+    );
 
-      return input.process
-        .run({
-          operation: "source-control.discovery.auth",
-          command: spec.executable,
-          args: spec.authArgs,
-          cwd: input.cwd,
-          allowNonZeroExit: true,
-          timeoutMs: probeTimeoutMs(spec),
-          maxOutputBytes: 8_000,
-          appendTruncationMarker: true,
-        })
-        .pipe(
-          Effect.map(
-            (result) =>
-              ({
-                ...item,
-                auth: spec.parseAuth(result),
-              }) satisfies SourceControlProviderDiscoveryItem,
-          ),
-          Effect.catch((cause) =>
-            Effect.succeed({
-              ...item,
-              auth: unknownAuth(Option.getOrUndefined(detailFromCause(cause))),
-            } satisfies SourceControlProviderDiscoveryItem),
-          ),
-        );
-    }),
+  return Effect.all([version, auth], { concurrency: "unbounded" }).pipe(
+    Effect.map(([item, resolvedAuth]): SourceControlProviderDiscoveryItem =>
+      item.status === "available"
+        ? { ...item, auth: resolvedAuth }
+        : {
+            ...item,
+            auth: unknownAuth("Hosting integration command was not found on the server PATH."),
+          },
+    ),
   );
 }
 
@@ -327,7 +319,7 @@ export const refineUnknownRemoteProvider = Effect.fn("refineUnknownRemoteProvide
           ),
           Effect.orElseSucceed(() => null),
         );
-    });
+    }, { concurrency: "unbounded" });
     const provider = providers.find((candidate) => candidate !== null);
 
     return provider ? { ...context, provider } : context;

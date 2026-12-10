@@ -771,6 +771,21 @@
           "slug": "gemini-3.8-flash-low",
           "name": "Gemini 3.8 Flash (Low)",
           "status": "current"
+        },
+        {
+          "slug": "gemini-3.7-flash-high",
+          "name": "Gemini 3.7 Flash (High)",
+          "status": "legacy"
+        },
+        {
+          "slug": "gemini-3.7-flash-medium",
+          "name": "Gemini 3.7 Flash (Medium)",
+          "status": "legacy"
+        },
+        {
+          "slug": "gemini-3.7-flash-low",
+          "name": "Gemini 3.7 Flash (Low)",
+          "status": "legacy"
         }
       ]
     }

@@ -76,6 +76,46 @@ describe("classifyModels", () => {
       ],
     );
   });
+  it("keeps unlisted Antigravity models current and honors explicit legacy families", () => {
+    const antigravity = ProviderDriverKind.make("antigravity");
+    const manifest: ModelManifest.ModelManifestData = {
+      version: 1,
+      currentModels: { antigravity: ["listed-family-variant"] },
+      providers: {
+        antigravity: {
+          profiles: {},
+          models: [
+            {
+              slug: "listed-family-variant",
+              name: "Listed family variant",
+              status: "current",
+            },
+            {
+              slug: "retired-family-variant",
+              name: "Retired family variant",
+              status: "legacy",
+            },
+          ],
+        },
+      },
+    };
+    const models = [
+      model({ slug: "unlisted-neon", isLegacy: true }),
+      model({ slug: "listed-family" }),
+      model({ slug: "retired-family" }),
+    ];
+
+    assert.deepStrictEqual(
+      ModelManifest.classifyModels(models, manifest, antigravity, {
+        family: (slug) => (slug.endsWith("-variant") ? slug.slice(0, -8) : slug),
+      }).map((entry) => [entry.slug, entry.isLegacy ?? false]),
+      [
+        ["unlisted-neon", false],
+        ["listed-family", false],
+        ["retired-family", true],
+      ],
+    );
+  });
 });
 
 describe("applyManifestDefault", () => {

@@ -235,6 +235,17 @@ function isLegacyModel(
     catalog?.find((model) => model.slug === slug) ??
     catalog?.find((model) => model.slug === family);
   if (catalogModel) return catalogModel.status === "legacy";
+  if (driverKind === "antigravity") {
+    const familyModels = catalog?.filter(
+      (model) => modelFamilyOf(driverKind, model.slug, matching) === family,
+    );
+    if (familyModels && familyModels.length > 0) {
+      return familyModels.every((model) => model.status === "legacy");
+    }
+    // Google adds account-available models ahead of the catalog. Only an explicit legacy status
+    // should hide one, unlike providers whose missing current-model entry means deprecated.
+    return false;
+  }
   const currentModels = manifest.currentModels[driverKind];
   if (!currentModels) return false;
   return !currentModels.includes(slug) && !currentModels.includes(family);

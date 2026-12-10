@@ -1781,6 +1781,46 @@ export function resolveSidebarFolderDot(
   return hasFailed ? "failed" : hasUnread ? "unread" : hasWorking ? "working" : null;
 }
 
+/** Keeps the active route visible outside the preview and reports only rows still hidden. */
+
+export function resolveSidebarProjectThreadPreview<
+  TThread extends Pick<SidebarThreadSummary, "environmentId" | "id">,
+>(input: {
+  readonly threads: readonly TThread[];
+  readonly previewCount: number;
+  readonly activeThreadKey: string | null;
+  readonly collapsed: boolean;
+  readonly showAll: boolean;
+}): {
+  readonly threads: readonly TThread[];
+  readonly hiddenThreads: readonly TThread[];
+  readonly canShowLess: boolean;
+} {
+  const previewCount = input.collapsed ? 0 : input.previewCount;
+  const tail = input.threads.slice(previewCount);
+  const hiddenThreads = tail.filter(
+    (thread) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) !== input.activeThreadKey,
+  );
+  const showAll = !input.collapsed && input.showAll;
+  const listsAll = showAll || hiddenThreads.length === 0;
+
+  return {
+    threads: listsAll
+      ? input.threads
+      : [
+          ...input.threads.slice(0, previewCount),
+          ...tail.filter(
+            (thread) =>
+              scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)) ===
+              input.activeThreadKey,
+          ),
+        ],
+    hiddenThreads: listsAll ? [] : hiddenThreads,
+    canShowLess: showAll && hiddenThreads.length > 0,
+  };
+}
+
 export interface ThreadGroupDestination {
   readonly projectRef: ScopedProjectRef;
   readonly projectLabel: string;

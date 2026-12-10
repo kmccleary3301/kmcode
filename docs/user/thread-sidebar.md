@@ -47,6 +47,8 @@ and worktree while you stay in the new thread composer. This requires a Git proj
 
 On web and desktop, choose **Settings → Appearance → Sidebar thread rows** to change which details appear on active thread cards, move them between lines, and reorder or hide them. Thread titles stay visible; settled and snoozed rows remain compact.
 
+With the legacy sidebar enabled, project folders show up to six threads by default (or your chosen preview count). The thread you are viewing remains visible even when it falls outside the preview. Use **Show N more** and **Show less** to expand the list; collapsed folders show a count of hidden threads, and a status dot summarizes hidden thread status.
+
 ## Pin and reorder threads
 
 Pin a thread from its menu to keep it above your active work.

@@ -34,6 +34,7 @@ import {
   resolveSidebarStageBadgeLabel,
   resolveSidebarThreadSection,
   resolveSidebarRowAccessibility,
+  resolveSidebarProjectThreadPreview,
   resolveSidebarThreadStatus,
   resolveSidebarV2TopStatus,
   resolveThreadLastVisitedAt,
@@ -79,6 +80,86 @@ import { makeThreadFixture, type ThreadFixtureOverrides } from "../test-fixtures
 
 const localEnvironmentId = EnvironmentId.make("environment-local");
 
+describe("resolveSidebarProjectThreadPreview", () => {
+  const threads = Array.from({ length: 8 }, (_, index) => ({
+    environmentId: localEnvironmentId,
+    id: ThreadId.make(`thread-${index + 1}`),
+  }));
+  const threadKeys = threads.map((thread) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id)),
+  );
+
+  const threadAt = (index: number) => {
+    const thread = threads[index];
+    if (thread === undefined) throw new Error(`No thread at index ${index}.`);
+    return thread;
+  };
+  const threadKeyAt = (index: number) => {
+    const key = threadKeys[index];
+    if (key === undefined) throw new Error(`No thread key at index ${index}.`);
+    return key;
+  };
+
+  it("keeps the active route visible after the six-row preview", () => {
+    const preview = resolveSidebarProjectThreadPreview({
+      threads,
+      previewCount: 6,
+      activeThreadKey: threadKeyAt(6),
+      collapsed: false,
+      showAll: false,
+    });
+
+    expect(preview.threads.map((thread) => thread.id)).toEqual(
+      threads.slice(0, 7).map((thread) => thread.id),
+    );
+    expect(preview.hiddenThreads.map((thread) => thread.id)).toEqual([threadAt(7).id]);
+    expect(preview.canShowLess).toBe(false);
+  });
+
+  it("does not offer more rows when the active route is the only overflow", () => {
+    const preview = resolveSidebarProjectThreadPreview({
+      threads: threads.slice(0, 7),
+      previewCount: 6,
+      activeThreadKey: threadKeyAt(6),
+      collapsed: false,
+      showAll: false,
+    });
+
+    expect(preview.threads.map((thread) => thread.id)).toEqual(
+      threads.slice(0, 7).map((thread) => thread.id),
+    );
+    expect(preview.hiddenThreads).toEqual([]);
+    expect(preview.canShowLess).toBe(false);
+  });
+
+  it("shows all rows when expanded and offers Show less while rows remain hidden", () => {
+    const preview = resolveSidebarProjectThreadPreview({
+      threads,
+      previewCount: 6,
+      activeThreadKey: threadKeyAt(7),
+      collapsed: false,
+      showAll: true,
+    });
+
+    expect(preview.threads).toEqual(threads);
+    expect(preview.hiddenThreads).toEqual([]);
+    expect(preview.canShowLess).toBe(true);
+  });
+
+  it("keeps a closed folder to the active route even if its list was expanded", () => {
+    const preview = resolveSidebarProjectThreadPreview({
+      threads,
+      previewCount: 6,
+      activeThreadKey: threadKeyAt(7),
+      collapsed: true,
+      showAll: true,
+    });
+
+    expect(preview.threads).toEqual([threadAt(7)]);
+    expect(preview.hiddenThreads).toEqual(threads.slice(0, 7));
+    expect(preview.canShowLess).toBe(false);
+  });
+});
 describe("resolveSidebarRowAccessibility", () => {
   it.each([
     {

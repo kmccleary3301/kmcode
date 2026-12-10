@@ -15,6 +15,7 @@ import {
   selectRetainedTurnFoldAssistantIdsForItems,
   type TurnFoldClassifiableItem,
 } from "@t3tools/shared/turnFoldReplies";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -213,6 +214,12 @@ const visibleItem = (sql: SqlClient.SqlClient) =>
 const activityItem = (sql: SqlClient.SqlClient) =>
   sql.literal(`(item.type NOT IN ('user_message', 'assistant_message', 'handoff'))`);
 
+const CONVERSATION_INDEX_EXCLUDED_TYPES =
+  "('command_execution', 'reasoning', 'file_change', 'file_search', 'web_search', 'dynamic_tool')";
+
+const conversationIndexGuard = (sql: SqlClient.SqlClient) =>
+  sql.literal(`item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}`);
+
 const turnStartItem = (sql: SqlClient.SqlClient) =>
   sql.literal(`(
     item.type = 'user_message'
@@ -250,7 +257,9 @@ const findGroupHead = (
     const turnStarts = yield* sql<ItemRow>`
       SELECT ${itemColumns(sql)}
       FROM orchestration_v2_projection_turn_items AS item
+        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
       WHERE ${itemScope(sql, source)}
+        AND ${conversationIndexGuard(sql)}
         AND item.ordinal <= ${ordinal}
         AND ${turnStartItem(sql)}
       ORDER BY item.ordinal DESC
@@ -310,7 +319,9 @@ const findNextGroupOrdinal = (
     const rows = yield* sql<{ readonly ordinal: number }>`
       SELECT item.ordinal AS ordinal
       FROM orchestration_v2_projection_turn_items AS item
+        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
       WHERE ${itemScope(sql, source)}
+        AND ${conversationIndexGuard(sql)}
         AND item.ordinal > ${headOrdinal}
         AND ${turnStartItem(sql)}
       ORDER BY item.ordinal ASC
@@ -328,7 +339,9 @@ const findTurnStartsInRange = (
   sql<ItemRow>`
     SELECT ${itemColumns(sql)}
     FROM orchestration_v2_projection_turn_items AS item
+      INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
     WHERE ${itemScope(sql, source)}
+      AND ${conversationIndexGuard(sql)}
       AND item.ordinal > ${range.from}
       AND item.ordinal <= ${range.to}
       AND ${turnStartItem(sql)}
@@ -561,15 +574,6 @@ const findDeferredAssistantItemIds = (
     if (runId === null) {
       return [];
     }
-    const countRows = yield* sql<{ readonly count: number }>`
-      SELECT COUNT(*) AS count
-      FROM orchestration_v2_projection_turn_items AS item
-      WHERE ${groupScope(sql, group)}
-        AND item.type = 'assistant_message'
-    `;
-    if ((countRows[0]?.count ?? 0) <= 1) {
-      return [];
-    }
     const runRows = yield* sql<{ readonly status: string }>`
       SELECT status
       FROM orchestration_v2_projection_runs
@@ -578,6 +582,17 @@ const findDeferredAssistantItemIds = (
       LIMIT 1
     `;
     if (runRows[0]?.status !== "completed") {
+      return [];
+    }
+    const countRows = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count
+      FROM orchestration_v2_projection_turn_items AS item
+        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+      WHERE ${groupScope(sql, group)}
+        AND ${conversationIndexGuard(sql)}
+        AND item.type = 'assistant_message'
+    `;
+    if ((countRows[0]?.count ?? 0) <= 1) {
       return [];
     }
     const rows = yield* sql<DeferredClassificationRow>`
@@ -908,8 +923,7 @@ export const getSemanticActivityPage = (
   sql: SqlClient.SqlClient,
   input: SemanticActivityPageInput,
 ): Effect.Effect<OrchestrationV2ThreadActivityPage, SemanticActivityQueryError> =>
-  sql
-    .withTransaction(
+  NodeSqliteClient.withReadSnapshot(sql)(
       Effect.gen(function* () {
         if (input.cursor !== undefined && input.anchorItemId !== undefined) {
           return yield* Effect.fail({

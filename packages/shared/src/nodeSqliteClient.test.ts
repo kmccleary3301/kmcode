@@ -297,6 +297,43 @@ it.effect("cancels a transaction waiting for connection ownership", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.live("serves an uncached plain read while the writer worker is busy executing SQL", () =>
+  Effect.gen(function* () {
+    const { filename, other } = yield* makeTempDatabase;
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`PRAGMA busy_timeout = 5000`;
+      // Hold an external exclusive lock so the writer worker blocks inside SQLite itself.
+      yield* Effect.sync(() => other.exec("BEGIN EXCLUSIVE"));
+      const blockedWrite = yield* Effect.forkChild(
+        sql`UPDATE counters SET value = 7 WHERE id = 1`,
+        { startImmediately: true },
+      );
+      yield* Effect.sleep(Duration.millis(50));
+      assert.isUndefined(blockedWrite.pollUnsafe());
+
+      // Never-seen-before SQL must classify and execute on a reader worker without waiting on
+      // the blocked writer worker.
+      const rows = yield* sql<{ readonly value: number }>`
+        SELECT value FROM counters WHERE id = 1 AND 42 = 42
+      `;
+      assert.deepEqual([...rows], [{ value: 0 }]);
+      assert.isUndefined(blockedWrite.pollUnsafe());
+
+      yield* Effect.sync(() => other.exec("ROLLBACK"));
+      yield* Fiber.join(blockedWrite);
+      assert.deepEqual(
+        [...(yield* sql<{ readonly value: number }>`SELECT value FROM counters WHERE id = 1`)],
+        [{ value: 7 }],
+      );
+    }).pipe(
+      Effect.provide(
+        SqliteClient.layer({ filename, workerConnection: true, readerConnection: true }),
+      ),
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("serves plain reads while another fiber holds the writer", () =>
   Effect.gen(function* () {
     const { filename } = yield* makeTempDatabase;

@@ -350,6 +350,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
   }
 
   if (Option.isNone(versionResult.success)) {
+    yield* Effect.logWarning(`${name} CLI version probe timed out.`, {
+      binary,
+      timeoutMs: VERSION_PROBE_TIMEOUT_MS,
+    });
     return buildServerProvider({
       presentation,
       enabled: piSettings.enabled,
@@ -460,6 +464,10 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
     });
   }
   if (Option.isNone(discoveryExit.value)) {
+    yield* Effect.logWarning(`${name} RPC discovery timed out.`, {
+      binary,
+      timeoutMs: PI_RPC_DISCOVERY_TIMEOUT_MS,
+    });
     return buildServerProvider({
       presentation,
       enabled: piSettings.enabled,

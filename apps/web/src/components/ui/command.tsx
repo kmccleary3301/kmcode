@@ -17,6 +17,7 @@ import {
 } from "~/components/ui/autocomplete";
 import { DIALOG_BACKDROP_CLASS, DIALOG_POPUP_CLASS } from "~/components/ui/dialog-styles";
 import { Button } from "~/components/ui/button";
+import { usePortalContainer } from "./portal-container";
 
 const CommandDialog = CommandDialogPrimitive.Root;
 
@@ -57,8 +58,9 @@ function CommandDialogPopup({
 }: CommandDialogPrimitive.Popup.Props & {
   onBackdropPointerDown?: React.PointerEventHandler<HTMLDivElement>;
 }) {
+  const portalContainer = usePortalContainer();
   return (
-    <CommandDialogPortal>
+    <CommandDialogPortal container={portalContainer}>
       <CommandDialogBackdrop onPointerDown={onBackdropPointerDown} />
       <CommandDialogViewport>
         <CommandDialogPrimitive.Popup

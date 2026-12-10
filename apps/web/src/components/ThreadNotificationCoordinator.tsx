@@ -21,6 +21,7 @@ import {
   setNotificationBadge,
   unlockNotificationAudio,
 } from "../threadNotifications";
+import { isThreadPoppedOut, isThreadPopoutFocused, revealThreadPopout } from "../threadPopoutStore";
 import { resolveSidebarThreadStatus } from "./Sidebar.logic";
 import { toastManager } from "./ui/toast";
 
@@ -164,16 +165,20 @@ function EnvironmentNotifications({
               : status === "failed"
                 ? "Thread failed"
                 : "Input needed";
+      const threadRef = { environmentId, threadId: thread.id };
       if (hasNotificationSound(mode)) {
         void playNotificationSound(kind, () =>
           hasNotificationSound(getClientSettings().notificationMode),
         );
       }
+      if (isThreadPopoutFocused(threadRef)) continue;
       if (
         inAppNotificationsEnabled &&
         document.visibilityState === "visible" &&
         document.hasFocus() &&
-        (activeEnvironmentId !== environmentId || activeThreadId !== thread.id)
+        (activeEnvironmentId !== environmentId ||
+          activeThreadId !== thread.id ||
+          isThreadPoppedOut(threadRef))
       ) {
         const toastId = toastManager.add({
           type: kind === "completion" ? "success" : status === "failed" ? "error" : "warning",
@@ -196,6 +201,7 @@ function EnvironmentNotifications({
             children: "Open thread",
             onClick: () => {
               toastManager.close(toastId);
+              if (revealThreadPopout(threadRef)) return;
               void navigate({
                 to: "/$environmentId/$threadId",
                 params: { environmentId, threadId: thread.id },
@@ -221,6 +227,7 @@ function EnvironmentNotifications({
         onNotification(environmentId, notification);
         notification.addEventListener("click", () => {
           notification.close();
+          if (revealThreadPopout(threadRef)) return;
           window.focus();
           void navigate({
             to: "/$environmentId/$threadId",

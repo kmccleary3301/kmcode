@@ -620,6 +620,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: ["project thread tree old flat list"],
   },
   {
+    id: "thread-popout-windows",
+    title: "Thread pop-out windows",
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: ["labs beta pop out pop-out popout separate detached window"],
+  },
+  {
     id: "thread-groups",
     title: "Thread groups",
     to: "/settings/general",

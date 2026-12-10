@@ -4,6 +4,7 @@ import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
 } from "@t3tools/shared/composerContextClipboard";
+import { focusedThreadPopoutWindow } from "../threadPopoutStore";
 
 export class ClipboardApiUnavailableError extends Schema.TaggedError<ClipboardApiUnavailableError>()(
   "ClipboardApiUnavailableError",
@@ -51,12 +52,26 @@ export class ClipboardReadError extends Schema.TaggedError<ClipboardReadError>()
   }
 }
 
+function clipboardOwnerWindow(): Window | null {
+  return focusedThreadPopoutWindow() ?? (typeof window === "undefined" ? null : window);
+}
+
+function isBlobConstructor(value: unknown): value is typeof Blob {
+  return typeof value === "function";
+}
+
+function isClipboardItemConstructor(value: unknown): value is typeof ClipboardItem {
+  return typeof value === "function";
+}
+
 /** Copy fallback for remote web pages served over plain HTTP. */
 function writeTextWithExecCommand(
+  ownerWindow: Window,
   value: string,
   extraFlavors?: Readonly<Record<string, string>>,
 ): boolean {
-  if (typeof document === "undefined" || typeof document.execCommand !== "function") return false;
+  const document = ownerWindow.document;
+  if (typeof document.execCommand !== "function") return false;
 
   const textarea = document.createElement("textarea");
   textarea.value = value;
@@ -100,7 +115,8 @@ export async function writeTextToClipboard(
   target = "text",
   extraFlavors?: Readonly<Record<string, string>>,
 ) {
-  if (typeof window === "undefined") {
+  const ownerWindow = clipboardOwnerWindow();
+  if (!ownerWindow) {
     throw new ClipboardApiUnavailableError({
       target,
     });
@@ -124,8 +140,9 @@ export async function writeTextToClipboard(
       ),
     };
 
-  if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-    if (writeTextWithExecCommand(value, extraFlavors)) return true;
+  const clipboard = ownerWindow.navigator.clipboard;
+  if (!clipboard?.writeText) {
+    if (writeTextWithExecCommand(ownerWindow, value, extraFlavors)) return true;
     throw new ClipboardApiUnavailableError({
       target,
     });
@@ -134,15 +151,21 @@ export async function writeTextToClipboard(
   try {
     // Custom flavors need ClipboardItem; when it is missing or refuses the type, plain text
     // still lands so the copy never silently fails.
-    if (extraFlavors && typeof ClipboardItem !== "undefined" && navigator.clipboard.write) {
+    const clipboardItemValue: unknown = Reflect.get(ownerWindow, "ClipboardItem");
+    const blobValue: unknown = Reflect.get(ownerWindow, "Blob");
+    const ClipboardItemConstructor = isClipboardItemConstructor(clipboardItemValue)
+      ? clipboardItemValue
+      : null;
+    const BlobConstructor = isBlobConstructor(blobValue) ? blobValue : null;
+    if (extraFlavors && ClipboardItemConstructor && BlobConstructor && clipboard.write) {
       try {
-        await navigator.clipboard.write([
-          new ClipboardItem({
-            "text/plain": new Blob([value], { type: "text/plain" }),
+        await clipboard.write([
+          new ClipboardItemConstructor({
+            "text/plain": new BlobConstructor([value], { type: "text/plain" }),
             ...Object.fromEntries(
               Object.entries(extraFlavors).map(([type, data]) => [
                 type,
-                new Blob([data], { type }),
+                new BlobConstructor([data], { type }),
               ]),
             ),
           }),
@@ -153,10 +176,10 @@ export async function writeTextToClipboard(
         const html = extraFlavors["text/html"];
         if (html) {
           try {
-            await navigator.clipboard.write([
-              new ClipboardItem({
-                "text/plain": new Blob([value], { type: "text/plain" }),
-                "text/html": new Blob([html], { type: "text/html" }),
+            await clipboard.write([
+              new ClipboardItemConstructor({
+                "text/plain": new BlobConstructor([value], { type: "text/plain" }),
+                "text/html": new BlobConstructor([html], { type: "text/html" }),
               }),
             ]);
             return true;
@@ -166,7 +189,7 @@ export async function writeTextToClipboard(
         }
       }
     }
-    await navigator.clipboard.writeText(value);
+    await clipboard.writeText(value);
     return true;
   } catch (cause) {
     throw new ClipboardWriteError({
@@ -177,18 +200,16 @@ export async function writeTextToClipboard(
 }
 
 export async function readTextFromClipboard(target = "text"): Promise<string> {
-  if (
-    typeof window === "undefined" ||
-    typeof navigator === "undefined" ||
-    !navigator.clipboard?.readText
-  ) {
+  const ownerWindow = clipboardOwnerWindow();
+  const clipboard = ownerWindow?.navigator.clipboard;
+  if (!clipboard?.readText) {
     throw new ClipboardReadUnavailableError({
       target,
     });
   }
 
   try {
-    return await navigator.clipboard.readText();
+    return await clipboard.readText();
   } catch (cause) {
     throw new ClipboardReadError({
       target,

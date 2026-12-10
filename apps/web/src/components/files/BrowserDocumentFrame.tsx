@@ -6,6 +6,7 @@ import {
   readHtmlRenderLinkRequest,
 } from "@t3tools/shared/htmlRender";
 import { Suspense, lazy, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useOwnerWindow } from "~/lib/ownerWindow";
 
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { cn } from "~/lib/utils";
@@ -66,6 +67,7 @@ export function HtmlRenderDocument(props: {
   /** Receives the page's content height whenever it changes, so an inline frame can fit it. */
   readonly onContentHeight?: (height: number) => void;
 }) {
+  const ownerWindow = useOwnerWindow();
   const theme = useHtmlRenderTheme();
   const frameRef = useRef<HTMLIFrameElement>(null);
   const [src] = useState(() => `${props.src.split("#", 1)[0]}${htmlRenderThemeFragment(theme)}`);
@@ -83,35 +85,43 @@ export function HtmlRenderDocument(props: {
     const openLink = (event: MessageEvent) => {
       const frame = frameRef.current;
       const request = readHtmlRenderLinkRequest(event.data);
+      const view = frame?.ownerDocument.defaultView ?? ownerWindow;
       if (
         request === undefined ||
         frame === null ||
+        view === null ||
         event.source !== frame.contentWindow ||
-        document.activeElement !== frame ||
-        navigator.userActivation?.isActive === false
+        frame.ownerDocument.activeElement !== frame ||
+        view.navigator.userActivation?.isActive === false
       ) {
         return;
       }
-      window.open(request.url, "_blank", "noopener,noreferrer");
+      view.open(request.url, "_blank", "noopener,noreferrer");
       frame.contentWindow?.postMessage(htmlRenderResult(request.id), "*");
     };
-    window.addEventListener("message", openLink);
-    return () => window.removeEventListener("message", openLink);
-  }, []);
+    const frame = frameRef.current;
+    const view = frame?.ownerDocument.defaultView ?? ownerWindow;
+    if (!view) return;
+    view.addEventListener("message", openLink);
+    return () => view.removeEventListener("message", openLink);
+  }, [ownerWindow]);
   const { onContentHeight } = props;
   // A page posts its height once per change, so listen from the commit that
   // inserts the frame; a passive effect could run after a fast page's first post.
   useLayoutEffect(() => {
     if (onContentHeight === undefined) return;
+    const frame = frameRef.current;
+    const view = frame?.ownerDocument.defaultView ?? ownerWindow;
+    if (!view) return;
     const resize = (event: MessageEvent) => {
       const height = readHtmlRenderContentHeight(event.data);
       if (height !== undefined && event.source === frameRef.current?.contentWindow) {
         onContentHeight(height);
       }
     };
-    window.addEventListener("message", resize);
-    return () => window.removeEventListener("message", resize);
-  }, [onContentHeight]);
+    view.addEventListener("message", resize);
+    return () => view.removeEventListener("message", resize);
+  }, [onContentHeight, ownerWindow]);
   return (
     <iframe
       ref={frameRef}

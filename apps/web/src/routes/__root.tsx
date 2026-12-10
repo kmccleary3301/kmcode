@@ -23,6 +23,7 @@ import { CustomSnoozeDialogHost } from "../components/LazyRootDialogs";
 import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
 import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
 import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
+import ThreadPopoutHost from "../components/ThreadPopoutHost";
 import { KeybindingsConfigWarning } from "../components/KeybindingsConfigWarning";
 import { FirstRunGate } from "../components/onboarding/FirstRunGate";
 import { ConnectOnboardingDialog } from "../components/cloud/ConnectOnboardingDialog";
@@ -192,6 +193,7 @@ function RootRouteView() {
           <CommandPalette>
             <AppSidebarLayout>
               <Outlet />
+              <ThreadPopoutHost />
             </AppSidebarLayout>
           </CommandPalette>
         </AnchoredToastProvider>
@@ -212,6 +214,7 @@ function RootRouteView() {
     <CommandPalette>
       <AppSidebarLayout>
         <Outlet />
+        <ThreadPopoutHost />
       </AppSidebarLayout>
     </CommandPalette>
   );

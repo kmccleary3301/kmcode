@@ -1032,6 +1032,19 @@ describe("resolveChatShortcutCommand", () => {
     );
   });
 
+  it("lets an app shortcut the caller ignores shadow a script bound to the same keys", () => {
+    const primary = compile([{ shortcut: modShortcut("k"), command: "commandPalette.toggle" }]);
+    const active = compile([{ shortcut: modShortcut("k"), command: "script.setup.run" }]);
+
+    assert.strictEqual(
+      resolveChatShortcutCommand(event({ key: "k", ctrlKey: true }), primary, active, {
+        platform: "Linux",
+        matchCommand: (command) => command === "script.setup.run",
+      }),
+      "commandPalette.toggle",
+    );
+  });
+
   it("resolves shared chords to the active environment's script ID", () => {
     const primary = compile([{ shortcut: modShortcut("r"), command: "script.setup.run" }]);
     const active = compile([{ shortcut: modShortcut("r"), command: "script.deploy.run" }]);

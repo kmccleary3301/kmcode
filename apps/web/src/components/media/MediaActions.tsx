@@ -24,6 +24,7 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSession, readPreparedConnection } from "../../state/session";
+import { focusedClipboard } from "../../threadPopoutStore";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -100,15 +101,14 @@ export function useMediaActions(source: MediaActionSource) {
   }, [actionUrl, source]);
   const copyImage = useCallback(async () => {
     assertCanReadMedia();
-    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    const clipboard = focusedClipboard();
+    if (!clipboard?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         "Image copying is unavailable. Use a secure browser connection or save the image.",
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    await navigator.clipboard.write([
-      new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
-    ]);
+    await clipboard.write([new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) })]);
   }, [actionUrl, assertCanReadMedia]);
   const readAttachmentFile = useCallback(async () => {
     const blob = await readMediaBlob(await actionUrl());
@@ -149,7 +149,7 @@ export function MediaActions({
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
       const canCopyImage =
         typeof navigator !== "undefined" &&
-        Boolean(navigator.clipboard?.write) &&
+        Boolean(focusedClipboard()?.write) &&
         typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {

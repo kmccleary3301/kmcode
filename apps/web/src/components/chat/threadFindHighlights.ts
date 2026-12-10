@@ -1,5 +1,6 @@
 import { findThreadFindOccurrences, THREAD_FIND_BLOCK_TAGS } from "@t3tools/shared/paletteSearch";
 import { useEffect, useLayoutEffect, useRef } from "react";
+import { isElementOfAnyWindow } from "../../lib/ownerWindow";
 
 const THREAD_FIND_HIGHLIGHT_NAME = "t3-thread-find";
 const THREAD_FIND_ACTIVE_HIGHLIGHT_NAME = "t3-thread-find-active";
@@ -31,7 +32,10 @@ const COLLAPSIBLE_SPACE = /[ \t\n\r\f]/;
 
 // Spaces collapse unless white-space preserves them; a detached element has no style and collapses.
 const collapsesSpaces = (element: Element | null) =>
-  element !== null && !/^(pre|pre-wrap|break-spaces)$/.test(getComputedStyle(element).whiteSpace);
+  element !== null &&
+  !/^(pre|pre-wrap|break-spaces)$/.test(
+    element.ownerDocument.defaultView?.getComputedStyle(element).whiteSpace ?? "",
+  );
 
 // A text node's shown text: line breaks read as spaces, and collapsed space runs as one space.
 function shownText(value: string, collapse: boolean, afterSpace: boolean) {
@@ -74,7 +78,7 @@ export function collectFindRuns(scope: Element, collapseSpaces = false): FindRun
     nodes = [];
   };
   const visit = (node: Node, inPre = false) => {
-    const element = node instanceof Element ? node : null;
+    const element = isElementOfAnyWindow(node) ? node : null;
     if (element?.matches("svg")) return;
     if (element?.matches(`${THREAD_FIND_IGNORE_SELECTOR}, [role="toolbar"]`)) {
       flush();
@@ -130,7 +134,8 @@ export function findRunRange(run: FindRun, offset: number, length: number): Rang
   if (!start || !end) return null;
   const domOffset = (entry: FindRunNode, position: number) =>
     entry.domOffsets?.[position - entry.start] ?? position - entry.start;
-  const ownerDocument = start.node.ownerDocument ?? document;
+  const ownerDocument = start.node.ownerDocument;
+  if (!ownerDocument) return null;
   const range = ownerDocument.createRange();
   range.setStart(start.node, domOffset(start, offset));
   range.setEnd(end.node, domOffset(end, offset + length));
@@ -186,17 +191,20 @@ function foldsHiding(range: Range, container: HTMLElement): Element[] {
 /** Dispatches `beforematch` on each fold hiding the range; returns whether any existed. */
 export function revealFolded(range: Range, container: HTMLElement): boolean {
   const folds = foldsHiding(range, container);
-  for (const fold of folds) fold.dispatchEvent(new Event("beforematch"));
+  const EventConstructor = container.ownerDocument.defaultView?.Event;
+  if (EventConstructor) {
+    for (const fold of folds) fold.dispatchEvent(new EventConstructor("beforematch"));
+  }
   return folds.length > 0;
 }
 
 function affectsSearchableText(record: MutationRecord): boolean {
   if (record.type === "attributes") return true;
-  const target = record.target instanceof Element ? record.target : record.target.parentElement;
+  const target = isElementOfAnyWindow(record.target) ? record.target : record.target.parentElement;
   if (target?.closest(THREAD_FIND_TEXT_SELECTOR)) return true;
   // Rows mounting or unmounting add or remove whole searchable scopes.
   const touchesScope = (node: Node) =>
-    node instanceof Element &&
+    isElementOfAnyWindow(node) &&
     (node.matches(THREAD_FIND_TEXT_SELECTOR) ||
       node.querySelector(THREAD_FIND_TEXT_SELECTOR) !== null);
   return [...record.addedNodes, ...record.removedNodes].some(touchesScope);
@@ -219,13 +227,18 @@ export function useThreadFindHighlights(input: {
   }, [activeRowId, activeOccurrence, onActiveRange]);
 
   useEffect(() => {
-    if (typeof CSS === "undefined" || !CSS.highlights || typeof Highlight === "undefined") {
+    const ownerWindow = container?.ownerDocument.defaultView ?? null;
+    const highlights = ownerWindow?.CSS?.highlights;
+    const HighlightConstructor = ownerWindow
+      ? (ownerWindow as Window & { Highlight?: typeof Highlight }).Highlight
+      : undefined;
+    if (!ownerWindow || !highlights || !HighlightConstructor) {
       selectionRef.current.onActiveRange(null);
       return;
     }
     const clearHighlights = () => {
-      CSS.highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
-      CSS.highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
+      highlights.delete(THREAD_FIND_HIGHLIGHT_NAME);
+      highlights.delete(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME);
     };
     rangesRef.current = [];
     if (!container || query.length === 0) {
@@ -237,7 +250,7 @@ export function useThreadFindHighlights(input: {
     // Selection changes reuse ranges. Only changed or newly mounted rows
     // need their text walked again; removed rows release their DOM references.
     const cache = new Map<Element, readonly ThreadFindRange[]>();
-    const paint = makeThreadFindHighlightPainter(container);
+    const paint = makeThreadFindHighlightPainter(container, highlights, HighlightConstructor);
     paintRef.current = paint;
     const repaint = () => {
       const rows = new Set(container.querySelectorAll("[data-timeline-row-id]"));
@@ -260,18 +273,19 @@ export function useThreadFindHighlights(input: {
       paint(ranges, selectionRef.current);
     };
     let frame: number | null = null;
-    const observer = new MutationObserver((mutations) => {
+    const observer = new ownerWindow.MutationObserver((mutations) => {
       // Timers and status chrome tick every second; only searchable text and folds matter.
       const relevant = mutations.filter(affectsSearchableText);
       if (relevant.length === 0) return;
       for (const mutation of relevant) {
-        const target =
-          mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        const target = isElementOfAnyWindow(mutation.target)
+          ? mutation.target
+          : mutation.target.parentElement;
         const row = target?.closest("[data-timeline-row-id]");
         if (row) cache.delete(row);
       }
       if (frame !== null) return;
-      frame = requestAnimationFrame(() => {
+      frame = ownerWindow.requestAnimationFrame(() => {
         frame = null;
         repaint();
       });
@@ -294,7 +308,7 @@ export function useThreadFindHighlights(input: {
     repaint();
     return () => {
       observer.disconnect();
-      if (frame !== null) cancelAnimationFrame(frame);
+      if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
       cache.clear();
       paintRef.current = null;
       rangesRef.current = [];
@@ -308,14 +322,18 @@ export function useThreadFindHighlights(input: {
 }
 
 /** Selection changes touch only the old and new match; layout checks run once per DOM scan. */
-function makeThreadFindHighlightPainter(container: HTMLElement) {
+function makeThreadFindHighlightPainter(
+  container: HTMLElement,
+  highlights: NonNullable<typeof CSS.highlights>,
+  HighlightConstructor: typeof Highlight,
+) {
   let previousRanges: readonly ThreadFindRange[] | null = null;
   const rangesByRow = new Map<string, Range[]>();
-  const inactive = new Highlight();
-  const active = new Highlight();
+  const inactive = new HighlightConstructor();
+  const active = new HighlightConstructor();
   let previousActive: Range | null = null;
-  CSS.highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
-  CSS.highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
+  highlights.set(THREAD_FIND_HIGHLIGHT_NAME, inactive);
+  highlights.set(THREAD_FIND_ACTIVE_HIGHLIGHT_NAME, active);
   return (
     ranges: readonly ThreadFindRange[],
     selection: Pick<

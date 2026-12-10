@@ -137,6 +137,13 @@ While the setting is off for a machine, its threads list as normal threads on ev
 
 Threads on a machine with an older server cannot join a group until you update it. Rename and ungroup do not reach archived threads, or older settled threads this device has not loaded.
 
+### Pop out a thread into its own window (beta)
+
+Enable **Thread pop-out windows** in **Settings → General → Labs**, then choose **Pop out into window** from the thread menu. The pop-out shares this app session and its connection to the server.
+
+- Choose **Bring back here** in the main window, or **Return to main window** in the thread menu, to close the pop-out and show the thread here.
+- Closing the pop-out brings the thread back. Closing the main app closes its pop-out windows too.
+
 ### Fold working threads (beta)
 
 Turn on **Settings → General → Working section (beta)** on web and desktop, or **Settings →

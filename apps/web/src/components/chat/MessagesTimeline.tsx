@@ -6,6 +6,7 @@ import { type ThreadFindMatch, type ThreadFindPositionReader } from "./threadFin
 import { readThreadFindPosition } from "./threadFindPosition";
 import { useThreadFindNavigation } from "./useThreadFindNavigation";
 import { WorkLogBlock, WorkLogButton, WorkLogDetails, WorkLogList, WorkLogRow } from "./WorkLog";
+import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { ReadOnlySourcePreview } from "../files/AttachmentFilePreview";
@@ -1438,10 +1439,11 @@ export const MessagesTimeline = memo(function MessagesTimeline({
     let cancelled = false;
     let settleFrame: number | null = null;
     const viewport: HTMLElement | null = list.getScrollableNode();
+    const view = viewport?.ownerDocument.defaultView ?? window;
     const cancelRestoration = () => {
       if (cancelled) return;
       cancelled = true;
-      if (settleFrame !== null) cancelAnimationFrame(settleFrame);
+      if (settleFrame !== null) view.cancelAnimationFrame(settleFrame);
       // Supersede any pending estimated-index scroll before the browser applies the gesture.
       if (viewport) void list.scrollToOffset({ offset: viewport.scrollTop, animated: false });
       setPositionedThreadKey(listIdentityKey);
@@ -1454,7 +1456,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       if (
         ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(event.key) &&
         !(
-          event.target instanceof Element &&
+          isElementOfAnyWindow(event.target) &&
           event.target.closest("input, textarea, [contenteditable=true]")
         )
       )
@@ -1507,24 +1509,24 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         if (Math.abs(element.scrollTop - offset) > 1) {
           stableFrames = 0;
           void list.scrollToOffset({ offset, animated: false }).then(() => {
-            if (!cancelled) settleFrame = requestAnimationFrame(reconcile);
+            if (!cancelled) settleFrame = view.requestAnimationFrame(reconcile);
           });
           return;
         }
         if (++stableFrames >= 2) {
           setPositionedThreadKey(listIdentityKey);
         } else {
-          settleFrame = requestAnimationFrame(reconcile);
+          settleFrame = view.requestAnimationFrame(reconcile);
         }
       };
-      settleFrame = requestAnimationFrame(reconcile);
+      settleFrame = view.requestAnimationFrame(reconcile);
     });
     return () => {
       cancelled = true;
       if (cancelPositionRestoreRef?.current === cancelRestoration) {
         cancelPositionRestoreRef.current = null;
       }
-      if (settleFrame !== null) cancelAnimationFrame(settleFrame);
+      if (settleFrame !== null) view.cancelAnimationFrame(settleFrame);
       viewport?.removeEventListener("wheel", cancelForNavigation);
       viewport?.removeEventListener("touchmove", cancelForNavigation);
       viewport?.removeEventListener("pointerdown", cancelForNavigation);
@@ -1905,13 +1907,19 @@ export const MessagesTimeline = memo(function MessagesTimeline({
       reportContentOverflow();
     };
 
-    const frame = requestAnimationFrame(measure);
+    const view = timelineViewportElement.ownerDocument.defaultView;
+    if (!view) return;
 
-    const observer = new ResizeObserver(measure);
+    const frame = view.requestAnimationFrame(measure);
+
+    if (typeof view.ResizeObserver === "undefined") {
+      return () => view.cancelAnimationFrame(frame);
+    }
+    const observer = new view.ResizeObserver(measure);
     observer.observe(timelineViewportElement);
 
     return () => {
-      cancelAnimationFrame(frame);
+      view.cancelAnimationFrame(frame);
       observer.disconnect();
     };
   }, [timelineViewportElement, rows.length, reportContentOverflow, chatWidth]);
@@ -2133,7 +2141,7 @@ export const MessagesTimeline = memo(function MessagesTimeline({
         (event.key === " " && event.shiftKey);
       if (!isUpKey) return;
       if (
-        event.target instanceof Element &&
+        isElementOfAnyWindow(event.target) &&
         event.target.closest(
           event.key === " "
             ? "input, textarea, [contenteditable=true], button, a[href], select, summary, [role='button'], [role='checkbox'], [role='radio'], [role='switch'], [role='menuitem'], [role='option'], [role='tab']"
@@ -2370,7 +2378,7 @@ function resolveTimelineRowHeight(state: TimelinePositionState, rowIndex: number
 }
 
 function timelineMinimapEventTargetsPreview(target: EventTarget): boolean {
-  return target instanceof Element && target.closest("[data-minimap-preview]") !== null;
+  return isElementOfAnyWindow(target) && target.closest("[data-minimap-preview]") !== null;
 }
 
 function TimelineMinimap({
@@ -3221,11 +3229,12 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   // image never starts importing that image somewhere else.
   const onBodyCopyCapture = (event: React.ClipboardEvent<HTMLDivElement>) => {
     if (resolvedContext.records.length === 0 || !event.clipboardData) return;
-    const selection = window.getSelection();
+    const ownerDocument = event.currentTarget.ownerDocument;
+    const selection = ownerDocument.getSelection();
     if (!selection || selection.isCollapsed) return;
     const copiedMarkdown: string[] = [];
     for (let index = 0; index < selection.rangeCount; index += 1) {
-      const container = document.createElement("div");
+      const container = ownerDocument.createElement("div");
       container.appendChild(selection.getRangeAt(index).cloneContents());
       for (const element of container.querySelectorAll("[data-markdown-copy]")) {
         copiedMarkdown.push(element.getAttribute("data-markdown-copy") ?? "");

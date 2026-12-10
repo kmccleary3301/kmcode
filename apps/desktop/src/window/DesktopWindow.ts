@@ -47,6 +47,7 @@ import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
 import { makeQuitShortcutHandler } from "./QuitHold.ts";
+import { holdBackgroundThrottlingOff } from "./backgroundThrottling.ts";
 
 const TITLEBAR_HEIGHT = 40;
 const DESKTOP_PRODUCT_NAME = resolveProductIdentity(
@@ -171,6 +172,8 @@ export class DesktopWindow extends Context.Service<
     // guest page instead of the app UI. The menu routes here to always target
     // the main window.
     readonly zoomMain: (direction: MainWindowZoomDirection) => Effect.Effect<void>;
+    readonly allowThreadPopout: (name: string) => Effect.Effect<void>;
+    readonly revealThreadPopout: (name: string) => Effect.Effect<void>;
     readonly syncAppearance: Effect.Effect<void>;
   }
 >()("@t3tools/desktop/window/DesktopWindow") {}
@@ -469,6 +472,8 @@ export const make = Effect.gen(function* () {
     ),
     (stop) => Effect.sync(stop),
   );
+  const allowedThreadPopoutNames = new Set<string>();
+  const threadPopouts = new Map<string, Electron.BrowserWindow>();
   let flushMainWindowBounds: Effect.Effect<void> = Effect.void;
 
   const dismissConnectingSplash = Effect.gen(function* () {
@@ -592,6 +597,7 @@ export const make = Effect.gen(function* () {
         webviewTag: true,
       },
     });
+    holdBackgroundThrottlingOff(window.webContents, "startup", true);
 
     yield* rendererHistory.register(window.webContents, { surface: "main" });
     if (environment.platform === "darwin") {
@@ -777,12 +783,56 @@ export const make = Effect.gen(function* () {
       void runPromise(previewManager.prepareWebview(contents));
     });
 
-    window.webContents.setWindowOpenHandler(({ url }) => {
+    const openWebLink = ({ url }: { readonly url: string }) => {
       if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
         void runPromise(electronShell.openExternal(url));
       }
-      return { action: "deny" };
+      return { action: "deny" } as const;
+    };
+    const closeThreadPopouts = () => {
+      allowedThreadPopoutNames.clear();
+      for (const popout of threadPopouts.values()) {
+        if (!popout.isDestroyed()) popout.destroy();
+      }
+    };
+    window.webContents.setWindowOpenHandler((details) => {
+      if (details.url !== "about:blank" || !allowedThreadPopoutNames.delete(details.frameName)) {
+        return openWebLink(details);
+      }
+      return {
+        action: "allow",
+        overrideBrowserWindowOptions: {
+          width: 900,
+          height: 740,
+          minWidth: 840,
+          minHeight: 620,
+          autoHideMenuBar: true,
+          backgroundColor: window.getBackgroundColor(),
+          ...iconOption,
+        },
+      };
     });
+    window.webContents.on("did-create-window", (popout, { frameName }) => {
+      threadPopouts.set(frameName, popout);
+      holdBackgroundThrottlingOff(window.webContents, "thread-popouts", true);
+      popout.webContents.setZoomLevel(window.webContents.getZoomLevel());
+      popout.webContents.setWindowOpenHandler(openWebLink);
+      popout.webContents.on("before-input-event", quitShortcutHandler);
+      popout.webContents.on("will-navigate", (event, url) => {
+        event.preventDefault();
+        if (Option.isSome(ElectronShell.parseSafeExternalUrl(url))) {
+          void runPromise(electronShell.openExternal(url));
+        }
+      });
+      popout.once("closed", () => {
+        threadPopouts.delete(frameName);
+        if (threadPopouts.size === 0 && !window.isDestroyed()) {
+          holdBackgroundThrottlingOff(window.webContents, "thread-popouts", false);
+        }
+      });
+    });
+    // A pop-out is empty once the page that draws it reloads, crashes or closes.
+    window.webContents.on("did-navigate", closeThreadPopouts);
     let allowAppearanceRecoveryDocumentNavigation = false;
     window.webContents.on("will-navigate", (event, url) => {
       if (
@@ -989,6 +1039,7 @@ export const make = Effect.gen(function* () {
       },
     );
     window.webContents.on("render-process-gone", (_event, details) => {
+      closeThreadPopouts();
       const recoverable =
         details.reason === "crashed" ||
         details.reason === "oom" ||
@@ -1045,7 +1096,7 @@ export const make = Effect.gen(function* () {
       // Boot is done; hand the window back to normal hidden-window throttling
       // (see the backgroundThrottling comment on the create options above).
       if (!window.isDestroyed()) {
-        window.webContents.setBackgroundThrottling(true);
+        holdBackgroundThrottlingOff(window.webContents, "startup", false);
       }
       // Reveal the real window, then close the connecting splash (if any) so the
       // two don't overlap and there's no blank gap between them.
@@ -1123,6 +1174,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      closeThreadPopouts();
       clearDevelopmentLoadRetry();
       clearAppearanceStartupTimeout();
       startupReveal.delete(window);
@@ -1325,6 +1377,20 @@ export const make = Effect.gen(function* () {
       // the previewed page along with the app UI. The preview browser keeps its
       // own zoom, so put each guest back where the preview left it.
       yield* previewManager.reapplyZoom();
+      for (const popout of threadPopouts.values()) {
+        if (!popout.isDestroyed()) {
+          popout.webContents.setZoomLevel(webContents.getZoomLevel());
+        }
+      }
+    }),
+    allowThreadPopout: Effect.fn("desktop.window.allowThreadPopout")(function* (name) {
+      yield* Effect.sync(() => {
+        allowedThreadPopoutNames.add(name);
+      });
+    }),
+    revealThreadPopout: Effect.fn("desktop.window.revealThreadPopout")(function* (name) {
+      const popout = threadPopouts.get(name);
+      if (popout && !popout.isDestroyed()) yield* electronWindow.reveal(popout);
     }),
     syncAppearance: syncAppearanceState(appearanceState, false).pipe(
       Effect.withSpan("desktop.window.syncAppearance"),

@@ -414,6 +414,7 @@ import {
   isSameSidebarThreadRef,
   useSidebarPendingFileDropStore,
 } from "../sidebarPendingFileDropStore";
+import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import {
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -899,14 +900,19 @@ const CHAT_VIEW_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set([
   "chat.scrollToBottom",
 ]);
 
+function ownerDocumentForEvent(event: Event): Document {
+  const target = event.target;
+  return isElementOfAnyWindow(target) ? target.ownerDocument : document;
+}
+
 function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
   if (path.length === 0) {
-    return event.target instanceof Element && event.target.closest(selector) !== null;
+    return isElementOfAnyWindow(event.target) && event.target.closest(selector) !== null;
   }
   let lastElement: Element | null = null;
   for (const target of path) {
-    if (!(target instanceof Element)) continue;
+    if (!isElementOfAnyWindow(target)) continue;
     if (target.matches(selector)) return true;
     lastElement = target;
   }
@@ -931,12 +937,13 @@ function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (eventPathContainsSelector(event, '[role="alertdialog"]')) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
-  if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
+  if (ownerDocumentForEvent(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR))
+    return false;
   return true;
 }
 
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
-  const launcherKeys = document
+  const launcherKeys = ownerDocumentForEvent(event)
     .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
@@ -948,7 +955,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 // shortcuts, so leave active option digits alone instead of typing into the composer.
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
-  const rawCount = document
+  const rawCount = ownerDocumentForEvent(event)
     .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
@@ -963,7 +970,7 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     .composedPath()
     .some(
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key),
     );
 }
@@ -1878,6 +1885,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
   } = props;
+  const ownerWindow = useOwnerWindow();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const hasTerminalWriteAccess = useCallback(
@@ -2323,11 +2331,11 @@ export default function ChatView(props: ChatViewProps) {
   }, [draftId, routeThreadKey]);
 
   useEffect(() => {
-    if (!isWorkspaceFileDragActive) return;
+    if (!isWorkspaceFileDragActive || !ownerWindow) return;
     const clearWorkspaceFileDrag = () => setIsWorkspaceFileDragActive(false);
-    window.addEventListener("dragend", clearWorkspaceFileDrag);
-    return () => window.removeEventListener("dragend", clearWorkspaceFileDrag);
-  }, [isWorkspaceFileDragActive]);
+    ownerWindow.addEventListener("dragend", clearWorkspaceFileDrag);
+    return () => ownerWindow.removeEventListener("dragend", clearWorkspaceFileDrag);
+  }, [isWorkspaceFileDragActive, ownerWindow]);
   const [respondingUserInputRequestIds, setRespondingUserInputRequestIds] = useState<
     RuntimeRequestId[]
   >([]);
@@ -7277,30 +7285,35 @@ export default function ChatView(props: ChatViewProps) {
   }, []);
   // Live-follow stays active after send/thread-open until an actual list scroll
   // gesture opts out.
-  const scrollToEnd = useCallback((animated = false) => {
-    cancelPositionRestoreRef.current?.();
-    isAtEndRef.current = true;
-    timelineScrollModeRef.current = "following-end";
-    liveFollowUserScrollGenerationRef.current = anchorUserScrollGenerationRef.current;
-    setTimelineLiveFollowEnabled(true);
-    pendingTimelineAnchorRef.current = null;
-    activeTimelineAnchorIndexRef.current = null;
-    showScrollDebouncer.current.cancel();
-    setShowScrollToBottom(false);
-    setTimelineAnchor(releaseChatTimelineAnchor);
-    // The anchored end space must be gone before the scroll measures, or the
-    // list lands short of the real end (#6519).
-    requestAnimationFrame(() => {
-      if (timelineScrollModeRef.current === "following-end") {
-        void legendListRef.current?.scrollToEnd?.({ animated });
-      }
-    });
-  }, []);
+  const scrollToEnd = useCallback(
+    (animated = false) => {
+      cancelPositionRestoreRef.current?.();
+      isAtEndRef.current = true;
+      timelineScrollModeRef.current = "following-end";
+      liveFollowUserScrollGenerationRef.current = anchorUserScrollGenerationRef.current;
+      setTimelineLiveFollowEnabled(true);
+      pendingTimelineAnchorRef.current = null;
+      activeTimelineAnchorIndexRef.current = null;
+      showScrollDebouncer.current.cancel();
+      setShowScrollToBottom(false);
+      setTimelineAnchor(releaseChatTimelineAnchor);
+      // The anchored end space must be gone before the scroll measures, or the
+      // list lands short of the real end (#6519).
+      ownerWindow?.requestAnimationFrame(() => {
+        if (timelineScrollModeRef.current === "following-end") {
+          void legendListRef.current?.scrollToEnd?.({ animated });
+        }
+      });
+    },
+    [ownerWindow],
+  );
   useEffect(() => {
+    if (!ownerWindow) return;
+    const view = ownerWindow;
     let removeListeners: (() => void) | null = null;
     let frame: number | null = null;
     const attach = (remainingAttempts: number) => {
-      frame = requestAnimationFrame(() => {
+      frame = view.requestAnimationFrame(() => {
         frame = null;
         const scrollNode = legendListRef.current?.getScrollableNode();
         if (!scrollNode) {
@@ -7312,6 +7325,8 @@ export default function ChatView(props: ChatViewProps) {
           }
           return;
         }
+        const scrollDocument = scrollNode.ownerDocument;
+        const eventView = scrollDocument.defaultView ?? view;
         const handleManualNavigation = () => {
           cancelTimelineLiveFollowForUserNavigationRef.current();
         };
@@ -7361,7 +7376,7 @@ export default function ChatView(props: ChatViewProps) {
         };
         const handleSelectionScroll = () => {
           if (!mouseHeld) return;
-          const selection = document.getSelection();
+          const selection = scrollDocument.getSelection();
           if (
             selection !== null &&
             !selection.isCollapsed &&
@@ -7398,10 +7413,10 @@ export default function ChatView(props: ChatViewProps) {
         const handleKeyDown = (event: KeyboardEvent) => {
           const shiftSpace = event.key === " " && event.shiftKey;
           if (
-            !(event.target instanceof Node) ||
+            !isElementOfAnyWindow(event.target) ||
             (!scrollNode.contains(event.target) &&
-              event.target !== document.body &&
-              event.target !== document.documentElement) ||
+              event.target !== scrollDocument.body &&
+              event.target !== scrollDocument.documentElement) ||
             event.defaultPrevented ||
             event.isComposing ||
             event.altKey ||
@@ -7410,7 +7425,7 @@ export default function ChatView(props: ChatViewProps) {
             (event.shiftKey && !shiftSpace) ||
             eventPathContainsSelector(event, TYPE_TO_FOCUS_EDITABLE_SELECTOR) ||
             (event.key === " " && eventPathContainsSelector(event, SPACE_ACTIVATED_SELECTOR)) ||
-            document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
+            scrollDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)
           ) {
             return;
           }
@@ -7454,17 +7469,17 @@ export default function ChatView(props: ChatViewProps) {
         scrollNode.addEventListener("scroll", handleSelectionScroll, {
           passive: true,
         });
-        window.addEventListener("pointerup", releaseMouse, true);
-        window.addEventListener("pointercancel", releaseMouse, true);
-        document.addEventListener("keydown", handleKeyDown);
+        eventView.addEventListener("pointerup", releaseMouse, true);
+        eventView.addEventListener("pointercancel", releaseMouse, true);
+        scrollDocument.addEventListener("keydown", handleKeyDown);
         removeListeners = () => {
           scrollNode.removeEventListener("wheel", handleWheel);
           scrollNode.removeEventListener("touchmove", handleTouchMove);
           scrollNode.removeEventListener("pointerdown", handlePointerDown);
           scrollNode.removeEventListener("scroll", handleSelectionScroll);
-          window.removeEventListener("pointerup", releaseMouse, true);
-          window.removeEventListener("pointercancel", releaseMouse, true);
-          document.removeEventListener("keydown", handleKeyDown);
+          eventView.removeEventListener("pointerup", releaseMouse, true);
+          eventView.removeEventListener("pointercancel", releaseMouse, true);
+          scrollDocument.removeEventListener("keydown", handleKeyDown);
         };
       });
     };
@@ -7472,11 +7487,11 @@ export default function ChatView(props: ChatViewProps) {
 
     return () => {
       if (frame !== null) {
-        cancelAnimationFrame(frame);
+        view.cancelAnimationFrame(frame);
       }
       removeListeners?.();
     };
-  }, [activeThread?.id, isTimelineAtLogicalEnd, timelineRealContentOverflowsViewport]);
+  }, [activeThread?.id, isTimelineAtLogicalEnd, ownerWindow, timelineRealContentOverflowsViewport]);
 
   const onTimelineAnchorReady = useCallback((messageId: MessageId, anchorIndex: number) => {
     if (pendingTimelineAnchorRef.current === messageId) {
@@ -7646,17 +7661,17 @@ export default function ChatView(props: ChatViewProps) {
   }, [activeThreadKey]);
 
   useEffect(() => {
-    if (!activeThread?.id || terminalUiState.terminalOpen) return;
-    const frame = window.requestAnimationFrame(() => {
+    if (!activeThread?.id || terminalUiState.terminalOpen || !ownerWindow) return;
+    const frame = ownerWindow.requestAnimationFrame(() => {
       // Keep focus on a sidebar rename input or the draft project picker trigger.
-      const active = document.activeElement;
+      const active = ownerWindow.document.activeElement;
       if (active?.matches("[data-sidebar-row] input, [data-draft-project-trigger]")) return;
       focusComposer();
     });
     return () => {
-      window.cancelAnimationFrame(frame);
+      ownerWindow.cancelAnimationFrame(frame);
     };
-  }, [activeThread?.id, focusComposer, terminalUiState.terminalOpen]);
+  }, [activeThread?.id, focusComposer, ownerWindow, terminalUiState.terminalOpen]);
 
   // Tabbing back into the app lands focus wherever it last was, often the right panel or the
   // body. Put it in the composer unless something that takes typing already holds it. The
@@ -7664,28 +7679,36 @@ export default function ChatView(props: ChatViewProps) {
   // terminal is a surface and is recognized by the predicate instead. Mobile is left alone so
   // returning to the app does not raise the keyboard.
   useEffect(() => {
-    if (!activeThread?.id || terminalUiState.terminalOpen || isMobileViewport) return;
+    if (!activeThread?.id || terminalUiState.terminalOpen || isMobileViewport || !ownerWindow)
+      return;
     let frame: number | null = null;
     const onWindowFocus = () => {
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
       // The element that held focus receives it again after the window's own event, and the
       // composer ignores that same frame so a restored focus does not lift a scroll-collapsed
       // composer. Wait one more frame so this focus counts as a request to expand it.
-      frame = window.requestAnimationFrame(() => {
-        frame = window.requestAnimationFrame(() => {
+      frame = ownerWindow.requestAnimationFrame(() => {
+        frame = ownerWindow.requestAnimationFrame(() => {
           frame = null;
           // A full-screen app owns the page; refocusing the composer would close it.
-          if (document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
-          if (shouldRefocusComposerOnWindowFocus(document.activeElement)) focusComposer();
+          if (ownerWindow.document.querySelector("[data-mcp-app-fullscreen]") !== null) return;
+          if (shouldRefocusComposerOnWindowFocus(ownerWindow.document.activeElement))
+            focusComposer();
         });
       });
     };
-    window.addEventListener("focus", onWindowFocus);
+    ownerWindow.addEventListener("focus", onWindowFocus);
     return () => {
-      window.removeEventListener("focus", onWindowFocus);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      ownerWindow.removeEventListener("focus", onWindowFocus);
+      if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
     };
-  }, [activeThread?.id, focusComposer, isMobileViewport, terminalUiState.terminalOpen]);
+  }, [
+    activeThread?.id,
+    focusComposer,
+    isMobileViewport,
+    ownerWindow,
+    terminalUiState.terminalOpen,
+  ]);
 
   useEffect(() => {
     if (!activeThread?.id) return;
@@ -7861,9 +7884,10 @@ export default function ChatView(props: ChatViewProps) {
     };
 
     updateHeight();
-    if (typeof ResizeObserver === "undefined") return;
+    const view = composerOverlayElement.ownerDocument.defaultView;
+    if (!view || typeof view.ResizeObserver === "undefined") return;
 
-    const resizeObserver = new ResizeObserver(updateHeight);
+    const resizeObserver = new view.ResizeObserver(updateHeight);
     resizeObserver.observe(composerOverlayElement);
     return () => {
       resizeObserver.disconnect();
@@ -8727,7 +8751,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [activeThreadKey, focusComposer, terminalUiState.terminalOpen]);
 
   const getShortcutContext = useCallback(
-    (eventTarget: EventTarget | null = document.activeElement) => ({
+    (eventTarget: EventTarget | null = (ownerWindow?.document ?? document).activeElement) => ({
       terminalFocus: getTerminalFocusOwner() !== null,
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(),
@@ -8735,7 +8759,9 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
-      composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
+      composerFocus:
+        (ownerWindow?.document ?? document).activeElement?.getAttribute("data-testid") ===
+        "composer-editor",
       composerDraft: promptRef.current.length > 0,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
@@ -8758,6 +8784,7 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen,
       routeKind,
       terminalUiState.terminalOpen,
+      ownerWindow,
     ],
   );
   const timelineSkills = activeProviderStatus
@@ -8770,6 +8797,8 @@ export default function ChatView(props: ChatViewProps) {
   const closeThreadFind = useCallback(() => threadFindControlsRef.current?.close(), []);
 
   useEffect(() => {
+    const eventWindow = ownerWindow ?? window;
+    const eventDocument = eventWindow.document;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
         event.stopPropagation();
@@ -8796,7 +8825,7 @@ export default function ChatView(props: ChatViewProps) {
       };
 
       if (
-        event.target instanceof Element &&
+        isElementOfAnyWindow(event.target) &&
         event.target.closest('[role="alertdialog"]') !== null
       ) {
         const shortcutContext = readShortcutContext();
@@ -8828,12 +8857,9 @@ export default function ChatView(props: ChatViewProps) {
       }
 
       const command = resolveChatShortcutCommand(event, keybindings, scriptKeybindings, {
-        matchCommand:
-          scriptKeybindings.length === 0
-            ? (candidate) => CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate)
-            : (candidate) =>
-                CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate) ||
-                projectScriptIdFromCommand(candidate) !== null,
+        matchCommand: (candidate) =>
+          CHAT_VIEW_SHORTCUT_COMMANDS.has(candidate) ||
+          projectScriptIdFromCommand(candidate) !== null,
         readContext: readShortcutContext,
       });
       if (!command) return;
@@ -8845,7 +8871,7 @@ export default function ChatView(props: ChatViewProps) {
       const isBlockedByOpenLayer = isRightPanelShortcut || command === "terminal.toggle";
       if (
         isBlockedByOpenLayer &&
-        document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
+        eventDocument.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
       )
         return;
       if (command === "chat.find" && isServerThread && serverConfig?.threadFind === true) {
@@ -8862,9 +8888,9 @@ export default function ChatView(props: ChatViewProps) {
           paintOnlyDisplayedTimeline ||
           event.isComposing ||
           event.keyCode === 229 ||
-          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
-          (event.target !== document.body &&
-            event.target !== document.documentElement &&
+          eventDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+          (event.target !== eventDocument.body &&
+            event.target !== eventDocument.documentElement &&
             !eventPathContainsSelector(event, '[data-t3-surface="timeline"]'))
         )
           return;
@@ -9163,7 +9189,7 @@ export default function ChatView(props: ChatViewProps) {
         // Escape dismisses any open layer (media preview, dialogs, narrow right panel sheet) before stopping.
         if (
           event.key === "Escape" &&
-          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+          eventDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
         )
           return;
         // An unavailable command should not shadow contextual shortcuts such as Escape to close a dialog.
@@ -9199,11 +9225,11 @@ export default function ChatView(props: ChatViewProps) {
       closeThreadFind();
       focusComposer();
     };
-    window.addEventListener("keydown", handler, true);
-    window.addEventListener("keydown", dismissFind);
+    eventWindow.addEventListener("keydown", handler, true);
+    eventWindow.addEventListener("keydown", dismissFind);
     return () => {
-      window.removeEventListener("keydown", handler, true);
-      window.removeEventListener("keydown", dismissFind);
+      eventWindow.removeEventListener("keydown", handler, true);
+      eventWindow.removeEventListener("keydown", dismissFind);
     };
   }, [
     activeProject,
@@ -9258,6 +9284,7 @@ export default function ChatView(props: ChatViewProps) {
     envLocked,
     hasMultipleEnvironments,
     logicalProjectEnvironments,
+    ownerWindow,
     onEnvironmentChange,
   ]);
 
@@ -9265,10 +9292,11 @@ export default function ChatView(props: ChatViewProps) {
   // so a paste that follows has no editable target and would be dropped.
   // Route it to the composer like a typed key, which also expands it.
   useEffect(() => {
+    if (!ownerWindow) return;
     const keyHandler = (event: KeyboardEvent) => {
       if (
         shouldRedirectInputToComposer(event) &&
-        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
+        isPasteAsTextShortcut(event, isMacPlatform(ownerWindow.navigator.platform))
       ) {
         pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
       }
@@ -9291,13 +9319,13 @@ export default function ChatView(props: ChatViewProps) {
         event.stopPropagation();
       }
     };
-    window.addEventListener("keydown", keyHandler, true);
-    window.addEventListener("paste", handler, true);
+    ownerWindow.addEventListener("keydown", keyHandler, true);
+    ownerWindow.addEventListener("paste", handler, true);
     return () => {
-      window.removeEventListener("keydown", keyHandler, true);
-      window.removeEventListener("paste", handler, true);
+      ownerWindow.removeEventListener("keydown", keyHandler, true);
+      ownerWindow.removeEventListener("paste", handler, true);
     };
-  }, [activeThreadId, composerRef]);
+  }, [activeThreadId, composerRef, ownerWindow]);
 
   const [pendingRevert, setPendingRevert] = useState<{
     turnCount: number;

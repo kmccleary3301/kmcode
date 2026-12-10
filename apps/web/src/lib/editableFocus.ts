@@ -1,3 +1,4 @@
+import { isElementOfAnyWindow } from "./ownerWindow";
 const EDITABLE_SELECTOR = [
   "input",
   "textarea",
@@ -15,7 +16,7 @@ const EDITABLE_SELECTOR = [
  * to the shadow host, so the host's focused descendant is what is typed into.
  */
 export function isEditableFocused(target: EventTarget | null = document.activeElement): boolean {
-  let element = target instanceof Element ? target : null;
+  let element = isElementOfAnyWindow(target) ? target : null;
   while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
   return element !== null && element.closest(EDITABLE_SELECTOR) !== null;
 }

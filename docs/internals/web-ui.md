@@ -68,3 +68,11 @@ override pinned. Reloading, clearing content, or observing an unrelated run is n
 
 For a browser smoke check, migrate a blank v9 draft holding Opus while its live thread reports Sol:
 the composer must show Sol without clearing storage or changing the agent's model.
+
+## Thread pop-out windows
+
+`ThreadPopoutHost` keeps each pop-out in the main renderer's React tree and portals its chat into a child `about:blank` document. The child shares the main app's state and connections; it is not a second client.
+
+The child has its own `window` and `document`. Use `useOwnerWindow()` for focus, selection, viewport size, and window events. Use `usePortalContainer()` for portal content so menus and dialogs stay with the chat. Use `isElementOfAnyWindow()` when an event can come from a child document; `instanceof Element` only recognizes the main window's elements.
+
+`threadPopoutStore.ts` mirrors styles and appearance into the child document. The desktop main process disables background throttling while pop-outs are open, so they keep rendering when the main window is hidden.

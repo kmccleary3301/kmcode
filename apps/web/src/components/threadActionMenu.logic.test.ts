@@ -98,6 +98,19 @@ describe("buildThreadActionMenuItems", () => {
     const allowed = buildThreadActionMenuItems({ ...baseState, canOperate: true });
     expect(allowed.every((item) => !item.disabled)).toBe(true);
   });
+  it("offers a pop-out action when supported without requiring operate permission", () => {
+    const items = buildThreadActionMenuItems({
+      ...baseState,
+      canOperate: false,
+      canPopout: true,
+    });
+    const popout = items.find((item) => item.id === "popout");
+    expect(popout).toMatchObject({ label: "Pop out into window" });
+    expect(popout?.disabled).toBeUndefined();
+    expect(
+      buildThreadActionMenuItems({ ...baseState, canPopout: false }).map((item) => item.id),
+    ).not.toContain("popout");
+  });
   it.each([
     ["while the thread is running", { isRunning: true }],
     ["before any run has completed", { hasCompletedRun: false }],

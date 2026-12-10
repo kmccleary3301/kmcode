@@ -30,6 +30,7 @@ export type ThreadActionMenuId =
   | "copy-thread-id"
   | "move-workspace"
   | "continue-elsewhere"
+  | "popout"
   | "archive"
   | "delete";
 
@@ -113,6 +114,8 @@ export interface ThreadActionMenuState {
   /** The thread can move to a linked machine and has no move in progress. */
   readonly canContinueElsewhere?: boolean;
   readonly canMoveWorkspace?: boolean;
+  readonly canPopout?: boolean;
+  readonly isPoppedOut?: boolean;
 }
 
 /** Local navigation, read markers, and copying remain available to read-only clients. */
@@ -125,6 +128,7 @@ export function threadActionRequiresOperate(action: ThreadActionMenuId): boolean
     "copy-path",
     "copy-branch",
     "copy-thread-id",
+    "popout",
   ].includes(action);
 }
 
@@ -268,6 +272,16 @@ export function buildThreadActionMenuItems(
             label: "Continue on another machine…",
             icon: "monitor-up",
             disabled: state.isRunning,
+          },
+        ]
+      : []),
+    ...(state.canPopout
+      ? [
+          {
+            id: "popout" as const,
+            label: state.isPoppedOut ? "Return to main window" : "Pop out into window",
+            icon: state.isPoppedOut ? "corner-up-left" : "external-link",
+            separatorBefore: true,
           },
         ]
       : []),

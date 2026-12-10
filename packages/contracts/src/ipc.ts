@@ -1349,6 +1349,10 @@ export interface DesktopBridge {
   resetAppearance: () => Promise<DesktopAppearanceStateSummary>;
   readAppearanceQuarantine?: () => Promise<DesktopAppearanceStateDocument | null>;
   restoreAppearanceQuarantine?: () => Promise<DesktopAppearanceStateSummary>;
+  /** Allows the next named about:blank window to be created as a thread pop-out. */
+  allowThreadPopout?: (name: string) => Promise<void>;
+  /** Raises an existing thread pop-out window by its Electron frame name. */
+  revealThreadPopout?: (name: string) => Promise<void>;
   showContextMenu: <T extends string>(
     items: readonly ContextMenuItem<T>[],
     position?: { x: number; y: number },

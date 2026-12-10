@@ -57,6 +57,13 @@ import { useClientSettings } from "./useSettings";
 import { useThreadActions } from "./useThreadActions";
 import { openThreadHandoffDialog, readCanMoveThreads } from "../state/threadHandoff";
 import { openThreadWorkspaceDialog, readCanMoveThreadWorkspace } from "../state/threadWorkspace";
+import {
+  closeThreadPopout,
+  openThreadPopout,
+  threadPopoutsSupported,
+  useThreadPopout,
+} from "../threadPopoutStore";
+import { buildThreadRouteParams } from "../threadRoutes";
 
 function failureToast(title: string, error: unknown) {
   toastManager.add(
@@ -119,6 +126,8 @@ export function useThreadActionMenu(input: {
   const confirmThreadDelete = useClientSettings((s) => s.confirmThreadDelete);
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
+  const popout = useThreadPopout(threadRef);
   const { copyToClipboard: copyPathToClipboard } = useCopyToClipboard<{ path: string }>({
     onCopy: ({ path }) => {
       toastManager.add({ type: "success", title: "Path copied", description: path });
@@ -176,6 +185,8 @@ export function useThreadActionMenu(input: {
         readCanMoveThreadWorkspace(threadRef.environmentId),
       canContinueElsewhere:
         threadCanStartHandoff(thread.handoff) && readCanMoveThreads(threadRef.environmentId),
+      canPopout: threadPopoutsSupported && threadPopoutWindowsEnabled,
+      isPoppedOut: popout !== undefined,
     });
     const run = async (action: ThreadActionMenuId) => {
       const api = readLocalApi();
@@ -295,6 +306,21 @@ export function useThreadActionMenu(input: {
         case "continue-elsewhere":
           openThreadHandoffDialog(threadRef);
           return;
+        case "popout":
+          if (popout) {
+            closeThreadPopout(threadRef);
+            void router.navigate({
+              to: "/$environmentId/$threadId",
+              params: buildThreadRouteParams(threadRef),
+            });
+          } else {
+            try {
+              await openThreadPopout(threadRef);
+            } catch (error) {
+              failureToast("Could not open thread window", error);
+            }
+          }
+          return;
         case "copy-path": {
           const workspacePath = thread.worktreePath ?? projectCwd;
           if (!workspacePath) {
@@ -393,6 +419,8 @@ export function useThreadActionMenu(input: {
     unsettleThread,
     unsnoozeThread,
     updateThreadMetadata,
+    popout,
+    threadPopoutWindowsEnabled,
   ]);
 
   const openMenu = useCallback(

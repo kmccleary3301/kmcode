@@ -3,6 +3,11 @@ import type { ConfirmDialogOptions, ContextMenuItem, LocalApi } from "@t3tools/c
 import { requestConfirmDialog } from "./confirmDialog";
 import { dismissContextMenu, showContextMenuFallback } from "./contextMenuFallback";
 import { readBrowserClientSettings, writeBrowserClientSettings } from "./clientPersistenceStorage";
+import { focusedThreadPopoutWindow } from "./threadPopoutStore";
+
+function currentDesktopBridge() {
+  return focusedThreadPopoutWindow()?.desktopBridge ?? window.desktopBridge;
+}
 
 let cachedApi: LocalApi | undefined;
 
@@ -10,35 +15,32 @@ function createBrowserLocalApi(): LocalApi {
   return {
     dialogs: {
       pickFolder: async (options) => {
-        if (!window.desktopBridge) return null;
-        return window.desktopBridge.pickFolder(options);
+        const bridge = currentDesktopBridge();
+        if (!bridge) return null;
+        return bridge.pickFolder(options);
       },
       confirm: async (message, options?: ConfirmDialogOptions) => {
-        return requestConfirmDialog(message, options) ?? false;
+        const ownerWindow = focusedThreadPopoutWindow() ?? window;
+        return requestConfirmDialog(message, options, ownerWindow) ?? false;
       },
     },
     shell: {
       openExternal: async (url) => {
-        if (window.desktopBridge) {
-          const opened = await window.desktopBridge.openExternal(url);
-          if (!opened) {
-            throw new Error("Unable to open link.");
-          }
+        const bridge = currentDesktopBridge();
+        if (bridge) {
+          const opened = await bridge.openExternal(url);
+          if (!opened) throw new Error("Unable to open link.");
           return;
         }
-
         window.open(url, "_blank", "noopener,noreferrer");
       },
-      // Only the desktop shell can reach the OS; the web build (and older
-      // desktop shells that predate this method) have nothing to open.
       openSystemSettings: async (pane) => {
-        if (!window.desktopBridge?.openSystemSettings) {
+        const bridge = currentDesktopBridge();
+        if (!bridge?.openSystemSettings) {
           throw new Error("Unable to open System Settings.");
         }
-        const opened = await window.desktopBridge.openSystemSettings(pane);
-        if (!opened) {
-          throw new Error("Unable to open System Settings.");
-        }
+        const opened = await bridge.openSystemSettings(pane);
+        if (!opened) throw new Error("Unable to open System Settings.");
       },
     },
     contextMenu: {
@@ -46,31 +48,23 @@ function createBrowserLocalApi(): LocalApi {
         items: readonly ContextMenuItem<T>[],
         position?: { x: number; y: number },
       ): Promise<T | null> => {
-        if (window.desktopBridge) {
-          return window.desktopBridge.showContextMenu(items, position) as Promise<T | null>;
-        }
+        const bridge = currentDesktopBridge();
+        if (bridge) return bridge.showContextMenu(items, position);
         return showContextMenuFallback(items, position);
       },
-      // A native desktop menu blocks keyboard input and closes on outside
-      // interaction, so nothing to do there; the DOM fallback needs an explicit
-      // dismiss when the state behind it goes away.
       close: async () => {
-        if (!window.desktopBridge) {
-          dismissContextMenu();
-        }
+        if (!currentDesktopBridge()) dismissContextMenu();
       },
     },
     persistence: {
       getClientSettings: async () => {
-        if (window.desktopBridge) {
-          return window.desktopBridge.getClientSettings();
-        }
+        const bridge = currentDesktopBridge();
+        if (bridge) return bridge.getClientSettings();
         return readBrowserClientSettings();
       },
       setClientSettings: async (settings) => {
-        if (window.desktopBridge) {
-          return window.desktopBridge.setClientSettings(settings);
-        }
+        const bridge = currentDesktopBridge();
+        if (bridge) return bridge.setClientSettings(settings);
         writeBrowserClientSettings(settings);
       },
     },

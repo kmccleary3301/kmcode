@@ -977,6 +977,7 @@ function summaryActionPriority(action: ToolGroupAction | T3McpToolSummaryAction)
     case "thread-send":
     case "thread-broadcast":
     case "thread-interrupt":
+    case "background-wait":
     case "schedule-create":
     case "schedule-update":
     case "schedule-delete":

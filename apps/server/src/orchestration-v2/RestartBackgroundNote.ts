@@ -78,7 +78,16 @@ export function cancelledRosterTaskWork(task: OrchestrationV2PendingBackgroundTa
         description === undefined ? task.taskId : `${description} (id ${task.taskId})`,
       ) ?? "background task",
     id: task.taskId,
+    ...(task.awaited === true ? ({ awaited: true } satisfies Pick<Work, "awaited">) : {}),
   };
+}
+
+/**
+ * A shell or monitor wakes the run only when the agent said it waits on it.
+ * Subagents and other background tasks hold it by default.
+ */
+export function isAwaitedWork(work: Pick<Work, "kind" | "awaited">): boolean {
+  return work.awaited === true || (work.kind !== "shell" && work.kind !== "monitor");
 }
 
 const MAX_NOTE_ENTRIES = 10;
@@ -102,9 +111,9 @@ type ProviderTurnState = Pick<
 >;
 
 /**
- * A run whose turn had settled before the restart cancelled its background
- * work. Continuing it prompts the provider with the note. A run cut mid-turn
- * instead resumes that turn, which Codex does natively without a prompt.
+ * A run whose turn settled before the restart cancelled background work the agent waits on.
+ * Continuing it prompts the provider with the note. A run cut mid-turn instead resumes that
+ * turn, which Codex does natively without a prompt.
  */
 export function isRestartNoteSource(
   source: Pick<OrchestrationV2Run, "status" | "activeAttemptId" | "restartCancelledBackgroundWork">,
@@ -116,7 +125,7 @@ export function isRestartNoteSource(
     (source.status === "completed" ||
       source.status === "waiting" ||
       source.status === "cancelled") &&
-    (source.restartCancelledBackgroundWork?.length ?? 0) > 0 &&
+    (source.restartCancelledBackgroundWork ?? []).some(isAwaitedWork) &&
     !providerTurns.some(
       (turn) => turn.runAttemptId === source.activeAttemptId && turn.status === "cancelled",
     )

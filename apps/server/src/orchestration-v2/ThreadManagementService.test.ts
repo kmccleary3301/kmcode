@@ -9,6 +9,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
+  OrchestrationV2AppThread,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -30,6 +31,7 @@ import * as Stream from "effect/Stream";
 import * as Ref from "effect/Ref";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
+import * as Schema from "effect/Schema";
 
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -369,6 +371,114 @@ it.effect("passes a linked environment sender into the dispatched message comman
       type: "message.dispatch",
       linkedSender,
     });
+  }),
+);
+
+it.effect("marks only provider-matched background tasks as awaited", () =>
+  Effect.gen(function* () {
+    const projectId = ProjectId.make("project:thread-management-background-wait");
+    const threadId = ThreadId.make("thread:thread-management-background-wait");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const providerSessionId = ProviderSessionId.make("provider-session:background-wait");
+    const providerThreadId = ProviderThreadId.make("provider-thread:background-wait");
+    const driver = ProviderDriverKind.make("codex");
+    const now = yield* DateTime.now;
+    const appThread = yield* Schema.decodeUnknownEffect(OrchestrationV2AppThread)({
+      createdBy: "user",
+      creationSource: "web",
+      id: threadId,
+      projectId,
+      title: "Background wait",
+      providerInstanceId,
+      modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThreadId,
+      lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+      deletedAt: null,
+    });
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: providerThreadId,
+      appThreadId: threadId,
+      providerSessionId,
+      providerInstanceId,
+      driver,
+      ownerNodeId: null,
+      nativeThreadRef: null,
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const calls: Array<{ readonly taskIds: ReadonlyArray<string>; readonly awaited: boolean }> = [];
+    const session: ProviderAdapterV2SessionRuntime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId,
+      providerSession: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "ready",
+        cwd: "/tmp",
+        model: "test-model",
+        capabilities: CodexProviderCapabilitiesV2,
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+      events: Stream.empty,
+      ensureThread: () => Effect.die("unused ensureThread"),
+      resumeThread: () => Effect.die("unused resumeThread"),
+      startTurn: () => Effect.die("unused startTurn"),
+      steerTurn: () => Effect.die("unused steerTurn"),
+      interruptTurn: () => Effect.die("unused interruptTurn"),
+      respondToRuntimeRequest: () => Effect.die("unused respondToRuntimeRequest"),
+      readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+      rollbackThread: () => Effect.die("unused rollbackThread"),
+      forkThread: () => Effect.die("unused forkThread"),
+      awaitBackgroundTasks: (input) =>
+        Effect.sync(() => {
+          calls.push({ taskIds: input.taskIds, awaited: input.awaited });
+          return { matched: input.taskIds.filter((taskId) => taskId === "tests") };
+        }),
+    };
+    const projection = {
+      thread: appThread,
+      providerThreads: [providerThread],
+    } as unknown as OrchestrationV2ThreadProjection;
+    const dependencies = Layer.mergeAll(
+      Layer.mock(Orchestrator.OrchestratorV2)({
+        getThreadRecords: () => Effect.succeed(projection),
+      }),
+      layerManagementDependencies({
+        getSession: () => Effect.succeed(Option.some(session)),
+      }),
+    );
+    const service = yield* ThreadManagementService.ThreadManagementService.pipe(
+      Effect.provide(ThreadManagementService.layer.pipe(Layer.provide(dependencies))),
+    );
+
+    const result = yield* service.awaitBackgroundTasks({
+      threadId,
+      taskIds: ["tests", "finished"],
+      awaited: true,
+    });
+    expect(result).toEqual({ matched: ["tests"], unmatched: ["finished"] });
+    expect(calls).toEqual([{ taskIds: ["tests", "finished"], awaited: true }]);
   }),
 );
 

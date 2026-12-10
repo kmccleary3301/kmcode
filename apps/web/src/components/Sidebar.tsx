@@ -18,7 +18,6 @@ import { discardComposerDraft } from "../lib/discardComposerDraft";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
 import { resolveThreadCurrentPullRequestLink } from "@t3tools/shared/threadPullRequests";
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { useAtomValue } from "@effect/atom-react";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import * as Schema from "effect/Schema";
@@ -1410,11 +1409,7 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: {
         }
       : status === "waiting"
         ? {
-            // Monitoring is calm presence: background work that will wake the
-            // agent, without suggesting active progress.
-            label: backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
-              ? "Monitoring"
-              : "Waiting",
+            label: "Waiting",
             icon: "waiting" as const,
             glyph: "…",
             className: "text-muted-foreground",

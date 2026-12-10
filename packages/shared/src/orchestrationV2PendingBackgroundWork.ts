@@ -77,24 +77,25 @@ export function turnItemUpdateCanEndBackgroundWork(
 
 /**
  * Whether background work left behind by a completed root run holds back its
- * completion alert (desktop/web notification and the mobile push). Commands,
- * such as dev servers and other long-lived shells, do not: the agent is done
- * and may leave them running for hours. Subagents and monitors do, because
- * they wake the agent and it continues (#13625). Work the adapter cannot name,
- * including kinds this build does not know, holds as the conservative choice.
+ * completion alert (desktop/web notification and the mobile push). Commands
+ * and monitors hold only when the agent explicitly marks them awaited; a
+ * dev server or watcher may remain running long after the agent is done.
+ * Subagents and unknown work keep their existing conservative behavior.
  */
 export function backgroundWorkHoldsCompletion(
-  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind">>,
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "kind" | "awaited">>,
 ): boolean {
-  return tasks.some((task) => backgroundWorkKindHoldsCompletion(task.kind));
+  return tasks.some(
+    (task) => task.awaited === true || backgroundWorkKindHoldsCompletion(task.kind),
+  );
 }
 
 function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind"]): boolean {
   switch (kind) {
     case "command":
+    case "monitor":
       return false;
     case "subagent":
-    case "monitor":
     case "background_task":
       return true;
   }
@@ -334,8 +335,9 @@ function pullRequestWatchTasks(
           {
             taskId: `pull-request-watch:${threadPullRequestKeyOf(link)}`,
             description: `Watching pull request #${link.number}`,
-            kind: "monitor" as const,
-          },
+            kind: "monitor",
+            awaited: true,
+          } satisfies PendingBackgroundWorkTask,
         ],
   );
 }

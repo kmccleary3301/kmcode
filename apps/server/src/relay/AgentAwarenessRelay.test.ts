@@ -217,6 +217,7 @@ const makeTestRelay = Effect.fnUntraced(function* (
     settleAfterRun: unused,
     settleThread: unused,
     stopWorkflow: unused,
+    awaitBackgroundTasks: unused,
     forceStopThread: unused,
     findAppOwnedTaskThreadId: unused,
     awaitActiveSteerDelivery: unused,
@@ -396,6 +397,31 @@ describe("AgentAwarenessRelay", () => {
       yield* relay.publishThread(THREAD_ID);
       assert.equal(publications.length, 2);
       assert.equal(publications[1]?.state?.threadTitle, "Renamed thread");
+    }),
+  );
+
+  it.effect("keeps settled work until its awaited monitor finishes", () =>
+    Effect.gen(function* () {
+      const { relay, currentShell, publications } = yield* makeTestRelay();
+      yield* relay.publishThread(THREAD_ID);
+      yield* Ref.set(currentShell, shell({ status: "completed", settledOverride: "settled" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[1]?.state?.phase, "completed");
+
+      yield* Ref.set(
+        currentShell,
+        shell({
+          status: "completed",
+          settledOverride: "settled",
+          pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        }),
+      );
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[2]?.state?.phase, "running");
+
+      yield* Ref.set(currentShell, shell({ status: "completed", settledOverride: "settled" }));
+      yield* relay.publishThread(THREAD_ID);
+      assert.equal(publications[3]?.state?.phase, "completed");
     }),
   );
 

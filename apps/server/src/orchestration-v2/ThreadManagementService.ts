@@ -318,6 +318,25 @@ export class ThreadManagementProviderInstanceDisabledError extends Schema.Tagged
     return `Provider instance "${this.instanceId}" is disabled for project ${this.projectId}.`;
   }
 }
+export class ThreadManagementBackgroundWaitError extends Schema.TaggedError<ThreadManagementBackgroundWaitError>()(
+  "ThreadManagementBackgroundWaitError",
+  {
+    threadId: ThreadId,
+    reason: Schema.Literals(["unsupported", "unavailable", "failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unsupported":
+        return "This provider cannot mark background work as awaited.";
+      case "unavailable":
+        return "This thread has no live provider session.";
+      case "failed":
+        return "Failed to update the awaited background work.";
+    }
+  }
+}
 
 export const ThreadManagementError = Schema.Union([
   ThreadManagementThreadNotFoundError,
@@ -437,6 +456,14 @@ export interface ThreadManagementServiceShape {
   readonly stopWorkflow: (
     input: OrchestrationV2StopWorkflowInput,
   ) => Effect.Effect<void, OrchestrationV2StopWorkflowError>;
+  readonly awaitBackgroundTasks: (input: {
+    readonly threadId: ThreadId;
+    readonly taskIds: ReadonlyArray<string>;
+    readonly awaited: boolean;
+  }) => Effect.Effect<
+    { readonly matched: ReadonlyArray<string>; readonly unmatched: ReadonlyArray<string> },
+    ThreadManagementBackgroundWaitError
+  >;
   readonly forceStopThread: (
     input: OrchestrationV2ForceStopThreadInput,
   ) => Effect.Effect<OrchestrationV2ForceStopThreadResult, OrchestrationV2ForceStopThreadError>;
@@ -1547,6 +1574,58 @@ const make = Effect.gen(function* () {
       );
     }).pipe((effect) => threadDispatch.withLock(input.threadId, effect));
 
+  const awaitBackgroundTasks: ThreadManagementServiceShape["awaitBackgroundTasks"] = (input) =>
+    Effect.gen(function* () {
+      const unavailable = (cause?: unknown) =>
+        new ThreadManagementBackgroundWaitError({
+          threadId: input.threadId,
+          reason: "unavailable",
+          ...(cause === undefined ? {} : { cause }),
+        });
+      const records = yield* orchestrator
+        .getThreadRecords(input.threadId, ["providerThreads"])
+        .pipe(Effect.mapError(unavailable));
+      const providerThread = records.providerThreads.find(
+        (candidate) =>
+          candidate.id === records.thread.activeProviderThreadId &&
+          candidate.appThreadId === input.threadId,
+      );
+      if (records.thread.deletedAt !== null || providerThread?.providerSessionId == null) {
+        return yield* unavailable();
+      }
+      const runtime = yield* sessions
+        .get(providerThread.providerSessionId)
+        .pipe(Effect.mapError(unavailable));
+      if (Option.isNone(runtime)) {
+        return yield* unavailable();
+      }
+      if (runtime.value.awaitBackgroundTasks === undefined) {
+        return yield* new ThreadManagementBackgroundWaitError({
+          threadId: input.threadId,
+          reason: "unsupported",
+        });
+      }
+      const { matched } = yield* runtime.value
+        .awaitBackgroundTasks({
+          providerThread,
+          taskIds: input.taskIds,
+          awaited: input.awaited,
+        })
+        .pipe(
+          Effect.timeout("15 seconds"),
+          Effect.mapError(
+            (cause) =>
+              new ThreadManagementBackgroundWaitError({
+                threadId: input.threadId,
+                reason: "failed",
+                cause,
+              }),
+          ),
+        );
+      const matchedIds = new Set(matched);
+      return { matched, unmatched: input.taskIds.filter((taskId) => !matchedIds.has(taskId)) };
+    }).pipe((effect) => threadDispatch.withLock(input.threadId, effect));
+
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = (input) =>
     Effect.gen(function* () {
       const visitedThreads = new Set<ThreadId>([input.threadId]);
@@ -1736,6 +1815,7 @@ const make = Effect.gen(function* () {
     settleThread,
     interruptThread,
     stopWorkflow,
+    awaitBackgroundTasks,
     forceStopThread,
     stopDelegatedTasks,
     getThreadEventSequence: orchestrator.getThreadEventSequence,

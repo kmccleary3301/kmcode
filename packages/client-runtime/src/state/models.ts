@@ -238,9 +238,9 @@ function terminalRunStatus(status: OrchestrationV2RunStatus): boolean {
 
 // Park runtime at idle when the post-settlement background roster holds the
 // run's completion, so #4415 waiting-presentation Waiting (session.idle) can
-// consume CTM runtime. Only work that wakes the agent holds it: commands it
-// left running, such as a dev server, present the run's own status (#14872).
-// An explicit background-job wait keeps its turn active; otherwise a
+// consume CTM runtime. Only work the agent waits on holds it: unmarked commands
+// and monitors, such as a dev server or watchdog, present the run's own status
+// (#14872). An explicit background-job wait keeps its turn active; otherwise a
 // completion-holding roster parks the thread at idle.
 // latestRun keeps the latest run's status for history presentation.
 // A failed latest run outranks the roster, so the failure stays visible.

@@ -4051,7 +4051,9 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
               occurredAt: now,
               payload: {
                 runId: original.id,
-                restartCancelledBackgroundWork: [{ kind: "shell", label: "sleep 25" }],
+                restartCancelledBackgroundWork: [
+                  { kind: "shell", label: "sleep 25", awaited: true },
+                ],
               },
             },
           ],

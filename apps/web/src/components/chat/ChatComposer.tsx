@@ -112,12 +112,10 @@ import {
   makeComposerMentionDragHandlers,
 } from "./composerMentionDrag";
 import { serializeComposerImages } from "./composerImagePersistence";
-import {
-  composerFloatingLayerProps,
-  useComposerMenuProps,
-  isInsideCollapsedComposerControls,
-  isInsideRestingComposerControlScope,
-} from "./composerEventScope";
+import { composerFloatingLayerProps } from "./composerEventScope";
+import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
+import { usePortalContainer } from "../ui/portal-container";
+import { useComposerHandleContext } from "../../composerHandleContext";
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
@@ -536,6 +534,8 @@ function useComposerRestingTransition(
       const element = elementRef.current;
       const surface = element?.querySelector<HTMLElement>('[data-chat-composer-surface="true"]');
       if (!element || !surface) return;
+      const view = element.ownerDocument.defaultView;
+      if (!view) return;
 
       const nextIsCollapsed = isCollapsedRef.current;
 
@@ -582,7 +582,7 @@ function useComposerRestingTransition(
           : null;
       const interruptedDuration = interruptedAnimation?.effect?.getComputedTiming().duration;
       if (transitionCleanupTimeoutRef.current !== null) {
-        window.clearTimeout(transitionCleanupTimeoutRef.current);
+        view.clearTimeout(transitionCleanupTimeoutRef.current);
         transitionCleanupTimeoutRef.current = null;
       }
       interruptedAnimation?.cancel();
@@ -858,7 +858,7 @@ function useComposerRestingTransition(
         const finishTransition = (cancelAnimations: boolean) => {
           if (animationRef.current !== animation) return;
           if (transitionCleanupTimeoutRef.current !== null) {
-            window.clearTimeout(transitionCleanupTimeoutRef.current);
+            view.clearTimeout(transitionCleanupTimeoutRef.current);
             transitionCleanupTimeoutRef.current = null;
           }
           if (cancelAnimations) {
@@ -882,7 +882,7 @@ function useComposerRestingTransition(
         // A suspended document timeline can leave `finished` pending while
         // these measurement styles remain active. Wall-clock cleanup makes
         // the natural layout the eventual source of truth in that case.
-        transitionCleanupTimeoutRef.current = window.setTimeout(
+        transitionCleanupTimeoutRef.current = view.setTimeout(
           () => finishTransition(true),
           duration + COMPOSER_RESTING_TRANSITION_CLEANUP_BUFFER_MS,
         );
@@ -943,10 +943,12 @@ function useComposerRestingTransition(
 
   useLayoutEffect(() => {
     const element = elementRef.current;
-    if (!element || typeof ResizeObserver === "undefined") return;
+    if (!element) return;
+    const view = element.ownerDocument.defaultView;
+    if (!view || typeof view.ResizeObserver === "undefined") return;
 
     const body = element.querySelector<HTMLElement>('[data-chat-composer-body="true"]');
-    const observer = new ResizeObserver((entries) => {
+    const observer = new view.ResizeObserver((entries) => {
       if (animationRef.current) {
         if (body && entries.some((entry) => entry.target === body)) {
           transitionToCurrentGeometry(false);
@@ -995,7 +997,9 @@ function useComposerRestingTransition(
     hasCompletedInitialLayoutRef.current = true;
     return () => {
       if (transitionCleanupTimeoutRef.current !== null) {
-        window.clearTimeout(transitionCleanupTimeoutRef.current);
+        elementRef.current?.ownerDocument.defaultView?.clearTimeout(
+          transitionCleanupTimeoutRef.current,
+        );
         transitionCleanupTimeoutRef.current = null;
       }
       animationRef.current?.cancel();
@@ -1020,13 +1024,70 @@ function composerCommandMenuPositionsEqual(
     a.bottom === b.bottom && a.left === b.left && a.maxHeight === b.maxHeight && a.width === b.width
   );
 }
+const COMPOSER_FLOATING_LAYER_SELECTOR = [
+  '[data-composer-drawer-layer="true"]',
+  '[data-chat-composer-floating-layer="true"]',
+].join(",");
+
+function isInsideComposerFloatingLayer(target: EventTarget | null): boolean {
+  return isElementOfAnyWindow(target) && target.closest(COMPOSER_FLOATING_LAYER_SELECTOR) !== null;
+}
+
+function isInsideCollapsedComposerControls(target: EventTarget | null): boolean {
+  return (
+    isElementOfAnyWindow(target) &&
+    target.closest('[data-chat-composer-collapsed-controls="true"]') !== null
+  );
+}
+
+function isInsideRestingComposerControlScope(target: EventTarget | null): boolean {
+  return (
+    isElementOfAnyWindow(target) &&
+    (target.closest('[data-chat-composer-resting-controls="true"]') !== null ||
+      target.closest('[data-chat-composer-resting-images="true"]') !== null ||
+      target.closest("[data-composer-context-control]") !== null ||
+      isInsideComposerFloatingLayer(target))
+  );
+}
+
+function isKeyboardEventFromAnyWindow(event: Event): event is KeyboardEvent {
+  return Object.prototype.toString.call(event) === "[object KeyboardEvent]";
+}
+function useComposerMenuProps() {
+  const composerRef = useComposerHandleContext();
+  const ownerWindow = useOwnerWindow();
+
+  return {
+    ...composerFloatingLayerProps,
+    finalFocus: composerRef
+      ? () => {
+          const activeElement = ownerWindow?.document.activeElement ?? null;
+          if (
+            ownerWindow &&
+            activeElement !== ownerWindow.document.body &&
+            !isInsideComposerFloatingLayer(activeElement)
+          ) {
+            return false;
+          }
+          composerRef.current?.focusAtEnd();
+          return false;
+        }
+      : undefined,
+  };
+}
 
 function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children: ReactNode }) {
   const [position, setPosition] = useState<ComposerCommandMenuPosition | null>(null);
+  const portalContainer = usePortalContainer();
 
   useLayoutEffect(() => {
     const anchor = props.anchor;
     if (!anchor) {
+      setPosition(null);
+      return;
+    }
+    const view = anchor.ownerDocument.defaultView;
+    if (!view) {
       setPosition(null);
       return;
     }
@@ -1038,9 +1099,9 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
       );
       const rect = (mainSurface ?? form ?? anchor).getBoundingClientRect();
       const rootFontSizePx =
-        Number.parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16;
+        Number.parseFloat(view.getComputedStyle(view.document.documentElement).fontSize) || 16;
       const drawerInsetRem = Number.parseFloat(
-        window.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
+        view.getComputedStyle(form ?? anchor).getPropertyValue("--chat-composer-drawer-inset"),
       );
       const drawerInset = drawerInsetRem * rootFontSizePx;
       // One extra pixel prevents fractional layout coordinates from exposing
@@ -1048,7 +1109,7 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
       // Mirrors --chat-composer-attachment-overlap: calc(1rem + 1px).
       const composerOverlap = rootFontSizePx + 1;
       const next = {
-        bottom: window.innerHeight - rect.top - composerOverlap,
+        bottom: view.innerHeight - rect.top - composerOverlap,
         left: rect.left + drawerInset,
         maxHeight: Math.max(96, rect.top - 24 + composerOverlap),
         width: Math.max(0, rect.width - drawerInset * 2),
@@ -1059,11 +1120,11 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
     };
 
     updatePosition();
-    window.addEventListener("resize", updatePosition);
-    window.addEventListener("scroll", updatePosition, true);
+    view.addEventListener("resize", updatePosition);
+    view.addEventListener("scroll", updatePosition, true);
 
     const observer =
-      typeof ResizeObserver === "undefined" ? null : new ResizeObserver(updatePosition);
+      typeof view.ResizeObserver === "undefined" ? null : new view.ResizeObserver(updatePosition);
     if (observer) {
       // The composer is centered and capped at a max width, so opening a side
       // panel slides it sideways without ever resizing it. Watching the anchor
@@ -1077,12 +1138,12 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
 
     return () => {
       observer?.disconnect();
-      window.removeEventListener("resize", updatePosition);
-      window.removeEventListener("scroll", updatePosition, true);
+      view.removeEventListener("resize", updatePosition);
+      view.removeEventListener("scroll", updatePosition, true);
     };
   }, [props.anchor]);
 
-  if (!position) return null;
+  if (!position || !portalContainer) return null;
 
   return createPortal(
     <div
@@ -1097,7 +1158,7 @@ function ComposerCommandMenuLayer(props: { anchor: HTMLElement | null; children:
     >
       {props.children}
     </div>,
-    document.body,
+    portalContainer,
   );
 }
 import { Button } from "../ui/button";
@@ -1204,7 +1265,8 @@ function useRestingComposerControlsLayout(host: HTMLDivElement | null, useContro
 
     const measurement = measureRestingComposerControls(controls);
     if (!measurement) return;
-    const style = getComputedStyle(currentHost);
+    const style = currentHost.ownerDocument.defaultView?.getComputedStyle(currentHost);
+    if (!style) return;
     const hostWidth =
       currentHost.clientWidth -
       (Number.parseFloat(style.paddingInlineStart) || 0) -
@@ -1228,7 +1290,9 @@ function useRestingComposerControlsLayout(host: HTMLDivElement | null, useContro
   useEffect(() => {
     const currentHost = useControlsAsHost ? controls : host;
     if (!currentHost || !controls) return;
-    const observer = new ResizeObserver(measure);
+    const view = currentHost.ownerDocument.defaultView;
+    if (!view || typeof view.ResizeObserver === "undefined") return;
+    const observer = new view.ResizeObserver(measure);
     const observeControls = () => {
       observer.disconnect();
       observer.observe(currentHost);
@@ -1241,13 +1305,14 @@ function useRestingComposerControlsLayout(host: HTMLDivElement | null, useContro
       measure();
     };
     observeControls();
-    const mutations = new MutationObserver(observeControls);
+    const mutations = new view.MutationObserver(observeControls);
     mutations.observe(controls, { childList: true, subtree: true, characterData: true });
-    document.fonts.addEventListener("loadingdone", measure);
+    const fonts = currentHost.ownerDocument.fonts;
+    fonts.addEventListener("loadingdone", measure);
     return () => {
       observer.disconnect();
       mutations.disconnect();
-      document.fonts.removeEventListener("loadingdone", measure);
+      fonts.removeEventListener("loadingdone", measure);
     };
   }, [host, controls, useControlsAsHost, measure]);
 
@@ -1773,6 +1838,8 @@ export interface ChatComposerProps {
 // --------------------------------------------------------------------------
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
+  const ownerWindow = useOwnerWindow();
+  const ownerDocument = ownerWindow?.document ?? null;
   const {
     composerDraftTarget,
     environmentId,
@@ -2645,17 +2712,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   isRevertingCheckpointRef.current = isRevertingCheckpoint;
 
   useEffect(() => {
+    const composerWindow = composerFormRef.current?.ownerDocument.defaultView ?? ownerWindow;
+    if (!composerWindow) return;
     const armPasteAsTextShortcut = () => {
       // Electron can deliver its native menu action just before the paste
       // event, while browsers normally deliver keydown first. A short deadline
       // bridges both event paths without leaving later pastes in bypass mode.
       pasteAsTextShortcutUntilRef.current = Date.now() + 1_000;
     };
-    const onKeyDown = (event: KeyboardEvent) => {
+    const onKeyDown = (event: Event) => {
       if (
-        event.target instanceof Node &&
+        isKeyboardEventFromAnyWindow(event) &&
+        isElementOfAnyWindow(event.target) &&
         composerFormRef.current?.contains(event.target) &&
-        isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
+        isPasteAsTextShortcut(event, isMacPlatform(composerWindow.navigator.platform))
       ) {
         armPasteAsTextShortcut();
       }
@@ -2664,28 +2734,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       pasteAsTextShortcutUntilRef.current = 0;
     };
     const onDesktopPasteAsText = () => {
-      const activeElement = document.activeElement;
+      const activeElement = composerWindow.document.activeElement;
       const blocksPasteToFocus =
-        activeElement instanceof Element &&
+        isElementOfAnyWindow(activeElement) &&
         activeElement.closest(
           'input, textarea, select, button, a[href], summary, [contenteditable="true"], [contenteditable="plaintext-only"], [role="textbox"], [role="button"], [role="menuitem"], [role="option"]',
         ) !== null;
       if (
-        (activeElement instanceof Node && composerFormRef.current?.contains(activeElement)) ||
+        (isElementOfAnyWindow(activeElement) && composerFormRef.current?.contains(activeElement)) ||
         !blocksPasteToFocus
       ) {
         armPasteAsTextShortcut();
       }
     };
-    window.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-    window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", onBlur);
+    composerWindow.addEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
+    composerWindow.addEventListener("keydown", onKeyDown, true);
+    composerWindow.addEventListener("blur", onBlur);
     return () => {
-      window.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
-      window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", onBlur);
+      composerWindow.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
+      composerWindow.removeEventListener("keydown", onKeyDown, true);
+      composerWindow.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [ownerWindow]);
 
   // ------------------------------------------------------------------
   // Derived: composer send state
@@ -3773,8 +3843,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const initialCompactness = measureFooterCompactness();
     setIsComposerPrimaryActionsCompact(initialCompactness.primaryActionsCompact);
     setIsComposerFooterCompact(initialCompactness.footerCompact);
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() => {
+    const view = composerForm.ownerDocument.defaultView;
+    if (!view || typeof view.ResizeObserver === "undefined") return;
+    const observer = new view.ResizeObserver(() => {
       const nextCompactness = measureFooterCompactness();
       setIsComposerPrimaryActionsCompact((previous) =>
         previous === nextCompactness.primaryActionsCompact
@@ -4457,15 +4528,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const blurMobileComposerAfterSend = useCallback(() => {
     if (!isMobileViewport) return;
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      ownerWindow?.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
-    const activeElement = document.activeElement;
-    if (activeElement instanceof HTMLElement) {
+    const activeElement = ownerDocument?.activeElement;
+    if (
+      activeElement != null &&
+      isElementOfAnyWindow(activeElement) &&
+      "blur" in activeElement &&
+      typeof activeElement.blur === "function"
+    ) {
       activeElement.blur();
     }
     setIsComposerFocused(false);
-  }, [isMobileViewport, setIsComposerFocused]);
+  }, [isMobileViewport, ownerDocument, ownerWindow, setIsComposerFocused]);
 
   const shouldBlurMobileComposerOnSubmit = useCallback(() => {
     if (!isMobileViewport) return false;
@@ -4638,27 +4714,28 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     phase,
   ]);
   const expandMobileComposer = useCallback(() => {
+    if (!ownerWindow) return;
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      ownerWindow.cancelAnimationFrame(composerBlurFrameRef.current);
       composerBlurFrameRef.current = null;
     }
     if (mobileComposerExpandFrameRef.current !== null) {
-      window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+      ownerWindow.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
     }
     if (mobileComposerExpandReleaseFrameRef.current !== null) {
-      window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+      ownerWindow.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
     }
     mobileComposerExpandInFlightRef.current = true;
     setIsComposerFocused(true);
-    mobileComposerExpandFrameRef.current = window.requestAnimationFrame(() => {
+    mobileComposerExpandFrameRef.current = ownerWindow.requestAnimationFrame(() => {
       mobileComposerExpandFrameRef.current = null;
       composerEditorRef.current?.focusAtEnd();
-      mobileComposerExpandReleaseFrameRef.current = window.requestAnimationFrame(() => {
+      mobileComposerExpandReleaseFrameRef.current = ownerWindow.requestAnimationFrame(() => {
         mobileComposerExpandReleaseFrameRef.current = null;
         mobileComposerExpandInFlightRef.current = false;
       });
     });
-  }, [setIsComposerFocused]);
+  }, [ownerWindow, setIsComposerFocused]);
 
   // ------------------------------------------------------------------
   // Prompt history (ArrowUp / ArrowDown)
@@ -5621,36 +5698,36 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // it. That focus arrives after the window's own event, so a window focus
   // marks the frame in which it should be ignored by the form's capture.
   useEffect(() => {
-    if (!isComposerScrollCollapsed) return;
+    if (!isComposerScrollCollapsed || !ownerWindow) return;
     let frame: number | null = null;
     const onWindowFocus = () => {
       windowRefocusInFlightRef.current = true;
-      if (frame !== null) window.cancelAnimationFrame(frame);
-      frame = window.requestAnimationFrame(() => {
+      if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
+      frame = ownerWindow.requestAnimationFrame(() => {
         frame = null;
         windowRefocusInFlightRef.current = false;
       });
     };
-    window.addEventListener("focus", onWindowFocus);
+    ownerWindow.addEventListener("focus", onWindowFocus);
     return () => {
-      window.removeEventListener("focus", onWindowFocus);
-      if (frame !== null) window.cancelAnimationFrame(frame);
+      ownerWindow.removeEventListener("focus", onWindowFocus);
+      if (frame !== null) ownerWindow.cancelAnimationFrame(frame);
       windowRefocusInFlightRef.current = false;
     };
-  }, [isComposerScrollCollapsed]);
+  }, [isComposerScrollCollapsed, ownerWindow]);
 
   useEffect(() => {
-    if (!canTrackComposerScrollGesture) return;
+    if (!canTrackComposerScrollGesture || !ownerWindow || !ownerDocument) return;
 
     const finishScrollGesture = () => {
       if (composerScrollCollapseTimeoutRef.current !== null) {
-        window.clearTimeout(composerScrollCollapseTimeoutRef.current);
+        ownerWindow.clearTimeout(composerScrollCollapseTimeoutRef.current);
       }
       composerScrollCollapseTimeoutRef.current = null;
       resetComposerScrollGesture(composerScrollGestureRef.current);
     };
     const handleTimelineWheel = (event: WheelEvent) => {
-      if (event.ctrlKey || !(event.target instanceof Element)) {
+      if (event.ctrlKey || !isElementOfAnyWindow(event.target)) {
         return;
       }
 
@@ -5664,9 +5741,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return;
 
       if (composerScrollCollapseTimeoutRef.current !== null) {
-        window.clearTimeout(composerScrollCollapseTimeoutRef.current);
+        ownerWindow.clearTimeout(composerScrollCollapseTimeoutRef.current);
       }
-      composerScrollCollapseTimeoutRef.current = window.setTimeout(
+      composerScrollCollapseTimeoutRef.current = ownerWindow.setTimeout(
         finishScrollGesture,
         COMPOSER_SCROLL_GESTURE_RESET_MS,
       );
@@ -5684,7 +5761,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             ? scrollNode.clientHeight
             : 1);
       const shouldCollapse = recordComposerScrollGestureEvent(composerScrollGestureRef.current, {
-        now: window.performance.now(),
+        now: ownerWindow.performance.now(),
         deltaPx,
         collapseThresholdPx: COMPOSER_SCROLL_COLLAPSE_THRESHOLD_PX,
         collapseEligible: targetsTimeline && composerScrollCollapseEligibleRef.current,
@@ -5698,9 +5775,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       setIsComposerScrollCollapsed(true);
     };
 
-    document.addEventListener("wheel", handleTimelineWheel, { capture: true, passive: true });
+    ownerDocument.addEventListener("wheel", handleTimelineWheel, { capture: true, passive: true });
     return () => {
-      document.removeEventListener("wheel", handleTimelineWheel, true);
+      ownerDocument.removeEventListener("wheel", handleTimelineWheel, true);
       finishScrollGesture();
     };
   }, [
@@ -5708,6 +5785,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     canTrackComposerScrollGesture,
     getTimelineScrollableNode,
     isTimelineAtLogicalEnd,
+    ownerDocument,
+    ownerWindow,
     setIsComposerScrollCollapsed,
   ]);
 
@@ -5947,6 +6026,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }, [prompt]);
 
   useEffect(() => {
+    if (!ownerWindow) return;
     const handler = (event: globalThis.KeyboardEvent) => {
       const command = resolveShortcutCommand(event, keybindings, {
         matchCommand: (candidate) => candidate === "composer.stash",
@@ -5973,12 +6053,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       void stashCurrentPrompt();
     };
-    window.addEventListener("keydown", handler, true);
-    return () => window.removeEventListener("keydown", handler, true);
+    ownerWindow.addEventListener("keydown", handler, true);
+    return () => ownerWindow.removeEventListener("keydown", handler, true);
   }, [
     activePendingProgress,
     isComposerModelPickerOpen,
     keybindings,
+    ownerWindow,
     pendingUserInputs.length,
     projectSelectionRequired,
     stashCurrentPrompt,
@@ -6602,22 +6683,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (!dataTransferHasComposerMention(event.dataTransfer.types)) return;
     event.stopPropagation();
     const nextTarget = event.relatedTarget;
-    if (nextTarget instanceof Node && event.currentTarget.contains(nextTarget)) return;
+    if (isElementOfAnyWindow(nextTarget) && event.currentTarget.contains(nextTarget)) return;
     setIsDragOverComposer(false);
   };
 
   // A cancelled drag (Escape) can end without a dragleave on the hovered
   // target, which would leave the drop highlight stuck. dragend always fires
-  // on the in-page drag source and bubbles to window, so it is the reset of
+  // on the in-page drag source and bubbles to the owning window, so it is the reset of
   // last resort while the highlight is up.
   useEffect(() => {
-    if (!isDragOverComposer) return;
+    if (!isDragOverComposer || !ownerWindow) return;
     const onWindowDragEnd = () => {
       setIsDragOverComposer(false);
     };
-    window.addEventListener("dragend", onWindowDragEnd);
-    return () => window.removeEventListener("dragend", onWindowDragEnd);
-  }, [isDragOverComposer]);
+    ownerWindow.addEventListener("dragend", onWindowDragEnd);
+    return () => ownerWindow.removeEventListener("dragend", onWindowDragEnd);
+  }, [isDragOverComposer, ownerWindow]);
   const handleInterruptPrimaryAction = useCallback(() => {
     void onInterrupt();
   }, [onInterrupt]);
@@ -6627,32 +6708,37 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   // The phone composer collapses when the editor loses focus. Desktop only
   // rests on a timeline scroll, so losing focus there changes nothing.
   const scheduleComposerCollapseCheck = useCallback(() => {
-    if (!isMobileViewport || mobileComposerExpandInFlightRef.current) {
+    if (
+      !isMobileViewport ||
+      mobileComposerExpandInFlightRef.current ||
+      !ownerWindow ||
+      !ownerDocument
+    ) {
       return;
     }
     if (composerBlurFrameRef.current !== null) {
-      window.cancelAnimationFrame(composerBlurFrameRef.current);
+      ownerWindow.cancelAnimationFrame(composerBlurFrameRef.current);
     }
-    composerBlurFrameRef.current = window.requestAnimationFrame(() => {
+    composerBlurFrameRef.current = ownerWindow.requestAnimationFrame(() => {
       composerBlurFrameRef.current = null;
       if (mobileComposerExpandInFlightRef.current) {
         return;
       }
       const composerSurface = composerSurfaceRef.current;
       const composerForm = composerFormRef.current;
-      const activeElement = document.activeElement;
+      const activeElement = ownerDocument.activeElement;
       if (isInsideRestingComposerControlScope(activeElement)) {
         return;
       }
       if (
-        activeElement instanceof Element &&
+        isElementOfAnyWindow(activeElement) &&
         activeElement.closest("[data-composer-status-popup]")
       ) {
         return;
       }
 
       if (
-        activeElement instanceof Node &&
+        isElementOfAnyWindow(activeElement) &&
         ((composerSurface && composerSurface.contains(activeElement)) ||
           (composerForm && composerForm.contains(activeElement)))
       ) {
@@ -6660,21 +6746,21 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       setIsComposerFocused(false);
     });
-  }, [isMobileViewport, setIsComposerFocused]);
+  }, [isMobileViewport, ownerDocument, ownerWindow, setIsComposerFocused]);
 
   useEffect(() => {
     return () => {
       if (composerBlurFrameRef.current !== null) {
-        window.cancelAnimationFrame(composerBlurFrameRef.current);
+        ownerWindow?.cancelAnimationFrame(composerBlurFrameRef.current);
       }
       if (mobileComposerExpandFrameRef.current !== null) {
-        window.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
+        ownerWindow?.cancelAnimationFrame(mobileComposerExpandFrameRef.current);
       }
       if (mobileComposerExpandReleaseFrameRef.current !== null) {
-        window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
+        ownerWindow?.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
       }
     };
-  }, []);
+  }, [ownerWindow]);
 
   // ------------------------------------------------------------------
   // Imperative handle
@@ -7124,7 +7210,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const target = event.target;
         if (isInsideRestingComposerControlScope(target)) return;
         if (isInsideCollapsedComposerControls(target)) return;
-        if (!(target instanceof Element)) return;
+        if (!isElementOfAnyWindow(target)) return;
         const isInteractive = Boolean(
           target.closest('button, a, input, select, [role="button"], [role="menuitem"]'),
         );
@@ -7143,7 +7229,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onFocusCapture={(event) => {
         const activeElement = event.target;
         if (
-          activeElement instanceof Element &&
+          isElementOfAnyWindow(activeElement) &&
           activeElement.closest("[data-composer-status-bumps]")
         ) {
           return;
@@ -7161,14 +7247,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           setIsComposerScrollCollapsed(false);
         }
         if (composerBlurFrameRef.current !== null) {
-          window.cancelAnimationFrame(composerBlurFrameRef.current);
+          ownerWindow?.cancelAnimationFrame(composerBlurFrameRef.current);
           composerBlurFrameRef.current = null;
         }
         setIsComposerFocused(true);
       }}
       onBlurCapture={(event) => {
         if (
-          event.target instanceof Element &&
+          isElementOfAnyWindow(event.target) &&
           event.target.closest('[data-testid="composer-editor"]')
         ) {
           pendingPromptHistoryRef.current = null;

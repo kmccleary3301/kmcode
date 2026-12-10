@@ -56,6 +56,14 @@ function clipboardOwnerWindow(): Window | null {
   return focusedThreadPopoutWindow() ?? (typeof window === "undefined" ? null : window);
 }
 
+function isBlobConstructor(value: unknown): value is typeof Blob {
+  return typeof value === "function";
+}
+
+function isClipboardItemConstructor(value: unknown): value is typeof ClipboardItem {
+  return typeof value === "function";
+}
+
 /** Copy fallback for remote web pages served over plain HTTP. */
 function writeTextWithExecCommand(
   ownerWindow: Window,
@@ -143,20 +151,21 @@ export async function writeTextToClipboard(
   try {
     // Custom flavors need ClipboardItem; when it is missing or refuses the type, plain text
     // still lands so the copy never silently fails.
-    const ClipboardItemConstructor = (
-      ownerWindow as Window & {
-        ClipboardItem?: typeof ClipboardItem;
-      }
-    ).ClipboardItem;
-    if (extraFlavors && ClipboardItemConstructor && clipboard.write) {
+    const clipboardItemValue: unknown = Reflect.get(ownerWindow, "ClipboardItem");
+    const blobValue: unknown = Reflect.get(ownerWindow, "Blob");
+    const ClipboardItemConstructor = isClipboardItemConstructor(clipboardItemValue)
+      ? clipboardItemValue
+      : null;
+    const BlobConstructor = isBlobConstructor(blobValue) ? blobValue : null;
+    if (extraFlavors && ClipboardItemConstructor && BlobConstructor && clipboard.write) {
       try {
         await clipboard.write([
           new ClipboardItemConstructor({
-            "text/plain": new ownerWindow.Blob([value], { type: "text/plain" }),
+            "text/plain": new BlobConstructor([value], { type: "text/plain" }),
             ...Object.fromEntries(
               Object.entries(extraFlavors).map(([type, data]) => [
                 type,
-                new ownerWindow.Blob([data], { type }),
+                new BlobConstructor([data], { type }),
               ]),
             ),
           }),
@@ -169,8 +178,8 @@ export async function writeTextToClipboard(
           try {
             await clipboard.write([
               new ClipboardItemConstructor({
-                "text/plain": new ownerWindow.Blob([value], { type: "text/plain" }),
-                "text/html": new ownerWindow.Blob([html], { type: "text/html" }),
+                "text/plain": new BlobConstructor([value], { type: "text/plain" }),
+                "text/html": new BlobConstructor([html], { type: "text/html" }),
               }),
             ]);
             return true;

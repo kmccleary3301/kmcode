@@ -1152,16 +1152,16 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
 
-        assert.equal(fakeWindow.setBackgroundThrottling.mock.calls.length, 0);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false]]);
         const readyToShow = fakeWindow.windowListeners.get("ready-to-show");
         const startupReady = fakeWindow.webContentsListeners.get("ipc-message");
         if (!readyToShow || !startupReady) {
           return yield* Effect.die("window startup listeners were not registered");
         }
         readyToShow();
-        assert.equal(fakeWindow.setBackgroundThrottling.mock.calls.length, 0);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false]]);
         startupReady({}, APPEARANCE_STARTUP_READY_CHANNEL);
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1187,10 +1187,10 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("window startup listeners were not registered");
         }
         readyToShow();
-        assert.equal(fakeWindow.setBackgroundThrottling.mock.calls.length, 0);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false]]);
         startup({}, APPEARANCE_STARTUP_FAILED_CHANNEL);
         yield* Effect.yieldNow;
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1224,12 +1224,12 @@ describe("DesktopWindow", () => {
         startup({}, APPEARANCE_STARTUP_FAILED_CHANNEL);
         startup({}, APPEARANCE_STARTUP_READY_CHANNEL);
         yield* Effect.yieldNow;
-        assert.equal(fakeWindow.setBackgroundThrottling.mock.calls.length, 0);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false]]);
 
         finishRecovery?.();
         yield* Effect.promise(() => recovery);
         yield* Effect.yieldNow;
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1265,7 +1265,7 @@ describe("DesktopWindow", () => {
           return yield* Effect.die("standalone recovery navigation did not start");
         }
         assert.match(recoveryUrl, /^data:text\/html;charset=utf-8,/u);
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1296,10 +1296,10 @@ describe("DesktopWindow", () => {
         yield* TestClock.adjust(500);
         yield* Effect.yieldNow;
         readyToShow();
-        assert.equal(fakeWindow.setBackgroundThrottling.mock.calls.length, 0);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false]]);
 
         startup({}, APPEARANCE_STARTUP_READY_CHANNEL);
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
       }).pipe(Effect.provide(layer));
     }),
   );
@@ -1361,7 +1361,7 @@ describe("DesktopWindow", () => {
 
         didFailLoad({}, -3, "ERR_ABORTED", "t3code-dev://app/", true);
         yield* Effect.yieldNow;
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
         assert.deepEqual(revealedWindows, [fakeWindow.window]);
       }).pipe(Effect.provide(layer));
     }),
@@ -1389,7 +1389,7 @@ describe("DesktopWindow", () => {
 
         yield* TestClock.adjust(30_000);
         yield* Effect.yieldNow;
-        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[true]]);
+        assert.deepEqual(fakeWindow.setBackgroundThrottling.mock.calls, [[false], [true]]);
         assert.deepEqual(revealedWindows, [fakeWindow.window]);
       }).pipe(Effect.provide(layer));
     }),

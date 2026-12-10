@@ -111,6 +111,7 @@ import { ComposerCodeBlockNodeView } from "./chat/ComposerCodeBlockNodeView";
 import { composerCodeBlockHighlight } from "./composerCodeBlockHighlight";
 import { importPastedComposerText } from "./composerInlineTokenPaste";
 import { didComposerSelectionChangeVisibly } from "./composerSelection";
+import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 
 export interface ComposerPromptEditorHandle {
@@ -231,8 +232,8 @@ const SURROUND_CLOSE: Record<string, string> = {
   _: "_",
 };
 
-function resolvedThemeFromDocument(): "light" | "dark" {
-  return document.documentElement.classList.contains("dark") ? "dark" : "light";
+function resolvedThemeFromDocument(ownerDocument: Document): "light" | "dark" {
+  return ownerDocument.documentElement.classList.contains("dark") ? "dark" : "light";
 }
 
 // ── Inline atom nodes (chips) ─────────────────────────────────────────────
@@ -267,7 +268,7 @@ const ComposerMentionExtension = Node.create({
   },
 });
 
-function ComposerMentionNodeView({ node }: NodeViewProps) {
+function ComposerMentionNodeView({ node, editor }: NodeViewProps) {
   const actions = use(ComposerContextActionsContext);
   const path = (node.attrs.path as string) ?? "";
   const chip = (
@@ -283,7 +284,7 @@ function ComposerMentionNodeView({ node }: NodeViewProps) {
       <FileTagChipContent
         path={path}
         label={fileBasename(path).normalize("NFC")}
-        theme={resolvedThemeFromDocument()}
+        theme={resolvedThemeFromDocument(editor.view.dom.ownerDocument)}
       />
     </ContextChip>
   );
@@ -451,8 +452,8 @@ function ComposerCitationNodeView({ node, editor, getPos }: NodeViewProps) {
           event.altKey ||
           event.metaKey ||
           event.ctrlKey ||
-          !(event.target instanceof HTMLElement) ||
-          event.target.dataset.citationCommentTrigger === undefined
+          !isElementOfAnyWindow(event.target) ||
+          event.target.getAttribute("data-citation-comment-trigger") === null
         ) {
           return;
         }
@@ -762,12 +763,19 @@ function decorationsForSelection(state: EditorState): DecorationSet {
     if (!active) continue;
     for (const { at, side: baseSide, text } of range.markers) {
       const side = selection.empty && at === selection.from ? baseSide + caretSide : baseSide;
-      const marker = document.createElement("span");
-      marker.className = "composer-rich-marker";
-      marker.textContent = text;
-      marker.setAttribute("aria-hidden", "true");
+      const key = `marker-${at}-${side}-${text}`;
       decorations.push(
-        Decoration.widget(at, marker, { side, key: `marker-${at}-${side}-${marker.textContent}` }),
+        Decoration.widget(
+          at,
+          (view) => {
+            const marker = view.dom.ownerDocument.createElement("span");
+            marker.className = "composer-rich-marker";
+            marker.textContent = text;
+            marker.setAttribute("aria-hidden", "true");
+            return marker;
+          },
+          { side, key },
+        ),
       );
     }
   }
@@ -847,6 +855,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
   // The setting toggles styling, not the engine: both modes are Tiptap.
   // Plain mode disables the mark extensions, so markers stay literal text.
   const richText = richTextEnabled ?? false;
+  const ownerWindow = useOwnerWindow();
 
   const onChangeRef = useRef(onChange);
   const onVisibleSelectionChangeRef = useRef(onVisibleSelectionChange);
@@ -1079,7 +1088,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
                     // its icon or label would reach ProseMirror and move the
                     // selection; keep every header event away from the editor.
                     stopEvent: ({ event }) =>
-                      event.target instanceof Element &&
+                      isElementOfAnyWindow(event.target) &&
                       event.target.closest(".chat-markdown-codeblock-header") !== null,
                   });
                 },
@@ -1093,7 +1102,9 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
               composerCodeBlockHighlight({
                 resolveTheme: () =>
                   resolveDiffThemeName(
-                    document.documentElement.classList.contains("dark") ? "dark" : "light",
+                    ownerWindow?.document.documentElement.classList.contains("dark")
+                      ? "dark"
+                      : "light",
                   ),
               }),
               ...ComposerBlockExtensions.map((extension) =>
@@ -1158,15 +1169,17 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
           },
         },
         handleKeyDown: (view, event) => {
+          const editorDocument = view.dom.ownerDocument;
+          const editorWindow = editorDocument.defaultView ?? ownerWindow;
           if (
-            isMacPlatform(navigator.platform) &&
+            isMacPlatform(editorWindow?.navigator.platform ?? "") &&
             (event.key === "Home" || event.key === "End") &&
             !event.altKey &&
             !event.metaKey &&
             !event.ctrlKey &&
             !event.isComposing
           ) {
-            const selection = window.getSelection();
+            const selection = editorDocument.getSelection();
             if (
               selection?.anchorNode &&
               view.dom.contains(selection.anchorNode) &&
@@ -1247,10 +1260,9 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
             const citation = $citationEnd.nodeBefore;
             if (citation?.type.name === "composer-citation") {
               const chip = view.nodeDOM($citationEnd.pos - citation.nodeSize);
-              const commentButton =
-                chip instanceof HTMLElement
-                  ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
-                  : null;
+              const commentButton = isElementOfAnyWindow(chip)
+                ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
+                : null;
               if (commentButton) {
                 event.preventDefault();
                 event.stopPropagation();
@@ -1265,7 +1277,12 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
           }
           // Enter on a focused task checkbox must not send the prompt (or
           // split anything): Space toggles it, Enter does nothing.
-          if (event.key === "Enter" && event.target instanceof HTMLInputElement) {
+          if (
+            event.key === "Enter" &&
+            editorWindow &&
+            isElementOfAnyWindow(event.target) &&
+            event.target.matches("input")
+          ) {
             event.preventDefault();
             return true;
           }
@@ -1317,7 +1334,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
           if (event.key === "Enter") {
             // On Android and iOS ProseMirror replays Enter as a made-up event whose `code` is
             // always "Enter". Restore the real keydown's code: empty for a software keyboard.
-            if (!(event instanceof KeyboardEvent)) {
+            if (Object.prototype.toString.call(event) !== "[object KeyboardEvent]") {
               Object.assign(event, { code: lastKeydownCodeRef.current });
             }
             const instance = editorHolder.current;
@@ -1589,7 +1606,9 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
     };
     setIsEmpty(value.length === 0);
     const rootElement = editor.view.dom;
-    const isFocused = Boolean(rootElement && document.activeElement === rootElement);
+    const isFocused = Boolean(
+      rootElement && rootElement.ownerDocument.activeElement === rootElement,
+    );
     if (!initialSelection && previousSnapshot.value === value && !isFocused) return;
 
     isApplyingControlledUpdateRef.current = true;
@@ -1768,7 +1787,7 @@ function ComposerPromptEditorTiptapInner(props: ComposerPromptEditorProps) {
           return false;
         }
         const rootElement = editor?.view.dom;
-        const selection = window.getSelection();
+        const selection = rootElement?.ownerDocument.getSelection() ?? null;
         if (
           !rootElement ||
           !selection ||
@@ -1937,41 +1956,43 @@ function caretLineRect(range: Range, edge: "start" | "end"): DOMRect | null {
   if (collapsedRect) return collapsedRect;
 
   const container = range.startContainer;
+  const ownerDocument = container.ownerDocument;
+  if (!ownerDocument) return null;
   // TEXT_NODE without importing the DOM lib's Node (shadowed by Tiptap's).
   if (container.nodeType === 3) {
-    const textNode = container as Text;
-    if (textNode.data.length === 0) return null;
+    const text = container.textContent ?? "";
+    if (text.length === 0) return null;
     const probeStart = Math.max(
       0,
-      Math.min(
-        edge === "start" ? range.startOffset : range.startOffset - 1,
-        textNode.data.length - 1,
-      ),
+      Math.min(edge === "start" ? range.startOffset : range.startOffset - 1, text.length - 1),
     );
-    const probeRange = document.createRange();
-    probeRange.setStart(textNode, probeStart);
-    probeRange.setEnd(textNode, probeStart + 1);
+    const probeRange = ownerDocument.createRange();
+    probeRange.setStart(container, probeStart);
+    probeRange.setEnd(container, probeStart + 1);
     const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);
     if (probeRect) return probeRect;
     const boundingRect = probeRange.getBoundingClientRect();
     return boundingRect.height > 0 ? boundingRect : null;
   }
 
-  if (!(container instanceof HTMLElement)) return null;
+  if (!isElementOfAnyWindow(container)) return null;
   const neighbour =
     container.childNodes[Math.max(0, range.startOffset - 1)] ??
     container.childNodes[range.startOffset];
-  if (neighbour instanceof HTMLElement) {
+  if (neighbour && isElementOfAnyWindow(neighbour)) {
     const neighbourRect = neighbour.getBoundingClientRect();
     if (neighbourRect.height > 0) return neighbourRect;
-  } else if (neighbour instanceof Text && neighbour.data.length > 0) {
-    const isBeforeCaret = neighbour === container.childNodes[range.startOffset - 1];
-    const probeStart = isBeforeCaret ? neighbour.data.length - 1 : 0;
-    const probeRange = document.createRange();
-    probeRange.setStart(neighbour, probeStart);
-    probeRange.setEnd(neighbour, probeStart + 1);
-    const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);
-    if (probeRect) return probeRect;
+  } else if (neighbour?.nodeType === 3) {
+    const text = neighbour.textContent ?? "";
+    if (text.length > 0) {
+      const isBeforeCaret = neighbour === container.childNodes[range.startOffset - 1];
+      const probeStart = isBeforeCaret ? text.length - 1 : 0;
+      const probeRange = ownerDocument.createRange();
+      probeRange.setStart(neighbour, probeStart);
+      probeRange.setEnd(neighbour, probeStart + 1);
+      const probeRect = Array.from(probeRange.getClientRects()).find((rect) => rect.height > 0);
+      if (probeRect) return probeRect;
+    }
   }
   const containerRect = container.getBoundingClientRect();
   return containerRect.height > 0 ? containerRect : null;

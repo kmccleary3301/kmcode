@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { runtimeModeConfig, runtimeModeOptions as runtimeModes } from "./runtimeModeConfig";
@@ -264,9 +265,12 @@ import {
   threadContextRecord,
   threadContextReference,
 } from "~/lib/composerContextRecords";
-import { matchComposerThreadItems } from "@t3tools/client-runtime/composerThreadItems";
+import {
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t3tools/client-runtime/composerThreadItems";
 import { THREAD_CONTEXT_DROP_EVENT, threadContextDropTargetProps } from "./threadContextDrag";
-import { readThreadShell, useThreadShells } from "~/state/entities";
+import { readThreadShell, useProjects, useThreadShells } from "~/state/entities";
 import { requestConfirmDialog } from "~/confirmDialog";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type { ComposerContextClipboardFragment, ComposerContextRecord } from "@t3tools/contracts";
@@ -2745,6 +2749,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isPathTrigger = composerTriggerKind === "path";
   // Thread shells only feed `@` thread matches, so skip shell updates otherwise.
   const environmentThreadShells = useThreadShells(isPathTrigger);
+  const projects = useProjects();
+  const composerServerConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const scratchWorkspaceRoot = composerServerConfig?.scratchWorkspaceRoot ?? null;
   const workspaceEntries = useComposerPathSearch({
     environmentId,
     cwd: isPathTrigger ? gitCwd : null,
@@ -2836,6 +2843,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           excludeThreadId: activeThreadId,
           query: composerTrigger.query,
         }),
+        ...matchComposerProjectItems({
+          projects,
+          environmentId,
+          scratchWorkspaceRoot,
+          query: composerTrigger.query,
+        }).map((item): ComposerCommandItem => ({
+          ...item,
+          pathKind: "directory",
+        })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
@@ -3008,6 +3024,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentId,
     environmentThreadShells,
     exactPullRequest,
+    projects,
+    scratchWorkspaceRoot,
     planModeUiEnabled,
     pullRequestLookup.data,
     pullRequestProjectId,

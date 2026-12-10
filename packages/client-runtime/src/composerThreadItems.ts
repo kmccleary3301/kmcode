@@ -1,8 +1,49 @@
+import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
+import { isScratchProject } from "./state/projects.ts";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 
 const COMPOSER_THREAD_RESULT_LIMIT = 5;
 
-import type { EnvironmentThreadShell } from "./state/models.ts";
+import type { EnvironmentProject, EnvironmentThreadShell } from "./state/models.ts";
+
+export type ComposerProjectCandidate = Pick<
+  EnvironmentProject,
+  "id" | "environmentId" | "title" | "workspaceRoot"
+>;
+
+interface ComposerProjectItem {
+  readonly id: string;
+  readonly type: "path";
+  readonly path: string;
+  readonly label: string;
+  readonly description: string;
+}
+
+export function matchComposerProjectItems(input: {
+  projects: ReadonlyArray<ComposerProjectCandidate>;
+  environmentId: EnvironmentId;
+  scratchWorkspaceRoot: string | null | undefined;
+  query: string;
+}): ComposerProjectItem[] {
+  const query = foldSearchQuery(input.query);
+  if (query.length === 0) return [];
+  return input.projects
+    .filter(
+      (project) =>
+        project.environmentId === input.environmentId &&
+        !isScratchProject(project, input.scratchWorkspaceRoot) &&
+        (foldSearchQuery(project.title).includes(query) ||
+          foldSearchQuery(project.workspaceRoot).includes(query)),
+    )
+    .slice(0, 5)
+    .map((project) => ({
+      id: `project:${project.environmentId}:${project.id}`,
+      type: "path",
+      path: project.workspaceRoot,
+      label: project.title,
+      description: project.workspaceRoot,
+    }));
+}
 
 export interface ComposerThreadCandidate {
   readonly environmentId: EnvironmentId;

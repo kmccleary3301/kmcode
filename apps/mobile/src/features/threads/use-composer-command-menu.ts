@@ -5,10 +5,15 @@ import type {
   ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
-import { matchComposerThreadItems } from "@t3tools/client-runtime/composerThreadItems";
+import {
+  type ComposerProjectCandidate,
+  matchComposerProjectItems,
+  matchComposerThreadItems,
+} from "@t3tools/client-runtime/composerThreadItems";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 
 const EMPTY_THREAD_SHELLS: ReadonlyArray<EnvironmentThreadShell> = [];
+const EMPTY_PROJECTS: ReadonlyArray<ComposerProjectCandidate> = [];
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
   PROVIDER_WORKSPACE_SNAPSHOT_TTL_MS,
@@ -179,6 +184,8 @@ export function useComposerCommandMenu({
   ownerKey,
   environmentId,
   threadShells = EMPTY_THREAD_SHELLS,
+  projects = EMPTY_PROJECTS,
+  scratchWorkspaceRoot = null,
   currentThreadId = null,
   projectCwd,
   pullRequestProjectId = null,
@@ -197,6 +204,8 @@ export function useComposerCommandMenu({
   readonly environmentId: EnvironmentId | null;
   /** Candidates for `@` thread suggestions; the caller reads them from the entity store. */
   readonly threadShells?: ReadonlyArray<EnvironmentThreadShell>;
+  readonly projects?: ReadonlyArray<ComposerProjectCandidate>;
+  readonly scratchWorkspaceRoot?: string | null;
   /** Left out of `@` thread suggestions: a thread is never context for itself. */
   readonly currentThreadId?: ThreadId | null;
   readonly projectCwd: string | null;
@@ -548,6 +557,14 @@ export function useComposerCommandMenu({
         : [];
       return [
         ...threadItems,
+        ...(environmentId
+          ? matchComposerProjectItems({
+              projects,
+              environmentId,
+              scratchWorkspaceRoot,
+              query: trigger.query,
+            }).map((item): ComposerCommandItem => ({ ...item, kind: "directory" }))
+          : []),
         ...pathSearch.entries.map((entry) => {
           const parts = entry.path.split("/");
           return {
@@ -566,6 +583,8 @@ export function useComposerCommandMenu({
   }, [
     currentThreadId,
     environmentId,
+    projects,
+    scratchWorkspaceRoot,
     threadShells,
     hasThread,
     hasCompactableConversation,

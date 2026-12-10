@@ -1,16 +1,17 @@
 #!/usr/bin/env bash
-# Phase B offline SQLite cutover script for KM-DISK-2184 (Operator Decision 2187).
+# Phase B offline SQLite cutover script for KM-DISK-2184 (Operator Decisions 2187 & 2223).
 #
 # Sequence:
-#   1. Stop check (fuser + systemd active check for live DB)
-#   2. Free-space precheck on DB filesystem and SQLITE_TMPDIR
-#   3. PRAGMA wal_checkpoint(TRUNCATE) (verify busy=0)
-#   4. Capture pre-vacuum row counts
+#   1. Stop check (systemctl + fuser on DB, -wal, -shm, and .t3-state-directory-lock.sqlite)
+#   2. Read-only preflight metrics, free-space precheck, and pre-vacuum row counts
+#   3. Acquire exclusive .t3-state-directory-lock.sqlite lock (held until EXIT)
+#   4. PRAGMA wal_checkpoint(TRUNCATE) (verify busy=0) + re-check space & row counts
 #   5. SQLITE_TMPDIR=<tmpdir> PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '<db>.compact'
 #   6. PRAGMA integrity_check + PRAGMA auto_vacuum = 2 on '<db>.compact'
-#   7. rebuildMessageSearch (FTS5 rebuild + integrity-check) BEFORE any restart
+#   7. SQLITE_TMPDIR=<tmpdir> rebuildMessageSearch (FTS5 rebuild + integrity-check) BEFORE restart
 #   8. Row-count parity verification
-#   9. Atomic swap keeping '<db>.old' (0600) and removing stale -wal/-shm
+#   9. Pre-swap re-verification (lock holder alive + systemctl + fuser)
+#  10. Signal-safe atomic swap keeping '<db>.old' (0600) and removing stale -wal/-shm
 #
 # Post-verification archive (--archive-old):
 #   zstd -3 -T4 '<db>.old' -> '<db>.old.zst', verify with 'zstd -t', then remove '<db>.old'.
@@ -22,7 +23,7 @@ REBUILD_SCRIPT="${SCRIPT_DIR}/km-rebuild-message-search.ts"
 LIVE_DEFAULT_DB="/home/kyle/.t3/userdata/statev2.sqlite"
 
 DB_PATH="$LIVE_DEFAULT_DB"
-TMPDIR_PATH="/tmp"
+TMPDIR_PATH="/var/tmp"
 MIN_HEADROOM_GIB=15
 DRY_RUN=0
 ARCHIVE_OLD=0
@@ -43,9 +44,9 @@ Usage:
 
 Options:
   --db <path>               SQLite DB path (default: /home/kyle/.t3/userdata/statev2.sqlite)
-  --tmpdir <dir>            SQLITE_TMPDIR for VACUUM INTO (default: /tmp)
+  --tmpdir <dir>            SQLITE_TMPDIR for VACUUM INTO and FTS5 rebuild (default: /var/tmp)
   --min-headroom-gib <N>    Minimum free headroom in GiB on DB filesystem (default: 15)
-  --dry-run                 Run read-only preflight checks without mutating the DB
+  --dry-run                 Run read-only preflight checks (-readonly) without mutating the DB
   --archive-old             Compress <db>.old with zstd -3 -T4, verify, and remove <db>.old
   -h, --help                Show this help
 EOF
@@ -156,26 +157,53 @@ require_cmd df
 [[ ! -e "$OLD_PATH" ]] || die "'${OLD_PATH}' already exists; archive or remove it before running cutover."
 [[ ! -e "$COMPACT_PATH" ]] || die "'${COMPACT_PATH}' already exists; inspect and remove stale file first."
 
-DB_DIR="$(dirname -- "$(realpath "$DB_PATH")")"
+DB_REALPATH="$(realpath "$DB_PATH")"
+DB_DIR="$(dirname -- "$DB_REALPATH")"
+LOCK_PATH="${DB_DIR}/.t3-state-directory-lock.sqlite"
 
-# 1. Stop check: ensure no process holds DB, -wal, or -shm.
-if [[ "$(realpath "$DB_PATH")" == "$(realpath -m "$LIVE_DEFAULT_DB")" ]] && command -v systemctl >/dev/null 2>&1; then
-  if systemctl --user is-active --quiet km-code.service 2>/dev/null; then
-    die "km-code.service is still active. Stop it first: systemctl --user stop km-code.service"
+check_no_active_service() {
+  if [[ "$DB_REALPATH" == "$(realpath -m "$LIVE_DEFAULT_DB")" ]] && command -v systemctl >/dev/null 2>&1; then
+    if systemctl --user is-active --quiet km-code.service 2>/dev/null; then
+      die "km-code.service is still active. Stop it first: systemctl --user stop km-code.service"
+    fi
   fi
-fi
+}
 
-for candidate in "$DB_PATH" "${DB_PATH}-wal" "${DB_PATH}-shm"; do
-  if [[ -e "$candidate" ]] && fuser "$candidate" >/dev/null 2>&1; then
-    fuser -v "$candidate" >&2 || true
-    die "File '${candidate}' is still open by a running process. Stop all KM Code processes before cutover."
-  fi
-done
-log "Stop check passed: no processes hold '${DB_PATH}' (-wal/-shm)."
+check_fuser_clean() {
+  local allow_lock_pid="${1:-}"
+  local candidate pids pid
+  for candidate in "$DB_PATH" "${DB_PATH}-wal" "${DB_PATH}-shm"; do
+    if [[ -e "$candidate" ]] && fuser "$candidate" >/dev/null 2>&1; then
+      fuser -v "$candidate" >&2 || true
+      die "File '${candidate}' is still open by a running process. Stop all KM Code processes before cutover."
+    fi
+  done
+
+  for candidate in "$LOCK_PATH" "${LOCK_PATH}-journal" "${LOCK_PATH}-wal" "${LOCK_PATH}-shm"; do
+    if [[ -e "$candidate" ]] && fuser "$candidate" >/dev/null 2>&1; then
+      if [[ -z "$allow_lock_pid" ]]; then
+        fuser -v "$candidate" >&2 || true
+        die "Lock file '${candidate}' is still open by a running process. Stop all KM Code processes before cutover."
+      fi
+      pids="$(fuser "$candidate" 2>/dev/null || true)"
+      for pid in $pids; do
+        if [[ "$pid" != "$allow_lock_pid" ]]; then
+          fuser -v "$candidate" >&2 || true
+          die "Lock file '${candidate}' is open by unexpected PID ${pid} (expected only lock holder ${allow_lock_pid})."
+        fi
+      done
+    fi
+  done
+}
+
+# 1. Stop check: ensure no process holds DB, -wal, -shm, or .t3-state-directory-lock.sqlite.
+check_no_active_service
+check_fuser_clean ""
+log "Stop check passed: no processes hold '${DB_PATH}' (-wal/-shm) or '${LOCK_PATH}'."
 
 read_db_metrics() {
   local raw
-  raw="$(sqlite3 -cmd ".timeout 5000" "$DB_PATH" "PRAGMA page_count; PRAGMA freelist_count; PRAGMA page_size; PRAGMA auto_vacuum;")"
+  raw="$(sqlite3 -readonly -cmd ".timeout 5000" "$DB_PATH" "PRAGMA page_count; PRAGMA freelist_count; PRAGMA page_size; PRAGMA auto_vacuum;")"
   mapfile -t lines <<< "$raw"
   PAGE_COUNT="${lines[0]:-0}"
   FREELIST_COUNT="${lines[1]:-0}"
@@ -218,10 +246,10 @@ capture_parity_counts() {
   local db="$1"
   local -n target_map="$2"
   local existing table count
-  existing="$(sqlite3 "$db" "SELECT name FROM sqlite_master WHERE type = 'table';")"
+  existing="$(sqlite3 -readonly -cmd ".timeout 5000" "$db" "SELECT name FROM sqlite_master WHERE type = 'table';")"
   for table in "${PARITY_TABLES[@]}"; do
     if grep -qx "$table" <<< "$existing"; then
-      count="$(sqlite3 "$db" "SELECT COUNT(*) FROM \"${table}\";")"
+      count="$(sqlite3 -readonly -cmd ".timeout 5000" "$db" "SELECT COUNT(*) FROM \"${table}\";")"
       target_map["$table"]="$count"
     fi
   done
@@ -241,7 +269,100 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   exit 0
 fi
 
-# 2. WAL checkpoint (TRUNCATE) and verify busy=0.
+LOCK_PID=""
+LOCK_IN_FD=""
+LOCK_OUT_FD=""
+SWAPPED=0
+SWAP_STARTED=0
+
+release_state_lock() {
+  if [[ -n "$LOCK_IN_FD" ]]; then
+    eval "exec ${LOCK_IN_FD}>&-" 2>/dev/null || true
+    LOCK_IN_FD=""
+  fi
+  if [[ -n "$LOCK_OUT_FD" ]]; then
+    eval "exec ${LOCK_OUT_FD}<&-" 2>/dev/null || true
+    LOCK_OUT_FD=""
+  fi
+  if [[ -n "$LOCK_PID" ]]; then
+    kill "$LOCK_PID" 2>/dev/null || true
+    wait "$LOCK_PID" 2>/dev/null || true
+    LOCK_PID=""
+  fi
+}
+
+acquire_state_lock() {
+  local lock_status=""
+  coproc LOCK_PROC {
+    node --input-type=commonjs -e '
+      const { DatabaseSync } = require("node:sqlite");
+      const lockPath = process.argv[1];
+      const db = new DatabaseSync(lockPath);
+      try {
+        db.exec("PRAGMA busy_timeout = 0; BEGIN EXCLUSIVE;");
+      } catch (err) {
+        try { db.close(); } catch {}
+        process.stderr.write((err && err.message ? err.message : String(err)) + "\n");
+        process.exit(1);
+      }
+      process.stdout.write("KM_LOCK_ACQUIRED\n");
+      process.stdin.resume();
+      const shutdown = () => {
+        try { db.close(); } catch {}
+        process.exit(0);
+      };
+      // Ignore SIGINT so Ctrl-C during a critical swap window cannot drop the lock
+      // before cleanup_on_exit completes rollback and explicitly releases it.
+      process.on("SIGINT", () => {});
+      process.stdin.on("end", shutdown);
+      process.stdin.on("close", shutdown);
+      process.on("SIGTERM", shutdown);
+    ' "$LOCK_PATH"
+  }
+  LOCK_PID="${LOCK_PROC_PID}"
+  LOCK_OUT_FD="${LOCK_PROC[0]}"
+  LOCK_IN_FD="${LOCK_PROC[1]}"
+
+  if ! IFS= read -r -t 10 lock_status <&"$LOCK_OUT_FD"; then
+    release_state_lock
+    die "Failed to acquire exclusive state directory lock '${LOCK_PATH}'; another KM Code process may be using it."
+  fi
+  if [[ "$lock_status" != "KM_LOCK_ACQUIRED" ]]; then
+    release_state_lock
+    die "Unexpected response acquiring state directory lock '${LOCK_PATH}': '${lock_status}'."
+  fi
+  chmod 0600 "$LOCK_PATH" 2>/dev/null || true
+  log "Acquired exclusive state directory lock '${LOCK_PATH}' (holder PID ${LOCK_PID})."
+}
+
+cleanup_on_exit() {
+  local exit_code=$?
+  trap - EXIT
+  # Never leave DB_PATH missing if anything failed or was interrupted mid-swap.
+  if [[ "$SWAPPED" -eq 0 && ! -e "$DB_PATH" && -e "$OLD_PATH" ]]; then
+    log "Restoring '${OLD_PATH}' -> '${DB_PATH}' after interrupted swap..."
+    if mv -- "$OLD_PATH" "$DB_PATH"; then
+      log "Original DB restored to '${DB_PATH}'."
+    else
+      log "WARNING: Could not restore '${OLD_PATH}' -> '${DB_PATH}'; preserving '${COMPACT_PATH}'."
+    fi
+  fi
+  # Remove partial .compact only if failure happened BEFORE swap started.
+  # Once swap starts, .compact is validated and must not be deleted on an incomplete swap.
+  if [[ "$SWAPPED" -eq 0 && "$SWAP_STARTED" -eq 0 && -e "$COMPACT_PATH" ]]; then
+    rm -f "$COMPACT_PATH" "${COMPACT_PATH}-wal" "${COMPACT_PATH}-shm"
+  fi
+  release_state_lock
+  exit "$exit_code"
+}
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap cleanup_on_exit EXIT
+
+# 2. Acquire exclusive .t3-state-directory-lock.sqlite for the entire cutover.
+acquire_state_lock
+
+# 3. WAL checkpoint (TRUNCATE) and verify busy=0.
 log "Running PRAGMA wal_checkpoint(TRUNCATE)..."
 checkpoint_out="$(sqlite3 -cmd ".timeout 5000" "$DB_PATH" "PRAGMA wal_checkpoint(TRUNCATE);")"
 checkpoint_busy="${checkpoint_out%%|*}"
@@ -257,32 +378,24 @@ BYTES_BEFORE="$(stat -c %s "$DB_PATH")"
 PRE_COUNTS=()
 capture_parity_counts "$DB_PATH" PRE_COUNTS
 
-SWAPPED=0
-cleanup_on_error() {
-  if [[ "$SWAPPED" -eq 0 && -e "$COMPACT_PATH" ]]; then
-    rm -f "$COMPACT_PATH" "${COMPACT_PATH}-wal" "${COMPACT_PATH}-shm"
-  fi
-}
-trap cleanup_on_error EXIT
-
-# 3. VACUUM INTO with auto_vacuum=INCREMENTAL and SQLITE_TMPDIR.
+# 4. VACUUM INTO with auto_vacuum=INCREMENTAL and SQLITE_TMPDIR.
 log "Running VACUUM INTO '${COMPACT_PATH}' with auto_vacuum=INCREMENTAL and SQLITE_TMPDIR='${TMPDIR_PATH}'..."
 SQLITE_TMPDIR="$TMPDIR_PATH" sqlite3 -cmd ".timeout 5000" "$DB_PATH" \
   "PRAGMA auto_vacuum = INCREMENTAL; VACUUM INTO '${COMPACT_PATH}';"
 
-# 4. Integrity check + auto_vacuum verification on compacted DB.
+# 5. Integrity check + auto_vacuum verification on compacted DB.
 log "Verifying PRAGMA integrity_check and PRAGMA auto_vacuum on '${COMPACT_PATH}'..."
-ic_result="$(sqlite3 "$COMPACT_PATH" "PRAGMA integrity_check;")"
+ic_result="$(sqlite3 -readonly "$COMPACT_PATH" "PRAGMA integrity_check;")"
 [[ "$ic_result" == "ok" ]] || die "integrity_check failed on '${COMPACT_PATH}': ${ic_result}"
-av_result="$(sqlite3 "$COMPACT_PATH" "PRAGMA auto_vacuum;")"
+av_result="$(sqlite3 -readonly "$COMPACT_PATH" "PRAGMA auto_vacuum;")"
 [[ "$av_result" == "2" ]] || die "Expected auto_vacuum=2 on '${COMPACT_PATH}', got '${av_result}'"
 log "Compacted DB passed integrity_check=ok and auto_vacuum=2 (INCREMENTAL)."
 
-# 5. Rebuild FTS5 message search index BEFORE any restart.
-log "Rebuilding FTS5 orchestration_v2_message_search via km-rebuild-message-search.ts..."
-node "$REBUILD_SCRIPT" --db "$COMPACT_PATH"
+# 6. Rebuild FTS5 message search index BEFORE any restart (honoring SQLITE_TMPDIR).
+log "Rebuilding FTS5 orchestration_v2_message_search via km-rebuild-message-search.ts (SQLITE_TMPDIR='${TMPDIR_PATH}')..."
+SQLITE_TMPDIR="$TMPDIR_PATH" node "$REBUILD_SCRIPT" --db "$COMPACT_PATH"
 
-# 6. Row-count parity check.
+# 7. Row-count parity check.
 declare -A POST_COUNTS
 capture_parity_counts "$COMPACT_PATH" POST_COUNTS
 for table in "${PARITY_TABLES[@]}"; do
@@ -296,17 +409,43 @@ for table in "${PARITY_TABLES[@]}"; do
   fi
 done
 
-# 7. Atomic swap keeping statev2.sqlite.old (0600).
+# 8. Re-verify exclusive lock + stop check immediately before swap.
+if [[ -z "$LOCK_PID" ]] || ! kill -0 "$LOCK_PID" 2>/dev/null; then
+  die "Exclusive state directory lock holder (PID ${LOCK_PID:-none}) is no longer running; aborting before swap."
+fi
+check_no_active_service
+check_fuser_clean "$LOCK_PID"
+log "Pre-swap re-verification passed (lock holder PID ${LOCK_PID} active; no other processes hold DB or lock)."
+
+# 9. Signal-safe atomic swap keeping statev2.sqlite.old (0600).
+# chmod COMPACT_PATH before the two-rename window and chmod OLD_PATH after SWAPPED=1
+# so nothing executes between the two mv renames.
 chmod 0600 "$COMPACT_PATH"
 log "Swapping '${DB_PATH}' -> '${OLD_PATH}' and '${COMPACT_PATH}' -> '${DB_PATH}'..."
-mv "$DB_PATH" "$OLD_PATH"
-chmod 0600 "$OLD_PATH"
-if ! mv "$COMPACT_PATH" "$DB_PATH"; then
+trap '' INT TERM
+SWAP_STARTED=1
+if ! mv -- "$DB_PATH" "$OLD_PATH"; then
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  die "Failed to move '${DB_PATH}' -> '${OLD_PATH}'; original DB untouched and '${COMPACT_PATH}' preserved."
+fi
+if ! mv -- "$COMPACT_PATH" "$DB_PATH"; then
   log "Swap failed; rolling back '${OLD_PATH}' -> '${DB_PATH}'..."
-  mv "$OLD_PATH" "$DB_PATH"
-  die "Atomic swap failed; original DB restored."
+  if mv -- "$OLD_PATH" "$DB_PATH"; then
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    die "Atomic swap failed; original DB restored and validated '${COMPACT_PATH}' preserved."
+  else
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    die "CRITICAL: Swap AND rollback failed; original DB remains at '${OLD_PATH}' and validated copy at '${COMPACT_PATH}'."
+  fi
 fi
 SWAPPED=1
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+chmod 0600 "$OLD_PATH" || true
 rm -f "${DB_PATH}-wal" "${DB_PATH}-shm"
 
 BYTES_AFTER="$(stat -c %s "$DB_PATH")"

@@ -29,6 +29,7 @@ import {
   coalesceStoredThreadEvents,
   composeShellStreamWithEnrichment,
   dedupeShellEnrichment,
+  planShellResume,
   shellStreamItemFromEnrichmentRefresh,
   shellStreamItemFromThreadShell,
   shellStreamItemsFromInitialSnapshot,
@@ -839,6 +840,43 @@ describe("diffThreadShell and applyShellStreamWireOptions", () => {
         { kind: "thread.updated", sequence: 1, location: "active", thread: base },
         { kind: "cursor", sequence: 2 },
       ]);
+    }),
+  );
+});
+
+
+describe("planShellResume", () => {
+  const makeEvents = (input: {
+    readonly prunedThrough: number;
+    readonly rawPayloadBytes?: number;
+  }) => ({
+    prunedThroughSequence: Effect.succeed(input.prunedThrough),
+    getReplayStats: () =>
+      Effect.succeed({
+        eventCount: 2,
+        rawPayloadBytes: input.rawPayloadBytes ?? 128,
+      }),
+    shellChangesAfter: () => Effect.succeed(undefined),
+  });
+
+  it.effect("forces a snapshot when afterSequence is below prunedThroughSequence", () =>
+    Effect.gen(function* () {
+      const plan = yield* planShellResume(makeEvents({ prunedThrough: 10 }), 5, 12);
+      expect(plan).toEqual({ kind: "snapshot" });
+    }),
+  );
+
+  it.effect("replays events when afterSequence is at or above prunedThroughSequence", () =>
+    Effect.gen(function* () {
+      const plan = yield* planShellResume(makeEvents({ prunedThrough: 10 }), 10, 12);
+      expect(plan).toEqual({ kind: "events", throughSequence: 12 });
+    }),
+  );
+
+  it.effect("skips snapshot when cursor is already at headSequence even if prunedThrough >= head", () =>
+    Effect.gen(function* () {
+      const plan = yield* planShellResume(makeEvents({ prunedThrough: 12 }), 12, 12);
+      expect(plan).toEqual({ kind: "events", throughSequence: 12 });
     }),
   );
 });

@@ -41,7 +41,7 @@ export type ShellResumePlan =
 export const planShellResume = Effect.fnUntraced(function* (
   events: Pick<
     OrchestrationEventStore.OrchestrationEventStore["Service"],
-    "getReplayStats" | "shellChangesAfter"
+    "getReplayStats" | "prunedThroughSequence" | "shellChangesAfter"
   >,
   afterSequence: number,
   headSequence: number,
@@ -51,6 +51,9 @@ export const planShellResume = Effect.fnUntraced(function* (
   }
   const replayGap = headSequence - afterSequence;
   if (replayGap < 0) return { kind: "snapshot" } satisfies ShellResumePlan;
+  if (afterSequence < (yield* events.prunedThroughSequence)) {
+    return { kind: "snapshot" } satisfies ShellResumePlan;
+  }
   if (replayGap <= SHELL_RESUME_MAX_GAP) {
     const stats = yield* events.getReplayStats({ afterSequence, throughSequence: headSequence });
     if (stats.rawPayloadBytes <= SHELL_REPLAY_PAYLOAD_BUDGET_BYTES) {

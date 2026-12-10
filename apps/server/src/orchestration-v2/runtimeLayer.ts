@@ -101,10 +101,7 @@ const layerTaskFoldersProvided = TaskFolders.layer.pipe(
 
 export const layerEventSink = EventSink.layerFromStores.pipe(Layer.provide(layerStores));
 const layerEventSinkProvided = layerEventSink;
-const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
-  Layer.provide(layerStores),
-);
-// Event-log compaction stays operator-invoked; automatic passes reread the active log from newest.
+const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer;
 
 const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
   Layer.provide(layerEventSinkProvided),

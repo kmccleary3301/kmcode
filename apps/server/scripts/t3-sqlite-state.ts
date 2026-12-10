@@ -119,7 +119,6 @@ const SqliteStateCompactResult = Schema.Struct({
   operation: Schema.Literal("compact"),
   database: Schema.String,
   backup: Schema.String,
-  scannedEventCount: Schema.Number,
   deletedEventCount: Schema.Number,
   deletedReceiptCount: Schema.Number,
   reclaimableBytes: Schema.Number,

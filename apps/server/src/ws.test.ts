@@ -1330,3 +1330,248 @@ it.effect(
       }
     }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
 );
+
+
+it.effect(
+  "subscribeOrchestrationV2Thread forces a snapshot when afterSequence is below the prune watermark",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = ThreadId.make("thread:pruned-watermark-resync");
+      const now = DateTime.makeUnsafe("2026-10-27T00:00:00.000Z");
+      const nowIso = DateTime.formatIso(now);
+      for (let version = 0; version < 3; version += 1) {
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`pruned-thread:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
+            ${nowIso}, 'server', ${JSON.stringify({
+              createdBy: "agent",
+              creationSource: "web",
+              id: "message:pruned-thread",
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text: `msg-${version}`,
+              attachments: [],
+              streaming: false,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            })}, '{}', 2
+          )
+        `;
+      }
+      const rows = yield* sql<{ readonly sequence: number }>`
+        SELECT sequence FROM orchestration_events WHERE stream_id = ${threadId} ORDER BY sequence ASC
+      `;
+      const firstSeq = rows[0]?.sequence ?? 0;
+      const secondSeq = rows[1]?.sequence ?? 0;
+      const highWater = rows[2]?.sequence ?? 0;
+
+      // Publish prune watermark at secondSeq.
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name, schema_version, last_sequence, updated_at
+        )
+        VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${secondSeq}, ${nowIso})
+        ON CONFLICT(projection_name) DO UPDATE SET last_sequence = excluded.last_sequence
+      `;
+
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const emptyProjection: OrchestrationV2ThreadProjection = {
+        thread: {
+          createdBy: "user",
+          creationSource: "web",
+          id: threadId,
+          projectId: ProjectId.make("project:pruned-watermark"),
+          title: "Pruned Watermark Thread",
+          providerInstanceId,
+          modelSelection: { instanceId: providerInstanceId, model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: threadId,
+          },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          deletedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+        },
+        runs: [],
+        attempts: [],
+        nodes: [],
+        subagents: [],
+        providerSessions: [],
+        providerThreads: [],
+        providerTurns: [],
+        runtimeRequests: [],
+        messages: [],
+        plans: [],
+        turnItems: [],
+        checkpointScopes: [],
+        checkpoints: [],
+        contextHandoffs: [],
+        contextTransfers: [],
+        visibleTurnItems: [],
+        updatedAt: now,
+      };
+
+      const threadDeps = Layer.mock(ThreadManagement.ThreadManagementService)({
+        ensureLegacyTranscript: () => Effect.void,
+        streamStoredEventsFrom: () => Stream.empty,
+        getThreadSnapshot: () =>
+          Effect.succeed({
+            schemaVersion: 1,
+            snapshotSequence: highWater,
+            projection: emptyProjection,
+          }),
+      });
+
+      // Cursor below watermark (< secondSeq) must force a snapshot.
+      const resynced = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: firstSeq,
+        requestCompletionMarker: true,
+      }).pipe(Effect.flatMap(Stream.runCollect), Effect.provide(threadDeps));
+      assert.equal(resynced[0]?.kind, "snapshot");
+
+      // Cursor at watermark (=== secondSeq) replays the newer event without a snapshot.
+      const replayed = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: secondSeq,
+        requestCompletionMarker: true,
+      }).pipe(Effect.flatMap(Stream.runCollect), Effect.provide(threadDeps));
+      assert.equal(replayed[0]?.kind, "event");
+
+      // Cursor already at highWater (even if watermark advances to highWater) sends no snapshot.
+      yield* sql`
+        UPDATE orchestration_v2_projection_metadata
+        SET last_sequence = ${highWater}
+        WHERE projection_name = ${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}
+      `;
+      const idle = yield* subscribeOrchestrationV2Thread({
+        threadId,
+        afterSequence: highWater,
+        requestCompletionMarker: true,
+      }).pipe(Effect.flatMap(Stream.runCollect), Effect.provide(threadDeps));
+      assert.deepEqual(
+        idle.map((item) => item.kind),
+        ["synchronized"],
+      );
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);
+
+it.effect(
+  "subscribeOrchestrationV2Shell forces a full snapshot when afterSequence is below the prune watermark",
+  () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const threadId = ThreadId.make("thread:shell-pruned-watermark");
+      const nowIso = "2026-10-27T00:00:00.000Z";
+      for (let version = 0; version < 3; version += 1) {
+        yield* sql`
+          INSERT INTO orchestration_events (
+            event_id, aggregate_kind, stream_id, stream_version, event_type,
+            occurred_at, actor_kind, payload_json, metadata_json, application_event_version
+          ) VALUES (
+            ${`shell-pruned:${version}`}, 'thread', ${threadId}, ${version}, 'message.updated',
+            ${nowIso}, 'server', ${JSON.stringify({
+              createdBy: "agent",
+              creationSource: "web",
+              id: "message:shell-pruned",
+              threadId,
+              runId: null,
+              nodeId: null,
+              role: "assistant",
+              text: `msg-${version}`,
+              attachments: [],
+              streaming: false,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            })}, '{}', 2
+          )
+        `;
+      }
+      const highWater = yield* store.latestApplicationSequence;
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_metadata (
+          projection_name, schema_version, last_sequence, updated_at
+        )
+        VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${highWater - 1}, ${nowIso})
+        ON CONFLICT(projection_name) DO UPDATE SET last_sequence = excluded.last_sequence
+      `;
+
+      const shellDeps = Layer.mergeAll(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getShellSnapshot: () =>
+            Effect.succeed({
+              schemaVersion: 1,
+              snapshotSequence: highWater,
+              threads: [],
+              archivedThreads: [],
+            }),
+          getThreadShell: () => Effect.succeed(null),
+        }),
+        Layer.mock(ProjectStore.ProjectStoreV2)({
+          listShells: () => Effect.succeed([]),
+        }),
+        Layer.mock(ProjectService.ProjectService)({
+          getShell: () => Effect.succeedNone,
+        }),
+        Layer.mock(ProjectEnrichmentService.ProjectEnrichmentService)({
+          subscribeChanges: PubSub.unbounded<never>().pipe(Effect.flatMap(PubSub.subscribe)),
+          getAvailable: () =>
+            Effect.succeed({
+              repositoryIdentity: null,
+              faviconPath: null,
+              repositoryIdentityResolved: true,
+            }),
+        }),
+      );
+
+      // Cursor below watermark forces a full snapshot (synchronized omits throughSequence).
+      const belowWatermark = yield* subscribeOrchestrationV2Shell({
+        afterSequence: 1,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
+          ),
+        ),
+        Effect.provide(shellDeps),
+      );
+      const syncBelow = belowWatermark.find((item) => item.kind === "synchronized");
+      assert.deepEqual(syncBelow, { kind: "synchronized" });
+
+      // Cursor at watermark replays incrementally (synchronized carries throughSequence).
+      const atWatermark = yield* subscribeOrchestrationV2Shell({
+        afterSequence: highWater - 1,
+        requestCompletionMarker: true,
+      }).pipe(
+        Effect.flatMap((stream) =>
+          stream.pipe(
+            Stream.takeUntil((item) => item.kind === "synchronized"),
+            Stream.runCollect,
+          ),
+        ),
+        Effect.provide(shellDeps),
+      );
+      const syncAt = atWatermark.find((item) => item.kind === "synchronized");
+      assert.deepEqual(syncAt, { kind: "synchronized", throughSequence: highWater });
+    }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer)),
+);

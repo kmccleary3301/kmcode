@@ -16,7 +16,7 @@ import * as Stream from "effect/Stream";
 
 import * as EventStore from "../../../orchestration-v2/EventStore.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
-import * as ProjectionMaintenance from "../../../orchestration-v2/ProjectionMaintenance.ts";
+import * as ProjectionReplay from "../../../orchestration-v2/testkit/ProjectionReplay.ts";
 import * as ProjectionStore from "../../../orchestration-v2/ProjectionStore.ts";
 import type { ProviderAdapterV2Shape } from "../../../orchestration-v2/ProviderAdapter.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
@@ -67,7 +67,7 @@ function makeLayer() {
   );
   const eventStoreLayer = EventStore.layer.pipe(Layer.provide(databaseLayer));
   const projectionStoreLayer = ProjectionStore.layer.pipe(Layer.provide(databaseLayer));
-  const projectionMaintenanceLayer = ProjectionMaintenance.layer.pipe(
+  const projectionReplayLayer = ProjectionReplay.layer.pipe(
     Layer.provide(
       Layer.mergeAll(databaseLayer, replayLayer, eventStoreLayer, projectionStoreLayer),
     ),
@@ -94,7 +94,7 @@ function makeLayer() {
     replayLayer,
     eventStoreLayer,
     projectionStoreLayer,
-    projectionMaintenanceLayer,
+    projectionReplayLayer,
     threadManagementLayer,
     testCrypto,
     Layer.mock(ThreadSearch.ThreadSearch)({}),
@@ -242,8 +242,8 @@ describe("thread pinned links", () => {
         ]);
 
         // Rebuild SQLite projection from event log and verify pinnedLinks survive intact.
-        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
-        yield* maintenance.rebuild;
+        const replay = yield* ProjectionReplay.ProjectionReplay;
+        yield* replay.rebuild;
 
         const projections = yield* ProjectionStore.ProjectionStoreV2;
         const rebuilt = yield* projections.getThreadProjection(THREAD_ID);

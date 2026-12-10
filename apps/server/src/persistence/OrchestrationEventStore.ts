@@ -44,6 +44,11 @@ import {
   type OrchestrationEventStoreError,
 } from "./Errors.ts";
 
+/** Projection metadata key: events up through this sequence may have been pruned. */
+export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
+/** Projection metadata key: sequence watermark scheduled for the next prune once aged past retention. */
+export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
+
 /** A project event before the store assigns its sequence. */
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
@@ -118,6 +123,9 @@ export class OrchestrationEventStore extends Context.Service<
     ) => Effect.Effect<number, OrchestrationEventStoreError>;
 
     readonly latestApplicationSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+
+    /** Sequences at or below this watermark may have been pruned; replay below it must resync. */
+    readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
 
     /** Read the finite retained application-event range `(afterSequence, throughSequence]`. */
     readonly readApplicationEvents: (input: {
@@ -630,6 +638,16 @@ const makeEventStore = Effect.gen(function* () {
     ),
   );
 
+  const prunedThroughSequence = sql<{ readonly last_sequence: number }>`
+    SELECT last_sequence FROM orchestration_v2_projection_metadata
+    WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}
+  `.pipe(
+    Effect.map((rows) => rows[0]?.last_sequence ?? 0),
+    Effect.mapError(
+      toPersistenceSqlError("OrchestrationEventStore.prunedThroughSequence:query"),
+    ),
+  );
+
   const readApplicationEventPage = (input: {
     readonly afterSequence: number;
     readonly throughSequence: number;
@@ -710,6 +728,7 @@ const makeEventStore = Effect.gen(function* () {
     getReplayStats,
     latestAgentSequence,
     latestApplicationSequence,
+    prunedThroughSequence,
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

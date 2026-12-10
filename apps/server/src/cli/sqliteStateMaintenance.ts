@@ -9,9 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 
-import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as StateDirectoryLock from "../persistence/StateDirectoryLock.ts";
 
 export class SqliteStateDatabaseMissingError extends Schema.TaggedError<SqliteStateDatabaseMissingError>()(
@@ -61,7 +59,6 @@ export interface SqliteStateMaintenanceResult {
   readonly operation: "compact";
   readonly database: string;
   readonly backup: string;
-  readonly scannedEventCount: number;
   readonly deletedEventCount: number;
   readonly deletedReceiptCount: number;
   readonly reclaimableBytes: number;
@@ -88,14 +85,9 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
   const backupId = yield* crypto.randomUUIDv4;
   const backupPath = `${databasePath}.backup-${timestamp}-${backupId}`;
   const database = NodeSqliteClient.layer({ filename: databasePath });
-  const layerMaintenanceDependencies = Layer.mergeAll(
-    database,
-    EventStore.layer.pipe(Layer.provide(database)),
-    ProjectionStore.layer.pipe(Layer.provide(database)),
-  );
   const layerDatabase = Layer.mergeAll(
     database,
-    ProjectionMaintenance.layer.pipe(Layer.provide(layerMaintenanceDependencies)),
+    ProjectionMaintenance.layer.pipe(Layer.provide(database)),
   );
   let backupCreated = false;
   const compactProgram = Effect.gen(function* () {
@@ -118,24 +110,8 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
           });
         }
       });
-    const validateProjection = (stage: string) =>
-      maintenance.verify.pipe(
-        Effect.flatMap((verification) =>
-          verification.valid
-            ? Effect.void
-            : Effect.fail(
-                new SqliteStateMaintenanceError({
-                  databasePath,
-                  backupPath,
-                  reason: `projection validation failed ${stage}`,
-                }),
-              ),
-        ),
-      );
-
     yield* validateIntegrity("before compaction");
-    yield* validateProjection("before compaction");
-    const summary = yield* maintenance.compactEventStore({ paceBetweenPages: false });
+    const summary = yield* maintenance.pruneEventStore();
     yield* sql`VACUUM`;
     const checkpoint = yield* sql<{ readonly busy: number }>`PRAGMA wal_checkpoint(TRUNCATE)`;
     if (checkpoint[0]?.busy !== 0) {
@@ -146,13 +122,11 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
       });
     }
     yield* validateIntegrity("after compaction");
-    yield* validateProjection("after compaction");
 
     return {
       operation: "compact",
       database: databasePath,
       backup: backupPath,
-      scannedEventCount: summary.scannedEventCount,
       deletedEventCount: summary.deletedEventCount,
       deletedReceiptCount: summary.deletedReceiptCount,
       reclaimableBytes: summary.reclaimableBytes,

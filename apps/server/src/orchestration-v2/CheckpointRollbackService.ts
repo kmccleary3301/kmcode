@@ -3,6 +3,7 @@ import {
   CheckpointScopeId,
   findProviderHandoffAtRewindBoundary,
   isIntermediateCheckpointBaseline,
+  isRecoverableCheckpointBaseline,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   ProviderThreadId,
@@ -138,6 +139,7 @@ export const layer: Layer.Layer<
         checkpoint === undefined ||
         scope === undefined ||
         checkpoint.scopeId !== scope.id ||
+        checkpoint.status === "stale" ||
         (checkpoint.status !== "ready" && input.restoreFiles !== false)
       ) {
         return yield* new CheckpointRollbackExecutionError({
@@ -151,18 +153,42 @@ export const layer: Layer.Layer<
       const targetOrdinal =
         checkpoint.appRunOrdinal ?? (scope.advancesAppRunCount ? checkpoint.ordinalWithinScope : 0);
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
+      const targetRun = projection.runs?.find((run) => run.ordinal === targetOrdinal);
+      const targetAttempt = projection.attempts?.find(
+        (attempt) => attempt.id === targetRun?.activeAttemptId,
+      );
+      const targetProviderTurn =
+        latestProviderTurnForAttempt(projection.providerTurns ?? [], targetAttempt?.id) ??
+        (targetAttempt?.providerTurnId === null || targetAttempt?.providerTurnId === undefined
+          ? undefined
+          : projection.providerTurns?.find((turn) => turn.id === targetAttempt.providerTurnId));
+      const recoverableIntermediateBaseline =
+        intermediateBaseline &&
+        isRecoverableCheckpointBaseline({
+          checkpoint,
+          run: targetRun,
+          providerTurn: targetProviderTurn,
+          providerThreadId: providerThread.id,
+        });
+      if (intermediateBaseline && input.restoreFiles !== false) {
+        return yield* new CheckpointRollbackExecutionError({
+          reason: "rollback-target-invalid",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      }
+      const intermediateBaselineNeedsHandoff =
+        intermediateBaseline && !recoverableIntermediateBaseline;
       const rewindHandoff =
-        intermediateBaseline && scope.advancesAppRunCount
+        intermediateBaselineNeedsHandoff && scope.advancesAppRunCount
           ? findProviderHandoffAtRewindBoundary(
               providerThread,
-              projection.runs.find((run) => run.ordinal === targetOrdinal),
+              targetRun,
               projection.contextHandoffs ?? [],
             )
           : undefined;
-      if (
-        intermediateBaseline &&
-        (input.restoreFiles !== false || rewindHandoff?.delivery?.status !== "inline")
-      ) {
+      if (intermediateBaselineNeedsHandoff && rewindHandoff?.delivery?.status !== "inline") {
         return yield* new CheckpointRollbackExecutionError({
           reason: "rollback-target-invalid",
           threadId: input.threadId,
@@ -249,22 +275,17 @@ export const layer: Layer.Layer<
           (turn.runAttemptId === null || !rolledBackAttemptIds.has(turn.runAttemptId)),
       );
       const rollbackTarget: ProviderAdapterV2RollbackTarget =
-        targetOrdinal === 0 || intermediateBaseline
+        targetOrdinal === 0 || intermediateBaselineNeedsHandoff
           ? {
               type: "thread_start",
               checkpointId: checkpoint.id,
               appRunOrdinal: 0,
             }
           : yield* Effect.gen(function* () {
-              const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
-              const targetAttempt = projection.attempts.find(
-                (attempt) => attempt.id === targetRun?.activeAttemptId,
-              );
-              // A goal run can span several native turns; roll back to its last.
-              const targetTurn =
-                latestProviderTurnForAttempt(projection.providerTurns, targetAttempt?.id) ??
-                projection.providerTurns.find((turn) => turn.id === targetAttempt?.providerTurnId);
-              if (targetTurn === undefined || targetTurn.providerThreadId !== providerThread.id) {
+              if (
+                targetProviderTurn === undefined ||
+                targetProviderTurn.providerThreadId !== providerThread.id
+              ) {
                 return yield* new CheckpointRollbackExecutionError({
                   reason: "provider-turn-unavailable",
                   threadId: input.threadId,
@@ -276,7 +297,7 @@ export const layer: Layer.Layer<
                 type: "provider_turn" as const,
                 checkpointId: checkpoint.id,
                 appRunOrdinal: targetOrdinal,
-                providerTurn: targetTurn,
+                providerTurn: targetProviderTurn,
               };
             });
 

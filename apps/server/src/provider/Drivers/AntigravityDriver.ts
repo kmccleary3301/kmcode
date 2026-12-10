@@ -62,6 +62,7 @@ import {
   removeAntigravityRuntimeTempDirs,
   removeAntigravitySessionFiles,
   repairAllAntigravityConversationDbs,
+  repairAntigravitySessionDb,
   trackLiveAntigravitySession,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "../../orchestration-v2/IdAllocator.ts";
@@ -615,8 +616,17 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
               : cause,
           ),
         );
+        // A killed process leaves its in-flight steps running in the conversation database,
+        // and the next process hangs every prompt on it after the reply. Repair before any
+        // process loads the session.
+        const prepareSessionLoad = (sessionId: string) =>
+          removeOrphanedAntigravityCheckpoints(profileDirectory, sessionId).pipe(
+            Effect.andThen(repairAntigravitySessionDb({ profileDirectory, instanceId, sessionId })),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
         if (input.resumeSessionId !== undefined) {
-          yield* removeOrphanedAntigravityCheckpoints(profileDirectory, input.resumeSessionId);
+          yield* prepareSessionLoad(input.resumeSessionId);
         }
         // Each process unpacks into its own directory that dies with the
         // runtime scope, after the child is killed. A shared directory would
@@ -681,8 +691,28 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
             logFile,
           }),
         }).pipe(Effect.provideService(Crypto.Crypto, crypto));
+        // A restarted process opens a new session, then loads the thread's conversation in
+        // place; repair it first and lease it so no other runtime repairs it while loaded.
+        const runtimeScope = yield* Effect.scope;
+        const loadInPlace =
+          (
+            load: AcpSessionRuntime["Service"]["resumeSession"],
+          ): AcpSessionRuntime["Service"]["resumeSession"] =>
+          (sessionId, options) =>
+            prepareSessionLoad(sessionId).pipe(
+              Effect.andThen(
+                Effect.acquireRelease(
+                  trackLiveAntigravitySession(instanceId, sessionId),
+                  (release) => release,
+                ),
+              ),
+              Effect.provideService(Scope.Scope, runtimeScope),
+              Effect.andThen(load(sessionId, options)),
+            );
         return {
           ...runtime,
+          resumeSession: loadInPlace(runtime.resumeSession),
+          loadSession: loadInPlace(runtime.loadSession),
           start: () =>
             runtime
               .start()

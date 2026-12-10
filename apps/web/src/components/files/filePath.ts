@@ -18,6 +18,15 @@ export function isHostHomePath(path: string): boolean {
   return path.startsWith("~/");
 }
 
+export function joinHostPath(basePath: string, relativePath: string): string {
+  const separator = isWindowsAbsolutePath(basePath) ? "\\" : "/";
+  const cleanBase = basePath.replace(/[\\/]+$/, "");
+  const cleanRelative = relativePath.replace(/^[\\/]+/, "");
+  const normalizedRelative =
+    separator === "\\" ? cleanRelative.replaceAll("/", "\\") : cleanRelative.replaceAll("\\", "/");
+  return `${cleanBase}${separator}${normalizedRelative}`;
+}
+
 /**
  * Crumbs for workspace-relative paths start at the project. Absolute host and
  * home-relative paths start at their filesystem root.

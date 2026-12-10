@@ -128,6 +128,21 @@ describe("projectThreadAwarenessV2", () => {
     ).toMatchObject({ phase: "waiting_for_input", headline: "Waiting for input" });
   });
 
+  it("reports a background wait that needs the user as waiting for input", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        }),
+      }),
+    ).toMatchObject({ phase: "waiting_for_input" });
+  });
+
   it("does not present authentication refreshes as user approvals", () => {
     expect(
       projectThreadAwarenessV2({

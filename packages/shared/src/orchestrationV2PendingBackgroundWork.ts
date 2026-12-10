@@ -101,6 +101,13 @@ function backgroundWorkKindHoldsCompletion(kind: PendingBackgroundWorkTask["kind
   }
 }
 
+/** The agent waits on work only a person can finish, such as a sign-in link, so the thread asks for input. */
+export function backgroundWorkNeedsUserAction(
+  tasks: ReadonlyArray<Pick<PendingBackgroundWorkTask, "needsUserAction">>,
+): boolean {
+  return tasks.some((task) => task.needsUserAction === true);
+}
+
 type PendingBackgroundWorkRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "status">;
 
 type PendingBackgroundWorkPullRequest = Pick<

@@ -1353,6 +1353,18 @@ describe("resolveThreadStatusPill", () => {
     ).toMatchObject({ label: "Monitoring", pulse: false });
   });
 
+  it("shows Awaiting Input over an active background-job wait", () => {
+    expect(
+      resolveThreadStatusPill({
+        thread: {
+          ...baseThread,
+          hasPendingUserInput: true,
+          runtime: { ...baseThread.runtime, waitingOnBackgroundJob: true },
+        },
+      }),
+    ).toMatchObject({ label: "Awaiting Input", pulse: false });
+  });
+
   it("shows Finishing when the activity run ended before the latest queued run", () => {
     const latestQueuedRun = {
       ...makeLatestRun({ startedAt: null, completedAt: null }),

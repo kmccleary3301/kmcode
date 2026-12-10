@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderDriverKind, ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import {
+  ProviderDriverKind,
+  ProviderInstanceId,
+  type ModelCapabilities,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
 
 import {
   applyClaudePromptEffortPrefix,
@@ -14,6 +19,7 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionDescriptors,
   readCustomModelEntries,
+  resolveAntigravityEffortSelection,
   toCustomModelSetting,
   getProviderOptionBooleanSelectionValue,
   getProviderOptionStringSelectionValue,
@@ -22,6 +28,74 @@ import {
   modelSelectionsEqual,
 } from "./model.ts";
 
+describe("Antigravity legacy model selections", () => {
+  const models = [
+    {
+      slug: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { id: "high", label: "High" },
+              { id: "medium", label: "Medium" },
+              { id: "extra-low", label: "Extra Low" },
+            ],
+          },
+        ],
+      }),
+    },
+  ] satisfies ReadonlyArray<ServerProviderModel>;
+
+  it("resolves a saved effort-suffixed ID into its family and option", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    });
+  });
+  it("folds the known extra-low suffix into its model family", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-extra-low",
+        models,
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "extra-low" }],
+    });
+  });
+
+  it("preserves explicit effort options and explicit clearing", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+        options: [{ id: "thought_level", value: "medium" }],
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "medium" }],
+    });
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+        options: [],
+        inferEffort: false,
+      }),
+    ).toEqual({ model: "gemini-4-neon", options: [] });
+  });
+});
 it("keeps the Codex catalog display formatting", () => {
   expect(formatCodexModelName("gpt-5.3-codex-spark")).toBe("GPT-5.3-Codex-Spark");
   expect(formatCodexModelName("GPT Test")).toBe("GPT Test");

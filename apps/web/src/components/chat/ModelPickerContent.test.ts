@@ -153,6 +153,15 @@ describe("resolveModelPickerSelectedModel", () => {
       }),
     ).toBeUndefined();
   });
+  it("resolves a saved effort-suffixed ID to the folded family row", () => {
+    expect(
+      resolveModelPickerSelectedModel({
+        driverKind: ProviderDriverKind.make("antigravity"),
+        model: "gemini-4-neon-high",
+        options: [{ slug: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      })?.slug,
+    ).toBe("gemini-4-neon");
+  });
 });
 
 describe("shouldOfferModelPickerSetup", () => {

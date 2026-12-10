@@ -392,6 +392,7 @@ import { resolveAppModelSelectionForInstance } from "../modelSelection";
 import {
   getComposerPromptInjectionState,
   getComposerProviderState,
+  resolveComposerModelSelection,
 } from "./chat/composerProviderState";
 import { readComposerImageBytes } from "./chat/composerAttachmentFiles";
 import { confirmTerminalClose, isTerminalCloseConfirmPending } from "../lib/terminalCloseConfirm";
@@ -10313,22 +10314,31 @@ export default function ChatView(props: ChatViewProps) {
         setThreadError(threadIdForSend, `Provider for ${selection.model} is unavailable.`);
         return;
       }
-      const providerBlockReason = getAntigravitySendBlockReason(provider.snapshot, selection.model);
+      const resolvedSelection = resolveComposerModelSelection({
+        provider: provider.driverKind,
+        model: selection.model,
+        models: provider.models,
+        modelOptions: selection.options,
+      });
+      const providerBlockReason = getAntigravitySendBlockReason(
+        provider.snapshot,
+        resolvedSelection.model,
+      );
       if (providerBlockReason) {
         setThreadError(threadIdForSend, providerBlockReason);
         return;
       }
       const providerState = getComposerProviderState({
         provider: provider.driverKind,
-        model: selection.model,
+        model: resolvedSelection.model,
         models: provider.models,
-        modelOptions: selection.options,
+        modelOptions: resolvedSelection.options,
         promptInjectionState: getComposerPromptInjectionState(messageTextForSend),
         planModeEnabled: settings.planModeEnabled,
       });
       const text = formatOutgoingPrompt({
         provider: provider.driverKind,
-        model: selection.model,
+        model: resolvedSelection.model,
         models: provider.models,
         effort: providerState.promptEffort,
         text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
@@ -10337,7 +10347,7 @@ export default function ChatView(props: ChatViewProps) {
       multipleTargets.push({
         selection: createModelSelection(
           selection.instanceId,
-          selection.model,
+          resolvedSelection.model,
           providerState.modelOptionsForDispatch,
         ),
         text,

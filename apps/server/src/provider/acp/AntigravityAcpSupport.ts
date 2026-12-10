@@ -3,9 +3,11 @@ import {
   type AntigravityAuthMethod,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  type ProviderOptionSelection,
   type ProviderSendTurnInput,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import { ANTIGRAVITY_THINKING_OPTION_ID, antigravityEffortVariantOf } from "@t3tools/shared/model";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
 import * as Crypto from "effect/Crypto";
 import * as Effect from "effect/Effect";
@@ -225,19 +227,53 @@ export function legacyAntigravityFamily(listed: ReadonlyArray<string>, model: st
 function resolveAntigravityModel(input: {
   readonly configOptions: ReadonlyArray<EffectAcpSchema.SessionConfigOption>;
   readonly model: string | null | undefined;
+  readonly options?: ReadonlyArray<ProviderOptionSelection> | undefined;
   readonly defaultModel?: string | undefined;
 }): string | undefined {
   const modelConfig = input.configOptions.find((option) => option.id === "model");
   const current = modelConfig?.type === "select" ? modelConfig.currentValue : undefined;
-  if (input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL) return input.model;
-  if (!input.defaultModel) return current;
+  const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
+  const requested = explicit ? input.model : (input.defaultModel ?? current);
+  if (!requested) return current;
+
   const listed = antigravityModelOptions(input.configOptions).map((option) => option.value);
-  // A 1.3 ID also sets a thinking level, so the alias selects the family the picker shows.
-  return (
-    (listed.includes(input.defaultModel)
-      ? input.defaultModel
-      : legacyAntigravityFamily(listed, input.defaultModel)) ?? current
+  const thinking = antigravityThinkingConfig(input.configOptions);
+  const optionId = thinking?.id ?? ANTIGRAVITY_THINKING_OPTION_ID;
+  const selectedOption = input.options?.find(
+    (option) => option.id === optionId || option.id === ANTIGRAVITY_THINKING_OPTION_ID,
   );
+  const selectedEffort =
+    typeof selectedOption?.value === "string" ? selectedOption.value : undefined;
+  const requestedVariant = antigravityEffortVariantOf(requested);
+  const family = requestedVariant?.family ?? requested;
+  const familyVariants = listed.flatMap((model) => {
+    const variant = antigravityEffortVariantOf(model);
+    return variant?.family === family ? [variant] : [];
+  });
+
+  // Runtime 1.3 encodes effort in the model ID. Prefer an explicit option,
+  // then the saved ID/default, the current ID, and finally the runtime order.
+  if (familyVariants.length > 0 && thinking === undefined) {
+    const currentVariant = current ? antigravityEffortVariantOf(current) : null;
+    const defaultVariant = input.defaultModel
+      ? antigravityEffortVariantOf(input.defaultModel)
+      : null;
+    const preferredEffort =
+      selectedEffort ??
+      requestedVariant?.effort ??
+      (currentVariant?.family === family ? currentVariant.effort : undefined) ??
+      (defaultVariant?.family === family ? defaultVariant.effort : undefined);
+    const selectedVariant =
+      familyVariants.find((variant) => variant.effort === preferredEffort) ?? familyVariants[0];
+    return selectedVariant === undefined ? undefined : `${family}-${selectedVariant.effort}`;
+  }
+
+  if (listed.includes(requested)) return requested;
+  if (requestedVariant !== null && listed.includes(family)) {
+    return !explicit || thinking !== undefined ? family : requested;
+  }
+  if (!explicit && input.defaultModel !== undefined) return current;
+  return legacyAntigravityFamily(listed, requested) ?? requested;
 }
 
 /** Never replace a saved selection with the default returned by a cold resume. */
@@ -248,7 +284,8 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
       "getConfigOptions" | "setModel" | "setConfigOption"
     >;
     readonly model: string | null | undefined;
-    /** Model to select for the provider default alias. See `resolveAntigravityModel`. */
+    readonly options?: ReadonlyArray<ProviderOptionSelection> | undefined;
+    /** Model to select for the provider default alias, from the manifest. */
     readonly defaultModel?: string | undefined;
     readonly mapError: (cause: EffectAcpErrors.AcpError) => E;
   }): Effect.fn.Return<string | undefined, E> {
@@ -258,14 +295,14 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
     const resolved = resolveAntigravityModel({
       configOptions,
       model: input.model,
+      options: input.options,
       defaultModel: input.defaultModel,
     });
-    // The default alias never sends an internal ID. It selects the manifest
-    // default when that differs from the agent's current model, and otherwise
-    // leaves the agent's choice alone.
     const explicit = Boolean(input.model) && input.model !== ANTIGRAVITY_DEFAULT_MODEL;
-    if (resolved === undefined || (!explicit && resolved === current)) return current;
+    if (resolved === undefined) return current;
+
     const listed = antigravityModelOptions(configOptions).map((option) => option.value);
+    const variant = antigravityEffortVariantOf(resolved);
     const legacyFamily = listed.includes(resolved)
       ? undefined
       : legacyAntigravityFamily(listed, resolved);
@@ -284,8 +321,39 @@ export const applyAntigravityAcpModelSelection = Effect.fn("applyAntigravityAcpM
         ),
       );
     }
-    yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
-    return resolved;
+
+    if (explicit || resolved !== current) {
+      yield* input.runtime.setModel(resolved).pipe(Effect.mapError(input.mapError));
+    }
+    const thinking = antigravityThinkingConfig(configOptions);
+    const requestedModel =
+      input.model && input.model !== ANTIGRAVITY_DEFAULT_MODEL ? input.model : input.defaultModel;
+    const requestedVariant = requestedModel ? antigravityEffortVariantOf(requestedModel) : null;
+    const explicitThinkingOption = input.options?.find(
+      (option) => option.id === thinking?.id || option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+    );
+    const selectedEffort =
+      explicitThinkingOption === undefined
+        ? requestedVariant?.effort
+        : typeof explicitThinkingOption.value === "string"
+          ? explicitThinkingOption.value
+          : undefined;
+    const advertisedThinkingValues =
+      thinking?.type === "select"
+        ? thinking.options.flatMap((entry) =>
+            "value" in entry ? [entry.value] : entry.options.map((choice) => choice.value),
+          )
+        : [];
+    if (
+      thinking !== undefined &&
+      selectedEffort !== undefined &&
+      advertisedThinkingValues.includes(selectedEffort)
+    ) {
+      yield* input.runtime
+        .setConfigOption(thinking.id, selectedEffort)
+        .pipe(Effect.mapError(input.mapError));
+    }
+    return variant?.family ?? resolved;
   },
 );
 

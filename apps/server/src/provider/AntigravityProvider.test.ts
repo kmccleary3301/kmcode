@@ -173,21 +173,80 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
 });
 
 describe("Antigravity model catalog", () => {
-  it("keeps the captured personal catalog's IDs, labels, order, and selected default", () => {
+  it("folds the captured personal catalog by family and keeps the selected default", () => {
     const models = buildAntigravityModelsFromSession(sessionSetupResult);
-    expect(models.map((model) => [model.slug, model.name])).toEqual(
-      modelOptions.map((option) => [option.value, option.name]),
-    );
+    expect(models.map((model) => [model.slug, model.name])).toEqual([
+      ["gemini-3.8-flash", "Gemini 3.8 Flash"],
+      ["gemini-3.7-flash", "Gemini 3.7 Flash"],
+      ["gemini-3.6-flash", "Gemini 3.6 Flash"],
+      ["gemini-pro-agent", "Gemini 3.1 Pro (High)"],
+      ["gemini-3.1-pro", "Gemini 3.1 Pro"],
+    ]);
     expect(models.filter((model) => model.isDefault).map((model) => model.slug)).toEqual([
-      "gemini-3.7-flash-high",
+      "gemini-3.7-flash",
     ]);
     expect(
       models
         .filter((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
         .map((model) => model.slug),
-    ).toEqual(["gemini-3.7-flash-high"]);
-    expect(models.every((model) => model.capabilities?.optionDescriptors?.length === 0)).toBe(true);
+    ).toEqual(["gemini-3.7-flash"]);
+    expect(
+      models
+        .filter((model) => (model.capabilities?.optionDescriptors?.length ?? 0) > 0)
+        .map((model) => model.slug),
+    ).toEqual(["gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.6-flash", "gemini-3.1-pro"]);
     expect(models.every((model) => !model.isCustom)).toBe(true);
+  });
+
+  it("folds runtime 1.3 effort variants into family models", () => {
+    const config = {
+      ...modelConfig,
+      currentValue: "gemini-4-neon-high",
+      options: [
+        { value: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+        { value: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+        { value: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+        { value: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+        { value: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+        { value: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+        { value: "gemini-4-argon", name: "Gemini 4 Argon" },
+      ],
+    } satisfies EffectAcpSchema.SessionConfigOption;
+    const models = buildAntigravityModelsFromSession({ configOptions: [config] });
+
+    expect(models.map((model) => [model.slug, model.name])).toEqual([
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      ["gemini-4-carbon", "Gemini 4 Carbon"],
+      ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
+      ["gemini-4-argon", "Gemini 4 Argon"],
+    ]);
+    expect(models.find((model) => model.slug === "gemini-4-neon")).toMatchObject({
+      isDefault: true,
+      aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            currentValue: "high",
+            options: [{ id: "high" }, { id: "medium" }],
+          },
+        ],
+      },
+    });
+    expect(
+      models.find((model) => model.slug === "gemini-4-hydrogen")?.capabilities?.optionDescriptors,
+    ).toMatchObject([
+      {
+        id: "thought_level",
+        currentValue: "high",
+        options: [{ id: "high" }, { id: "xhigh" }],
+      },
+    ]);
+    expect(models.find((model) => model.slug === "gemini-4-argon")?.capabilities).toMatchObject({
+      optionDescriptors: [],
+    });
   });
 
   it("uses legacy session models only when model config is absent", () => {
@@ -203,7 +262,7 @@ describe("Antigravity model catalog", () => {
     ).toEqual([]);
   });
 
-  it("flattens native option groups without combining distinct model IDs", () => {
+  it("folds effort variants from native option groups without combining families", () => {
     const models = buildAntigravityModelsFromSession({
       configOptions: [
         {
@@ -216,11 +275,7 @@ describe("Antigravity model catalog", () => {
         },
       ],
     });
-    expect(models.map((model) => model.slug)).toEqual([
-      "gemini-3.7-flash-high",
-      "gemini-3.7-flash-medium",
-      "gemini-pro-agent",
-    ]);
+    expect(models.map((model) => model.slug)).toEqual(["gemini-3.7-flash", "gemini-pro-agent"]);
     expect(models.find((model) => model.isDefault)?.slug).toBe("gemini-pro-agent");
     expect(models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))?.slug).toBe(
       "gemini-pro-agent",
@@ -380,7 +435,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         yield* harness.provider.onSessionStarted(started);
         yield* harness.provider.onAvailableCommands(commands);
         const snapshot = yield* harness.provider.snapshot.getSnapshot;
-        expect(snapshot.models).toHaveLength(11);
+        expect(snapshot.models).toHaveLength(5);
         expect(snapshot.slashCommands).toEqual(expectedCommands);
         expect(snapshot.workspaceSnapshots).toEqual([]);
       }),
@@ -435,7 +490,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         ];
         const nextSnapshot = yield* Stream.toPull(
           harness.provider.snapshot.streamChanges.pipe(
-            Stream.filter((snapshot) => snapshot.models.length === 3),
+            Stream.filter((snapshot) => snapshot.models.length === 1),
           ),
         );
         yield* harness.provider.onConfigOptionsUpdated(configOptions);
@@ -583,7 +638,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
             status: "error",
             auth: { status: "authenticated" },
           });
-          expect(snapshot.models).toHaveLength(installed ? 11 : 0);
+          expect(snapshot.models).toHaveLength(installed ? 5 : 0);
           expect(snapshot.slashCommands).toHaveLength(installed ? 2 : 0);
           expect(snapshot.workspaceSnapshots).toHaveLength(installed ? 1 : 0);
           expect(snapshot.supportsTextGeneration).toBe(installed);
@@ -864,7 +919,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       Effect.gen(function* () {
         const thoughtLevel = (currentValue: string, values: ReadonlyArray<string>) =>
           ({
-            id: "thought_level",
+            id: "reasoning",
             name: "Thinking Level",
             category: "thought_level",
             type: "select",

@@ -13,6 +13,7 @@ import {
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
   normalizeModelSlug,
+  resolveAntigravityEffortSelection,
 } from "@t3tools/shared/model";
 import type { ReactNode } from "react";
 
@@ -45,6 +46,24 @@ export type ComposerProviderState = {
   composerSurfaceClassName?: string;
   modelPickerIconClassName?: string;
 };
+export function resolveComposerModelSelection(input: {
+  provider: ProviderDriverKind;
+  model: string;
+  models: ReadonlyArray<ServerProviderModel>;
+  modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+}): {
+  model: string;
+  options: ReadonlyArray<ProviderOptionSelection> | undefined;
+} {
+  if (input.provider !== "antigravity") {
+    return { model: input.model, options: input.modelOptions ?? undefined };
+  }
+  return resolveAntigravityEffortSelection({
+    model: input.model,
+    models: input.models,
+    options: input.modelOptions,
+  });
+}
 
 type TraitsRenderInput = {
   provider: ProviderDriverKind;
@@ -102,10 +121,15 @@ function resolveComposerOptionSelections(
   caps: ModelCapabilities;
   selections: ReadonlyArray<ProviderOptionSelection> | undefined;
 } {
-  const caps = getProviderModelCapabilities(models, model, provider, planModeEnabled);
-  return { caps, selections: withImplicitFastModeDefault(caps, modelOptions) };
+  const resolved = resolveComposerModelSelection({
+    provider,
+    model,
+    models,
+    modelOptions,
+  });
+  const caps = getProviderModelCapabilities(models, resolved.model, provider, planModeEnabled);
+  return { caps, selections: withImplicitFastModeDefault(caps, resolved.options) };
 }
-
 export function getComposerProviderState(input: ComposerProviderStateInput): ComposerProviderState {
   const {
     provider,
@@ -188,17 +212,23 @@ export function getComposerReasoningStep(input: {
   direction: 1 | -1;
 }): ComposerReasoningStep | null {
   const { prompt, cursor } = input;
+  const resolvedSelection = resolveComposerModelSelection({
+    provider: input.provider,
+    model: input.model,
+    models: input.models,
+    modelOptions: input.modelOptions,
+  });
   const { selections } = resolveComposerOptionSelections(
     input.models,
-    input.model,
+    resolvedSelection.model,
     input.provider,
-    input.modelOptions,
+    resolvedSelection.options,
     input.planModeEnabled,
   );
   const step = getReasoningTraitStep({
     provider: input.provider,
     instanceId: input.instanceId,
-    model: input.model,
+    model: resolvedSelection.model,
     models: input.models,
     modelOptions: selections,
     reportedModelSelection: input.reportedModelSelection,
@@ -243,11 +273,17 @@ function renderTraitsControl(
     isComposerOwned,
   } = input;
   const hasTarget = threadRef !== undefined || draftId !== undefined;
+  const resolvedSelection = resolveComposerModelSelection({
+    provider,
+    model,
+    models,
+    modelOptions,
+  });
   const { selections: resolvedModelOptions } = resolveComposerOptionSelections(
     models,
-    model,
+    resolvedSelection.model,
     provider,
-    modelOptions,
+    resolvedSelection.options,
     planModeEnabled,
   );
   if (
@@ -255,7 +291,7 @@ function renderTraitsControl(
     !shouldRenderTraitsControls({
       provider,
       models,
-      model,
+      model: resolvedSelection.model,
       modelOptions: resolvedModelOptions,
       prompt,
       planModeEnabled,
@@ -270,7 +306,7 @@ function renderTraitsControl(
       models={models}
       {...(threadRef ? { threadRef } : {})}
       {...(draftId ? { draftId } : {})}
-      model={model}
+      model={resolvedSelection.model}
       modelOptions={resolvedModelOptions}
       reportedModelSelection={reportedModelSelection}
       prompt={prompt}

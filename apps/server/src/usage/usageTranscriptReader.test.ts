@@ -896,5 +896,6 @@ describe("SQLite usage readers", () => {
     );
     assert.strictEqual(antigravityRateModel("gemini-pro-orchestrator-argon"), "gemini-4-argon");
     assert.strictEqual(antigravityRateModel("gemini-pro-orchestrator-g1-pro"), "gemini-4-argon");
+    assert.strictEqual(antigravityRateModel("gemini-4-neon-xhigh"), "gemini-4-neon");
   });
 });

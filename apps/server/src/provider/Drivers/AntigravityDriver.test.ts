@@ -406,14 +406,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(snapshot.status).toBe("disabled");
         expect(snapshot.auth.status).toBe("authenticated");
-        expect(snapshot.models.map((model) => model.slug)).toEqual([
-          "gemini-test-low",
-          "gemini-test-high",
-        ]);
+        expect(snapshot.models.map((model) => model.slug)).toEqual(["gemini-test"]);
         expect(snapshot.models[0]?.aliases).toContain(ANTIGRAVITY_DEFAULT_MODEL);
-        // The mock catalog is not in the manifest's current list, so it folds
-        // under the legacy section like an old Codex model would.
-        expect(snapshot.models.every((model) => model.isLegacy === true)).toBe(true);
+        expect(snapshot.models[0]?.isLegacy).toBeUndefined();
+        expect(snapshot.models[0]?.capabilities?.optionDescriptors).toMatchObject([
+          {
+            id: "thought_level",
+            type: "select",
+            currentValue: "low",
+            options: [{ id: "low" }, { id: "high" }],
+          },
+        ]);
         expect(snapshot.slashCommands.map((command) => command.name)).toEqual(["plan", "logout"]);
         expect(snapshot.supportsTextGeneration).toBe(true);
         h.controls.selected = h.second;
@@ -788,17 +791,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.refresh();
 
         const { models } = yield* h.instance.snapshot.getSnapshot;
-        expect(models.find((model) => model.slug === "gemini-test-low")).toMatchObject({
+        expect(models.find((model) => model.slug === "gemini-test")).toMatchObject({
           isDefault: true,
           aliases: [ANTIGRAVITY_DEFAULT_MODEL],
-          capabilities: { optionDescriptors: [] },
-        });
-        expect(models.find((model) => model.slug === "gemini-test-high")).toMatchObject({
           capabilities: {
             optionDescriptors: [
               {
                 id: "thought_level",
-                currentValue: "medium",
+                currentValue: "low",
                 options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
               },
             ],
@@ -821,14 +821,14 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
     () =>
       Effect.gen(function* () {
         // The mock agent starts on `gemini-test-low` and also lists `gemini-test-high`.
-        const h = yield* makeHarness({ defaultChatModel: "gemini-test-high-high" });
+        const h = yield* makeHarness({ defaultChatModel: "gemini-test-high" });
         yield* h.refresh();
         const snapshot = yield* h.instance.snapshot.getSnapshot;
         expect(
           snapshot.models
             .filter((model) => model.isDefault || model.aliases !== undefined)
             .map((model) => [model.slug, model.aliases]),
-        ).toEqual([["gemini-test-high", [ANTIGRAVITY_DEFAULT_MODEL]]]);
+        ).toEqual([["gemini-test", [ANTIGRAVITY_DEFAULT_MODEL]]]);
 
         const threadId = ThreadId.make("thread-antigravity-default-alias");
         const modelSelection = {

@@ -12,7 +12,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { resolveSelectableModel } from "@t3tools/shared/model";
+import { antigravityEffortVariantOf, resolveSelectableModel } from "@t3tools/shared/model";
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { memo, useMemo, useState, useCallback, useEffect, useLayoutEffect, useRef } from "react";
@@ -100,6 +100,12 @@ export function resolveModelPickerSelectedModel(input: {
       availableModels.find((option) => option.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL)) ??
       availableModels.find((option) => option.isDefault)
     );
+  }
+  if (input.driverKind === "antigravity") {
+    const variant = antigravityEffortVariantOf(input.model);
+    if (variant) {
+      return input.options.find((option) => option.slug === variant.family);
+    }
   }
   return input.options.find((option) => option.slug === input.model);
 }

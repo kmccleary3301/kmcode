@@ -14,6 +14,7 @@ import {
   getComposerReasoningStep,
   renderProviderTraitsMenuContent,
   renderProviderTraitsPicker,
+  resolveComposerModelSelection,
   withImplicitFastModeDefault,
 } from "./composerProviderState";
 
@@ -82,6 +83,33 @@ describe("getComposerProviderState", () => {
     );
   });
 
+  it("folds a persisted Antigravity effort ID into the family and its effort option", () => {
+    const resolved = resolveComposerModelSelection({
+      provider: ProviderDriverKind.make("antigravity"),
+      model: "gemini-4-neon-high",
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini 4 Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              selectDescriptor("thought_level", [
+                { id: "high", label: "High" },
+                { id: "medium", label: "Medium" },
+              ]),
+            ],
+          },
+        },
+      ],
+      modelOptions: undefined,
+    });
+
+    expect(resolved).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    });
+  });
   it("uses descriptor defaults for display without dispatching them as overrides", () => {
     const state = getComposerProviderState({
       provider: PROVIDER,

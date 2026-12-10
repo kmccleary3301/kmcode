@@ -160,6 +160,121 @@ describe("applyAntigravityAcpModelSelection", () => {
       expect(selections).toEqual(["gemini-saved"]);
     }),
   );
+  it.effect("maps a folded family and effort option to the exact runtime 1.3 model ID", () =>
+    Effect.gen(function* () {
+      const runtimeModelConfig = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon-medium",
+        options: [
+          { value: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+          { value: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+          { value: "gemini-4-neon-low", name: "Gemini 4 Neon (Low)" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const { runtime, selections } = makeModelRuntime([runtimeModelConfig]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-4-neon",
+        options: [{ id: "thought_level", value: "high" }],
+        mapError: (cause) => cause,
+      });
+
+      expect(model).toBe("gemini-4-neon");
+      expect(selections).toEqual(["gemini-4-neon-high"]);
+    }),
+  );
+
+  it.effect("restores a saved runtime 1.3 model ID as family plus its effort", () =>
+    Effect.gen(function* () {
+      const runtimeModelConfig = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon-medium",
+        options: [
+          { value: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+          { value: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const { runtime, selections } = makeModelRuntime([runtimeModelConfig]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-4-neon-high",
+        mapError: (cause) => cause,
+      });
+
+      expect(model).toBe("gemini-4-neon");
+      expect(selections).toEqual(["gemini-4-neon-high"]);
+    }),
+  );
+
+  it.effect("restores a saved runtime 1.3 effort on runtime 1.4's separate thinking option", () =>
+    Effect.gen(function* () {
+      const runtimeModelConfig = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const thinkingConfig = {
+        id: "reasoning",
+        name: "Thinking",
+        category: "thought_level",
+        type: "select",
+        currentValue: "medium",
+        options: [
+          { value: "high", name: "High" },
+          { value: "medium", name: "Medium" },
+          { value: "low", name: "Low" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const { runtime, selections, unlistedSelections } = makeModelRuntime([
+        runtimeModelConfig,
+        thinkingConfig,
+      ]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-4-neon-high",
+        mapError: (cause) => cause,
+      });
+
+      expect(model).toBe("gemini-4-neon");
+      expect(selections).toEqual(["gemini-4-neon"]);
+      expect(unlistedSelections).toEqual([{ configId: "reasoning", value: "high" }]);
+    }),
+  );
+  it.effect("applies a selected effort to runtime 1.4's separate thinking option", () =>
+    Effect.gen(function* () {
+      const runtimeModelConfig = {
+        ...modelConfig,
+        currentValue: "gemini-4-neon",
+        options: [{ value: "gemini-4-neon", name: "Gemini 4 Neon" }],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const thinkingConfig = {
+        id: "reasoning",
+        name: "Thinking",
+        category: "thought_level",
+        type: "select",
+        currentValue: "medium",
+        options: [
+          { value: "high", name: "High" },
+          { value: "medium", name: "Medium" },
+          { value: "low", name: "Low" },
+        ],
+      } satisfies EffectAcpSchema.SessionConfigOption;
+      const { runtime, selections, unlistedSelections } = makeModelRuntime([
+        runtimeModelConfig,
+        thinkingConfig,
+      ]);
+      const model = yield* applyAntigravityAcpModelSelection({
+        runtime,
+        model: "gemini-4-neon",
+        options: [{ id: "reasoning", value: "high" }],
+        mapError: (cause) => cause,
+      });
+
+      expect(model).toBe("gemini-4-neon");
+      expect(selections).toEqual(["gemini-4-neon"]);
+      expect(unlistedSelections).toEqual([{ configId: "reasoning", value: "high" }]);
+    }),
+  );
 
   it.effect("reapplies an explicit selection even when setup reports the same model", () =>
     Effect.gen(function* () {

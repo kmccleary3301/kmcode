@@ -8,6 +8,7 @@ import {
   type ServerProvider,
 } from "@t3tools/contracts";
 import { HostProcessPlatform } from "@t3tools/shared/hostProcess";
+import { ANTIGRAVITY_THINKING_OPTION_ID, antigravityEffortVariantOf } from "@t3tools/shared/model";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
@@ -501,9 +502,8 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
         }
         return antigravityManagedMaintenanceCapabilities(state, updateManagedRuntime);
       });
-      // Google returns every model the account can use, including older
-      // Gemini generations. The manifest names the current ones so the picker
-      // folds the rest under its legacy section, as it does for Codex.
+      // Google can add account-available models ahead of the catalog. Only models explicitly
+      // classified as legacy should fold into the legacy section.
       const classifyModels = (draft: ServerProviderDraft) =>
         Effect.all([
           modelManifest.current,
@@ -514,10 +514,11 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
           Effect.map(([manifest, state, manifestLatestVersion, checksEnabled]) => {
             const listed = draft.models.map((model) => model.slug);
             const snapshot = stampIdentity(
-              // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
+              // The manifest default may name a runtime 1.3 model ID, so match its family.
               ModelManifest.applyModelManifest(draft, manifest, DRIVER, {
                 family: (slug) =>
-                  listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+                  antigravityEffortVariantOf(slug)?.family ??
+                  (listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug)),
               }),
             );
             const observation = draft.installed ? activeObservation : undefined;
@@ -980,11 +981,32 @@ export const AntigravityDriver: ProviderDriver<AntigravitySettings, AntigravityD
       // The alias requests the model the picker shows as the default. The manifest default covers a
       // snapshot that has no default yet.
       const defaultModel = Effect.all([provider.snapshot.getSnapshot, modelManifest.current]).pipe(
-        Effect.map(
-          ([snapshot, manifest]) =>
-            snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
-              ?.slug ?? ModelManifest.manifestDefaultModel(manifest, DRIVER),
-        ),
+        Effect.map(([snapshot, manifest]) => {
+          const configuredDefault = ModelManifest.manifestDefaultModel(manifest, DRIVER);
+          const defaultEntry = snapshot.models.find((model) =>
+            model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL),
+          );
+          const configuredVariant = configuredDefault
+            ? antigravityEffortVariantOf(configuredDefault)
+            : null;
+          const effortDescriptor = defaultEntry?.capabilities?.optionDescriptors?.find(
+            (option) => option.type === "select" && option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+          );
+          const defaultEffort =
+            configuredVariant !== null &&
+            configuredVariant.family === defaultEntry?.slug &&
+            effortDescriptor?.type === "select" &&
+            effortDescriptor.options.some((choice) => choice.id === configuredVariant.effort)
+              ? configuredVariant.effort
+              : effortDescriptor?.type === "select"
+                ? effortDescriptor.currentValue
+                : undefined;
+          return defaultEntry
+            ? defaultEffort
+              ? `${defaultEntry.slug}-${defaultEffort}`
+              : defaultEntry.slug
+            : configuredDefault;
+        }),
       );
       const orchestrationAdapter = makeAntigravityAdapterV2({
         instanceId,

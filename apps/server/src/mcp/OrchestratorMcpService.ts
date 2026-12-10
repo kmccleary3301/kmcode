@@ -67,6 +67,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
+import { resolveAntigravityEffortSelection } from "@t3tools/shared/model";
 import {
   normalizeThreadPullRequestKey,
   threadPullRequestsOf,
@@ -1365,23 +1366,38 @@ const make = Effect.gen(function* () {
 
       const inheritedSelection = input.parent.thread.modelSelection;
       const requestedModel = input.target?.model;
-      const model =
+      const requestedOptions = input.target?.options;
+      const selectedModel =
         requestedModel ??
         (instanceId === inheritedSelection.instanceId
           ? inheritedSelection.model
           : provider?.models[0]?.slug);
-      if (model === undefined) {
+      if (selectedModel === undefined) {
         return yield* failure(
           "model_unavailable",
           `Provider ${instanceId} has no model available for inheritance.`,
         );
       }
-      const requestedOptions = input.target?.options;
+      const inheritedOptions =
+        requestedModel === undefined && instanceId === inheritedSelection.instanceId
+          ? inheritedSelection.options
+          : undefined;
+      const selectionOptions = requestedOptions ?? inheritedOptions;
+      const resolvedSelection =
+        provider.driver === "antigravity"
+          ? resolveAntigravityEffortSelection({
+              model: selectedModel,
+              models: provider.models,
+              options: selectionOptions,
+            })
+          : { model: selectedModel, options: selectionOptions };
+      const model = resolvedSelection.model;
+      const modelOptions = resolvedSelection.options;
       const optionCatalogModel =
         requestedModel !== undefined &&
         provider.driver === "acpRegistry" &&
         requestedOptions !== undefined &&
-        !provider.models.some((candidate) => candidate.slug === requestedModel)
+        !provider.models.some((candidate) => candidate.slug === model)
           ? provider.models.find((candidate) =>
               requestedOptions.some((selection) => {
                 const descriptor = candidate.capabilities?.optionDescriptors?.find(
@@ -1400,7 +1416,7 @@ const make = Effect.gen(function* () {
         requestedModel !== undefined &&
         optionCatalogModel === undefined &&
         provider.models.length > 0 &&
-        !provider.models.some((candidate) => candidate.slug === requestedModel)
+        !provider.models.some((candidate) => candidate.slug === model)
       ) {
         return yield* failure(
           "model_unavailable",
@@ -1430,15 +1446,16 @@ const make = Effect.gen(function* () {
             : undefined,
       });
 
+      const unchanged =
+        instanceId === inheritedSelection.instanceId &&
+        model === inheritedSelection.model &&
+        modelOptions === inheritedOptions;
       return {
-        modelSelection:
-          instanceId === inheritedSelection.instanceId &&
-          model === inheritedSelection.model &&
-          requestedOptions === undefined
-            ? inheritedSelection
-            : requestedOptions === undefined
-              ? { instanceId, model }
-              : { instanceId, model, options: requestedOptions },
+        modelSelection: unchanged
+          ? inheritedSelection
+          : modelOptions === undefined
+            ? { instanceId, model }
+            : { instanceId, model, options: modelOptions },
         supportedRuntimeModes: provider.supportedRuntimeModes,
       };
     });

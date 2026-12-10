@@ -319,6 +319,7 @@ import {
   getComposerReasoningStep,
   renderProviderTraitsMenuContent,
   renderProviderTraitsPicker,
+  resolveComposerModelSelection,
 } from "./composerProviderState";
 import { ContextWindowMeter, ContextWindowMeterPlaceholder } from "./ContextWindowMeter";
 import {
@@ -2474,21 +2475,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     () => getComposerPromptInjectionState(prompt),
     [prompt],
   );
+  const resolvedComposerSelection = useMemo(
+    () =>
+      resolveComposerModelSelection({
+        provider: selectedProvider,
+        model: selectedModel,
+        models: selectedProviderModels,
+        modelOptions: composerModelOptions?.[selectedInstanceId],
+      }),
+    [
+      composerModelOptions,
+      selectedInstanceId,
+      selectedModel,
+      selectedProvider,
+      selectedProviderModels,
+    ],
+  );
   const composerProviderState = useMemo(
     () =>
       getComposerProviderState({
         provider: selectedProvider,
-        model: selectedModel,
+        model: resolvedComposerSelection.model,
         models: selectedProviderModels,
         promptInjectionState: composerPromptInjectionState,
-        modelOptions: composerModelOptions?.[selectedInstanceId],
+        modelOptions: resolvedComposerSelection.options,
         planModeEnabled: settings.planModeEnabled,
       }),
     [
-      composerModelOptions,
       composerPromptInjectionState,
-      selectedInstanceId,
-      selectedModel,
+      resolvedComposerSelection,
       selectedProvider,
       selectedProviderModels,
       settings.planModeEnabled,
@@ -2503,10 +2518,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     interactionMode: requestedInteractionMode,
   });
   const selectedModelSelection = useMemo<ModelSelection>(
-    () => createModelSelection(selectedInstanceId, selectedModel, selectedModelOptionsForDispatch),
-    [selectedInstanceId, selectedModel, selectedModelOptionsForDispatch],
+    () =>
+      createModelSelection(
+        selectedInstanceId,
+        resolvedComposerSelection.model,
+        selectedModelOptionsForDispatch,
+      ),
+    [resolvedComposerSelection.model, selectedInstanceId, selectedModelOptionsForDispatch],
   );
-  const selectedModelForPicker = selectedModel;
+  const selectedModelForPicker = resolvedComposerSelection.model;
   // Instance-keyed option list so the picker can show each configured
   // instance (built-in + custom) as a first-class sidebar entry. The
   // options are server-reported models plus that exact instance's
@@ -6886,7 +6906,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         if (change.modelOptions) {
           const modelOptionsForDispatch = getComposerProviderState({
             provider: selectedProvider,
-            model: selectedModel,
+            model: resolvedComposerSelection.model,
             models: selectedProviderModels,
             modelOptions: change.modelOptions,
             planModeEnabled: settings.planModeEnabled,
@@ -6899,7 +6919,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               modelOptionsForDispatch,
               {
                 instanceId: selectedInstanceId,
-                model: selectedModel,
+                model: resolvedComposerSelection.model,
                 persistSticky: true,
               },
             );
@@ -7024,7 +7044,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           multipleModelSelections !== null ||
           (!noProviderAvailable && providerSendBlockReason === null),
         selectedProvider,
-        selectedModel,
+        selectedModel: resolvedComposerSelection.model,
         selectedProviderModels,
         interactionMode,
         interactionModeEnabled: planModeUiEnabled,
@@ -7077,6 +7097,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       resetComposerTrigger,
       setComposerTrigger,
       selectedModel,
+      resolvedComposerSelection,
       reportedModelSelection,
       selectedModelOptionsForDispatch,
       selectedInstanceId,

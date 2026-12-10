@@ -23,6 +23,7 @@ import type {
   ScheduledTaskWebhookDeliverySummary,
 } from "@t3tools/contracts";
 import { DEFAULT_WEBHOOK_PROMPT } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { resolveAntigravityEffortSelection } from "@t3tools/shared/model";
 import {
   MAX_WEBHOOK_DELIVERY_AGE_MINUTES,
   MIN_SCHEDULED_TASK_INTERVAL_MS,
@@ -847,11 +848,39 @@ function ScheduledTaskEditorDialog({
   // is exactly how the draft stores its selection.
   const firstInstance = instanceEntries[0];
   const draftSelection = draft.modelKey ? splitModelKey(draft.modelKey) : null;
-  const activeSelection =
+  const requestedActiveSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
       : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+  const activeSelectionEntry = requestedActiveSelection
+    ? instanceEntries.find((entry) => entry.instanceId === requestedActiveSelection.instanceId)
+    : undefined;
+  const savedSelectionOptions =
+    draftSelection !== null &&
+    draft.baseModelSelection !== null &&
+    draft.baseModelSelection.instanceId === draftSelection.instanceId &&
+    draft.baseModelSelection.model === draftSelection.model
+      ? draft.baseModelSelection.options
+      : requestedActiveSelection?.options;
+  const antigravitySelection =
+    activeSelectionEntry?.driverKind === "antigravity" && requestedActiveSelection
+      ? resolveAntigravityEffortSelection({
+          model: requestedActiveSelection.model,
+          models: activeSelectionEntry.models,
+          options: savedSelectionOptions,
+        })
+      : null;
+  const activeSelection =
+    requestedActiveSelection && antigravitySelection
+      ? {
+          ...requestedActiveSelection,
+          model: antigravitySelection.model,
+          ...(antigravitySelection.options !== undefined
+            ? { options: antigravitySelection.options }
+            : {}),
+        }
+      : requestedActiveSelection;
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";

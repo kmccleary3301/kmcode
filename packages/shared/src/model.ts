@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -364,6 +365,60 @@ export function normalizeCustomModelSlug(model: string | null | undefined): stri
   }
 
   return model.trim() || null;
+}
+
+export const ANTIGRAVITY_THINKING_OPTION_ID = "thought_level";
+
+const ANTIGRAVITY_EFFORT_LEVELS: Readonly<Record<string, true>> = {
+  "extra-low": true,
+  high: true,
+  medium: true,
+  low: true,
+  xhigh: true,
+};
+export function antigravityEffortVariantOf(
+  model: string,
+): { readonly family: string; readonly effort: string } | null {
+  const extraLowSuffix = "-extra-low";
+  if (model.endsWith(extraLowSuffix)) {
+    return { family: model.slice(0, -extraLowSuffix.length), effort: "extra-low" };
+  }
+  const separator = model.lastIndexOf("-");
+  if (separator < 1) return null;
+  const effort = model.slice(separator + 1);
+  if (!Object.hasOwn(ANTIGRAVITY_EFFORT_LEVELS, effort)) return null;
+  return { family: model.slice(0, separator), effort };
+}
+
+export function resolveAntigravityEffortSelection(input: {
+  readonly model: string;
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly options?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+  readonly inferEffort?: boolean;
+}): {
+  readonly model: string;
+  readonly options: ReadonlyArray<ProviderOptionSelection> | undefined;
+} {
+  const variant = antigravityEffortVariantOf(input.model);
+  const options = input.options ?? undefined;
+  if (!variant) return { model: input.model, options };
+
+  const descriptor = input.models
+    .find((model) => model.slug === variant.family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option): option is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+        option.type === "select" &&
+        option.id === ANTIGRAVITY_THINKING_OPTION_ID &&
+        option.options.some((choice) => choice.id === variant.effort),
+    );
+  if (descriptor === undefined) return { model: input.model, options };
+  if (input.inferEffort === false || input.options?.some((option) => option.id === descriptor.id)) {
+    return { model: variant.family, options };
+  }
+  return {
+    model: variant.family,
+    options: [...(input.options ?? []), { id: descriptor.id, value: variant.effort }],
+  };
 }
 
 /** A custom model setting with its optional fields resolved. */

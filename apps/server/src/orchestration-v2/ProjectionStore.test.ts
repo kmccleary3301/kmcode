@@ -7259,10 +7259,11 @@ it.effect("providerTurns attempt reads seek thread_idx and messageOrdinals stay 
     const createdAt = DateTime.makeUnsafe("2026-04-02T00:00:00.000Z");
     const firstMsgId = MessageId.make(`message:${suffix}:a1`);
     const secondMsgId = MessageId.make(`message:${suffix}:a2`);
-    for (const [idx, messageId] of [
+    const messageRows: ReadonlyArray<readonly [number, MessageId]> = [
       [10, firstMsgId],
       [11, secondMsgId],
-    ] as const) {
+    ];
+    for (const [idx, messageId] of messageRows) {
       yield* store.apply({
         id: EventId.make(`event:${suffix}:msg:${idx}`),
         type: "message.updated",

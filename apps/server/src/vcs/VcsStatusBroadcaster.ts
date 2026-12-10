@@ -532,8 +532,7 @@ export const make = Effect.gen(function* () {
     invalidateCachedRemoteStatus = false,
     knownBranch?: string | null,
   ) {
-    const branch =
-      knownBranch !== undefined ? knownBranch : yield* workflow.currentBranch(cwd);
+    const branch = knownBranch !== undefined ? knownBranch : yield* workflow.currentBranch(cwd);
     if (invalidateCachedRemoteStatus) yield* workflow.invalidateRemoteStatus(cwd);
     const value = yield* workflow.remoteStatus({ cwd }, options);
     const currentBranch = yield* workflow.currentBranch(cwd);
@@ -679,12 +678,24 @@ export const make = Effect.gen(function* () {
         const previousRemote = (yield* getCachedStatus(cwd))?.remote?.value;
         const refreshUpstream = !Duration.isZero(yield* automaticFetchInterval);
         yield* workflow.invalidateRemoteStatus(cwd);
-        const remoteRead = yield* readRemoteStatus(
+        const cachedLocal = (yield* getStatusParts(cwd)).local;
+        let remoteRead = yield* readRemoteStatus(
           cwd,
           { refreshUpstream },
           false,
-          initialLocal.refName,
+          cachedLocal.refName,
         );
+        if (remoteRead === null) {
+          const latestLocal = (yield* getStatusParts(cwd)).local;
+          if (latestLocal.isRepo && latestLocal.refName !== cachedLocal.refName) {
+            remoteRead = yield* readRemoteStatus(
+              cwd,
+              { refreshUpstream },
+              false,
+              latestLocal.refName,
+            );
+          }
+        }
         const pulled = refreshUpstream ? yield* maybeAutoPull(cwd, remoteRead, [rawCwd]) : null;
         if (pulled !== null) {
           const pulledStatus = mergeGitStatusParts(pulled.local, pulled.remote);

@@ -5,6 +5,7 @@ import { XIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import { cn } from "~/lib/utils";
 import { Button } from "~/components/ui/button";
+import { usePortalContainer } from "./portal-container";
 
 const Sheet = SheetPrimitive.Root;
 
@@ -74,8 +75,9 @@ function SheetPopup({
       : ({ transitionDuration: `${transitionDurationMs}ms` } satisfies CSSProperties);
   const instant = transitionDurationMs === 0;
 
+  const portalContainer = usePortalContainer();
   return (
-    <SheetPortal keepMounted={keepMounted}>
+    <SheetPortal container={portalContainer} keepMounted={keepMounted}>
       <SheetBackdrop
         className={
           instant

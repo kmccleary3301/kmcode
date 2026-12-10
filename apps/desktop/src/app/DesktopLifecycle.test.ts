@@ -93,6 +93,8 @@ function layerDesktopWindow(
     handleBackendNotReady: Effect.void,
     flushMainWindowBounds: input.flushMainWindowBounds ?? Effect.void,
     prepareCaptureReveal: Effect.void,
+    allowThreadPopout: () => Effect.void,
+    revealThreadPopout: () => Effect.void,
     dispatchMenuAction: () => Effect.void,
     dispatchSnapShotEvent: () => Effect.void,
     zoomMain: () => Effect.void,

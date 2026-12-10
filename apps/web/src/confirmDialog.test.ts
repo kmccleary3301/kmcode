@@ -81,6 +81,36 @@ describe("confirm dialog coordinator", () => {
     expect(readConfirmDialogState()).toEqual({ status: "idle" });
     unregister();
   });
+  it("shows confirmations only in the host window that owns the request", async () => {
+    const mainOwner = {};
+    const popoutOwner = {};
+    const unregisterMain = registerConfirmDialogHost(mainOwner);
+    const unregisterPopout = registerConfirmDialogHost(popoutOwner);
+    const main = requireConfirmation(requestConfirmDialog("Main action?", undefined, mainOwner));
+    const popout = requireConfirmation(
+      requestConfirmDialog("Pop-out action?", undefined, popoutOwner),
+    );
+
+    expect(readConfirmDialogState(mainOwner)).toMatchObject({
+      status: "confirming",
+      message: "Main action?",
+    });
+    expect(readConfirmDialogState(popoutOwner)).toEqual({ status: "idle" });
+
+    respondToConfirmDialog(false, mainOwner);
+    await expect(main).resolves.toBe(false);
+    completeConfirmDialogClose(mainOwner);
+    expect(readConfirmDialogState(popoutOwner)).toMatchObject({
+      status: "confirming",
+      message: "Pop-out action?",
+    });
+
+    respondToConfirmDialog(true, popoutOwner);
+    await expect(popout).resolves.toBe(true);
+    completeConfirmDialogClose(popoutOwner);
+    unregisterMain();
+    unregisterPopout();
+  });
 
   it("cancels active and queued confirmations if the last host unmounts", async () => {
     const unregister = registerConfirmDialogHost();

@@ -28,6 +28,7 @@ import {
   type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
+import { closeThreadPopout, revealThreadPopout, useThreadPopout } from "../threadPopoutStore";
 
 /**
  * The load error of an unloaded thread, or null. Each retry clears the error while it runs, so
@@ -85,6 +86,7 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
     : null;
   const serverThreadRef: ScopedThreadRef | null =
     target.kind === "server" ? target.threadRef : (draftSession?.promotedTo ?? inferredThreadRef);
+  const popout = useThreadPopout(target.kind === "server" ? target.threadRef : null);
   const overlayThreadKey = serverThreadRef ? scopedThreadKey(serverThreadRef) : null;
   const serverThread = useThreadShell(serverThreadRef);
   const backgroundSubmissionPending = useBackgroundDraftSubmissionPending(
@@ -230,6 +232,8 @@ export function ThreadRouteView({ target }: { target: ThreadRouteTarget }) {
         />
       );
     }
+  } else if (target.kind === "server" && popout !== undefined) {
+    view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (loadFailure !== null) {
     view = <ThreadLoadFailedState error={loadFailure} />;
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
@@ -257,6 +261,35 @@ function ThreadLoadFailedState({ error }: { error: string }) {
         <EmptyTitle>Could not load this thread</EmptyTitle>
         <EmptyDescription>{error}</EmptyDescription>
       </EmptyHeader>
+    </Empty>
+  );
+}
+
+function PoppedOutThreadState({ threadRef }: { threadRef: ScopedThreadRef }) {
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>This thread is in its own window</EmptyTitle>
+        <EmptyDescription>
+          Return it to this window or bring its window to the front.
+        </EmptyDescription>
+      </EmptyHeader>
+      <div className="flex flex-wrap justify-center gap-2">
+        <button
+          className="rounded-md border px-3 py-2 text-sm"
+          onClick={() => revealThreadPopout(threadRef)}
+          type="button"
+        >
+          Show window
+        </button>
+        <button
+          className="rounded-md border px-3 py-2 text-sm"
+          onClick={() => closeThreadPopout(threadRef)}
+          type="button"
+        >
+          Bring back here
+        </button>
+      </div>
     </Empty>
   );
 }

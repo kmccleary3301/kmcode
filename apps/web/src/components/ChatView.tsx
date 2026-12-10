@@ -413,6 +413,7 @@ import {
   isSameSidebarThreadRef,
   useSidebarPendingFileDropStore,
 } from "../sidebarPendingFileDropStore";
+import { isElementOfAnyWindow, useOwnerWindow } from "../lib/ownerWindow";
 import {
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -898,14 +899,19 @@ const CHAT_VIEW_SHORTCUT_COMMANDS: ReadonlySet<string> = new Set([
   "chat.scrollToBottom",
 ]);
 
+function ownerDocumentForEvent(event: Event): Document {
+  const target = event.target;
+  return isElementOfAnyWindow(target) ? target.ownerDocument : document;
+}
+
 function eventPathContainsSelector(event: Event, selector: string): boolean {
   const path = event.composedPath();
   if (path.length === 0) {
-    return event.target instanceof Element && event.target.closest(selector) !== null;
+    return isElementOfAnyWindow(event.target) && event.target.closest(selector) !== null;
   }
   let lastElement: Element | null = null;
   for (const target of path) {
-    if (!(target instanceof Element)) continue;
+    if (!isElementOfAnyWindow(target)) continue;
     if (target.matches(selector)) return true;
     lastElement = target;
   }
@@ -930,12 +936,13 @@ function shouldRedirectInputToComposer(event: Event): boolean {
   if (eventPathContainsSelector(event, SECRET_REQUEST_SELECTOR)) return false;
   if (eventPathContainsSelector(event, '[role="alertdialog"]')) return false;
   if (eventPathContainsSelector(event, TYPE_TO_FOCUS_INTERACTIVE_SELECTOR)) return false;
-  if (document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR)) return false;
+  if (ownerDocumentForEvent(event).querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR))
+    return false;
   return true;
 }
 
 function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
-  const launcherKeys = document
+  const launcherKeys = ownerDocumentForEvent(event)
     .querySelector(`[${SURFACE_LAUNCHER_KEYS_ATTRIBUTE}]`)
     ?.getAttribute(SURFACE_LAUNCHER_KEYS_ATTRIBUTE)
     ?.toLowerCase();
@@ -947,7 +954,7 @@ function isSurfaceLauncherKey(event: KeyboardEvent): boolean {
 // shortcuts, so leave active option digits alone instead of typing into the composer.
 function isPendingUserInputOptionKey(event: KeyboardEvent): boolean {
   if (!/^[1-9]$/.test(event.key)) return false;
-  const rawCount = document
+  const rawCount = ownerDocumentForEvent(event)
     .querySelector(`[${PENDING_USER_INPUT_OPTIONS_ATTRIBUTE}]`)
     ?.getAttribute(PENDING_USER_INPUT_OPTIONS_ATTRIBUTE);
   if (!rawCount) return false;
@@ -962,7 +969,7 @@ function isKeyClaimedInPath(event: KeyboardEvent): boolean {
     .composedPath()
     .some(
       (target) =>
-        target instanceof Element &&
+        isElementOfAnyWindow(target) &&
         target.getAttribute("aria-keyshortcuts")?.split(/\s+/).includes(key),
     );
 }
@@ -1877,6 +1884,7 @@ export default function ChatView(props: ChatViewProps) {
     reserveTitleBarControlInset = true,
     forceExpandedMobileComposer = false,
   } = props;
+  const ownerWindow = useOwnerWindow();
   const canOperateThread = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const canOperateTerminal = useEnvironmentScope(environmentId, AuthTerminalOperateScope);
   const hasTerminalWriteAccess = useCallback(
@@ -8726,7 +8734,7 @@ export default function ChatView(props: ChatViewProps) {
   }, [activeThreadKey, focusComposer, terminalUiState.terminalOpen]);
 
   const getShortcutContext = useCallback(
-    (eventTarget: EventTarget | null = document.activeElement) => ({
+    (eventTarget: EventTarget | null = (ownerWindow?.document ?? document).activeElement) => ({
       terminalFocus: getTerminalFocusOwner() !== null,
       terminalOpen: Boolean(terminalUiState.terminalOpen),
       previewFocus: isPreviewFocused(),
@@ -8734,7 +8742,9 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen,
       editableFocus: isEditableFocused(eventTarget),
       modelPickerOpen: composerRef.current?.isModelPickerOpen() ?? false,
-      composerFocus: document.activeElement?.getAttribute("data-testid") === "composer-editor",
+      composerFocus:
+        (ownerWindow?.document ?? document).activeElement?.getAttribute("data-testid") ===
+        "composer-editor",
       composerDraft: promptRef.current.length > 0,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running",
@@ -8757,6 +8767,7 @@ export default function ChatView(props: ChatViewProps) {
       rightPanelOpen,
       routeKind,
       terminalUiState.terminalOpen,
+      ownerWindow,
     ],
   );
   const timelineSkills = activeProviderStatus
@@ -8769,6 +8780,8 @@ export default function ChatView(props: ChatViewProps) {
   const closeThreadFind = useCallback(() => threadFindControlsRef.current?.close(), []);
 
   useEffect(() => {
+    const eventWindow = ownerWindow ?? window;
+    const eventDocument = eventWindow.document;
     const handler = (event: globalThis.KeyboardEvent) => {
       if (preventRepeatedTerminalCloseShortcut(event, keybindings)) {
         event.stopPropagation();
@@ -8795,7 +8808,7 @@ export default function ChatView(props: ChatViewProps) {
       };
 
       if (
-        event.target instanceof Element &&
+        isElementOfAnyWindow(event.target) &&
         event.target.closest('[role="alertdialog"]') !== null
       ) {
         const shortcutContext = readShortcutContext();
@@ -8844,7 +8857,7 @@ export default function ChatView(props: ChatViewProps) {
       const isBlockedByOpenLayer = isRightPanelShortcut || command === "terminal.toggle";
       if (
         isBlockedByOpenLayer &&
-        document.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
+        eventDocument.querySelector(RIGHT_PANEL_SHORTCUT_BLOCKING_LAYER_SELECTOR) !== null
       )
         return;
       if (command === "chat.find" && isServerThread && serverConfig?.threadFind === true) {
@@ -8861,9 +8874,9 @@ export default function ChatView(props: ChatViewProps) {
           paintOnlyDisplayedTimeline ||
           event.isComposing ||
           event.keyCode === 229 ||
-          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
-          (event.target !== document.body &&
-            event.target !== document.documentElement &&
+          eventDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) ||
+          (event.target !== eventDocument.body &&
+            event.target !== eventDocument.documentElement &&
             !eventPathContainsSelector(event, '[data-t3-surface="timeline"]'))
         )
           return;
@@ -9162,7 +9175,7 @@ export default function ChatView(props: ChatViewProps) {
         // Escape dismisses any open layer (media preview, dialogs, narrow right panel sheet) before stopping.
         if (
           event.key === "Escape" &&
-          document.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
+          eventDocument.querySelector(TYPE_TO_FOCUS_FLOATING_LAYER_SELECTOR) !== null
         )
           return;
         // An unavailable command should not shadow contextual shortcuts such as Escape to close a dialog.
@@ -9198,11 +9211,11 @@ export default function ChatView(props: ChatViewProps) {
       closeThreadFind();
       focusComposer();
     };
-    window.addEventListener("keydown", handler, true);
-    window.addEventListener("keydown", dismissFind);
+    eventWindow.addEventListener("keydown", handler, true);
+    eventWindow.addEventListener("keydown", dismissFind);
     return () => {
-      window.removeEventListener("keydown", handler, true);
-      window.removeEventListener("keydown", dismissFind);
+      eventWindow.removeEventListener("keydown", handler, true);
+      eventWindow.removeEventListener("keydown", dismissFind);
     };
   }, [
     activeProject,
@@ -9257,6 +9270,7 @@ export default function ChatView(props: ChatViewProps) {
     envLocked,
     hasMultipleEnvironments,
     logicalProjectEnvironments,
+    ownerWindow,
     onEnvironmentChange,
   ]);
 

@@ -96,6 +96,7 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
 import { ThreadTitleInstructionsSettings } from "./ThreadTitleInstructionsSettings";
 import { useThreadActions } from "../../hooks/useThreadActions";
+import { useClientSettings, useUpdateClientSettings } from "../../hooks/useSettings";
 import { useDesktopUpdateState } from "../../state/desktopUpdate";
 import {
   getCustomModelOptionsByInstance,
@@ -2487,6 +2488,10 @@ export function GeneralSettingsPanel() {
   ] as const;
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const threadPopoutWindowsEnabled = useClientSettings(
+    (clientSettings) => clientSettings.threadPopoutWindowsEnabled,
+  );
+  const updateClientSettings = useUpdateClientSettings();
   const navigate = useNavigate();
   const { scope, environment, connectedEnvironments, target } = useSettingsScope();
   // The representative environment supplies the provider list for pickers;
@@ -2575,6 +2580,21 @@ export function GeneralSettingsPanel() {
     <SettingsPageContainer>
       <ProjectDefaultsSettings category="general" />
       <SettingsSection id="labs" title="Labs">
+        {isElectron ? (
+          <SettingsRow
+            {...searchableSetting("thread-popout-windows")}
+            description="Open a thread in its own desktop window. The chat shares this app session."
+            control={
+              <Switch
+                checked={threadPopoutWindowsEnabled}
+                onCheckedChange={(checked) => {
+                  void updateClientSettings({ threadPopoutWindowsEnabled: Boolean(checked) });
+                }}
+                aria-label="Thread pop-out windows"
+              />
+            }
+          />
+        ) : null}
         <SettingsRow
           serverScoped
           {...searchableSetting("thread-groups")}

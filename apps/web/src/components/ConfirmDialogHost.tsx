@@ -16,6 +16,7 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "./ui/alert-dialog";
+import { useOwnerWindow } from "../lib/ownerWindow";
 import { Button } from "./ui/button";
 
 type ConfirmationCopy = {
@@ -52,18 +53,19 @@ function resolveConfirmDialogCopy(message: string): ConfirmationCopy {
 }
 
 export function ConfirmDialogHost() {
+  const ownerWindow = useOwnerWindow();
   const state = useSyncExternalStore(
     subscribeConfirmDialog,
-    readConfirmDialogState,
-    readConfirmDialogState,
+    () => readConfirmDialogState(ownerWindow),
+    () => readConfirmDialogState(ownerWindow),
   );
 
-  useEffect(() => registerConfirmDialogHost(), []);
+  useEffect(() => registerConfirmDialogHost(ownerWindow), [ownerWindow]);
 
   const copy = resolveConfirmDialogCopy(state.status === "idle" ? "" : state.message);
   const confirmVariant = state.status === "idle" ? "default" : state.variant;
-  const onCancel = () => respondToConfirmDialog(false);
-  const onConfirm = () => respondToConfirmDialog(true);
+  const onCancel = () => respondToConfirmDialog(false, ownerWindow);
+  const onConfirm = () => respondToConfirmDialog(true, ownerWindow);
 
   return (
     <AlertDialog
@@ -72,7 +74,7 @@ export function ConfirmDialogHost() {
         if (!open) onCancel();
       }}
       onOpenChangeComplete={(open) => {
-        if (!open) completeConfirmDialogClose();
+        if (!open) completeConfirmDialogClose(ownerWindow);
       }}
     >
       <AlertDialogPopup>

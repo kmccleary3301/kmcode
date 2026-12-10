@@ -153,6 +153,12 @@ import { registerAdvanceToNextThread } from "../advanceToNextThread";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { useClientSettings } from "../hooks/useSettings";
+import {
+  closeThreadPopout,
+  isThreadPoppedOut,
+  openThreadPopout,
+  threadPopoutsSupported,
+} from "../threadPopoutStore";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
@@ -2798,6 +2804,7 @@ export default function Sidebar() {
   const confirmThreadArchive = useClientSettings((s) => s.confirmThreadArchive);
   const sidebarProjectSortOrder = useClientSettings((s) => s.sidebarProjectSortOrder);
   const timestampFormat = useClientSettings((s) => s.timestampFormat);
+  const threadPopoutWindowsEnabled = useClientSettings((s) => s.threadPopoutWindowsEnabled);
   const workingShelfEnabled = useClientSettings((s) => s.sidebarWorkingShelfEnabled);
   const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
   const storedRowLayout = useClientSettings((s) => s.sidebarRowLayout);
@@ -5384,6 +5391,8 @@ export default function Sidebar() {
               canContinueElsewhere:
                 threadCanStartHandoff(thread.handoff) &&
                 readCanMoveThreads(threadRef.environmentId),
+              canPopout: threadPopoutsSupported && threadPopoutWindowsEnabled,
+              isPoppedOut: isThreadPoppedOut(threadRef),
             }),
             position,
           ),
@@ -5509,6 +5518,27 @@ export default function Sidebar() {
             return;
           case "continue-elsewhere":
             openThreadHandoffDialog(threadRef);
+            return;
+          case "popout":
+            if (isThreadPoppedOut(threadRef)) {
+              closeThreadPopout(threadRef);
+              void router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(threadRef),
+              });
+            } else {
+              try {
+                await openThreadPopout(threadRef);
+              } catch (error) {
+                toastManager.add(
+                  stackedThreadToast({
+                    type: "error",
+                    title: "Could not open thread window",
+                    description: error instanceof Error ? error.message : "An error occurred.",
+                  }),
+                );
+              }
+            }
             return;
           case "copy-path":
             if (!threadWorkspacePath) {

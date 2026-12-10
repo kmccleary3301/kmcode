@@ -19,6 +19,11 @@ const layerSetup = Layer.effectDiscard(
     // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
     yield* sql`PRAGMA busy_timeout = 5000;`;
     yield* sql`PRAGMA foreign_keys = ON;`;
+    // Existing databases need an offline VACUUM INTO to add pointer maps for this mode.
+    const tables = yield* sql<{
+      readonly count: number;
+    }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
+    if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
     yield* sql`PRAGMA journal_mode = WAL;`;
     // WAL + NORMAL fsyncs only at checkpoints. The default (FULL) fsyncs every commit: ~150/s
     // on km-dev 10-28, which saturated the disk and stalled every write behind fsyncs. A power

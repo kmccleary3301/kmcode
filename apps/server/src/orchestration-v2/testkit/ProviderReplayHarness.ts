@@ -35,6 +35,7 @@ import * as EventStore from "../EventStore.ts";
 import * as IdAllocator from "../IdAllocator.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
+import * as ProjectionMaintenance from "../ProjectionMaintenance.ts";
 import * as ProjectStore from "../ProjectStore.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as TaskFolderStore from "../../workspace/TaskFolderStore.ts";
@@ -520,6 +521,7 @@ export function layerWithRegistry<Error>(
         layerThreadTitleRegenerationTest,
         layerServerSettings,
         layerThreadManagementProvided,
+        ProjectionMaintenance.layer.pipe(Layer.provide(layerDatabase)),
       ),
     ),
   );

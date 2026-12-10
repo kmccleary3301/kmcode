@@ -1,4 +1,5 @@
-import type { ReactElement } from "react";
+import { isValidElement, type ReactElement } from "react";
+import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
@@ -152,6 +153,8 @@ vi.mock("../../state/entities", () => ({
 
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 import { AddProviderInstanceDialog } from "./AddProviderInstanceDialog";
+import { ProviderInstanceCard } from "./ProviderInstanceCard";
+import { Button } from "../ui/button";
 
 const environmentId = EnvironmentId.make("remote-device");
 const codexId = ProviderInstanceId.make("codex");
@@ -180,6 +183,12 @@ function provider(): ServerProvider {
       message: "Update available.",
     },
   };
+}
+
+function isProviderCardElement(
+  element: unknown,
+): element is ReactElement<Parameters<typeof ProviderInstanceCard>[0]> {
+  return isValidElement(element) && element.type === ProviderInstanceCard;
 }
 
 function renderPanel(options?: {
@@ -341,6 +350,44 @@ describe("EnvironmentProviderSettings routing", () => {
       environmentId,
       input: { provider: ProviderDriverKind.make("codex"), instanceId: codexId },
     });
+  });
+
+  it("shows an inline Update now button in the provider status section", async () => {
+    atoms.providers = [provider()];
+    const panel = renderPanel({ targetInstanceId: codexId });
+    const providerCard = visitElements(
+      panel,
+      (element) =>
+        element.type === ProviderInstanceCard &&
+        element.props.instanceId === codexId &&
+        element.props.mode === "editor",
+    );
+    if (!isProviderCardElement(providerCard)) {
+      throw new Error("Provider editor was not rendered.");
+    }
+
+    hooks.reset();
+    const card = ProviderInstanceCard(providerCard.props);
+    const inlineAction = visitElements(
+      card,
+      (element) => element.props.stretch === false && typeof element.props.onRun === "function",
+    );
+    if (!inlineAction) throw new Error("Inline provider update action was not rendered.");
+
+    let renderer: ReactTestRenderer | undefined;
+    await act(async () => {
+      renderer = create(inlineAction);
+    });
+    if (!renderer) throw new Error("Inline update action did not mount.");
+
+    const updateButton = renderer.root
+      .findAllByType(Button)
+      .find(
+        (element) =>
+          Array.isArray(element.props.children) && element.props.children.includes("Update now"),
+      );
+    if (!updateButton) throw new Error("Inline Update now button was not rendered.");
+    await act(async () => renderer?.unmount());
   });
 
   it("opens the requested provider instance instead of the first provider", () => {

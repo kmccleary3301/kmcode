@@ -805,6 +805,22 @@ describe("ClientSettings sidebar", () => {
   });
 });
 
+describe("ClientSettings thread detail agent tasks", () => {
+  it("defaults hidden and persists an explicit visibility choice", () => {
+    expect(decodeClientSettings({}).threadDetailsTasksVisible).toBe(false);
+    const enabled = decodeClientSettings({ threadDetailsTasksVisible: true });
+    expect(enabled.threadDetailsTasksVisible).toBe(true);
+    expect(encodeClientSettings(enabled).threadDetailsTasksVisible).toBe(true);
+    expect(
+      decodeClientSettingsPatch({ threadDetailsTasksVisible: true }).threadDetailsTasksVisible,
+    ).toBe(true);
+    expect(
+      decodeClientSettingsPatch({ threadDetailsTasksVisible: false }).threadDetailsTasksVisible,
+    ).toBe(false);
+    expect(() => decodeClientSettingsPatch({ threadDetailsTasksVisible: "yes" })).toThrow();
+  });
+});
+
 describe("ClientSettings context window meter", () => {
   it("defaults off and preserves an explicit legacy opt-in", () => {
     expect(decodeClientSettings({}).contextWindowMeterEnabled).toBe(false);

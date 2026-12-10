@@ -34,6 +34,8 @@ import {
   deriveRevertTurnCountByUserMessageId,
   derivePhase,
   findLatestProposedPlan,
+  type TaskListPlan,
+  findLatestTaskList,
   hasUnsettledLatestRun,
   isLatestRunSettled,
   selectHandoffImageResources,
@@ -349,6 +351,53 @@ describe("V2 session presentation", () => {
       runId,
     );
     expect(plan?.planMarkdown).toBe("Plan");
+  });
+
+  it("finds the newest task list by run order, not snapshot order", () => {
+    const projection = makeThreadProjectionFixture();
+    const run = (ordinal: number) =>
+      ({
+        id: RunId.make(`run-${ordinal}`),
+        threadId: projection.thread.id,
+        ordinal,
+        providerInstanceId: projection.thread.providerInstanceId,
+        modelSelection: projection.thread.modelSelection,
+        providerThreadId: null,
+        userMessageId: MessageId.make(`message-${ordinal}`),
+        rootNodeId: null,
+        activeAttemptId: null,
+        status: "completed",
+        requestedAt: projection.updatedAt,
+        startedAt: projection.updatedAt,
+        completedAt: projection.updatedAt,
+        checkpointId: null,
+        contextHandoffId: null,
+      }) satisfies (typeof projection.runs)[number];
+    const plan = (
+      ordinal: number,
+      text: string,
+      status: "active" | "superseded" = "active",
+    ): TaskListPlan => ({
+      id: PlanId.make(`plan-${ordinal}-${status}`),
+      threadId: projection.thread.id,
+      runId: RunId.make(`run-${ordinal}`),
+      nodeId: NodeId.make(`node-${ordinal}`),
+      kind: "todo_list",
+      status,
+      steps: text === "" ? [] : [{ id: `step-${ordinal}`, text, status: "pending" }],
+    });
+    const runs = [run(1), run(2), run(3)];
+
+    expect(
+      findLatestTaskList({
+        ...projection,
+        runs,
+        plans: [plan(2, "Newest"), plan(1, "Older"), plan(3, "Replaced", "superseded")],
+      })?.steps[0]?.text,
+    ).toBe("Newest");
+    expect(
+      findLatestTaskList({ ...projection, runs, plans: [plan(1, "Older"), plan(2, "")] }),
+    ).toBeNull();
   });
 
   it("assigns run rollback to its turn-start message without a ready checkpoint", () => {

@@ -226,6 +226,7 @@ import {
   deriveActiveWorkStartedAt,
   deriveCanInterruptRunningThread,
   findLatestProposedPlan,
+  findLatestTaskList,
   hasActionableProposedPlan,
   hasUnsettledLatestRun,
   isLatestRunSettled,
@@ -12403,6 +12404,7 @@ export default function ChatView(props: ChatViewProps) {
     onAddProjectScript: saveProjectScript,
     onUpdateProjectScript: updateProjectScript,
     onDeleteProjectScript: deleteProjectScript,
+    taskList: findLatestTaskList(serverProjection),
   };
   const panelToggleControlProps = {
     terminalAvailable: activeProject !== null,

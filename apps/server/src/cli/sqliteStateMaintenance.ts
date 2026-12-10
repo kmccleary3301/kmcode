@@ -60,7 +60,7 @@ export class SqliteStateDiskSpaceCheckError extends Schema.TaggedError<SqliteSta
   { directory: Schema.String, cause: Schema.Defect() },
 ) {
   override get message(): string {
-    return `Could not check free disk space in '${this.directory}'.`
+    return `Could not check free disk space in '${this.directory}'.`;
   }
 }
 
@@ -129,10 +129,19 @@ export interface SpaceShortfall {
 }
 
 // SQLite's Unix temp directory search order (unixTempFileDir in os_unix.c).
-const resolveSqliteTempDirectory = Effect.gen(function* () {
+export const resolveSqliteTempDirectory = Effect.fn(
+  "sqliteStateMaintenance.resolveSqliteTempDirectory",
+)(function* (env?: Readonly<Record<string, string | undefined>>) {
   if (process.platform === "win32") return NodeOS.tmpdir();
   const fs = yield* FileSystem.FileSystem;
-  const candidates = [process.env.SQLITE_TMPDIR, process.env.TMPDIR, "/var/tmp", "/usr/tmp", "/tmp"];
+  const resolvedEnv = env ?? process.env;
+  const candidates = [
+    resolvedEnv.SQLITE_TMPDIR,
+    resolvedEnv.TMPDIR,
+    "/var/tmp",
+    "/usr/tmp",
+    "/tmp",
+  ];
   for (const directory of candidates) {
     if (directory === undefined || directory === "") continue;
     const info = yield* fs.stat(directory).pipe(Effect.option);
@@ -173,7 +182,7 @@ export const checkVacuumSpaceShortfall = Effect.fn("sqliteStateMaintenance.check
       .realPath(databasePath)
       .pipe(Effect.orElseSucceed(() => databasePath));
     const databaseDirectory = path.dirname(resolvedPath);
-    const tempDirectory = yield* resolveSqliteTempDirectory;
+    const tempDirectory = yield* resolveSqliteTempDirectory();
     const copyBytes = Math.ceil(Math.max(liveBytes, 0) * VACUUM_COPY_OVERHEAD_FACTOR);
     const headroomBytes = Math.max(options?.minHeadroomBytes ?? 0, 0);
 
@@ -279,6 +288,12 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
   const backupPath = `${databasePath}.backup-${timestamp}-${runId}`;
   const compactPath = `${databasePath}.compact-${timestamp}-${runId}`;
 
+  const removeCompactArtifacts = Effect.all([
+    fs.remove(compactPath, { force: true }).pipe(Effect.ignore),
+    fs.remove(`${compactPath}-wal`, { force: true }).pipe(Effect.ignore),
+    fs.remove(`${compactPath}-shm`, { force: true }).pipe(Effect.ignore),
+  ]).pipe(Effect.asVoid);
+
   const validateIntegrity = (
     sql: SqlClient.SqlClient,
     stage: string,
@@ -294,6 +309,11 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
         });
       }
     });
+
+  let swapStarted = false;
+  let originalMoved = false;
+  let swapCompleted = false;
+  let rollbackFailed = false;
 
   const compactProgram = Effect.gen(function* () {
     const bytesBefore = Number((yield* fs.stat(databasePath)).size);
@@ -384,17 +404,34 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
       }
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: compactPath })));
 
-    // Phase 3: atomic swap keeping the original DB at backupPath (mode 0600).
+    // Phase 3: uninterruptible atomic swap keeping the original DB at backupPath (mode 0600).
+    // chmod compactPath before swap and chmod backupPath only after both renames succeed,
+    // so nothing executes between the two renames.
     yield* fs.chmod(compactPath, 0o600);
-    yield* fs.rename(databasePath, backupPath);
-    yield* fs.chmod(backupPath, 0o600);
-    yield* fs.rename(compactPath, databasePath).pipe(
-      Effect.tapError(() =>
-        fs.rename(backupPath, databasePath).pipe(Effect.ignore),
-      ),
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        swapStarted = true;
+        yield* fs.rename(databasePath, backupPath);
+        originalMoved = true;
+        yield* fs.rename(compactPath, databasePath).pipe(
+          Effect.tapError(() =>
+            fs.rename(backupPath, databasePath).pipe(
+              Effect.tapError(() =>
+                Effect.sync(() => {
+                  rollbackFailed = true;
+                }),
+              ),
+              Effect.ignore,
+            ),
+          ),
+        );
+        swapCompleted = true;
+      }),
     );
-    yield* fs.remove(`${databasePath}-wal`, { force: true });
-    yield* fs.remove(`${databasePath}-shm`, { force: true });
+
+    yield* fs.chmod(backupPath, 0o600).pipe(Effect.ignore);
+    yield* fs.remove(`${databasePath}-wal`, { force: true }).pipe(Effect.ignore);
+    yield* fs.remove(`${databasePath}-shm`, { force: true }).pipe(Effect.ignore);
 
     return {
       operation: "compact",
@@ -408,9 +445,42 @@ export const compactStateDatabase = Effect.fn("compactStateDatabase")(function* 
       bytesAfter: Number((yield* fs.stat(databasePath)).size),
     } satisfies SqliteStateMaintenanceResult;
   }).pipe(
-    Effect.tapError(() => fs.remove(compactPath, { force: true }).pipe(Effect.ignore)),
+    Effect.tapError(() => (swapStarted ? Effect.void : removeCompactArtifacts)),
+    Effect.onInterrupt(() => (swapStarted ? Effect.void : removeCompactArtifacts)),
     Effect.mapError((cause) => {
       if (isKnownMaintenanceError(cause)) return cause;
+      if (rollbackFailed) {
+        return new SqliteStateMaintenanceError({
+          databasePath,
+          backupPath,
+          reason: `compaction swap and rollback both failed; original database remains at '${backupPath}' and validated compact copy remains at '${compactPath}'`,
+          cause,
+        });
+      }
+      if (swapCompleted) {
+        return new SqliteStateMaintenanceError({
+          databasePath,
+          backupPath,
+          reason: `compaction swap completed but post-swap check failed; original database is preserved at '${backupPath}'`,
+          cause,
+        });
+      }
+      if (originalMoved) {
+        return new SqliteStateMaintenanceError({
+          databasePath,
+          backupPath: databasePath,
+          reason: `compaction swap failed and original database was restored; validated compact copy preserved at '${compactPath}'`,
+          cause,
+        });
+      }
+      if (swapStarted) {
+        return new SqliteStateMaintenanceError({
+          databasePath,
+          backupPath: databasePath,
+          reason: `compaction swap failed before replacing original database; validated compact copy preserved at '${compactPath}'`,
+          cause,
+        });
+      }
       return new SqliteStateMaintenanceError({
         databasePath,
         backupPath: databasePath,

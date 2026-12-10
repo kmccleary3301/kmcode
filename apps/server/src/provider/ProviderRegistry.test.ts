@@ -905,18 +905,27 @@ it.layer(
         version: "19.4.1",
         models: [
           { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
-          { slug: "anthropic/claude-opus-4-6", name: "Claude Opus", isCustom: false, capabilities: null },
+          {
+            slug: "anthropic/claude-opus-4-6",
+            name: "Claude Opus",
+            isCustom: false,
+            capabilities: null,
+          },
         ],
         slashCommands: [{ name: "compact", description: "Compact context" }],
-        skills: [{ name: "review", description: "Code review", path: "/skills/review", enabled: true }],
+        skills: [
+          { name: "review", description: "Code review", path: "/skills/review", enabled: true },
+        ],
       };
       const timedOutBootProbe: ServerProvider = {
         ...healthyOmp,
         status: "error",
         version: null,
         auth: { status: "unknown" },
-        checkedAt: "2026-12-09T22:26:00.000Z",
-        models: [{ slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null }],
+        checkedAt: "2026-12-09T22:20:30.000Z",
+        models: [
+          { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
+        ],
         slashCommands: [],
         skills: [],
         message: "Oh My Pi CLI is installed but timed out while running `omp --version`.",
@@ -926,7 +935,9 @@ it.layer(
         status: "ready",
         auth: { status: "unknown" },
         checkedAt: "2026-12-09T22:28:00.000Z",
-        models: [{ slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null }],
+        models: [
+          { slug: "default", name: "Oh My Pi default", isCustom: false, capabilities: null },
+        ],
         slashCommands: [],
         skills: [],
         message: "Oh My Pi is available, but KM Code could not refresh its models and commands.",
@@ -943,6 +954,16 @@ it.layer(
       assert.deepStrictEqual(afterTimeout.models, healthyOmp.models);
       assert.deepStrictEqual(afterTimeout.slashCommands, healthyOmp.slashCommands);
       assert.deepStrictEqual(afterTimeout.skills, healthyOmp.skills);
+      const persistentTimeoutProbe: ServerProvider = {
+        ...timedOutBootProbe,
+        checkedAt: "2026-12-09T22:26:00.000Z",
+      };
+      const afterPersistentTimeout = ProviderRegistry.mergeProviderSnapshot(
+        healthyOmp,
+        persistentTimeoutProbe,
+      );
+      assert.strictEqual(afterPersistentTimeout.status, "error");
+      assert.strictEqual(afterPersistentTimeout.message, persistentTimeoutProbe.message);
 
       const afterDegradedRpc = ProviderRegistry.mergeProviderSnapshot(healthyOmp, degradedRpcProbe);
       assert.strictEqual(afterDegradedRpc.status, "ready");

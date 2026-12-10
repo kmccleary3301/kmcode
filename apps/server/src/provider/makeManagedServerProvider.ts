@@ -66,7 +66,15 @@ export function shouldRetainSnapshotOnTransientTimeout(
     next.version === null &&
     next.message !== undefined &&
     next.message.toLowerCase().includes("timed out");
-  return previousHealthy && nextIsProbeTimeout;
+  const previousCheckedAt = Date.parse(previous.checkedAt);
+  const nextCheckedAt = Date.parse(next.checkedAt);
+  const timeoutWithinGrace =
+    Number.isFinite(previousCheckedAt) &&
+    Number.isFinite(nextCheckedAt) &&
+    nextCheckedAt >= previousCheckedAt &&
+    nextCheckedAt - previousCheckedAt <=
+      Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+  return previousHealthy && nextIsProbeTimeout && timeoutWithinGrace;
 }
 
 function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider): ServerProvider {

@@ -9,6 +9,7 @@ import {
   RunId,
   RuntimeRequestId,
   TurnItemId,
+  type OrchestrationV2PendingBackgroundTask,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
@@ -154,7 +155,9 @@ describe("V2 client presentation", () => {
       latestRunId: runId,
       activeRunId: null,
       status: "completed",
-      pendingBackgroundTasks: [{ taskId: "bg-1", description: "Watch build", kind: "monitor" }],
+      pendingBackgroundTasks: [
+        { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+      ],
     });
 
     expect(shell.latestRun).toMatchObject({ runId, status: "completed" });
@@ -163,12 +166,16 @@ describe("V2 client presentation", () => {
       activeRunId: null,
     });
     expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-1", description: "Watch build", kind: "monitor" },
+      { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
     ]);
   });
 
   it("parks a thread that never ran at idle while a pull request watch holds it", () => {
-    const watch = { taskId: "pull-request-watch:github.com/acme/app#1", kind: "monitor" as const };
+    const watch: OrchestrationV2PendingBackgroundTask = {
+      taskId: "pull-request-watch:github.com/acme/app#1",
+      kind: "monitor",
+      awaited: true,
+    };
     const watched = presentThreadShell(environmentId, {
       ...v2ThreadShell,
       latestRunId: null,
@@ -362,7 +369,9 @@ describe("V2 client presentation", () => {
       // Stale: server already projected a post-settlement roster, but shell
       // status still says running (packaged orchestrator-v2 bug).
       status: "running",
-      pendingBackgroundTasks: [{ taskId: "bg-1", description: "Watch build", kind: "monitor" }],
+      pendingBackgroundTasks: [
+        { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
+      ],
     });
 
     expect(shell.latestRun).toMatchObject({ runId, status: "running" });
@@ -371,7 +380,7 @@ describe("V2 client presentation", () => {
       activeRunId: runId,
     });
     expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-1", description: "Watch build", kind: "monitor" },
+      { taskId: "bg-1", description: "Watch build", kind: "monitor", awaited: true },
     ]);
   });
 
@@ -383,7 +392,9 @@ describe("V2 client presentation", () => {
       activeRunId: runId,
       // Stale: checkpoint-oriented waiting masks post-settlement background work.
       status: "waiting",
-      pendingBackgroundTasks: [{ taskId: "bg-2", description: "Watch build", kind: "monitor" }],
+      pendingBackgroundTasks: [
+        { taskId: "bg-2", description: "Watch build", kind: "monitor", awaited: true },
+      ],
     });
 
     expect(shell.latestRun).toMatchObject({ runId, status: "waiting" });
@@ -392,7 +403,7 @@ describe("V2 client presentation", () => {
       activeRunId: runId,
     });
     expect(shell.pendingBackgroundTasks).toEqual([
-      { taskId: "bg-2", description: "Watch build", kind: "monitor" },
+      { taskId: "bg-2", description: "Watch build", kind: "monitor", awaited: true },
     ]);
   });
 
@@ -641,7 +652,11 @@ describe("V2 client presentation", () => {
       ).toMatchObject({ status, activeRunId: null });
     }
 
-    for (const kind of ["monitor", "background_task"] as const) {
+    const heldTasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask> = [
+      { taskId: "background-task", kind: "monitor", awaited: true },
+      { taskId: "background-task", kind: "background_task" },
+    ];
+    for (const task of heldTasks) {
       const providerThread = {
         id: ProviderThreadId.make("provider-thread-background"),
         driver: ProviderDriverKind.make("claudeCode"),
@@ -656,7 +671,7 @@ describe("V2 client presentation", () => {
         lastRunOrdinal: 1,
         handoffIds: [],
         forkedFrom: null,
-        pendingBackgroundTasks: [{ taskId: "background-task", kind }],
+        pendingBackgroundTasks: [task],
         createdAt: now,
         updatedAt: now,
       };

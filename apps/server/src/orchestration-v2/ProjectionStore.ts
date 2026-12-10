@@ -948,6 +948,29 @@ function isQueuedProviderThreadPlaceholder(providerThread: OrchestrationV2Provid
   );
 }
 
+/**
+ * Stamps when each user-action wait began, so the time survives re-marks. Adapters
+ * send marks without a time; a plain mark drops any stamp it carried.
+ */
+function stampPendingBackgroundTasksNeedUserAction(
+  next: OrchestrationV2ProviderThread,
+  previous: OrchestrationV2ProviderThread | undefined,
+  occurredAt: DateTime.Utc,
+): OrchestrationV2ProviderThread {
+  const tasks = next.pendingBackgroundTasks;
+  if (tasks === undefined) return next;
+  return {
+    ...next,
+    pendingBackgroundTasks: tasks.map((task) => {
+      const { needsUserActionAt: _stale, ...rest } = task;
+      if (task.needsUserAction !== true) return rest;
+      const prior = previous?.pendingBackgroundTasks?.find((item) => item.taskId === task.taskId);
+      const since = prior?.needsUserAction === true ? prior.needsUserActionAt : undefined;
+      return { ...rest, needsUserActionAt: since ?? DateTime.formatIso(occurredAt) };
+    }),
+  };
+}
+
 export function applyToProjection(
   projection: OrchestrationV2ThreadProjection,
   event: OrchestrationV2DomainEvent,
@@ -1073,7 +1096,14 @@ export function applyToProjection(
                 activeProviderThreadId: event.payload.id,
               }
             : base.thread,
-        providerThreads: upsertById(base.providerThreads, event.payload),
+        providerThreads: upsertById(
+          base.providerThreads,
+          stampPendingBackgroundTasksNeedUserAction(
+            event.payload,
+            base.providerThreads.find((thread) => thread.id === event.payload.id),
+            event.occurredAt,
+          ),
+        ),
       };
     case "provider-turn.updated":
       return {
@@ -2783,7 +2813,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, SqlClient.SqlClient> =
             break;
           }
           case "provider-thread.updated": {
-            const payloadJson = yield* encodeProviderThreadPayload(event.payload);
+            // Read the stored row only when a wait needs the user, so a re-mark keeps the
+            // time the wait first started.
+            let previous: OrchestrationV2ProviderThread | undefined;
+            if (
+              (event.payload.pendingBackgroundTasks ?? []).some(
+                (task) => task.needsUserAction === true,
+              )
+            ) {
+              const rows = yield* sql<PayloadRow>`
+                SELECT payload_json FROM orchestration_v2_projection_provider_threads
+                WHERE provider_thread_id = ${event.payload.id}
+              `;
+              if (rows[0] !== undefined) {
+                previous = yield* decodeProviderThreadPayload(rows[0].payload_json);
+              }
+            }
+            const payloadJson = yield* encodeProviderThreadPayload(
+              stampPendingBackgroundTasksNeedUserAction(event.payload, previous, event.occurredAt),
+            );
             const payload = parseEncodedPayload(payloadJson);
             yield* sql`
               INSERT INTO orchestration_v2_projection_provider_threads (

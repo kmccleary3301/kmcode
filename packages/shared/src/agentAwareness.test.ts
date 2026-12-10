@@ -87,7 +87,13 @@ describe("projectThreadAwarenessV2", () => {
 
   it.each([
     ["only a dev server", "completed", [{ taskId: "dev", kind: "command" }]],
-    ["a monitor", "running", [{ taskId: "watch", kind: "monitor" }]],
+    ["a dev server's watchdog monitor", "completed", [{ taskId: "watch", kind: "monitor" }]],
+    [
+      "a command the agent waits on",
+      "running",
+      [{ taskId: "tests", kind: "command", awaited: true }],
+    ],
+    ["a monitor the agent waits on", "running", [{ taskId: "ci", kind: "monitor", awaited: true }]],
     [
       "a dev server and a subagent",
       "running",
@@ -120,6 +126,21 @@ describe("projectThreadAwarenessV2", () => {
         }),
       }),
     ).toMatchObject({ phase: "waiting_for_input", headline: "Waiting for input" });
+  });
+
+  it("reports a background wait that needs the user as waiting for input", () => {
+    expect(
+      projectThreadAwarenessV2({
+        environmentId: "env-1" as EnvironmentId,
+        project,
+        thread: v2Thread({
+          status: "completed",
+          pendingBackgroundTasks: [
+            { taskId: "login", kind: "command", awaited: true, needsUserAction: true },
+          ],
+        }),
+      }),
+    ).toMatchObject({ phase: "waiting_for_input" });
   });
 
   it("does not present authentication refreshes as user approvals", () => {

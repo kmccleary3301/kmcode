@@ -6,7 +6,10 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
-import { backgroundWorkHoldsCompletion } from "./orchestrationV2PendingBackgroundWork.ts";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "./orchestrationV2PendingBackgroundWork.ts";
 
 export type AgentAwarenessPhase =
   | "starting"
@@ -95,6 +98,9 @@ function resolveThreadAwarenessPhaseV2(
     thread.pendingRuntimeRequest.kind !== "auth_refresh"
   ) {
     return "waiting_for_approval";
+  }
+  if (backgroundWorkNeedsUserAction(thread.pendingBackgroundTasks ?? [])) {
+    return "waiting_for_input";
   }
   switch (thread.activityRunStatus ?? thread.status) {
     case "preparing":

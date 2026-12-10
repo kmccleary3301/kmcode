@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import {
   cancelledRosterTaskWork,
   cancelledTurnItemWork,
+  isAwaitedWork,
   continuationFailedBeforePrompt,
   continuationStartRetryDelayMs,
   isRestartNoteContinuation,
@@ -117,6 +118,16 @@ it("bounds roster task labels including a long task id", () => {
   assert.lengthOf(work.label, 160);
   const idOnly = cancelledRosterTaskWork({ kind: "background_task", taskId: "t".repeat(400) });
   assert.lengthOf(idOnly.label, 160);
+});
+
+it("holds commands and monitors only when the agent marked them awaited", () => {
+  assert.isTrue(
+    isAwaitedWork(cancelledRosterTaskWork({ kind: "command", taskId: "tests", awaited: true })),
+  );
+  assert.isFalse(isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "watchdog" })));
+  assert.isTrue(
+    isAwaitedWork(cancelledRosterTaskWork({ kind: "monitor", taskId: "ci", awaited: true })),
+  );
 });
 
 it("keeps separate cancelled tasks that share a kind and label", () => {

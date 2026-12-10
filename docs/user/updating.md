@@ -18,6 +18,13 @@ different value, use **Apply to all** in Settings after it connects.
 T3 Code must start again on that machine;
 the setting does not enable automatic startup. Terminal commands may still be
 interrupted, and threads without saved provider resume state need a new message.
+
+If a thread finished its turn waiting on a subagent, a background task, or a
+command or monitor the agent said it was waiting on, it is woken and told that
+the work stopped. Other background shells and monitors, such as a dev server
+and its watchdog, do not wake it. The thread learns about them with your next
+message.
+
 If you previously enabled continuation for updates, enable this setting once
 to allow recovery without a connected client.
 

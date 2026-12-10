@@ -194,7 +194,9 @@ it.effect.each(["completed", "waiting", "cancelled"] as const)(
   (status) =>
     Effect.gen(function* () {
       const base = makeProjection();
-      const work = [{ kind: "shell" as const, label: "sleep 25 && echo DONE" }];
+      const work = [
+        { kind: "shell" as const, label: "sleep 25 && echo DONE", awaited: true as const },
+      ];
       const projection = {
         ...base,
         runs: [{ ...base.runs[0]!, status, restartCancelledBackgroundWork: work }],
@@ -874,7 +876,9 @@ it.effect(
         id: RunId.make("run:original"),
         status: "completed",
         activeAttemptId: RunAttemptId.make("attempt:original"),
-        restartCancelledBackgroundWork: [{ kind: "shell", label: "sleep 25 && echo DONE" }],
+        restartCancelledBackgroundWork: [
+          { kind: "shell", label: "sleep 25 && echo DONE", awaited: true as const },
+        ],
       };
       const projection = {
         ...base,

@@ -6637,6 +6637,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           taskId: "pull-request-watch:github.com/pingdotgg/t3code#7",
           description: "Watching pull request #7",
           kind: "monitor",
+          awaited: true,
         },
       ]);
       assert.equal(yield* phase, "running");
@@ -6655,7 +6656,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const providerThreadId = ProviderThreadId.make("provider-thread:held-completion");
       const completedAt = DateTime.makeUnsafe("2026-09-28T12:00:00.000Z");
       const releasedAt = DateTime.makeUnsafe("2026-09-28T12:05:00.000Z");
-      const providerThread = {
+      const providerThread: OrchestrationV2ProviderThread = {
         id: providerThreadId,
         driver,
         providerInstanceId,
@@ -6664,12 +6665,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ownerNodeId: null,
         nativeThreadRef: null,
         nativeConversationHeadRef: null,
-        status: "idle" as const,
+        status: "idle",
         firstRunOrdinal: 1,
         lastRunOrdinal: 1,
         handoffIds: [],
         forkedFrom: null,
-        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor" as const }],
+        pendingBackgroundTasks: [{ taskId: "watch", kind: "monitor", awaited: true }],
+        contextUsage: null,
+        nativeMetadata: null,
         createdAt: completedAt,
         updatedAt: completedAt,
       };

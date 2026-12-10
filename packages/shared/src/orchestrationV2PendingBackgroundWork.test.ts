@@ -23,15 +23,22 @@ describe("backgroundWorkHoldsCompletion", () => {
   const task = (
     taskId: string,
     kind: OrchestrationV2PendingBackgroundTask["kind"],
-  ): OrchestrationV2PendingBackgroundTask => ({ taskId, kind });
+    awaited?: true,
+  ): OrchestrationV2PendingBackgroundTask => ({
+    taskId,
+    kind,
+    ...(awaited === undefined ? {} : { awaited }),
+  });
 
   it.each([
     ["nothing pending", false, []],
     ["a dev server", false, [task("dev", "command")]],
     ["two long-lived shells", false, [task("web", "command"), task("api", "command")]],
+    ["a watchdog monitor", false, [task("watch", "monitor")]],
+    ["an awaited monitor", true, [task("watch", "monitor", true)]],
+    ["an awaited command", true, [task("tests", "command", true)]],
     ["a subagent", true, [task("review", "subagent")]],
-    ["a monitor", true, [task("watch", "monitor")]],
-    ["a command and a monitor", true, [task("dev", "command"), task("watch", "monitor")]],
+    ["a command and a watchdog monitor", false, [task("dev", "command"), task("watch", "monitor")]],
     ["a command and a subagent", true, [task("dev", "command"), task("review", "subagent")]],
     // Also what an unknown or missing kind decodes to.
     ["work the provider cannot name", true, [task("opaque", "background_task")]],
@@ -162,13 +169,17 @@ describe("derivePendingBackgroundWork", () => {
           id: "pt-1" as never,
           pendingBackgroundTasks: [
             { taskId: "bg-1", description: "Run Codex review", kind: "command" },
+            { taskId: "bg-2", description: "Run the tests", kind: "command", awaited: true },
           ],
         },
       ],
       turnItems: [],
       activeProviderThreadId: "pt-1",
     });
-    expect(tasks).toEqual([{ taskId: "bg-1", description: "Run Codex review", kind: "command" }]);
+    expect(tasks).toEqual([
+      { taskId: "bg-1", description: "Run Codex review", kind: "command" },
+      { taskId: "bg-2", description: "Run the tests", kind: "command", awaited: true },
+    ]);
   });
 
   it("includes nonterminal turn items and excludes completed ones", () => {
@@ -483,6 +494,7 @@ describe("derivePendingBackgroundWork kinds", () => {
           id: "pt-1" as never,
           pendingBackgroundTasks: [
             { taskId: "bash", kind: "command" },
+            { taskId: "tests", kind: "command", awaited: true },
             { taskId: "watch", kind: "monitor" },
             { taskId: "workflow", kind: "background_task" },
           ],
@@ -509,6 +521,7 @@ describe("derivePendingBackgroundWork kinds", () => {
     });
     expect(tasks).toEqual([
       { taskId: "bash", kind: "command" },
+      { taskId: "tests", kind: "command", awaited: true },
       { taskId: "watch", kind: "monitor" },
       { taskId: "workflow", kind: "background_task" },
       {
@@ -596,11 +609,13 @@ describe("derivePendingBackgroundWork kinds", () => {
           taskId: "pull-request-watch:github.com/acme/app#1",
           description: "Watching pull request #1",
           kind: "monitor",
+          awaited: true,
         },
         {
           taskId: "pull-request-watch:github.com/acme/app#6",
           description: "Watching pull request #6",
           kind: "monitor",
+          awaited: true,
         },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);

@@ -473,6 +473,19 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(untilMerged)).toBe(true);
     });
+    it("stops waiting for a closed pull request watch", () => {
+      const tasks = derivePendingBackgroundWork({
+        latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
+        providerThreads: [],
+        turnItems: [],
+        pullRequests: [link(4, { state: "closed" }), link(5, { state: "open" })],
+      });
+
+      expect(tasks.map((task) => task.taskId)).toEqual([
+        "pull-request-watch:github.com/acme/app#5",
+      ]);
+      expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
+    });
   });
 });
 

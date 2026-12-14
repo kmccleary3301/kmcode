@@ -1450,6 +1450,115 @@ describe("v2 run and attempt history", () => {
     });
   });
 
+  describe("a full reply followed by a short sign-off", () => {
+    const runId = RunId.make("turn-reply");
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const assistant = (id: string, second: number, text: string): TimelineEntry => ({
+      id: `${id}-entry`,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role: "assistant",
+        text,
+        runId,
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+    });
+    const activity = (
+      id: string,
+      second: number,
+      kind: "tool" | "reasoning" | "todo",
+    ): TimelineEntry => ({
+      id,
+      kind: "work",
+      createdAt: at(second),
+      entry: {
+        id,
+        createdAt: at(second),
+        runId,
+        label: kind === "reasoning" ? "Thought" : "Updated todos",
+        tone: kind === "reasoning" ? "thinking" : "tool",
+        itemType:
+          kind === "reasoning" ? "reasoning" : kind === "todo" ? "todo_list" : "command_execution",
+      },
+    });
+    const rowsFor = (timelineEntries: ReadonlyArray<TimelineEntry>) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking: false,
+        activeTurnStartedAt: null,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    const tail = assistant("tail", 30, "All todo items are closed; the reply above stands.");
+    const longReply = (second: number) =>
+      assistant("reply", second, `Findings. ${"The verifier rejects stale mtimes. ".repeat(30)}`);
+
+    it("keeps a reply visible when only todo updates and thoughts sit before the tail", () => {
+      const rows = rowsFor([
+        activity("work-1", 1, "tool"),
+        assistant(
+          "reply",
+          10,
+          "Survey written. Egress and reward quality are the two open decisions.",
+        ),
+        activity("thought-1", 11, "reasoning"),
+        activity("todo-1", 12, "todo"),
+        activity("todo-2", 13, "todo"),
+        tail,
+      ]);
+
+      expect(rows.map((row) => row.id)).toEqual([
+        "turn-fold:turn-reply",
+        "reply-entry",
+        "tail-entry",
+      ]);
+      const reply = rows.find((row) => row.id === "reply-entry");
+      expect(reply?.kind === "message" && reply.showAssistantCopyButton).toBe(true);
+    });
+
+    it("keeps a long reply within two intervening steps, but folds it beyond two", () => {
+      expect(
+        rowsFor([
+          activity("work-1", 1, "tool"),
+          longReply(10),
+          activity("work-2", 11, "tool"),
+          activity("work-3", 12, "tool"),
+          tail,
+        ]).map((row) => row.id),
+      ).toEqual(["turn-fold:turn-reply", "reply-entry", "tail-entry"]);
+
+      expect(
+        rowsFor([
+          activity("work-1", 1, "tool"),
+          longReply(10),
+          activity("work-2", 11, "tool"),
+          activity("work-3", 12, "tool"),
+          activity("work-4", 13, "tool"),
+          tail,
+        ]).map((row) => row.id),
+      ).toEqual(["turn-fold:turn-reply", "tail-entry"]);
+    });
+
+    it("does not keep a short earlier message when the tail is the fuller answer", () => {
+      expect(
+        rowsFor([
+          activity("work-1", 1, "tool"),
+          assistant("reply", 10, "Closing out the todos."),
+          activity("todo-1", 12, "todo"),
+          assistant(
+            "tail",
+            30,
+            "Survey written. Egress and reward quality are the two open decisions, and both block the verifier runs.",
+          ),
+        ]).map((row) => row.id),
+      ).toEqual(["turn-fold:turn-reply", "tail-entry"]);
+    });
+  });
+
   it("hides tool calls or everything but the final answer", () => {
     const runId = RunId.make("turn-1");
     const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;

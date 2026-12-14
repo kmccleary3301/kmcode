@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ScheduledTaskId, ThreadId } from "@t3tools/contracts";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import {
   formatComposerContextReference,
   toComposerContextId,
 } from "@t3tools/shared/composerContextReferences";
 
-import { resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import { deriveTimelineMinimapItems, resolveTimelineMinimapPreview } from "./timelineMinimapItems";
+import type { ChatMessage } from "../../types";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 describe("resolveTimelineMinimapPreview", () => {
   it("previews a quote, a context chip and a file link in the user's message as their text", () => {
@@ -122,5 +124,62 @@ describe("resolveTimelineMinimapPreview", () => {
       assistantText: "<dl><dt>Term</dt><dd><p>One.</p><p>Two.</p></dd></dl>",
     });
     expect(preview?.assistantText).toBe("Term One. Two.");
+  });
+});
+
+function messageRow(
+  id: string,
+  text: string,
+  overrides: Partial<ChatMessage> = {},
+): MessagesTimelineRow {
+  const createdAt = new Date(0).toISOString();
+  return {
+    kind: "message",
+    id,
+    createdAt,
+    message: {
+      id: MessageId.make(id),
+      role: "user",
+      text,
+      runId: null,
+      streaming: false,
+      createdAt,
+      updatedAt: createdAt,
+      ...overrides,
+    },
+    showAssistantMeta: false,
+    showAssistantCopyButton: false,
+    assistantCopyStreaming: false,
+  };
+}
+
+describe("deriveTimelineMinimapItems", () => {
+  it("indexes user-written prompts, not agent relays, delegated prompts, or automations", () => {
+    const items = deriveTimelineMinimapItems([
+      messageRow("legacy", "Legacy prompt"),
+      messageRow("relay", "TUI 3 → S2: gate passed", {
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread-tui-3"),
+      }),
+      messageRow("delegated", "Delegated task", {
+        createdBy: "agent",
+        creationSource: "server",
+      }),
+      messageRow("notice", "System notice", {
+        createdBy: "system",
+        creationSource: "server",
+      }),
+      messageRow("automation", "Nightly check", {
+        createdBy: "user",
+        scheduledTaskId: ScheduledTaskId.make("task-1"),
+      }),
+      messageRow("follow-up", "My follow-up", {
+        createdBy: "user",
+        creationSource: "web",
+      }),
+    ]);
+
+    expect(items.map((item) => item.userText)).toEqual(["Legacy prompt", "My follow-up"]);
   });
 });

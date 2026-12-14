@@ -836,6 +836,8 @@ interface TurnFold {
   /** Every entry in the segment, including the cards a fold never hides. */
   entryIds: ReadonlySet<string>;
   label: string;
+  /** An earlier, fuller reply that stays visible beside the terminal tail. */
+  keptReplyMessageId?: string;
 }
 
 interface SupersededAttemptFold {
@@ -1052,6 +1054,18 @@ function timelineEntryEnd(entry: TimelineEntry): string {
 
 function timelineEntryIsCompaction(entry: TimelineEntry): boolean {
   return entry.kind === "work" && entry.entry.sourceActivityKind === "context-compaction";
+}
+
+function timelineEntryIsTodoUpdate(entry: TimelineEntry): boolean {
+  if (entry.kind === "work" && entry.entry.itemType === "todo_list") return true;
+  const projectedItem =
+    entry.kind === "event"
+      ? entry.projectedItem
+      : entry.kind === "work"
+        ? entry.entry.projectedItem
+        : undefined;
+  const item = projectedItem?.item;
+  return item?.type === "todo_list" || (item?.type === "dynamic_tool" && item.toolName === "todo");
 }
 
 function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
@@ -1363,6 +1377,46 @@ function deriveStandaloneTrailingWorkEntryIds(input: {
   return standaloneIds;
 }
 
+/** Steps a fuller reply may sit behind before the terminal message buries it. */
+const BURIED_REPLY_MAX_TRAILING_STEPS = 2;
+/** Below this, an earlier message is commentary, not a reply worth surfacing. */
+const BURIED_REPLY_MIN_CHARS = 800;
+
+/**
+ * Agents often answer in full, then get nudged into a little more work (todo
+ * updates, say) and sign off with a one-line tail. Keep a longer answer visible
+ * when only todo updates and thoughts separate it from the tail, or when a
+ * long answer is within two other steps. Returns its entry index, or null.
+ */
+function findBuriedReplyIndex(
+  entries: ReadonlyArray<TimelineEntry>,
+  terminalIndex: number,
+): number | null {
+  const terminal = entries[terminalIndex];
+  if (terminal?.kind !== "message") return null;
+  const tailLength = terminal.message.text.trim().length;
+  let steps = 0;
+  let crossedTodoUpdate = false;
+  for (let index = terminalIndex - 1; index >= 0; index -= 1) {
+    const entry = entries[index];
+    if (entry === undefined) return null;
+    if (entry.kind === "work" && entry.entry.itemType === "reasoning") continue;
+    if (timelineEntryIsTodoUpdate(entry)) {
+      crossedTodoUpdate = true;
+      continue;
+    }
+    if (entry.kind === "message") {
+      if (entry.message.role !== "assistant") return null;
+      const length = entry.message.text.trim().length;
+      const throughTodosOnly = crossedTodoUpdate && steps === 0;
+      const longReply = length >= BURIED_REPLY_MIN_CHARS && length >= 2 * tailLength;
+      if (length > tailLength && (throughTodosOnly || longReply)) return index;
+    }
+    steps += 1;
+    if (steps > BURIED_REPLY_MAX_TRAILING_STEPS) return null;
+  }
+  return null;
+}
 /** Wakes that keep their own response: the one still answering, and a latest run that did not complete. */
 function separateSubagentWakeRunIds(
   latestRun: TimelineLatestRun | null,
@@ -1433,10 +1487,13 @@ function deriveTurnFolds(input: {
     const terminalEntryIndex = terminalEntry
       ? group.entries.indexOf(terminalEntry)
       : group.entries.length;
+    const keptReplyIndex =
+      terminalEntry === undefined ? null : findBuriedReplyIndex(group.entries, terminalEntryIndex);
+    const keptReply = keptReplyIndex === null ? undefined : group.entries[keptReplyIndex];
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(timelineEntryIsCompaction)?.id;
     for (const [index, entry] of group.entries.entries()) {
-      if (entry === terminalEntry) {
+      if (entry === terminalEntry || entry === keptReply) {
         continue;
       }
       const isCompaction = timelineEntryIsCompaction(entry);
@@ -1529,6 +1586,7 @@ function deriveTurnFolds(input: {
       hiddenEntryIds: segmentHiddenIds(firstSegment),
       entryIds: new Set(firstSegment.map((entry) => entry.id)),
       label,
+      ...(keptReply?.kind === "message" ? { keptReplyMessageId: keptReply.message.id } : {}),
     });
     for (const [index, { startIndex, steer }] of group.steerSegments.entries()) {
       const entries = group.entries.slice(startIndex, group.steerSegments[index + 1]?.startIndex);
@@ -1979,6 +2037,11 @@ export function deriveMessagesTimelineRows(
           ]),
           resolve,
         });
+
+  const keptReplyMessageIds = new Set<string>();
+  for (const fold of foldsByAnchorEntryId.values()) {
+    if (fold.keptReplyMessageId !== undefined) keptReplyMessageIds.add(fold.keptReplyMessageId);
+  }
   const standaloneTrailingWorkEntryIds =
     turnGroups === null
       ? new Set<string>()
@@ -2716,7 +2779,8 @@ export function deriveMessagesTimelineRows(
 
     const showAssistantMeta =
       timelineEntry.message.role === "assistant" &&
-      terminalAssistantMessageIds.has(timelineEntry.message.id) &&
+      (terminalAssistantMessageIds.has(timelineEntry.message.id) ||
+        keptReplyMessageIds.has(timelineEntry.message.id)) &&
       !assistantResponseStillInProgress;
 
     nextRows.push({

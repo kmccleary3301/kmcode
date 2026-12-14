@@ -486,6 +486,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("typography family size monospace code blocks diffs file previews")],
   },
   {
+    id: "code-theme",
+    title: msg("Code theme"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("syntax highlighting high contrast VS Code code tokens independent interface"),
+    ],
+  },
+  {
     id: "terminal-font",
     title: msg("Terminal font"),
     to: "/settings/appearance",

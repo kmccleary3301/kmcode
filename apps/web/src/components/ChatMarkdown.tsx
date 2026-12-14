@@ -134,6 +134,7 @@ import {
 } from "../editorPreferences";
 import { openInEditorMenuLabel } from "../editorLabels";
 import { useDiffThemeName } from "../lib/diffRendering";
+import { useCodeThemeOverride } from "../hooks/useCodeThemeOverride";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { useClientSettings } from "../hooks/useSettings";
@@ -632,7 +633,9 @@ function useChatMarkdownState(
   const gt = useGT();
   const messages = useMessages();
   const resolvedTheme = useRenderedAppearance();
-  const diffThemeName = useDiffThemeName(resolvedTheme);
+  const codeTheme = useCodeThemeOverride();
+  const appDiffThemeName = useDiffThemeName(resolvedTheme);
+  const diffThemeName = codeTheme?.theme ?? appDiffThemeName;
   const markdownRef = useRef<HTMLElement>(null);
   const mediaRequestId = useRef(0);
   const mediaScopeKey = [

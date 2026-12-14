@@ -225,6 +225,39 @@ export function AppearanceSettingsPanel() {
         />
 
         <SettingsRow
+          {...searchableSetting("code-theme")}
+          description={gt`Choose code colors separately from the interface theme.`}
+          resetAction={
+            settings.codeTheme !== DEFAULT_UNIFIED_SETTINGS.codeTheme ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset code theme to default`}
+                onClick={() => updateSettings({ codeTheme: DEFAULT_UNIFIED_SETTINGS.codeTheme })}
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.codeTheme}
+              onValueChange={(value) => {
+                if (value === "app" || value === "vscode-default-high-contrast") {
+                  updateSettings({ codeTheme: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" aria-label={gt`Code theme`}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectPopup>
+                <SelectItem value="app">{gt`Follow app theme`}</SelectItem>
+                <SelectItem value="vscode-default-high-contrast">
+                  {gt`VS Code Default High Contrast`}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+
+        <SettingsRow
           {...searchableSetting("setting-glass-opacity")}
           description={gt`Higher values make menus, dialogs, and the composer more solid.`}
           resetAction={

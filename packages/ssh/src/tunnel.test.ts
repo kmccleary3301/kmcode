@@ -338,6 +338,123 @@ describe("ssh tunnel scripts", () => {
       }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
   );
 
+
+  it.effect("sets SSH keepalives to detect a lost tunnel promptly", () =>
+    Effect.gen(function* () {
+      let forwardArgs: ReadonlyArray<string> = [];
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-N")) {
+            forwardArgs = args;
+            return makeRunningProcess(() => undefined);
+          }
+          return makeSuccessfulProcess('{"remotePort":3773}\n');
+        }),
+      );
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, testHttpClient),
+        Layer.succeed(NetService.NetService, testNetService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+      );
+
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment({
+          alias: "devbox",
+          hostname: "devbox",
+          username: null,
+          port: null,
+        });
+
+        assert.include(forwardArgs, "ServerAliveInterval=5");
+        assert.include(forwardArgs, "ServerAliveCountMax=3");
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("drops unresponsive SSH tunnels and keeps responsive ones", () =>
+    Effect.gen(function* () {
+      const probeStarted = yield* Deferred.make<void>();
+      let unresponsive = false;
+      let forwards = 0;
+      let kills = 0;
+      let stops = 0;
+      let nextLocalPort = 41_773;
+      const spawner = ChildProcessSpawner.make((command) =>
+        Effect.sync(() => {
+          const args = commandArgs(command);
+          if (args.includes("-N")) {
+            forwards += 1;
+            return makeRunningProcess(() => {
+              kills += 1;
+            });
+          }
+          if (args.includes("--")) return makeSuccessfulProcess('{"remotePort":3773}\n');
+          if (args.includes("sh")) stops += 1;
+          return makeSuccessfulProcess("");
+        }),
+      );
+      const httpClient = HttpClient.make((request) =>
+        new URL(request.url).port === "41773" && unresponsive
+          ? Deferred.succeed(probeStarted, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.succeed(HttpClientResponse.fromWeb(request, new Response("", { status: 200 }))),
+      );
+      const netService = NetService.NetService.of({
+        ...testNetService,
+        hasListenerOnHost: () => Effect.succeed(false),
+        reserveLoopbackPort: () => Effect.sync(() => nextLocalPort++),
+      });
+      const layer = Layer.mergeAll(
+        NodeServices.layer,
+        NodeCrypto.layer,
+        Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Layer.succeed(HttpClient.HttpClient, httpClient),
+        Layer.succeed(NetService.NetService, netService),
+        SshAuth.SshPasswordPrompt.disabledLayer,
+        SshTunnel.SshEnvironmentManager.layer({ resolveCliRunner: Effect.succeed(ARCHIVE) }),
+        TestClock.layer(),
+      );
+      const unresponsiveTarget = {
+        alias: "offline",
+        hostname: "offline",
+        username: null,
+        port: null,
+      };
+      const responsiveTarget = {
+        alias: "online",
+        hostname: "online",
+        username: null,
+        port: null,
+      };
+
+      yield* Effect.gen(function* () {
+        const manager = yield* SshTunnel.SshEnvironmentManager;
+        yield* manager.ensureEnvironment(unresponsiveTarget);
+        yield* manager.ensureEnvironment(responsiveTarget);
+
+        unresponsive = true;
+        const drop = yield* Effect.forkChild(manager.dropUnresponsiveTunnels);
+        yield* Deferred.await(probeStarted);
+        yield* TestClock.adjust(Duration.seconds(2));
+        yield* Fiber.join(drop);
+        assert.equal(kills, 1);
+        assert.equal(stops, 0);
+
+        unresponsive = false;
+        yield* manager.ensureEnvironment(unresponsiveTarget);
+        yield* manager.ensureEnvironment(responsiveTarget);
+        assert.equal(forwards, 3);
+        assert.equal(kills, 1);
+        assert.equal(stops, 0);
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+  );
+
   it.effect("waits for a tunnel whose ssh connection outlasts the readiness timeout", () =>
     Effect.gen(function* () {
       const LOCAL_PORT = 41_773;

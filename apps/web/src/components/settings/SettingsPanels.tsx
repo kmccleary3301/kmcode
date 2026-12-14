@@ -1201,6 +1201,40 @@ export function GeneralSettingsPanel() {
         ) : null}
       </SettingsSection>
 
+      {isElectron ? (
+        <SettingsSection id="navigation" title={gt`Navigation`}>
+          <SettingsRow
+            {...setting("trackpad-swipe-navigation")}
+            description={
+              <T>Navigate back and forward between chats by swiping left or right on a trackpad.</T>
+            }
+            resetAction={
+              settings.trackpadSwipeNavigationEnabled !==
+              DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset trackpad swipe navigation to default`}
+                  onClick={() =>
+                    updateSettings({
+                      trackpadSwipeNavigationEnabled:
+                        DEFAULT_UNIFIED_SETTINGS.trackpadSwipeNavigationEnabled,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <Switch
+                checked={settings.trackpadSwipeNavigationEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ trackpadSwipeNavigationEnabled: Boolean(checked) })
+                }
+                aria-label={gt`Trackpad swipe navigation`}
+              />
+            }
+          />
+        </SettingsSection>
+      ) : null}
+
       <SettingsSection id="display" title={gt`Display`}>
         <SettingsRow
           {...setting("usage-limits-show-used")}

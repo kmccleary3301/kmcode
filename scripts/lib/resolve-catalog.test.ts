@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { resolveCatalogDependencies } from "./resolve-catalog.ts";
+import { resolveCatalogDependencies, resolveNpmCompatibleOverrides } from "./resolve-catalog.ts";
 
 const catalog = { effect: "4.0.0-rc.115", "@clerk/backend": "3.18.1", react: "19.2.0" };
 
@@ -25,6 +25,19 @@ describe("resolveCatalogDependencies", () => {
         "dbus-next>usocket": "-",
         lodash: "4.17.21",
       },
+    );
+  });
+});
+
+describe("resolveNpmCompatibleOverrides", () => {
+  it("resolves catalog pins and removes pnpm selector overrides for npm", () => {
+    assert.deepStrictEqual(
+      resolveNpmCompatibleOverrides(
+        { "dbus-next>usocket": "-", effect: "catalog:", react: "19.2.0" },
+        catalog,
+        "apps/server",
+      ),
+      { effect: "4.0.0-rc.115", react: "19.2.0" },
     );
   });
 });

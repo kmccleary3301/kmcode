@@ -1,9 +1,15 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
+import {
+  parseProductProfile,
+  resolveProductIdentity,
+  type DesktopAppBranding,
+} from "@t3tools/contracts";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
   resolveWebAppStageLabel,
 } from "./branding.logic";
+
+declare const __T3CODE_BUILD_PRODUCT_PROFILE__: string | undefined;
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
   if (typeof window === "undefined") {
@@ -19,7 +25,9 @@ const hostedAppChannel = import.meta.env.VITE_HOSTED_APP_CHANNEL?.trim().toLower
 export const HOSTED_APP_CHANNEL =
   hostedAppChannel === "latest" || hostedAppChannel === "nightly" ? hostedAppChannel : null;
 export const HOSTED_APP_CHANNEL_LABEL = resolveHostedAppChannelLabel(HOSTED_APP_CHANNEL);
-export const APP_BASE_NAME = injectedDesktopAppBranding?.baseName ?? "T3 Code";
+export const APP_BASE_NAME =
+  injectedDesktopAppBranding?.baseName ??
+  resolveProductIdentity(parseProductProfile(__T3CODE_BUILD_PRODUCT_PROFILE__)).baseName;
 export const APP_STAGE_LABEL =
   injectedDesktopAppBranding?.stageLabel ??
   resolveWebAppStageLabel({

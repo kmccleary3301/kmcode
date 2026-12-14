@@ -469,6 +469,7 @@ export default defineConfig(({ command, mode }) => {
       ),
       "import.meta.env.VITE_RELEASE_CHANNEL": JSON.stringify(configuredReleaseChannel),
       "import.meta.env.APP_VERSION": JSON.stringify(configuredAppVersion),
+      __T3CODE_BUILD_PRODUCT_PROFILE__: JSON.stringify(process.env.T3_PRODUCT_PROFILE ?? "pi-omp"),
     },
     resolve: {
       tsconfigPaths: true,

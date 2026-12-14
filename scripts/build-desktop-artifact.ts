@@ -30,11 +30,7 @@ import {
   updateReleasePackageVersions,
 } from "./update-release-package-versions.ts";
 import { applyWebBrandAssets } from "./apply-web-brand-assets.ts";
-import {
-  BRAND_ASSET_PATHS,
-  resolveWebAssetBrandForChannel,
-  type WebAssetBrand,
-} from "./lib/brand-assets.ts";
+import { resolveWebAssetBrandForChannel, type WebAssetBrand } from "./lib/brand-assets.ts";
 import { getDefaultBuildArch } from "./lib/build-target-arch.ts";
 import {
   findInlinedExternalPackages,
@@ -43,6 +39,12 @@ import {
 import { loadRepoEnv } from "./lib/public-config.ts";
 import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external-packages.ts";
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
+import {
+  parseProductProfile,
+  resolveProductDisplayName,
+  resolveProductIdentity,
+  resolveProductUpdateRepository,
+} from "@t3tools/contracts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -63,7 +65,9 @@ import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
-const DESKTOP_APP_ID = "com.t3tools.t3code";
+const PRODUCT_PROFILE = parseProductProfile(process.env.T3_PRODUCT_PROFILE);
+const PRODUCT_IDENTITY = resolveProductIdentity(PRODUCT_PROFILE);
+const DESKTOP_APP_ID = PRODUCT_IDENTITY.bundleIdentifier;
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -2821,7 +2825,9 @@ export const resolveGitHubPublishConfig = Effect.fn("resolveGitHubPublishConfig"
     githubRepository: Config.String("GITHUB_REPOSITORY").pipe(Config.option),
   });
   const rawRepo = (
-    Option.getOrUndefined(env.updateRepository)?.trim() ||
+    resolveProductUpdateRepository(PRODUCT_PROFILE, {
+      T3CODE_DESKTOP_UPDATE_REPOSITORY: Option.getOrUndefined(env.updateRepository),
+    }) ||
     Option.getOrUndefined(env.githubRepository)?.trim() ||
     ""
   ).trim();
@@ -2852,18 +2858,17 @@ export function resolveDesktopWebAssetBrand(version: string): WebAssetBrand {
 }
 
 export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIconAssets {
-  if (resolveDesktopUpdateChannel(version) === "nightly") {
-    return {
-      macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
-      linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
-      windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
-    };
-  }
-
+  const nightly = resolveDesktopUpdateChannel(version) === "nightly";
+  const iconDirectory =
+    PRODUCT_PROFILE === "pi-omp"
+      ? `assets/pi-omp/${nightly ? "nightly" : "prod"}`
+      : nightly
+        ? "assets/nightly"
+        : "assets/prod";
   return {
-    macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
-    linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
-    windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
+    macIconPng: `${iconDirectory}/${nightly ? "nightly-macos-1024.png" : "black-macos-1024.png"}`,
+    linuxIconPng: `${iconDirectory}/${nightly ? "nightly-universal-1024.png" : "black-universal-1024.png"}`,
+    windowsIconIco: `${iconDirectory}/${nightly ? "nightly-windows.ico" : "t3-black-windows.ico"}`,
   };
 }
 
@@ -2884,8 +2889,8 @@ export function resolvePackageManagerUserAgent(packageManager: string): string {
 
 export function resolveDesktopProductName(version: string): string {
   return resolveDesktopUpdateChannel(version) === "nightly"
-    ? "T3 Code (Nightly)"
-    : (desktopPackageJson.productName ?? "T3 Code");
+    ? resolveProductDisplayName(PRODUCT_PROFILE, "Nightly")
+    : PRODUCT_IDENTITY.baseName;
 }
 
 export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
@@ -2908,7 +2913,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: "T3-Code-${version}-${arch}.${ext}",
+    artifactName: PRODUCT_IDENTITY.artifactNamePrefix + "-${version}-${arch}.${ext}",
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3007,8 +3012,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       },
       protocols: [
         {
-          name: "T3 Code",
-          schemes: ["t3code", "t3code-dev"],
+          name: PRODUCT_IDENTITY.baseName,
+          schemes: [PRODUCT_IDENTITY.productionScheme, PRODUCT_IDENTITY.developmentScheme],
         },
         {
           name: "Web site URL",
@@ -3053,21 +3058,21 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/linux-after-pack.ts");
     buildConfig.linux = {
       target: target === "AppImage" ? [target, "deb"] : [target],
-      executableName: "t3code",
+      executableName: PRODUCT_IDENTITY.linuxWmClass,
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
       maintainer: "T3 Tools <hello@t3.codes>",
       protocols: [
         {
-          name: "T3 Code",
-          schemes: ["t3code", "t3code-dev"],
+          name: PRODUCT_IDENTITY.baseName,
+          schemes: [PRODUCT_IDENTITY.productionScheme, PRODUCT_IDENTITY.developmentScheme],
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "com.t3tools.T3Code",
+          StartupWMClass: PRODUCT_IDENTITY.linuxWmClass,
         },
       },
     };
@@ -3075,7 +3080,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     if (buildConfig.publish) {
       buildConfig.appImage = {
         artifactName:
-          updateChannel === "nightly" ? "T3-Code-Nightly-${arch}.${ext}" : "T3-Code-${arch}.${ext}",
+          PRODUCT_IDENTITY.artifactNamePrefix +
+          (updateChannel === "nightly" ? "-Nightly-${arch}.${ext}" : "-${arch}.${ext}"),
       };
     }
     buildConfig.deb = {

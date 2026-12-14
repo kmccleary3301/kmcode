@@ -13,6 +13,12 @@ import * as Semaphore from "effect/Semaphore";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
+  parseProductProfile,
+  resolveProductIdentity,
+  type ProductProfile,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import {
   CLI_RELEASE_CHECKSUMS_FILE,
   cliArchiveFileName,
   cliArchivePlatformKey,
@@ -23,12 +29,10 @@ import {
   type CliArchivePlatformKey,
   parseChecksums,
 } from "@t3tools/shared/cliRelease";
-
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
+import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 
 import * as ProcessRunner from "../processRunner.ts";
-import { windowsPowerShellPath } from "@t3tools/shared/windowsSystem";
 import {
   isExactServiceVersion,
   parseServiceState,
@@ -1200,3 +1204,40 @@ export const prunePinnedRuntimes = Effect.fn("cloud.pinned_runtime.prune")(funct
   }
   return removed;
 });
+
+export interface RuntimeIdentityInput {
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly argv?: ReadonlyArray<string>;
+}
+
+const SAFE_PACKAGE_NAME = /^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/u;
+
+export function resolveRuntimePackageName(input: RuntimeIdentityInput = {}): string {
+  const env = input.env ?? process.env;
+  const configuredPackageName = env.T3_PRODUCT_PACKAGE_NAME?.trim();
+  if (configuredPackageName !== undefined && SAFE_PACKAGE_NAME.test(configuredPackageName)) {
+    return configuredPackageName;
+  }
+  const configuredProfile = env.T3_PRODUCT_PROFILE?.trim();
+  if (configuredProfile === "pi-omp" || configuredProfile === "upstream") {
+    return resolveProductIdentity(parseProductProfile(configuredProfile)).packageName;
+  }
+  const entryPath = (input.argv ?? process.argv)[1]?.replaceAll("\\", "/");
+  const entryName = entryPath?.slice(entryPath.lastIndexOf("/") + 1).replace(/\.cmd$/iu, "");
+  const forkIdentity = resolveProductIdentity("pi-omp");
+  if (entryName === forkIdentity.cliBinaryName) return forkIdentity.packageName;
+  const packageMatch = entryPath?.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/dist\/bin\.mjs$/u);
+  if (packageMatch?.[1] !== undefined && SAFE_PACKAGE_NAME.test(packageMatch[1])) {
+    return packageMatch[1];
+  }
+  return resolveProductIdentity(parseProductProfile(configuredProfile)).packageName;
+}
+
+export function resolveRuntimeProductProfile(input: RuntimeIdentityInput = {}): ProductProfile {
+  const configuredProfile = (input.env ?? process.env).T3_PRODUCT_PROFILE;
+  if (configuredProfile?.trim() === "pi-omp") return "pi-omp";
+  if (configuredProfile?.trim() === "upstream") return "upstream";
+  return resolveRuntimePackageName(input) === resolveProductIdentity("pi-omp").packageName
+    ? "pi-omp"
+    : "upstream";
+}

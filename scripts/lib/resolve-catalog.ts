@@ -45,3 +45,13 @@ export function resolveCatalogDependencies(
     }),
   );
 }
+
+/** Resolve catalog pins and drop pnpm-only parent selectors that npm rejects. */
+export function resolveNpmCompatibleOverrides(
+  overrides: Record<string, string>,
+  catalog: Record<string, string>,
+  workspacePackage: string,
+): Record<string, string> {
+  const resolved = resolveCatalogDependencies(overrides, catalog, workspacePackage);
+  return Object.fromEntries(Object.entries(resolved).filter(([name]) => !name.includes(">")));
+}

@@ -1,3 +1,8 @@
+import {
+  parseProductProfile,
+  resolveProductIdentity,
+  type ProductProfile,
+} from "@t3tools/contracts";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -25,13 +30,20 @@ interface EarlyDesktopSettingsInput {
 type EarlyLinuxElectronOptionsInput = EarlyDesktopSettingsInput;
 
 export interface EarlyLinuxElectronOptions {
+  readonly profile: ProductProfile;
   readonly isDevelopment: boolean;
+  readonly linuxWmClass: string;
   readonly linuxDesktopEntryName: string;
   readonly passwordStore: LinuxPasswordStoreSwitch | null;
 }
 
-export const resolveLinuxDesktopEntryName = (isDevelopment: boolean): string =>
-  isDevelopment ? "com.t3tools.T3Code.Development.desktop" : "com.t3tools.T3Code.desktop";
+export const resolveLinuxDesktopEntryName = (
+  isDevelopment: boolean,
+  profile: ProductProfile = "upstream",
+): string => {
+  const entryName = resolveProductIdentity(profile).linuxDesktopEntryName;
+  return isDevelopment ? entryName.replace(/\.desktop$/u, ".Development.desktop") : entryName;
+};
 
 const trimNonEmpty = (value: string | undefined): string | null => {
   const trimmed = value?.trim();
@@ -54,11 +66,16 @@ function resolveEarlyDesktopSettingsPath(input: {
   readonly joinPath: JoinPath;
 }): string {
   const t3Home = Option.fromUndefinedOr(input.env.T3CODE_HOME);
-  const baseDir = resolveDesktopBaseDir({
+  const baseDirRoot = resolveDesktopBaseDir({
     homeDirectory: input.homeDirectory,
     joinPath: input.joinPath,
     t3Home,
   });
+  const identity = resolveProductIdentity(parseProductProfile(input.env.T3_PRODUCT_PROFILE));
+  const baseDir =
+    identity.profile === "upstream"
+      ? baseDirRoot
+      : input.joinPath(baseDirRoot, identity.stateDirectoryName);
   const stateDir = resolveDesktopStateDir({
     baseDir,
     isDevelopment: isDevelopmentEnvironment(input.env),
@@ -152,10 +169,14 @@ export function resolveEarlyLinuxElectronOptions(
   input: EarlyLinuxElectronOptionsInput,
 ): EarlyLinuxElectronOptions {
   const preference = resolveEarlyLinuxPasswordStorePreference(input);
+  const profile = parseProductProfile(input.env.T3_PRODUCT_PROFILE);
+  const identity = resolveProductIdentity(profile);
   const isDevelopment = isDevelopmentEnvironment(input.env);
   return {
+    profile,
     isDevelopment,
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxWmClass: isDevelopment ? `${identity.linuxWmClass}-dev` : identity.linuxWmClass,
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, profile),
     passwordStore: resolveLinuxPasswordStoreSwitch({
       preference,
       env: input.env,

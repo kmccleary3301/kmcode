@@ -168,11 +168,12 @@ export const make = Effect.gen(function* () {
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
             displayName: resolveDesktopAppBranding({
+              profile: linux.profile,
               isDevelopment: linux.isDevelopment,
               appVersion: Electron.app.getVersion(),
             }).displayName,
             execTarget,
-            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
+            scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment, linux.profile),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),
           "utf8",

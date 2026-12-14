@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import { DEFAULT_UNIFIED_SETTINGS, type UnifiedSettings } from "@t3tools/contracts/settings";
 import { describe, expect, it } from "vite-plus/test";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { deriveEffectiveComposerModelState } from "./composerDraftStore";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
@@ -16,6 +16,7 @@ import { resolveModelPickerSelectedModel } from "./components/chat/ModelPickerCo
 import { deriveProviderInstanceEntries } from "./providerInstances";
 import {
   getAppModelOptionsForInstance,
+  resolveAppModelSelection,
   resolveAppModelSelectionForInstance,
   resolveAppModelSelectionState,
   resolveEffectiveDefaultModelSelection,
@@ -70,6 +71,77 @@ function settingsWithProviderInstances(): UnifiedSettings {
     },
   };
 }
+
+describe("Antigravity legacy model selections", () => {
+  const driver = ProviderDriverKind.make("antigravity");
+  const instanceId = ProviderInstanceId.make("antigravity");
+  const family = "gemini-4-neon";
+  const models = [
+    {
+      slug: family,
+      name: "Gemini 4 Neon",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { id: "high", label: "High" },
+              { id: "medium", label: "Medium" },
+            ],
+          },
+        ],
+      }),
+    },
+  ];
+  const antigravity = {
+    ...provider({ provider: driver, instanceId, models: [] }),
+    models,
+  };
+  const providers = [antigravity];
+  const legacySelection = createModelSelection(instanceId, `${family}-high`);
+  const effort = [{ id: "thought_level", value: "high" }];
+
+  it("resolves the saved family in app, composer, text-generation, and picker selections", () => {
+    const settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      textGenerationModelSelection: legacySelection,
+    };
+
+    expect(resolveAppModelSelection(driver, settings, providers, legacySelection.model)).toBe(
+      family,
+    );
+    expect(
+      resolveAppModelSelectionForInstance(instanceId, settings, providers, legacySelection.model),
+    ).toBe(family);
+    expect(resolveAppModelSelectionState(settings, providers)).toEqual(
+      createModelSelection(instanceId, family, effort),
+    );
+
+    const composer = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: null,
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: legacySelection,
+      projectModelSelection: null,
+      settings,
+    });
+    expect(composer.selectedModel).toBe(family);
+    expect(composer.modelOptions?.[instanceId]).toEqual(effort);
+    expect(
+      resolveModelPickerSelectedModel({
+        driverKind: driver,
+        model: legacySelection.model,
+        options: [{ slug: family, name: "Gemini 4 Neon" }],
+      })?.slug,
+    ).toBe(family);
+  });
+});
 
 describe("instance-scoped model selection", () => {
   it("falls back when the selected model is hidden", () => {

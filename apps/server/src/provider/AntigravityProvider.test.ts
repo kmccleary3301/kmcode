@@ -204,28 +204,88 @@ const makeHarness = Effect.fn("makeAntigravityProviderHarness")(function* (
 });
 
 describe("Antigravity model catalog", () => {
-  it("flattens native option groups without combining distinct model IDs", () => {
+  it("folds effort variants from native option groups without combining families", () => {
     const models = buildAntigravityModelsFromSession({
       configOptions: [
         {
           ...modelConfig,
           currentValue: "gemini-pro-agent",
           options: [
-            { groupId: "Flash", name: "Flash", options: [modelOptions[3]!, modelOptions[4]!] },
-            { groupId: "Pro", name: "Pro", options: [modelOptions[9]!, modelOptions[3]!] },
+            { groupId: "Flash", name: "Flash", options: modelOptions.slice(3, 5) },
+            {
+              groupId: "Pro",
+              name: "Pro",
+              options: [...modelOptions.slice(9, 10), ...modelOptions.slice(3, 4)],
+            },
           ],
         },
       ],
     });
-    expect(models.map((model) => model.slug)).toEqual([
-      "gemini-3.7-flash-high",
-      "gemini-3.7-flash-medium",
-      "gemini-pro-agent",
-    ]);
+    expect(models.map((model) => model.slug)).toEqual(["gemini-3.7-flash", "gemini-pro-agent"]);
     expect(models.find((model) => model.isDefault)?.slug).toBe("gemini-pro-agent");
     expect(models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))?.slug).toBe(
       "gemini-pro-agent",
     );
+    expect(
+      models.find((model) => model.slug === "gemini-3.7-flash")?.capabilities?.optionDescriptors,
+    ).toMatchObject([
+      {
+        id: "thought_level",
+        currentValue: "high",
+        options: [{ id: "high" }, { id: "medium" }],
+      },
+    ]);
+  });
+
+  it("folds runtime 1.3 effort variants into family models", () => {
+    const config = {
+      ...modelConfig,
+      currentValue: "gemini-4-neon-high",
+      options: [
+        { value: "gemini-4-neon-high", name: "Gemini 4 Neon (High)" },
+        { value: "gemini-4-neon-medium", name: "Gemini 4 Neon (Medium)" },
+        { value: "gemini-4-carbon-high", name: "Gemini 4 Carbon (High)" },
+        { value: "gemini-4-carbon-low", name: "Gemini 4 Carbon (Low)" },
+        { value: "gemini-4-hydrogen-high", name: "Gemini 4 Hydrogen (High)" },
+        { value: "gemini-4-hydrogen-xhigh", name: "Gemini 4 Hydrogen (XHigh)" },
+        { value: "gemini-4-argon", name: "Gemini 4 Argon" },
+      ],
+    } satisfies EffectAcpSchema.SessionConfigOption;
+    const models = buildAntigravityModelsFromSession({ configOptions: [config] });
+
+    expect(models.map((model) => [model.slug, model.name])).toEqual([
+      ["gemini-4-neon", "Gemini 4 Neon"],
+      ["gemini-4-carbon", "Gemini 4 Carbon"],
+      ["gemini-4-hydrogen", "Gemini 4 Hydrogen"],
+      ["gemini-4-argon", "Gemini 4 Argon"],
+    ]);
+    expect(models.find((model) => model.slug === "gemini-4-neon")).toMatchObject({
+      isDefault: true,
+      aliases: [ANTIGRAVITY_DEFAULT_MODEL],
+      capabilities: {
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            currentValue: "high",
+            options: [{ id: "high" }, { id: "medium" }],
+          },
+        ],
+      },
+    });
+    expect(
+      models.find((model) => model.slug === "gemini-4-hydrogen")?.capabilities?.optionDescriptors,
+    ).toMatchObject([
+      {
+        id: "thought_level",
+        currentValue: "high",
+        options: [{ id: "high" }, { id: "xhigh" }],
+      },
+    ]);
+    expect(models.find((model) => model.slug === "gemini-4-argon")?.capabilities).toMatchObject({
+      optionDescriptors: [],
+    });
   });
 
   it("offers each model only the thinking levels it reported when selected", () => {
@@ -265,8 +325,8 @@ describe("Antigravity model catalog", () => {
     const thinkingOf = (slug: string) =>
       models.find((model) => model.slug === slug)?.capabilities?.optionDescriptors?.[0];
 
-    expect(thinkingOf("gemini")).toMatchObject({ id: "thinking_level", currentValue: "high" });
-    expect(thinkingOf("claude")).toMatchObject({ id: "thinking_level", currentValue: "low" });
+    expect(thinkingOf("gemini")).toMatchObject({ id: "thought_level", currentValue: "high" });
+    expect(thinkingOf("claude")).toMatchObject({ id: "thought_level", currentValue: "low" });
     expect(thinkingOf("plain")).toBeUndefined();
     expect(thinkingOf("unseen")).toBeUndefined();
   });
@@ -470,7 +530,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       ];
       const nextSnapshot = yield* Stream.toPull(
         harness.provider.snapshot.streamChanges.pipe(
-          Stream.filter((snapshot) => snapshot.models.length === 3),
+          Stream.filter((snapshot) => snapshot.models.length === 1),
         ),
       );
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
@@ -489,7 +549,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         ...started,
         initializeResult: { ...initializeResult, agentCapabilities: {} },
       });
-      const nextRefresh = yield* harness.nextPublish((snapshot) => snapshot.models.length === 3);
+      const nextRefresh = yield* harness.nextPublish((snapshot) => snapshot.models.length === 1);
       yield* harness.provider.onConfigOptionsUpdated(configOptions);
       const refreshed = yield* nextRefresh;
       expect(refreshed.models.some((model) => model.supportsAudioInput)).toBe(false);
@@ -744,7 +804,7 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
           status: "error",
           auth: { status: "authenticated" },
         });
-        expect(snapshot.models).toHaveLength(installed ? 11 : 0);
+        expect(snapshot.models).toHaveLength(installed ? 5 : 0);
         expect(snapshot.slashCommands).toHaveLength(installed ? 2 : 0);
         expect(snapshot.workspaceSnapshots).toHaveLength(installed ? 1 : 0);
         expect(snapshot.supportsTextGeneration).toBe(installed);

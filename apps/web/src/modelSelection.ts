@@ -14,6 +14,7 @@ import {
   createModelSelection,
   normalizeCustomModelSlug,
   readCustomModelEntries,
+  resolveAntigravityEffortSelection,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
 import { getComposerProviderState } from "./components/chat/composerProviderState";
@@ -89,6 +90,12 @@ function appendUnavailableDynamicModelSelection(
   if (resolveSelectableModel(provider, slug, rawModels) !== null) return options;
   if (hiddenModels.includes(slug)) return options;
   if (options.some((option) => option.slug === slug)) return options;
+  if (
+    provider === "antigravity" &&
+    resolveAntigravityEffortSelection({ model: slug, models: rawModels }).model !== slug
+  ) {
+    return options;
+  }
 
   return [...options, { slug, name: slug, isCustom: false, isUnavailable: true }];
 }
@@ -259,9 +266,14 @@ export function resolveAppModelSelection(
   selectedModel: string | null | undefined,
 ): string {
   const resolvedProvider = resolveSelectableProvider(providers, provider);
-  const options = getAppModelOptions(settings, providers, resolvedProvider, selectedModel);
+  const rawModels = getProviderModels(providers, resolvedProvider);
+  const resolvedModel =
+    resolvedProvider === "antigravity" && selectedModel
+      ? resolveAntigravityEffortSelection({ model: selectedModel, models: rawModels }).model
+      : selectedModel;
+  const options = getAppModelOptions(settings, providers, resolvedProvider, resolvedModel);
   return (
-    resolveSelectableModel(resolvedProvider, selectedModel, options) ??
+    resolveSelectableModel(resolvedProvider, resolvedModel, options) ??
     getDefaultServerModel(providers, resolvedProvider)
   );
 }
@@ -280,25 +292,30 @@ export function resolveAppModelSelectionForInstance(
     (candidate) => candidate.instanceId === instanceId,
   );
   if (!entry) return null;
+  const antigravitySelection =
+    entry.driverKind === "antigravity" && selectedModel
+      ? resolveAntigravityEffortSelection({ model: selectedModel, models: entry.models })
+      : null;
+  const resolvedModel = antigravitySelection?.model ?? selectedModel;
   const options = getAppModelOptionsForInstance(
     settings,
     entry,
     resolutionOptions?.preserveUnavailableSelection || resolutionOptions?.preserveHiddenSelection
-      ? selectedModel
+      ? resolvedModel
       : null,
     { keepHiddenSelection: resolutionOptions?.preserveHiddenSelection === true },
   );
-  const resolvedSelection = resolveSelectableModel(entry.driverKind, selectedModel, options);
+  const resolvedSelection = resolveSelectableModel(entry.driverKind, resolvedModel, options);
   if (resolvedSelection) {
     return resolvedSelection;
   }
   if (resolutionOptions?.preserveUnavailableSelection && hasRuntimeModelCatalog(entry.driverKind)) {
-    const unavailableSelection = normalizeCustomModelSlug(selectedModel);
+    const unavailableSelection = normalizeCustomModelSlug(resolvedModel);
     const hiddenModels = readInstanceModelPreferences(settings, entry.instanceId).hiddenModels;
     if (
       unavailableSelection &&
       !hiddenModels.includes(unavailableSelection) &&
-      resolveSelectableModel(entry.driverKind, selectedModel, entry.models) === null &&
+      resolveSelectableModel(entry.driverKind, resolvedModel, entry.models) === null &&
       !isRuntimeModelDefaultAlias(entry.driverKind, unavailableSelection)
     ) {
       return unavailableSelection;
@@ -439,7 +456,15 @@ export function resolveAppModelSelectionState(
   const entry =
     selectedEntry ?? entries.find((candidate) => candidate.enabled && candidate.isAvailable);
   if (entry) {
-    const selectedModel = selectedEntry ? selection.model : null;
+    const antigravitySelection =
+      selectedEntry && entry.driverKind === "antigravity"
+        ? resolveAntigravityEffortSelection({
+            model: selection.model,
+            models: entry.models,
+            options: selection.options,
+          })
+        : null;
+    const selectedModel = selectedEntry ? (antigravitySelection?.model ?? selection.model) : null;
     // Use the cheap generation default; the catalog default is the expensive chat flagship.
     const options = getTextGenerationModelOptionsForInstance(settings, entry);
     const model =
@@ -461,7 +486,9 @@ export function resolveAppModelSelectionState(
       provider,
       model,
       models: entry.models,
-      modelOptions: selectedEntry ? selection.options : undefined,
+      modelOptions: selectedEntry
+        ? (antigravitySelection?.options ?? selection.options)
+        : undefined,
       includePlanAgent: selectsPlanAgent(selection.options),
     });
 

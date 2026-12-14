@@ -21,6 +21,7 @@ import {
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ANTIGRAVITY_THINKING_OPTION_ID, antigravityEffortVariantOf } from "@t3tools/shared/model";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
@@ -584,7 +585,8 @@ export const AntigravityDriver: ProviderDriver<
             // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
             ModelCatalog.applyModelCatalog(draft, catalog, {
               family: (slug) =>
-                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+                antigravityEffortVariantOf(slug)?.family ??
+                (listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug)),
             }),
           );
           // A discarded failed check keeps the ready draft, so keep the observation that produced
@@ -782,9 +784,10 @@ export const AntigravityDriver: ProviderDriver<
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
       const runtimeScope = yield* Effect.scope;
-      const loadInPlace = (
-        load: AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"],
-      ): AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"] =>
+      const loadInPlace =
+        (
+          load: AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"],
+        ): AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"] =>
         (sessionId, options) =>
           prepareSessionLoad(sessionId).pipe(
             Effect.andThen(
@@ -1205,11 +1208,32 @@ export const AntigravityDriver: ProviderDriver<
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
-      Effect.map(
-        ([snapshot, catalog]) =>
-          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
-            ?.slug ?? catalog?.defaultChatModel,
-      ),
+      Effect.map(([snapshot, catalog]) => {
+        const configuredDefault = catalog?.defaultChatModel;
+        const defaultEntry = snapshot.models.find((model) =>
+          model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL),
+        );
+        const configuredVariant = configuredDefault
+          ? antigravityEffortVariantOf(configuredDefault)
+          : null;
+        const effortDescriptor = defaultEntry?.capabilities?.optionDescriptors?.find(
+          (option) => option.type === "select" && option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+        );
+        const defaultEffort =
+          configuredVariant !== null &&
+          configuredVariant.family === defaultEntry?.slug &&
+          effortDescriptor?.type === "select" &&
+          effortDescriptor.options.some((choice) => choice.id === configuredVariant.effort)
+            ? configuredVariant.effort
+            : effortDescriptor?.type === "select"
+              ? effortDescriptor.currentValue
+              : undefined;
+        return defaultEntry
+          ? defaultEffort
+            ? `${defaultEntry.slug}-${defaultEffort}`
+            : defaultEntry.slug
+          : configuredDefault;
+      }),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapter({
       instanceId,

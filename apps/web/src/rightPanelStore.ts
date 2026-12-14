@@ -24,6 +24,7 @@ import type { ChatFileAttachment } from "./types";
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
+  "links",
   "file",
   "preview",
   "device",
@@ -68,6 +69,7 @@ export type RightPanelSurface =
       /** Set when breadcrumbs moved a folder browser up to the workspace root. */
       folderTrail?: string;
     }
+  | { id: "links"; kind: "links" }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -347,6 +349,8 @@ const singletonSurface = (
       return { id: "diff", kind };
     case "files":
       return { id: "files", kind };
+    case "links":
+      return { id: "links", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "subagents":
@@ -840,6 +844,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                         }),
                       ];
                     }
+                    if (surface.kind === "links") return [singletonSurface("links")];
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||

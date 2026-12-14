@@ -1,4 +1,5 @@
 import {
+  ContextHandoffId,
   CheckpointId,
   CheckpointScopeId,
   EnvironmentId,
@@ -313,6 +314,43 @@ it("folds a stopped run once a newer run has finished after it", () => {
   expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
     label: "Worked for 3s",
   });
+});
+
+it("excludes handoff dividers from a completed run's folded duration", () => {
+  const handoff: OrchestrationV2TurnItem = {
+    ...base("item-handoff", "2026-06-20T00:01:00.000Z", 3),
+    type: "handoff",
+    contextHandoffId: ContextHandoffId.make("handoff-1"),
+    fromProviderThreadIds: [],
+    toProviderThreadId: ProviderThreadId.make("provider-thread-target"),
+    fromProviderInstanceIds: [],
+    toProviderInstanceId: ProviderInstanceId.make("codex"),
+    fromModelSelections: [],
+    toModel: "gpt-5.4",
+    strategy: "full_thread_summary",
+    summary: "Provider handoff",
+  };
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage("2026-06-20T00:00:01.000Z"), 0),
+      projected(command("2026-06-20T00:00:02.000Z"), 1),
+      projected(assistantMessage("2026-06-20T00:00:03.000Z"), 2),
+      projected(handoff, 3),
+    ]),
+    null,
+    new Set(),
+  );
+
+  expect(rows.find((entry) => entry.type === "run-fold")).toMatchObject({
+    label: "Worked for 2s",
+  });
+  expect(
+    rows.flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities.map((activity) => activity.projectedItem.item.type)
+        : [],
+    ),
+  ).toContain("handoff");
 });
 
 it("folds settled subagent wakes into the response that launched them", () => {

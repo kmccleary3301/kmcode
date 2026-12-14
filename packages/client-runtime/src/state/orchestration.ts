@@ -159,6 +159,11 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
         idleTtlMs: 0,
       }),
+      threadLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+        label: "environment-data:orchestration-v2:thread-live",
+        tag: ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive,
+        idleTtlMs: 0,
+      }),
       // One expanded command row's output. A running command's subscription ends
       // as soon as its row closes, so hidden rows receive nothing; a finished
       // command's final output stays cached so reopening it does not refetch.
@@ -197,6 +202,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
     nativeChildWork: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:native-child-work",
       tag: ORCHESTRATION_V2_WS_METHODS.getNativeChildWork,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
+    subagentTranscript: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:subagent-transcript",
+      tag: ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript,
       staleTimeMs: 0,
       idleTtlMs: 0,
     }),

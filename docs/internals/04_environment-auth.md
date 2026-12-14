@@ -9,6 +9,9 @@ model.
 
 - **Narrowing only.** Pairing delegates a set of scopes. Exchanging a bootstrap credential can
   narrow a grant, never widen it. Client labels and device metadata have no authorization role.
+- **Remembered pairings are opt-in.** A CLI link made with `--remember-device` still expires and is
+  consumed once, but its bearer session does not expire. The CLI restricts remembered grants to
+  standard client scopes, and the resulting session remains revocable.
 - **`access:write` hands out what the session holds and revokes anything.** Every route that
   returns a credential to the caller requires `access:write` and every scope that credential
   carries: a pairing link, an MCP sign-in approval, a link code from a linked environment, and a

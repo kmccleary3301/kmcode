@@ -1,4 +1,5 @@
 import {
+  OrchestrationV2GetSubagentTranscriptError,
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -2446,6 +2447,15 @@ const WsOrchestrationV2GetNativeChildWorkRpc = Rpc.make(
   },
 );
 
+const WsOrchestrationV2GetSubagentTranscriptRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript,
+  {
+    payload: OrchestrationV2RpcSchemas.getSubagentTranscript.input,
+    success: OrchestrationV2RpcSchemas.getSubagentTranscript.output,
+    error: Schema.Union([OrchestrationV2GetSubagentTranscriptError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2GetTurnItemRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.getTurnItem, {
   payload: OrchestrationV2RpcSchemas.getTurnItem.input,
   success: OrchestrationV2RpcSchemas.getTurnItem.output,
@@ -2474,6 +2484,16 @@ const WsOrchestrationV2SubscribeThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
   stream: true,
 });
+
+const WsOrchestrationV2SubscribeThreadLiveRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive,
+  {
+    payload: OrchestrationV2RpcSchemas.subscribeThreadLive.input,
+    success: OrchestrationV2RpcSchemas.subscribeThreadLive.output,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  },
+);
 
 const WsOrchestrationV2SubscribeCommandOutputRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput,
@@ -2961,6 +2981,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2DispatchCommandRpc,
   WsOrchestrationV2GetWorkflowScriptRpc,
   WsOrchestrationV2GetNativeChildWorkRpc,
+  WsOrchestrationV2GetSubagentTranscriptRpc,
   WsOrchestrationV2StopWorkflowRpc,
   WsOrchestrationV2ForceStopThreadRpc,
   WsOrchestrationV2GetTurnItemRpc,
@@ -2979,6 +3000,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,
+  WsOrchestrationV2SubscribeThreadLiveRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
 ).middleware(RpcScopeAuthorization);

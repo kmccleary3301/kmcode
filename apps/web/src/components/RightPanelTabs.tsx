@@ -59,6 +59,8 @@ import {
   FileDiff,
   Files,
   Globe2,
+  Link2,
+
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -185,6 +187,9 @@ export interface RightPanelTabsProps {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddLinks?: () => void;
+  pinnedLinkCount?: number;
+
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -379,6 +384,8 @@ function RightPanelEmptyState(props: {
   onAddTerminal: () => void;
   onAddDiff: () => void;
   onAddFiles: () => void;
+  onAddLinks?: (() => void) | undefined;
+
   onAddPullRequest: () => void;
   onAddPullRequests: () => void;
   onAddDevice: () => void;
@@ -426,6 +433,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
       onClick: props.onAddFiles,
     },
+    ...(props.onAddLinks
+      ? [
+          {
+            label: msg("Links"),
+            icon: Link2,
+            shortcut: "K",
+            available: true,
+            onClick: props.onAddLinks,
+          },
+        ]
+      : []),
+
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -671,6 +690,9 @@ function surfaceTitle(
       return resolve(msg("Diff"));
     case "files":
       return resolve(msg("Files"));
+    case "links":
+      return resolve(msg("Links"));
+
     case "file":
       return surface.relativePath.slice(
         Math.max(surface.relativePath.lastIndexOf("/"), surface.relativePath.lastIndexOf("\\")) + 1,
@@ -767,6 +789,9 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    case "links":
+      return <Link2 className="size-3 shrink-0" />;
+
     case "file":
       return (
         <PierreEntryIcon
@@ -1081,6 +1106,8 @@ function RightPanelTab(
     tabListRef: RefObject<HTMLDivElement | null>;
     pending: boolean;
     title: string;
+    pinnedLinkCount?: number;
+
     audio: TabAudioState;
     audioRuntimeTabId: string | null;
     previewUrl: string | null;
@@ -1244,6 +1271,12 @@ function RightPanelTab(
                 dir={sideChatShell === null ? undefined : textDirection(title)}
               >
                 {title}
+                {surface.kind === "links" && (props.pinnedLinkCount ?? 0) > 0 ? (
+                  <span className="ml-1 rounded bg-muted px-1 text-2xs tabular-nums text-muted-foreground">
+                    {props.pinnedLinkCount ?? 0}
+                  </span>
+                ) : null}
+
               </span>
             </button>
           }
@@ -1399,6 +1432,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.files),
       onClick: props.onAddFiles,
     },
+    ...(props.onAddLinks
+      ? [
+          {
+            label: msg("Links"),
+            icon: Link2,
+            shortcut: "K",
+            available: true,
+            onClick: props.onAddLinks,
+          },
+        ]
+      : []),
+
     {
       label: msg("Diff"),
       icon: FileDiff,
@@ -1810,6 +1855,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         props.terminalLabelsById,
                         messages,
                       )}
+                      pinnedLinkCount={props.pinnedLinkCount}
+
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
                       )}
@@ -1999,6 +2046,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddTerminal={props.onAddTerminal}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
+            onAddLinks={props.onAddLinks}
             onAddPullRequest={props.onAddPullRequest}
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}

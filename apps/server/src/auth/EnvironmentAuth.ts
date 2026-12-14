@@ -48,7 +48,7 @@ import * as EnvironmentAuthPolicy from "./EnvironmentAuthPolicy.ts";
 import * as PairingGrantStore from "./PairingGrantStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
 import * as SessionStore from "./SessionStore.ts";
-import { REUSABLE_DEV_SESSION_EXPIRES_AT, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
+import { resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import { verifyRequestDpopProof } from "./dpop.ts";
 import { DESKTOP_RENDERER_ORIGINS } from "../httpCors.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -62,6 +62,7 @@ import { requestUrl } from "../requestUrl.ts";
 
 const DEFAULT_SESSION_SUBJECT = "cli-issued-session";
 export const INTERNAL_ADMINISTRATIVE_BOOTSTRAP_SUBJECT = "administrative-bootstrap";
+export const REMEMBERED_DEVICE_SUBJECT = "remembered-device-pairing";
 /** Sessions and pairing links T3 Connect minted for a device signed in to the linked account. */
 export const CLOUD_CONNECT_SUBJECT = "cloud-connect";
 
@@ -1219,6 +1220,10 @@ export const make = Effect.gen(function* () {
                         ttl: renewable ? RENEWABLE_ACCESS_TOKEN_TTL : Duration.hours(1),
                       }
                     : {}),
+                  ...(grant.method === "one-time-token" &&
+                    grant.subject === REMEMBERED_DEVICE_SUBJECT
+                    ? { ttl: "until-revoked" }
+                    : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),
                   replaceActiveForSubjectAndMethod: grant.method === "desktop-bootstrap",
                   client: {
@@ -1506,7 +1511,7 @@ export const make = Effect.gen(function* () {
               id: session.sessionId,
               credential: devAuth.credential,
               label: "Reusable dev token",
-              expiresAt: DateTime.toUtc(session.expiresAt ?? REUSABLE_DEV_SESSION_EXPIRES_AT),
+              expiresAt: DateTime.toUtc(session.expiresAt ?? SessionStore.NO_SESSION_EXPIRY),
             }) satisfies AuthPairingCredentialResult,
         ),
         Effect.catch((cause) =>

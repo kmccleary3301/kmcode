@@ -7,6 +7,24 @@ import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
+  it("registers paged subagent transcripts and live thread subscriptions", () => {
+    const transcript = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript);
+    if (transcript === undefined) throw new Error("getSubagentTranscript is not registered");
+    expect(
+      Schema.decodeSync(transcript.payloadSchema)({
+        threadId: "thread-1",
+        turnItemId: "turn-item-1",
+        cursor: "128",
+      }),
+    ).toEqual({ threadId: "thread-1", turnItemId: "turn-item-1", cursor: "128" });
+
+    const live = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive);
+    if (live === undefined) throw new Error("subscribeThreadLive is not registered");
+    expect(Schema.decodeSync(live.payloadSchema)({ threadId: "thread-1" })).toEqual({
+      threadId: "thread-1",
+    });
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

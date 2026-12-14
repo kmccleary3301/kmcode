@@ -273,11 +273,11 @@ describe("handoff budget", () => {
     });
   });
 
-  it("points history recovery at the omitted items instead of a read from the thread's start", () => {
+  it("recovers omitted history through paged activity reads without listing item IDs", () => {
     const omitted = message("item:omitted", "assistant", "o".repeat(4_000));
     const selected = selectHistory({
       messages: [
-        messages[0]!,
+        message("item:request", "user", "Preserve the original request."),
         omitted,
         ...Array.from({ length: 3 }, (_, i) => message(`item:recent-${i}`, "assistant", "recent")),
       ],
@@ -285,7 +285,27 @@ describe("handoff budget", () => {
       budget: 3_000,
     });
     assert.deepEqual(selected.omittedItemIds, [omitted.itemId]);
-    assert.include(selected.context, omitted.itemId);
+    assert.equal(selected.omittedItems, 1);
+    assert.include(selected.context, "Selected 4 intact items; omitted 1 item.");
+    assert.include(
+      selected.context,
+      `t3_thread_read({threadId:"${threadId}",view:"activity",limit:20,maxCharsPerItem:4000})`,
+    );
+    assert.include(selected.context, "afterPosition=nextPosition");
+    assert.include(selected.context, "textOffset=nextTextOffset");
+    assert.notInclude(selected.context, omitted.itemId);
+  });
+
+  it("uses singular counts when one history item is selected and one omitted", () => {
+    const selected = selectHistory({
+      messages: [
+        message("item:request", "user", "Preserve the original request."),
+        message("item:oversized", "assistant", "x".repeat(4_000)),
+      ],
+      coverage: "History",
+      budget: 1_000,
+    });
+    assert.include(selected.context, "Selected 1 intact item; omitted 1 item.");
   });
 
   it("counts JSON escaping and UTF-8 bytes across many messages", () => {

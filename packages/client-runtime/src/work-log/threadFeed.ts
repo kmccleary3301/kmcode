@@ -1524,6 +1524,7 @@ function separateSubagentWakeRunIds(latestRun: ThreadFeedLatestRun | null): Read
 function groupFeedEntriesByRun(
   feed: ReadonlyArray<ThreadFeedEntry>,
   separateWakeRunIds: ReadonlySet<RunId> = new Set(),
+  excludeHandoffActivityGroups = false,
 ): {
   groupsByRunId: Map<RunId, FeedRunGroup>;
   runlessKey: RunId | null;
@@ -1567,6 +1568,13 @@ function groupFeedEntriesByRun(
       runlessKey = entry.message.runId == null ? RunId.make(`runless:${entry.id}`) : null;
       responseKey = entry.message.runId ?? runlessKey;
       if (!isSteerMessage(entry.message)) previousKey = responseKey;
+      continue;
+    }
+    if (
+      excludeHandoffActivityGroups &&
+      entry.type === "activity-group" &&
+      isContextHandoffActivityGroup(entry)
+    ) {
       continue;
     }
     const ownRunId = feedEntryFoldRunId(entry, runlessKey);
@@ -1659,6 +1667,7 @@ function deriveThreadFeedRunFolds(
   const { groupsByRunId, runlessKey, wakeEntryIds } = groupFeedEntriesByRun(
     feed,
     separateSubagentWakeRunIds(latestRun),
+    true,
   );
   const activeRunId = unsettledRunId(latestRun);
   const foldsByAnchorId = new Map<string, ThreadFeedRunFold>();

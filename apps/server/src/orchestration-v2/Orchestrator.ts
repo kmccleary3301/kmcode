@@ -88,6 +88,10 @@ import {
   RUN_STOPPED_BY_USER_REASON,
   RuntimeMode,
   RuntimeRequestId,
+  MAX_THREAD_PINNED_LINKS,
+  normalizePinnedThreadLinkTitle,
+  normalizePinnedThreadUrl,
+  type ThreadPinnedLink,
   ThreadLinkedPullRequest,
   ThreadId,
   TurnItemId,
@@ -771,8 +775,9 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.visit":
     case "thread.mark-unread":
     case "thread.metadata.update":
+    case "thread.link.pin":
+    case "thread.link.unpin":
     case "thread.pull-request.link":
-    case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":
@@ -4933,6 +4938,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           | "thread.active.reorder"
           | "thread.mark-unread"
           | "thread.metadata.update"
+          | "thread.link.pin"
+          | "thread.link.unpin"
           | "thread.workspace.move"
           | "thread.pull-request.link"
           | "thread.pull-request.unlink"
@@ -5162,6 +5169,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandType: command.type,
         cause: `Thread ${command.threadId} is not active and cannot be reordered.`,
       });
+    }
+    if (command.type === "thread.link.pin" || command.type === "thread.link.unpin") {
+      const url = normalizePinnedThreadUrl(command.url);
+      if (url === null) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
+        });
+      }
+      const pinnedLinks = thread.pinnedLinks ?? [];
+      if (
+        command.type === "thread.link.pin" &&
+        !pinnedLinks.some((link) => link.url === url) &&
+        pinnedLinks.length >= MAX_THREAD_PINNED_LINKS
+      ) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: `A thread can have at most ${MAX_THREAD_PINNED_LINKS} pinned links.`,
+        });
+      }
     }
     if (command.type === "thread.pull-request.sync") {
       const project = yield* projects.get(command.projectId).pipe(mapDispatchError(command));
@@ -5893,6 +5922,51 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: now,
           };
         }
+        case "thread.link.pin": {
+          const url = normalizePinnedThreadUrl(command.url);
+          if (url === null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
+            });
+          }
+          const title = normalizePinnedThreadLinkTitle(command.title);
+          const links = thread.pinnedLinks ?? [];
+          const existing = links.find((link) => link.url === url);
+          if (existing !== undefined) {
+            if (title === null || title === (existing.title ?? null)) return thread;
+            return {
+              ...thread,
+              pinnedLinks: links.map((link) => (link.url === url ? { ...link, title } : link)),
+              updatedAt: now,
+            };
+          }
+          const pinnedLink: ThreadPinnedLink = {
+            url,
+            title,
+            source: command.source ?? "user",
+            pinnedAt: DateTime.formatIso(now),
+          };
+          return { ...thread, pinnedLinks: [pinnedLink, ...links], updatedAt: now };
+        }
+        case "thread.link.unpin": {
+          const url = normalizePinnedThreadUrl(command.url);
+          if (url === null) {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
+            });
+          }
+          const links = thread.pinnedLinks ?? [];
+          if (!links.some((link) => link.url === url)) return thread;
+          return {
+            ...thread,
+            pinnedLinks: links.filter((link) => link.url !== url),
+            updatedAt: now,
+          };
+        }
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request-link.sync": {
@@ -6337,6 +6411,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.metadata.update":
         case "thread.title.regeneration.complete":
           return "thread.metadata-updated" as const;
+        case "thread.link.pin":
+        case "thread.link.unpin":
+          return "thread.links-updated" as const;
         case "thread.pull-request.link":
         case "thread.pull-request.unlink":
         case "thread.pull-request.watch":
@@ -18258,6 +18335,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "thread.group.set":
       case "thread.tool-overrides.set":
       case "thread.mark-unread":
+      case "thread.link.pin":
+      case "thread.link.unpin":
       case "thread.pull-request.link":
       case "thread.pull-request.unlink":
       case "thread.pull-request-link.sync":

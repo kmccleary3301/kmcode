@@ -99,6 +99,7 @@ function shouldPublishAgentAwarenessEvent(
     // Unsettling must not re-alert a dismissed result.
     case "thread.unsettled":
     case "thread.guest-share-updated":
+    case "thread.links-updated":
     case "thread.snoozed":
     case "thread.unsnoozed":
     case "thread.auto-settle-set":

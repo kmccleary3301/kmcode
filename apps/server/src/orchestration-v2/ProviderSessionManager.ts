@@ -96,6 +96,7 @@ import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
+import * as ThreadLiveOverlay from "./ThreadLiveOverlay.ts";
 
 const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // A runtime that cannot restore its session comes back as a summary of the thread, so it stays longer.
@@ -557,6 +558,7 @@ export const layerWithOptions = (
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
       const threadViewers = yield* ThreadViewers.ThreadViewers;
+      const threadLiveOverlay = yield* ThreadLiveOverlay.ThreadLiveOverlay;
       const agentScope = yield* AgentScope;
       const portDiscovery = yield* Effect.serviceOption(PortScanner.PortDiscovery);
       const hasListeningAgentServerFor = (threadIds: ReadonlySet<ThreadId>) =>
@@ -3306,6 +3308,18 @@ export const layerWithOptions = (
             if (nativeEvent.type === "command_output.delta") {
               return refreshPinnedIdle(entry).pipe(
                 Effect.andThen(commandOutput.append(nativeEvent)),
+              );
+            }
+            if (nativeEvent.type === "subagent_live.updated") {
+              return refreshPinnedIdle(entry).pipe(
+                Effect.andThen(
+                  threadLiveOverlay.publish(nativeEvent.threadId, {
+                    kind: "subagent-live",
+                    turnItemId: nativeEvent.turnItemId,
+                    subagentId: nativeEvent.subagentId,
+                    liveContent: nativeEvent.liveContent,
+                  }),
+                ),
               );
             }
             // A query process can exit under a live session, after the run's last event.

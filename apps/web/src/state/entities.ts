@@ -365,6 +365,10 @@ export function readThreadCheckpointSummaries(ref: ScopedThreadRef) {
   return appAtomRegistry.get(environmentThreadDetails.checkpointSummariesAtom(ref));
 }
 
+export function readThreadProjection(ref: ScopedThreadRef) {
+  return appAtomRegistry.get(environmentThreadDetails.threadAtom(ref));
+}
+
 export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | null {
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }

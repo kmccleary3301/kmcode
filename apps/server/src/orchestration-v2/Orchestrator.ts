@@ -5925,11 +5925,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.link.pin": {
           const url = normalizePinnedThreadUrl(command.url);
           if (url === null) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
-            });
+            return (
+              yield *
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
+              })
+            );
           }
           const title = normalizePinnedThreadLinkTitle(command.title);
           const links = thread.pinnedLinks ?? [];
@@ -5953,11 +5956,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         case "thread.link.unpin": {
           const url = normalizePinnedThreadUrl(command.url);
           if (url === null) {
-            return yield* new OrchestratorDispatchError({
-              commandId: command.commandId,
-              commandType: command.type,
-              cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
-            });
+            return (
+              yield *
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "Pinned link URL must be a valid HTTP(S) URL without credentials.",
+              })
+            );
           }
           const links = thread.pinnedLinks ?? [];
           if (!links.some((link) => link.url === url)) return thread;

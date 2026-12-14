@@ -51,9 +51,7 @@ function makeLayer() {
     ProviderAdapterRegistry.layerFromAdapters([stubAdapter]),
     { databaseLayer, runEffectWorker: false },
   );
-  const receiptsLayer = CommandReceiptStore.layer.pipe(
-    Layer.provide(databaseLayer),
-  );
+  const receiptsLayer = CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer));
   const threadManagementLayer = ThreadManagementService.layerWithLegacyImporter.pipe(
     Layer.provide(Layer.mergeAll(runtimeLayer, receiptsLayer, settingsLayer)),
   );
@@ -116,33 +114,39 @@ const createThread = Effect.fn("createPinnedLinksThread")(function* () {
 const callPinLink = (params: { readonly url: string; readonly title?: string }) =>
   Effect.gen(function* () {
     const toolkit = yield* ThreadToolkit;
-    const result = yield* toolkit.handle("t3_thread_pin_link", params).pipe(
-      Stream.unwrap,
-      Stream.runHead,
-      Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
-    );
+    const result = yield* toolkit
+      .handle("t3_thread_pin_link", params)
+      .pipe(
+        Stream.unwrap,
+        Stream.runHead,
+        Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
+      );
     return Option.getOrThrow(result);
   });
 
 const callUnpinLink = (params: { readonly url: string }) =>
   Effect.gen(function* () {
     const toolkit = yield* ThreadToolkit;
-    const result = yield* toolkit.handle("t3_thread_unpin_link", params).pipe(
-      Stream.unwrap,
-      Stream.runHead,
-      Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
-    );
+    const result = yield* toolkit
+      .handle("t3_thread_unpin_link", params)
+      .pipe(
+        Stream.unwrap,
+        Stream.runHead,
+        Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
+      );
     return Option.getOrThrow(result);
   });
 
 const callListLinks = () =>
   Effect.gen(function* () {
     const toolkit = yield* ThreadToolkit;
-    const result = yield* toolkit.handle("t3_thread_list_links", {}).pipe(
-      Stream.unwrap,
-      Stream.runHead,
-      Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
-    );
+    const result = yield* toolkit
+      .handle("t3_thread_list_links", {})
+      .pipe(
+        Stream.unwrap,
+        Stream.runHead,
+        Effect.provideService(McpInvocationContext.McpInvocationContext, agentInvocation()),
+      );
     return Option.getOrThrow(result);
   });
 

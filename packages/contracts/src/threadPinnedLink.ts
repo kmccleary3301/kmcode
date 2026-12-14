@@ -18,11 +18,7 @@ export function normalizePinnedThreadUrl(raw: unknown): string | null {
   }
   try {
     const url = new URL(raw);
-    if (
-      url.username ||
-      url.password ||
-      url.href.length > MAX_THREAD_PINNED_LINK_URL_LENGTH
-    ) {
+    if (url.username || url.password || url.href.length > MAX_THREAD_PINNED_LINK_URL_LENGTH) {
       return null;
     }
     return url.href;

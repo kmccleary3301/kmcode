@@ -18,7 +18,11 @@ import { faviconUrlForOrigin } from "~/lib/favicon";
 import { ensureLocalApi } from "~/localApi";
 import { formatPinnedLinkDisplay, type ResolvedPinnedThreadLink } from "~/pinnedThreadLinks";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
-import { useThreadPreviewState, readThreadPreviewState, setActivePreviewTab } from "~/previewStateStore";
+import {
+  useThreadPreviewState,
+  readThreadPreviewState,
+  setActivePreviewTab,
+} from "~/previewStateStore";
 import { selectThreadRightPanelState, useRightPanelStore } from "~/rightPanelStore";
 import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentScope } from "~/state/session";
@@ -114,7 +118,13 @@ function AddPinnedLinkForm(props: {
             onChange={(event) => setTitleInput(event.currentTarget.value)}
           />
         </div>
-        <Button type="button" size="xs" variant="ghost" disabled={submitting} onClick={props.onCancel}>
+        <Button
+          type="button"
+          size="xs"
+          variant="ghost"
+          disabled={submitting}
+          onClick={props.onCancel}
+        >
           Cancel
         </Button>
         <Button
@@ -265,10 +275,17 @@ function PinnedLinkRow(props: {
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex min-w-0 items-center gap-1.5 text-xs font-medium leading-tight">
               <span className="min-w-0 truncate">{display.primary}</span>
-              {link.source === "agent" ? <Bot className="size-3 shrink-0 text-muted-foreground" aria-label="Pinned by agent" /> : null}
+              {link.source === "agent" ? (
+                <Bot
+                  className="size-3 shrink-0 text-muted-foreground"
+                  aria-label="Pinned by agent"
+                />
+              ) : null}
             </span>
             <span className="flex min-w-0 items-center gap-1.5 text-2xs leading-tight text-muted-foreground">
-              <span dir="ltr" className="min-w-0 truncate font-mono">{secondaryLabel}</span>
+              <span dir="ltr" className="min-w-0 truncate font-mono">
+                {secondaryLabel}
+              </span>
               {props.isOpenInTab && display.primary !== display.host ? (
                 <span className="shrink-0 text-success-foreground">· Open</span>
               ) : null}

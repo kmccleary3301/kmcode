@@ -87,16 +87,17 @@ function parseSubagentTranscriptLines(
           const partRecord = Option.getOrNull(decodeTranscriptRecord(part));
           return partRecord === null
             ? undefined
-            : nonEmptyString(partRecord.name) ?? nonEmptyString(partRecord.toolName);
+            : (nonEmptyString(partRecord.name) ?? nonEmptyString(partRecord.toolName));
         }, undefined);
       const resultText = textParts(parts);
       const rawText =
         resultText.length > 0
           ? resultText.join("")
-          : nonEmptyString(message.summary) ??
+          : (nonEmptyString(message.summary) ??
             nonEmptyString(message.text) ??
             nonEmptyString(message.message) ??
-            (JSON.stringify(message, null, 2) ?? "");
+            JSON.stringify(message, null, 2) ??
+            "");
       const bounded = boundText(rawText);
       entries.push({
         id: `${baseId}:0`,
@@ -214,7 +215,10 @@ export function readSubagentTranscriptFile(
   cursor?: string,
   threadId: ThreadId = ThreadId.make("thread:subagent-transcript"),
   driver?: string,
-): Effect.Effect<OrchestrationV2GetSubagentTranscriptResult, OrchestrationV2GetSubagentTranscriptError> {
+): Effect.Effect<
+  OrchestrationV2GetSubagentTranscriptResult,
+  OrchestrationV2GetSubagentTranscriptError
+> {
   const readFailed = (message: string) => (cause: unknown) =>
     new OrchestrationV2GetSubagentTranscriptError({
       reason: "read-failed",
@@ -263,12 +267,16 @@ export function readSubagentTranscriptFile(
             if (lastNewlineIndex !== -1) {
               const completeSlice = readBuffer.subarray(0, lastNewlineIndex + 1);
               return {
-                entries: parseSubagentTranscriptLines(completeSlice.toString("utf8").split("\n"), driver),
+                entries: parseSubagentTranscriptLines(
+                  completeSlice.toString("utf8").split("\n"),
+                  driver,
+                ),
                 nextCursor: String(startByte + completeSlice.byteLength),
                 reset,
               };
             }
-            if (startByte + bytesRead >= size) return { entries: [], nextCursor: String(startByte), reset };
+            if (startByte + bytesRead >= size)
+              return { entries: [], nextCursor: String(startByte), reset };
             windowBytes = Math.min(windowBytes * 2, size - startByte);
           }
         }),
@@ -293,18 +301,17 @@ export interface SubagentTranscriptReaderOptions {
   ) => Effect.Effect<TranscriptTurnItemRef | null>;
 }
 
-export const readSubagentTranscript = Effect.fn("orchestration.readSubagentTranscript")(
-  function* (
-    input: OrchestrationV2GetSubagentTranscriptInput,
-    options?: SubagentTranscriptReaderOptions,
-  ) {
-    let turnItem: TranscriptTurnItemRef | null = null;
+export const readSubagentTranscript = Effect.fn("orchestration.readSubagentTranscript")(function* (
+  input: OrchestrationV2GetSubagentTranscriptInput,
+  options?: SubagentTranscriptReaderOptions,
+) {
+  let turnItem: TranscriptTurnItemRef | null = null;
 
-    if (options?.lookupTurnItem !== undefined) {
-      turnItem = yield* options.lookupTurnItem(input);
-    } else {
-      const sql = yield* SqlClient.SqlClient;
-      const rows = yield* sql<{ readonly payload_json: string }>`
+  if (options?.lookupTurnItem !== undefined) {
+    turnItem = yield* options.lookupTurnItem(input);
+  } else {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly payload_json: string }>`
         SELECT payload_json
         FROM orchestration_v2_projection_turn_items
         WHERE thread_id = ${input.threadId}
@@ -320,47 +327,51 @@ export const readSubagentTranscript = Effect.fn("orchestration.readSubagentTrans
         ORDER BY ordinal DESC
         LIMIT 1
       `.pipe(
-        Effect.mapError(
-          (cause) =>
-            new OrchestrationV2GetSubagentTranscriptError({
-              reason: "read-failed",
-              threadId: input.threadId,
-              turnItemId: input.turnItemId,
-              subagentId: input.subagentId,
-              message: "Failed to look up the subagent turn item.",
-              cause,
-            }),
-        ),
-      );
-      const row = rows[0];
-      if (row !== undefined) turnItem = Option.getOrNull(decodeTranscriptTurnItem(row.payload_json));
-    }
+      Effect.mapError(
+        (cause) =>
+          new OrchestrationV2GetSubagentTranscriptError({
+            reason: "read-failed",
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            subagentId: input.subagentId,
+            message: "Failed to look up the subagent turn item.",
+            cause,
+          }),
+      ),
+    );
+    const row = rows[0];
+    if (row !== undefined) turnItem = Option.getOrNull(decodeTranscriptTurnItem(row.payload_json));
+  }
 
-    if (turnItem === null || turnItem.type !== "subagent") {
-      return yield* Effect.fail(
-        new OrchestrationV2GetSubagentTranscriptError({
-          reason: "not-found",
-          threadId: input.threadId,
-          turnItemId: input.turnItemId,
-          subagentId: input.subagentId,
-          message: "Subagent turn item not found.",
-        }),
-      );
-    }
+  if (turnItem === null || turnItem.type !== "subagent") {
+    return yield* Effect.fail(
+      new OrchestrationV2GetSubagentTranscriptError({
+        reason: "not-found",
+        threadId: input.threadId,
+        turnItemId: input.turnItemId,
+        subagentId: input.subagentId,
+        message: "Subagent turn item not found.",
+      }),
+    );
+  }
 
-    const transcriptFile = turnItem.transcriptFile;
-    if (transcriptFile === undefined || transcriptFile.trim().length === 0) {
-      return yield* Effect.fail(
-        new OrchestrationV2GetSubagentTranscriptError({
-          reason: "no-transcript-file",
-          threadId: input.threadId,
-          turnItemId: input.turnItemId,
-          subagentId: input.subagentId,
-          message: "Subagent has no recorded transcript file.",
-        }),
-      );
-    }
+  const transcriptFile = turnItem.transcriptFile;
+  if (transcriptFile === undefined || transcriptFile.trim().length === 0) {
+    return yield* Effect.fail(
+      new OrchestrationV2GetSubagentTranscriptError({
+        reason: "no-transcript-file",
+        threadId: input.threadId,
+        turnItemId: input.turnItemId,
+        subagentId: input.subagentId,
+        message: "Subagent has no recorded transcript file.",
+      }),
+    );
+  }
 
-    return yield* readSubagentTranscriptFile(transcriptFile, input.cursor, input.threadId, turnItem.driver ?? undefined);
-  },
-);
+  return yield* readSubagentTranscriptFile(
+    transcriptFile,
+    input.cursor,
+    input.threadId,
+    turnItem.driver ?? undefined,
+  );
+});

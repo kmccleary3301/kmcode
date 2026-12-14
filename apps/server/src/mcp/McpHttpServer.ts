@@ -1123,10 +1123,7 @@ const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
   if (Array.isArray(record.results)) {
     const results: ReadonlyArray<unknown> = record.results;
     return results.flatMap((result) =>
-      typeof result === "object" &&
-      result !== null &&
-      !Array.isArray(result) &&
-      "error" in result
+      typeof result === "object" && result !== null && !Array.isArray(result) && "error" in result
         ? []
         : resultThreadIds(result),
     );

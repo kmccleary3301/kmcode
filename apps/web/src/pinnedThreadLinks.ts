@@ -187,7 +187,10 @@ function update(ref: ScopedThreadRef, raw: string, pin: boolean): void {
   try {
     if (!pin && urls.length === 1) storage.removeItem(key);
     else {
-      storage.setItem(key, JSON.stringify(pin ? [url, ...urls] : urls.filter((item) => item !== url)));
+      storage.setItem(
+        key,
+        JSON.stringify(pin ? [url, ...urls] : urls.filter((item) => item !== url)),
+      );
     }
   } catch (cause) {
     throw new Error("Could not save thread links. Local storage may be full or unavailable.", {

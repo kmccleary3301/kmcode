@@ -60,7 +60,6 @@ import {
   Files,
   Globe2,
   Link2,
-
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -1276,7 +1275,6 @@ function RightPanelTab(
                     {props.pinnedLinkCount ?? 0}
                   </span>
                 ) : null}
-
               </span>
             </button>
           }

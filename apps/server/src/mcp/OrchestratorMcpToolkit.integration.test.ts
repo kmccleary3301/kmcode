@@ -391,7 +391,6 @@ describe("orchestrator MCP toolkit", () => {
           ],
         });
 
-
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {
           task: delegatedPrompt,

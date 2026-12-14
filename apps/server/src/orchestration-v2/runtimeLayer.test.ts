@@ -5518,94 +5518,92 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
         }),
     );
 
-    it.effect(
-      "starts a queued scheduled message on the thread's latest model selection",
-      () =>
-        Effect.gen(function* () {
-          const orchestrator = yield* Orchestrator.OrchestratorV2;
-          const events = yield* EventSink.EventSinkV2;
-          const threadId = ThreadId.make("queue-resume-scheduled-current-model-thread");
-          const scheduledMessageId = MessageId.make(`${threadId}:message:scheduled`);
-          const currentModelSelection = {
-            ...modelSelection,
-            model: "gpt-5.5",
-          } satisfies ModelSelection;
+    it.effect("starts a queued scheduled message on the thread's latest model selection", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const events = yield* EventSink.EventSinkV2;
+        const threadId = ThreadId.make("queue-resume-scheduled-current-model-thread");
+        const scheduledMessageId = MessageId.make(`${threadId}:message:scheduled`);
+        const currentModelSelection = {
+          ...modelSelection,
+          model: "gpt-5.5",
+        } satisfies ModelSelection;
 
-          yield* orchestrator.dispatch({
-            type: "thread.create",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`${threadId}:create`),
-            threadId,
-            projectId: queueResumeDisabledInstanceProjectId,
-            title: "Queued scheduled task follows current model",
-            modelSelection,
-            runtimeMode: "full-access",
-            interactionMode: "default",
-            branch: null,
-            worktreePath: null,
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`${threadId}:message:active`),
-            threadId,
-            messageId: MessageId.make(`${threadId}:message:active`),
-            text: "Active",
-            attachments: [],
-            dispatchMode: { type: "defer_start" },
-          });
-          yield* orchestrator.dispatch({
-            type: "message.dispatch",
-            createdBy: "user",
-            creationSource: "web",
-            commandId: CommandId.make(`${threadId}:message:scheduled`),
-            threadId,
-            messageId: scheduledMessageId,
-            scheduledTaskId: ScheduledTaskId.make("scheduled-task:current-model"),
-            text: "Scheduled",
-            attachments: [],
-            dispatchMode: { type: "queue_after_active" },
-          });
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:create`),
+          threadId,
+          projectId: queueResumeDisabledInstanceProjectId,
+          title: "Queued scheduled task follows current model",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:active`),
+          threadId,
+          messageId: MessageId.make(`${threadId}:message:active`),
+          text: "Active",
+          attachments: [],
+          dispatchMode: { type: "defer_start" },
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`${threadId}:message:scheduled`),
+          threadId,
+          messageId: scheduledMessageId,
+          scheduledTaskId: ScheduledTaskId.make("scheduled-task:current-model"),
+          text: "Scheduled",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
 
-          const before = yield* orchestrator.getThreadProjection(threadId);
-          const activeRun = before.runs.find((run) => run.status !== "queued");
-          const queuedRun = before.runs.find((run) => run.status === "queued");
-          if (activeRun === undefined || queuedRun === undefined)
-            throw new Error("Expected active and queued runs");
-          assert.deepEqual(queuedRun.modelSelection, modelSelection);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        const activeRun = before.runs.find((run) => run.status !== "queued");
+        const queuedRun = before.runs.find((run) => run.status === "queued");
+        if (activeRun === undefined || queuedRun === undefined)
+          throw new Error("Expected active and queued runs");
+        assert.deepEqual(queuedRun.modelSelection, modelSelection);
 
-          yield* orchestrator.dispatch({
-            type: "thread.model-selection.set",
-            commandId: CommandId.make(`${threadId}:model-selection`),
-            threadId,
-            modelSelection: currentModelSelection,
-          });
-          const now = yield* DateTime.now;
-          yield* events.write({
-            events: [
-              {
-                id: EventId.make(`${threadId}:active-completed`),
-                type: "run.updated",
-                threadId,
-                runId: activeRun.id,
-                occurredAt: now,
-                payload: { ...activeRun, status: "completed", completedAt: now },
-              },
-            ],
-          });
-          yield* orchestrator.dispatch({
-            type: "queue.resume",
-            commandId: CommandId.make(`${threadId}:resume`),
-            threadId,
-          });
+        yield* orchestrator.dispatch({
+          type: "thread.model-selection.set",
+          commandId: CommandId.make(`${threadId}:model-selection`),
+          threadId,
+          modelSelection: currentModelSelection,
+        });
+        const now = yield* DateTime.now;
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}:active-completed`),
+              type: "run.updated",
+              threadId,
+              runId: activeRun.id,
+              occurredAt: now,
+              payload: { ...activeRun, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* orchestrator.dispatch({
+          type: "queue.resume",
+          commandId: CommandId.make(`${threadId}:resume`),
+          threadId,
+        });
 
-          const resumed = yield* orchestrator.getThreadProjection(threadId);
-          const resumedQueuedRun = resumed.runs.find((run) => run.id === queuedRun.id);
-          assert.equal(resumedQueuedRun?.status, "starting");
-          assert.deepEqual(resumedQueuedRun?.modelSelection, currentModelSelection);
-        }),
+        const resumed = yield* orchestrator.getThreadProjection(threadId);
+        const resumedQueuedRun = resumed.runs.find((run) => run.id === queuedRun.id);
+        assert.equal(resumedQueuedRun?.status, "starting");
+        assert.deepEqual(resumedQueuedRun?.modelSelection, currentModelSelection);
+      }),
     );
 
     it.effect("rejects Send now on a queued run whose instance the project turned off", () =>

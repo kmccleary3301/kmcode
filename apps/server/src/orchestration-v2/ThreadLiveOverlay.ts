@@ -31,7 +31,10 @@ export class ThreadLiveOverlay extends Context.Service<
   {
     readonly view: (threadId: ThreadId) => Effect.Effect<void, never, Scope.Scope>;
     readonly items: (threadId: ThreadId) => Stream.Stream<OrchestrationV2ThreadLiveItem>;
-    readonly publish: (threadId: ThreadId, item: OrchestrationV2ThreadLiveItem) => Effect.Effect<void>;
+    readonly publish: (
+      threadId: ThreadId,
+      item: OrchestrationV2ThreadLiveItem,
+    ) => Effect.Effect<void>;
     readonly viewed: (threadId: ThreadId) => Stream.Stream<boolean>;
   }
 >()("t3/orchestration-v2/ThreadLiveOverlay") {}
@@ -174,7 +177,10 @@ export const layer: Layer.Layer<ThreadLiveOverlay> = Layer.effect(
         const generation = state.lingerGeneration + 1;
         return Effect.gen(function* () {
           yield* cancelLinger(state.lingerFiber);
-          const lingerFiber = yield* Effect.forkIn(expireLinger(threadId, generation), serviceScope);
+          const lingerFiber = yield* Effect.forkIn(
+            expireLinger(threadId, generation),
+            serviceScope,
+          );
           const next = new Map(current);
           next.set(threadId, {
             ...state,
@@ -235,10 +241,7 @@ export const layer: Layer.Layer<ThreadLiveOverlay> = Layer.effect(
                 Effect.gen(function* () {
                   const subscription = yield* PubSub.subscribe(state.viewed.pubsub);
                   const initial = yield* SubscriptionRef.get(state.viewed);
-                  return Stream.concat(
-                    Stream.make(initial),
-                    Stream.fromSubscription(subscription),
-                  );
+                  return Stream.concat(Stream.make(initial), Stream.fromSubscription(subscription));
                 }),
               ).pipe(Stream.scoped, Stream.ensuring(releaseWatcher(threadId))),
             ),

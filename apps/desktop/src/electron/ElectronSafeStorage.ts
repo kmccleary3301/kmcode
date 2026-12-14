@@ -84,8 +84,7 @@ export const make = Effect.gen(function* () {
       }),
     decryptString: (value) =>
       Effect.tryPromise({
-        try: async () =>
-          (await Electron.safeStorage.decryptStringAsync(Buffer.from(value))).result,
+        try: async () => (await Electron.safeStorage.decryptStringAsync(Buffer.from(value))).result,
         catch: (cause) => new ElectronSafeStorageDecryptError({ cause }),
       }),
     selectedStorageBackend: Effect.sync(() => {

@@ -1221,7 +1221,7 @@ export const make = Effect.gen(function* () {
                       }
                     : {}),
                   ...(grant.method === "one-time-token" &&
-                    grant.subject === REMEMBERED_DEVICE_SUBJECT
+                  grant.subject === REMEMBERED_DEVICE_SUBJECT
                     ? { ttl: "until-revoked" }
                     : {}),
                   ...(renewable ? { renewalWindow: RENEWABLE_SESSION_WINDOW } : {}),

@@ -590,9 +590,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       });
 
       yield* sessions.markConnected(issued.sessionId);
-      const firstConnectedAt = (
-        yield* sessions.listActive()
-      ).find((session) => session.sessionId === issued.sessionId)?.lastConnectedAt;
+      const firstConnectedAt = (yield* sessions.listActive()).find(
+        (session) => session.sessionId === issued.sessionId,
+      )?.lastConnectedAt;
       expect(firstConnectedAt).toBeDefined();
       yield* sessions.markDisconnected(issued.sessionId);
       yield* TestClock.adjust(Duration.seconds(1));
@@ -602,9 +602,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
       const persisted = yield* authSessions.getById({ sessionId: issued.sessionId });
       expect(Option.isSome(persisted)).toBe(true);
       if (Option.isSome(persisted)) {
-        expect(persisted.value.lastConnectedAt?.toString()).not.toBe(
-          firstConnectedAt?.toString(),
-        );
+        expect(persisted.value.lastConnectedAt?.toString()).not.toBe(firstConnectedAt?.toString());
       }
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );

@@ -686,8 +686,7 @@ export type OrchestratorMcpThreadBroadcastTargetResult =
 export const OrchestratorMcpThreadBroadcastResult = Schema.Struct({
   results: Schema.Array(OrchestratorMcpThreadBroadcastTargetResult),
 });
-export type OrchestratorMcpThreadBroadcastResult =
-  typeof OrchestratorMcpThreadBroadcastResult.Type;
+export type OrchestratorMcpThreadBroadcastResult = typeof OrchestratorMcpThreadBroadcastResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

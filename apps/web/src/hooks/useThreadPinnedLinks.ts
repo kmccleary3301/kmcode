@@ -9,7 +9,14 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 
-import { getPinnedThreadLinks, mergePinnedThreadLinks, pinThreadLink, unpinThreadLink, usePinnedThreadLinks, type ResolvedPinnedThreadLink } from "~/pinnedThreadLinks";
+import {
+  getPinnedThreadLinks,
+  mergePinnedThreadLinks,
+  pinThreadLink,
+  unpinThreadLink,
+  usePinnedThreadLinks,
+  type ResolvedPinnedThreadLink,
+} from "~/pinnedThreadLinks";
 import { readThreadProjection, useServerConfigs, useThreadProjection } from "~/state/entities";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "~/state/threads";
@@ -88,7 +95,10 @@ export function useThreadPinnedLinks(threadRef: ScopedThreadRef | null | undefin
       ) {
         throw new Error("You do not have permission to unpin links in this environment.");
       }
-      const result = await unpinCommand({ environmentId: ref.environmentId, input: { threadId: ref.threadId, url } });
+      const result = await unpinCommand({
+        environmentId: ref.environmentId,
+        input: { threadId: ref.threadId, url },
+      });
       if (result._tag === "Failure") {
         if (isAtomCommandInterrupted(result)) throw new Error("Unpin update interrupted.");
         throw squashAtomCommandFailure(result);

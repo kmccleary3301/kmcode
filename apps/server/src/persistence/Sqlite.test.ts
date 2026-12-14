@@ -42,10 +42,6 @@ const kmMigrationExpectations: ReadonlyArray<{
   readonly indexName: string;
 }> = [
   {
-    migrationName: "projection-thread-messages-thread-created-sequence-index",
-    indexName: "idx_projection_thread_messages_thread_created_sequence",
-  },
-  {
     migrationName: "provider-sessions-recovery-index",
     indexName: "orchestration_v2_projection_provider_sessions_recovery_idx",
   },
@@ -72,10 +68,6 @@ const kmMigrationExpectations: ReadonlyArray<{
   {
     migrationName: "subagents-recovery-index",
     indexName: "orchestration_v2_projection_subagents_recovery_idx",
-  },
-  {
-    migrationName: "turn-item-positions-run-index",
-    indexName: "orchestration_v2_turn_item_positions_run_idx",
   },
 ];
 const kmIndexNames = new Set(kmMigrationExpectations.map(({ indexName }) => indexName));

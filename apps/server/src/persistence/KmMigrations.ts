@@ -18,14 +18,6 @@ const createIndex = Effect.fn("KmMigrations.createIndex")(function* (statement: 
 });
 
 export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
-  // LegacyV1ThreadImporter.listMessages orders messages within a thread.
-  [
-    "projection-thread-messages-thread-created-sequence-index",
-    createIndex(
-      `CREATE INDEX IF NOT EXISTS idx_projection_thread_messages_thread_created_sequence
-       ON projection_thread_messages(thread_id, created_at, created_sequence, message_id)`,
-    ),
-  ],
   // ProjectionStore.getRecoveryThreadIds joins active sessions to their thread bindings.
   [
     "provider-sessions-recovery-index",
@@ -33,7 +25,7 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       ON orchestration_v2_projection_provider_sessions(provider_session_id)
       WHERE status NOT IN ('stopped', 'error')`),
   ],
-  // ProjectionStore.getRecoveryThreadIds selects active provider threads with pending tasks.
+  // DROP candidate: recovery reads use upstream instance-status and pending-task indexes.
   [
     "provider-threads-recovery-index",
     createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_threads_recovery_idx
@@ -43,21 +35,21 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
           THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
           ELSE 0 END`),
   ],
-  // ProjectionStore.getRecoveryThreadIds selects open provider turns awaiting recovery.
+  // DROP candidate: the running-turn lookup uses the upstream provider-turn attempt index.
   [
     "provider-turns-open-index",
     createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_turns_open_idx
       ON orchestration_v2_projection_provider_turns(run_attempt_id, thread_id)
       WHERE status IN ('pending', 'running')`),
   ],
-  // ProjectionStore.getRecoveryThreadIds selects active runtime runs.
+  // ProjectionStore.canStartQueuedRun checks active runs by thread and status.
   [
     "runtime-runs-recovery-index",
     createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_runtime_recovery_idx
       ON orchestration_v2_projection_runs(status, thread_id)
       WHERE status IN ('preparing', 'starting', 'running', 'waiting')`),
   ],
-  // ProjectionStore.getRecoveryThreadIds rereads only unheld queued runs.
+  // DROP candidate: canStartQueuedRun uses the upstream thread-status index for unheld runs.
   [
     "runtime-unheld-queue-recovery-index",
     createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_unheld_queue_recovery_idx
@@ -74,19 +66,12 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       ON orchestration_v2_projection_subagents(child_thread_id)
       WHERE child_thread_id IS NOT NULL`),
   ],
-  // ProjectionStore.getRecoveryThreadIds selects live subagents by thread and ID.
+  // DROP candidate: active subagent reads use the upstream settled index.
   [
     "subagents-recovery-index",
     createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_recovery_idx
       ON orchestration_v2_projection_subagents(thread_id, subagent_id)
       WHERE status IN ('pending', 'starting', 'running', 'waiting')`),
-  ],
-  // TurnItemPositionStore.allocate finds the run's lowest position in its block.
-  [
-    "turn-item-positions-run-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_turn_item_positions_run_idx
-      ON orchestration_v2_turn_item_positions(thread_id, run_id, ordinal)
-      WHERE run_id IS NOT NULL`),
   ],
 ];
 

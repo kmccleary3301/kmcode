@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { DesktopUpdateState } from "@t3tools/contracts";
+import { APP_DESKTOP_UPDATE_REPOSITORY } from "../branding";
 
 import {
   getDesktopUpdateButtonTooltip,
@@ -7,6 +8,12 @@ import {
   installDesktopUpdate,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
+
+describe("desktop update repository", () => {
+  it("defaults the Pi/Omp product profile to the KM Code release repository", () => {
+    expect(APP_DESKTOP_UPDATE_REPOSITORY).toBe("kmccleary3301/kmcode");
+  });
+});
 
 const baseState: DesktopUpdateState = {
   enabled: true,

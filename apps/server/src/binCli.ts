@@ -21,6 +21,7 @@ import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
 import { environmentCommand } from "./cli/environment.ts";
 import { appCommand } from "./cli/app.ts";
+import { bannerCommand } from "./cli/banner.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
@@ -95,7 +96,9 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       Command.make("help").pipe(
         Command.withDescription("Show command help."),
         Command.withHandler(() =>
-          Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
+          Effect.fail(
+            new CliError.ShowHelp({ commandPath: [productIdentity.cliBinaryName], errors: [] }),
+          ),
         ),
       ),
       acpMcpBridgeCommand,
@@ -107,6 +110,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       authCommand,
       environmentCommand,
       browserCommand,
+      bannerCommand,
       projectCommand,
       threadCommand,
       feedbackCommand,

@@ -386,8 +386,11 @@ const publishCmd = Command.make(
   Command.withDescription("Publish platform tarballs or a profile-specific server package to npm."),
 );
 
-const cli = Command.make("cli").pipe(
-  Command.withDescription("T3 server build & publish CLI."),
+const cliIdentity = resolveProductIdentity(
+  parseProductProfile(process.env.T3_PRODUCT_PROFILE ?? "pi-omp"),
+);
+const cli = Command.make(cliIdentity.cliBinaryName).pipe(
+  Command.withDescription(`${cliIdentity.baseName} server build & publish CLI.`),
   Command.withSubcommands([buildCmd, buildExeCmd, publishCmd]),
 );
 

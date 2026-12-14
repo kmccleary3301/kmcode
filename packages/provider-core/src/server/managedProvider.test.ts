@@ -1206,9 +1206,7 @@ describe("makeManagedServerProvider", () => {
           initialSnapshot: () => Effect.succeed(initialSnapshot),
           checkProvider: Ref.get(settingsRef).pipe(
             Effect.map((current) =>
-              current.binaryPath === "omp"
-                ? lastKnownGoodSnapshot
-                : timeout,
+              current.binaryPath === "omp" ? lastKnownGoodSnapshot : timeout,
             ),
           ),
           refreshInterval: "1 hour",

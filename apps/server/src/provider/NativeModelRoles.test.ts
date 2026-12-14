@@ -7,7 +7,12 @@ import * as NodeSqlite from "node:sqlite";
 import { ProviderModelRoleError } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { parseModelRoleSelector, readModelRoles, readRecentModels, writeModelRole } from "./NativeModelRoles.ts";
+import {
+  parseModelRoleSelector,
+  readModelRoles,
+  readRecentModels,
+  writeModelRole,
+} from "./NativeModelRoles.ts";
 
 async function withAgentDir<T>(run: (agentDir: string) => Promise<T>): Promise<T> {
   const agentDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "omp-roles-"));
@@ -101,9 +106,13 @@ describe("OMP model role config", () => {
         ),
       );
       const concurrentRoles = (await readModelRoles(agentDir)).roles;
-      expect(
-        concurrentRoles.slice(0, 5).map((role) => role.model),
-      ).toEqual(["p/m0", "p/m1", "x/new", "p/m2", "p/m3"]);
+      expect(concurrentRoles.slice(0, 5).map((role) => role.model)).toEqual([
+        "p/m0",
+        "p/m1",
+        "x/new",
+        "p/m2",
+        "p/m3",
+      ]);
     });
   });
 
@@ -137,7 +146,9 @@ describe("readRecentModels", () => {
       expect(await readRecentModels(agentDir)).toEqual([]);
       const db = new NodeSqlite.DatabaseSync(NodePath.join(agentDir, "agent.db"));
       try {
-        db.exec("CREATE TABLE model_usage (model_key TEXT PRIMARY KEY, last_used_at INTEGER NOT NULL)");
+        db.exec(
+          "CREATE TABLE model_usage (model_key TEXT PRIMARY KEY, last_used_at INTEGER NOT NULL)",
+        );
         db.exec("INSERT INTO model_usage VALUES ('a/old', 100), ('b/new', 200)");
       } finally {
         db.close();

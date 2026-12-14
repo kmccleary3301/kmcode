@@ -62,9 +62,7 @@ export function resolveThreadDetailsLimits(
     : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    (fallbackOwn &&
-    fallbackWindows !== undefined &&
-    fallbackWindows !== fallbackOwn.windows
+    (fallbackOwn && fallbackWindows !== undefined && fallbackWindows !== fallbackOwn.windows
       ? { ...fallbackOwn, windows: fallbackWindows }
       : fallbackOwn);
   if (!own) return null;

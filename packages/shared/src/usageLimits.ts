@@ -343,7 +343,6 @@ function ompIdentityAliases(presentations: LimitPresentations) {
   return aliases;
 }
 
-
 function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
     [...presentations.values()].flatMap((presentation) => [
@@ -549,8 +548,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
             : `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
         const mergeKey =
           source.kind === "omp"
-            ? (subscription ??
-              (knownAlias === null ? key : (knownAlias ?? alias ?? key)))
+            ? (subscription ?? (knownAlias === null ? key : (knownAlias ?? alias ?? key)))
             : hubRowKey(resolveKey, environmentId, source, account);
         merge(mergeKey, {
           key,
@@ -1179,19 +1177,18 @@ export function collectProviderUsageLimits(
         : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
   const shownHubs = hubs.length > 0 ? hubs : matchingSources;
   const drivers = new Set(
-    shownHubs.flatMap((source) =>
-      source.accounts.filter(routes).map((account) => account.driver),
-    ),
+    shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
   );
   if (drivers.size === 0) drivers.add(selected.driver);
   const hasUsageLimits =
     selected.driver === "omp"
       ? matchingSources.length > 0 ||
-        providersWithLimits(providers).some((provider) => provider.instanceId === selected.instanceId)
+        providersWithLimits(providers).some(
+          (provider) => provider.instanceId === selected.instanceId,
+        )
       : [...drivers].some((driver) => hasProviderUsageLimits(driver, providers, matchingSources));
   if (!hasUsageLimits) return null;
-  const nativeProviders =
-    selected.driver === "omp" && matchingSources.length > 0 ? [] : providers;
+  const nativeProviders = selected.driver === "omp" && matchingSources.length > 0 ? [] : providers;
   const resolveKey = accountKeyResolver([
     ...nativeProviders.filter((provider) => provider.enabled).map(nativeReport),
     ...matchingSources.flatMap((source) => source.accounts),

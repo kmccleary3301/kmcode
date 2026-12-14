@@ -40,18 +40,19 @@ const parseOmpUpdateCheck = (output: string): string | null => {
   return currentVersion === undefined ? null : parseOmpVersion(currentVersion);
 };
 
-const runOmpUpdateCheck = Effect.fn("OmpMaintenance.runOmpUpdateCheck")(
-  function* (commandPath: string, env: NodeJS.ProcessEnv) {
-    const output = yield* spawnAndCollect(
-      commandPath,
-      ChildProcess.make(commandPath, ["update", "--check"], { env }),
-    ).pipe(Effect.timeoutOption(10_000), Effect.option);
-    if (Option.isNone(output) || Option.isNone(output.value)) return null;
-    const result = output.value.value;
-    if (result.code !== 0) return null;
-    return parseOmpUpdateCheck(`${result.stdout}\n${result.stderr}`);
-  },
-);
+const runOmpUpdateCheck = Effect.fn("OmpMaintenance.runOmpUpdateCheck")(function* (
+  commandPath: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const output = yield* spawnAndCollect(
+    commandPath,
+    ChildProcess.make(commandPath, ["update", "--check"], { env }),
+  ).pipe(Effect.timeoutOption(10_000), Effect.option);
+  if (Option.isNone(output) || Option.isNone(output.value)) return null;
+  const result = output.value.value;
+  if (result.code !== 0) return null;
+  return parseOmpUpdateCheck(`${result.stdout}\n${result.stderr}`);
+});
 
 const resolveOmpProviderMaintenance = Effect.fn("resolveOmpProviderMaintenance")(function* (
   context: ProviderMaintenanceResolutionContext | null,
@@ -68,7 +69,10 @@ const resolveOmpProviderMaintenance = Effect.fn("resolveOmpProviderMaintenance")
   }
   const path = yield* Path.Path;
   const commandPath = context.realCommandPath;
-  const executableName = path.basename(commandPath).toLowerCase().replace(/\.exe$/, "");
+  const executableName = path
+    .basename(commandPath)
+    .toLowerCase()
+    .replace(/\.exe$/, "");
   if (executableName !== OMP_DIALECT.binary) {
     return {
       ...makeManualOnlyProviderMaintenanceCapabilities({

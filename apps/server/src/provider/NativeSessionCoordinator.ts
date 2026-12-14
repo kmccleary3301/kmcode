@@ -37,7 +37,11 @@ import {
   TurnItemId,
 } from "@t3tools/contracts";
 import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
-import { buildPiRpcLaunch, makePiRpcConnection, resolvePiLaunchArgs } from "@t3tools/provider-pi/server";
+import {
+  buildPiRpcLaunch,
+  makePiRpcConnection,
+  resolvePiLaunchArgs,
+} from "@t3tools/provider-pi/server";
 import { OMP_DIALECT, PI_DIALECT, type PiDialect } from "@t3tools/provider-pi/server/dialect";
 import * as Context from "effect/Context";
 import * as Crypto from "effect/Crypto";
@@ -191,7 +195,10 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.mapError(asNativeSessionError(`${dialect.displayName} settings are invalid.`)));
     const launchArgs = resolvePiLaunchArgs(config.launchArgs);
     if (!launchArgs.ok) {
-      return yield* new ProviderNativeSessionError({ code: "invalid", message: launchArgs.message });
+      return yield* new ProviderNativeSessionError({
+        code: "invalid",
+        message: launchArgs.message,
+      });
     }
     const environment = mergeProviderInstanceEnvironment(instance.environment);
     return {
@@ -451,7 +458,8 @@ const make = Effect.gen(function* () {
     }
     return yield* new ProviderNativeSessionError({
       code: "invalid",
-      message: "This native session's thread was deleted. Continue the session natively, then open it again.",
+      message:
+        "This native session's thread was deleted. Continue the session natively, then open it again.",
     });
   });
 
@@ -473,7 +481,9 @@ const make = Effect.gen(function* () {
   const rename: NativeSessionCoordinator["Service"]["rename"] = (input) =>
     Effect.gen(function* () {
       const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      const entryId = (yield* crypto.randomUUIDv4.pipe(Effect.orDie)).replaceAll("-", "").slice(0, 8);
+      const entryId = (yield* crypto.randomUUIDv4.pipe(Effect.orDie))
+        .replaceAll("-", "")
+        .slice(0, 8);
       const updatedAt = DateTime.formatIso(yield* DateTime.now);
       yield* Effect.tryPromise(() =>
         writeNativeSessionTitle({
@@ -622,7 +632,10 @@ const make = Effect.gen(function* () {
   ) =>
     Effect.gen(function* () {
       const agentDir = yield* resolveModelRoleAgentDir(providerInstanceId);
-      const snapshot = yield* Effect.tryPromise({ try: () => run(agentDir), catch: asModelRoleError });
+      const snapshot = yield* Effect.tryPromise({
+        try: () => run(agentDir),
+        catch: asModelRoleError,
+      });
       const recentModels = yield* Effect.promise(() => readRecentModels(agentDir));
       return {
         providerInstanceId,

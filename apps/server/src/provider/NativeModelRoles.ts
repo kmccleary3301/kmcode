@@ -77,12 +77,7 @@ async function loadConfigDocument(configPath: string): Promise<Document | null> 
   try {
     content = await NodeFSP.readFile(configPath, "utf8");
   } catch (cause) {
-    if (
-      typeof cause === "object" &&
-      cause !== null &&
-      "code" in cause &&
-      cause.code === "ENOENT"
-    ) {
+    if (typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT") {
       return null;
     }
     throw ioError("read");

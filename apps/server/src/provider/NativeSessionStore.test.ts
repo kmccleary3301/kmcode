@@ -35,7 +35,10 @@ async function temporaryDirectory(): Promise<string> {
   return directory;
 }
 
-function location(runtime: NativeSessionLocation["runtime"], agentDir: string): NativeSessionLocation {
+function location(
+  runtime: NativeSessionLocation["runtime"],
+  agentDir: string,
+): NativeSessionLocation {
   return {
     runtime,
     cwd: "/workspace",
@@ -48,7 +51,11 @@ function jsonl(records: ReadonlyArray<unknown>): string {
   return `${records.map((record) => JSON.stringify(record)).join("\n")}\n`;
 }
 
-async function writeSession(agentDir: string, relativePath: string, contents: string): Promise<string> {
+async function writeSession(
+  agentDir: string,
+  relativePath: string,
+  contents: string,
+): Promise<string> {
   const filePath = NodePath.join(agentDir, "sessions", relativePath);
   await NodeFSP.mkdir(NodePath.dirname(filePath), { recursive: true });
   await NodeFSP.writeFile(filePath, contents);
@@ -65,10 +72,18 @@ describe("native session files", () => {
     };
     expect(resolveNativeSessionDirectory(base)).toBe("/workspace/relative");
     expect(
-      resolveNativeSessionDirectory({ ...base, launchArguments: [], environment: { PI_CODING_AGENT_SESSION_DIR: "/env-sessions" } }),
+      resolveNativeSessionDirectory({
+        ...base,
+        launchArguments: [],
+        environment: { PI_CODING_AGENT_SESSION_DIR: "/env-sessions" },
+      }),
     ).toBe("/env-sessions");
     expect(
-      resolveNativeSessionDirectory({ ...base, launchArguments: [], environment: { PI_CODING_AGENT_DIR: "/agent" } }),
+      resolveNativeSessionDirectory({
+        ...base,
+        launchArguments: [],
+        environment: { PI_CODING_AGENT_DIR: "/agent" },
+      }),
     ).toBe("/agent/sessions");
   });
 
@@ -85,21 +100,31 @@ describe("native session files", () => {
           movedFile,
           serializeOmpTitleSlot("Previous title", updatedAt) +
             jsonl([
-            { type: "session", id: "moved-session", cwd: "/workspace", timestamp: updatedAt },
-            { type: "message", id: "u1", timestamp: updatedAt, message: { role: "user", content: "hello" } },
-          ]),
+              { type: "session", id: "moved-session", cwd: "/workspace", timestamp: updatedAt },
+              {
+                type: "message",
+                id: "u1",
+                timestamp: updatedAt,
+                message: { role: "user", content: "hello" },
+              },
+            ]),
         );
         await NodeFSP.mkdir(sessionDir, { recursive: true });
         const movedLink = NodePath.join(sessionDir, "moved-session.jsonl");
         await NodeFSP.symlink(movedFile, movedLink);
-        await NodeFSP.symlink(NodePath.join(externalDir, "missing.jsonl"), NodePath.join(sessionDir, "broken.jsonl"));
+        await NodeFSP.symlink(
+          NodePath.join(externalDir, "missing.jsonl"),
+          NodePath.join(sessionDir, "broken.jsonl"),
+        );
 
         const sessions = await listNativeSessionFiles(
           location("omp", agentDir),
           ProviderInstanceId.make("omp-primary"),
         );
         expect(sessions.map((session) => session.summary.sessionId)).toEqual(["moved-session"]);
-        expect(sessions[0]?.summary.providerInstanceId).toBe(ProviderInstanceId.make("omp-primary"));
+        expect(sessions[0]?.summary.providerInstanceId).toBe(
+          ProviderInstanceId.make("omp-primary"),
+        );
 
         await writeNativeSessionTitle({
           filePath: movedLink,
@@ -122,10 +147,41 @@ describe("native session files", () => {
       "branch.jsonl",
       jsonl([
         { type: "session", id: "branch", cwd: "/workspace" },
-        { type: "message", id: "old", parentId: null, timestamp: "2026-08-01T12:00:00.000Z", message: { role: "user", content: "discarded" } },
-        { type: "message", id: "user", parentId: null, timestamp: "2026-08-01T12:00:01.000Z", message: { role: "user", content: "keep this" } },
-        { type: "message", id: "assistant", parentId: "user", timestamp: "2026-08-01T12:00:02.000Z", message: { role: "assistant", content: [{ type: "thinking", thinking: "plan" }, { type: "text", text: "answer" }, { type: "toolCall", id: "call-1", name: "lookup", arguments: { query: "here" } }] } },
-        { type: "message", id: "result", parentId: "assistant", timestamp: "2026-08-01T12:00:03.000Z", message: { role: "toolResult", toolCallId: "call-1", content: "found" } },
+        {
+          type: "message",
+          id: "old",
+          parentId: null,
+          timestamp: "2026-08-01T12:00:00.000Z",
+          message: { role: "user", content: "discarded" },
+        },
+        {
+          type: "message",
+          id: "user",
+          parentId: null,
+          timestamp: "2026-08-01T12:00:01.000Z",
+          message: { role: "user", content: "keep this" },
+        },
+        {
+          type: "message",
+          id: "assistant",
+          parentId: "user",
+          timestamp: "2026-08-01T12:00:02.000Z",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "plan" },
+              { type: "text", text: "answer" },
+              { type: "toolCall", id: "call-1", name: "lookup", arguments: { query: "here" } },
+            ],
+          },
+        },
+        {
+          type: "message",
+          id: "result",
+          parentId: "assistant",
+          timestamp: "2026-08-01T12:00:03.000Z",
+          message: { role: "toolResult", toolCallId: "call-1", content: "found" },
+        },
       ]),
     );
 

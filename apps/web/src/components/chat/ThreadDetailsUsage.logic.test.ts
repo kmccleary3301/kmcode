@@ -162,9 +162,7 @@ describe("resolveThreadDetailsLimits", () => {
     expect(resolved?.kind).toBe("pool");
     expect(resolved?.kind === "pool" ? resolved.windows[0]?.remainingPercent : undefined).toBe(75);
     expect(
-      resolved?.kind === "pool"
-        ? resolved.windows[0]?.members[0]?.account.displayName
-        : undefined,
+      resolved?.kind === "pool" ? resolved.windows[0]?.members[0]?.account.displayName : undefined,
     ).toBe("Codex account 1");
   });
 });

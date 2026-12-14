@@ -57,11 +57,7 @@ it.layer(NodeServices.layer)("PiMaintenanceResolver", (it) => {
 
   it.effect("uses OMP's native updater and release channel", () =>
     Effect.gen(function* () {
-      const capabilities = yield* resolveStandalone(
-        {},
-        { binary: "omp" },
-        OmpMaintenanceResolver,
-      );
+      const capabilities = yield* resolveStandalone({}, { binary: "omp" }, OmpMaintenanceResolver);
       assert.deepEqual(capabilities.update?.args, ["update"]);
       assert.equal(capabilities.packageName, "@oh-my-pi/pi-coding-agent");
       assert.isNull(capabilities.latestVersion);

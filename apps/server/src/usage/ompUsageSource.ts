@@ -26,10 +26,7 @@ export const readOmpUsageSource = Effect.fn("OmpUsage.readSource")(function* (
     instanceId: provider.instanceId,
     label: provider.displayName || "Oh My Pi",
     checkedAt,
-  } satisfies Pick<
-    UsageLimitSourceSnapshot,
-    "id" | "kind" | "instanceId" | "label" | "checkedAt"
-  >;
+  } satisfies Pick<UsageLimitSourceSnapshot, "id" | "kind" | "instanceId" | "label" | "checkedAt">;
   const processes = yield* ProcessRunner.ProcessRunner;
   // Use the instance's profile without replaying session flags, extensions or prompts.
   const profile = parseCliArgs(config.launchArgs).flags.profile;

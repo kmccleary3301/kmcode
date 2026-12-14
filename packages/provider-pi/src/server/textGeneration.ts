@@ -153,7 +153,10 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
           turnError =
             piRecordString(message, "stopReason") === "error"
-              ? providerTurnErrorDetail(dialect.displayName, piRecordString(message, "errorMessage"))
+              ? providerTurnErrorDetail(
+                  dialect.displayName,
+                  piRecordString(message, "errorMessage"),
+                )
               : undefined;
         }
       }
@@ -177,7 +180,12 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         Effect.flatMap(
           Option.match({
             onNone: () =>
-              Effect.fail(new TextGenerationError({ operation, detail: `${dialect.displayName} request timed out.` })),
+              Effect.fail(
+                new TextGenerationError({
+                  operation,
+                  detail: `${dialect.displayName} request timed out.`,
+                }),
+              ),
             onSome: (value) => Effect.succeed(value),
           }),
         ),

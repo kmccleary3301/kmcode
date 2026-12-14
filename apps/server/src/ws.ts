@@ -2217,7 +2217,8 @@ export const layerWsRpc = (
               Effect.fail(
                 new ProviderNativeSessionError({
                   code: "native",
-                  message: "The server could not finish starting, so the session was left unchanged.",
+                  message:
+                    "The server could not finish starting, so the session was left unchanged.",
                 }),
               ),
           }),

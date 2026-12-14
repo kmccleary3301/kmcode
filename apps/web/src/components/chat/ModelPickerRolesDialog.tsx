@@ -74,7 +74,11 @@ function RoleRow(props: {
           props.onSelectModel(value === NO_MODEL ? null : value);
         }}
       >
-        <SelectTrigger size="sm" className="min-w-40 flex-1" aria-label={gt`Model for ${{ role: binding.role }}`}>
+        <SelectTrigger
+          size="sm"
+          className="min-w-40 flex-1"
+          aria-label={gt`Model for ${{ role: binding.role }}`}
+        >
           <SelectValue>{modelLabel}</SelectValue>
         </SelectTrigger>
         <SelectPopup alignItemWithTrigger={false}>
@@ -95,9 +99,7 @@ function RoleRow(props: {
           disabled={props.busy}
           onValueChange={(value) => {
             if (typeof value !== "string") return;
-            props.onSelectThinking(
-              value === MODEL_DEFAULT_THINKING ? null : value,
-            );
+            props.onSelectThinking(value === MODEL_DEFAULT_THINKING ? null : value);
           }}
         >
           <SelectTrigger
@@ -106,7 +108,9 @@ function RoleRow(props: {
             aria-label={gt`Thinking level for ${{ role: binding.role }}`}
           >
             <SelectValue>
-              {binding.thinkingLevel ?? <span className="text-muted-foreground">{gt`Default`}</span>}
+              {binding.thinkingLevel ?? (
+                <span className="text-muted-foreground">{gt`Default`}</span>
+              )}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -120,7 +124,10 @@ function RoleRow(props: {
         </Select>
       ) : null}
       {props.busy ? (
-        <LoaderCircleIcon className="size-4 animate-spin text-muted-foreground" aria-label={gt`Saving`} />
+        <LoaderCircleIcon
+          className="size-4 animate-spin text-muted-foreground"
+          aria-label={gt`Saving`}
+        />
       ) : binding.selector !== null ? (
         <Button
           size="icon-xs"
@@ -218,12 +225,18 @@ export function ModelPickerRolesDialog(props: {
         </DialogHeader>
         <DialogPanel className="max-h-[min(70dvh,36rem)] space-y-2 overflow-y-auto">
           {roleError ? (
-            <div className="rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground" role="alert">
+            <div
+              className="rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+              role="alert"
+            >
               {roleError}
             </div>
           ) : null}
           {rolesQuery.error ? (
-            <div className="flex items-center gap-2 rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground" role="alert">
+            <div
+              className="flex items-center gap-2 rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+              role="alert"
+            >
               <span className="min-w-0 flex-1">{rolesQuery.error}</span>
               <Button size="sm" variant="ghost" onClick={rolesQuery.refresh}>
                 {gt`Retry`}

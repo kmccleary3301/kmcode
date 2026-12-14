@@ -690,7 +690,5 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     settings: config,
     environment: {},
     dialect: options.dialect,
-  }).pipe(
-    Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-  );
+  }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });

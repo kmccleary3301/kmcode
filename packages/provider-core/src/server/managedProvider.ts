@@ -85,7 +85,8 @@ function shouldRetainSnapshotOnTransientTimeout(
     Number.isFinite(previousCheckedAt) &&
     Number.isFinite(nextCheckedAt) &&
     nextCheckedAt >= previousCheckedAt &&
-    nextCheckedAt - previousCheckedAt <= Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+    nextCheckedAt - previousCheckedAt <=
+      Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
   return previousHealthy && nextIsProbeTimeout && timeoutWithinGrace;
 }
 
@@ -348,13 +349,19 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
     const previous = yield* Ref.get(snapshotStateRef);
-    if (!settingsChanged && shouldRetainSnapshotOnTransientTimeout(previous.snapshot, probedSnapshot)) {
-      yield* Effect.logWarning("Provider health check timed out; retaining last known good status.", {
-        provider: previous.snapshot.driver,
-        instanceId: previous.snapshot.instanceId,
-        version: previous.snapshot.version,
-        message: probedSnapshot.message,
-      });
+    if (
+      !settingsChanged &&
+      shouldRetainSnapshotOnTransientTimeout(previous.snapshot, probedSnapshot)
+    ) {
+      yield* Effect.logWarning(
+        "Provider health check timed out; retaining last known good status.",
+        {
+          provider: previous.snapshot.driver,
+          instanceId: previous.snapshot.instanceId,
+          version: previous.snapshot.version,
+          message: probedSnapshot.message,
+        },
+      );
       yield* Ref.set(settingsRef, nextSettings);
       if (!previous.published) {
         yield* publishPendingSnapshot(previous.enrichmentGeneration);

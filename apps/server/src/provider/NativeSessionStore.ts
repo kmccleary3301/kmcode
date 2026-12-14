@@ -108,7 +108,6 @@ function argumentValue(args: ReadonlyArray<string>, name: string): string | unde
   return undefined;
 }
 
-
 /** The harness agent directory (`config.yml`, `agent.db`, default `sessions/`). */
 export function resolveNativeAgentDirectory(location: NativeSessionLocation): string {
   const configuredDirectory = location.environment.PI_CODING_AGENT_DIR;
@@ -348,8 +347,11 @@ export async function listNativeSessionFiles(
       next += 1;
       const filePath = paths[index];
       if (filePath === undefined) continue;
-      sessions[index] = await readNativeSessionFile(filePath, providerInstanceId, location.runtime)
-        .catch(() => undefined);
+      sessions[index] = await readNativeSessionFile(
+        filePath,
+        providerInstanceId,
+        location.runtime,
+      ).catch(() => undefined);
     }
   };
   await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, paths.length) }, worker));
@@ -369,10 +371,16 @@ export async function listNativeSessionFiles(
 }
 
 async function readTree(filePath: string): Promise<{
-  readonly nodes: ReadonlyMap<string, { readonly parentId: string | null; readonly record: JsonRecord }>;
+  readonly nodes: ReadonlyMap<
+    string,
+    { readonly parentId: string | null; readonly record: JsonRecord }
+  >;
   readonly leafId: string | undefined;
 }> {
-  const nodes = new Map<string, { readonly parentId: string | null; readonly record: JsonRecord }>();
+  const nodes = new Map<
+    string,
+    { readonly parentId: string | null; readonly record: JsonRecord }
+  >();
   let leafId: string | undefined;
   const lines = NodeReadline.createInterface({
     input: NodeFS.createReadStream(filePath, { encoding: "utf8" }),
@@ -381,7 +389,8 @@ async function readTree(filePath: string): Promise<{
   for await (const line of lines) {
     const record = parseRecord(line);
     // The session header's id names the session, not a tree entry.
-    if (record === undefined || typeof record.id !== "string" || record.type === "session") continue;
+    if (record === undefined || typeof record.id !== "string" || record.type === "session")
+      continue;
     nodes.set(record.id, {
       parentId: typeof record.parentId === "string" ? record.parentId : null,
       record,

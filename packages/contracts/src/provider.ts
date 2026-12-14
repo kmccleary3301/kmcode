@@ -169,7 +169,6 @@ export class ProviderModelRoleError extends Schema.TaggedError<ProviderModelRole
   },
 ) {}
 
-
 export const ProviderSendTurnInput = Schema.Struct({
   threadId: ThreadId,
   /** Internal recovery: permits empty turns only for adapters supporting promptless continuation. */

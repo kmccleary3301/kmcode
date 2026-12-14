@@ -440,7 +440,9 @@ const describeUnavailablePiModel = Effect.fn("PiProviderStatus.describeUnavailab
           }),
         ),
       ),
-      Effect.timeout(resolveProviderProbeTimeoutMs(dialect.binary, DEFAULT_TIMEOUT_MS, environment)),
+      Effect.timeout(
+        resolveProviderProbeTimeoutMs(dialect.binary, DEFAULT_TIMEOUT_MS, environment),
+      ),
       Effect.option,
     );
     const missingCredentials = Option.exists(
@@ -519,7 +521,12 @@ export const checkPiProviderStatus = Effect.fn("checkPiProviderStatus")(function
 
   const probeEnvironment = providerProbeEnvironment(environment);
   const versionProbeTimeoutMs = dialect.binary === "omp" ? 30_000 : VERSION_PROBE_TIMEOUT_MS;
-  const versionResult = yield* runPiVersionCommand(piSettings, probeEnvironment, undefined, dialect).pipe(
+  const versionResult = yield* runPiVersionCommand(
+    piSettings,
+    probeEnvironment,
+    undefined,
+    dialect,
+  ).pipe(
     Effect.timeoutOption(
       resolveProviderProbeTimeoutMs(dialect.binary, versionProbeTimeoutMs, environment),
     ),

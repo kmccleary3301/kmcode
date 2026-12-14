@@ -143,24 +143,26 @@ const makePiFamilyDriver = <
         ),
       );
 
-      const orchestrationAdapter = yield* input.adapterDriver.create({
-        instanceId,
-        displayName,
-        accentColor,
-        environment,
-        enabled,
-        config,
-      }).pipe(
-        Effect.mapError(
-          (cause) =>
-            new ProviderDriverError({
-              driver: dialect.driverKind,
-              instanceId,
-              detail: `Failed to build ${dialect.displayName} orchestration adapter.`,
-              cause,
-            }),
-        ),
-      );
+      const orchestrationAdapter = yield* input.adapterDriver
+        .create({
+          instanceId,
+          displayName,
+          accentColor,
+          environment,
+          enabled,
+          config,
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderDriverError({
+                driver: dialect.driverKind,
+                instanceId,
+                detail: `Failed to build ${dialect.displayName} orchestration adapter.`,
+                cause,
+              }),
+          ),
+        );
       const textGeneration = yield* makePiTextGeneration(
         effectiveConfig,
         processEnv,
@@ -236,12 +238,7 @@ const makePiFamilyDriver = <
             ? snapshot.getSnapshot
             : Effect.all([
                 snapshot.getSnapshot,
-                discoverPiCommandsForCwd(
-                  effectiveConfig,
-                  processEnv,
-                  workspaceCwd,
-                  dialect,
-                ).pipe(
+                discoverPiCommandsForCwd(effectiveConfig, processEnv, workspaceCwd, dialect).pipe(
                   Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                   Effect.mapError(
                     (cause) =>

@@ -314,6 +314,71 @@ it.effect.each(["startup", "shutdown"] as const)(
     }).pipe(Effect.provide(layerRecoveryTest)),
 );
 
+it.effect("selects settled tool items that still have a live node owner", () =>
+  Effect.gen(function* () {
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    const threadId = yield* createThread("settled-tool-live-owner");
+    const runId = yield* createRun(threadId, "completed");
+    const nodeId = NodeId.make("node:recovery:settled-tool-live-owner");
+    yield* projections.apply({
+      id: EventId.make("event:recovery:settled-tool-live-owner:node"),
+      type: "node.updated",
+      threadId,
+      runId,
+      nodeId,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: nodeId,
+        threadId,
+        runId,
+        parentNodeId: null,
+        rootNodeId: nodeId,
+        kind: "root_turn",
+        status: "running",
+        countsForRun: true,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        runtimeRequestId: null,
+        checkpointScopeId: null,
+        startedAt: now,
+        completedAt: null,
+      },
+    });
+    yield* projections.apply({
+      id: EventId.make("event:recovery:settled-tool-live-owner:item"),
+      type: "turn-item.updated",
+      threadId,
+      runId,
+      nodeId,
+      driver,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:recovery:settled-tool-live-owner"),
+        threadId,
+        runId,
+        nodeId,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed",
+        title: "completed command",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        type: "command_execution",
+        input: "echo done",
+      },
+    });
+
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("runtime"), [threadId]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("selects unfinished recovery work without reading settled thread histories", () =>
   Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -412,6 +477,7 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         "runs_recovery_idx",
         "provider_threads_pending_tasks_idx",
         "subagents_settled_idx",
+        "turn_items_conversation_idx",
       ],
       ["queued-runs", [queued], "runs_recovery_idx"],
       ["restart-continuations", [], "turn_items_recovery_idx", "runs_recovery_idx"],

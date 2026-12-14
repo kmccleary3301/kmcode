@@ -6848,6 +6848,47 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                   AND type IN ('command_execution', 'dynamic_tool', 'subagent')
                   AND status IN ('pending', 'running', 'waiting')
+                UNION
+                -- Settled tool items still owned by live nodes. Drive from the small live set,
+                -- not every settled tool item in a large thread history.
+                SELECT node.thread_id FROM orchestration_v2_projection_nodes AS node
+                  ${LIVE_NODES_INDEX}
+                WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+                    WHERE item.node_id = node.node_id
+                      AND item.thread_id = node.thread_id
+                      AND item.type IN ('command_execution', 'dynamic_tool', 'subagent')
+                      AND item.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                      AND NOT EXISTS (
+                        SELECT 1 FROM orchestration_v2_projection_runs AS run
+                        WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                      )
+                  )
+                UNION
+                SELECT live.thread_id FROM (
+                  SELECT subagent.thread_id, subagent.subagent_id AS live_id
+                  FROM orchestration_v2_projection_subagents AS subagent
+                  WHERE subagent.status IN ('pending', 'starting', 'running', 'waiting')
+                  UNION ALL
+                  SELECT node.thread_id, node.node_id AS live_id
+                  FROM orchestration_v2_projection_nodes AS node
+                    ${LIVE_NODES_INDEX}
+                  WHERE node.status IN ('pending', 'starting', 'running', 'waiting')
+                ) AS live
+                WHERE EXISTS (
+                  SELECT 1 FROM orchestration_v2_projection_turn_items AS item
+                    INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                  WHERE item.thread_id = live.thread_id
+                    AND item.type = 'subagent'
+                    AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                    AND item.status IN ('completed', 'failed', 'interrupted', 'cancelled')
+                    AND json_extract(item.payload_json, '$.subagentId') = live.live_id
+                    AND NOT EXISTS (
+                      SELECT 1 FROM orchestration_v2_projection_runs AS run
+                      WHERE run.run_id = item.run_id AND run.status = 'rolled_back'
+                    )
+                )
                 UNION ALL
                 SELECT provider_turn.thread_id
                 FROM orchestration_v2_projection_provider_turns AS provider_turn

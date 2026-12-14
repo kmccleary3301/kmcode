@@ -26,9 +26,9 @@ export const getClientSettings = DesktopIpc.makeIpcMethod({
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const markerPath = environment.path.join(environment.stateDir, "km-appearance-import-v1");
     const fileSystem = yield* FileSystem.FileSystem;
-    const markerExists = yield* fileSystem.exists(markerPath).pipe(
-      Effect.catchTag("PlatformError", () => Effect.succeed(false)),
-    );
+    const markerExists = yield* fileSystem
+      .exists(markerPath)
+      .pipe(Effect.catchTags({ PlatformError: () => Effect.succeed(false) }));
     if (markerExists) return Option.getOrNull(current);
 
     const appearanceDir = environment.path.join(environment.stateDir, "appearance");
@@ -36,7 +36,7 @@ export const getClientSettings = DesktopIpc.makeIpcMethod({
     for (const fileName of ["state.json", "state.last-good.json"]) {
       const raw = yield* fileSystem
         .readFileString(environment.path.join(appearanceDir, fileName))
-        .pipe(Effect.catchTag("PlatformError", () => Effect.succeed(null)));
+        .pipe(Effect.catchTags({ PlatformError: () => Effect.succeed(null) }));
       if (raw === null) continue;
       imported = parseLegacyAppearanceImport(raw);
       if (imported !== null) break;
@@ -48,22 +48,24 @@ export const getClientSettings = DesktopIpc.makeIpcMethod({
     if (merged.changed) {
       const saved = yield* clientSettings.set(merged.settings).pipe(
         Effect.as(true),
-        Effect.catchAll((cause) =>
-          Effect.logWarning("Could not persist legacy appearance typography.", cause).pipe(
-            Effect.as(false),
-          ),
-        ),
+        Effect.catchTags({
+          DesktopClientSettingsWriteError: (cause) =>
+            Effect.logWarning("Could not persist legacy appearance typography.", cause).pipe(
+              Effect.as(false),
+            ),
+        }),
       );
       if (!saved) return Option.getOrNull(current);
     }
 
     yield* fileSystem.writeFileString(markerPath, "1").pipe(
-      Effect.catchTag("PlatformError", (cause) =>
-        Effect.logWarning(
-          "Could not mark the legacy appearance typography import complete.",
-          cause,
-        ),
-      ),
+      Effect.catchTags({
+        PlatformError: (cause) =>
+          Effect.logWarning(
+            "Could not mark the legacy appearance typography import complete.",
+            cause,
+          ),
+      }),
     );
     return Option.isSome(current) || merged.changed ? merged.settings : null;
   }),

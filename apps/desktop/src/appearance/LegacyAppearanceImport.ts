@@ -49,7 +49,9 @@ export type LegacyAppearanceImport = Readonly<{
 const isThemeAppearance = (value: unknown): value is ThemeAppearance =>
   value === "light" || value === "dark";
 
-function parseTypographyPreference(value: unknown): LegacyAppearanceTypographyPreference | undefined {
+function parseTypographyPreference(
+  value: unknown,
+): LegacyAppearanceTypographyPreference | undefined {
   const preference = parseJsonRecord(value);
   if (preference === null) return undefined;
 
@@ -274,11 +276,7 @@ export function parseLegacyAppearanceImport(raw: string): LegacyAppearanceImport
     if (typeof preference.packageId === "string" && knownThemeIds.has(preference.packageId)) {
       localStorageItems[THEME_STORAGE_KEY] = preference.packageId;
     }
-    if (
-      preference.mode === "system" ||
-      preference.mode === "light" ||
-      preference.mode === "dark"
-    ) {
+    if (preference.mode === "system" || preference.mode === "light" || preference.mode === "dark") {
       localStorageItems[THEME_APPEARANCE_MODE_STORAGE_KEY] = preference.mode;
     }
   }

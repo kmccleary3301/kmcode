@@ -113,9 +113,11 @@ function startClientAppearance(): void {
     }
     if (
       previous?.fontFamilySans !== settings.fontFamilySans ||
+      previous.fontFamilyText !== settings.fontFamilyText ||
       previous.fontFamilyCode !== settings.fontFamilyCode ||
       previous.fontFamilyComposer !== settings.fontFamilyComposer ||
       previous.fontSizeInterface !== settings.fontSizeInterface ||
+      previous.fontSizeText !== settings.fontSizeText ||
       previous.fontSizePrompt !== settings.fontSizePrompt ||
       previous.fontSizeCode !== settings.fontSizeCode ||
       previous.fontSmoothing !== settings.fontSmoothing ||
@@ -123,9 +125,11 @@ function startClientAppearance(): void {
     ) {
       applyAppearanceFontVariables(root, {
         sans: settings.fontFamilySans,
+        text: settings.fontFamilyText,
         code: settings.fontFamilyCode,
         composer: settings.fontFamilyComposer,
         sizeInterface: settings.fontSizeInterface,
+        sizeText: settings.fontSizeText,
         sizePrompt: settings.fontSizePrompt,
         sizeCode: settings.fontSizeCode,
         smoothing: settings.fontSmoothing,

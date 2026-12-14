@@ -2,16 +2,19 @@ import {
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_INTERFACE_FONT_SIZE,
   DEFAULT_PROMPT_FONT_SIZE,
+  DEFAULT_TEXT_FONT_SIZE,
   MAX_CODE_FONT_SIZE,
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
+  MAX_TEXT_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
+  MIN_TEXT_FONT_SIZE,
 } from "@t3tools/contracts";
 
 export const DEFAULT_SANS_FONT_STACK =
-  '-apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif';
+  '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 // Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
 export const DEFAULT_CODE_FONT_STACK =
@@ -60,9 +63,11 @@ export function appearanceFontStack(custom: string, defaultStack: string): strin
 
 export interface AppearanceFontPreferences {
   readonly sans: string;
+  readonly text: string;
   readonly code: string;
   readonly composer: string;
   readonly sizeInterface: number;
+  readonly sizeText: number;
   readonly sizePrompt: number;
   readonly sizeCode: number;
   readonly smoothing: boolean;
@@ -78,6 +83,8 @@ export function applyAppearanceFontVariables(
     ["--font-sans", preferences.sans, DEFAULT_SANS_FONT_STACK],
     ["--font-mono", preferences.code, DEFAULT_CODE_FONT_STACK],
     ["--font-composer", preferences.separate ? preferences.composer : "", "var(--font-sans)"],
+    ["--font-markdown", preferences.text, "var(--font-sans)"],
+    ["--font-heading", preferences.text, "var(--font-sans)"],
   ];
   for (const [variable, custom, fallback] of families) {
     const list = cssFontFamilies(custom);
@@ -99,6 +106,11 @@ export function applyAppearanceFontVariables(
   }
 
   root.style.fontSize = `${clampInterfaceFontSize(preferences.sizeInterface)}px`;
+  root.style.setProperty(
+    "--font-size-text",
+    `${clampFontSize(preferences.sizeText, MIN_TEXT_FONT_SIZE, MAX_TEXT_FONT_SIZE, DEFAULT_TEXT_FONT_SIZE)}px`,
+  );
+  root.style.setProperty("--font-size-markdown", "var(--font-size-text)");
   root.style.setProperty(
     "--font-size-prompt",
     preferences.separate ? `${clampPromptFontSize(preferences.sizePrompt)}px` : "var(--text-sm)",

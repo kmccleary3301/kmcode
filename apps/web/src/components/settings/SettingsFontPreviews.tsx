@@ -9,6 +9,7 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
+import ChatMarkdown from "../ChatMarkdown";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";
@@ -53,6 +54,18 @@ export function PromptFontPreview() {
         className="max-h-42"
         onChange={onChange}
         onPaste={noop}
+      />
+    </div>
+  );
+}
+/** Use the same Markdown renderer as messages and the turn preview. */
+export function TextFontPreview() {
+  const gt = useGT();
+  return (
+    <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
+      <ChatMarkdown
+        text={gt`A request with **emphasis**, a [link](https://example.com), and \`inline code\`.`}
+        cwd={undefined}
       />
     </div>
   );

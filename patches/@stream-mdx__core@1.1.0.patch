@@ -1,5 +1,5 @@
 diff --git a/dist/index.cjs b/dist/index.cjs
-index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc3ebcf937 100644
+index a75d1f370f8e2e9b55a06a63df32275d4d539f14..95378dd0a594a2ba1a4f2d3b9fc169e96f43ce75 100644
 --- a/dist/index.cjs
 +++ b/dist/index.cjs
 @@ -1,4 +1,5 @@
@@ -8,7 +8,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
  var __create = Object.create;
  var __defProp = Object.defineProperty;
  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-@@ -3611,7 +3612,8 @@
+@@ -3611,7 +3612,8 @@ var LezerInlineConverter = class {
  };
  
  // src/inline/math-extension.ts
@@ -18,7 +18,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
    return {
      defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
      parseInline: [
-@@ -3621,38 +3623,17 @@
+@@ -3621,38 +3623,17 @@ function createMathExtension(singleDollar = "permissive") {
          parse(cx, next, pos) {
            if (next !== 36)
              return -1;
@@ -65,7 +65,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
          }
-@@ -3968,14 +3949,29 @@
+@@ -3968,14 +3949,29 @@ var InlineParser = class {
      let extension = compileSyntaxRuleToExtension(rule);
      this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
    }
@@ -96,7 +96,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
      let extensionsByName = {};
      this.customInlineParserNames.clear(), this.inlineSettlements.clear();
      let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
-@@ -4485,10 +4481,10 @@
+@@ -4485,10 +4481,10 @@ function planRegexLookahead(regexAppend, request, priorOps) {
      debugNotes: ["regex anticipation match"]
    };
  }
@@ -109,7 +109,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
    if (enableMath && hasIncompleteMath) {
      if (hasIncompleteMathInline && !anticipation.mathInline)
        return {
-@@ -4551,12 +4547,10 @@
+@@ -4551,12 +4547,10 @@ function planInlineFormat(request, anticipation, enableMath) {
      debugNotes: scan.stack.slice().reverse()
    };
  }
@@ -124,7 +124,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -4564,6 +4558,7 @@
+@@ -4564,6 +4558,7 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
@@ -132,7 +132,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
      if (code === 96) {
        toggleToken("code");
        continue;
-@@ -4576,7 +4571,17 @@
+@@ -4576,7 +4571,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
        i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
        continue;
      }
@@ -151,7 +151,7 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
    }
    return { stack, mathDisplayCrossedNewline, maxDepth };
  }
-@@ -5097,7 +5102,7 @@
+@@ -5097,7 +5102,7 @@ function prepareInlineStreamingLookahead(content, options) {
      absoluteRange: { start: 0, end: content.length },
      context,
      budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
@@ -160,8 +160,50 @@ index a75d1f370f8e2e9b55a06a63df32275d4d539f14..0a4fc7873b125a9c923c9a1773fb22cc
    if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
      return {
        prepared: {
+@@ -6064,10 +6069,10 @@ function mapInlineSourceRanges(nodes, positions) {
+   });
+ }
+ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, streamingInline, nativeLeafFactory2, identityForChild, includeContainerRaw) {
+-  let input = mapping.input, meta = block.payload.meta, trustedSource = meta?.trustedMdxSource === !0 && block.isFinalized, parseInline = (text, positions) => {
++  let input = mapping.input, meta = block.payload.meta, trustedSource = meta?.trustedMdxSource === !0 && block.isFinalized, settledLeaf = !1, settledAfter = (to) => to < mapping.source.length && /\S/.test(mapping.source.read(to, Math.min(mapping.source.length, to + 256))), parseInline = (text, positions) => {
+     if (mapping.presentationInput && positions)
+       return mapInlineSourceRanges(inlineParser.parse(text, { cache: !1, sourceOffset: 0 }), positions);
+-    if (block.isFinalized)
++    if (block.isFinalized || settledLeaf)
+       return trustedSource && positions ? mapInlineSourceRanges(inlineParser.parse(text, { sourceOffset: 0 }), positions) : inlineParser.parse(text);
+     if (streamingInline) return streamingInline(text);
+     let formatAnticipation = meta?.formatAnticipation ?? { inline: !0, mathInline: !0, mathBlock: !0, regex: !0 }, regexAppend = normalizeFormatAnticipation(formatAnticipation).regex ? inlineParser.getRegexAnticipationAppend(text) : "", prepared = prepareInlineStreamingContent(text, { formatAnticipation, math: meta?.mathEnabled !== !1, regexAppend });
+@@ -6172,7 +6177,7 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+         let inline2, primarySourcePositions, segmentChildren = [], recoveredListIndentation = !1;
+         if (primary && !primaryChild) {
+           let leaf2 = leafText(primary, !0), taskPrefix = isTask ? leaf2.text.match(/^\[([ xX])\][ \t]+/) : null, primaryText = taskPrefix ? leaf2.text.slice(taskPrefix[0].length) : leaf2.text;
+-          if (primarySourcePositions = leaf2.positions?.slice(taskPrefix?.[0].length ?? 0), inline2 = parseInline(primaryText, primarySourcePositions), !trustedSource) {
++          if (settledLeaf = primaryRange !== void 0 && settledAfter(primaryRange.to), primarySourcePositions = leaf2.positions?.slice(taskPrefix?.[0].length ?? 0), inline2 = parseInline(primaryText, primarySourcePositions), !trustedSource) {
+             let baseOffset = primaryRange ? sourceRange(
+               mapping,
+               primary.from + (taskPrefix?.[0].length ?? 0),
+@@ -6194,7 +6199,7 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+             })));
+           }
+         }
+-        content.forEach((child, semanticChildIndex2) => {
++        settledLeaf = !1, content.forEach((child, semanticChildIndex2) => {
+           if (child === primary) return;
+           let identity = childIdentity(itemId, item, child, semanticChildIndex2, "block"), recovered = block.payload.meta?.listIndentationRecovery === !0 ? recoverListIndentationCode(child, item, identity.id, block, mapping, inlineParser, parser, streamingInline) : void 0;
+           if (recovered) {
+@@ -6308,8 +6313,8 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+         let prefixLength = /^(?:#{1,6})(?:\s+|$)/.exec(display)?.[0].length ?? 0;
+         inlineSourcePositions = inlineSourcePositions.slice(prefixLength, prefixLength + headingText.length);
+       }
+-      inline = parseInline(headingText, inlineSourcePositions);
+-    } else name === "HorizontalRule" ? type = "hr" : name === "HTMLBlock" || name === "CommentBlock" || name === "ProcessingInstructionBlock" ? (type = "html", baseMeta.lezerNodeType = name) : (inlineSourceText = display, inline = parseInline(display, inlineSourcePositions));
++      settledLeaf = settledAfter(range.to), inline = parseInline(headingText, inlineSourcePositions), settledLeaf = !1;
++    } else name === "HorizontalRule" ? type = "hr" : name === "HTMLBlock" || name === "CommentBlock" || name === "ProcessingInstructionBlock" ? (type = "html", baseMeta.lezerNodeType = name) : (inlineSourceText = display, settledLeaf = settledAfter(range.to), inline = parseInline(display, inlineSourcePositions), settledLeaf = !1);
+     let raw = type === "html" ? display : readRaw(node), nested = {
+       id,
+       type,
 diff --git a/dist/index.mjs b/dist/index.mjs
-index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616cabbf02141 100644
+index 0f4dc14cc15361547a2e258707b5e483d9e00815..732637d2dbc5f9be3565af69c35fc324a216c047 100644
 --- a/dist/index.mjs
 +++ b/dist/index.mjs
 @@ -1,3 +1,4 @@
@@ -169,7 +211,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
  // src/types.ts
  var STREAM_MDX_SCHEMA_VERSION = "2.0", LANGUAGE_ALIASES = {
    ts: "typescript",
-@@ -3470,7 +3471,8 @@
+@@ -3470,7 +3471,8 @@ var LezerInlineConverter = class {
  };
  
  // src/inline/math-extension.ts
@@ -179,7 +221,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
    return {
      defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
      parseInline: [
-@@ -3480,38 +3482,17 @@
+@@ -3480,38 +3482,17 @@ function createMathExtension(singleDollar = "permissive") {
          parse(cx, next, pos) {
            if (next !== 36)
              return -1;
@@ -226,7 +268,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
          }
-@@ -3827,14 +3808,29 @@
+@@ -3827,14 +3808,29 @@ var InlineParser = class {
      let extension = compileSyntaxRuleToExtension(rule);
      this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
    }
@@ -257,7 +299,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
      let extensionsByName = {};
      this.customInlineParserNames.clear(), this.inlineSettlements.clear();
      let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
-@@ -4344,10 +4340,10 @@
+@@ -4344,10 +4340,10 @@ function planRegexLookahead(regexAppend, request, priorOps) {
      debugNotes: ["regex anticipation match"]
    };
  }
@@ -270,7 +312,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
    if (enableMath && hasIncompleteMath) {
      if (hasIncompleteMathInline && !anticipation.mathInline)
        return {
-@@ -4410,12 +4406,10 @@
+@@ -4410,12 +4406,10 @@ function planInlineFormat(request, anticipation, enableMath) {
      debugNotes: scan.stack.slice().reverse()
    };
  }
@@ -285,7 +327,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
    };
    for (let i = 0; i < scanEnd; i += 1) {
      let code = content.charCodeAt(i);
-@@ -4423,6 +4417,7 @@
+@@ -4423,6 +4417,7 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
        mathDisplayOpen && (mathDisplayCrossedNewline = !0);
        continue;
      }
@@ -293,7 +335,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
      if (code === 96) {
        toggleToken("code");
        continue;
-@@ -4435,7 +4430,17 @@
+@@ -4435,7 +4430,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
        i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
        continue;
      }
@@ -312,7 +354,7 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
    }
    return { stack, mathDisplayCrossedNewline, maxDepth };
  }
-@@ -4956,7 +4961,7 @@
+@@ -4956,7 +4961,7 @@ function prepareInlineStreamingLookahead(content, options) {
      absoluteRange: { start: 0, end: content.length },
      context,
      budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
@@ -321,6 +363,72 @@ index 0f4dc14cc15361547a2e258707b5e483d9e00815..4c401cc51935adfed9f8fbd1565616ca
    if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
      return {
        prepared: {
+@@ -5924,10 +5929,10 @@ function mapInlineSourceRanges(nodes, positions) {
+   });
+ }
+ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, streamingInline, nativeLeafFactory2, identityForChild, includeContainerRaw) {
+-  let input = mapping.input, meta = block.payload.meta, trustedSource = meta?.trustedMdxSource === !0 && block.isFinalized, parseInline = (text, positions) => {
++  let input = mapping.input, meta = block.payload.meta, trustedSource = meta?.trustedMdxSource === !0 && block.isFinalized, settledLeaf = !1, settledAfter = (to) => to < mapping.source.length && /\S/.test(mapping.source.read(to, Math.min(mapping.source.length, to + 256))), parseInline = (text, positions) => {
+     if (mapping.presentationInput && positions)
+       return mapInlineSourceRanges(inlineParser.parse(text, { cache: !1, sourceOffset: 0 }), positions);
+-    if (block.isFinalized)
++    if (block.isFinalized || settledLeaf)
+       return trustedSource && positions ? mapInlineSourceRanges(inlineParser.parse(text, { sourceOffset: 0 }), positions) : inlineParser.parse(text);
+     if (streamingInline) return streamingInline(text);
+     let formatAnticipation = meta?.formatAnticipation ?? { inline: !0, mathInline: !0, mathBlock: !0, regex: !0 }, regexAppend = normalizeFormatAnticipation(formatAnticipation).regex ? inlineParser.getRegexAnticipationAppend(text) : "", prepared = prepareInlineStreamingContent(text, { formatAnticipation, math: meta?.mathEnabled !== !1, regexAppend });
+@@ -6032,7 +6037,7 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+         let inline2, primarySourcePositions, segmentChildren = [], recoveredListIndentation = !1;
+         if (primary && !primaryChild) {
+           let leaf2 = leafText(primary, !0), taskPrefix = isTask ? leaf2.text.match(/^\[([ xX])\][ \t]+/) : null, primaryText = taskPrefix ? leaf2.text.slice(taskPrefix[0].length) : leaf2.text;
+-          if (primarySourcePositions = leaf2.positions?.slice(taskPrefix?.[0].length ?? 0), inline2 = parseInline(primaryText, primarySourcePositions), !trustedSource) {
++          if (settledLeaf = primaryRange !== void 0 && settledAfter(primaryRange.to), primarySourcePositions = leaf2.positions?.slice(taskPrefix?.[0].length ?? 0), inline2 = parseInline(primaryText, primarySourcePositions), !trustedSource) {
+             let baseOffset = primaryRange ? sourceRange(
+               mapping,
+               primary.from + (taskPrefix?.[0].length ?? 0),
+@@ -6054,7 +6059,7 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+             })));
+           }
+         }
+-        content.forEach((child, semanticChildIndex2) => {
++        settledLeaf = !1, content.forEach((child, semanticChildIndex2) => {
+           if (child === primary) return;
+           let identity = childIdentity(itemId, item, child, semanticChildIndex2, "block"), recovered = block.payload.meta?.listIndentationRecovery === !0 ? recoverListIndentationCode(child, item, identity.id, block, mapping, inlineParser, parser, streamingInline) : void 0;
+           if (recovered) {
+@@ -6168,8 +6173,8 @@ function lowerNestedBlockSnapshot(block, root, mapping, inlineParser, parser, st
+         let prefixLength = /^(?:#{1,6})(?:\s+|$)/.exec(display)?.[0].length ?? 0;
+         inlineSourcePositions = inlineSourcePositions.slice(prefixLength, prefixLength + headingText.length);
+       }
+-      inline = parseInline(headingText, inlineSourcePositions);
+-    } else name === "HorizontalRule" ? type = "hr" : name === "HTMLBlock" || name === "CommentBlock" || name === "ProcessingInstructionBlock" ? (type = "html", baseMeta.lezerNodeType = name) : (inlineSourceText = display, inline = parseInline(display, inlineSourcePositions));
++      settledLeaf = settledAfter(range.to), inline = parseInline(headingText, inlineSourcePositions), settledLeaf = !1;
++    } else name === "HorizontalRule" ? type = "hr" : name === "HTMLBlock" || name === "CommentBlock" || name === "ProcessingInstructionBlock" ? (type = "html", baseMeta.lezerNodeType = name) : (inlineSourceText = display, settledLeaf = settledAfter(range.to), inline = parseInline(display, inlineSourcePositions), settledLeaf = !1);
+     let raw = type === "html" ? display : readRaw(node), nested = {
+       id,
+       type,
+diff --git a/dist/inline-parser-BT9n_UxF.d.cts b/dist/inline-parser-BT9n_UxF.d.cts
+index 9e9d2d5adf0e439b18662fcd922ab55ffa935482..e09bf471cc4a0f6ba298a82aa6eef68b889446e0 100644
+--- a/dist/inline-parser-BT9n_UxF.d.cts
++++ b/dist/inline-parser-BT9n_UxF.d.cts
+@@ -14,6 +14,7 @@ interface LinkReferenceDefinition {
+ }
+ type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
+ interface InlineExtension {
++    isLiteralLinkLabel?: (label: string, href: string) => boolean;
+     name: string;
+     lezer: MarkdownConfig;
+     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
+diff --git a/dist/inline-parser-C8u7l0fn.d.ts b/dist/inline-parser-C8u7l0fn.d.ts
+index 7e4539c66fec5b4ad5601832bb380287c4b1fd1e..71b417734c891dab674b38e0a61eb867cfcbab9f 100644
+--- a/dist/inline-parser-C8u7l0fn.d.ts
++++ b/dist/inline-parser-C8u7l0fn.d.ts
+@@ -14,6 +14,7 @@ interface LinkReferenceDefinition {
+ }
+ type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
+ interface InlineExtension {
++    isLiteralLinkLabel?: (label: string, href: string) => boolean;
+     name: string;
+     lezer: MarkdownConfig;
+     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
 diff --git a/dist/inline-parser.cjs b/dist/inline-parser.cjs
 index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..eaa15e53e87b41cfd867ff39a7806257fccbf722 100644
 --- a/dist/inline-parser.cjs
@@ -331,7 +439,7 @@ index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..eaa15e53e87b41cfd867ff39a7806257
  var __create = Object.create;
  var __defProp = Object.defineProperty;
  var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-@@ -1104,7 +1105,8 @@
+@@ -1104,7 +1105,8 @@ var LezerInlineConverter = class {
  };
  
  // src/inline/math-extension.ts
@@ -341,7 +449,7 @@ index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..eaa15e53e87b41cfd867ff39a7806257
    return {
      defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
      parseInline: [
-@@ -1114,38 +1116,17 @@
+@@ -1114,38 +1116,17 @@ function createMathExtension(singleDollar = "permissive") {
          parse(cx, next, pos) {
            if (next !== 36)
              return -1;
@@ -388,7 +496,7 @@ index 44df4d31633c9dc97c9cb76fc8252b39a2b1530d..eaa15e53e87b41cfd867ff39a7806257
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
          }
-@@ -1461,14 +1442,29 @@
+@@ -1461,14 +1442,29 @@ var InlineParser = class {
      let extension = compileSyntaxRuleToExtension(rule);
      this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
    }
@@ -428,7 +536,7 @@ index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..04415a2516ec5df024e1dcafc6b63600
  // src/inline-parser.ts
  import { GFM, parser as baseParser } from "@lezer/markdown";
  
-@@ -1077,7 +1078,8 @@
+@@ -1077,7 +1078,8 @@ var LezerInlineConverter = class {
  };
  
  // src/inline/math-extension.ts
@@ -438,7 +546,7 @@ index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..04415a2516ec5df024e1dcafc6b63600
    return {
      defineNodes: ["InlineMath", "DisplayMath", "RejectedInlineMath"],
      parseInline: [
-@@ -1087,38 +1089,17 @@
+@@ -1087,38 +1089,17 @@ function createMathExtension(singleDollar = "permissive") {
          parse(cx, next, pos) {
            if (next !== 36)
              return -1;
@@ -485,7 +593,7 @@ index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..04415a2516ec5df024e1dcafc6b63600
            let nodeName = isDisplay ? "DisplayMath" : "InlineMath";
            return cx.addElement(cx.elt(nodeName, pos, end));
          }
-@@ -1434,14 +1415,29 @@
+@@ -1434,14 +1415,29 @@ var InlineParser = class {
      let extension = compileSyntaxRuleToExtension(rule);
      this.syntaxRuleExtensions.set(extension, rule), this.extensions.push(extension), this.rebuildParser();
    }
@@ -516,177 +624,6 @@ index ba5d8fd4bec1615e6dcba63ffa4a62cd50f43128..04415a2516ec5df024e1dcafc6b63600
      let extensionsByName = {};
      this.customInlineParserNames.clear(), this.inlineSettlements.clear();
      let unsupportedInlineParserNames = /* @__PURE__ */ new Set();
-diff --git a/dist/streaming/inline-streaming.cjs b/dist/streaming/inline-streaming.cjs
-index ccc9ccc82b1941bfded7596b0411c0394b9bdcd1..1d1fbe1895f7da030e7d2febb39f9244fbe97aa6 100644
---- a/dist/streaming/inline-streaming.cjs
-+++ b/dist/streaming/inline-streaming.cjs
-@@ -1,4 +1,5 @@
- "use strict";
-+var mathScopes = require("../math-scopes.cjs");
- var __defProp = Object.defineProperty;
- var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
- var __getOwnPropNames = Object.getOwnPropertyNames;
-@@ -325,10 +326,10 @@
-     debugNotes: ["regex anticipation match"]
-   };
- }
--function planInlineFormat(request, anticipation, enableMath) {
-+function planInlineFormat(request, anticipation, enableMath, inlineParser) {
-   if (request.raw.length > request.budgets.maxScanChars)
-     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
--  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
-+  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
-   if (enableMath && hasIncompleteMath) {
-     if (hasIncompleteMathInline && !anticipation.mathInline)
-       return {
-@@ -391,12 +392,10 @@
-     debugNotes: scan.stack.slice().reverse()
-   };
- }
--function scanInlineTokens(content, enableMath, maxScanChars) {
-+function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
-+  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
-   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
-     stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
--  }, shouldOpenInlineMath = (index) => {
--    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
--    return !/\d/.test(next);
-   };
-   for (let i = 0; i < scanEnd; i += 1) {
-     let code = content.charCodeAt(i);
-@@ -404,6 +403,7 @@
-       mathDisplayOpen && (mathDisplayCrossedNewline = !0);
-       continue;
-     }
-+    if (stack[stack.length - 1] === "code" && code !== 96) continue;
-     if (code === 96) {
-       toggleToken("code");
-       continue;
-@@ -416,7 +416,17 @@
-       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
-       continue;
-     }
--    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
-+    if (enableMath && code === 36) {
-+      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
-+      if (end > 0) { i = end - 1; continue; }
-+      if (end === 0) {
-+        const display = content[i + 1] === "$";
-+        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
-+        toggleToken(display ? "math-display" : "math-inline");
-+        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
-+        break;
-+      }
-+    }
-   }
-   return { stack, mathDisplayCrossedNewline, maxDepth };
- }
-@@ -937,7 +947,7 @@
-     absoluteRange: { start: 0, end: content.length },
-     context,
-     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
--  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
-+  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
-   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
-     return {
-       prepared: {
-diff --git a/dist/streaming/inline-streaming.mjs b/dist/streaming/inline-streaming.mjs
-index a335ef099113caa3c3aeb8c131196cd6e47448b0..3038b8eb0bad26682eafa2f456aefedb6e6a6c89 100644
---- a/dist/streaming/inline-streaming.mjs
-+++ b/dist/streaming/inline-streaming.mjs
-@@ -1,3 +1,4 @@
-+import mathScopes from "../math-scopes.cjs";
- // src/streaming/math-tail-shadow.ts
- function analyzeMathTailShadowReport(input) {
-   let raw = input.raw, mode = input.surface === "math-block" ? "display" : "inline", family = classifyMathFamily(raw, input.surface, input.notes), unsupportedReason = resolveUnsupportedReason(input.notes, input.downgradeReason, family), liveCandidateId = input.candidateId ?? (input.decision === "repair" ? "repair-candidate" : "raw-fallback"), candidates = buildCandidates(raw, family, input, liveCandidateId), preferredCandidate = candidates.find((entry) => entry.accepted) ?? candidates[candidates.length - 1];
-@@ -296,10 +297,10 @@
-     debugNotes: ["regex anticipation match"]
-   };
- }
--function planInlineFormat(request, anticipation, enableMath) {
-+function planInlineFormat(request, anticipation, enableMath, inlineParser) {
-   if (request.raw.length > request.budgets.maxScanChars)
-     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
--  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
-+  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
-   if (enableMath && hasIncompleteMath) {
-     if (hasIncompleteMathInline && !anticipation.mathInline)
-       return {
-@@ -362,12 +363,10 @@
-     debugNotes: scan.stack.slice().reverse()
-   };
- }
--function scanInlineTokens(content, enableMath, maxScanChars) {
-+function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
-+  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
-   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
-     stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
--  }, shouldOpenInlineMath = (index) => {
--    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
--    return !/\d/.test(next);
-   };
-   for (let i = 0; i < scanEnd; i += 1) {
-     let code = content.charCodeAt(i);
-@@ -375,6 +374,7 @@
-       mathDisplayOpen && (mathDisplayCrossedNewline = !0);
-       continue;
-     }
-+    if (stack[stack.length - 1] === "code" && code !== 96) continue;
-     if (code === 96) {
-       toggleToken("code");
-       continue;
-@@ -387,7 +387,17 @@
-       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
-       continue;
-     }
--    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
-+    if (enableMath && code === 36) {
-+      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
-+      if (end > 0) { i = end - 1; continue; }
-+      if (end === 0) {
-+        const display = content[i + 1] === "$";
-+        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
-+        toggleToken(display ? "math-display" : "math-inline");
-+        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
-+        break;
-+      }
-+    }
-   }
-   return { stack, mathDisplayCrossedNewline, maxDepth };
- }
-@@ -908,7 +918,7 @@
-     absoluteRange: { start: 0, end: content.length },
-     context,
-     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
--  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
-+  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
-   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
-     return {
-       prepared: {
-diff --git a/dist/inline-parser-BT9n_UxF.d.cts b/dist/inline-parser-BT9n_UxF.d.cts
-index 9e9d2d5adf0e439b18662fcd922ab55ffa935482..e09bf471cc4a0f6ba298a82aa6eef68b889446e0 100644
---- a/dist/inline-parser-BT9n_UxF.d.cts
-+++ b/dist/inline-parser-BT9n_UxF.d.cts
-@@ -14,6 +14,7 @@
- }
- type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
- interface InlineExtension {
-+    isLiteralLinkLabel?: (label: string, href: string) => boolean;
-     name: string;
-     lezer: MarkdownConfig;
-     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
-diff --git a/dist/inline-parser-C8u7l0fn.d.ts b/dist/inline-parser-C8u7l0fn.d.ts
-index 7e4539c66fec5b4ad5601832bb380287c4b1fd1e..71b417734c891dab674b38e0a61eb867cfcbab9f 100644
---- a/dist/inline-parser-C8u7l0fn.d.ts
-+++ b/dist/inline-parser-C8u7l0fn.d.ts
-@@ -14,6 +14,7 @@
- }
- type LinkReferenceMap = Map<string, LinkReferenceDefinition> | Record<string, LinkReferenceDefinition>;
- interface InlineExtension {
-+    isLiteralLinkLabel?: (label: string, href: string) => boolean;
-     name: string;
-     lezer: MarkdownConfig;
-     toInline: (element: MarkdownElement, text: string, convertChildren: (children?: readonly MarkdownElement[], from?: number, to?: number) => InlineNode[]) => InlineNode | InlineNode[] | null | undefined;
 diff --git a/dist/math-scopes.cjs b/dist/math-scopes.cjs
 new file mode 100644
 index 0000000000000000000000000000000000000000..83b3a93f55a417dbbfd3ab20cbc279a2bb1c0527
@@ -752,3 +689,150 @@ index 0000000000000000000000000000000000000000..83b3a93f55a417dbbfd3ab20cbc279a2
 +}
 +
 +module.exports = { collect, span };
+diff --git a/dist/streaming/inline-streaming.cjs b/dist/streaming/inline-streaming.cjs
+index ccc9ccc82b1941bfded7596b0411c0394b9bdcd1..1d1fbe1895f7da030e7d2febb39f9244fbe97aa6 100644
+--- a/dist/streaming/inline-streaming.cjs
++++ b/dist/streaming/inline-streaming.cjs
+@@ -1,4 +1,5 @@
+ "use strict";
++var mathScopes = require("../math-scopes.cjs");
+ var __defProp = Object.defineProperty;
+ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
+ var __getOwnPropNames = Object.getOwnPropertyNames;
+@@ -325,10 +326,10 @@ function planRegexLookahead(regexAppend, request, priorOps) {
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -391,12 +392,10 @@ function planInlineFormat(request, anticipation, enableMath) {
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
+     stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-    return !/\d/.test(next);
+   };
+   for (let i = 0; i < scanEnd; i += 1) {
+     let code = content.charCodeAt(i);
+@@ -404,6 +403,7 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+       mathDisplayOpen && (mathDisplayCrossedNewline = !0);
+       continue;
+     }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
+     if (code === 96) {
+       toggleToken("code");
+       continue;
+@@ -416,7 +416,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -937,7 +947,7 @@ function prepareInlineStreamingLookahead(content, options) {
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {
+diff --git a/dist/streaming/inline-streaming.mjs b/dist/streaming/inline-streaming.mjs
+index a335ef099113caa3c3aeb8c131196cd6e47448b0..3038b8eb0bad26682eafa2f456aefedb6e6a6c89 100644
+--- a/dist/streaming/inline-streaming.mjs
++++ b/dist/streaming/inline-streaming.mjs
+@@ -1,3 +1,4 @@
++import mathScopes from "../math-scopes.cjs";
+ // src/streaming/math-tail-shadow.ts
+ function analyzeMathTailShadowReport(input) {
+   let raw = input.raw, mode = input.surface === "math-block" ? "display" : "inline", family = classifyMathFamily(raw, input.surface, input.notes), unsupportedReason = resolveUnsupportedReason(input.notes, input.downgradeReason, family), liveCandidateId = input.candidateId ?? (input.decision === "repair" ? "repair-candidate" : "raw-fallback"), candidates = buildCandidates(raw, family, input, liveCandidateId), preferredCandidate = candidates.find((entry) => entry.accepted) ?? candidates[candidates.length - 1];
+@@ -296,10 +297,10 @@ function planRegexLookahead(regexAppend, request, priorOps) {
+     debugNotes: ["regex anticipation match"]
+   };
+ }
+-function planInlineFormat(request, anticipation, enableMath) {
++function planInlineFormat(request, anticipation, enableMath, inlineParser) {
+   if (request.raw.length > request.budgets.maxScanChars)
+     return request.context.provisional ? budgetFallback("inline-format", "budget-chars") : { surface: "inline-format", decision: "accept-as-is", safety: "safe", ops: [], debugNotes: ["content already complete"] };
+-  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
++  let budget = new LookaheadBudget(request.budgets), scan = scanInlineTokens(request.raw, enableMath, request.budgets.maxScanChars, inlineParser), hasIncompleteFormatting = scan.stack.some((token) => token === "code" || token === "strike" || token === "strong" || token === "em"), hasIncompleteMathInline = scan.stack.includes("math-inline"), hasIncompleteMathDisplay = scan.stack.includes("math-display"), hasIncompleteMath = hasIncompleteMathInline || hasIncompleteMathDisplay;
+   if (enableMath && hasIncompleteMath) {
+     if (hasIncompleteMathInline && !anticipation.mathInline)
+       return {
+@@ -362,12 +363,10 @@ function planInlineFormat(request, anticipation, enableMath) {
+     debugNotes: scan.stack.slice().reverse()
+   };
+ }
+-function scanInlineTokens(content, enableMath, maxScanChars) {
++function scanInlineTokens(content, enableMath, maxScanChars, inlineParser) {
++  const scopes = enableMath ? inlineParser?.getMathScopes(content) : null;
+   let stack = [], mathDisplayOpen = !1, mathDisplayCrossedNewline = !1, maxDepth = 0, scanEnd = Math.min(content.length, Math.max(0, maxScanChars)), toggleToken = (token) => {
+     stack[stack.length - 1] === token ? stack.pop() : (stack.push(token), maxDepth = Math.max(maxDepth, stack.length));
+-  }, shouldOpenInlineMath = (index) => {
+-    let next = index + 1 < scanEnd ? content[index + 1] ?? "" : "";
+-    return !/\d/.test(next);
+   };
+   for (let i = 0; i < scanEnd; i += 1) {
+     let code = content.charCodeAt(i);
+@@ -375,6 +374,7 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+       mathDisplayOpen && (mathDisplayCrossedNewline = !0);
+       continue;
+     }
++    if (stack[stack.length - 1] === "code" && code !== 96) continue;
+     if (code === 96) {
+       toggleToken("code");
+       continue;
+@@ -387,7 +387,17 @@ function scanInlineTokens(content, enableMath, maxScanChars) {
+       i + 1 < scanEnd && content.charCodeAt(i + 1) === 42 ? (toggleToken("strong"), i += 1) : toggleToken("em");
+       continue;
+     }
+-    enableMath && code === 36 && (i + 1 < scanEnd && content.charCodeAt(i + 1) === 36 ? (toggleToken("math-display"), mathDisplayOpen ? (mathDisplayOpen = !1, mathDisplayCrossedNewline = !1) : (mathDisplayOpen = !0, mathDisplayCrossedNewline = !1), i += 1) : (stack.includes("math-inline") || shouldOpenInlineMath(i)) && toggleToken("math-inline"));
++    if (enableMath && code === 36) {
++      const end = mathScopes.span(content, i, scanEnd, scopes, inlineParser ? inlineParser.mathOptions?.singleDollar === "currency-safe" : true);
++      if (end > 0) { i = end - 1; continue; }
++      if (end === 0) {
++        const display = content[i + 1] === "$";
++        if (!display && /[0-9]/.test(content[i + 1] || "")) continue;
++        toggleToken(display ? "math-display" : "math-inline");
++        if (display) mathDisplayCrossedNewline = /[\r\n]/.test(content.slice(i));
++        break;
++      }
++    }
+   }
+   return { stack, mathDisplayCrossedNewline, maxDepth };
+ }
+@@ -908,7 +918,7 @@ function prepareInlineStreamingLookahead(content, options) {
+     absoluteRange: { start: 0, end: content.length },
+     context,
+     budgets: { ...DEFAULT_LOOKAHEAD_BUDGETS }
+-  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath);
++  }, traces = [], formatPlan = planInlineFormat(request, anticipation, enableMath, options?.inlineParser);
+   if (traces.push(traceFromFormatPlan(formatPlan, request.raw, context.containerSignature)), formatPlan.decision === "raw")
+     return {
+       prepared: {

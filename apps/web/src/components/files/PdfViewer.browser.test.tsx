@@ -304,14 +304,22 @@ it("keeps the point under a pinch in place when the parent stores each view chan
     ]),
   );
   // Like BrowserDocumentFrame: the parent re-renders the viewer on every view change.
-  function Host() {
+  function Host(props: { readonly revision: number }) {
     const [view, setView] = useState<PdfViewState>({ page: 0, offset: 0, zoom: null, left: 0 });
-    return <PdfViewer src={url} title="Host PDF" initialView={view} onViewChange={setView} />;
+    return (
+      <PdfViewer
+        key={props.revision}
+        src={url}
+        title="Host PDF"
+        initialView={view}
+        onViewChange={setView}
+      />
+    );
   }
   try {
     const container = document.createElement("div");
     container.style.cssText = "display:flex;width:500px;height:600px";
-    await using screen = await render(<Host />, { container });
+    await using screen = await render(<Host revision={0} />, { container });
     await expect.element(screen.getByText("1 / 2 pages"), { timeout: 10_000 }).toBeVisible();
     const region = screen.container.querySelector<HTMLElement>('[role="region"]')!;
     const canvas = () => region.querySelector<HTMLCanvasElement>('canvas[aria-label="Page 1"]')!;
@@ -344,6 +352,21 @@ it("keeps the point under a pinch in place when the parent stores each view chan
     }
 
     expect(Math.abs(pointY() - y)).toBeLessThan(3);
+    await userEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
+    const zoomControl = screen.container.querySelector<HTMLButtonElement>(
+      '[aria-label="Fit width"]',
+    );
+    if (!zoomControl) throw new Error("PDF zoom control is missing.");
+    const zoomLabel = zoomControl.textContent;
+
+    await screen.rerender(<Host revision={1} />);
+    await expect.element(screen.getByText("2 / 2 pages")).toBeVisible();
+    const restoredZoomControl = screen.container.querySelector<HTMLButtonElement>(
+      '[aria-label="Fit width"]',
+    );
+    if (!restoredZoomControl) throw new Error("PDF zoom control is missing after remount.");
+    expect(restoredZoomControl.textContent).toBe(zoomLabel);
   } finally {
     URL.revokeObjectURL(url);
   }

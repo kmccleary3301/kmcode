@@ -2,16 +2,19 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { deflateSync } from "node:zlib";
 import type * as NodeWorkerThreads from "node:worker_threads";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
+import { OrchestrationV2ContextHandoffJson } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { vi } from "vite-plus/test";
 
@@ -20,7 +23,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
-
+import { installKmLegacySchemaFixture } from "./testkit/KmLegacySchema.ts";
 const workerData = vi.hoisted((): Array<unknown> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -77,6 +80,149 @@ it.effect("upgrades an existing database on a read-write worker connection", () 
       allowExtension: false,
       prepareCacheSize: 200,
     });
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
+  );
+});
+
+const sqliteSchema = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<{
+    readonly type: string;
+    readonly name: string;
+    readonly tbl_name: string;
+    readonly sql: string | null;
+  }>`
+    SELECT type, name, tbl_name, sql
+    FROM sqlite_schema
+    WHERE name NOT LIKE 'sqlite_%' AND type IN ('table', 'index')
+    ORDER BY type, name
+  `;
+});
+
+it.effect("opens and reconciles a KM legacy database before upstream migrations", () => {
+  const tempDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-sqlite-km-reconcile-"));
+  const dbPath = NodePath.join(tempDir, "state.sqlite");
+
+  return Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 59 });
+      yield* installKmLegacySchemaFixture();
+
+      const packedIds = `deflate-v1:${deflateSync(
+        Buffer.from(
+          JSON.stringify({ itemIds: ["turn-item-packed"], omittedItemIds: ["turn-item-omitted"] }),
+        ),
+      ).toString("base64")}`;
+      const handoff = {
+        id: "handoff-legacy",
+        threadId: "thread-legacy",
+        targetRunId: "run-legacy",
+        fromProviderThreadIds: ["provider-thread-source"],
+        toProviderThreadId: "provider-thread-target",
+        coveredRunOrdinals: { from: 1, to: 1 },
+        strategy: "manual_context",
+        status: "ready",
+        summaryMessageId: null,
+        summaryText: "legacy handoff",
+        delivery: {
+          nativeThreadId: "native-thread",
+          status: "injected",
+          itemIds: [],
+          coverageIdsCompressed: packedIds,
+        },
+        createdByProviderInstanceId: null,
+        createdAt: "2026-12-01T00:00:00.000Z",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+      };
+      yield* sql`
+        INSERT INTO orchestration_v2_projection_context_handoffs (
+          context_handoff_id, thread_id, target_run_id, to_provider_thread_id, strategy,
+          status, updated_at, payload_json
+        )
+        VALUES (
+          'handoff-legacy', 'thread-legacy', 'run-legacy', 'provider-thread-target',
+          'manual_context', 'ready', '2026-12-01T00:00:00.000Z', ${JSON.stringify(handoff)}
+        )
+      `;
+      yield* sql`
+        INSERT INTO orchestration_v2_effect_outbox (
+          effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count,
+          available_at, created_at, updated_at, last_error
+        )
+        VALUES (
+          'effect-legacy-cancelled', 'command-legacy', 'thread-legacy', 'handoff-delivery',
+          '{}', 'cancelled', 0, '2026-12-01T00:00:00.000Z',
+          '2026-12-01T00:00:00.000Z', '2026-12-01T00:00:00.000Z', 'operator cancelled delivery'
+        )
+      `;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
+
+    yield* Effect.void.pipe(
+      Effect.provide(
+        SqlitePersistence.layerFromPath(dbPath).pipe(Layer.provide(NodeServices.layer)),
+      ),
+    );
+
+    const freshSchema = yield* Effect.gen(function* () {
+      yield* runMigrations();
+      return yield* sqliteSchema;
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));
+
+    yield* Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      assert.deepStrictEqual(yield* sqliteSchema, freshSchema);
+      const [handoff] = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_context_handoffs
+        WHERE context_handoff_id = 'handoff-legacy'
+      `;
+      assert.isDefined(handoff);
+      const decoded = Schema.decodeUnknownSync(
+        Schema.fromJsonString(OrchestrationV2ContextHandoffJson),
+      )(handoff.payload_json);
+      assert.deepStrictEqual(decoded.delivery?.itemIds, ["turn-item-packed"]);
+      assert.deepStrictEqual(decoded.delivery?.omittedItemIds, ["turn-item-omitted"]);
+      assert.isNull(
+        (yield* sql`
+          SELECT json_extract(payload_json, '$.delivery.coverageIdsCompressed') AS compressed
+          FROM orchestration_v2_projection_context_handoffs
+          WHERE context_handoff_id = 'handoff-legacy'
+        `)[0]?.compressed,
+      );
+
+      const [outbox] = yield* sql<{
+        readonly status: string;
+        readonly last_error: string | null;
+      }>`
+        SELECT status, last_error
+        FROM orchestration_v2_effect_outbox
+        WHERE effect_id = 'effect-legacy-cancelled'
+      `;
+      assert.deepStrictEqual(outbox, {
+        status: "failed",
+        last_error: "operator cancelled delivery",
+      });
+      assert.equal(
+        (yield* sql`
+            SELECT COUNT(*) AS count FROM orchestration_v2_effect_outbox WHERE status = 'cancelled'
+          `)[0]?.count,
+        0,
+      );
+      assert.equal(
+        (yield* sql<{ readonly integrity_check: string }>`PRAGMA integrity_check`)[0]
+          ?.integrity_check,
+        "ok",
+      );
+      assert.deepStrictEqual(
+        yield* sql`
+          SELECT name FROM sqlite_schema
+          WHERE type = 'index' AND name = 'orchestration_v2_effect_outbox_thread_status_idx'
+        `,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: dbPath })));
   }).pipe(
     Effect.ensuring(Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true }))),
   );

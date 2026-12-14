@@ -34,6 +34,8 @@ import { fakePullRequestProvider } from "@t3tools/source-control-testing/fakeSou
 import {
   PullRequestProviderError,
   type ProviderChangeRequest,
+  type ProviderChangeRequestTrace,
+  type ProviderTraceBaseline,
   type PullRequestProviderApi,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import * as PullRequestProviderRegistry from "./PullRequestProviderRegistry.ts";
@@ -4096,4 +4098,156 @@ it.effect(
       assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
       assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
+);
+
+it.effect("uses cached base-branch medians for workflow jobs and steps", () =>
+  Effect.gen(function* () {
+    let traceReads = 0;
+    let baselineReads = 0;
+    const snapshot = {
+      headSha: "abc123",
+      baseBranch: "main",
+      spans: [
+        {
+          id: "workflow:1",
+          parentId: null,
+          kind: "workflow",
+          name: "CI",
+          workflowId: "workflow-1",
+          workflowName: "CI",
+          status: "success",
+          startedAt: "2026-12-01T10:00:00Z",
+          completedAt: "2026-12-01T10:00:20Z",
+          url: null,
+        },
+        {
+          id: "job:1",
+          parentId: "workflow:1",
+          kind: "job",
+          name: "Build",
+          workflowId: "workflow-1",
+          workflowName: "CI",
+          status: "success",
+          startedAt: "2026-12-01T10:00:00Z",
+          completedAt: "2026-12-01T10:00:20Z",
+          url: null,
+        },
+        {
+          id: "step:1",
+          parentId: "job:1",
+          kind: "step",
+          name: "Compile",
+          workflowId: "workflow-1",
+          workflowName: "CI",
+          status: "success",
+          startedAt: "2026-12-01T10:00:01Z",
+          completedAt: "2026-12-01T10:00:19Z",
+          url: null,
+        },
+      ],
+    } satisfies ProviderChangeRequestTrace;
+    const samples = [
+      { job: 10_000, step: 5_000 },
+      { job: 20_000, step: 10_000 },
+      { job: 30_000, step: 15_000 },
+      { job: 40_000, step: 20_000 },
+      { job: 50_000, step: 25_000 },
+    ] as const;
+    const baseline = {
+      runs: samples.map(({ job, step }) => ({
+        jobs: [
+          {
+            name: "Build",
+            durationMs: job,
+            steps: [{ name: "Compile", durationMs: step }],
+          },
+        ],
+      })),
+    } satisfies ProviderTraceBaseline;
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      getChangeRequestTrace: () =>
+        Effect.sync(() => {
+          traceReads += 1;
+          return snapshot;
+        }),
+      getChangeRequestTraceBaseline: () =>
+        Effect.sync(() => {
+          baselineReads += 1;
+          return baseline;
+        }),
+    });
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/w", repository: "acme/web" })],
+      providers: [provider],
+    });
+    const reference = { projectId: ProjectId.make("p1"), repository: "acme/web", number: 1 };
+
+    const first = yield* service.trace(reference);
+    assert.strictEqual(first.spans.find(({ id }) => id === "job:1")?.baselineDurationMs, 30_000);
+    assert.strictEqual(first.spans.find(({ id }) => id === "step:1")?.baselineDurationMs, 15_000);
+
+    yield* TestClock.adjust("16 seconds");
+    yield* service.trace(reference);
+
+    assert.strictEqual(traceReads, 2);
+    assert.strictEqual(baselineReads, 1);
+  }),
+);
+
+it.effect("builds a one-level trace from checks on hosts without workflow timing", () =>
+  Effect.gen(function* () {
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("gitlab"), {
+      getChangeRequest: () =>
+        Effect.succeed({
+          ...hostedChangeRequest("checks"),
+          checks: [
+            {
+              name: "Lint",
+              status: "failure",
+              description: "Lint failed",
+              url: "https://gitlab.com/acme/web/pipelines/7",
+              startedAt: "2026-12-01T10:00:00Z",
+              completedAt: "2026-12-01T10:00:08Z",
+            },
+          ],
+        }),
+    });
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "gitlab",
+          workspaceRoot: "/w",
+          repository: "acme/web",
+          provider: "gitlab",
+        }),
+      ],
+      providers: [provider],
+    });
+
+    const trace = yield* service.trace({
+      projectId: ProjectId.make("p1"),
+      repository: "acme/web",
+      number: 1,
+    });
+
+    assert.deepStrictEqual(trace, {
+      headSha: null,
+      spans: [
+        {
+          id: "check:0:Lint",
+          parentId: null,
+          kind: "check",
+          name: "Lint",
+          workflowId: null,
+          workflowName: null,
+          status: "failure",
+          startedAt: "2026-12-01T10:00:00Z",
+          completedAt: "2026-12-01T10:00:08Z",
+          url: "https://gitlab.com/acme/web/pipelines/7",
+          baselineDurationMs: null,
+        },
+      ],
+    });
+  }),
 );

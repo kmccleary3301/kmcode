@@ -30,6 +30,8 @@ import {
   type PullRequestDetail,
   type PullRequestPreview,
   type PullRequestChecks,
+  type PullRequestTrace,
+  type PullRequestTraceSpan,
   type PullRequestDiffFileContentsInput,
   type PullRequestDiffFileContentsResult,
   type PullRequestDiffStat,
@@ -104,6 +106,7 @@ import {
   type ProviderListCursor,
   type ProviderChangeRequestSummary,
   type ProviderChangeRequestWatchFingerprint,
+  ProviderTraceBaseline,
   type PullRequestProviderApi,
   PullRequestProviderError,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -260,6 +263,7 @@ export class PullRequestService extends Context.Service<
     readonly checks: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestChecks | null, PullRequestError>;
+    readonly trace: (input: PullRequestRef) => Effect.Effect<PullRequestTrace, PullRequestError>;
     readonly watchFingerprint: (
       input: PullRequestRef,
     ) => Effect.Effect<ProviderChangeRequestWatchFingerprint | null, PullRequestError>;
@@ -653,6 +657,17 @@ function withRateLimitBackoff(
       ? {}
       : {
           getChangeRequestSummary: wrap("getChangeRequestSummary", api.getChangeRequestSummary),
+        }),
+    ...(api.getChangeRequestTrace === undefined
+      ? {}
+      : { getChangeRequestTrace: wrap("getChangeRequestTrace", api.getChangeRequestTrace) }),
+    ...(api.getChangeRequestTraceBaseline === undefined
+      ? {}
+      : {
+          getChangeRequestTraceBaseline: wrap(
+            "getChangeRequestTraceBaseline",
+            api.getChangeRequestTraceBaseline,
+          ),
         }),
     ...(api.getChangeRequestStack === undefined
       ? {}
@@ -3638,6 +3653,7 @@ export const make = Effect.gen(function* () {
   });
   const summaryCodec = Schema.fromJsonString(PullRequestSummary);
   const stackCodec = Schema.fromJsonString(Schema.NullOr(PullRequestStack));
+  const traceBaselineCodec = Schema.fromJsonString(ProviderTraceBaseline);
 
   const summary: PullRequestService["Service"]["summary"] = (input, options) => {
     const key = refCacheKey(input);
@@ -3807,6 +3823,140 @@ export const make = Effect.gen(function* () {
                     clock.currentTimeMillisUnsafe(),
                 ),
               ),
+    },
+  );
+
+  const traceCache = yield* Cache.makeWith(
+    (key: string) => {
+      const input = refOfCacheKey(key);
+      return requireProject(input).pipe(
+        Effect.flatMap((project) => {
+          const providerInput = {
+            cwd: project.project.workspaceRoot,
+            repository: project.repository,
+            host: project.host,
+            number: input.number,
+          };
+          if (project.api.getChangeRequestTrace === undefined) {
+            return project.api.getChangeRequest(providerInput).pipe(
+              Effect.mapError(toPullRequestError("trace")),
+              Effect.map((detail): PullRequestTrace => ({
+                headSha: detail.headSha ?? null,
+                spans: detail.checks.map((check, index) => ({
+                  id: `check:${index}:${check.name}`,
+                  parentId: null,
+                  kind: "check",
+                  name: check.name,
+                  workflowId: null,
+                  workflowName: null,
+                  status: check.status,
+                  startedAt: check.startedAt ?? null,
+                  completedAt: check.completedAt ?? null,
+                  url: check.url,
+                  baselineDurationMs: null,
+                })),
+              })),
+            );
+          }
+          return project.api.getChangeRequestTrace(providerInput).pipe(
+            Effect.mapError(toPullRequestError("trace")),
+            Effect.flatMap((snapshot) =>
+              Effect.gen(function* () {
+                const baselineReader = project.api.getChangeRequestTraceBaseline;
+                const baseBranch = snapshot.baseBranch;
+                const workflowIds = [
+                  ...new Set(
+                    snapshot.spans.flatMap((span) =>
+                      span.kind === "workflow" && span.workflowId !== null ? [span.workflowId] : [],
+                    ),
+                  ),
+                ];
+                const baselineRows: ReadonlyArray<{
+                  readonly workflowId: string;
+                  readonly baseline: ProviderTraceBaseline;
+                }> =
+                  baselineReader === undefined || baseBranch === null
+                    ? []
+                    : yield* Effect.forEach(
+                        workflowIds,
+                        (workflowId) =>
+                          persistedRead(
+                            input,
+                            `trace-baseline:${workflowId}:${baseBranch}`,
+                            traceBaselineCodec,
+                            baselineReader({
+                              cwd: project.project.workspaceRoot,
+                              repository: project.repository,
+                              host: project.host,
+                              workflowId,
+                              baseBranch,
+                            }).pipe(Effect.mapError(toPullRequestError("traceBaseline"))),
+                          ).pipe(Effect.map((baseline) => ({ workflowId, baseline }))),
+                        { concurrency: 3 },
+                      );
+                const mediansByWorkflow = new Map<string, Map<string, number>>();
+                for (const { workflowId, baseline } of baselineRows) {
+                  const samples = new Map<string, number[]>();
+                  const append = (key: string, durationMs: number) => {
+                    const values = samples.get(key);
+                    if (values === undefined) samples.set(key, [durationMs]);
+                    else values.push(durationMs);
+                  };
+                  for (const run of baseline.runs) {
+                    for (const job of run.jobs) {
+                      append(`job\u0000${job.name}`, job.durationMs);
+                      for (const step of job.steps) {
+                        append(`step\u0000${job.name}\u0000${step.name}`, step.durationMs);
+                      }
+                    }
+                  }
+                  const medians = new Map<string, number>();
+                  for (const [key, values] of samples) {
+                    const sorted = values.toSorted((left, right) => left - right);
+                    const middle = Math.floor(sorted.length / 2);
+                    // Odd counts take the middle sample; even counts average the two middle ones.
+                    const lower = sorted.length % 2 === 0 ? sorted[middle - 1] : undefined;
+                    const upper = sorted[middle];
+                    if (upper !== undefined) {
+                      medians.set(
+                        key,
+                        lower === undefined ? upper : Math.round((lower + upper) / 2),
+                      );
+                    }
+                  }
+                  mediansByWorkflow.set(workflowId, medians);
+                }
+                const spansById = new Map(snapshot.spans.map((span) => [span.id, span]));
+                return {
+                  headSha: snapshot.headSha,
+                  spans: snapshot.spans.map((span): PullRequestTraceSpan => {
+                    const parent =
+                      span.parentId === null ? undefined : spansById.get(span.parentId);
+                    const durationKey =
+                      span.kind === "job"
+                        ? `job\u0000${span.name}`
+                        : span.kind === "step" && parent !== undefined
+                          ? `step\u0000${parent.name}\u0000${span.name}`
+                          : null;
+                    const baseline =
+                      span.workflowId === null || durationKey === null
+                        ? undefined
+                        : mediansByWorkflow.get(span.workflowId)?.get(durationKey);
+                    return {
+                      ...span,
+                      baselineDurationMs: baseline ?? null,
+                    };
+                  }),
+                };
+              }),
+            ),
+          );
+        }),
+      );
+    },
+    {
+      capacity: DETAIL_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? CHECKS_CACHE_TTL : Duration.zero),
     },
   );
 
@@ -4365,6 +4515,7 @@ export const make = Effect.gen(function* () {
       readonly inputRef?: PullRequestRef;
     },
   ) {
+    yield* Cache.invalidate(traceCache, refCacheKey(ref));
     const project = options?.project;
     const repositoryKey = project?.repositoryKey ?? null;
     const canonicalRepo = repositoryKey === null ? null : splitRepositoryKey(repositoryKey);
@@ -4510,6 +4661,7 @@ export const make = Effect.gen(function* () {
       );
       return;
     }
+    yield* Cache.invalidateAll(traceCache);
     yield* forgetProviderReads();
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
@@ -4536,6 +4688,7 @@ export const make = Effect.gen(function* () {
     // Everything the provider holds, not just the project's repository: a turn can touch a
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
+    yield* Cache.invalidateAll(traceCache);
     yield* forgetProviderReads();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
@@ -4649,8 +4802,10 @@ export const make = Effect.gen(function* () {
     (input) =>
       Effect.gen(function* () {
         const { project, ref } = yield* resolveCanonicalRef(input);
+        yield* Cache.invalidate(traceCache, refCacheKey(ref));
         yield* invalidateRefCache(ref).pipe(
           Effect.andThen(method(input)),
+          Effect.ensuring(Cache.invalidate(traceCache, refCacheKey(ref))),
           Effect.onExit((exit) =>
             mayHaveWritten(exit)
               ? invalidateRefAndEmit(ref, "mutation", {
@@ -4782,10 +4937,12 @@ export const make = Effect.gen(function* () {
     "PullRequestService.runActionAndInvalidate",
   )(function* (input) {
     const { project, ref } = yield* resolveCanonicalRef(input);
+    yield* Cache.invalidate(traceCache, refCacheKey(ref));
     yield* invalidateRefCache(ref);
     // A refusal (e.g. a merge conflict) means readers hold stale state, so refresh them too.
     const { repository, summary } = yield* runAction(input).pipe(
       Effect.ensuring(invalidateRefCache(ref)),
+      Effect.ensuring(Cache.invalidate(traceCache, refCacheKey(ref))),
       Effect.tapError(() =>
         invalidateRefAndEmit(ref, "mutation", {
           bumpListings: true,
@@ -4979,6 +5136,7 @@ export const make = Effect.gen(function* () {
     refreshAfterTurn,
     detail: credentialCached(detail),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    trace: credentialCached((input) => Cache.get(traceCache, refCacheKey(input))),
     watchFingerprint: credentialCached((input) =>
       Cache.get(watchFingerprintCache, refCacheKey(input)),
     ),

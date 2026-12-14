@@ -104,6 +104,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  ProviderNativeSessionError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -226,6 +227,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as NativeSessionCoordinator from "./provider/NativeSessionCoordinator.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2182,6 +2184,7 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const nativeSessionCoordinator = yield* NativeSessionCoordinator.NativeSessionCoordinator;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -2205,6 +2208,20 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const enqueueNativeSessionCommand = <A>(
+        effect: Effect.Effect<A, ProviderNativeSessionError>,
+      ) =>
+        startup.enqueueCommand(effect).pipe(
+          Effect.catchTags({
+            ServerRuntimeStartupError: () =>
+              Effect.fail(
+                new ProviderNativeSessionError({
+                  code: "native",
+                  message: "The server could not finish starting, so the session was left unchanged.",
+                }),
+              ),
+          }),
+        );
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
@@ -3308,6 +3325,38 @@ export const layerWsRpc = (
             workspaceSnapshotsOnDemand: false,
             deferOpenDiscovery: false,
           }),
+        [WS_METHODS.serverListNativeSessions]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.list(input)),
+          ),
+        [WS_METHODS.serverOpenNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.open(input))),
+          ),
+        [WS_METHODS.serverRenameNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.rename(input))),
+          ),
+        [WS_METHODS.serverForkNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.fork(input))),
+          ),
+        [WS_METHODS.serverStopNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.stop(input))),
+          ),
+        [WS_METHODS.serverArchiveNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.archive(input))),
+          ),
+        [WS_METHODS.providerModelRoles]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.modelRoles(input)),
+          ),
+        [WS_METHODS.providerSetModelRole]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.setModelRole(input)),
+          ),
         [WS_METHODS.serverSearchAcpRegistry]: (input) =>
           acpRegistryCatalog
             .search(input)

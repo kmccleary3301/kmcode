@@ -113,7 +113,11 @@ const SCREENCAST_ACK_INTERVAL_MS = 33;
 const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
-const SCREENCAST_MOTION_QUALITY = 50;
+const SCREENCAST_MOTION_QUALITY = 75;
+const SCREENCAST_MOTION_SCALE = 0.75;
+// Lossless stills keep text, thin lines, and dark-mode charts crisp after frames settle.
+const LOSSLESS_STILL_MAX_AREA = 1_600_000;
+const CURSOR_POLL_INTERVAL_MS = 80;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
@@ -182,6 +186,26 @@ const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
   const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
   return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
 }`;
+const CURSOR_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (!element) return "default";
+  const cursor = getComputedStyle(element).cursor;
+  if (cursor && cursor !== "auto") return cursor;
+  if (element.closest("a[href], button, summary, [role='button'], [role='link']")) {
+    return "pointer";
+  }
+  if (element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
+    const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+    if (element.tagName !== "INPUT" || !nonText.includes(element.type)) return "text";
+  }
+  return "default";
+}`;
+
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -342,6 +366,7 @@ export type ServerBrowserViewerOutput =
       readonly editable: boolean;
     }
   | { readonly _tag: "clipboard"; readonly text: string }
+  | { readonly _tag: "cursor"; readonly cursor: string }
   | {
       readonly _tag: "pointer";
       readonly phase: "move" | "click";
@@ -397,6 +422,8 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly width?: number;
+      readonly height?: number;
       readonly paused?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
@@ -442,8 +469,11 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  readonly scheduleStill: () => void;
   paused: boolean;
   scrolledAt: number;
+  cursor: string;
+  cursorCheckedAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3471,6 +3501,8 @@ const make = Effect.gen(function* () {
         .catch(constVoid);
     }
     viewer.pressedButtons.clear();
+    viewer.cursor = "default";
+    viewer.cursorCheckedAt = 0;
     const press = viewer.selectPress;
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
@@ -3575,6 +3607,25 @@ const make = Effect.gen(function* () {
           if (action === "down")
             viewer.pressedButtons.set(button, { x: num(message.x), y: num(message.y) });
           else if (action === "up") viewer.pressedButtons.delete(button);
+        } else if (type === "mouseMoved" && num(message.buttons) === 0) {
+          const now = Date.now();
+          if (now - viewer.cursorCheckedAt >= CURSOR_POLL_INTERVAL_MS) {
+            viewer.cursorCheckedAt = now;
+            const x = num(message.x);
+            const y = num(message.y);
+            const result = await session
+              .send("Runtime.evaluate", {
+                expression: `(${CURSOR_AT_POINT_SCRIPT})(${x}, ${y})`,
+                returnByValue: true,
+              })
+              .catch(() => null);
+            const nextCursor =
+              typeof result?.result.value === "string" ? result.result.value : "default";
+            if (nextCursor !== viewer.cursor) {
+              viewer.cursor = nextCursor;
+              viewer.push({ _tag: "cursor", cursor: nextCursor });
+            }
+          }
         }
         const press = left && action === "up" ? viewer.selectPress : null;
         if (press) {
@@ -3658,6 +3709,7 @@ const make = Effect.gen(function* () {
         await tab.page.setViewportSize({ width, height });
         await applyZoom(tab);
         await broadcastViewport(tab);
+        for (const attachedViewer of tab.viewers) attachedViewer.scheduleStill();
         return;
       }
       case "viewport": {
@@ -3788,6 +3840,10 @@ const make = Effect.gen(function* () {
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
     let viewerClosed = false;
     let liveFrameGeneration = 0;
+    let needsCrispStill = false;
+    let stillInFlight = false;
+    let hasCrispStill = false;
+    let lastScreencastFrame: Buffer | null = null;
     let maxWidth = Math.max(1, Math.round(input.maxWidth));
     let maxHeight = Math.max(1, Math.round(input.maxHeight));
     const startScreencast = (scale: number) => {
@@ -3824,8 +3880,14 @@ const make = Effect.gen(function* () {
       if (settleTimer !== null) clearTimeout(settleTimer);
       settleTimer = setTimeout(() => {
         settleTimer = null;
-        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped && !needsCrispStill))
+          return;
+        if (stillInFlight) {
+          needsCrispStill = true;
+          return;
+        }
         mayHaveDropped = false;
+        needsCrispStill = false;
         if (motion) {
           motion = false;
           recentFrames.length = 0;
@@ -3835,42 +3897,66 @@ const make = Effect.gen(function* () {
       }, SCREENCAST_SETTLE_MS);
     };
     const pushStill = async (crispRecovery: boolean) => {
+      if (stillInFlight || viewerClosed || streamPaused) return;
+      stillInFlight = true;
+      needsCrispStill = false;
       const requestedGeneration = liveFrameGeneration;
       const requestedStreamGeneration = streamGeneration;
       let captureGeneration = requestedGeneration;
-      const data = await withCaptureLock(tab, () => {
+      try {
+        const data = await withCaptureLock(tab, () => {
+          if (
+            viewerClosed ||
+            streamPaused ||
+            streamGeneration !== requestedStreamGeneration ||
+            (!crispRecovery && liveFrameGeneration !== requestedGeneration)
+          ) {
+            return Promise.resolve(null);
+          }
+          captureGeneration = liveFrameGeneration;
+          const viewport = tab.page.viewportSize();
+          const area = viewport ? viewport.width * viewport.height : 0;
+          const usePng =
+            viewport !== null &&
+            area > 0 &&
+            area <= LOSSLESS_STILL_MAX_AREA &&
+            viewport.width <= maxWidth &&
+            viewport.height <= maxHeight;
+          return ServerBrowserPage.captureViewport(session, {
+            format: usePng ? "png" : "jpeg",
+            ...(usePng ? {} : { quality: Math.max(quality, 95) }),
+            timeoutMs: VIEWER_STILL_TIMEOUT_MS,
+            ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
+          });
+        }).catch(() => null);
         if (
           viewerClosed ||
           streamPaused ||
           streamGeneration !== requestedStreamGeneration ||
-          (!crispRecovery && liveFrameGeneration !== requestedGeneration)
+          !data
         ) {
-          return Promise.resolve(null);
+          return;
         }
-        captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
-          format: "jpeg",
-          quality,
-          timeoutMs: VIEWER_STILL_TIMEOUT_MS,
-          ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
-        });
-      }).catch(() => null);
-      if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
-        return;
-      }
-      if (liveFrameGeneration !== captureGeneration) {
-        if (crispRecovery) {
-          if (settleTimer !== null) {
+        if (liveFrameGeneration !== captureGeneration) {
+          if (crispRecovery) {
             mayHaveDropped = true;
-          } else {
-            void pushStill(true);
+            needsCrispStill = true;
+            if (settleTimer === null) scheduleSettle();
           }
+          return;
         }
-        return;
-      }
-      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
-        mayHaveDropped = true;
-        scheduleSettle();
+        const pushed = pushFrame(Buffer.from(data, "base64"), Effect.void);
+        if (pushed === "dropped") {
+          mayHaveDropped = true;
+          if (!crispRecovery) scheduleSettle();
+        } else {
+          hasCrispStill = !needsCrispStill;
+        }
+      } finally {
+        stillInFlight = false;
+        if (needsCrispStill && settleTimer === null && !viewerClosed && !streamPaused) {
+          scheduleSettle();
+        }
       }
     };
     const viewer: ViewerState = {
@@ -3907,12 +3993,16 @@ const make = Effect.gen(function* () {
           if (dropped._tag === "Failure") return;
           const items = [...dropped.value, next];
           // Without its latest size and control the viewer cannot map input at all.
-          const state = (["control", "viewport"] as const).flatMap(
+          const state = (["control", "viewport", "cursor"] as const).flatMap(
             (tag) => items.findLast((item) => item._tag === tag) ?? [],
           );
           // Everything else is one-time; if it no longer fits, the oldest goes first.
           const rest = items.filter(
-            (item) => item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+            (item) =>
+              item._tag !== "frame" &&
+              item._tag !== "control" &&
+              item._tag !== "viewport" &&
+              item._tag !== "cursor",
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
@@ -3921,6 +4011,9 @@ const make = Effect.gen(function* () {
             if (item._tag === "frame") {
               droppedFrame = true;
               lastFrameData = null;
+              hasCrispStill = false;
+              needsCrispStill = true;
+              lastScreencastFrame = null;
               runFork(item.ack);
             }
           }
@@ -3937,8 +4030,27 @@ const make = Effect.gen(function* () {
         return screencastParams;
       },
       resume: () => startScreencast(screencastScale),
+      scheduleStill: () => {
+        if (viewerClosed || streamPaused) return;
+        hasCrispStill = false;
+        needsCrispStill = true;
+        lastScreencastFrame = null;
+        if (settleTimer !== null) clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          if (viewerClosed || streamPaused) return;
+          if (stillInFlight) {
+            needsCrispStill = true;
+            return;
+          }
+          needsCrispStill = false;
+          void pushStill(true);
+        }, SCREENCAST_SETTLE_MS);
+      },
       paused: streamPaused,
       scrolledAt: 0,
+      cursor: "default",
+      cursorCheckedAt: 0,
       requestedSize: null,
     };
     yield* Effect.acquireRelease(
@@ -3963,6 +4075,26 @@ const make = Effect.gen(function* () {
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
     }
+    if (
+      input.canOperate &&
+      input.width !== undefined &&
+      input.height !== undefined &&
+      input.width >= 100 &&
+      input.height >= 100
+    ) {
+      const width = Math.min(3840, Math.round(input.width));
+      const height = Math.min(2160, Math.round(input.height));
+      viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
+      if (tab.control.controller === viewer.id && tab.setting._tag === "fill" && !tab.desktop) {
+        yield* Effect.promise(() =>
+          (async () => {
+            if (!tab.viewers.has(viewer)) return;
+            await tab.page.setViewportSize({ width, height });
+            await applyZoom(tab);
+          })().catch(constVoid),
+        );
+      }
+    }
     broadcastControl(tab);
     pushFileChooser(tab);
     yield* Effect.addFinalizer(() =>
@@ -3973,15 +4105,37 @@ const make = Effect.gen(function* () {
       }),
     );
     session.on("Page.screencastFrame", (frame) => {
-      if (viewerClosed || streamPaused) {
+      const data = Buffer.from(frame.data, "base64");
+      const ackImmediately = () => {
         void session
           .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
           .catch(constVoid);
+      };
+      if (viewerClosed || streamPaused) {
+        ackImmediately();
+        return;
+      }
+      if (stillInFlight) {
+        if (lastScreencastFrame === null) {
+          lastScreencastFrame = data;
+        } else if (!data.equals(lastScreencastFrame)) {
+          lastScreencastFrame = data;
+          liveFrameGeneration += 1;
+          hasCrispStill = false;
+          needsCrispStill = true;
+          mayHaveDropped = true;
+          if (settleTimer === null) scheduleSettle();
+        }
+        ackImmediately();
+        return;
+      }
+      if (hasCrispStill && lastScreencastFrame !== null && data.equals(lastScreencastFrame)) {
+        ackImmediately();
         return;
       }
       const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
-      const data = Buffer.from(frame.data, "base64");
+      lastScreencastFrame = data;
       const ack = Effect.promise(() =>
         ackTurn().then(() => {
           framesInFlight -= 1;
@@ -3991,6 +4145,8 @@ const make = Effect.gen(function* () {
         }),
       );
       liveFrameGeneration += 1;
+      hasCrispStill = false;
+      needsCrispStill = true;
       // Set before the duplicate return: Chromium may drop the changed frame behind a duplicate.
       if (hadInFlight) mayHaveDropped = true;
       if (isDuplicateFrame(data)) {
@@ -4003,7 +4159,7 @@ const make = Effect.gen(function* () {
       while (recentFrames[0]! < arrivedAt - SCREENCAST_MOTION_WINDOW_MS) recentFrames.shift();
       if (!motion && recentFrames.length >= SCREENCAST_MOTION_FRAMES) {
         motion = true;
-        void startScreencast(0.5);
+        void startScreencast(SCREENCAST_MOTION_SCALE);
       } else if (
         motion &&
         recentFrames.length <= 2 &&
@@ -4041,11 +4197,10 @@ const make = Effect.gen(function* () {
               clearTimeout(settleTimer);
               settleTimer = null;
             }
-            motion = false;
-            mayHaveDropped = false;
-            recentFrames.length = 0;
-            screencastScale = 1;
             lastFrameData = null;
+            hasCrispStill = false;
+            needsCrispStill = false;
+            lastScreencastFrame = null;
             const stopping = viewer.pause();
             const releasing =
               tab.control.controller === viewer.id
@@ -4057,6 +4212,9 @@ const make = Effect.gen(function* () {
             return;
           }
           lastFrameData = null;
+          hasCrispStill = false;
+          needsCrispStill = true;
+          lastScreencastFrame = null;
           const generationBeforeStart = liveFrameGeneration;
           await startScreencast(1);
           if (

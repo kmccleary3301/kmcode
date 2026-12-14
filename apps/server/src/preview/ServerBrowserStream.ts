@@ -34,7 +34,7 @@ import { requestUrl } from "../requestUrl.ts";
 const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
 
-const DEFAULT_QUALITY = 70;
+const DEFAULT_QUALITY = 90;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
@@ -50,6 +50,12 @@ const intValue = (raw: unknown, fallback: number, max: number) => {
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) =>
   intValue(params.get(name), fallback, max);
+const optionalIntParam = (params: URLSearchParams, name: string, min: number, max: number) => {
+  const raw = params.get(name);
+  if (raw === null) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min ? Math.min(Math.round(value), max) : undefined;
+};
 
 type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "frame" }>;
 
@@ -112,6 +118,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+  const initialWidth = optionalIntParam(params, "width", 100, 3840);
+  const initialHeight = optionalIntParam(params, "height", 100, 2160);
   const sessions = yield* SessionStore.SessionStore;
   const stream = Effect.scoped(
     Effect.gen(function* () {
@@ -122,6 +130,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
+          ...(initialWidth !== undefined && initialHeight !== undefined
+            ? { width: initialWidth, height: initialHeight }
+            : {}),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
           ...(paused ? { paused: true } : {}),
         })
@@ -139,7 +150,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }),
         );
       const incoming = NodeHttpServerRequest.toIncomingMessage(request);
-      // JPEGs are already compressed. Disabling deflate also keeps all
+      // JPEGs/PNGs are already compressed. Disabling deflate also keeps all
       // pending writes in the socket buffer we bound below, not a zlib queue.
       delete incoming.headers["sec-websocket-extensions"];
       const transport = incoming.socket;
@@ -235,6 +246,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "control":
             case "clipboard":
             case "download":
+            case "cursor":
             case "fileChooser":
             case "fileChooserClosed":
             case "selectMenu":

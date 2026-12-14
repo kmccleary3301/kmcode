@@ -1276,17 +1276,23 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
       const { browser, tabId } = yield* ready;
       const oversized = makeJpeg(2560, 1600);
       const shrunk = makeJpeg(1280, 800);
-      const context = contexts[0]!;
+      const context = contexts.at(0);
+      if (context === undefined) throw new Error("The test browser context was not created.");
+      yield* Effect.promise(() => context.page.setViewportSize({ width: 2560, height: 1600 }));
       const originalNewCdp = context.newCDPSession.bind(context);
       let viewerCdp: ReturnType<typeof makeSession> | undefined;
       context.newCDPSession = async (target) => {
         const cdp = await originalNewCdp(target);
         viewerCdp = cdp;
-        const baseSend = cdp.send.getMockImplementation()!;
+        const baseSend = cdp.send.getMockImplementation();
+        if (baseSend === undefined) throw new Error("The CDP session send mock is unavailable.");
         cdp.send.mockImplementation(async (method, input) => {
           if (
             method === "Page.captureScreenshot" &&
-            (input as { format?: string })?.format === "jpeg"
+            typeof input === "object" &&
+            input !== null &&
+            "format" in input &&
+            input.format === "jpeg"
           ) {
             return { data: oversized };
           }
@@ -1312,12 +1318,16 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
       if (Option.isSome(frame)) {
         expect(Buffer.from(frame.value.data).equals(Buffer.from(shrunk, "base64"))).toBe(true);
       }
-      expect(viewerCdp).toBeDefined();
-      const captureCall = viewerCdp!.send.mock.calls.find(
+      const captureCdp = viewerCdp;
+      if (captureCdp === undefined) throw new Error("The viewer CDP session was not created.");
+      const captureCall = captureCdp.send.mock.calls.find(
         ([method]) => method === "Page.captureScreenshot",
       );
-      expect(captureCall?.[1]).not.toHaveProperty("clip");
-      expect(viewerCdp!.send).toHaveBeenCalledWith(
+      if (captureCall === undefined) {
+        throw new Error("The viewer screenshot capture was not observed.");
+      }
+      expect(captureCall[1]).not.toHaveProperty("clip");
+      expect(captureCdp.send).toHaveBeenCalledWith(
         "Runtime.callFunctionOn",
         expect.objectContaining({
           arguments: [
@@ -1332,6 +1342,118 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
     }),
   ).pipe(Effect.provide(layer)),
 );
+it.effect("sizes the first viewer still and reports the hovered page cursor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const context = contexts.at(0);
+      if (context === undefined) throw new Error("The test browser context was not created.");
+      const page = context.page;
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, true),
+        width: 540,
+        height: 900,
+      });
+      expect(page.setViewportSize).toHaveBeenCalledWith({ width: 540, height: 900 });
+      const session = context.sessions.at(-1);
+      if (session === undefined) throw new Error("The viewer CDP session was not created.");
+      const still = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(still)).toBe(true);
+      expect(session.send).toHaveBeenCalledWith("Page.captureScreenshot", { format: "png" });
+
+      const send = session.send.getMockImplementation();
+      if (send === undefined) throw new Error("The CDP session has no send implementation.");
+      session.send.mockImplementation(async (method, input) => {
+        if (
+          method === "Runtime.evaluate" &&
+          typeof input === "object" &&
+          input !== null &&
+          "expression" in input &&
+          typeof input.expression === "string" &&
+          input.expression.includes("document.elementFromPoint")
+        ) {
+          return { result: { value: "pointer" } };
+        }
+        return send(method, input);
+      });
+      yield* viewer.input({
+        type: "mouse",
+        action: "move",
+        x: 42,
+        y: 24,
+        button: "none",
+        buttons: 0,
+        clickCount: 0,
+        modifiers: 0,
+      });
+      expect(yield* Queue.takeAll(viewer.output)).toContainEqual({
+        _tag: "cursor",
+        cursor: "pointer",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+it.effect("ignores screencast echoes after a crisp still and resumes on page changes", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
+      const context = contexts.at(0);
+      if (context === undefined) throw new Error("The test browser context was not created.");
+      const session = context.sessions.at(-1);
+      if (session === undefined) throw new Error("The viewer CDP session was not created.");
+      const initial = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(initial)).toBe(true);
+      yield* Queue.clear(viewer.output);
+      session.send.mockClear();
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+      const settledJpeg = Buffer.from("settled-jpeg").toString("base64");
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 1, metadata: {} });
+      const live = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      if (Option.isSome(live)) yield* Effect.forkScoped(live.value.ack);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      const still = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(still)).toBe(true);
+      const screenshotCount = () =>
+        session.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot").length;
+      expect(screenshotCount()).toBe(1);
+      yield* Queue.clear(viewer.output);
+
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 2, metadata: {} });
+      session.emit("Page.screencastFrame", { data: settledJpeg, sessionId: 3, metadata: {} });
+      expect((yield* Queue.takeAll(viewer.output)).filter((item) => item._tag === "frame")).toEqual(
+        [],
+      );
+      expect(screenshotCount()).toBe(1);
+
+      const nextJpeg = Buffer.from("updated-jpeg").toString("base64");
+      session.emit("Page.screencastFrame", { data: nextJpeg, sessionId: 4, metadata: {} });
+      const updated = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      if (Option.isSome(updated)) yield* Effect.forkScoped(updated.value.ack);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(33));
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+      expect(screenshotCount()).toBe(2);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.effect(
   "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
@@ -1339,8 +1461,14 @@ it.effect(
     Effect.scoped(
       Effect.gen(function* () {
         const { browser, tabId } = yield* ready;
-        const viewer = yield* browser.attachViewer(viewerInput(tabId, false));
-        const session = contexts[0]!.sessions.at(-1)!;
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, false),
+          quality: 90,
+        });
+        const context = contexts.at(0);
+        if (context === undefined) throw new Error("The test browser context was not created.");
+        const session = context.sessions.at(-1);
+        if (session === undefined) throw new Error("The viewer CDP session was not created.");
         yield* Stream.fromQueue(viewer.output).pipe(
           Stream.filter((item) => item._tag === "frame"),
           Stream.runHead,
@@ -1364,16 +1492,16 @@ it.effect(
             .map(([, params]) => params);
         expect(screencastCalls()).toContainEqual({
           format: "jpeg",
-          quality: 50,
-          maxWidth: 640,
-          maxHeight: 400,
+          quality: 75,
+          maxWidth: 960,
+          maxHeight: 600,
         });
 
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
         expect(screencastCalls().at(-1)).toEqual({
           format: "jpeg",
-          quality: 70,
+          quality: 90,
           maxWidth: 1280,
           maxHeight: 800,
         });

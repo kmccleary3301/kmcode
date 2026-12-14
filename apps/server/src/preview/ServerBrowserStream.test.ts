@@ -82,99 +82,106 @@ it.effect.each([
   { hasOperateScope: false, interactive: true },
   { hasOperateScope: true, interactive: true },
   { hasOperateScope: true, interactive: false },
-])("streams frames and acks while gating page mutations (%s)", ({ hasOperateScope, interactive }) =>
-  Effect.gen(function* () {
-    const canOperate = hasOperateScope && interactive;
-    const scopes = hasOperateScope
-      ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
-      : [AuthOrchestrationReadScope];
-    const auth = makeAuth(scopes);
-    const inputs: unknown[] = [];
-    const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] = [];
-    const delivered = Promise.withResolvers<void>();
-    const frame = new Uint8Array([255, 216, 255, 217]);
-    const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
-    yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
-    yield* Queue.offerAll(output, [
-      { _tag: "frame", data: frame, ack: Effect.void },
-      { _tag: "frame", data: frame, ack: Effect.void },
-    ]);
-    const browser = ServerBrowser.ServerBrowser.of({
-      clearProfile: () => Effect.void,
-      profileReporter: Effect.succeed(() => Effect.void),
-      openDownload: () => Effect.succeedNone,
-      answerFileChooser: () => Effect.succeed(false),
-      attachViewer: (input) =>
-        Effect.sync(() => {
-          attachments.push(input);
-          return {
-            output,
-            setPaused: () => Effect.void,
-            setFrameCap: () => Effect.void,
-            input: (message) =>
-              Effect.sync(() => {
-                if (inputs.push(message) > mutations.length) delivered.resolve();
-              }),
-          };
-        }),
-    });
-    const services = yield* Layer.build(
-      HttpRouter.serve(
-        routeLayer.pipe(
-          Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-          Layer.provide(platformLayer),
-        ),
-        { disableListenLog: true },
-      ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provide(auth.layer)),
-    );
-    const server = Context.get(services, HttpServer.HttpServer);
-    const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
-    const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
-    const received = Promise.withResolvers<void>();
-    const socket = yield* Effect.acquireRelease(
-      Effect.sync(() => new WebSocket(`${origin}${resource}`)),
-      (socket) => Effect.sync(() => socket.close()),
-    );
-    socket.binaryType = "arraybuffer";
-    const viewports: unknown[] = [];
-    const frames: Uint8Array[] = [];
-    socket.addEventListener("error", () => received.reject(new Error("stream failed")));
-    socket.addEventListener("message", (event) => {
-      if (typeof event.data === "string") {
-        viewports.push(JSON.parse(event.data));
-        return;
-      }
-      const data = new Uint8Array(event.data as ArrayBuffer);
-      // The empty message ahead of the first frame times the link; viewers only ack it.
-      if (data.byteLength === 0) return socket.send(JSON.stringify({ type: "ack" }));
-      frames.push(data);
-      if (frames.length === 2) return received.resolve();
-      for (const message of mutations) socket.send(JSON.stringify(message));
-      socket.send("malformed input");
-      socket.send(JSON.stringify({ type: "ack" }));
-    });
-    // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
-    yield* Effect.promise(() => received.promise);
-    // Input is forked, so a viewer allowed to operate also waits for the last of it.
-    if (canOperate) yield* Effect.promise(() => delivered.promise);
-    expect(frames).toEqual([frame, frame]);
-    expect(viewports).toEqual([
-      { type: "frameCapSupported" },
-      { type: "viewport", width: 1280, height: 800 },
-    ]);
-    expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
-    expect(attachments).toEqual([
-      {
-        threadId: "thread",
-        tabId: "tab",
-        maxWidth: 1280,
-        maxHeight: 800,
-        quality: 70,
-        canOperate,
-      },
-    ]);
-    expect(auth.requests).toEqual([resource]);
-  }),
+])(
+  "streams frames, dimensions, and cursor updates while gating page mutations (%s)",
+  ({ hasOperateScope, interactive }) =>
+    Effect.gen(function* () {
+      const canOperate = hasOperateScope && interactive;
+      const scopes = hasOperateScope
+        ? [AuthOrchestrationReadScope, AuthPreviewOperateScope]
+        : [AuthOrchestrationReadScope];
+      const auth = makeAuth(scopes);
+      const inputs: unknown[] = [];
+      const attachments: Parameters<ServerBrowser.ServerBrowser["Service"]["attachViewer"]>[0][] =
+        [];
+      const delivered = Promise.withResolvers<void>();
+      const frame = new Uint8Array([255, 216, 255, 217]);
+      const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
+      yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
+      yield* Queue.offer(output, { _tag: "cursor", cursor: "pointer" });
+      yield* Queue.offerAll(output, [
+        { _tag: "frame", data: frame, ack: Effect.void },
+        { _tag: "frame", data: frame, ack: Effect.void },
+      ]);
+      const browser = ServerBrowser.ServerBrowser.of({
+        clearProfile: () => Effect.void,
+        profileReporter: Effect.succeed(() => Effect.void),
+        openDownload: () => Effect.succeedNone,
+        answerFileChooser: () => Effect.succeed(false),
+        attachViewer: (input) =>
+          Effect.sync(() => {
+            attachments.push(input);
+            return {
+              output,
+              setPaused: () => Effect.void,
+              setFrameCap: () => Effect.void,
+              input: (message) =>
+                Effect.sync(() => {
+                  if (inputs.push(message) > mutations.length) delivered.resolve();
+                }),
+            };
+          }),
+      });
+      const services = yield* Layer.build(
+        HttpRouter.serve(
+          routeLayer.pipe(
+            Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
+            Layer.provide(platformLayer),
+          ),
+          { disableListenLog: true },
+        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest), Layer.provide(auth.layer)),
+      );
+      const server = Context.get(services, HttpServer.HttpServer);
+      const origin = HttpServer.formatAddress(server.address).replace(/^http/, "ws");
+      const resource = `/api/preview-stream/ws?threadId=thread&tabId=tab&width=640&height=920&wsTicket=one-use-ticket${interactive ? "" : "&interactive=false"}`;
+      const received = Promise.withResolvers<void>();
+      const socket = yield* Effect.acquireRelease(
+        Effect.sync(() => new WebSocket(`${origin}${resource}`)),
+        (socket) => Effect.sync(() => socket.close()),
+      );
+      socket.binaryType = "arraybuffer";
+      const viewports: unknown[] = [];
+      const frames: Uint8Array[] = [];
+      socket.addEventListener("error", () => received.reject(new Error("stream failed")));
+      socket.addEventListener("message", (event) => {
+        if (typeof event.data === "string") {
+          viewports.push(JSON.parse(event.data));
+          return;
+        }
+        const data = new Uint8Array(event.data as ArrayBuffer);
+        // The empty message ahead of the first frame times the link; viewers only ack it.
+        if (data.byteLength === 0) return socket.send(JSON.stringify({ type: "ack" }));
+        frames.push(data);
+        if (frames.length === 2) return received.resolve();
+        for (const message of mutations) socket.send(JSON.stringify(message));
+        socket.send("malformed input");
+        socket.send(JSON.stringify({ type: "ack" }));
+      });
+      // The second frame waits for the ack that follows every mutation: a barrier without sleeps.
+      yield* Effect.promise(() => received.promise);
+      // Input is forked, so a viewer allowed to operate also waits for the last of it.
+      if (canOperate) yield* Effect.promise(() => delivered.promise);
+      expect(frames).toEqual([frame, frame]);
+      expect(viewports).toEqual([
+        { type: "frameCapSupported" },
+        { type: "viewport", width: 1280, height: 800 },
+        { type: "cursor", cursor: "pointer" },
+      ]);
+      expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
+      expect(attachments).toEqual([
+        {
+          threadId: "thread",
+          tabId: "tab",
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 90,
+          canOperate,
+          width: 640,
+          height: 920,
+        },
+      ]);
+      expect(auth.requests).toEqual([resource]);
+    }),
 );
 
 it.effect("sends replies ahead of stale frames and only the newest frame after an ack", () =>

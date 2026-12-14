@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { PREVIEW_STREAM_UNAVAILABLE_CLOSE_CODE } from "@t3tools/contracts";
 
-import { createPreviewStreamClient, type PreviewStreamControl } from "./serverBrowserStream.ts";
+import {
+  createPreviewStreamClient,
+  previewFrameMimeType,
+  type PreviewStreamControl,
+} from "./serverBrowserStream.ts";
 
 class FakeSocket extends EventTarget {
   static readonly OPEN = 1;
@@ -64,6 +68,22 @@ describe("preview stream control", () => {
     generation: 1,
     dialog: null,
   };
+
+  it("includes the initial CSS viewport size in the stream URL", () => {
+    const client = createPreviewStreamClient(
+      { ...target, width: 640, height: 920 },
+      {
+        onFrame: vi.fn(),
+        onViewport: vi.fn(),
+        onConnectedChange: vi.fn(),
+        onUnauthorized: vi.fn(),
+      },
+    );
+    const params = new URL(FakeSocket.current.url).searchParams;
+    expect(params.get("width")).toBe("640");
+    expect(params.get("height")).toBe("920");
+    client.stop();
+  });
 
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();
@@ -262,5 +282,34 @@ describe("preview stream downloads", () => {
       sizeBytes: 3,
       url: "http://preview.test/api/preview-stream/download?threadId=thread&tabId=tab&id=d1&wsTicket=ticket",
     });
+  });
+});
+describe("preview stream cursor and frame encoding", () => {
+  beforeEach(() => vi.stubGlobal("WebSocket", FakeSocket));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("forwards CSS cursor keywords and ignores arbitrary values", () => {
+    const onCursor = vi.fn();
+    const client = createPreviewStreamClient(target, {
+      onFrame: vi.fn(),
+      onCursor,
+      onViewport: vi.fn(),
+      onConnectedChange: vi.fn(),
+      onUnauthorized: vi.fn(),
+    });
+    FakeSocket.current.message(
+      JSON.stringify({ type: "cursor", cursor: "url(https://evil.test/c.cur), auto" }),
+    );
+    FakeSocket.current.message(JSON.stringify({ type: "cursor", cursor: "pointer" }));
+    FakeSocket.current.message(JSON.stringify({ type: "cursor", cursor: "text" }));
+    expect(onCursor.mock.calls).toEqual([["pointer"], ["text"]]);
+    client.stop();
+  });
+
+  it("detects lossless PNG stills and defaults other frames to JPEG", () => {
+    const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a]).buffer;
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]).buffer;
+    expect(previewFrameMimeType(png)).toBe("image/png");
+    expect(previewFrameMimeType(jpeg)).toBe("image/jpeg");
   });
 });

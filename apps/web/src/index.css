@@ -3,6 +3,9 @@
 @import "tailwindcss";
 @import "./transcript-minimal.css";
 @import "./transcript-terminal.css";
+@import "./transcript-km.css";
+@import "./omp-pane.css";
+@import "./markdown.css";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {

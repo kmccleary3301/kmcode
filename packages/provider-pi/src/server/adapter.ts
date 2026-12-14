@@ -355,7 +355,6 @@ function piToolOutput(result: unknown, toolName: string): unknown {
   };
 }
 
-
 const PI_THINKING_LEVELS = new Set(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
 interface PiStreamItemState {
@@ -914,7 +913,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         };
         yield* emit({
           type: "provider_session.updated",
-            driver,
+          driver,
           providerSession: sessionEntity,
         });
       });
@@ -1399,7 +1398,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         );
         yield* emit({
           type: "turn_item.updated",
-            driver,
+          driver,
           turnItem: {
             ...baseItemFields(turn, compaction.nativeItemId, compaction.startedAt, emittedAt),
             status,
@@ -1760,7 +1759,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           // Keeps the run ingesting after the coordinator's turn ends, until the run settles.
           yield* emit({
             type: "background_work.updated",
-          driver,
+            driver,
             providerTurnId: turn.providerTurn.id,
             pending: true,
           });
@@ -2593,6 +2592,33 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const state = threadState;
         const turn = state?.activeTurn ?? null;
         switch (event["type"]) {
+          case "notice": {
+            if (
+              driver !== "omp" ||
+              state === null ||
+              recordString(event, "source") !== "session-persistence"
+            ) {
+              return;
+            }
+            const stateData = yield* request({ type: "get_state" }, 10_000).pipe(
+              Effect.orElseSucceed(() => undefined),
+            );
+            const sessionFile = stateSessionFile(stateData);
+            const previousFile = state.providerThread.nativeThreadRef?.nativeId;
+            if (
+              threadState !== state ||
+              sessionFile === undefined ||
+              sessionFile === previousFile
+            ) {
+              return;
+            }
+            yield* Effect.logWarning(
+              "Pi session file is held by another process; following the redirect.",
+              { from: previousFile, to: sessionFile },
+            );
+            adoptLiveSessionFile(state, stateData);
+            return;
+          }
           case "agent_start": {
             if (
               turn === null &&
@@ -2682,11 +2708,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               deltaType === "thinking_start" ||
               deltaType === "thinking_delta" ||
               deltaType === "thinking_end";
-            if (
-              isThinking ||
-              deltaType === "text_delta" ||
-              deltaType === "text_end"
-            ) {
+            if (isThinking || deltaType === "text_delta" || deltaType === "text_end") {
               const block =
                 dialect.binary === "omp" && isThinking
                   ? piUpdateBlock(event, delta, contentIndex)
@@ -5147,7 +5169,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                       leafCursorStale = entriesData === undefined;
                       yield* updateProviderThread(state, {
                         nativeThreadRef: providerRefForDriver(forkSessionFile),
-                        nativeConversationHeadRef: leafId === null ? null : providerRefForDriver(leafId),
+                        nativeConversationHeadRef:
+                          leafId === null ? null : providerRefForDriver(leafId),
                       });
                       rollbackBarrier = null;
                       return piThreadSnapshot(state.providerThread);

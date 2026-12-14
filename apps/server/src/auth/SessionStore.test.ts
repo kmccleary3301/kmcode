@@ -20,6 +20,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 
@@ -518,6 +519,57 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
     }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 
+  it.effect("throttles reconnect timestamp writes but publishes the latest value", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const authSessions = yield* AuthSessions.AuthSessionRepository;
+      const issued = yield* sessions.issue({
+        subject: "reconnect-test",
+        method: "bearer-access-token",
+        client: { label: "Reconnect test", deviceType: "desktop" },
+      });
+
+      yield* sessions.markConnected(issued.sessionId);
+      yield* TestClock.adjust(Duration.millis(1));
+      const initial = yield* authSessions.getById({ sessionId: issued.sessionId });
+      expect(Option.isSome(initial)).toBe(true);
+      if (Option.isNone(initial)) return;
+      const firstConnectedAt = initial.value.lastConnectedAt;
+      expect(firstConnectedAt).not.toBeNull();
+
+      yield* sessions.markDisconnected(issued.sessionId);
+      yield* TestClock.adjust(Duration.seconds(10));
+      yield* sessions.markConnected(issued.sessionId);
+      const active = yield* sessions.listActive();
+      const latestConnectedAt = active.find(
+        (entry) => entry.sessionId === issued.sessionId,
+      )?.lastConnectedAt;
+      expect(latestConnectedAt?.epochMilliseconds).toBeGreaterThan(
+        firstConnectedAt?.epochMilliseconds ?? -1,
+      );
+
+      const beforeThrottleExpires = yield* authSessions.getById({
+        sessionId: issued.sessionId,
+      });
+      expect(Option.isSome(beforeThrottleExpires)).toBe(true);
+      if (Option.isSome(beforeThrottleExpires)) {
+        expect(beforeThrottleExpires.value.lastConnectedAt?.epochMilliseconds).toBe(
+          firstConnectedAt?.epochMilliseconds,
+        );
+      }
+
+      yield* TestClock.adjust(Duration.seconds(20));
+      const afterThrottleExpires = yield* authSessions.getById({
+        sessionId: issued.sessionId,
+      });
+      expect(Option.isSome(afterThrottleExpires)).toBe(true);
+      if (Option.isSome(afterThrottleExpires)) {
+        expect(afterThrottleExpires.value.lastConnectedAt?.epochMilliseconds).toBe(
+          latestConnectedAt?.epochMilliseconds,
+        );
+      }
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
+  );
   it.effect("lists active sessions, tracks connectivity, and revokes other sessions", () =>
     Effect.gen(function* () {
       const sessions = yield* SessionStore.SessionStore;

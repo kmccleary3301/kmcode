@@ -15,7 +15,7 @@ import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connect
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { assetEnvironment } from "~/state/assets";
 import { useFilesystemReadAccess } from "~/state/filesystem";
@@ -105,6 +105,53 @@ export function useAssetUrlRefresh(
     return resolveAssetUrl(httpBaseUrl, result.value.relativeUrl);
   };
 }
+
+// A frame may load its URL a little after mounting.
+const MIN_FRAME_URL_LIFE_MS = 5 * 60_000;
+
+/**
+ * A frame keeps its signed URL for its lifetime, because changing `src` reloads
+ * the document. Reuse a URL with enough life left; mint a fresh one near expiry.
+ */
+export function useFrameAssetSrc(
+  environmentId: EnvironmentId,
+  resource: AssetResource,
+): {
+  readonly src: string | null;
+  readonly failed: boolean;
+  readonly refresh: () => Promise<string | null>;
+} {
+  const [src, setSrc] = useState<string | null>(null);
+  const [mintFailed, setMintFailed] = useState(false);
+  const assetUrl = useAssetUrlState(src === null ? environmentId : null, resource);
+  const cachedUrl = assetUrl._tag === "Success" ? assetUrl.url : null;
+  const cachedExpiresAt = assetUrl._tag === "Success" ? assetUrl.expiresAt : 0;
+  const cacheFailed = assetUrl._tag === "Failure";
+  const refresh = useAssetUrlRefresh(environmentId, resource);
+  const refreshRef = useRef(refresh);
+  useEffect(() => {
+    refreshRef.current = refresh;
+  }, [refresh]);
+  const minting = useRef(false);
+  useEffect(() => {
+    if (src !== null || minting.current || cacheFailed || cachedUrl === null) return;
+    if (cachedExpiresAt - Date.now() > MIN_FRAME_URL_LIFE_MS) {
+      setSrc(cachedUrl);
+      return;
+    }
+    minting.current = true;
+    void refreshRef.current().then(
+      (url) => (url === null ? setMintFailed(true) : setSrc(url)),
+      () => setMintFailed(true),
+    );
+  }, [cacheFailed, cachedExpiresAt, cachedUrl, src]);
+  return {
+    src,
+    failed: src === null && (cacheFailed || mintFailed),
+    refresh,
+  };
+}
+
 
 export function useAssetUrls(
   environmentId: EnvironmentId,

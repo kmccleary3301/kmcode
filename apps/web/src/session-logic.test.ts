@@ -1176,10 +1176,13 @@ describe("HTML renders in the timeline", () => {
     completedAt: at(second),
     updatedAt: at(second),
   });
-  const visible = (item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem => ({
+  const visible = (
+    item: OrchestrationV2TurnItem,
+    sourceThreadId: ThreadId = item.threadId,
+  ): OrchestrationV2ProjectedTurnItem => ({
     position: item.ordinal,
     visibility: "local",
-    sourceThreadId: item.threadId,
+    sourceThreadId,
     sourceItemId: item.id,
     item,
   });
@@ -1200,7 +1203,10 @@ describe("HTML renders in the timeline", () => {
     type: "command_execution",
     input: "vp test run",
   });
-  const turn = (render: OrchestrationV2TurnItem) => {
+  const turn = (
+    render: OrchestrationV2TurnItem,
+    renderSourceThreadId: ThreadId = render.threadId,
+  ) => {
     const items: OrchestrationV2TurnItem[] = [
       {
         ...base("prompt", 0),
@@ -1224,7 +1230,9 @@ describe("HTML renders in the timeline", () => {
       },
     ];
     return deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: items.map(visible),
+      visibleTurnItems: items.map((item) =>
+        visible(item, item.id === render.id ? renderSourceThreadId : item.threadId),
+      ),
       optimisticMessages: [],
     });
   };
@@ -1285,6 +1293,45 @@ describe("HTML renders in the timeline", () => {
     });
     expect(rowsFor(entries, false)).toEqual(["message", "turn-fold", "sent-message", "message"]);
     expect(turn(send("running")).some((entry) => entry.kind === "sent-message")).toBe(false);
+  });
+
+  it("embeds a completed Aperture render at its tool call from the source thread", () => {
+    const apertureEmbed = {
+      refId: "ref-loss",
+      kind: "figure",
+      spec: { metricKey: "train/loss" },
+      entity: "admin",
+      project: "model-training",
+      title: "Training loss",
+      height: 400,
+      mode: "pinned",
+      asOf: "2026-11-04T12:00:00.000Z",
+      runtime: { version: "runtime-1" },
+      embedToken: "signed-token",
+    };
+    const apertureCall = (status: OrchestrationV2TurnItem["status"]) => {
+      const call = renderCall(status, { apertureEmbed });
+      return call.type === "dynamic_tool"
+        ? { ...call, toolName: "mcp__t3-code__aperture_figure_render" }
+        : call;
+    };
+    const entries = turn(apertureCall("completed"), ThreadId.make("source-thread"));
+
+    expect(entries.find((entry) => entry.kind === "aperture-embed")).toMatchObject({
+      id: "render",
+      runId,
+      sourceThreadId: "source-thread",
+      apertureEmbed,
+    });
+    expect(rowsFor(entries, false)).toEqual([
+      "message",
+      "turn-fold",
+      "aperture-embed",
+      "message",
+    ]);
+    expect(turn(apertureCall("running")).some((entry) => entry.kind === "aperture-embed")).toBe(
+      false,
+    );
   });
 
   it("hosts a captured MCP app after its tool row, from any provider's tool", () => {

@@ -1460,6 +1460,21 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+/**
+ * Server connection settings for Aperture. The API key is a write-only
+ * settings field: ServerSettingsService stores it separately in its secret
+ * store and returns only the redaction marker to clients.
+ */
+export const ApertureSettings = Schema.Struct({
+  enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  apiUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  webUrl: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  defaultEntity: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  defaultProject: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  apiKey: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+});
+export type ApertureSettings = typeof ApertureSettings.Type;
+
 export const ServerSettings = Schema.Struct({
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
@@ -1709,6 +1724,8 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
   observability: ObservabilitySettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+  aperture: ApertureSettings.pipe(Schema.withDecodingDefault(Effect.succeed({}))),
+
   sourceControlHosts: Schema.Record(Schema.String, SourceControlHostSettings).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
@@ -2375,6 +2392,16 @@ export const ServerSettingsPatch = Schema.Struct({
       otlpTracesUrl: Schema.optionalKey(TrimmedString),
       otlpMetricsUrl: Schema.optionalKey(TrimmedString),
       otlpLogsUrl: Schema.optionalKey(TrimmedString),
+    }),
+  ),
+  aperture: Schema.optionalKey(
+    Schema.Struct({
+      enabled: Schema.optionalKey(Schema.Boolean),
+      apiUrl: Schema.optionalKey(TrimmedString),
+      webUrl: Schema.optionalKey(TrimmedString),
+      defaultEntity: Schema.optionalKey(TrimmedString),
+      defaultProject: Schema.optionalKey(TrimmedString),
+      apiKey: Schema.optionalKey(TrimmedString),
     }),
   ),
   /** Merges per host, replacing patched fields whole; redaction markers retain secrets, empty secrets remove them. A non-empty token map keeps the saved tokens of hosts it omits; an empty map clears them all. */

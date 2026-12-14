@@ -1,4 +1,4 @@
-import { inflateSync } from "node:zlib";
+import * as NodeZlib from "node:zlib";
 
 import { TurnItemId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -126,7 +126,7 @@ export function isKmLegacyMigrationHistory(
 const reconciliationState = Effect.fn("KmLegacyReconciliation.state")(function* () {
   const sql = yield* SqlClient.SqlClient;
   const tables = yield* sql`
-    SELECT name FROM sqlite_schema WHERE type = 'table' AND name = '${STATE_TABLE}'
+    SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${STATE_TABLE}
   `;
   if (tables.length === 0) return false;
   const rows = yield* sql<{ readonly name: string }>`
@@ -154,9 +154,9 @@ const unpackHandoffPayload = (payloadJson: string): string | undefined => {
   }
 
   const packedIds = decodeIds(
-    inflateSync(Buffer.from(compressedValue.slice(PACKED_IDS_PREFIX.length), "base64")).toString(
-      "utf8",
-    ),
+    NodeZlib.inflateSync(
+      Buffer.from(compressedValue.slice(PACKED_IDS_PREFIX.length), "base64"),
+    ).toString("utf8"),
   );
   const inlineItemIds = decodeTurnItemIds(delivery.itemIds);
   const inlineOmittedItemIds =
@@ -167,8 +167,7 @@ const unpackHandoffPayload = (payloadJson: string): string | undefined => {
   unpackedDelivery.omittedItemIds = [
     ...new Set([...packedIds.omittedItemIds, ...inlineOmittedItemIds]),
   ];
-  payload.delivery = unpackedDelivery;
-  return JSON.stringify(payload);
+  return JSON.stringify({ ...payload, delivery: unpackedDelivery });
 };
 
 const unpackPackedHandoffs = Effect.fn("KmLegacyReconciliation.unpackPackedHandoffs")(function* () {
@@ -183,7 +182,13 @@ const unpackPackedHandoffs = Effect.fn("KmLegacyReconciliation.unpackPackedHando
       LIMIT ${HANDOFF_PAGE_SIZE}
     `;
     for (const row of rows) {
-      const payloadJson = unpackHandoffPayload(row.payload_json);
+      const payloadJson = yield* Effect.try({
+        try: () => unpackHandoffPayload(row.payload_json),
+        catch: () =>
+          migrationError(
+            `Cannot reconcile KM Code context handoff row ${row.row_id}: packed payload is invalid.`,
+          ),
+      });
       if (payloadJson === undefined) continue;
       yield* sql`
         UPDATE orchestration_v2_projection_context_handoffs
@@ -248,7 +253,9 @@ const rebuildEffectOutbox = Effect.fn("KmLegacyReconciliation.rebuildEffectOutbo
       thread_id TEXT NOT NULL,
       effect_type TEXT NOT NULL,
       payload_json TEXT NOT NULL,
-      status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'succeeded', 'failed')),
+      status TEXT NOT NULL CHECK (
+        status IN ('pending', 'running', 'succeeded', 'failed', 'cancelled')
+      ),
       attempt_count INTEGER NOT NULL DEFAULT 0,
       available_at TEXT NOT NULL,
       lease_owner TEXT,
@@ -265,10 +272,8 @@ const rebuildEffectOutbox = Effect.fn("KmLegacyReconciliation.rebuildEffectOutbo
       available_at, lease_owner, lease_expires_at, created_at, updated_at, completed_at, last_error
     )
     SELECT
-      effect_id, command_id, thread_id, effect_type, payload_json,
-      CASE WHEN status = 'cancelled' THEN 'failed' ELSE status END,
-      attempt_count, available_at, lease_owner, lease_expires_at, created_at, updated_at,
-      completed_at, last_error
+      effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count,
+      available_at, lease_owner, lease_expires_at, created_at, updated_at, completed_at, last_error
     FROM orchestration_v2_effect_outbox
   `;
   yield* sql`DROP TABLE orchestration_v2_effect_outbox`;
@@ -279,6 +284,10 @@ const rebuildEffectOutbox = Effect.fn("KmLegacyReconciliation.rebuildEffectOutbo
   yield* sql`
     CREATE INDEX orchestration_v2_effect_outbox_command_idx
     ON orchestration_v2_effect_outbox(command_id, effect_id)
+  `;
+  yield* sql`
+    CREATE INDEX orchestration_v2_effect_outbox_thread_status_idx
+    ON orchestration_v2_effect_outbox(thread_id, status, effect_type)
   `;
 });
 
@@ -294,7 +303,7 @@ const startKmLegacyReconciliation = Effect.fn("KmLegacyReconciliation.start")(fu
       if (tables.length === 0) return false;
 
       const stateTables = yield* sql`
-        SELECT name FROM sqlite_schema WHERE type = 'table' AND name = '${STATE_TABLE}'
+        SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${STATE_TABLE}
       `;
       if (stateTables.length > 0) {
         const active = yield* reconciliationState();
@@ -307,7 +316,7 @@ const startKmLegacyReconciliation = Effect.fn("KmLegacyReconciliation.start")(fu
       }
 
       const historyTables = yield* sql`
-        SELECT name FROM sqlite_schema WHERE type = 'table' AND name = '${HISTORY_TABLE}'
+        SELECT name FROM sqlite_schema WHERE type = 'table' AND name = ${HISTORY_TABLE}
       `;
       if (historyTables.length > 0) {
         return yield* migrationError(

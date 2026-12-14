@@ -435,7 +435,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
       ? yield* KmLegacyReconciliation.prepareKmLegacyReconciliation(migrationManifest)
       : false;
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const { latest: recordedLatestId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const latestRecordedId = recordedLatestId ?? 0;
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);

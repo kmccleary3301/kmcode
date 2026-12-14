@@ -1,10 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 export type KmMigrationEntry = readonly [
   name: string,
-  migration: Effect.Effect<unknown, unknown, SqlClient.SqlClient>,
+  migration: Effect.Effect<
+    unknown,
+    Migrator.MigrationError | SqlError.SqlError,
+    SqlClient.SqlClient
+  >,
 ];
 
 export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [];

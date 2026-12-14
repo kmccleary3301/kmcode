@@ -79,7 +79,7 @@ const makeLayerSetup = <E, R>(migrate: Effect.Effect<unknown, E, R>) =>
       // CLI and server write from separate processes; wait rather than fail with SQLITE_BUSY.
       yield* sql`PRAGMA busy_timeout = 5000;`;
       yield* KmLegacyReconciliation.prepareKmLegacyReconciliation(migrationManifest);
-      const { latest } = yield* checkMigrations();
+      const latest = (yield* checkMigrations()).latest ?? 0;
       yield* sql`PRAGMA foreign_keys = ON;`;
       // Existing databases need doctor's offline VACUUM to add pointer maps for this mode.
       const tables = yield* sql<{

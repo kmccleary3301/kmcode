@@ -45,6 +45,9 @@ const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
 const easDeviceHostSecretFields = secretSettingsFields(EasDeviceHostConfig);
 const simlockDeviceHostSecretFields = secretSettingsFields(SimlockDeviceHostConfig);
+const apertureSecretFields = ["apiKey"];
+const APERTURE_API_KEY_SECRET_NAME = "aperture-api-key";
+
 const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
 
 export interface SettingsSecret {
@@ -248,6 +251,11 @@ function mapSecretFieldGroups(
       voiceSecretFields,
       (provider) => `voice-cloud-${provider}`,
     ) as ServerSettings["cloudSpeechCredentials"],
+    aperture: mapFields(
+      settings.aperture,
+      apertureSecretFields,
+      () => APERTURE_API_KEY_SECRET_NAME,
+    ) as ServerSettings["aperture"],
     providerInstances,
     sourceControlHosts,
     usageLimitSources,

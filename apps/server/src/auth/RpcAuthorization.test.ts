@@ -87,6 +87,14 @@ describe("RPC authorization scopes", () => {
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
+
+  it("requires write permission for connection checks and read permission for Aperture fetches", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.apertureTestConnection)).toBe(
+      AuthSettingsWriteScope,
+    );
+    expect(requiredScopeForRpcMethod(WS_METHODS.apertureFetch)).toBe(AuthOrchestrationReadScope);
+  });
+
 });
 
 it("requires operate permission for host retry while preserving read-only listing", () => {

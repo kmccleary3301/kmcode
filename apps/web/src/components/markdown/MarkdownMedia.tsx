@@ -3,8 +3,12 @@ import {
   classifyMarkdownImageSource,
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
-import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { githubMediaFetchUrl } from "@t3tools/shared/githubMedia";
+import {
+  SOURCE_CONTROL_MEDIA_ASSET,
+  type AssetResource,
+  type EnvironmentId,
+} from "@t3tools/contracts";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
@@ -487,7 +491,8 @@ export function MarkdownImage({
     expandMedia,
     cwd,
     environmentId,
-    githubMedia,
+    sourceControlMedia,
+    sourceControlMediaRepository,
     imageBaseDir,
     threadRef,
     renderContextReference,
@@ -515,19 +520,27 @@ export function MarkdownImage({
   const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
   const kind = mediaKindFromPath(classifiedSrc) ?? "image";
   const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
-  const githubMediaUrl =
-    directUri === null ? null : githubMediaFetchUrl(resolveProtocolRelativeMediaUrl(directUri));
+  const hostMediaUrl =
+    directUri === null
+      ? null
+      : (sourceControlClients.mediaUrl(resolveProtocolRelativeMediaUrl(directUri))?.fetchUrl ??
+        null);
   if (
-    githubMedia &&
+    sourceControlMedia &&
     cwd !== undefined &&
     environmentId !== null &&
     directUri !== null &&
-    githubMediaUrl !== null
+    hostMediaUrl !== null
   ) {
     return (
       <ChatMarkdownAssetImage
         environmentId={environmentId}
-        resource={{ _tag: "github-media", cwd, url: githubMediaUrl }}
+        resource={{
+          _tag: SOURCE_CONTROL_MEDIA_ASSET,
+          cwd,
+          url: hostMediaUrl,
+          ...(sourceControlMediaRepository ? { repository: sourceControlMediaRepository } : {}),
+        }}
         alt={altText}
         kind={kind}
         copyMarkdown={copyMarkdown}
@@ -538,7 +551,7 @@ export function MarkdownImage({
         srcFragment={markdownImageSourceFragment(classifiedSrc)}
         originalUrl={resolveProtocolRelativeMediaUrl(directUri)}
         framed={false}
-        fallbackSrc={githubMediaUrl}
+        fallbackSrc={hostMediaUrl}
         onImageExpand={imageExpand}
       />
     );

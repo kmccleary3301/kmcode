@@ -131,7 +131,8 @@ export interface ChatMarkdownComponentState {
     copyMarkdown: string,
     mediaSource?: string,
   ) => ReactNode;
-  readonly githubMedia: boolean;
+  readonly sourceControlMedia: boolean;
+  readonly sourceControlMediaRepository: string | undefined;
   readonly renderContextReference:
     | ((reference: ChatMarkdownContextReference) => ReactNode)
     | undefined;
@@ -240,9 +241,11 @@ export interface ChatMarkdownProps {
   pullRequestRepositoryUrl?: string | undefined;
   /** Renders a `t3-context://` link as a chip; without it the link shows its label as text. */
   renderContextReference?: ((reference: ChatMarkdownContextReference) => ReactNode) | undefined;
-  /** Loads GitHub-hosted media through `cwd`'s GitHub credential, which a private repository's
+  /** Loads source-control-hosted media through `cwd`'s credential, which a private repository's
       uploads need; without it those images and videos load unauthenticated and 404. */
-  githubMedia?: boolean | undefined;
+  sourceControlMedia?: boolean | undefined;
+  /** The repository the media belongs to, when `cwd` alone does not identify it. */
+  sourceControlMediaRepository?: string | undefined;
   /** Levels added to each markdown heading in the accessibility tree so the
       text nests under the heading that introduces it, such as a chat message's
       author. Rendered tags and their styling are unchanged. */
@@ -296,7 +299,8 @@ export function useChatMarkdownState({
   renderContextReference,
   headingLevelOffset = 0,
   mathMacros: explicitMathMacros,
-  githubMedia = false,
+  sourceControlMedia = false,
+  sourceControlMediaRepository,
   previewMarkdownFences = false,
 }: ChatMarkdownProps): ChatMarkdownState {
   const { resolvedTheme } = useTheme();
@@ -766,7 +770,8 @@ export function useChatMarkdownState({
       environmentId,
       expandMedia,
       fileLinkChip,
-      githubMedia,
+      sourceControlMedia,
+      sourceControlMediaRepository,
       renderContextReference,
       headingLevelOffset,
       imageBaseDir,
@@ -804,7 +809,8 @@ export function useChatMarkdownState({
       environmentId,
       expandMedia,
       fileLinkChip,
-      githubMedia,
+      sourceControlMedia,
+      sourceControlMediaRepository,
       renderContextReference,
       headingLevelOffset,
       imageBaseDir,

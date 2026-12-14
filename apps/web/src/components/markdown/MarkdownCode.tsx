@@ -391,7 +391,8 @@ function MarkdownFencePreviewCodeBlock({
             onImageExpand={markdownState.expandMedia}
             pullRequestRepositoryUrl={markdownState.pullRequestRepositoryUrl}
             renderContextReference={markdownState.renderContextReference}
-            githubMedia={markdownState.githubMedia}
+            sourceControlMedia={markdownState.sourceControlMedia}
+            sourceControlMediaRepository={markdownState.sourceControlMediaRepository}
             headingLevelOffset={markdownState.headingLevelOffset}
           />
         </div>

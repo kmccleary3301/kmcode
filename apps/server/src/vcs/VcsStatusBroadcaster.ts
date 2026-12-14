@@ -888,7 +888,14 @@ export const make = Effect.gen(function* () {
           const refreshUpstream = !Duration.isZero(yield* automaticFetchInterval);
           // Bump the PR lookup epoch after earlier remote writers have finished.
           yield* workflow.invalidateStatus(cwd);
-          const { remote: remoteRead } = yield* readRemoteStatus(cwd, { refreshUpstream });
+          const cachedLocal = (yield* getStatusParts(cwd)).local;
+          let remoteRead = (yield* readRemoteStatus(cwd, { refreshUpstream })).remote;
+          if (remoteRead === null) {
+            const latestLocal = (yield* getStatusParts(cwd)).local;
+            if (latestLocal.isRepo && latestLocal.refName !== cachedLocal.refName) {
+              remoteRead = (yield* readRemoteStatus(cwd, { refreshUpstream })).remote;
+            }
+          }
           // Without a fetch, the cached behind count cannot justify an automatic pull.
           const refreshedStatus = refreshUpstream
             ? yield* maybeAutoPull(cwd, remoteRead, [policyCwd])

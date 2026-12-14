@@ -1434,6 +1434,39 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
+  it.effect("refreshStatus retries remote status after a branch change during the read", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+    };
+
+    return Effect.gen(function* () {
+      const firstRemoteEntered = yield* Deferred.make<void>();
+      const releaseFirstRemote = yield* Deferred.make<void>();
+      let isFirstRemoteRead = true;
+      state.beforeRemoteStatus = Effect.suspend(() => {
+        if (!isFirstRemoteRead) return Effect.void;
+        isFirstRemoteRead = false;
+        return Deferred.succeed(firstRemoteEntered, undefined).pipe(
+          Effect.andThen(Deferred.await(releaseFirstRemote)),
+        );
+      });
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const refreshFiber = yield* broadcaster.refreshStatus("/repo").pipe(Effect.forkScoped);
+      yield* Deferred.await(firstRemoteEntered);
+      state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+      yield* Deferred.succeed(releaseFirstRemote, undefined);
+      const result = yield* Fiber.join(refreshFiber);
+      assert.equal(result.refName, "main");
+      assert.equal(result.hasUpstream, true);
+      assert.equal(state.remoteStatusCalls, 2);
+    }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+  });
+
   it.effect("a terminal checkout publishes the new branch without waiting for a poll", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

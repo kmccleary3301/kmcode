@@ -34,6 +34,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Arr from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -3916,6 +3917,117 @@ it.effect("SQL snapshot windows leave handoff bodies in SQLite without changing 
         projection: { ...window.projection, contextHandoffs: handoffs.slice(0, 2) },
       }),
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("keeps older turns reachable behind an oversized latest summary turn", () =>
+  Effect.gen(function* () {
+    const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const now = yield* DateTime.now;
+    const nowIso = DateTime.formatIso(now);
+    const threadId = ThreadId.make("thread:oversized-latest-turn");
+    yield* projectionStore.apply({
+      id: EventId.make("event:oversized-latest-turn:thread"),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user",
+        creationSource: "web",
+        id: threadId,
+        projectId: ProjectId.make("project:oversized-latest-turn"),
+        title: "Oversized latest turn",
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+
+    const ids = Arr.makeBy(603, (index) => `item:oversized-latest-turn:${index + 1}`);
+    const rows = Arr.makeBy(603, (index) => {
+      const ordinal = index + 1;
+      const id = `item:oversized-latest-turn:${ordinal}`;
+      const base = {
+        id,
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: nowIso,
+        completedAt: nowIso,
+        updatedAt: nowIso,
+        messageId: `message:${id}`,
+      };
+      const item =
+        ordinal === 1 || ordinal === 3
+          ? {
+              ...base,
+              type: "user_message",
+              createdBy: "user",
+              creationSource: "web",
+              inputIntent: "turn_start",
+              text: `Turn ${ordinal === 1 ? 1 : 2}`,
+              attachments: [],
+            }
+          : { ...base, type: "assistant_message", text: `reply ${ordinal}`, streaming: false };
+      return {
+        turn_item_id: id,
+        thread_id: threadId,
+        run_id: null,
+        node_id: null,
+        provider_thread_id: null,
+        provider_turn_id: null,
+        parent_item_id: null,
+        ordinal,
+        type: item.type,
+        status: "completed",
+        updated_at: nowIso,
+        payload_json: encodeUnknownJsonString(item),
+      };
+    });
+    yield* sql`INSERT INTO orchestration_v2_projection_turn_items ${sql.insert(rows)}`;
+
+    const initial = yield* projectionStore.getThreadSnapshotWindow(threadId, {
+      rowLimit: 75,
+      userTurnLimit: 10,
+    });
+    assert.isTrue(initial.hasOlderTimelineRows);
+    const initialIds = initial.projection.visibleTurnItems.map((row) => String(row.sourceItemId));
+    assert.notInclude(initialIds, ids[0]);
+    const bounded = buildBoundedThreadProjection({
+      projection: initial.projection,
+      snapshotSequence: initial.snapshotSequence,
+      hasOlderTimelineRows: initial.hasOlderTimelineRows,
+    });
+    const loaded = bounded.projection.visibleTurnItems.map((row) => String(row.sourceItemId));
+    let cursor = bounded.historyCursor;
+    for (let page = 0; cursor !== null && page < 10; page += 1) {
+      const older = yield* projectionStore.getThreadHistoryPage(threadId, cursor);
+      loaded.unshift(...older.items.map((row) => String(row.sourceItemId)));
+      cursor = older.nextCursor;
+    }
+    assert.isNull(cursor);
+    assert.deepEqual(loaded.slice(0, 3), ids.slice(0, 3));
   }).pipe(Effect.provide(layerTest)),
 );
 

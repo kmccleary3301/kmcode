@@ -3026,6 +3026,7 @@ export const layerWsRpc = (
                             ? omitProjectionCheckpointFilesForWire(projected)
                             : projected,
                           snapshotSequence: snapshot.snapshotSequence,
+                          hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
                           pruneOffWindowMessages,
                         }).projection;
                         return input.fields !== undefined ? sliceProjection(bounded) : bounded;

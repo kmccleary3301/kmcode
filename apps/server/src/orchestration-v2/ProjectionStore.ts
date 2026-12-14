@@ -1119,6 +1119,7 @@ export interface ProjectionStoreV2Shape {
       readonly schemaVersion: number;
       readonly snapshotSequence: number;
       readonly projection: OrchestrationV2ThreadProjection;
+      readonly hasOlderTimelineRows: boolean;
       /**
        * The newest user turn's prompt when the window holds only rows after it. Set only
        * with `detachPrompt`, on a thread of its own rows.
@@ -11043,10 +11044,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND aggregate_kind = 'thread'
                 AND stream_id = ${threadId}
             `;
+            const oldestVisible = projection.visibleTurnItems[0];
+            const hasOlderTimelineRows =
+              oldestVisible === undefined
+                ? false
+                : (yield* sql<{ readonly has_older: number }>`
+                    SELECT EXISTS (
+                      SELECT 1
+                      FROM orchestration_v2_projection_turn_items AS item
+                        INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+                      LEFT JOIN orchestration_v2_projection_runs AS run
+                        ON run.run_id = item.run_id
+                      WHERE item.thread_id = ${oldestVisible.sourceThreadId}
+                        AND item.ordinal < ${oldestVisible.item.ordinal}
+                        AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+                        AND (run.status IS NULL OR run.status <> 'rolled_back')
+                    ) AS has_older
+                  `)[0]?.has_older === 1;
             return {
               schemaVersion: ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION,
               snapshotSequence: rows[0]?.snapshot_sequence ?? 0,
               projection: windowProjection,
+              hasOlderTimelineRows,
               ...(detachedPrompt === undefined ? {} : { detachedPrompt }),
             };
           }),

@@ -439,6 +439,14 @@
       "types": "./src/state/server.ts",
       "default": "./src/state/server.ts"
     },
+    "./aperture/host": {
+      "types": "./src/aperture/host.ts",
+      "default": "./src/aperture/host.ts"
+    },
+    "./state/aperture": {
+      "types": "./src/state/aperture.ts",
+      "default": "./src/state/aperture.ts"
+    },
     "./state/outdatedServerUpdate": {
       "types": "./src/state/outdatedServerUpdate.ts",
       "default": "./src/state/outdatedServerUpdate.ts"

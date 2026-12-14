@@ -28,6 +28,33 @@ describe("summarizeT3ToolCalls", () => {
       failedCount: 1,
     });
   });
+  it("summarizes unique broadcast targets and partial failures", () => {
+    const call = completed(
+      {
+        threadIds: ["thread-1", "thread-2"],
+        clientRequestId: "broadcast-1",
+      },
+      {
+        results: [
+          {
+            threadId: "thread-1",
+            messageId: "message-1",
+            runId: "run-1",
+            status: "running",
+            delivery: "started",
+          },
+          {
+            threadId: "thread-2",
+            error: { code: "thread_not_found", message: "Missing target." },
+          },
+        ],
+      },
+    );
+    expect(summarizeT3ToolCalls("thread-broadcast", [call, call])).toEqual({
+      label: "Sent a message to 1 of 2 threads",
+      failedCount: 2,
+    });
+  });
 
   it("does not confuse a child's failure or wait timeout with failure of the orchestration call", () => {
     const failedChild = { taskId: "task-1", status: "failed", summary: "command not found" };

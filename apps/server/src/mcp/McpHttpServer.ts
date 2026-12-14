@@ -1085,6 +1085,7 @@ const HANDOFF_TOOLS: ReadonlySet<string> = new Set([
   "create_threads",
   "t3_thread_launch",
   "t3_thread_send",
+  "t3_thread_broadcast",
   "t3_thread_send_attachments",
   "schedule_task",
   "run_scheduled_task_now",
@@ -1119,6 +1120,17 @@ const resultThreadIds = (content: unknown): ReadonlyArray<string> => {
   if (typeof content !== "object" || content === null) return [];
   const record = content as Readonly<Record<string, unknown>>;
   if (Array.isArray(record.threads)) return record.threads.flatMap(resultThreadIds);
+  if (Array.isArray(record.results)) {
+    const results: ReadonlyArray<unknown> = record.results;
+    return results.flatMap((result) =>
+      typeof result === "object" &&
+      result !== null &&
+      !Array.isArray(result) &&
+      "error" in result
+        ? []
+        : resultThreadIds(result),
+    );
+  }
   const key = resultThreadKeys.find((candidate) => typeof record[candidate] === "string");
   return key === undefined ? [] : [record[key] as string];
 };

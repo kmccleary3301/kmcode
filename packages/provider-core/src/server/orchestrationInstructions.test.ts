@@ -9,6 +9,12 @@ import {
   t3OrchestrationSystemPrompt,
 } from "./orchestrationInstructions.ts";
 
+describe("T3 orchestration instructions", () => {
+  it("directs same-message fan-out to t3_thread_broadcast", () => {
+    assert.include(T3_CODE_ORCHESTRATION_INSTRUCTIONS, "t3_thread_broadcast");
+  });
+});
+
 describe("T3 device instructions", () => {
   it.each([
     ["device", "## T3 Code devices"],

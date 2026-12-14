@@ -616,6 +616,8 @@ export const OrchestratorMcpThreadReadResult = Schema.Struct({
 });
 export type OrchestratorMcpThreadReadResult = typeof OrchestratorMcpThreadReadResult.Type;
 
+const ORCHESTRATOR_MCP_THREAD_BROADCAST_MAX_THREADS = 32;
+
 export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
@@ -637,6 +639,22 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
+export const OrchestratorMcpThreadBroadcastInput = Schema.Struct({
+  threadIds: Schema.Array(ThreadId)
+    .check(
+      Schema.isMinLength(1),
+      Schema.isMaxLength(ORCHESTRATOR_MCP_THREAD_BROADCAST_MAX_THREADS),
+      Schema.makeFilter(
+        (threadIds) => new Set(threadIds).size === threadIds.length || "Thread IDs must be unique.",
+      ),
+    )
+    .annotate({ description: "1–32 unique target thread IDs." }),
+  message: OrchestratorMcpPrompt,
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
+  clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+});
+export type OrchestratorMcpThreadBroadcastInput = typeof OrchestratorMcpThreadBroadcastInput.Type;
+
 export const OrchestratorMcpThreadSendResult = Schema.Struct({
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
@@ -649,6 +667,25 @@ export const OrchestratorMcpThreadSendResult = Schema.Struct({
   read: Schema.optional(Schema.Boolean),
 });
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
+
+export const OrchestratorMcpThreadBroadcastTargetResult = Schema.Union([
+  OrchestratorMcpThreadSendResult,
+  Schema.Struct({
+    threadId: ThreadId,
+    error: Schema.Struct({
+      code: Schema.String,
+      message: Schema.String,
+    }),
+  }),
+]);
+export type OrchestratorMcpThreadBroadcastTargetResult =
+  typeof OrchestratorMcpThreadBroadcastTargetResult.Type;
+
+export const OrchestratorMcpThreadBroadcastResult = Schema.Struct({
+  results: Schema.Array(OrchestratorMcpThreadBroadcastTargetResult),
+});
+export type OrchestratorMcpThreadBroadcastResult =
+  typeof OrchestratorMcpThreadBroadcastResult.Type;
 
 export const OrchestratorMcpThreadWaitInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,

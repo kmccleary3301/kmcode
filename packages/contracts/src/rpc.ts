@@ -2468,7 +2468,6 @@ const WsOrchestrationV2LaunchThreadRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.la
   error: Schema.Union([OrchestrationV2ThreadLaunchError, EnvironmentAuthorizationError]),
 });
 
-
 export const WsOrchestrationV2SubscribeShellRpc = Rpc.make(
   ORCHESTRATION_V2_WS_METHODS.subscribeShell,
   {

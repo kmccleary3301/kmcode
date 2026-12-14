@@ -19,7 +19,6 @@ const decodeLiveThreadInput = Schema.decodeSync(
     OrchestrationV2SubscribeThreadInput,
 );
 
-
 describe("WebSocket RPC contracts", () => {
   it("registers paged subagent transcripts and live thread subscriptions", () => {
     const transcript = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript);

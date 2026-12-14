@@ -285,12 +285,9 @@ const pinnedLinkHandlers = {
       };
     }),
   ),
-};
+} satisfies McpToolAccess.Handlers<typeof ThreadPinnedLinksToolkit.tools>;
 
-export const pinnedLinksLayer = McpToolAccess.toLayer(
-  ThreadPinnedLinksToolkit,
-  pinnedLinkHandlers,
-);
+export const pinnedLinksLayer = McpToolAccess.toLayer(ThreadPinnedLinksToolkit, pinnedLinkHandlers);
 
 export const layer = McpToolAccess.toLayer(ThreadToolkit, {
   ...pinnedLinkHandlers,

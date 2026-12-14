@@ -1212,13 +1212,10 @@ export const ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH = 8_192;
 export const OrchestrationV2SubagentLiveContent = Schema.Struct({
   kind: Schema.Literals(["assistant", "reasoning", "tool"]),
   /** The newest UTF-16 units; older text is dropped and `truncated` set. */
-  text: Schema.String.check(
-    Schema.isMaxLength(ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH),
-  ),
+  text: Schema.String.check(Schema.isMaxLength(ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH)),
   truncated: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2SubagentLiveContent = typeof OrchestrationV2SubagentLiveContent.Type;
-
 
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
 export function orchestrationV2SubagentDisplayStatus(

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable effecttsgo/node-builtin-import -- reads provider transcript files outside Effect's FileSystem boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as SqlClient from "effect/sql/SqlClient";
 import {
@@ -40,10 +40,10 @@ function textParts(items: ReadonlyArray<unknown>): ReadonlyArray<string> {
     const itemRecord = Option.getOrNull(decodeTranscriptRecord(item));
     if (itemRecord === null) continue;
     const text =
-      nonEmptyString(item.text) ??
-      nonEmptyString(item.thinking) ??
-      nonEmptyString(item.content) ??
-      nonEmptyString(item.summary);
+      nonEmptyString(itemRecord.text) ??
+      nonEmptyString(itemRecord.thinking) ??
+      nonEmptyString(itemRecord.content) ??
+      nonEmptyString(itemRecord.summary);
     if (text !== undefined) texts.push(text);
   }
   return texts;
@@ -344,28 +344,24 @@ export const readSubagentTranscript = Effect.fn("orchestration.readSubagentTrans
   }
 
   if (turnItem === null || turnItem.type !== "subagent") {
-    return yield* Effect.fail(
-      new OrchestrationV2GetSubagentTranscriptError({
-        reason: "not-found",
-        threadId: input.threadId,
-        turnItemId: input.turnItemId,
-        subagentId: input.subagentId,
-        message: "Subagent turn item not found.",
-      }),
-    );
+    return yield* new OrchestrationV2GetSubagentTranscriptError({
+      reason: "not-found",
+      threadId: input.threadId,
+      turnItemId: input.turnItemId,
+      subagentId: input.subagentId,
+      message: "Subagent turn item not found.",
+    });
   }
 
   const transcriptFile = turnItem.transcriptFile;
   if (transcriptFile === undefined || transcriptFile.trim().length === 0) {
-    return yield* Effect.fail(
-      new OrchestrationV2GetSubagentTranscriptError({
-        reason: "no-transcript-file",
-        threadId: input.threadId,
-        turnItemId: input.turnItemId,
-        subagentId: input.subagentId,
-        message: "Subagent has no recorded transcript file.",
-      }),
-    );
+    return yield* new OrchestrationV2GetSubagentTranscriptError({
+      reason: "no-transcript-file",
+      threadId: input.threadId,
+      turnItemId: input.turnItemId,
+      subagentId: input.subagentId,
+      message: "Subagent has no recorded transcript file.",
+    });
   }
 
   return yield* readSubagentTranscriptFile(

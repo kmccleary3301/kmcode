@@ -730,7 +730,7 @@ describe("auth scope options", () => {
         "--remember-device",
         "--scope",
         "access:write",
-      ]).pipe(Effect.flip);
+      ]).pipe(Effect.flip, provideCliTestLayers);
 
       const rendered = String(
         typeof error === "object" && error !== null && "cause" in error ? error.cause : error,

@@ -778,6 +778,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "thread.link.pin":
     case "thread.link.unpin":
     case "thread.pull-request.link":
+    case "thread.pull-request.unlink":
     case "thread.pull-request-link.sync":
     case "thread.issue.link":
     case "thread.issue.unlink":

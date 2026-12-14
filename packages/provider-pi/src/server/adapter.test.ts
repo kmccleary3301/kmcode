@@ -29,6 +29,7 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -3989,6 +3990,49 @@ describe("PiRpc early process exit", () => {
         assert.notInclude(error.detail ?? "", secret);
         assert.notInclude(error.message, secret);
       }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("PiRpc crash diagnostics", () => {
+  it.effect("includes a redacted OMP crash signature in the process error", () =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const exitCode = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      yield* Queue.offer(
+        stdout,
+        new TextEncoder().encode(
+          '{"type":"ready","supportedProtocolVersions":[2]}\n' +
+            '{"type":"response","id":"t3-0","command":"negotiate_protocol","success":true}\n',
+        ),
+      );
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          makeFakeChildHandle({
+            exitCode: Deferred.await(exitCode),
+            stdout: Stream.fromQueue(stdout),
+            stderr: Stream.fromIterable([
+              new TextEncoder().encode(
+                "Bun v1.2.0\npanic(main thread): unable to read API_KEY=super-secret\n",
+              ),
+            ]),
+          }),
+        ),
+      );
+      const connection = yield* makePiRpcConnection({
+        command: "omp",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.equal((yield* Queue.take(connection.events))["type"], "ready");
+      yield* Queue.end(stdout);
+      yield* Deferred.succeed(exitCode, ChildProcessSpawner.ExitCode(1));
+
+      const error = yield* Queue.take(connection.events).pipe(Effect.flip);
+      assert.include(error.detail ?? "", "panic(main thread): unable to read API_KEY=[REDACTED]");
+      assert.notInclude(error.message, "super-secret");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

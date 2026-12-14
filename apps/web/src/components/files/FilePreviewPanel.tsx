@@ -1577,13 +1577,18 @@ function FilePreviewPanelContent({
   const breadcrumbTrail =
     breadcrumbPath === null ? null : retainedBreadcrumbTrail(folderTrail, breadcrumbPath);
   // A trail implies a folder before reads settle, preventing file-preview flashes while navigating up.
+  const trailingFolderSeparator =
+    relativePath !== null &&
+    (relativePath.endsWith("/") || (isHostFile && relativePath.endsWith("\\")));
   const isFolder =
     attachment === undefined &&
-    (file.isNotFile || (folderTrail !== undefined && file.data === null && file.error === null));
+    (file.isNotFile ||
+      trailingFolderSeparator ||
+      (folderTrail !== undefined && file.data === null && file.error === null));
   const hostFolderPath = isFolder && isHostFile ? relativePath : null;
   // A chat-linked folder reads as a file until its read settles, and a trail only implies a folder.
   const fileManagerAction = fileManagerActionForPath({
-    isFolder: relativePath === null || file.isNotFile,
+    isFolder: relativePath === null || isFolder,
     isSettled: file.data !== null || file.error !== null,
     canReveal: serverConfig?.shellRevealInFileManager === true,
   });

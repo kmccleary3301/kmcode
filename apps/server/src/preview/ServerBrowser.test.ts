@@ -3506,6 +3506,36 @@ it.effect("a stalled desktop viewer still gets its size, control and reconnect",
     }),
   ).pipe(Effect.provide(layer)),
 );
+it.effect("replays cached cursor state after viewer queue pressure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { viewer } = yield* openDesktopViewer;
+      yield* Queue.clear(viewer.output);
+      yield* viewer.input({
+        type: "mouse",
+        action: "move",
+        x: 42,
+        y: 24,
+        button: "none",
+        buttons: 0,
+        clickCount: 0,
+        modifiers: 0,
+      });
+      const cursorState = (yield* Queue.takeAll(viewer.output)).filter(
+        (item) => item._tag === "cursor",
+      );
+      expect(cursorState).toHaveLength(1);
+
+      for (let index = 0; index < 65; index++) {
+        yield* viewer.input({ type: "cursorState" });
+      }
+      const replayedCursorState = (yield* Queue.takeAll(viewer.output)).filter(
+        (item) => item._tag === "cursor",
+      );
+      expect(replayedCursorState).toEqual(cursorState);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
 
 it.effect("the tab the desktop shows is visible and picked for agents without a tab", () =>
   Effect.scoped(

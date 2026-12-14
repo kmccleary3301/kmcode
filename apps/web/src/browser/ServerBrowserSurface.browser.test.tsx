@@ -81,6 +81,34 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
 }
 
 const keys = () => mocks.sent.filter((input) => input.type === "key");
+describe("ServerBrowserSurface CSS cursor", () => {
+  it("shows the server cursor and requests its state after control or pointer resets", async () => {
+    setup();
+    const { screen, canvas } = await renderSurface("another-viewer");
+    await using _screen = screen;
+    const handlers = mocks.createClient.mock.calls.at(-1)?.[1];
+    if (!handlers) throw new Error("Preview stream client handlers were not installed.");
+
+    await act(() => handlers.onCursor?.("text"));
+    expect(canvas.style.cursor).toBe("text");
+
+    await act(() =>
+      handlers.onControl?.({
+        canOperate: true,
+        controller: "you",
+        generation: 2,
+        dialog: null,
+      }),
+    );
+    expect(mocks.sent).toContainEqual({ type: "cursorState" });
+
+    mocks.sent.length = 0;
+    await userEvent.hover(canvas);
+    await userEvent.unhover(canvas);
+    expect(canvas.style.cursor).toBe("default");
+    expect(mocks.sent).toContainEqual({ type: "cursorState" });
+  });
+});
 
 describe("ServerBrowserSurface clipboard commands", () => {
   it("sends a keyboard Copy or Cut once and leaves menu Copy working after any shortcut", async () => {

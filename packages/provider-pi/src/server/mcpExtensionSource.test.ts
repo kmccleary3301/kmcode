@@ -101,6 +101,10 @@ describe("Pi orchestration prompt section", () => {
   ])("appends guidance $name", async ({ events }) => {
     const bridge = await loadMcpBridge({ browserToolsAvailable: true });
     const hook = bridge.handlers.get("before_agent_start")!;
+    assert.notInclude(
+      (await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } }))?.systemPrompt,
+      "<runtime_info>",
+    );
     for (const event of events) {
       const result = await hook(event, { ui: { notify: assert.fail } });
       assert.isDefined(result);
@@ -122,6 +126,18 @@ describe("Pi orchestration prompt section", () => {
       );
       assert.include(JSON.stringify(sections), "## T3 Code browser");
     }
+  });
+
+  it("appends configured runtime instructions without duplicating PR guidance", async () => {
+    const runtimeInstructions = `<runtime_info>Running through the OMP harness.</runtime_info>\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
+    const bridge = await loadMcpBridge({ runtimeInstructions });
+    const result = await bridge.handlers.get("before_agent_start")!(
+      { systemPrompt: "base" },
+      { ui: { notify: assert.fail } },
+    );
+    assert.isDefined(result);
+    assert.include(result!.systemPrompt, runtimeInstructions);
+    assert.equal(result!.systemPrompt.split(PULL_REQUEST_LINKING_INSTRUCTIONS).length - 1, 1);
   });
 
   it("sets the guidance section on Pi builds with prompt sections", async () => {

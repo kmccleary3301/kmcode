@@ -31,8 +31,6 @@ import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
-  type PinThreadLinkInput,
-  type UnpinThreadLinkInput,
   archiveThread,
   closeGuestShare,
   resolveGuestMessage,

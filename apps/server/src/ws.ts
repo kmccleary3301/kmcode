@@ -93,7 +93,6 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadStreamItem,
-  type OrchestrationV2ArchivedShellStreamItem,
   type ApplicationStoredEvent,
   type ProjectEntriesFailure,
   type ProjectFileFailure,
@@ -2671,51 +2670,6 @@ export const layerWsRpc = (
             }),
         ),
       );
-      const subscribeOrchestrationV2ArchivedShell = Effect.fn(
-        "ws.orchestrationV2.subscribeArchivedShell",
-      )(function* () {
-        const snapshot = yield* getOrchestrationV2ArchivedShellSnapshot({});
-        const archivedThreadIds = new Set(snapshot.threads.map((thread) => thread.id));
-        const live = threadManagement
-          .streamStoredEventsFrom({ afterSequence: snapshot.snapshotSequence })
-          .pipe(
-            Stream.mapEffect((stored) =>
-              threadManagement.getThreadShell(stored.event.threadId).pipe(
-                Effect.map((thread) => {
-                  if (thread !== null && thread.archivedAt !== null) {
-                    archivedThreadIds.add(thread.id);
-                    return {
-                      kind: "thread.updated",
-                      sequence: stored.sequence,
-                      thread,
-                    } satisfies OrchestrationV2ArchivedShellStreamItem;
-                  }
-                  if (archivedThreadIds.delete(stored.event.threadId)) {
-                    return {
-                      kind: "thread.removed",
-                      sequence: stored.sequence,
-                      threadId: stored.event.threadId,
-                    } satisfies OrchestrationV2ArchivedShellStreamItem;
-                  }
-                  return null;
-                }),
-              ),
-            ),
-            Stream.filterMap((item) => (item === null ? Option.none() : Option.some(item))),
-            Stream.mapError(
-              (cause) =>
-                new OrchestrationV2GetShellSnapshotError({
-                  message: "Failed while streaming archived threads",
-                  cause,
-                }),
-            ),
-          );
-        const initial: OrchestrationV2ArchivedShellStreamItem = {
-          kind: "snapshot",
-          snapshot,
-        };
-        return Stream.concat(Stream.make(initial), live);
-      });
 
       // Rows the shell can omit, read with the same snapshot sequence the shell uses.
       const readOmittableShellRows = Effect.fn("ws.orchestrationV2.readOmittableShellRows")(
@@ -3260,8 +3214,6 @@ export const layerWsRpc = (
                 ),
             ),
           ),
-        [ORCHESTRATION_V2_WS_METHODS.subscribeArchivedShell]: (_input) =>
-          Stream.unwrap(subscribeOrchestrationV2ArchivedShell()),
         [ORCHESTRATION_V2_WS_METHODS.subscribeShell]: (input) =>
           Stream.unwrap(subscribeOrchestrationV2Shell(input)),
         [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: (input) =>

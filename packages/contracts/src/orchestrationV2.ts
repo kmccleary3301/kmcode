@@ -2501,6 +2501,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.tool-overrides-updated",
       "thread.visited",
       "thread.marked-unread",
+      "thread.metadata-updated",
       "thread.pull-request-synced",
       "thread.links-updated",
       "thread.issue-synced",
@@ -4433,7 +4434,6 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
-  subscribeArchivedShell: "orchestration.subscribeArchivedShell",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
   subscribeThreadLive: "orchestration.subscribeThreadLive",
@@ -4501,28 +4501,6 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
   }),
 );
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
-export const OrchestrationV2SubscribeArchivedShellInput = Schema.Struct({});
-export type OrchestrationV2SubscribeArchivedShellInput =
-  typeof OrchestrationV2SubscribeArchivedShellInput.Type;
-
-export const OrchestrationV2ArchivedShellStreamItem = Schema.Union([
-  Schema.Struct({
-    kind: Schema.Literal("snapshot"),
-    snapshot: OrchestrationV2ArchivedShellSnapshot,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.updated"),
-    sequence: NonNegativeInt,
-    thread: OrchestrationV2ThreadShell,
-  }),
-  Schema.Struct({
-    kind: Schema.Literal("thread.removed"),
-    sequence: NonNegativeInt,
-    threadId: ThreadId,
-  }),
-]);
-export type OrchestrationV2ArchivedShellStreamItem =
-  typeof OrchestrationV2ArchivedShellStreamItem.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   commandId: CommandId,
@@ -5411,10 +5389,6 @@ export const OrchestrationV2RpcSchemas = {
   launchThread: {
     input: OrchestrationV2ThreadLaunchInput,
     output: OrchestrationV2ThreadLaunchResult,
-  },
-  subscribeArchivedShell: {
-    input: OrchestrationV2SubscribeArchivedShellInput,
-    output: OrchestrationV2ArchivedShellStreamItem,
   },
   subscribeShell: {
     input: OrchestrationV2SubscribeShellInput,

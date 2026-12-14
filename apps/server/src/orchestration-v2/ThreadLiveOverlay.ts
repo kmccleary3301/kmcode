@@ -211,11 +211,10 @@ export const layer: Layer.Layer<ThreadLiveOverlay> = Layer.effect(
     );
 
     return ThreadLiveOverlay.of({
-      view: (threadId) =>
-        Effect.gen(function* () {
-          yield* registerViewer(threadId);
-          yield* Effect.addFinalizer(() => releaseViewer(threadId));
-        }),
+      view: Effect.fn("ThreadLiveOverlay.view")(function* (threadId) {
+        yield* registerViewer(threadId);
+        yield* Effect.addFinalizer(() => releaseViewer(threadId));
+      }),
       items: (threadId) =>
         Stream.unwrap(
           acquireWatcher(threadId).pipe(
@@ -224,7 +223,7 @@ export const layer: Layer.Layer<ThreadLiveOverlay> = Layer.effect(
             ),
           ),
         ),
-      publish: (threadId, item) =>
+      publish: Effect.fn("ThreadLiveOverlay.publish")((threadId, item) =>
         SynchronizedRef.get(states).pipe(
           Effect.flatMap((current) => {
             const state = current.get(threadId);
@@ -233,6 +232,7 @@ export const layer: Layer.Layer<ThreadLiveOverlay> = Layer.effect(
               : PubSub.publish(state.items, item).pipe(Effect.asVoid);
           }),
         ),
+      ),
       viewed: (threadId) =>
         Stream.unwrap(
           acquireWatcher(threadId).pipe(

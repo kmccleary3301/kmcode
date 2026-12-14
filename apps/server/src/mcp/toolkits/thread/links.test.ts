@@ -18,7 +18,7 @@ import * as Stream from "effect/Stream";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import { CodexProviderCapabilities } from "../../../orchestration-v2/Adapters/CodexAdapter.ts";
 import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
+import * as ProviderReplayHarness from "../../../../testkit/ProviderReplayHarness.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as SqlitePersistence from "../../../persistence/Sqlite.ts";
 import * as CommandReceiptStore from "../../../orchestration-v2/CommandReceiptStore.ts";
@@ -26,9 +26,7 @@ import * as ThreadManagementService from "../../../orchestration-v2/ThreadManage
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as ThreadHandlers from "./handlers.ts";
-import { ThreadToolkit } from "./tools.ts";
-import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
-import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
+import { ThreadPinnedLinksToolkit } from "./tools.ts";
 
 const INSTANCE_ID = ProviderInstanceId.make("codex");
 const MODEL_SELECTION = { instanceId: INSTANCE_ID, model: "gpt-5.4" };
@@ -52,18 +50,14 @@ function makeLayer() {
     { databaseLayer, runEffectWorker: false },
   );
   const receiptsLayer = CommandReceiptStore.layer.pipe(Layer.provide(databaseLayer));
-  const threadManagementLayer = ThreadManagementService.layerWithLegacyImporter.pipe(
-    Layer.provide(Layer.mergeAll(runtimeLayer, receiptsLayer, settingsLayer)),
+  const baseDependencies = Layer.mergeAll(runtimeLayer, receiptsLayer, settingsLayer).pipe(
+    Layer.provideMerge(NodeCrypto.layer),
   );
-  const dependencies = Layer.mergeAll(
-    runtimeLayer,
-    receiptsLayer,
-    settingsLayer,
-    threadManagementLayer,
-    Layer.mock(ThreadSearch.ThreadSearch)({}),
-    Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-  ).pipe(Layer.provideMerge(NodeCrypto.layer));
-  const handlers = McpToolAccess.HandlersLayer.layer(ThreadHandlers.layer).pipe(
+  const threadManagementLayer = ThreadManagementService.layerWithLegacyImporter.pipe(
+    Layer.provide(baseDependencies),
+  );
+  const dependencies = Layer.mergeAll(baseDependencies, threadManagementLayer);
+  const handlers = McpToolAccess.HandlersLayer.layer(ThreadHandlers.pinnedLinksLayer).pipe(
     Layer.provide(dependencies),
   );
   return Layer.mergeAll(dependencies, handlers);
@@ -113,7 +107,7 @@ const createThread = Effect.fn("createPinnedLinksThread")(function* () {
 
 const callPinLink = (params: { readonly url: string; readonly title?: string }) =>
   Effect.gen(function* () {
-    const toolkit = yield* ThreadToolkit;
+    const toolkit = yield* ThreadPinnedLinksToolkit;
     const result = yield* toolkit
       .handle("t3_thread_pin_link", params)
       .pipe(
@@ -126,7 +120,7 @@ const callPinLink = (params: { readonly url: string; readonly title?: string }) 
 
 const callUnpinLink = (params: { readonly url: string }) =>
   Effect.gen(function* () {
-    const toolkit = yield* ThreadToolkit;
+    const toolkit = yield* ThreadPinnedLinksToolkit;
     const result = yield* toolkit
       .handle("t3_thread_unpin_link", params)
       .pipe(
@@ -139,7 +133,7 @@ const callUnpinLink = (params: { readonly url: string }) =>
 
 const callListLinks = () =>
   Effect.gen(function* () {
-    const toolkit = yield* ThreadToolkit;
+    const toolkit = yield* ThreadPinnedLinksToolkit;
     const result = yield* toolkit
       .handle("t3_thread_list_links", {})
       .pipe(

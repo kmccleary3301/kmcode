@@ -159,11 +159,6 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
         tag: ORCHESTRATION_V2_WS_METHODS.subscribeThread,
         idleTtlMs: 0,
       }),
-      archivedShell: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-        label: "environment-data:orchestration-v2:archived-shell",
-        tag: ORCHESTRATION_V2_WS_METHODS.subscribeArchivedShell,
-        idleTtlMs: 0,
-      }),
       threadLive: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
         label: "environment-data:orchestration-v2:thread-live",
         tag: ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive,

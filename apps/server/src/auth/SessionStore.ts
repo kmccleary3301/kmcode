@@ -725,6 +725,7 @@ const make = Effect.gen(function* () {
   });
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
+      const issuedAt = yield* DateTime.now;
       const sessionId = AuthSessionId.make(
         yield* random
           .uuidV4()

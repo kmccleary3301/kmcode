@@ -34,7 +34,7 @@ import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
 import * as ScheduledTasks from "../../../scheduledTasks/ScheduledTaskService.ts";
 import { queuedRunsInDeliveryOrder } from "../../../orchestration-v2/QueuedRunOrder.ts";
 import { rejectionText } from "../../../orchestration-v2/runOutput.ts";
-import { ThreadToolkit } from "./tools.ts";
+import { ThreadPinnedLinksToolkit, ThreadToolkit } from "./tools.ts";
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 const MARK = /^\p{M}/u;
@@ -195,7 +195,7 @@ const threadGroupsOn = McpInvocationContext.McpInvocationContext.pipe(
   ),
 );
 
-export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+const pinnedLinkHandlers = {
   t3_thread_pin_link: writesThread((input) =>
     Effect.gen(function* () {
       const canonicalUrl = normalizePinnedThreadUrl(input.url);
@@ -285,6 +285,15 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       };
     }),
   ),
+};
+
+export const pinnedLinksLayer = McpToolAccess.toLayer(
+  ThreadPinnedLinksToolkit,
+  pinnedLinkHandlers,
+);
+
+export const layer = McpToolAccess.toLayer(ThreadToolkit, {
+  ...pinnedLinkHandlers,
   run_scheduled_task_now: McpToolAccess.writesEnvironment((input) =>
     Effect.gen(function* () {
       const scheduler = yield* ScheduledTasks.ScheduledTaskService;

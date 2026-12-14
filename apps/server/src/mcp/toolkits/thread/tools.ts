@@ -346,6 +346,12 @@ const ThreadListLinksTool = Tool.make("t3_thread_list_links", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false);
 
+export const ThreadPinnedLinksToolkit = Toolkit.make(
+  ThreadPinLinkTool,
+  ThreadUnpinLinkTool,
+  ThreadListLinksTool,
+);
+
 export const ThreadToolkit = Toolkit.make(
   ThreadPinLinkTool,
   ThreadUnpinLinkTool,

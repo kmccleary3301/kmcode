@@ -1,16 +1,15 @@
-import { it as effectIt } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { ThreadId, type OrchestrationV2ThreadLiveItem } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import { assert, describe } from "vite-plus/test";
 
 import * as ThreadLiveOverlay from "./ThreadLiveOverlay.ts";
 
 describe("ThreadLiveOverlay", () => {
-  effectIt("streams live items only while a viewer is registered", () =>
+  it.effect("streams live items only while a viewer is registered", () =>
     Effect.gen(function* () {
       const threadId = ThreadId.make("thread-live-overlay-test");
       const overlay = yield* ThreadLiveOverlay.ThreadLiveOverlay;

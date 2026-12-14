@@ -509,6 +509,7 @@ export const layerWithOptions = (
   | ProviderInstallationGate.ProviderInstallationGate
   | ThreadCommandExecutor.ThreadCommandExecutor
   | ThreadViewers.ThreadViewers
+  | ThreadLiveOverlay.ThreadLiveOverlay
 > =>
   Layer.effect(
     ProviderSessionManagerV2,

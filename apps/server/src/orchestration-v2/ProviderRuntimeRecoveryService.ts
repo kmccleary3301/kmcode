@@ -838,6 +838,40 @@ export const make = Effect.gen(function* () {
           },
         });
       }
+      // A lost terminal event can leave a provider turn open after its attempt ended.
+      // On startup no provider process survives, so reconcile it to the attempt's outcome.
+      if (trigger === "startup") {
+        for (const providerTurn of projection.providerTurns) {
+          if (providerTurn.status !== "pending" && providerTurn.status !== "running") {
+            continue;
+          }
+          const attempt = projection.attempts.find(
+            (candidate) => candidate.id === providerTurn.runAttemptId,
+          );
+          if (
+            attempt === undefined ||
+            attempt.status === "pending" ||
+            attempt.status === "running" ||
+            runs.some((run) => run.id === attempt.runId)
+          ) {
+            continue;
+          }
+          events.push({
+            id: yield* allocateEventId(),
+            type: "provider-turn.updated",
+            threadId: projection.thread.id,
+            runId: attempt.runId,
+            nodeId: providerTurn.nodeId,
+            providerInstanceId: attempt.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...providerTurn,
+              status: attempt.status === "superseded" ? "interrupted" : attempt.status,
+              completedAt: attempt.completedAt ?? now,
+            },
+          });
+        }
+      }
       // Blocking waits die with their turn; let child results wake the parent continuation as async tasks.
       const cutRunIds = new Set(runs.map((run) => run.id));
       for (const task of projection.subagents ?? []) {

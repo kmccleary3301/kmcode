@@ -51,6 +51,13 @@ export type Step =
       readonly check: (shell: OrchestrationV2ThreadShell, index: ShellIndexView | null) => void;
     }
   | {
+      readonly _tag: "WriteEvents";
+      readonly threadId: ThreadId;
+      readonly build: (
+        projection: OrchestrationV2ThreadProjection,
+      ) => ReadonlyArray<OrchestrationV2DomainEvent>;
+    }
+  | {
       readonly _tag: "Events";
       readonly threadId: ThreadId;
       readonly check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void;
@@ -147,6 +154,11 @@ export const events = (
   check: (events: ReadonlyArray<OrchestrationV2DomainEvent>) => void,
 ): Step => ({ _tag: "Events", threadId, check });
 
+/** Writes a persisted event group built from the thread's current projection. */
+export const writeEvents = (
+  threadId: ThreadId,
+  build: (projection: OrchestrationV2ThreadProjection) => ReadonlyArray<OrchestrationV2DomainEvent>,
+): Step => ({ _tag: "WriteEvents", threadId, build });
 export const runs = (threadId: ThreadId, expected: ReadonlyArray<RunStatusSpec>): Step => ({
   _tag: "Runs",
   threadId,

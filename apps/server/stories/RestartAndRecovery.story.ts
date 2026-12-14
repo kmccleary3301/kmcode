@@ -1,3 +1,4 @@
+import { EventId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
 
@@ -187,6 +188,49 @@ describe("Spec: Provider Runtime Recovery", () => {
       );
     },
   );
+
+  it.effect("settles an open provider turn whose run attempt already ended", () => {
+    const t1 = Thread.ref("recovery-ended-attempt-open-turn");
+    let eventCountAfterRecovery = 0;
+    return story(
+      Story.runningTurn(t1, "run migration"),
+      Story.emit(Provider.turnCompleted(t1)),
+      Story.writeEvents(t1, (projection) => {
+        const run = projection.runs[0];
+        const providerTurn = projection.providerTurns[0];
+        const providerThread = projection.providerThreads.find(
+          (entry) => entry.id === providerTurn?.providerThreadId,
+        );
+        if (run === undefined || providerTurn === undefined || providerThread === undefined) {
+          throw new Error("expected a completed run with its provider turn and thread");
+        }
+        return [
+          {
+            id: EventId.make("recovery:reopen-ended-provider-turn"),
+            type: "provider-turn.updated",
+            threadId: t1,
+            nodeId: providerTurn.nodeId,
+            driver: providerThread.driver,
+            occurredAt: run.completedAt ?? providerTurn.completedAt ?? run.requestedAt,
+            payload: { ...providerTurn, status: "running", completedAt: null },
+          },
+        ];
+      }),
+      Story.reconcile("startup"),
+      Story.projection(t1, (projection) => {
+        assert.equal(projection.runs[0]?.status, "completed");
+        assert.equal(projection.attempts[0]?.status, "completed");
+        assert.equal(projection.providerTurns[0]?.status, "completed");
+      }),
+      Story.events(t1, (events) => {
+        eventCountAfterRecovery = events.length;
+      }),
+      Story.reconcile("startup"),
+      Story.events(t1, (events) => {
+        assert.equal(events.length, eventCountAfterRecovery);
+      }),
+    );
+  });
 
   it.effect("preserves async message-backed questions across startup and shutdown recovery", () => {
     const t1 = Thread.ref("recovery-async-question");

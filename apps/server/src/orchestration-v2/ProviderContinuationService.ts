@@ -183,6 +183,7 @@ export const layer = Layer.effectDiscard(
               text: delegatedCompletionText(delivery.taskIds),
               attachments: [],
               dispatchMode: { type: "queue_after_active" },
+              deliveryIntent: "auto",
               createdBy: "agent",
               creationSource: "server",
               delegatedCompletion: {
@@ -258,8 +259,9 @@ export const layer = Layer.effectDiscard(
             },
             attachments: [],
             dispatchMode: { type: "queue_after_active" },
+            ...(request.delivery === "message_text" ? { deliveryIntent: "auto" as const } : {}),
             createdBy: "agent",
-            // Only buffered wakes use creationSource "provider"; Claude would drain an empty buffer instead of prompting message_text.
+            // Only buffered wakes use creationSource "provider", which is already delivered by its native session.
             creationSource: request.delivery === "message_text" ? "server" : "provider",
           })
           .pipe(Effect.tap((dispatched) => releaseIfNeverStarted(request, messageId, dispatched)));

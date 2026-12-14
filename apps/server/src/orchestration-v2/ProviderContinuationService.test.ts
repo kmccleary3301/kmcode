@@ -267,6 +267,101 @@ describe("ProviderContinuationService", () => {
       ),
   );
 
+  it.effect("delivers a delegated completion through automatic admission", () =>
+    Effect.gen(function* () {
+      const completionThreadId = ThreadId.make("thread:delegated-completion-auto");
+      yield* createThread(completionThreadId);
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const parentRunId = RunId.make("run:delegated-completion-auto");
+      const rootNodeId = NodeId.make("node:delegated-completion-auto-root");
+      const taskId = NodeId.make("node:delegated-completion-auto-task");
+      const messageId = MessageId.make("message:delegated-completion-auto");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("evt:delegated-completion-auto-run"),
+            type: "run.created",
+            threadId: completionThreadId,
+            runId: parentRunId,
+            occurredAt: now,
+            payload: {
+              id: parentRunId,
+              threadId: completionThreadId,
+              ordinal: 1,
+              providerInstanceId: instanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId: MessageId.make("message:delegated-completion-auto-user"),
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+              delegatedCompletion: {
+                disposition: "open",
+                nextGeneration: 2,
+                delivery: { generation: 1, messageId, taskIds: [taskId] },
+              },
+            },
+          },
+          {
+            id: EventId.make("evt:delegated-completion-auto-task"),
+            type: "subagent.updated",
+            threadId: completionThreadId,
+            runId: parentRunId,
+            nodeId: taskId,
+            occurredAt: now,
+            payload: {
+              id: taskId,
+              threadId: completionThreadId,
+              runId: parentRunId,
+              parentNodeId: rootNodeId,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId: instanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: "Task",
+              title: "Task",
+              model: null,
+              completionWake: "always",
+              completionDelivery: { state: "claimed", observedByRunId: null },
+              status: "completed",
+              result: "done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const messageCommitted = yield* awaitEvent(
+        (event) => event.type === "message.updated" && event.payload.id === messageId,
+      );
+      const requests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
+      yield* requests.offer({
+        threadId: completionThreadId,
+        providerThreadId,
+        driver,
+        detail: null,
+        delivery: "message_text",
+        delegatedCompletion: { parentRunId, generation: 1, messageId },
+      });
+      yield* Fiber.join(messageCommitted);
+      const projection = yield* orchestrator.getThreadProjection(completionThreadId);
+      const message = projection.messages.find((candidate) => candidate.id === messageId);
+      assert.isDefined(message);
+      assert.deepEqual(message.delegatedCompletion?.taskIds, [taskId]);
+    }).pipe(Effect.provide(harnessLayer("continuation-delegated-auto")), Effect.scoped),
+  );
+
   it.effect("recovers an unaccepted persisted steer using the same delivery identity", () =>
     Effect.gen(function* () {
       yield* createThread(threadId);

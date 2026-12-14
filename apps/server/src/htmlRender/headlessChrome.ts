@@ -41,6 +41,26 @@ export interface ConsoleMessage {
   readonly text: string;
 }
 
+export interface HtmlRenderBrowserRequest {
+  readonly requestId: string;
+  readonly url: string;
+  readonly method: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly postData?: string;
+  readonly frameId?: string;
+  readonly resourceType?: string;
+}
+
+export interface HtmlRenderBrowserResponse {
+  readonly status: number;
+  readonly statusText: string;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array;
+}
+
+export type HtmlRenderBrowserRequestHandler = (
+  request: HtmlRenderBrowserRequest,
+) => Effect.Effect<HtmlRenderBrowserResponse, never>;
 const MAX_CONSOLE_MESSAGES = 20;
 const MAX_CONSOLE_TEXT_CHARS = 500;
 const VIEWPORT_HEIGHT = 800;
@@ -90,7 +110,12 @@ const decodeExceptionThrown = Schema.decodeUnknownOption(
 const decodeRequestPaused = Schema.decodeUnknownOption(
   Schema.Struct({
     requestId: Schema.String,
-    request: Schema.Struct({ url: Schema.String }),
+    request: Schema.Struct({
+      url: Schema.String,
+      method: Schema.String,
+      headers: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+      postData: Schema.optional(Schema.String),
+    }),
     frameId: Schema.optional(Schema.String),
     resourceType: Schema.optional(Schema.String),
   }),
@@ -163,6 +188,9 @@ const MEASURE_EXPRESSION =
 const Ignored = Schema.Unknown;
 const Navigation = Schema.Struct({ errorText: Schema.optional(Schema.String) });
 const Measured = Schema.Struct({ result: Schema.Struct({ value: Schema.Finite }) });
+const Evaluated = Schema.Struct({
+  result: Schema.Struct({ value: Schema.Unknown }),
+});
 
 // Effect's spawner names the signal that ended a child only in its error message.
 const EXIT_SIGNAL = /signal: '(SIG[A-Z0-9]+)'/;
@@ -173,6 +201,8 @@ interface PageEvents {
   loaded: Deferred.Deferred<void, BrowserFailure> | undefined;
   readonly consoleMessages: Array<ConsoleMessage>;
   omittedConsoleMessages: number;
+  readonly requestHandler: HtmlRenderBrowserRequestHandler | undefined;
+  readonly denyExternalDocuments: boolean;
 }
 
 // CDP pipe uses fd 3 in, fd 4 out and NUL-delimited JSON.
@@ -301,16 +331,46 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       const paused = Option.getOrUndefined(decodeRequestPaused(message.params));
       if (!paused) return yield* Effect.void;
       const body = page.body;
-      const url = paused.request.url.split("#", 1)[0]!;
+      const url = paused.request.url.split("#", 1)[0] ?? paused.request.url;
       if (url === PAGE_URL && body !== undefined) {
         return yield* fulfillPage(sessionId, paused.requestId, body);
+      }
+      if (page.requestHandler && url.startsWith(`${PAGE_ORIGIN}/`)) {
+        return yield* page
+          .requestHandler({
+            requestId: paused.requestId,
+            url,
+            method: paused.request.method,
+            headers: paused.request.headers ?? {},
+            ...(paused.request.postData === undefined ? {} : { postData: paused.request.postData }),
+            ...(paused.frameId === undefined ? {} : { frameId: paused.frameId }),
+            ...(paused.resourceType === undefined ? {} : { resourceType: paused.resourceType }),
+          })
+          .pipe(
+            Effect.flatMap((response) =>
+              post(
+                "Fetch.fulfillRequest",
+                {
+                  requestId: paused.requestId,
+                  responseCode: response.status,
+                  responsePhrase: response.statusText,
+                  responseHeaders: Object.entries(response.headers).map(([name, value]) => ({
+                    name,
+                    value,
+                  })),
+                  body: Buffer.from(response.body).toString("base64"),
+                },
+                sessionId,
+              ),
+            ),
+          );
       }
       // Subframes may show other sites covered by Local Network Access; the main frame stays on T3's page.
       const otherSiteFrame =
         paused.resourceType === "Document" &&
         paused.frameId !== page.mainFrameId &&
         !url.startsWith(`${PAGE_ORIGIN}/`);
-      return yield* otherSiteFrame
+      return yield* otherSiteFrame && !page.denyExternalDocuments
         ? post("Fetch.continueRequest", { requestId: paused.requestId }, sessionId)
         : post(
             "Fetch.failRequest",
@@ -425,7 +485,14 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
     Schema.Struct({ browserContextId: Schema.String }),
   );
 
-  const openPage = Effect.fnUntraced(function* (width: number, appearance: ThemeAppearance) {
+  const openPage = Effect.fnUntraced(function* (
+    width: number,
+    appearance: ThemeAppearance,
+    options?: {
+      readonly requestHandler?: HtmlRenderBrowserRequestHandler;
+      readonly denyExternalDocuments?: boolean;
+    },
+  ) {
     const { targetId } = yield* send(
       "Target.createTarget",
       { url: "about:blank", browserContextId },
@@ -443,6 +510,8 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       loaded: undefined,
       consoleMessages: [],
       omittedConsoleMessages: 0,
+      requestHandler: options?.requestHandler,
+      denyExternalDocuments: options?.denyExternalDocuments ?? false,
     };
     pages.set(sessionId, events);
     yield* send("Page.enable", {}, Ignored, sessionId);
@@ -524,6 +593,13 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
         Schema.Struct({ data: Schema.String }),
         sessionId,
       ).pipe(Effect.map(({ data }) => data));
+    const evaluate = (expression: string, awaitPromise: boolean) =>
+      send(
+        "Runtime.evaluate",
+        { expression, awaitPromise, returnByValue: true },
+        Evaluated,
+        sessionId,
+      ).pipe(Effect.map(({ result }) => result.value));
 
     const consoleMessages = (): ReadonlyArray<ConsoleMessage> =>
       events.omittedConsoleMessages === 0
@@ -541,7 +617,7 @@ const launchBrowser = Effect.fnUntraced(function* (input: {
       Effect.ignore,
     );
 
-    return { load, screenshot, consoleMessages, close };
+    return { load, screenshot, evaluate, consoleMessages, close };
   });
 
   // Each capture opens one page per browser, so this note belongs to that page alone.
@@ -636,3 +712,53 @@ export const measureHtmlHeights = Effect.fn("headlessChrome.measureHtmlHeights")
     { concurrency: MEASURE_CONCURRENCY },
   );
 }, Effect.scoped);
+/** Captures a page after its host-provided readiness promise resolves. */
+export const captureHtmlScreenshotWithRequests = Effect.fn(
+  "headlessChrome.captureHtmlScreenshotWithRequests",
+)(
+  function* (input: {
+    readonly executable: string;
+    readonly noSandbox: boolean;
+    readonly html: string;
+    readonly width: number;
+    readonly waitExpression: string;
+    readonly contentHeightExpression: string;
+    readonly requestHandler: HtmlRenderBrowserRequestHandler;
+  }) {
+    const path = yield* Path.Path;
+    const directory = yield* scratchDirectory;
+    const browser = yield* launchBrowser({
+      executable: input.executable,
+      noSandbox: input.noSandbox,
+      profileDirectory: path.join(directory, "profile"),
+    });
+    const page = yield* browser.openPage(input.width, "dark", {
+      requestHandler: input.requestHandler,
+      denyExternalDocuments: true,
+    });
+    yield* page.load(pageBody(input.html), "");
+    const pageState = yield* page.evaluate(input.waitExpression, true);
+    const height = yield* page.evaluate(input.contentHeightExpression, false);
+    const contentHeight =
+      typeof height === "number" && Number.isFinite(height) ? Math.max(0, Math.ceil(height)) : 0;
+    const capturedHeight = Math.max(1, Math.min(contentHeight, MAX_CAPTURE_HEIGHT));
+    const encodedPng = yield* page.screenshot(capturedHeight);
+    return {
+      png: new Uint8Array(Buffer.from(encodedPng, "base64")),
+      contentHeight,
+      capturedHeight,
+      consoleMessages: page.consoleMessages(),
+      pageState,
+    };
+  },
+  Effect.scoped,
+  Effect.timeoutOrElse({
+    duration: CAPTURE_TIMEOUT,
+    orElse: () =>
+      Effect.fail(
+        new HtmlRenderBrowserError({
+          reason: `the page did not finish loading within ${CAPTURE_TIMEOUT}`,
+        }),
+      ),
+  }),
+);

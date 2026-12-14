@@ -72,6 +72,8 @@ import {
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as ApertureRuntime from "../aperture/ApertureRuntime.ts";
+import * as ApertureWidgetStore from "../aperture/ApertureWidgetStore.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
@@ -212,6 +214,19 @@ const AssetClaimsSchema = Schema.Union([
     repository: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("aperture-widget"),
+    widgetId: Schema.String,
+    widgetVersion: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("aperture-runtime"),
+    runtimeVersion: Schema.String,
+    expiresAt: Schema.Number,
+  }),
 ]);
 type AssetClaims = typeof AssetClaimsSchema.Type;
 
@@ -241,6 +256,17 @@ export type ResolvedAsset =
       readonly cwd: string;
       readonly repository?: string;
       readonly expiresAt: number;
+    }
+  | {
+      readonly kind: "aperture-runtime";
+      readonly version: string;
+      readonly bytes: Uint8Array;
+    }
+  | {
+      readonly kind: "aperture-widget";
+      readonly id: string;
+      readonly version: string;
+      readonly bytes: Uint8Array;
     };
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {

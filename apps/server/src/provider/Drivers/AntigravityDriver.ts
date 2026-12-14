@@ -77,9 +77,13 @@ import {
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { removeOrphanedAntigravityCheckpoints } from "../acp/AntigravityCheckpointRepair.ts";
 import {
   removeAntigravitySessionFiles,
+  repairAllAntigravityConversationDbs,
+  repairAntigravitySessionDb,
   retireAntigravityRuntimeTempDirs,
+  trackLiveAntigravitySession,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -483,6 +487,10 @@ export const AntigravityDriver: ProviderDriver<
       );
       yield* Effect.forkScoped(removeRetired);
     }
+    yield* repairAllAntigravityConversationDbs({ profileDirectory, instanceId }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER,
       instanceId,
@@ -603,10 +611,18 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const prepareSessionLoad = (sessionId: string) =>
+      removeOrphanedAntigravityCheckpoints(profileDirectory, sessionId).pipe(
+        Effect.andThen(repairAntigravitySessionDb({ profileDirectory, instanceId, sessionId })),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      resumeSessionId?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -655,6 +671,7 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      if (resumeSessionId !== undefined) yield* prepareSessionLoad(resumeSessionId);
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -751,7 +768,12 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        runtimeInput.resumeSessionId,
       );
+      yield* Effect.acquireRelease(
+        trackLiveAntigravitySession(instanceId, runtimeInput.resumeSessionId),
+        (release) => release,
+      ).pipe(Effect.asVoid);
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
@@ -759,6 +781,21 @@ export const AntigravityDriver: ProviderDriver<
         spawn,
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      const runtimeScope = yield* Effect.scope;
+      const loadInPlace = (
+        load: AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"],
+      ): AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"] =>
+        (sessionId, options) =>
+          prepareSessionLoad(sessionId).pipe(
+            Effect.andThen(
+              Effect.acquireRelease(
+                trackLiveAntigravitySession(instanceId, sessionId),
+                (release) => release,
+              ),
+            ),
+            Effect.provideService(Scope.Scope, runtimeScope),
+            Effect.andThen(load(sessionId, options)),
+          );
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -780,6 +817,8 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        resumeSession: loadInPlace(runtime.resumeSession),
+        loadSession: loadInPlace(runtime.loadSession),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>

@@ -37,6 +37,20 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("ClientSettings shimmer frame rate", () => {
+  it("defaults to 30 fps for existing clients", () => {
+    expect(decodeClientSettings({}).shimmerFrameRate).toBe(30);
+  });
+
+  it.each([12, 15, 24, 30, 60, 120])("accepts an offered rate: %s", (value) => {
+    expect(decodeClientSettings({ shimmerFrameRate: value }).shimmerFrameRate).toBe(value);
+  });
+
+  it.each([0, 25, 29.5])("rejects a rate the picker does not offer: %s", (value) => {
+    expect(() => decodeClientSettings({ shimmerFrameRate: value })).toThrow();
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

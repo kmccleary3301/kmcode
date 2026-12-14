@@ -456,6 +456,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/appearance",
   },
   {
+    id: "shimmer-frame-rate",
+    title: msg("Shimmer frame rate"),
+    to: "/settings/appearance",
+    searchTerms: [msg("fps frames shine sweep animation gpu cpu battery performance smooth")],
+  },
+  {
     id: "environment-identification",
     title: msg("Environment identification"),
     to: "/settings/appearance",

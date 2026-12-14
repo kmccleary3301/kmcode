@@ -29,6 +29,8 @@ import {
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useStreamingReveal } from "~/lib/useStreamingReveal";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -296,6 +298,12 @@ function ReasoningTraceEntry({
   const fetchedItem = detail.data?.item;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const visibleText = useStreamingReveal(text, {
+    identity: entry.id,
+    streaming: isStreaming,
+    reducedMotion,
+  });
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
@@ -304,7 +312,7 @@ function ReasoningTraceEntry({
       {text ? (
         <ChatMarkdown
           className="text-foreground"
-          text={text}
+          text={visibleText}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}

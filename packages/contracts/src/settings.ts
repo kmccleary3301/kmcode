@@ -182,6 +182,12 @@ export const PanelAnimationDurationMs = Schema.Int.check(
 export type PanelAnimationDurationMs = typeof PanelAnimationDurationMs.Type;
 const DEFAULT_PANEL_ANIMATION_DURATION_MS: PanelAnimationDurationMs = 0;
 
+/** Frames per second for live-label shimmer sweeps. */
+export const SHIMMER_FRAME_RATES = [12, 15, 24, 30, 60, 120] as const;
+export const ShimmerFrameRate = Schema.Literals(SHIMMER_FRAME_RATES);
+export type ShimmerFrameRate = typeof ShimmerFrameRate.Type;
+const DEFAULT_SHIMMER_FRAME_RATE: ShimmerFrameRate = 30;
+
 export const MIN_INTERFACE_FONT_SIZE = 12;
 export const MAX_INTERFACE_FONT_SIZE = 20;
 export const InterfaceFontSize = Schema.Int.check(
@@ -452,6 +458,9 @@ export const ClientSettingsSchema = Schema.Struct({
   // Zero avoids per-frame layout work from width/height transitions.
   panelAnimationDurationMs: PanelAnimationDurationMs.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PANEL_ANIMATION_DURATION_MS)),
+  ),
+  shimmerFrameRate: ShimmerFrameRate.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SHIMMER_FRAME_RATE)),
   ),
   browserDefaultViewport: PreviewViewportSetting.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_BROWSER_VIEWPORT)),

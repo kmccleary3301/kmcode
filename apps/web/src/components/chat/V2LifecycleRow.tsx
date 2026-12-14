@@ -440,6 +440,22 @@ export function SubagentNotificationLink(props: {
   );
 }
 
+export function SubagentLiveContentPreview({
+  content,
+}: {
+  content: Extract<OrchestrationV2TurnItem, { type: "subagent" }>["liveContent"] | null | undefined;
+}) {
+  if (content?.kind !== "assistant" || content.text.trim().length === 0) return null;
+  return (
+    <span
+      data-subagent-live-content=""
+      className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground"
+    >
+      {content.text}
+    </span>
+  );
+}
+
 export function SubagentTurnItemLink({
   parentRef,
   item,
@@ -468,6 +484,7 @@ export function SubagentTurnItemLink({
       title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
       result={item.result}
       progress={item.progress}
+      liveContent={item.liveContent}
       startedAt={item.startedAt}
       completedAt={item.completedAt}
       threadId={background?.childThreadId ?? item.childThreadId}
@@ -496,6 +513,9 @@ function SubagentTimelineLink(props: {
   readonly title: string;
   readonly result: string | null;
   readonly progress: string | undefined;
+  readonly liveContent?:
+    | Extract<OrchestrationV2TurnItem, { type: "subagent" }>["liveContent"]
+    | null;
   readonly status: OrchestrationV2TurnItem["status"];
   readonly startedAt: DateTime.Utc | null;
   readonly completedAt: DateTime.Utc | null;
@@ -660,6 +680,7 @@ function SubagentTimelineLink(props: {
             )}
           </span>
         ) : null}
+        <SubagentLiveContentPreview content={props.liveContent} />
       </span>
     ),
     trailing: (

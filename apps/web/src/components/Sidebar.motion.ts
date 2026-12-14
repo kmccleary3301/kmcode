@@ -33,7 +33,10 @@ export function createSidebarListMotion(parent: HTMLUListElement) {
   const entering = new Map<HTMLElement, { animation: Animation; travel: number }>();
   const exiting = new Map<HTMLElement, Animation>();
   let released: { tops: Map<HTMLElement, number>; scrollTop: number } | null = null;
-  const scroller = parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
+  const scroller =
+    typeof parent.closest === "function"
+      ? parent.closest<HTMLElement>('[data-slot="scroll-area-viewport"]')
+      : null;
   const originalPaddingBottom = parent.style.paddingBottom;
   let releasePadding = 0;
   let scrollTop = scroller?.scrollTop ?? 0;

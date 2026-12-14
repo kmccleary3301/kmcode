@@ -33,6 +33,7 @@ import {
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
+import { ShimmerLayers } from "../ui/shimmer";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import {
@@ -654,7 +655,9 @@ function LiveActivityContent({
             active && "live-tool-shine",
           )}
         >
-          {label}
+          <ShimmerLayers active={active} underlay>
+            <span className="block truncate">{label}</span>
+          </ShimmerLayers>
         </span>
       }
       trailing={

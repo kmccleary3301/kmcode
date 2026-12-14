@@ -14,6 +14,7 @@ import {
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
+  SHIMMER_FRAME_RATES,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -405,6 +406,7 @@ export function AppearanceSettingsPanel() {
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,
+            searchableSetting("shimmer-frame-rate").id,
             searchableSetting("environment-identification").id,
             searchableSetting("composer-context").id,
           ]}
@@ -458,6 +460,52 @@ export function AppearanceSettingsPanel() {
                   }
                 />
               ) : null
+            }
+          />
+          <SettingsRow
+            {...searchableSetting("shimmer-frame-rate")}
+            description={gt`How many times a second live labels draw their shimmer. Lower rates use less GPU and CPU; higher rates look smoother. Only labels on screen in a visible window shimmer.`}
+            resetAction={
+              settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset shimmer frame rate to default`}
+                  onClick={() =>
+                    updateSettings({
+                      shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="w-full sm:w-40">
+                <Select
+                  value={String(settings.shimmerFrameRate)}
+                  onValueChange={(value) => {
+                    const shimmerFrameRate = SHIMMER_FRAME_RATES.find(
+                      (rate) => String(rate) === value,
+                    );
+                    if (shimmerFrameRate !== undefined) updateSettings({ shimmerFrameRate });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt`Shimmer frame rate`}
+                  >
+                    <SelectValue>{gt`${settings.shimmerFrameRate} fps`}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {SHIMMER_FRAME_RATES.map((rate) => (
+                      <SelectItem key={rate} value={String(rate)}>
+                        {rate === DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
+                          ? gt`${rate} fps (default)`
+                          : gt`${rate} fps`}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
             }
           />
           <SettingsRow

@@ -505,12 +505,14 @@ const renderPortableIcon = Effect.fn("iconExport.renderPortableIcon")(function* 
   const path = yield* Path.Path;
   const sourceDirectory = path.join(repositoryRoot, sourceRelativePath, "Assets");
   const sourceProject = path.join(repositoryRoot, sourceRelativePath, "icon.json");
-  const iconJson = yield* fs.readFileString(sourceProject).pipe(
-    Effect.mapError(
-      (cause) =>
-        new IconExportFileSystemError({ operation: "read-file", path: sourceProject, cause }),
-    ),
-  );
+  const iconJson = yield* fs
+    .readFileString(sourceProject)
+    .pipe(
+      Effect.mapError(
+        (cause) =>
+          new IconExportFileSystemError({ operation: "read-file", path: sourceProject, cause }),
+      ),
+    );
   const assetNames = yield* fs.readDirectory(sourceDirectory).pipe(
     Effect.mapError(
       (cause) =>

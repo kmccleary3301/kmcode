@@ -11,7 +11,7 @@ import type * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ApertureConnectionError as ApertureConnectionErrorType } from "@t3tools/contracts";
 import type { ApertureEmbedTokenPayload } from "@t3tools/shared/apertureEmbed";
-import { HostProcessEnvironment } from "@t3tools/shared/hostProcess";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ApertureConnection from "./ApertureConnection.ts";
 import { authorizeApertureEmbedRequest } from "./ApertureEmbedPolicy.ts";
 import * as ApertureRuntime from "./ApertureRuntime.ts";
@@ -456,7 +456,7 @@ const make = Effect.gen(function* () {
   const services = yield* Effect.context<
     FileSystem.FileSystem | Path.Path | ChildProcessSpawner.ChildProcessSpawner
   >();
-  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcessEnvironment);
+  const noSandbox = PreviewBrowserHost.sandboxDisabled(yield* HostProcess.Environment);
 
   const preview = Effect.fn("AperturePreview.preview")(function* (input: AperturePreviewInput) {
     const width = Math.min(MAX_PREVIEW_WIDTH, Math.max(MIN_PREVIEW_WIDTH, Math.round(input.width)));

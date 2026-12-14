@@ -67,16 +67,16 @@ const make = Effect.gen(function* () {
     issue: (input) => {
       const payloadJson = canonicalPayloadJson(input);
       const encodedPayload = base64UrlEncode(payloadJson);
-      return signer.sign(payloadJson).pipe(
-        Effect.map((signature) => `${encodedPayload}.${signature}`),
-      );
+      return signer
+        .sign(payloadJson)
+        .pipe(Effect.map((signature) => `${encodedPayload}.${signature}`));
     },
     verify: ({ token, threadId }) => {
       const decoded = decodeApertureEmbedToken(token, threadId);
       if (decoded === null) return Effect.succeed(Option.none());
-      return signer.verify(decoded.payloadJson, decoded.signature).pipe(
-        Effect.map((valid) => (valid ? Option.some(decoded.payload) : Option.none())),
-      );
+      return signer
+        .verify(decoded.payloadJson, decoded.signature)
+        .pipe(Effect.map((valid) => (valid ? Option.some(decoded.payload) : Option.none())));
     },
   });
 });

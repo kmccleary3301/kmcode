@@ -4,7 +4,7 @@ import {
   type ApertureEmbedTokenPayload,
 } from "@t3tools/shared/apertureEmbed";
 import * as Clock from "effect/Clock";
-import * as Crypto from "effect/Crypto";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -355,10 +355,7 @@ const render = (toolName: string, options: RenderOptions) =>
       ? Math.min(2000, Math.max(80, Math.ceil(measured.success.contentHeight)))
       : options.height;
 
-    const crypto = yield* Crypto.Crypto;
-    const refId = yield* crypto.randomUUIDv4.pipe(
-      Effect.mapError(() => failure("Aperture reference ID could not be generated.")),
-    );
+    const refId = yield* randomUuidV4;
     const tokens = yield* ApertureEmbedToken.ApertureEmbedToken;
     const embedToken = yield* tokens
       .issue({ refId, threadId, ...scope, asOf })

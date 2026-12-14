@@ -1,5 +1,5 @@
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -52,7 +52,7 @@ const runtimeError = (
 export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const crypto = yield* Crypto.Crypto;
+  const digest = yield* Digest.Digest;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const storeDirectory = path.join((yield* ServerConfig.ServerConfig).stateDir, "aperture-runtime");
@@ -166,7 +166,7 @@ export const make = Effect.gen(function* () {
     );
 
   const sha256Hex = (text: string) =>
-    crypto.digest("SHA-256", new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
+    digest.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
 
   // The runtime embeds its own version, so the hash covers the document with that version masked.
   const isVerifiedDocument = (version: string, bytes: Uint8Array) =>

@@ -1,5 +1,5 @@
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
+import * as Digest from "effect/crypto/Digest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
@@ -112,7 +112,7 @@ export class ApertureWidgetStore extends Context.Service<
 export const make = Effect.gen(function* () {
   const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
-  const crypto = yield* Crypto.Crypto;
+  const digest = yield* Digest.Digest;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -151,8 +151,8 @@ export const make = Effect.gen(function* () {
     path.join(storeDirectory, `${id}.${version}.js`);
 
   const isStoredSource = (version: string, source: string) =>
-    crypto.digest("SHA-256", new TextEncoder().encode(source)).pipe(
-      Effect.map((digest) => Hex.encode(digest) === version),
+    digest.digest(Digest.sha256, new TextEncoder().encode(source)).pipe(
+      Effect.map((hash) => Hex.encode(hash) === version),
       Effect.orElseSucceed(() => false),
     );
 
@@ -215,7 +215,9 @@ export const make = Effect.gen(function* () {
   const fetchWidgetResponse = (request: HttpClientRequest.HttpClientRequest) =>
     httpClient.execute(request).pipe(
       Effect.timeout(WIDGET_REQUEST_TIMEOUT),
-      Effect.mapError(() => widgetError("unreachable", "Aperture widget service could not be reached.")),
+      Effect.mapError(() =>
+        widgetError("unreachable", "Aperture widget service could not be reached."),
+      ),
       Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
     );
 
@@ -229,7 +231,9 @@ export const make = Effect.gen(function* () {
           HttpClientRequest.get(new URL("/api/dev/widgets", baseUrl).toString()),
         );
         if (response.status === 404) {
-          return yield* Effect.fail(widgetError("not_found", "Aperture widget route was not found."));
+          return yield* Effect.fail(
+            widgetError("not_found", "Aperture widget route was not found."),
+          );
         }
         if (response.status < 200 || response.status >= 300) {
           return yield* Effect.fail(
@@ -243,7 +247,9 @@ export const make = Effect.gen(function* () {
         );
         const result = Schema.decodeUnknownOption(ListWidgetResponseJson)(responseText);
         if (Option.isNone(result)) {
-          return yield* Effect.fail(widgetError("invalid", "Aperture returned an invalid widget list."));
+          return yield* Effect.fail(
+            widgetError("invalid", "Aperture returned an invalid widget list."),
+          );
         }
         return result.value.filter(
           (widget) =>
@@ -277,7 +283,10 @@ export const make = Effect.gen(function* () {
         }
         if (response.status < 200 || response.status >= 300) {
           return yield* Effect.fail(
-            widgetError("unavailable", `Aperture widget deletion returned HTTP ${response.status}.`),
+            widgetError(
+              "unavailable",
+              `Aperture widget deletion returned HTTP ${response.status}.`,
+            ),
           );
         }
         const responseText = yield* response.text.pipe(
@@ -330,7 +339,9 @@ export const make = Effect.gen(function* () {
             result.value.widget.id !== input.id ||
             !WIDGET_VERSION_PATTERN.test(result.value.widget.version)
           ) {
-            return yield* Effect.fail(widgetError("invalid", "Aperture returned an invalid widget response."));
+            return yield* Effect.fail(
+              widgetError("invalid", "Aperture returned an invalid widget response."),
+            );
           }
           return {
             id: result.value.widget.id,
@@ -341,7 +352,9 @@ export const make = Effect.gen(function* () {
         if (response.status === 400) {
           const result = Schema.decodeUnknownOption(PushWidgetDiagnosticsJson)(responseText);
           if (Option.isNone(result)) {
-            return yield* Effect.fail(widgetError("invalid", "Aperture rejected the widget source."));
+            return yield* Effect.fail(
+              widgetError("invalid", "Aperture rejected the widget source."),
+            );
           }
           return {
             id: input.id,
@@ -350,10 +363,14 @@ export const make = Effect.gen(function* () {
           } satisfies ApertureWidgetPushResult;
         }
         if (response.status === 404 && responseText.includes("Runtime widgets are disabled")) {
-          return yield* Effect.fail(widgetError("unavailable", "Aperture runtime widgets are disabled."));
+          return yield* Effect.fail(
+            widgetError("unavailable", "Aperture runtime widgets are disabled."),
+          );
         }
         if (response.status === 404) {
-          return yield* Effect.fail(widgetError("not_found", "Aperture widget route was not found."));
+          return yield* Effect.fail(
+            widgetError("not_found", "Aperture widget route was not found."),
+          );
         }
         return yield* Effect.fail(
           widgetError("unavailable", `Aperture widget push returned HTTP ${response.status}.`),
@@ -377,7 +394,9 @@ export const make = Effect.gen(function* () {
           );
         }
         if (!WIDGET_VERSION_PATTERN.test(input.version)) {
-          return yield* Effect.fail(widgetError("invalid", "Widget version must be a SHA-256 hash."));
+          return yield* Effect.fail(
+            widgetError("invalid", "Widget version must be a SHA-256 hash."),
+          );
         }
         const stored = yield* readStored(input.id, input.version);
         if (stored !== null) return stored;
@@ -394,7 +413,9 @@ export const make = Effect.gen(function* () {
           ),
         );
         if (response.status === 404) {
-          return yield* Effect.fail(widgetError("not_found", "Aperture widget version was not found."));
+          return yield* Effect.fail(
+            widgetError("not_found", "Aperture widget version was not found."),
+          );
         }
         if (response.status < 200 || response.status >= 300) {
           return yield* Effect.fail(
@@ -409,7 +430,9 @@ export const make = Effect.gen(function* () {
             declaredLength < 0 ||
             declaredLength > WIDGET_MODULE_MAX_BYTES
           ) {
-            return yield* Effect.fail(widgetError("invalid", "Aperture widget module exceeds the size limit."));
+            return yield* Effect.fail(
+              widgetError("invalid", "Aperture widget module exceeds the size limit."),
+            );
           }
         }
         const accumulated = yield* response.stream.pipe(
@@ -426,7 +449,9 @@ export const make = Effect.gen(function* () {
             (state, chunk) => {
               const byteLength = state.byteLength + chunk.byteLength;
               if (byteLength > WIDGET_MODULE_MAX_BYTES) {
-                return Effect.fail(widgetError("invalid", "Aperture widget module exceeds the size limit."));
+                return Effect.fail(
+                  widgetError("invalid", "Aperture widget module exceeds the size limit."),
+                );
               }
               state.chunks.push(chunk);
               return Effect.succeed({ chunks: state.chunks, byteLength });
@@ -443,10 +468,14 @@ export const make = Effect.gen(function* () {
         try {
           source = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
         } catch {
-          return yield* Effect.fail(widgetError("invalid", "Aperture widget module is not valid UTF-8."));
+          return yield* Effect.fail(
+            widgetError("invalid", "Aperture widget module is not valid UTF-8."),
+          );
         }
         if (!(yield* isStoredSource(input.version, source))) {
-          return yield* Effect.fail(widgetError("integrity", "Aperture widget module hash verification failed."));
+          return yield* Effect.fail(
+            widgetError("integrity", "Aperture widget module hash verification failed."),
+          );
         }
         yield* store(input.id, input.version, source);
         return source;

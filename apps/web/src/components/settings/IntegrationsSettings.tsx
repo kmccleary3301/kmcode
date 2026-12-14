@@ -1,13 +1,19 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
 import { DeviceToolVersions } from "../device/DeviceToolVersions";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import {
+  useScopedSettings,
+  useScopedSettingsWriteAllowed,
+  useUpdateScopedSettings,
+} from "./useScopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
+import { SecretInput } from "./SecretInput";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
   BROWSER_PROFILE_MAX_COUNT,
+  type ApertureTestConnectionResult,
   type BrowserLinkTarget,
   type BrowserProfile,
   BrowserSearchEngine,
@@ -55,6 +61,7 @@ import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { formatEnvironmentQueryError } from "~/state/query";
 import { previewEnvironment } from "~/state/preview";
+import { serverEnvironment } from "~/state/server";
 import { useServerConfigs } from "~/state/entities";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -1673,6 +1680,218 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   );
 }
 
+type ApertureConnectionTestState =
+  | { readonly kind: "success"; readonly result: ApertureTestConnectionResult }
+  | { readonly kind: "failure"; readonly message: string };
+
+function ApertureIntegrationSettings() {
+  const searchableSetting = useSearchableSetting();
+  const gt = useGT();
+  const { selected } = useSettingsScope();
+  const aperture = useScopedSettings((settings) => settings.aperture);
+  const updateScopedSettings = useUpdateScopedSettings();
+  const canWriteSettings = useScopedSettingsWriteAllowed();
+  const environmentId =
+    selected?.connection.phase === "connected" && selected.serverConfig !== null
+      ? selected.environmentId
+      : null;
+  const canTestConnection = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
+  const testApertureConnection = useAtomCommand(serverEnvironment.testApertureConnection, {
+    reportFailure: false,
+  });
+  const [testing, setTesting] = useState(false);
+  const [connectionTest, setConnectionTest] = useState<ApertureConnectionTestState | null>(null);
+
+  const updateAperture = (patch: Partial<typeof aperture>) => {
+    setConnectionTest(null);
+    updateScopedSettings({ aperture: patch });
+  };
+  const runConnectionTest = async () => {
+    if (environmentId === null || !canTestConnection || testing) return;
+    setTesting(true);
+    setConnectionTest(null);
+    const result = await testApertureConnection({ environmentId, input: {} });
+    setTesting(false);
+    setConnectionTest(
+      result._tag === "Failure"
+        ? { kind: "failure", message: formatEnvironmentQueryError(result.cause) }
+        : { kind: "success", result: result.value },
+    );
+  };
+  const connectedViewerName =
+    connectionTest?.kind === "success"
+      ? connectionTest.result.viewer.name ||
+        connectionTest.result.viewer.email ||
+        connectionTest.result.viewer.id
+      : "";
+  const connectionTestStatus =
+    connectionTest?.kind === "failure" ? (
+      <span role="alert" className="text-destructive">
+        {connectionTest.message}
+      </span>
+    ) : connectionTest?.kind === "success" ? (
+      <div role="status" className="space-y-1">
+        <p>
+          {gt`Connected as ${{ viewer: connectedViewerName }}`}
+        </p>
+        {connectionTest.result.projects.length > 0 ? (
+          <ul className="list-disc pl-4">
+            {connectionTest.result.projects.map((project) => (
+              <li key={project.name}>{project.displayName ?? project.name}</li>
+            ))}
+          </ul>
+        ) : (
+          <p>{gt`No projects were returned for the configured entity.`}</p>
+        )}
+      </div>
+    ) : undefined;
+
+  return (
+    <SettingsSection
+      id={searchableSetting("aperture").id}
+      title={gt`Aperture`}
+      description={gt`Configure the Aperture API available to agents in this environment.`}
+    >
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="enabled"
+        title={gt`Enable Aperture`}
+        description={gt`Allow agents to use this Aperture connection.`}
+        control={
+          <Switch
+            checked={aperture.enabled}
+            disabled={!canWriteSettings}
+            aria-label={gt`Enable Aperture`}
+            onCheckedChange={(checked) => updateAperture({ enabled: Boolean(checked) })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="apiUrl"
+        title={gt`API URL`}
+        description={gt`Base URL for the Aperture API.`}
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-72"
+            disabled={!canWriteSettings}
+            aria-label={gt`Aperture API URL`}
+            placeholder="https://"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={aperture.apiUrl}
+            onCommit={(next) => updateAperture({ apiUrl: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="webUrl"
+        title={gt`Web URL`}
+        description={gt`Base URL for the Aperture web app.`}
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-72"
+            disabled={!canWriteSettings}
+            aria-label={gt`Aperture web URL`}
+            placeholder="https://"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={aperture.webUrl}
+            onCommit={(next) => updateAperture({ webUrl: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="defaultEntity"
+        title={gt`Default entity`}
+        description={gt`Entity to use when an agent does not choose one.`}
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-72"
+            disabled={!canWriteSettings}
+            aria-label={gt`Aperture default entity`}
+            autoCapitalize="none"
+            spellCheck={false}
+            value={aperture.defaultEntity}
+            onCommit={(next) => updateAperture({ defaultEntity: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="defaultProject"
+        title={gt`Default project`}
+        description={gt`Project to use when an agent does not choose one.`}
+        control={
+          <DraftInput
+            size="sm"
+            className="w-full sm:w-72"
+            disabled={!canWriteSettings}
+            aria-label={gt`Aperture default project`}
+            autoCapitalize="none"
+            spellCheck={false}
+            value={aperture.defaultProject}
+            onCommit={(next) => updateAperture({ defaultProject: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        settingField="apiKey"
+        title={gt`API key`}
+        description={gt`Stored API keys are never shown. Enter a new key to replace it.`}
+        resetAction={
+          aperture.apiKey.length > 0 ? (
+            <SettingResetButton
+              ariaLabel={gt`Clear Aperture API key`}
+              onClick={() => updateAperture({ apiKey: "" })}
+            />
+          ) : null
+        }
+        control={
+          <SecretInput
+            size="sm"
+            className="w-full sm:w-72"
+            disabled={!canWriteSettings}
+            aria-label={gt`Aperture API key`}
+            value=""
+            configured={aperture.apiKey.length > 0}
+            onCommit={(next) => updateAperture({ apiKey: next.trim() })}
+          />
+        }
+      />
+      <SettingsRow
+        serverScoped
+        settingKeys={["aperture"]}
+        title={gt`Test connection`}
+        description={gt`Check the saved API URL and key.`}
+        status={connectionTestStatus}
+        control={
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={environmentId === null || !canTestConnection || testing}
+            onClick={() => void runConnectionTest()}
+          >
+            {testing ? gt`Testing…` : gt`Test connection`}
+          </Button>
+        }
+      />
+    </SettingsSection>
+  );
+}
+
 export function BrowserSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
@@ -1706,6 +1925,7 @@ export function BrowserSettingsPanel() {
           </SettingsUnavailableGroup>
         </AdvancedSettings>
       </SettingsSection>
+      <ApertureIntegrationSettings />
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
         <SettingsUnavailableGroup message={desktopOnlyMessage}>
           <BrowserRecordingFrameRateSetting disabled={desktopOnly} />

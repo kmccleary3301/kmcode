@@ -114,6 +114,13 @@ describe("searchSettings", () => {
     expect(ids("confirmations")).toEqual(
       expect.arrayContaining(["unpin-confirmation", "terminal-close-confirmation"]),
     );
+    expect(searchSettings("Aperture API key")).toContainEqual(
+      expect.objectContaining({
+        id: "aperture",
+        to: "/settings/browser",
+        scope: "environment",
+      }),
+    );
   });
 
   it("matches query words across fields and ranks the strongest result first", () => {

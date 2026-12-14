@@ -1206,6 +1206,20 @@ export const OrchestrationV2Subagent = Schema.Struct({
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
 
+export const ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH = 8_192;
+
+/** Latest bounded child-agent output, shown while a native subagent runs. */
+export const OrchestrationV2SubagentLiveContent = Schema.Struct({
+  kind: Schema.Literals(["assistant", "reasoning", "tool"]),
+  /** The newest UTF-16 units; older text is dropped and `truncated` set. */
+  text: Schema.String.check(
+    Schema.isMaxLength(ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH),
+  ),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2SubagentLiveContent = typeof OrchestrationV2SubagentLiveContent.Type;
+
+
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
 export function orchestrationV2SubagentDisplayStatus(
   subagent: Pick<OrchestrationV2Subagent, "status" | "parked">,
@@ -2395,6 +2409,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
       result: Schema.NullOr(Schema.String),
+      liveContent: Schema.optional(OrchestrationV2SubagentLiveContent),
       /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
       promptOmitted: DedupedBodyMarker,
       resultOmitted: DedupedBodyMarker,

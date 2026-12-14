@@ -15,6 +15,7 @@ import {
   TurnItemId,
 } from "./index.ts";
 import {
+  ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
   OrchestrationV2ProviderCapabilities,
@@ -87,6 +88,53 @@ describe("orchestration V2 contracts", () => {
       decodeWireItems([
         { ...detached("event-4", 4), event: { ...detached("event-4", 4).event, payload: {} } },
       ]),
+    ).toThrow();
+  });
+
+  it("accepts additive bounded live content on subagent turn items", () => {
+    const legacy = {
+      id: "turn-item-1",
+      threadId: "thread-1",
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "running",
+      title: "Scout",
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.formatIso(now),
+      type: "subagent",
+      subagentId: "node-1",
+      origin: "provider_native",
+      driver: "pi",
+      providerInstanceId: "pi",
+      childThreadId: null,
+      prompt: "Find the relevant file.",
+      result: null,
+    };
+
+    expect(decodeOrchestrationV2TurnItemJson(legacy)).not.toHaveProperty("liveContent");
+    expect(
+      decodeOrchestrationV2TurnItemJson({
+        ...legacy,
+        liveContent: { kind: "assistant", text: "Checking files" },
+      }),
+    ).toMatchObject({
+      type: "subagent",
+      liveContent: { kind: "assistant", text: "Checking files" },
+    });
+    expect(() =>
+      decodeOrchestrationV2TurnItemJson({
+        ...legacy,
+        liveContent: {
+          kind: "assistant",
+          text: "x".repeat(ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH + 1),
+        },
+      }),
     ).toThrow();
   });
 

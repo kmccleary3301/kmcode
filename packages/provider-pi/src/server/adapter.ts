@@ -24,6 +24,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
+  type ProviderApprovalOption,
   type ProviderInstanceId,
   type MessageId,
   type OrchestrationV2ProviderTurnTokenUsage,
@@ -465,6 +466,7 @@ interface PendingPiPrompt {
   readonly method: "select" | "confirm" | "input" | "editor";
   readonly questionId: string;
   readonly approvalKey: string;
+  readonly allowSessionApproval: boolean;
   readonly expiresAt: number | null;
   expirationFiber: Fiber.Fiber<void> | null;
   runtimeRequest: OrchestrationV2RuntimeRequest;
@@ -490,6 +492,11 @@ function piApprovalRequestKind(title: string): "command" | "file-change" {
     ? "file-change"
     : "command";
 }
+
+const PI_TURN_SCOPED_APPROVAL_OPTIONS = [
+  { decision: "decline", label: "Decline" },
+  { decision: "accept", label: "Approve for this turn" },
+] satisfies ReadonlyArray<ProviderApprovalOption>;
 
 /** Pi 1.4.0 rejects prompts with this when they race a compaction it already started. */
 const PI_COMPACTING_PROMPT_REJECTION = "Cannot submit a prompt while compaction is in progress";
@@ -2126,7 +2133,8 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
         const approvalTitle = recordString(event, "title") ?? "";
         const approvalKey = `${approvalTitle.length}:${approvalTitle}${recordString(event, "message") ?? ""}`;
-        if (method === "confirm" && sessionApprovals.has(approvalKey)) {
+        const allowSessionApproval = event["allowSessionApproval"] !== false;
+        if (method === "confirm" && allowSessionApproval && sessionApprovals.has(approvalKey)) {
           yield* connection.send({
             type: "extension_ui_response",
             id: nativeRequestId,
@@ -2210,6 +2218,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 requestId,
                 requestKind: piApprovalRequestKind(title),
                 prompt: recordString(event, "message") ?? title,
+                ...(allowSessionApproval ? {} : { options: PI_TURN_SCOPED_APPROVAL_OPTIONS }),
               }
             : {
                 ...itemBase,
@@ -2222,6 +2231,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method,
           questionId: nativeRequestId,
           approvalKey,
+          allowSessionApproval,
           expiresAt,
           expirationFiber: null,
           runtimeRequest,
@@ -4695,7 +4705,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             });
             pendingPrompts.delete(String(requestInput.requestId));
             if (pending.expirationFiber !== null) yield* Fiber.interrupt(pending.expirationFiber);
-            if (pending.method === "confirm" && requestInput.decision === "acceptForSession") {
+            if (
+              pending.method === "confirm" &&
+              pending.allowSessionApproval &&
+              requestInput.decision === "acceptForSession"
+            ) {
               sessionApprovals.add(pending.approvalKey);
             }
             const resolvedAt = yield* DateTime.now;

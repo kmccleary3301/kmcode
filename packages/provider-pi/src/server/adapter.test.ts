@@ -2794,6 +2794,50 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps OMP turn-scoped confirmations out of session approvals",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const firstTurn = yield* beginTurn(thread, fake, "Check the coding-plan reserve");
+      const reserveConfirm = {
+        ...pi.confirm(
+          "ui-reserve",
+          "Coding-plan reserve reached",
+          "The selected model is inside its configured reserve.",
+        ),
+        allowSessionApproval: false,
+      };
+      const firstRequest = afterEvents(harness);
+      yield* fake.emit(reserveConfirm);
+      const first = yield* awaitItem(harness, "approval_request", undefined, firstRequest);
+      assert.isTrue(
+        first.options?.every((option) => option.decision !== "acceptForSession") === true,
+      );
+      assert.isNotNull(first.providerTurnId);
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: first.requestId,
+        decision: "acceptForSession",
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["confirmed"], true);
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* firstTurn.awaitTerminal();
+
+      const secondTurn = yield* beginTurn(thread, fake, "Check the coding-plan reserve again");
+      const nextRequest = afterEvents(harness);
+      yield* fake.emit({ ...reserveConfirm, id: "ui-reserve-next" });
+      const next = yield* awaitItem(harness, "approval_request", undefined, nextRequest);
+      assert.isNotNull(next.providerTurnId);
+      assert.notEqual(next.providerTurnId, first.providerTurnId);
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: next.requestId,
+        decision: "accept",
+      });
+      yield* fake.takeRequest("extension_ui_response");
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* secondTurn.awaitTerminal();
+    }),
+  );
+
+  piTest(
     "renders an ask_user_question select from the tool call's structured question",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

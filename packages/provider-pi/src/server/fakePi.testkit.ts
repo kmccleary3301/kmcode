@@ -13,7 +13,14 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { makePiAdapter, PI_PROVIDER, PiAdapterDriver, type PiAdapterOptions } from "./adapter.ts";
+import {
+  makePiAdapter,
+  OmpAdapterDriver,
+  PI_PROVIDER,
+  PiAdapterDriver,
+  type PiAdapterOptions,
+} from "./adapter.ts";
+import type { PiDialect } from "./dialect.ts";
 import {
   PI_T3_COMPACTION_POINT_COMMAND,
   PI_T3_PREPARED_COMPACTION_COMMAND,
@@ -202,6 +209,7 @@ type EmitFn = (event: PiRpcRecord, chunkBytes?: number) => Effect.Effect<void>;
 export interface FakePiOptions {
   readonly override?: (request: PiRpcRecord, response: PiRpcRecord) => Effect.Effect<PiRpcRecord>;
   readonly autoCompletePrompt?: boolean;
+  readonly dialect?: PiDialect;
   readonly killExitsProcess?: boolean;
   readonly hangGetState?: Deferred.Deferred<void>;
   readonly initialSessionFile?: string;
@@ -277,6 +285,9 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
   const emitAll = Effect.fn("FakePi.emitAll")(function* (...records: ReadonlyArray<PiRpcRecord>) {
     for (const r of records) yield* emit(r);
   });
+  if (options.dialect?.binary === "omp") {
+    yield* emit({ type: "ready", supportedProtocolVersions: [2] });
+  }
 
   const emitTurnEnd = Effect.fn("FakePi.emitTurnEnd")(function* (text?: string) {
     yield* emit(pi.agentStart);
@@ -629,10 +640,16 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     readonly forkFake?: FakePi;
     readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
     readonly continuationRequests?: PiAdapterOptions["continuationRequests"];
+    readonly dialect?: PiDialect;
   } = {},
 ) {
   const instanceId = options.instanceId ?? PI_INSTANCE_ID;
-  const config = { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] };
+  const config = {
+    enabled: true,
+    binaryPath: options.dialect?.binary ?? "pi",
+    launchArgs: "",
+    customModels: [],
+  };
   const spawner =
     options.spawner ??
     (options.forkFake === undefined
@@ -643,13 +660,23 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
             : fake.spawner.spawn(command),
         ));
   if (options.continuationRequests !== undefined) {
-    return yield* PiAdapterDriver.create({
-      instanceId,
-      displayName: undefined,
-      enabled: true,
-      environment: [],
-      config,
-    }).pipe(
+    const adapter =
+      options.dialect?.binary === "omp"
+        ? OmpAdapterDriver.create({
+            instanceId,
+            displayName: undefined,
+            enabled: true,
+            environment: [],
+            config,
+          })
+        : PiAdapterDriver.create({
+            instanceId,
+            displayName: undefined,
+            enabled: true,
+            environment: [],
+            config,
+          });
+    return yield* adapter.pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provideService(HostProcess.Environment, {}),
       Effect.provideService(ProviderContinuationRequests.ProviderContinuationRequests, {
@@ -658,7 +685,11 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
       }),
     );
   }
-  return yield* makePiAdapter({ instanceId, settings: config, environment: {} }).pipe(
+  return yield* makePiAdapter({
+    instanceId,
+    settings: config,
+    environment: {},
+    dialect: options.dialect,
+  }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
-});

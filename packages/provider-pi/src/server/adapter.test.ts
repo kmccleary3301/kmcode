@@ -51,6 +51,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
+import { OMP_DIALECT } from "./dialect.ts";
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -173,11 +174,16 @@ interface OpenPiOptions {
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly dialect?: typeof OMP_DIALECT;
   readonly setup?: (fake: FakePi) => void;
 }
 
 const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPiOptions = {}) {
-  const fake = options.fake ?? (yield* makeFakePi());
+  const fake =
+    options.fake ??
+    (yield* makeFakePi(
+      options.dialect === undefined ? {} : { dialect: options.dialect },
+    ));
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
@@ -187,6 +193,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
     ...(offers === undefined
       ? {}
       : { continuationRequests: { offer: (req) => Queue.offer(offers, req).pipe(Effect.asVoid) } }),
+    ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
   });
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: THREAD_ID,
@@ -3796,6 +3803,43 @@ describe("PiAdapter", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
+  piTest(
+    "uses OMP identity, steering, and narration without exposing private thinking",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      assert.equal(harness.session.providerSession.driver, "omp");
+
+      const turn = yield* thread.startTurn("Hello OMP");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.deepEqual(
+        { message: prompt["message"], streamingBehavior: prompt["streamingBehavior"] },
+        { message: "Hello OMP", streamingBehavior: "steer" },
+      );
+      yield* fake.emitAll(pi.agentStart, pi.assistantStart);
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", narration: true, thinking: "Checking." },
+            { type: "thinking", thinking: "Private plan" },
+            { type: "text", text: "Done." },
+          ],
+        },
+      });
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* turn.awaitTerminal();
+
+      const narration = yield* awaitItem(
+        harness,
+        "assistant_message",
+        (item) => item.text === "Checking.",
+      );
+      assert.equal(narration.streaming, false);
+      assert.isFalse(harness.assistantText(turn).includes("Private plan"));
+    }),
+  );
+
 });
 
 describe("PiRpc framing", () => {
@@ -3849,6 +3893,77 @@ describe("PiRpc framing", () => {
       ),
     );
   });
+});
+
+describe("OMP Pi RPC negotiation", () => {
+  it.effect("negotiates protocol 2 and reassembles a chunked event", () =>
+    Effect.gen(function* () {
+      const script = [
+        "const chunkSize=256*1024;",
+        "const bytes=Buffer.from(JSON.stringify({type:'omp_payload',payload:'x'.repeat(chunkSize+7)}));",
+        "const count=Math.ceil(bytes.length/chunkSize);",
+        "let input='';",
+        "process.stdout.write(JSON.stringify({type:'ready',supportedProtocolVersions:[2]})+'\\n');",
+        "process.stdin.setEncoding('utf8');",
+        "process.stdin.on('data',chunk=>{",
+        "input+=chunk;",
+        "for(let end=input.indexOf('\\n');end!==-1;end=input.indexOf('\\n')){",
+        "const request=JSON.parse(input.slice(0,end));input=input.slice(end+1);",
+        "if(request.type!=='negotiate_protocol'||request.protocolVersion!==2)continue;",
+        "process.stdout.write(JSON.stringify({type:'response',id:request.id,success:true})+'\\n');",
+        "for(let index=0;index<count;index++){",
+        "const part=bytes.subarray(index*chunkSize,Math.min(bytes.length,(index+1)*chunkSize));",
+        "process.stdout.write(JSON.stringify({type:'rpc_chunk',chunkId:'test',index,count,byteLength:bytes.length,data:part.toString('base64')})+'\\n');",
+        "}",
+        "}",
+        "});",
+      ].join("");
+      const connection = yield* makePiRpcConnection({
+        command: process.execPath,
+        args: ["-e", script],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      });
+      const event = yield* Queue.take(connection.events);
+      assert.equal(event["type"], "omp_payload");
+      assert.equal(event["payload"], "x".repeat(256 * 1024 + 7));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+  it.effect("rejects an OMP chunk sequence interrupted by another RPC record", () =>
+    Effect.gen(function* () {
+      const script = [
+        "const bytes=Buffer.from('{}');",
+        "let input='';",
+        "process.stdout.write(JSON.stringify({type:'ready',supportedProtocolVersions:[2]})+'\\n');",
+        "process.stdin.setEncoding('utf8');",
+        "process.stdin.on('data',chunk=>{",
+        "input+=chunk;",
+        "for(let end=input.indexOf('\\n');end!==-1;end=input.indexOf('\\n')){",
+        "const request=JSON.parse(input.slice(0,end));input=input.slice(end+1);",
+        "if(request.type!=='negotiate_protocol'||request.protocolVersion!==2)continue;",
+        "process.stdout.write(JSON.stringify({type:'response',id:request.id,success:true})+'\\n');",
+        "process.stdout.write(JSON.stringify({type:'rpc_chunk',chunkId:'test',index:0,count:2,byteLength:bytes.length,data:bytes.subarray(0,1).toString('base64')})+'\\n');",
+        "process.stdout.write(JSON.stringify({type:'interruption'})+'\\n');",
+        "}",
+        "});",
+      ].join("");
+      const connection = yield* makePiRpcConnection({
+        command: process.execPath,
+        args: ["-e", script],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      });
+      const error = yield* Queue.take(connection.events).pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "PiRpcError",
+        operation: "reassemble",
+        detail: "OMP rpc_chunk sequence was interrupted",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
 });
 
 describe("PiRpc early process exit", () => {

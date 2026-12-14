@@ -11,6 +11,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
+import { OMP_DIALECT } from "./dialect.ts";
 import { checkPiProviderStatus } from "./status.ts";
 
 const encoder = new TextEncoder();
@@ -211,6 +212,37 @@ describe("PiProvider", () => {
         ["default"],
       );
       assert.include(snapshot.message ?? "", "could not refresh its models and commands");
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("probes OMP using its binary and version format", () =>
+    Effect.gen(function* () {
+      const commands: Array<string> = [];
+      const spawner = ChildProcessSpawner.make((command) => {
+        const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
+        const args = standard?.args ?? [];
+        if (standard !== undefined) {
+          commands.push(`${standard.command} ${standard.args.join(" ")}`);
+        }
+        return Effect.succeed(
+          args.includes("--version")
+            ? processHandle({ stdout: "omp/18.8.3\n" })
+            : processHandle({ stderr: "RPC startup failed", exitCode: 1 }),
+        );
+      });
+      const snapshot = yield* checkPiProviderStatus(
+        { ...settings, binaryPath: "omp" },
+        undefined,
+        undefined,
+        undefined,
+        OMP_DIALECT,
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      assert.equal(snapshot.displayName, "Oh My Pi");
+      assert.equal(snapshot.version, "18.8.3");
+      assert.equal(snapshot.status, "ready");
+      assert.equal(snapshot.models[0]?.name, "Oh My Pi default");
+      assert.equal(commands[0], "omp --version");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

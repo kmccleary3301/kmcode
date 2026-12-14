@@ -693,3 +693,4 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
   }).pipe(
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
+});

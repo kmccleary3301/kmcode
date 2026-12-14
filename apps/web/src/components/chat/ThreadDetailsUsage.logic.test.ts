@@ -124,4 +124,47 @@ describe("resolveThreadDetailsLimits", () => {
       rows: [{ label: "Session", left: 70, accounts: 1, from: { hubs: ["Hub"], signedIn: false } }],
     });
   });
+  it("shows only account limits from the selected OMP instance", () => {
+    const selectedInstance = ProviderInstanceId.make("omp-team");
+    const personalInstance = ProviderInstanceId.make("omp-personal");
+    const ompProvider: ServerProvider = {
+      ...claudeInstance(unsupported),
+      instanceId: selectedInstance,
+      driver: ProviderDriverKind.make("omp"),
+      auth: { status: "authenticated" },
+    };
+    const source = (
+      sourceInstance: ProviderInstanceId,
+      usedPercent: number,
+    ): UsageLimitSourceSnapshot => ({
+      id: UsageLimitSourceId.make(`omp:${sourceInstance}`),
+      kind: "omp",
+      instanceId: sourceInstance,
+      label: "Oh My Pi",
+      checkedAt,
+      accounts: [
+        {
+          id: `opaque-${sourceInstance}`,
+          driver: codex,
+          usageLimits: limitsAt(usedPercent),
+        },
+      ],
+    });
+
+    const resolved = resolveThreadDetailsLimits(
+      selectedInstance,
+      null,
+      [ompProvider],
+      [source(selectedInstance, 25), source(personalInstance, 85)],
+      now,
+    );
+
+    expect(resolved?.kind).toBe("pool");
+    expect(resolved?.kind === "pool" ? resolved.windows[0]?.remainingPercent : undefined).toBe(75);
+    expect(
+      resolved?.kind === "pool"
+        ? resolved.windows[0]?.members[0]?.account.displayName
+        : undefined,
+    ).toBe("Codex account 1");
+  });
 });

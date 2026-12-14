@@ -57,9 +57,20 @@ export function useUsageLimitsPanel(input: {
           messages,
         )
       : null;
-  // Intercept /usage-limits only when Limits has selected-provider data.
-  const offered =
-    providerDriver !== null && hasProviderUsageLimits(providerDriver, providers, sources);
+  const selectedProvider =
+    providerDriver !== null && providerInstanceId !== null
+      ? providers.find(
+          (provider) =>
+            provider.driver === providerDriver && provider.instanceId === providerInstanceId,
+        )
+      : undefined;
+  const offered = selectedProvider
+    ? selectedProvider.driver === "omp"
+      ? sources.some(
+          (source) => source.kind === "omp" && source.instanceId === selectedProvider.instanceId,
+        )
+      : hasProviderUsageLimits(selectedProvider.driver, providers, sources)
+    : false;
 
   const open = useStableCallback(() => {
     const now = Date.now();

@@ -33,6 +33,26 @@ export function resolveThreadDetailsLimits(
 ): ThreadDetailsLimits | null {
   const provider = providers.find((entry) => entry.instanceId === providerInstanceId);
   if (!provider) return null;
+  if (provider.driver === "omp") {
+    const ompSources = sources.filter(
+      (source) => source.kind === "omp" && source.instanceId === provider.instanceId,
+    );
+    if (ompSources.length > 0) {
+      const presentations = new Map([
+        [
+          CARD_ENVIRONMENT,
+          {
+            entry: { target: { label: "" } },
+            serverConfig: { providers: [], usageLimitSources: ompSources },
+          },
+        ],
+      ]);
+      const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+      return pools.length > 0
+        ? { kind: "pool", windows: pools.flatMap(displayLimitWindows) }
+        : null;
+    }
+  }
   const report = collectProviderUsageLimits(provider.instanceId, providers, sources, now, model);
   // Only this instance's data: the report keeps one instance per login, and any other entry may be
   // a different login or workspace, so fall back to the instance's own snapshot.
@@ -42,8 +62,10 @@ export function resolveThreadDetailsLimits(
     : undefined;
   const own =
     report?.accounts.find((entry) => entry.instanceId === provider.instanceId)?.limits ??
-    (fallbackOwn && fallbackWindows !== fallbackOwn.windows
-      ? { ...fallbackOwn, windows: fallbackWindows! }
+    (fallbackOwn &&
+    fallbackWindows !== undefined &&
+    fallbackWindows !== fallbackOwn.windows
+      ? { ...fallbackOwn, windows: fallbackWindows }
       : fallbackOwn);
   if (!own) return null;
   const hubs = instanceHubs(provider, sources);

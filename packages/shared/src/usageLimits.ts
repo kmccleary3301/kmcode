@@ -198,22 +198,44 @@ export function collectExternalUsageLinks(
       readonly accounts: readonly string[];
     }
   >();
+  const add = (
+    driver: ServerProvider["driver"],
+    account: string,
+    limits: ServerProviderUsageLimits,
+  ) => {
+    const external = limits.externalUsage;
+    if (!external) return;
+    const key = `${driver}\0${external.url}`;
+    const existing = links.get(key);
+    links.set(key, {
+      ...external,
+      driver,
+      message: existing?.message ?? limits.unavailable?.message,
+      accounts: [...new Set([...(existing?.accounts ?? []), account])],
+    });
+  };
   for (const presentation of presentations.values()) {
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
-      const external = provider.usageLimits?.externalUsage;
-      if (external && provider.auth.status === "authenticated") {
-        const account = accountLabel(
-          provider.displayName ?? provider.instanceId,
-          presentation.entry.target.label,
+      if (provider.usageLimits?.externalUsage && provider.auth.status === "authenticated") {
+        add(
+          provider.driver,
+          accountLabel(
+            provider.displayName ?? provider.instanceId,
+            presentation.entry.target.label,
+          ),
+          provider.usageLimits,
         );
-        const key = `${provider.driver}\0${external.url}`;
-        const existing = links.get(key);
-        links.set(key, {
-          ...external,
-          driver: provider.driver,
-          message: existing?.message ?? provider.usageLimits?.unavailable?.message,
-          accounts: [...new Set([...(existing?.accounts ?? []), account])],
-        });
+      }
+    }
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "omp") continue;
+      for (const { account, name } of namedSourceAccounts(source)) {
+        if (!account.usageLimits.externalUsage) continue;
+        add(
+          account.driver,
+          accountLabel(`${source.label} · ${name}`, presentation.entry.target.label),
+          account.usageLimits,
+        );
       }
     }
   }
@@ -266,6 +288,61 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
 }
 
 const hubAccountName = (account: { readonly id: string }) => account.id.replace(/\.json$/i, "");
+const BILLING_NAMES: Readonly<Record<string, string>> = {
+  codex: "Codex",
+  claudeAgent: "Claude",
+  zyphra: "Zyphra Cloud",
+};
+
+function* namedSourceAccounts(source: UsageLimitSourceSnapshot) {
+  if (source.kind !== "omp") {
+    for (const account of source.accounts) yield { account, name: hubAccountName(account) };
+    return;
+  }
+  const counts = new Map<string, number>();
+  for (const account of source.accounts) {
+    const number = (counts.get(account.driver) ?? 0) + 1;
+    counts.set(account.driver, number);
+    const service = Object.hasOwn(BILLING_NAMES, account.driver)
+      ? BILLING_NAMES[account.driver]
+      : account.driver;
+    yield { account, name: `${service} account ${number}` };
+  }
+}
+
+function ompSubscriptionKey(account: UsageLimitSourceAccount): string | null {
+  const fingerprint = account.usageLimits.credentialFingerprint;
+  return fingerprint ? JSON.stringify(["omp", account.driver, fingerprint]) : null;
+}
+
+function ompIdentityAliases(presentations: LimitPresentations) {
+  const aliases = new Map<string, string | null>();
+  for (const presentation of presentations.values()) {
+    for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
+      if (source.kind !== "omp") continue;
+      const inProfile = new Map<string, string>();
+      for (const account of source.accounts) {
+        const alias = accountKey(account.driver, account.email, account.usageLimits);
+        if (!alias) continue;
+        const subscription = ompSubscriptionKey(account);
+        const identity = subscription ?? account.id;
+        const previousInProfile = inProfile.get(alias);
+        inProfile.set(alias, identity);
+        const previous = aliases.get(alias);
+        if (
+          (previousInProfile !== undefined && previousInProfile !== identity) ||
+          (subscription !== null && previous !== undefined && previous !== subscription)
+        ) {
+          aliases.set(alias, null);
+        } else if (subscription !== null && previous === undefined) {
+          aliases.set(alias, subscription);
+        }
+      }
+    }
+  }
+  return aliases;
+}
+
 
 function limitAccountKeyResolver(presentations: LimitPresentations) {
   return accountKeyResolver(
@@ -356,6 +433,7 @@ export function collectHttpQuotaSources(presentations: Parameters<typeof collect
 }
 
 export function collectLimitAccounts(presentations: LimitPresentations): readonly LimitAccount[] {
+  const aliases = ompIdentityAliases(presentations);
   const accounts = new Map<string, LimitAccount>();
   const creditSources = new Map<string, LimitAccount>();
   const hubRedeems = new Map<string, LimitAccount>();
@@ -413,6 +491,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         displayName?.toLowerCase() === PROVIDER_DISPLAY_NAMES[previous.driver]?.toLowerCase()
           ? null
           : displayName,
+      email: previous.email ?? next.email,
       plan: planSources.get(key)?.plan ?? previous.plan ?? next.plan,
       accentColor: previous.accentColor ?? next.accentColor,
       environments,
@@ -433,7 +512,9 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
-      merge(nativeRowKey(resolveKey, environmentId, provider), {
+      const key = nativeRowKey(resolveKey, environmentId, provider);
+      const alias = accountKey(provider.driver, provider.auth.email, provider.usageLimits);
+      merge(alias ? (aliases.get(alias) ?? key) : key, {
         key: `${environmentId}:${provider.instanceId}`,
         driver: provider.driver,
         displayName: provider.displayName?.trim() || null,
@@ -453,31 +534,45 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
-      for (const account of source.accounts) {
+      for (const { account, name } of namedSourceAccounts(source)) {
         if (limitsNotice(account.usageLimits) !== null) continue;
+        const alias = accountKey(account.driver, account.email, account.usageLimits);
+        const subscription = source.kind === "omp" ? ompSubscriptionKey(account) : null;
+        const knownAlias = alias ? aliases.get(alias) : undefined;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
         const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
-        const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
-        merge(hubRowKey(resolveKey, environmentId, source, account), {
+        const key =
+          source.kind === "omp"
+            ? (subscription ??
+              JSON.stringify(["omp", environmentId, source.id, account.driver, account.id]))
+            : `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const mergeKey =
+          source.kind === "omp"
+            ? (subscription ??
+              (knownAlias === null ? key : (knownAlias ?? alias ?? key)))
+            : hubRowKey(resolveKey, environmentId, source, account);
+        merge(mergeKey, {
           key,
           driver: account.driver,
-          displayName: account.email ? null : hubAccountName(account),
+          displayName:
+            account.email && (source.kind !== "omp" || knownAlias !== null) ? null : name,
           email: account.email,
           plan: account.plan,
           accentColor: undefined,
           environments: [],
           sourceLabel,
-          redeem: account.usageLimits.resetCredits?.nextCreditId
-            ? {
-                environmentId,
-                input: {
-                  sourceId: source.id,
-                  accountId: account.id,
-                  creditId: account.usageLimits.resetCredits.nextCreditId,
-                },
-              }
-            : null,
+          redeem:
+            source.kind === "cliproxy" && account.usageLimits.resetCredits?.nextCreditId
+              ? {
+                  environmentId,
+                  input: {
+                    sourceId: source.id,
+                    accountId: account.id,
+                    creditId: account.usageLimits.resetCredits.nextCreditId,
+                  },
+                }
+              : null,
           limits: account.usageLimits,
         });
       }
@@ -486,7 +581,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   return [...accounts.values()];
 }
 
-/** Hub accounts whose read failed and that no other report shows as a row, with their names. */
+/** Source accounts whose read failed and that no other report shows as a row, with their names. */
 export function unshownFailedHubAccounts(
   presentations: LimitPresentations,
 ): ReadonlyMap<UsageLimitSourceAccount, string> {
@@ -509,12 +604,12 @@ export function unshownFailedHubAccounts(
   const failed = new Map<UsageLimitSourceAccount, string>();
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
-      for (const account of source.accounts) {
+      for (const { account, name } of namedSourceAccounts(source)) {
         if (account.usageLimits.unavailable?.reason !== "probeFailed") continue;
         const row = hubRowKey(resolveKey, environmentId, source, account);
         if (shownRows.has(row)) continue;
         shownRows.add(row);
-        failed.set(account, account.email ?? hubAccountName(account));
+        failed.set(account, account.email ?? name);
       }
     }
   }
@@ -966,9 +1061,14 @@ export function sameUsageLimitCommandCoverage(
 ): boolean {
   const coverage = (sources: UsageLimitSourceSnapshots) =>
     new Set(
-      sources.flatMap((source) =>
-        unreadableHub(source) ? ["*"] : source.accounts.map((account) => String(account.driver)),
-      ),
+      sources.flatMap((source) => {
+        if (source.kind === "omp") {
+          return source.instanceId ? [`instance:${source.instanceId}`] : [];
+        }
+        return unreadableHub(source)
+          ? ["*"]
+          : source.accounts.map((account) => `driver:${account.driver}`);
+      }),
     );
   const before = coverage(previous);
   const after = coverage(next);
@@ -980,13 +1080,26 @@ export function withUsageLimitsCommands(
   providers: readonly ServerProvider[],
   sources: UsageLimitSourceSnapshots,
 ): ServerProvider[] {
+  const supportedInstances = new Set(
+    sources.flatMap((source) =>
+      source.kind === "omp" && source.instanceId ? [source.instanceId] : [],
+    ),
+  );
   const supportedDrivers = new Set([
-    ...providersWithLimits(providers).map((provider) => provider.driver),
-    ...sources.flatMap((source) => source.accounts.map((account) => account.driver)),
+    ...providersWithLimits(providers).flatMap((provider) =>
+      provider.driver === "omp" ? [] : [provider.driver],
+    ),
+    ...sources.flatMap((source) =>
+      source.kind === "omp" ? [] : source.accounts.map((account) => account.driver),
+    ),
   ]);
   const unreadableSource = sources.some(unreadableHub);
   return providers.map((provider) => {
-    if (!unreadableSource && !supportedDrivers.has(provider.driver)) return provider;
+    const hasLimits =
+      provider.driver === "omp"
+        ? supportedInstances.has(provider.instanceId)
+        : unreadableSource || supportedDrivers.has(provider.driver);
+    if (!hasLimits) return provider;
     const commands = (items: readonly ServerProviderSlashCommand[]) => [
       ...items.filter((command) => command.name !== USAGE_LIMITS_COMMAND.name),
       USAGE_LIMITS_COMMAND,
@@ -1050,23 +1163,38 @@ export function collectProviderUsageLimits(
 ): UsageLimitsReport | null {
   const selected = providers.find((provider) => provider.instanceId === instanceId);
   if (!selected) return null;
+  const matchingSources =
+    selected.driver === "omp"
+      ? sources.filter(
+          (source) => source.kind === "omp" && source.instanceId === selected.instanceId,
+        )
+      : sources.filter((source) => source.kind !== "omp");
   // Only an instance sent to a hub is known to reach the accounts that hub routes its model to.
-  const hubs = instanceHubs(selected, sources);
+  const hubs = selected.driver === "omp" ? [] : instanceHubs(selected, matchingSources);
   const routes =
-    hubs.length > 0
-      ? hubRoutes(hubs, selected.driver, model)
-      : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
-  const shownHubs = hubs.length > 0 ? hubs : sources;
+    selected.driver === "omp"
+      ? (_account: UsageLimitSourceAccount) => true
+      : hubs.length > 0
+        ? hubRoutes(hubs, selected.driver, model)
+        : (account: UsageLimitSourceAccount) => account.driver === selected.driver;
+  const shownHubs = hubs.length > 0 ? hubs : matchingSources;
   const drivers = new Set(
-    shownHubs.flatMap((source) => source.accounts.filter(routes).map((account) => account.driver)),
+    shownHubs.flatMap((source) =>
+      source.accounts.filter(routes).map((account) => account.driver),
+    ),
   );
   if (drivers.size === 0) drivers.add(selected.driver);
-  if (![...drivers].some((driver) => hasProviderUsageLimits(driver, providers, sources))) {
-    return null;
-  }
+  const hasUsageLimits =
+    selected.driver === "omp"
+      ? matchingSources.length > 0 ||
+        providersWithLimits(providers).some((provider) => provider.instanceId === selected.instanceId)
+      : [...drivers].some((driver) => hasProviderUsageLimits(driver, providers, matchingSources));
+  if (!hasUsageLimits) return null;
+  const nativeProviders =
+    selected.driver === "omp" && matchingSources.length > 0 ? [] : providers;
   const resolveKey = accountKeyResolver([
-    ...providers.filter((provider) => provider.enabled).map(nativeReport),
-    ...sources.flatMap((source) => source.accounts),
+    ...nativeProviders.filter((provider) => provider.enabled).map(nativeReport),
+    ...matchingSources.flatMap((source) => source.accounts),
   ]);
   // Behind a hub, a local login counts only when it is one of the accounts the hub routes to.
   const routedKeys =
@@ -1078,7 +1206,7 @@ export function collectProviderUsageLimits(
     string,
     { usage: NativeSnapshot; credits: NativeSnapshot | null }
   >();
-  for (const provider of providersWithLimits(providers)) {
+  for (const provider of providersWithLimits(nativeProviders)) {
     if (!drivers.has(provider.driver) || !provider.usageLimits) continue;
     const accountKey = resolveKey(nativeReport(provider));
     if (routedKeys && (accountKey === null || !routedKeys.has(accountKey))) continue;
@@ -1163,16 +1291,18 @@ export function collectProviderUsageLimits(
     });
   }
   for (const source of shownHubs) {
-    const matching = source.accounts.filter(routes);
-    for (const account of matching) {
+    let hasMatchingAccounts = false;
+    for (const { account, name } of namedSourceAccounts(source)) {
+      if (source.kind !== "omp" && !routes(account)) continue;
+      hasMatchingAccounts = true;
       const key = resolveKey(account);
       if (key && nativeAccountKeys.has(key)) continue;
       accounts.push({
         id: `${source.id}:${account.id}`,
         driver: account.driver,
-        label: `${source.label} · ${hubAccountName(account)}`,
-        sourceLabel: "CLI Proxy",
-        ...(account.usageLimits.resetCredits?.nextCreditId
+        label: `${source.label} · ${name}`,
+        sourceLabel: source.kind === "omp" ? "Oh My Pi" : "CLI Proxy",
+        ...(source.kind === "cliproxy" && account.usageLimits.resetCredits?.nextCreditId
           ? {
               resetCreditInput: {
                 sourceId: source.id,
@@ -1186,8 +1316,10 @@ export function collectProviderUsageLimits(
         limits: withOrderedWindows(account.driver, account.usageLimits),
       });
     }
-    if (source.error && (matching.length > 0 || source.accounts.length === 0)) {
+    if (source.error && (hasMatchingAccounts || source.accounts.length === 0)) {
       notices.push(`${source.label}: ${source.error}`);
+    } else if (source.kind === "omp" && source.accounts.length === 0) {
+      notices.push(`${source.label}: No accounts reported.`);
     }
   }
   return { createdAt: DateTime.formatIso(DateTime.makeUnsafe(now)), accounts, notices };

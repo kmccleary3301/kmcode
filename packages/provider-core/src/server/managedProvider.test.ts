@@ -1,5 +1,6 @@
 import { describe, it, assert } from "@effect/vitest";
 import {
+  DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL,
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -96,6 +98,23 @@ const refreshedSnapshotSecond: ServerProvider = {
   checkedAt: "2026-04-10T00:00:03.000Z",
   message: "Refreshed provider availability again.",
 };
+
+const lastKnownGoodSnapshot: ServerProvider = {
+  ...enrichedSnapshot,
+  checkedAt: refreshedSnapshot.checkedAt,
+};
+
+function transientTimeoutSnapshot(checkedAt: string): ServerProvider {
+  return {
+    ...lastKnownGoodSnapshot,
+    version: null,
+    status: "error",
+    auth: { status: "unknown" },
+    checkedAt,
+    message: "The provider CLI timed out while checking availability.",
+    models: [],
+  };
+}
 
 function layerProviderHost(input: {
   readonly runBackgroundWork: boolean;
@@ -1123,5 +1142,93 @@ describe("makeManagedServerProvider", () => {
           assert.deepStrictEqual(refreshed.versionAdvisory, behindAdvisory);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+  it.effect("retains recent transient timeouts, but surfaces expired and uninstall probes", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkedAt = Date.parse(lastKnownGoodSnapshot.checkedAt);
+        const graceMillis = Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+        const recentTimeout = transientTimeoutSnapshot(
+          new Date(checkedAt + graceMillis).toISOString(),
+        );
+        const expiredTimeout = transientTimeoutSnapshot(
+          new Date(checkedAt + graceMillis + 1).toISOString(),
+        );
+        const uninstalled = {
+          ...expiredTimeout,
+          installed: false,
+          message: "The provider is not installed.",
+        };
+        const checkCalls = yield* Ref.make(0);
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Effect.gen(function* () {
+            yield* Ref.update(checkCalls, (count) => count + 1);
+            const count = yield* Ref.get(checkCalls);
+            if (count === 1) return lastKnownGoodSnapshot;
+            if (count === 2) return recentTimeout;
+            if (count === 3) return expiredTimeout;
+            return uninstalled;
+          }),
+          refreshInterval: "1 hour",
+        });
+
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        assert.deepStrictEqual(yield* provider.refresh, lastKnownGoodSnapshot);
+
+        const expired = yield* provider.refresh;
+        assert.deepStrictEqual(expired, expiredTimeout);
+
+        const removed = yield* provider.refresh;
+        assert.strictEqual(removed.installed, false);
+        assert.strictEqual(removed.message, "The provider is not installed.");
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
+  );
+
+  it.effect("does not retain a transient timeout after provider settings change", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const settings = { enabled: true, binaryPath: "omp" };
+        const settingsRef = yield* Ref.make(settings);
+        const settingsQueue = yield* Queue.unbounded<typeof settings>();
+        const timeout = transientTimeoutSnapshot("2026-04-10T00:01:00.000Z");
+        const provider = yield* makeManagedServerProvider<typeof settings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Ref.get(settingsRef),
+          streamSettings: Stream.fromQueue(settingsQueue),
+          haveSettingsChanged: (previous, next) =>
+            previous.enabled !== next.enabled || previous.binaryPath !== next.binaryPath,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Ref.get(settingsRef).pipe(
+            Effect.map((current) =>
+              current.binaryPath === "omp"
+                ? lastKnownGoodSnapshot
+                : timeout,
+            ),
+          ),
+          refreshInterval: "1 hour",
+        });
+
+        yield* provider.streamChanges.pipe(Stream.take(1), Stream.runDrain);
+        const updates = yield* provider.streamChanges.pipe(
+          Stream.take(1),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+
+        const changedSettings = { enabled: true, binaryPath: "omp-next" };
+        yield* Ref.set(settingsRef, changedSettings);
+        yield* Queue.offer(settingsQueue, changedSettings);
+
+        assert.deepStrictEqual(Array.from(yield* Fiber.join(updates)), [timeout]);
+        assert.deepStrictEqual(yield* provider.getSnapshot, timeout);
+      }),
+    ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
 });

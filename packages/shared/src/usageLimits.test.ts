@@ -4,12 +4,14 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type UsageLimitSourceSnapshot,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  collectExternalUsageLinks,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
   withUsageLimitsCommands,
@@ -1231,5 +1233,160 @@ describe("sameUsageLimitCommandCoverage", () => {
     ];
     expect(sameUsageLimitCommandCoverage(withCodex, withCodexLater)).toBe(true);
     expect(sameUsageLimitCommandCoverage(withCodex, [{ ...base, accounts: [] }])).toBe(false);
+  });
+});
+
+describe("OMP usage sources", () => {
+  const ompDriver = ProviderDriverKind.make("omp");
+  const codexDriver = ProviderDriverKind.make("codex");
+  const ompInstance = (id: string) => ProviderInstanceId.make(id);
+  const sourceAccount = (
+    id: string,
+    fingerprint: string,
+    email?: string,
+    driver = codexDriver,
+  ): UsageLimitSourceSnapshot["accounts"][number] => ({
+    id,
+    driver,
+    ...(email ? { email } : {}),
+    usageLimits: {
+      checkedAt: "2026-09-03T11:00:00.000Z",
+      windows: [window],
+      credentialFingerprint: fingerprint,
+    },
+  });
+  const source = (
+    instanceId: ProviderInstanceId,
+    accounts: UsageLimitSourceSnapshot["accounts"],
+    label = "Oh My Pi",
+  ): UsageLimitSourceSnapshot => ({
+    id: UsageLimitSourceId.make(`omp:${instanceId}`),
+    kind: "omp",
+    instanceId,
+    label,
+    checkedAt: "2026-09-03T11:00:00.000Z",
+    accounts,
+  });
+
+  it("attributes slash-command limits only to the matching OMP instance", () => {
+    const selected = provider({
+      instanceId: ompInstance("omp-team"),
+      driver: ompDriver,
+    });
+    const matching = source(
+      selected.instanceId,
+      [sourceAccount("opaque-account-id", "account-fingerprint")],
+      "Team OMP",
+    );
+    const other = source(
+      ompInstance("omp-personal"),
+      [sourceAccount("other-account", "other-fingerprint")],
+      "Personal OMP",
+    );
+    const unrelatedHub: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("codex-hub"),
+      kind: "cliproxy",
+      label: "Codex hub",
+      checkedAt: matching.checkedAt,
+      accounts: [sourceAccount("hub-account", "hub-fingerprint")],
+    };
+
+    const report = collectProviderUsageLimits(
+      selected.instanceId,
+      [selected],
+      [matching, other, unrelatedHub],
+      now,
+    );
+
+    expect(report?.accounts).toHaveLength(1);
+    expect(report?.accounts[0]).toMatchObject({
+      id: `${matching.id}:opaque-account-id`,
+      driver: codexDriver,
+      label: "Team OMP · Codex account 1",
+      sourceLabel: "Oh My Pi",
+    });
+    expect(report?.accounts[0]?.label).not.toContain("opaque-account-id");
+  });
+
+  it("shows safe labels and keeps distinct OMP subscriptions with a shared email", () => {
+    const env = EnvironmentId.make("omp-env");
+    const accountEmail = "member@example.com";
+    const first = sourceAccount("account-a", "subscription-a", accountEmail);
+    const second = sourceAccount("account-b", "subscription-b", accountEmail);
+    const omp = source(ompInstance("omp-team"), [first, second]);
+    const presentations = new Map([
+      [
+        env,
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: { providers: [], usageLimitSources: [omp] },
+        },
+      ],
+    ]);
+
+    const rows = collectLimitAccounts(presentations);
+
+    expect(rows).toHaveLength(2);
+    expect(rows.map((account) => account.displayName)).toEqual([
+      "Codex account 1",
+      "Codex account 2",
+    ]);
+    expect(new Set(rows.map((account) => account.key)).size).toBe(2);
+    expect(rows.map((account) => account.email)).toEqual([accountEmail, accountEmail]);
+    expect(rows.every((account) => account.key !== account.email)).toBe(true);
+  });
+
+  it("offers OMP command coverage per instance and includes its external billing links", () => {
+    const firstProvider = provider({
+      instanceId: ompInstance("omp-team"),
+      driver: ompDriver,
+    });
+    const secondProvider = provider({
+      instanceId: ompInstance("omp-personal"),
+      driver: ompDriver,
+    });
+    const billingAccount: UsageLimitSourceSnapshot["accounts"][number] = {
+      id: "billing",
+      driver: ProviderDriverKind.make("zyphra"),
+      usageLimits: {
+        checkedAt: "2026-09-03T11:00:00.000Z",
+        windows: [],
+        unavailable: { reason: "unsupported", message: "OMP does not report this quota." },
+        externalUsage: {
+          label: "Zyphra Cloud Billing",
+          url: "https://cloud.zyphra.com/billing",
+        },
+      },
+    };
+    const omp = source(firstProvider.instanceId, [billingAccount]);
+    const presentations = new Map([
+      [
+        EnvironmentId.make("omp-env"),
+        {
+          entry: { target: { label: "Local" } },
+          serverConfig: { providers: [], usageLimitSources: [omp] },
+        },
+      ],
+    ]);
+
+    const commands = withUsageLimitsCommands([firstProvider, secondProvider], [omp]);
+    const links = collectExternalUsageLinks(presentations);
+
+    expect(commands.map((entry) => entry.slashCommands.map((command) => command.name))).toEqual([
+      ["usage-limits"],
+      [],
+    ]);
+    expect(sameUsageLimitCommandCoverage([omp], [omp])).toBe(true);
+    expect(sameUsageLimitCommandCoverage([omp], [source(secondProvider.instanceId, [])])).toBe(
+      false,
+    );
+    expect(links).toMatchObject([
+      {
+        label: "Zyphra Cloud Billing",
+        url: "https://cloud.zyphra.com/billing",
+        driver: "zyphra",
+        accounts: ["Oh My Pi · Zyphra Cloud account 1 on Local"],
+      },
+    ]);
   });
 });

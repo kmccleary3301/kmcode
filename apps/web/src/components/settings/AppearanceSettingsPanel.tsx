@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -40,6 +40,13 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+
+// The preview renders a real transcript; load it with the Appearance page only when shown.
+const TranscriptStylePicker = lazy(() =>
+  import("./TranscriptStylePreview").then((module) => ({
+    default: module.TranscriptStylePicker,
+  })),
+);
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -303,6 +310,27 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <SettingsRow
+          {...searchableSetting("transcript-style")}
+          description={gt`Choose how tool work, commands and agent activity appear in the chat transcript.`}
+          resetAction={
+            settings.transcriptStyle !== DEFAULT_UNIFIED_SETTINGS.transcriptStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset transcript style to default`}
+                onClick={() =>
+                  updateSettings({ transcriptStyle: DEFAULT_UNIFIED_SETTINGS.transcriptStyle })
+                }
+              />
+            ) : null
+          }
+        >
+          <Suspense fallback={<div className="h-120" />}>
+            <TranscriptStylePicker
+              value={settings.transcriptStyle}
+              onChange={(transcriptStyle) => updateSettings({ transcriptStyle })}
+            />
+          </Suspense>
+        </SettingsRow>
         <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}

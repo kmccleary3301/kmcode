@@ -37,6 +37,23 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("ClientSettings transcript style", () => {
+  it("defaults to Minimal for existing clients", () => {
+    expect(decodeClientSettings({}).transcriptStyle).toBe("minimal");
+  });
+
+  it.each(["minimal", "minimal-plus", "km", "terminal"])(
+    "accepts the %s style",
+    (transcriptStyle) => {
+      expect(decodeClientSettings({ transcriptStyle }).transcriptStyle).toBe(transcriptStyle);
+    },
+  );
+
+  it("rejects unknown styles", () => {
+    expect(() => decodeClientSettings({ transcriptStyle: "unknown" })).toThrow();
+  });
+});
+
 describe("ClientSettings shimmer frame rate", () => {
   it("defaults to 30 fps for existing clients", () => {
     expect(decodeClientSettings({}).shimmerFrameRate).toBe(30);

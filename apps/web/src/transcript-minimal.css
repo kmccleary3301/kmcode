@@ -1,0 +1,110 @@
+/* Minimal, Minimal+, and KM share a quiet transcript presentation. */
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-user-message-bubble] {
+  width: 100%;
+  max-width: 100%;
+  padding: 0.625rem 0.875rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--card);
+  color: var(--foreground);
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-message-role="user"]
+  > .group
+  > * {
+  width: 100%;
+  max-width: 100%;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-timeline-row-kind="work"]
+  > div {
+  padding-bottom: 0;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-work-entry-id] {
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-work-entry-id]
+  .text-secondary-label {
+  color: var(--muted-foreground);
+  font-weight: 400;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-work-entry-id]
+  .relative.w-6 {
+  width: 1rem;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-work-entry-id]
+  .relative.w-6
+  > .inline-block.size-6 {
+  width: 1rem;
+  height: 1rem;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [data-work-entry-id]
+  [data-slot="tooltip-trigger"].tabular-nums {
+  display: none;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [class~="group/timeline-row"] {
+  padding-inline: 0;
+  border-radius: 0;
+}
+
+:is(
+    [data-transcript-style="minimal"],
+    [data-transcript-style="minimal-plus"],
+    [data-transcript-style="km"]
+  )
+  [class~="group/live-work"] {
+  border-radius: 0;
+}

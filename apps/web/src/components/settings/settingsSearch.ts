@@ -413,6 +413,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width column layout messages composer monitor")],
   },
   {
+    id: "transcript-style",
+    title: msg("Transcript style"),
+    to: "/settings/appearance",
+    searchTerms: [msg("minimal terminal compact transcript timeline tool rows work log density")],
+  },
+  {
     id: "html-preview-width",
     title: msg("HTML preview width"),
     to: "/settings/appearance",

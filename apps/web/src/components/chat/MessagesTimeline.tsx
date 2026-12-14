@@ -24,6 +24,7 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -37,6 +38,7 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { TranscriptStyle } from "@t3tools/contracts/settings";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -297,6 +299,8 @@ interface MessagesTimelineProps {
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
+  /** Preview override; regular timelines follow the client setting. */
+  transcriptStyle?: TranscriptStyle | undefined;
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -392,14 +396,19 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const configuredTranscriptStyle = useClientSettings((settings) => settings.transcriptStyle);
+  const transcriptStyle = props.transcriptStyle ?? configuredTranscriptStyle;
   return (
-    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
-    </McpServerIconsProvider>
+    <TranscriptStyleCtx value={transcriptStyle}>
+      <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
+        <ConversationTimeline
+          {...props}
+          {...find}
+          transcriptStyle={transcriptStyle}
+          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        />
+      </McpServerIconsProvider>
+    </TranscriptStyleCtx>
   );
 }
 
@@ -415,6 +424,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   getShortcutContext,
   onAskAssistantTextInSideChat,
   onReplyToResponse,
+  transcriptStyle,
   isWorking,
   syncing = false,
   runlessWorkActive = false,
@@ -1858,6 +1868,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           <TooltipScrollDismissArea
             ref={attachTimelineViewportElement}
             className="relative h-full min-h-0"
+            data-transcript-style={transcriptStyle}
             data-assistant-citation-viewport="true"
             data-timeline-loading={loading ? "true" : undefined}
             // Scopes the find ::highlight rules in index.css to a timeline that is searching.

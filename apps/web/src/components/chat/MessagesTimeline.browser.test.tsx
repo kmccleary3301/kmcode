@@ -290,6 +290,17 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+it("stamps a preview transcript style on the timeline root", async () => {
+  await using screen = await renderTimeline([message("A sample prompt")], {
+    transcriptStyle: "terminal",
+  });
+  expect(
+    screen.container
+      .querySelector("[data-assistant-citation-viewport]")
+      ?.getAttribute("data-transcript-style"),
+  ).toBe("terminal");
+});
+
 it("opens Edit on the first destination prompt and only offers a conversation rewind", async () => {
   const props = baseProps();
   const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
@@ -1397,6 +1408,10 @@ describe("MessagesTimeline messages", () => {
       expect(screen.text()).toContain("TOOL_INPUT_END");
       expect(disclosureHeight()).toBeGreaterThan(collapsedHeight);
     });
+
+    if (!inline) {
+      expect(screen.container.querySelector('[data-t3-part="tool-output"]')).not.toBeNull();
+    }
     expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
 

@@ -80,8 +80,43 @@ const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
 const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
+const KNOWN_BARE_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
+  c: true,
+  cc: true,
+  cpp: true,
+  cs: true,
+  css: true,
+  csv: true,
+  go: true,
+  h: true,
+  hpp: true,
+  html: true,
+  java: true,
+  js: true,
+  json: true,
+  jsx: true,
+  md: true,
+  mdx: true,
+  mjs: true,
+  mts: true,
+  pdf: true,
+  png: true,
+  py: true,
+  rb: true,
+  rs: true,
+  sh: true,
+  sql: true,
+  svg: true,
+  toml: true,
+  ts: true,
+  tsx: true,
+  txt: true,
+  xml: true,
+  yaml: true,
+  yml: true,
+};
 
-const POSIX_FILE_ROOT_PREFIXES = [
+const POSIX_FILE_ROOT_PREFIXES: readonly string[] = [
   "/Users/",
   "/home/",
   "/tmp/",
@@ -106,7 +141,7 @@ const POSIX_FILE_ROOT_PREFIXES = [
   "/media/",
   "/workspace/",
   "/workspaces/",
-] as const;
+];
 
 const EXTENSIONLESS_FILE_NAMES: ReadonlySet<string> = new Set([
   "Makefile",
@@ -265,9 +300,19 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
   // Resolvers cut a path at its first `#` or `?`, so a name holding one would open a cut-off file.
   if (/[#?]/.test(withoutPosition)) return null;
-  if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
+  const bareExtension = !PATH_SEPARATOR_PATTERN.test(candidate)
+    ? candidate.slice(candidate.lastIndexOf(".") + 1).toLowerCase()
+    : "";
+  if (
+    !hasPosition &&
+    !PATH_SEPARATOR_PATTERN.test(candidate) &&
+    !KNOWN_BARE_FILE_EXTENSIONS[bareExtension]
+  ) {
+    return null;
+  }
   if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
   if (ROOT_ONLY_PATH_PATTERN.test(withoutPosition)) return null;
+  if (!hasPosition && /^\/[^/]+$/.test(candidate)) return null;
 
   const hasExplicitPathShape =
     RELATIVE_PATH_PREFIX_PATTERN.test(candidate) ||

@@ -56,6 +56,17 @@ describe("inlineCodeFilePathCandidate", () => {
     ["~/src/C#/Program.cs", null],
     ["/Users/me/What?.md", null],
     ["/home/u/a.ts#L12", "/home/u/a.ts#L12"],
+    ["AGENTS.md", "AGENTS.md"],
+    ["package.json", "package.json"],
+    ["Cargo.toml", "Cargo.toml"],
+    ["client.raw", null],
+    ["event.systemPrompt", null],
+    ["os.path", null],
+    ["console.log", null],
+    ["process.env", null],
+    ["mutex.lock", null],
+    ["v1.2", null],
+    ["/favicon.ico", null],
   ])("distinguishes file paths from code and hostnames in %s", (source, candidate) => {
     expect(inlineCodeFilePathCandidate(source)).toBe(candidate);
   });

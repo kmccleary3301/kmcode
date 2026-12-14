@@ -300,6 +300,19 @@ const publishCmd = Command.make(
                 identity.desktopUpdateRepository ||
                 serverPackageJson.repository.url
               : serverPackageJson.repository.url;
+          const dependencies = resolveCatalogDependencies(
+            { ...serverPackageJson.dependencies },
+            workspaceCatalog,
+            "apps/server",
+          );
+          const overrides = resolveNpmCompatibleOverrides(
+            workspaceOverrides,
+            workspaceCatalog,
+            "apps/server",
+          );
+          for (const [name, version] of Object.entries(overrides)) {
+            if (Object.hasOwn(dependencies, name)) dependencies[name] = version;
+          }
           const pkg: PublishPackageJson = {
             name: identity.packageName,
             repository: {
@@ -313,16 +326,8 @@ const publishCmd = Command.make(
             version,
             engines: { ...serverPackageJson.engines },
             files: [...serverPackageJson.files],
-            dependencies: resolveCatalogDependencies(
-              { ...serverPackageJson.dependencies },
-              workspaceCatalog,
-              "apps/server",
-            ),
-            overrides: resolveNpmCompatibleOverrides(
-              workspaceOverrides,
-              workspaceCatalog,
-              "apps/server",
-            ),
+            dependencies,
+            overrides,
           };
           const packageJson = yield* encodePackageJson(pkg);
           return {

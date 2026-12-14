@@ -250,6 +250,12 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+      <img
+        src="/mascot/kyle-mascot-256.png"
+        alt=""
+        className="mb-4 h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20"
+        draggable={false}
+      />
       {hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}

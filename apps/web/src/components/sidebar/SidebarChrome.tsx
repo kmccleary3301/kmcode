@@ -176,7 +176,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt`KM Code home`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-visible rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       to="/"
@@ -197,7 +197,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       />
       <span
         className={cn(
-          "truncate text-sm font-semibold tracking-tight",
+          "truncate text-base font-bold tracking-tight leading-none",
           onBackdrop ? "text-white/90" : "text-foreground",
         )}
       >

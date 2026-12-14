@@ -12,9 +12,16 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import sharp from "sharp";
 
 import { BRAND_ASSET_PATHS, DEVELOPMENT_PUBLIC_ICON_OVERRIDES } from "./lib/brand-assets.ts";
-import { encodePngIco, readPngDimensions, WINDOWS_ICON_SIZES } from "./lib/icon-export.ts";
+import {
+  encodePngIco,
+  IconExportSourceMissingError,
+  portableIconSvg,
+  readPngDimensions,
+  WINDOWS_ICON_SIZES,
+} from "./lib/icon-export.ts";
 
 const DESIGN_GENERATION = 26;
 const ICON_COMPOSER_EXECUTABLE_PARTS = [
@@ -132,7 +139,7 @@ export class IconExportCommandFailedError extends Schema.TaggedError<IconExportC
 export class IconExportToolResolutionError extends Schema.TaggedError<IconExportToolResolutionError>()(
   "IconExportToolResolutionError",
   {
-    reason: Schema.Literals(["configured-invalid", "configured-outdated", "not-found"]),
+    reason: Schema.Literals(["configured-invalid", "configured-outdated"]),
     designGeneration: Schema.Int,
     toolPath: Schema.optional(Schema.String),
     version: Schema.optional(Schema.String),
@@ -144,20 +151,7 @@ export class IconExportToolResolutionError extends Schema.TaggedError<IconExport
         return `ICON_COMPOSER_TOOL does not point to Icon Composer's export-capable ictool: ${this.toolPath}`;
       case "configured-outdated":
         return `ICON_COMPOSER_TOOL points to Icon Composer ${this.version}, but version 2 or newer is required for design generation ${this.designGeneration}.`;
-      case "not-found":
-        return `Could not find an Icon Composer 2.x exporter compatible with design generation ${this.designGeneration}. Install a compatible Icon Composer/Xcode or set ICON_COMPOSER_TOOL to Icon Composer.app/Contents/Executables/ictool.`;
     }
-  }
-}
-
-export class IconExportSourceMissingError extends Schema.TaggedError<IconExportSourceMissingError>()(
-  "IconExportSourceMissingError",
-  {
-    sourcePath: Schema.String,
-  },
-) {
-  override get message(): string {
-    return `Missing Icon Composer source project: ${this.sourcePath}`;
   }
 }
 
@@ -469,10 +463,87 @@ const resolveIconComposerTool = Effect.fn("iconExport.resolveIconComposerTool")(
   const newestTool = compatibleTools[0];
   if (newestTool) return newestTool;
 
-  return yield* new IconExportToolResolutionError({
-    reason: "not-found",
-    designGeneration: DESIGN_GENERATION,
+  return null;
+});
+
+const renderSvg = Effect.fn("iconExport.renderSvg")(function* (
+  sourcePath: string,
+  outputPath: string,
+  size: number,
+  svg: string,
+) {
+  const contents = yield* Effect.tryPromise({
+    try: () => sharp(Buffer.from(svg)).resize(size, size, { fit: "fill" }).png().toBuffer(),
+    catch: (cause) =>
+      new IconExportRenditionError({ sourcePath, outputPath, expectedSize: size, cause }),
   });
+  const dimensions = yield* Effect.try({
+    try: () => readPngDimensions(contents),
+    catch: (cause) =>
+      new IconExportRenditionError({ sourcePath, outputPath, expectedSize: size, cause }),
+  });
+  if (dimensions.width !== size || dimensions.height !== size) {
+    return yield* new IconExportRenditionError({
+      sourcePath,
+      outputPath,
+      expectedSize: size,
+      actualWidth: dimensions.width,
+      actualHeight: dimensions.height,
+    });
+  }
+  return contents;
+});
+
+const renderPortableIcon = Effect.fn("iconExport.renderPortableIcon")(function* (
+  repositoryRoot: string,
+  sourceRelativePath: string,
+  outputPath: string,
+  size: number,
+  safeArea: boolean,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const sourceDirectory = path.join(repositoryRoot, sourceRelativePath, "Assets");
+  const sourceProject = path.join(repositoryRoot, sourceRelativePath, "icon.json");
+  const iconJson = yield* fs.readFileString(sourceProject).pipe(
+    Effect.mapError(
+      (cause) =>
+        new IconExportFileSystemError({ operation: "read-file", path: sourceProject, cause }),
+    ),
+  );
+  const assetNames = yield* fs.readDirectory(sourceDirectory).pipe(
+    Effect.mapError(
+      (cause) =>
+        new IconExportFileSystemError({
+          operation: "read-directory",
+          path: sourceDirectory,
+          cause,
+        }),
+    ),
+  );
+  const layerSources = new Map<string, Buffer>();
+  for (const assetName of assetNames.filter(
+    (name) => name.endsWith(".svg") || name.endsWith(".png"),
+  )) {
+    const assetPath = path.join(sourceDirectory, assetName);
+    const asset = yield* fs.readFile(assetPath).pipe(
+      Effect.mapError(
+        (cause) =>
+          new IconExportFileSystemError({
+            operation: "read-file",
+            path: assetPath,
+            cause,
+          }),
+      ),
+    );
+    layerSources.set(assetName, Buffer.from(asset));
+  }
+  return yield* renderSvg(
+    sourceRelativePath,
+    outputPath,
+    size,
+    portableIconSvg(iconJson, layerSources, safeArea),
+  );
 });
 
 const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
@@ -548,7 +619,7 @@ const renderIcon = Effect.fn("iconExport.renderIcon")(function* (
 });
 
 const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
-  toolPath: string,
+  toolPath: string | null,
   repositoryRoot: string,
   temporaryDirectory: string,
   variant: IconVariant,
@@ -580,7 +651,10 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     if (cached) return cached;
 
     const outputPath = path.join(temporaryDirectory, `${variant.label}-${platform}-${size}.png`);
-    const contents = yield* renderIcon(toolPath, sourcePath, outputPath, platform, size);
+    const contents =
+      toolPath === null
+        ? yield* renderPortableIcon(repositoryRoot, variant.source, outputPath, size, false)
+        : yield* renderIcon(toolPath, sourcePath, outputPath, platform, size);
     renditionCache.set(cacheKey, contents);
     return contents;
   });
@@ -596,7 +670,7 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     catch: (cause) => new IconExportEncodingError({ variant: variant.label, cause }),
   });
 
-  return new Map<string, Buffer>([
+  const generated = new Map<string, Buffer>([
     [variant.outputs.ios, ios],
     [variant.outputs.universal, ios],
     [variant.outputs.appleTouch, yield* render("iOS", 180)],
@@ -607,6 +681,14 @@ const renderVariant = Effect.fn("iconExport.renderVariant")(function* (
     [variant.outputs.faviconIco, ico],
     [variant.outputs.windowsIco, ico],
   ]);
+  if (toolPath === null) {
+    const macosPath = path.join(temporaryDirectory, `${variant.label}-macOS-1024.png`);
+    generated.set(
+      variant.outputs.macos,
+      yield* renderPortableIcon(repositoryRoot, variant.source, macosPath, 1024, true),
+    );
+  }
+  return generated;
 });
 
 const writeAtomically = Effect.fn("iconExport.writeAtomically")(function* (
@@ -699,6 +781,18 @@ const isCurrent = Effect.fn("iconExport.isCurrent")(function* (
   return Buffer.from(actual).equals(expected);
 });
 
+const logManualMacOsExportInstructions = Effect.fn("iconExport.logManualMacOsExportInstructions")(
+  function* () {
+    yield* Console.warn(
+      [
+        "macOS icons need Icon Composer's GUI-only pre-Tahoe preset and were not changed.",
+        "Export with Platform: macOS pre-Tahoe, Appearance: Default, Size: 1024pt, Scale: 1×.",
+        "See assets/README.md.",
+      ].join(" "),
+    );
+  },
+);
+
 export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOnly: boolean) {
   const fs = yield* FileSystem.FileSystem;
   const repositoryRoot = yield* RepositoryRoot;
@@ -718,14 +812,16 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
       ),
     );
   yield* Console.log(
-    `Exporting icons with Icon Composer ${tool.version}, design generation ${DESIGN_GENERATION}.`,
+    tool
+      ? `Exporting icons with Icon Composer ${tool.version} (design ${DESIGN_GENERATION}).`
+      : "Icon Composer was not found; rendering from portable SVG projects.",
   );
 
   const generated = new Map<string, Buffer>();
   for (const variant of ICON_VARIANTS) {
     yield* Console.log(`Rendering ${variant.label} from ${variant.source}...`);
     const variantAssets = yield* renderVariant(
-      tool.path,
+      tool?.path ?? null,
       repositoryRoot,
       temporaryDirectory,
       variant,
@@ -758,6 +854,7 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
       });
     }
     yield* Console.log(`All ${generated.size} generated icon assets are current.`);
+    if (tool !== null) yield* logManualMacOsExportInstructions();
     return;
   }
 
@@ -767,6 +864,7 @@ export const exportBrandIcons = Effect.fn("exportBrandIcons")(function* (checkOn
     { concurrency: 1, discard: true },
   );
   yield* Console.log(`Updated ${generated.size} generated icon assets.`);
+  if (tool !== null) yield* logManualMacOsExportInstructions();
 });
 
 export const exportBrandIconsCommand = Command.make(
@@ -780,7 +878,7 @@ export const exportBrandIconsCommand = Command.make(
   ({ check }) => exportBrandIcons(check).pipe(Effect.scoped),
 ).pipe(
   Command.withDescription(
-    "Export development, preview, and production assets from Icon Composer projects.",
+    "Export assets from Icon Composer projects or the portable SVG renderer.",
   ),
 );
 

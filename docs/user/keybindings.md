@@ -33,6 +33,12 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 
 Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
 
+## Jump within a conversation
+
+On web and desktop, `mod+↑` jumps to the top of the chat and `mod+↓` jumps to the
+latest message and resumes following new replies. The shortcuts work from an empty
+composer; while editing a draft, they move the cursor as usual.
+
 ## Find
 
 - **Current thread** (`chat.find`, default `mod+f` outside terminals/previews): Searches all messages and plans in the thread (requires an up-to-date server). Use `Enter` / `Shift+Enter` to step through matches and `Esc` to close.

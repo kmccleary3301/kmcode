@@ -408,6 +408,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       },
     );
   };
+  const scrollToBoundaryStable = useStableCallback(scrollToBoundary);
   const onComposerPageScrollKeyDown = (key: TimelineScrollKey, repeat: boolean) => {
     if (key === "Home" || key === "End") {
       if (
@@ -419,7 +420,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
       }
       if (repeat) return true;
       pageScrollControllerRef.current?.dispose();
-      scrollToBoundary(key);
+      scrollToBoundaryStable(key);
       return true;
     }
     cancelBoundaryScroll();
@@ -639,6 +640,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
     scrollToEnd: scrollToEndStable,
+    scrollToBoundary: scrollToBoundaryStable,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,

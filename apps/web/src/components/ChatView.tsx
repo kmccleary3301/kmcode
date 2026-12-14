@@ -83,6 +83,7 @@ import {
 } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
+import { eventPathContainsSelector } from "./chat/composerFocusRedirect";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -2584,6 +2585,7 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
     scrollToEnd,
+    scrollToBoundary,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
@@ -3239,6 +3241,7 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus:
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
+      composerDraft: promptRef.current.length > 0,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running" || phase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
@@ -3302,6 +3305,30 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
+      },
+      "chat.scrollToTop": ({ event }) => {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          (event.target !== ownerDocument.body &&
+            event.target !== ownerDocument.documentElement &&
+            !eventPathContainsSelector(event, "[data-timeline-root]") &&
+            !getShortcutContext(event.target).composerFocus)
+        )
+          return false;
+        if (!event.repeat) scrollToBoundary("Home");
+      },
+      "chat.scrollToBottom": ({ event }) => {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          (event.target !== ownerDocument.body &&
+            event.target !== ownerDocument.documentElement &&
+            !eventPathContainsSelector(event, "[data-timeline-root]") &&
+            !getShortcutContext(event.target).composerFocus)
+        )
+          return false;
+        if (!event.repeat) scrollToBoundary("End");
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;

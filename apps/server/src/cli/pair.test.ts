@@ -729,7 +729,7 @@ describe("auth scope options", () => {
         baseDir,
         "--remember-device",
         "--scope",
-        "access:write",
+        "relay:configure",
       ]).pipe(Effect.flip, provideCliTestLayers);
 
       const rendered = String(

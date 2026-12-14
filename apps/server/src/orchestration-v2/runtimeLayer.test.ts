@@ -5406,7 +5406,7 @@ const layerQueueResumeDisabledInstanceTest = Layer.mergeAll(
   ThreadCommandExecutor.layer,
 ).pipe(
   Layer.provide(layerGitWorkflowTest),
-  Layer.provide(layerProjectServiceTest),
+  Layer.provideMerge(layerProjectServiceTest),
   Layer.provide(McpSessionRegistryTestkit.layer),
   Layer.provide(McpProviderSessions.layer),
   Layer.provide(SqlitePersistence.layerMemory),
@@ -5522,12 +5522,20 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const events = yield* EventSink.EventSinkV2;
+        const projects = yield* ProjectService.ProjectService;
         const threadId = ThreadId.make("queue-resume-scheduled-current-model-thread");
+        const projectId = ProjectId.make(`${threadId}:project`);
         const scheduledMessageId = MessageId.make(`${threadId}:message:scheduled`);
         const currentModelSelection = {
           ...modelSelection,
           model: "gpt-5.5",
         } satisfies ModelSelection;
+        yield* projects.create({
+          commandId: CommandId.make(`${threadId}:project:create`),
+          projectId,
+          title: "Queued scheduled task follows current model",
+          workspaceRoot: "/workspace/queue-resume-scheduled-current-model",
+        });
 
         yield* orchestrator.dispatch({
           type: "thread.create",
@@ -5535,7 +5543,7 @@ it.layer(layerQueueResumeDisabledInstanceTest)(
           creationSource: "web",
           commandId: CommandId.make(`${threadId}:create`),
           threadId,
-          projectId: queueResumeDisabledInstanceProjectId,
+          projectId,
           title: "Queued scheduled task follows current model",
           modelSelection,
           runtimeMode: "full-access",

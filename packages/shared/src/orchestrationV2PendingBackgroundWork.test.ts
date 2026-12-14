@@ -360,18 +360,6 @@ describe("derivePendingBackgroundWork kinds", () => {
           kind: "monitor",
           awaited: true,
         },
-        {
-          taskId: "pull-request-watch:github.com/acme/app#4",
-          description: "Watching pull request #4",
-          kind: "monitor",
-          awaited: true,
-        },
-        {
-          taskId: "pull-request-watch:github.com/acme/app#5",
-          description: "Watching pull request #5",
-          kind: "monitor",
-          awaited: true,
-        },
       ]);
       expect(backgroundWorkHoldsCompletion(tasks)).toBe(true);
     });
@@ -446,7 +434,7 @@ describe("derivePendingBackgroundWork kinds", () => {
       });
       expect(backgroundWorkHoldsCompletion(running)).toBe(true);
 
-      // Its watch has yet to wake the agent with the merge, so settling on merge waits for it.
+      // A merged pull request no longer has an active watch to hold completion.
       const merged = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },
         providerThreads: [],
@@ -458,7 +446,8 @@ describe("derivePendingBackgroundWork kinds", () => {
           },
         ],
       });
-      expect(backgroundWorkHoldsCompletion(merged)).toBe(true);
+      expect(merged).toEqual([]);
+      expect(backgroundWorkHoldsCompletion(merged)).toBe(false);
 
       const untilMerged = derivePendingBackgroundWork({
         latestRun: { id: "run-1" as never, ordinal: 1, status: "completed" },

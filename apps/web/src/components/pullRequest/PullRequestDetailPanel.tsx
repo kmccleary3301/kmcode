@@ -33,6 +33,7 @@ import {
 import {
   ArrowDownUpIcon,
   ArrowLeftIcon,
+  ExpandIcon,
   CircleDotIcon,
   FileDiffIcon,
   GitCommitHorizontalIcon,
@@ -175,6 +176,7 @@ import {
 } from "./pullRequestDetail.logic";
 import { resolvePickableEnvironments } from "./pullRequestProjectAssignment.logic";
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
+import { PullRequestTraceDialog } from "./PullRequestTraceDialog";
 import {
   PullRequestActorLabel,
   PullRequestMetaLine,
@@ -494,6 +496,8 @@ export function PullRequestDetailPanel({
   const guideKey = guideRunKey(environmentId, reference);
   // Derived after the query hooks so React Compiler caches closures keyed on it.
   const pullRequestKey = pullRequestRefKey(reference);
+  const [traceDialogFor, setTraceDialogFor] = useState<string | null>(null);
+  const traceDialogOpen = traceDialogFor === pullRequestKey;
   const pageTab = useGuideRunStore((state) =>
     tabOnPage ? (state.pageDetailTabs[guideKey] ?? null) : null,
   );
@@ -2326,6 +2330,20 @@ export function PullRequestDetailPanel({
                 </Button>
               </div>
             ) : null}
+            <SharedTooltipTrigger
+              label={gt`Open CI trace`}
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="ghost-muted"
+                  aria-label={gt`Open CI trace`}
+                  onClick={() => setTraceDialogFor(pullRequestKey)}
+                  className={cn("shrink-0", tab === "code" && "ml-auto")}
+                />
+              }
+            >
+              <ExpandIcon aria-hidden className="size-3.5" />
+            </SharedTooltipTrigger>
           </PullRequestDetailTabBar>
         ) : null}
       </div>
@@ -2552,6 +2570,13 @@ export function PullRequestDetailPanel({
           />
         </div>
       ) : null}
+      <PullRequestTraceDialog
+        open={traceDialogOpen}
+        onOpenChange={(open) => setTraceDialogFor(open ? pullRequestKey : null)}
+        environmentId={environmentId}
+        reference={reference}
+        threadRef={threadRef}
+      />
     </div>
   );
 }

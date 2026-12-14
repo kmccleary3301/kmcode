@@ -71,6 +71,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -342,6 +343,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { PullRequestChecksDock } from "./chat/PullRequestChecksDock";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -2466,6 +2468,10 @@ export default function ChatView(props: ChatViewProps) {
     threadBranch: activeThread?.branch ?? null,
     gitStatus: gitStatusQuery.data ?? null,
   });
+  const checksDockLink = supportsThreadPullRequests
+    ? resolveThreadCurrentPullRequestLink((activeThreadShell ?? activeThread)?.pullRequests ?? [])
+    : null;
+  const checksDockNumber = checksDockLink?.number ?? linkedThreadPullRequest?.number ?? null;
   const proactivePullRequestsKey = pullRequestsSurfaceAvailable
     ? JSON.stringify(
         visiblePullRequests.map((link) => [link.host, link.repository, link.number]).sort(),
@@ -4486,6 +4492,27 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 pullRequestRepository={
                                   supportsPullRequests ? activeProjectRepository : null
+                                }
+                                pullRequestChecksDock={
+                                  isServerThread &&
+                                  activeThreadRef !== null &&
+                                  checksDockNumber !== null ? (
+                                    <PullRequestChecksDock
+                                      key={JSON.stringify([
+                                        activeThreadRef.threadId,
+                                        checksDockLink?.host ?? null,
+                                        checksDockLink?.repository ?? null,
+                                        checksDockNumber,
+                                      ])}
+                                      environmentId={activeThreadRef.environmentId}
+                                      threadRef={activeThreadRef}
+                                      project={activeProject ?? null}
+                                      reference={checksDockLink}
+                                      number={checksDockNumber}
+                                      fallbackState={checksDockLink?.snapshot?.state}
+                                      onFix={sendAppMessageStable}
+                                    />
+                                  ) : null
                                 }
                                 threadPullRequests={
                                   (activeThreadShell ?? activeThread)?.pullRequests

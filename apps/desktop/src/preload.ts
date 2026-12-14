@@ -13,6 +13,8 @@ import { contextBridge, ipcRenderer, webFrame, webUtils } from "electron";
 
 import * as IpcChannels from "./ipc/channels.ts";
 import { mergeLegacyLocalStorage } from "./legacyLocalStorageMerge.ts";
+import { mergeLegacyAppearanceLocalStorage } from "./appearance/LegacyAppearanceLocalStorage.ts";
+import { KM_APPEARANCE_IMPORT_MARKER_KEY } from "./appearance/LegacyAppearanceConstants.ts";
 
 declare const __T3CODE_BUILD_CONNECT_CONFIG__: NonNullable<DesktopBridge["connectConfig"]> | null;
 
@@ -42,6 +44,16 @@ try {
     if (mergeLegacyLocalStorage(window.localStorage, legacyItems as Record<string, string>)) {
       void ipcRenderer.invoke(IpcChannels.COMPLETE_LEGACY_LOCAL_STORAGE_CHANNEL);
     }
+  }
+} catch {}
+
+// Import KM's file-backed appearance data before themePalette reads localStorage.
+try {
+  if (window.localStorage.getItem(KM_APPEARANCE_IMPORT_MARKER_KEY) === null) {
+    const importedAppearance: unknown = ipcRenderer.sendSync(
+      IpcChannels.GET_LEGACY_APPEARANCE_IMPORT_CHANNEL,
+    );
+    mergeLegacyAppearanceLocalStorage(window.localStorage, importedAppearance);
   }
 } catch {}
 

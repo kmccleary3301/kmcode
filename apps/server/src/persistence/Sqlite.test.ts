@@ -46,10 +46,6 @@ const kmMigrationExpectations: ReadonlyArray<{
     indexName: "orchestration_v2_projection_provider_sessions_recovery_idx",
   },
   {
-    migrationName: "provider-threads-recovery-index",
-    indexName: "orchestration_v2_projection_provider_threads_recovery_idx",
-  },
-  {
     migrationName: "provider-turns-open-index",
     indexName: "orchestration_v2_projection_provider_turns_open_idx",
   },
@@ -58,19 +54,18 @@ const kmMigrationExpectations: ReadonlyArray<{
     indexName: "orchestration_v2_projection_runs_runtime_recovery_idx",
   },
   {
-    migrationName: "runtime-unheld-queue-recovery-index",
-    indexName: "orchestration_v2_projection_runs_unheld_queue_recovery_idx",
-  },
-  {
     migrationName: "subagent-child-recovery-index",
     indexName: "orchestration_v2_projection_subagents_child_recovery_idx",
   },
-  {
-    migrationName: "subagents-recovery-index",
-    indexName: "orchestration_v2_projection_subagents_recovery_idx",
-  },
 ];
 const kmIndexNames = new Set(kmMigrationExpectations.map(({ indexName }) => indexName));
+const droppedLegacyIndexNames = new Set([
+  "orchestration_v2_projection_provider_threads_recovery_idx",
+  "orchestration_v2_projection_runs_unheld_queue_recovery_idx",
+  "orchestration_v2_projection_subagents_recovery_idx",
+  "idx_projection_thread_messages_thread_created_sequence",
+  "orchestration_v2_turn_item_positions_run_idx",
+]);
 const workerData = vi.hoisted((): Array<unknown> => []);
 
 vi.mock("node:worker_threads", async (importOriginal) => {
@@ -220,7 +215,10 @@ it.effect("opens and reconciles a KM legacy database before upstream migrations"
       `;
       assert.deepStrictEqual(
         appliedKmMigrations.map(({ name }) => name),
-        kmMigrationExpectations.map(({ migrationName }) => migrationName).sort(),
+        [
+          ...kmMigrationExpectations.map(({ migrationName }) => migrationName),
+          "drop-unused-legacy-indexes",
+        ].sort(),
       );
       const schema = yield* sqliteSchema;
       assert.deepStrictEqual(
@@ -229,6 +227,10 @@ it.effect("opens and reconciles a KM legacy database before upstream migrations"
           .map(({ name }) => name)
           .sort(),
         [...kmIndexNames].sort(),
+      );
+      assert.deepStrictEqual(
+        schema.filter(({ type, name }) => type === "index" && droppedLegacyIndexNames.has(name)),
+        [],
       );
       return schema;
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" })));

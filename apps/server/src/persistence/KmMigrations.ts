@@ -12,66 +12,66 @@ export type KmMigrationEntry = readonly [
   >,
 ];
 
-const createIndex = Effect.fn("KmMigrations.createIndex")(function* (statement: string) {
+const runStatements = Effect.fn("KmMigrations.runStatements")(function* (
+  statements: ReadonlyArray<string>,
+) {
   const sql = yield* SqlClient.SqlClient;
-  yield* sql.unsafe(statement);
+  for (const statement of statements) {
+    yield* sql.unsafe(statement);
+  }
 });
 
 export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
   // ProjectionStore.getRecoveryThreadIds joins active sessions to their thread bindings.
   [
     "provider-sessions-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_sessions_recovery_idx
+    runStatements([
+      `CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_sessions_recovery_idx
       ON orchestration_v2_projection_provider_sessions(provider_session_id)
-      WHERE status NOT IN ('stopped', 'error')`),
-  ],
-  // DROP candidate: recovery reads use upstream instance-status and pending-task indexes.
-  [
-    "provider-threads-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_threads_recovery_idx
-      ON orchestration_v2_projection_provider_threads(provider_thread_id, thread_id, owner_node_id)
-      WHERE status = 'active'
-        OR CASE WHEN json_valid(payload_json)
-          THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-          ELSE 0 END`),
-  ],
-  // DROP candidate: the running-turn lookup uses the upstream provider-turn attempt index.
-  [
-    "provider-turns-open-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_turns_open_idx
-      ON orchestration_v2_projection_provider_turns(run_attempt_id, thread_id)
-      WHERE status IN ('pending', 'running')`),
+      WHERE status NOT IN ('stopped', 'error')`,
+    ]),
   ],
   // ProjectionStore.canStartQueuedRun checks active runs by thread and status.
   [
     "runtime-runs-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_runtime_recovery_idx
+    runStatements([
+      `CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_runtime_recovery_idx
       ON orchestration_v2_projection_runs(status, thread_id)
-      WHERE status IN ('preparing', 'starting', 'running', 'waiting')`),
-  ],
-  // DROP candidate: canStartQueuedRun uses the upstream thread-status index for unheld runs.
-  [
-    "runtime-unheld-queue-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_runs_unheld_queue_recovery_idx
-      ON orchestration_v2_projection_runs(thread_id)
-      WHERE status = 'queued'
-        AND CASE WHEN json_valid(payload_json)
-          THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
-          ELSE 1 END`),
+      WHERE status IN ('preparing', 'starting', 'running', 'waiting')`,
+    ]),
   ],
   // ProjectionStore.getRecoveryThreadIds finds child threads with live root nodes.
   [
     "subagent-child-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_child_recovery_idx
+    runStatements([
+      `CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_child_recovery_idx
       ON orchestration_v2_projection_subagents(child_thread_id)
-      WHERE child_thread_id IS NOT NULL`),
+      WHERE child_thread_id IS NOT NULL`,
+    ]),
   ],
-  // DROP candidate: active subagent reads use the upstream settled index.
+  // ProviderRuntimeRecovery settles open provider turns whose attempt ended
+  // (km/undrift-recovery 41ec68f9e4); that scan filters on status alone.
   [
-    "subagents-recovery-index",
-    createIndex(`CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_recovery_idx
-      ON orchestration_v2_projection_subagents(thread_id, subagent_id)
-      WHERE status IN ('pending', 'starting', 'running', 'waiting')`),
+    "provider-turns-open-index",
+    runStatements([
+      `CREATE INDEX IF NOT EXISTS orchestration_v2_projection_provider_turns_open_idx
+      ON orchestration_v2_projection_provider_turns(run_attempt_id, thread_id)
+      WHERE status IN ('pending', 'running')`,
+    ]),
+  ],
+  // Legacy KM databases carry these indexes, but no undrift query plan uses them:
+  // upstream indexes cover recovery and queue reads, upstream 029 covers message
+  // ordering, and upstream turn-item positions have no run_id. Each one only adds
+  // write cost, so drop them.
+  [
+    "drop-unused-legacy-indexes",
+    runStatements([
+      "DROP INDEX IF EXISTS orchestration_v2_projection_provider_threads_recovery_idx",
+      "DROP INDEX IF EXISTS orchestration_v2_projection_runs_unheld_queue_recovery_idx",
+      "DROP INDEX IF EXISTS orchestration_v2_projection_subagents_recovery_idx",
+      "DROP INDEX IF EXISTS idx_projection_thread_messages_thread_created_sequence",
+      "DROP INDEX IF EXISTS orchestration_v2_turn_item_positions_run_idx",
+    ]),
   ],
 ];
 

@@ -11,17 +11,44 @@
   --transcript-motion-duration: 160ms;
   --transcript-ease-disclosure: cubic-bezier(0.32, 0.72, 0, 1);
 
-  /* A work item is one line at a 28px pitch; group spacing belongs to its block. */
-  [data-timeline-row-kind="work"] > [data-work-log-block],
-  [data-timeline-row-kind="work-live"] > [data-work-log-block],
-  [data-timeline-row-kind="work-toggle"] > [data-work-log-block],
-  [data-timeline-row-kind="thinking"] > [data-work-log-block],
-  [data-timeline-row-kind="event"] > [data-work-log-block] {
+  /* The virtualized row stays the layout owner; data hooks express KM's turn rhythm. */
+  [data-timeline-row-kind] {
+    padding-block-end: 1.25rem;
+  }
+
+  [data-timeline-row-kind="message"][data-message-role="user"] {
+    padding-block-end: 1.6rem;
+  }
+
+  [data-row-gap="tight"] {
+    padding-block-end: 0.375rem;
+  }
+
+  [data-timeline-row-kind="work"],
+  [data-timeline-row-kind="work-live"],
+  [data-timeline-row-kind="work-toggle"],
+  [data-timeline-row-kind="thinking"],
+  [data-timeline-row-kind="event"]:has([data-work-log-block]),
+  [data-open-group-header="true"],
+  [data-subagent-group="true"] {
     padding-block-end: 0;
   }
 
-  [data-timeline-row-kind="event"]:has([data-v2-item-type="subagent"]) {
+  [data-subagent-group="true"] {
     padding-block-start: 0.5rem;
+  }
+
+  [data-work-log-block="standalone"]:not([data-work-log-continues="true"]) {
+    padding-block-end: 0.5rem;
+  }
+
+  [data-work-log-block="group-content"]:not([data-work-log-continues="true"]) {
+    padding-block-end: 0.25rem;
+  }
+
+  [data-work-log-block="group-header"],
+  [data-work-log-block][data-work-log-continues="true"] {
+    padding-block-end: 0;
   }
 
   [data-work-entry-id],

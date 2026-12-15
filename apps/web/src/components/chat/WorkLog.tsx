@@ -24,6 +24,7 @@ export function WorkLogBlock({
   return (
     <div
       data-work-log-block={layout}
+      data-work-log-continues={continues ? "true" : undefined}
       className={
         continues || layout === "group-header"
           ? "pb-0"

@@ -16,12 +16,16 @@ import {
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
 import type { AnimatedOptions, MathEngine, StreamingFeatureFlags } from "@stream-mdx/react";
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
+import { useClientSettings } from "../../hooks/useSettings";
 import { useDiffThemeName } from "../../lib/diffRendering";
+import { VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
 import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdownExtensions";
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
+
+const highContrastThemes = { light: VS_CODE_HIGH_CONTRAST, dark: VS_CODE_HIGH_CONTRAST };
 
 const kmMarkdownDocumentPluginOptions = {
   lookaheadBudgets: {
@@ -213,7 +217,7 @@ export function kmMarkdownSnapshotCacheKey(text: string, config: KmMarkdownRende
     text,
     extensionId: config.extensionId,
     features: config.features,
-    themes: config.themes,
+    themes: config.themes === highContrastThemes ? VS_CODE_HIGH_CONTRAST.name : config.themes,
     highlightEngine: config.highlightEngine,
     syntax: config.syntax,
     html: config.html,
@@ -270,12 +274,13 @@ export function useKmMarkdownRenderConfig(
 ): KmMarkdownRenderConfig {
   const lightTheme = useDiffThemeName("light");
   const darkTheme = useDiffThemeName("dark");
+  const codeTheme = useClientSettings((settings) => settings.codeTheme);
   const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
     options;
-  const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } = {
-    light: lightTheme,
-    dark: darkTheme,
-  };
+  const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } =
+    codeTheme === VS_CODE_HIGH_CONTRAST.name
+      ? highContrastThemes
+      : { light: lightTheme, dark: darkTheme };
   const features: StreamingFeatureFlags = {
     tables: true,
     math: true,

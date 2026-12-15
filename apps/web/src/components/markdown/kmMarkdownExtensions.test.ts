@@ -2,12 +2,14 @@ import type { InlineNode } from "@stream-mdx/core";
 import { createMarkdownSnapshotCompiler } from "@stream-mdx/worker/direct";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createKmMarkdownExtensions } from "./kmMarkdownExtensions.ts";
+import { createKmMarkdownExtensions, createKmMarkdownInitOptions } from "./kmMarkdownExtensions.ts";
 
 const compiler = createMarkdownSnapshotCompiler({
   extensionId: "km-markdown-extensions-test",
   extensions: createKmMarkdownExtensions(),
 });
+
+const kmMarkdownInit = createKmMarkdownInitOptions();
 
 function isInlineNode(value: unknown): value is InlineNode {
   return (
@@ -22,10 +24,7 @@ function inlineText(nodes: readonly InlineNode[]): string {
 async function linksIn(markdown: string): Promise<Array<{ href: string; text: string }>> {
   const { blocks } = await compiler.compile({
     text: markdown,
-    init: {
-      docPlugins: { autolinkSingleLabelHosts: true, mathPipesInTables: true },
-      mathOptions: { singleDollar: "currency-safe" },
-    },
+    init: kmMarkdownInit,
     finalize: true,
   });
   const links: Array<{ href: string; text: string }> = [];
@@ -106,10 +105,7 @@ describe("file links with spaces in the path", () => {
 async function rawTableRows(markdown: string, finalize = true): Promise<string[][]> {
   const { blocks } = await compiler.compile({
     text: markdown,
-    init: {
-      docPlugins: { autolinkSingleLabelHosts: true, mathPipesInTables: true },
-      mathOptions: { singleDollar: "currency-safe" },
-    },
+    init: kmMarkdownInit,
     finalize,
   });
   const tableBlock = blocks.find((block) => block.type === "table");

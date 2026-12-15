@@ -21,24 +21,15 @@ import { useDiffThemeName } from "../../lib/diffRendering";
 import { VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
-import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdownExtensions";
+import {
+  createKmMarkdownExtensions,
+  createKmMarkdownInitOptions,
+  KM_MARKDOWN_EXTENSION_ID,
+} from "./kmMarkdownExtensions";
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
 
 const highContrastThemes = { light: VS_CODE_HIGH_CONTRAST, dark: VS_CODE_HIGH_CONTRAST };
-
-const kmMarkdownDocumentPluginOptions = {
-  lookaheadBudgets: {
-    maxScanChars: 512,
-    maxNewlines: 2,
-    maxSyntheticOps: 6,
-    maxNestingDepth: 8,
-    maxValidationFailures: 1,
-    maxProviderMs: 5,
-  },
-  autolinkSingleLabelHosts: true,
-  mathPipesInTables: true,
-};
 
 export interface KmMarkdownRenderOptions {
   readonly lineBreaks: boolean;
@@ -190,24 +181,15 @@ export const kmMarkdownSnapshotCompiler: MarkdownSnapshotCompiler = {
 function snapshotInit(
   config: KmMarkdownRenderConfig,
 ): NonNullable<CompileMarkdownSnapshotDirectOptions["init"]> {
+  const initOptions = createKmMarkdownInitOptions(config.features.softBreaks ?? "preserve");
   return {
-    docPlugins: {
-      tables: true,
-      math: true,
-      html: true,
-      footnotes: true,
-      callouts: "github-alerts",
-      softBreaks: config.features.softBreaks ?? "preserve",
-      codeHighlighting: "incremental",
-      listIndentation: true,
-      ...kmMarkdownDocumentPluginOptions,
-    },
+    docPlugins: initOptions.docPlugins,
     themes: config.themes,
     highlightEngine: config.highlightEngine,
     extensionId: config.extensionId,
     ...(config.syntax === undefined ? {} : { syntax: config.syntax }),
     html: config.html,
-    mathOptions: config.mathOptions,
+    mathOptions: initOptions.mathOptions,
     linkDestinations: config.linkDestinations,
   };
 }
@@ -277,21 +259,12 @@ export function useKmMarkdownRenderConfig(
   const codeTheme = useClientSettings((settings) => settings.codeTheme);
   const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
     options;
+  const initOptions = createKmMarkdownInitOptions(lineBreaks ? "hard" : "preserve");
   const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } =
     codeTheme === VS_CODE_HIGH_CONTRAST.name
       ? highContrastThemes
       : { light: lightTheme, dark: darkTheme };
-  const features: StreamingFeatureFlags = {
-    tables: true,
-    math: true,
-    html: true,
-    footnotes: true,
-    callouts: "github-alerts",
-    softBreaks: lineBreaks ? "hard" : "preserve",
-    codeHighlighting: "incremental",
-    listIndentation: true,
-    ...kmMarkdownDocumentPluginOptions,
-  };
+  const features: StreamingFeatureFlags = initOptions.docPlugins;
   // The shared HAST schema stores property names; stream-mdx takes HTML attribute names.
   const attributes = Object.fromEntries(
     Object.entries(CHAT_MARKDOWN_SANITIZE_SCHEMA.attributes ?? {}).map(([tag, definitions]) => [
@@ -338,7 +311,7 @@ export function useKmMarkdownRenderConfig(
     standaloneSvg: "code",
   };
   const linkDestinations: LinkDestinationOptions = { windowsDrivePaths: "preserve" };
-  const mathOptions: MathParseOptions = { singleDollar: "currency-safe" };
+  const mathOptions = initOptions.mathOptions;
   const animated: AnimatedOptions | false =
     streamWordFade && isStreaming ? { scope: "last-block", className: "stream-word" } : false;
   const syntax = createSyntaxDescriptor(skillNames);

@@ -7,12 +7,57 @@ import {
   type CodexArtifactTemplate,
 } from "@t3tools/shared/codexArtifactTemplates";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
-import type { Block, InlineNode, InlineExtension } from "@stream-mdx/core";
+import type { Block, InlineNode, InlineExtension, MathParseOptions } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
 import type { DocumentPlugin } from "@stream-mdx/plugins";
+import type { StreamingFeatureFlags } from "@stream-mdx/react";
 import { InlineContext } from "@lezer/markdown";
 
 export const KM_MARKDOWN_EXTENSION_ID = "km-markdown-stream-mdx-1.2-v6";
+
+type KmMarkdownInitOptions = {
+  readonly docPlugins: StreamingFeatureFlags;
+  readonly mathOptions: MathParseOptions;
+};
+
+const kmMarkdownLookaheadBudgets: NonNullable<StreamingFeatureFlags["lookaheadBudgets"]> = {
+  maxScanChars: 512,
+  maxNewlines: 2,
+  maxSyntheticOps: 6,
+  maxNestingDepth: 8,
+  maxValidationFailures: 1,
+  maxProviderMs: 5,
+};
+
+const kmMarkdownDocumentPluginOptions = {
+  lookaheadBudgets: kmMarkdownLookaheadBudgets,
+  autolinkSingleLabelHosts: true,
+  mathPipesInTables: true,
+} satisfies Pick<
+  StreamingFeatureFlags,
+  "lookaheadBudgets" | "autolinkSingleLabelHosts" | "mathPipesInTables"
+>;
+
+const kmMarkdownMathOptions: MathParseOptions = { singleDollar: "currency-safe" };
+
+export function createKmMarkdownInitOptions(
+  softBreaks: NonNullable<StreamingFeatureFlags["softBreaks"]> = "preserve",
+): KmMarkdownInitOptions {
+  return {
+    docPlugins: {
+      tables: true,
+      math: true,
+      html: true,
+      footnotes: true,
+      callouts: "github-alerts",
+      softBreaks,
+      codeHighlighting: "incremental",
+      listIndentation: true,
+      ...kmMarkdownDocumentPluginOptions,
+    },
+    mathOptions: kmMarkdownMathOptions,
+  };
+}
 
 interface ParsedDirectiveAttributes {
   readonly attributes: Readonly<Record<string, string | null>>;
@@ -253,7 +298,6 @@ function createPullRequestReferenceExtension(): InlineExtension {
     },
   };
 }
-
 const PATH_DESTINATION_START = /^(?:\/|~\/|\.{1,2}\/|[A-Za-z]:[\\/]|file:\/\/)/u;
 
 function spacedPathDestinationEnd(source: string, start: number): number {
@@ -397,7 +441,6 @@ function createArtifactTemplatePlugin(): DocumentPlugin {
     },
   };
 }
-
 export function createKmMarkdownExtensions(): EngineExtensions {
   return {
     inline: [

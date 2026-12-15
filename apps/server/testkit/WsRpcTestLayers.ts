@@ -14,6 +14,8 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 
 import * as AssetSigner from "../src/assets/AssetSigner.ts";
 import * as WorkspacePreviewRevisions from "../src/assets/WorkspacePreviewRevisions.ts";
+import * as ApertureConnection from "../src/aperture/ApertureConnection.ts";
+import * as ApertureEmbedBridge from "../src/aperture/ApertureEmbedBridge.ts";
 import * as EnvironmentAuth from "../src/auth/EnvironmentAuth.ts";
 import * as PairingGrantStore from "../src/auth/PairingGrantStore.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -43,11 +45,13 @@ import * as McpSignIn from "../src/mcpApps/McpSignIn.ts";
 import * as OtlpEndpointCheck from "../src/observability/OtlpEndpointCheck.ts";
 import * as CommandOutputHub from "../src/orchestration-v2/CommandOutputHub.ts";
 import * as NativeChildWorkQuery from "../src/orchestration-v2/NativeChildWorkQuery.ts";
+import * as NativeSessionCoordinator from "../src/provider/NativeSessionCoordinator.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionManager from "../src/orchestration-v2/ProviderSessionManager.ts";
 import * as PullRequestSyncReactor from "../src/orchestration-v2/PullRequestSyncReactor.ts";
 import * as ThreadIssueService from "../src/orchestration-v2/ThreadIssueService.ts";
+import * as ThreadLiveOverlay from "../src/orchestration-v2/ThreadLiveOverlay.ts";
 import * as ThreadLaunchService from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
@@ -664,6 +668,22 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
     }),
   ),
   Layer.succeed(
+    ApertureConnection.ApertureConnection,
+    ApertureConnection.ApertureConnection.of({
+      viewer: unusedEffect,
+      projects: unusedMethod,
+      health: unusedEffect,
+      ready: unusedEffect,
+      request: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ApertureEmbedBridge.ApertureEmbedBridge,
+    ApertureEmbedBridge.ApertureEmbedBridge.of({
+      fetch: () => unusedStream,
+    }),
+  ),
+  Layer.succeed(
     BackgroundPolicy.BackgroundPolicy,
     BackgroundPolicy.BackgroundPolicy.of({
       reportClientActivity: unusedMethod,
@@ -853,6 +873,19 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
     NativeChildWorkQuery.NativeChildWorkQuery,
     NativeChildWorkQuery.NativeChildWorkQuery.of({
       getNativeChildWork: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    NativeSessionCoordinator.NativeSessionCoordinator,
+    NativeSessionCoordinator.NativeSessionCoordinator.of({
+      list: unusedMethod,
+      open: unusedMethod,
+      rename: unusedMethod,
+      fork: unusedMethod,
+      stop: unusedMethod,
+      archive: unusedMethod,
+      modelRoles: unusedMethod,
+      setModelRole: unusedMethod,
     }),
   ),
   Layer.succeed(
@@ -1085,6 +1118,7 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
       detail: unusedMethod,
       preview: unusedMethod,
       checks: unusedMethod,
+      trace: unusedMethod,
       watchFingerprint: unusedMethod,
       activity: unusedMethod,
       changes: unusedStreamMethod,
@@ -1313,6 +1347,15 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
       resolveClientWorkspaceStrategy: unusedMethod,
       retryPreparation: unusedMethod,
       prepareRun: unusedMethod,
+    }),
+  ),
+  Layer.succeed(
+    ThreadLiveOverlay.ThreadLiveOverlay,
+    ThreadLiveOverlay.ThreadLiveOverlay.of({
+      view: () => Effect.void,
+      items: () => Stream.empty,
+      publish: () => Effect.void,
+      viewed: () => Stream.empty,
     }),
   ),
   Layer.succeed(ThreadManagement.ThreadManagementService, makeThreadManagementService()),

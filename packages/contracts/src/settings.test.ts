@@ -43,7 +43,7 @@ describe("ClientSettings transcript style", () => {
     expect(decodeClientSettings({}).transcriptStyle).toBe("minimal");
   });
 
-  it.each(["minimal", "minimal-plus", "km", "terminal"])(
+  it.each(["default", "minimal", "minimal-plus", "km", "terminal"])(
     "accepts the %s style",
     (transcriptStyle) => {
       expect(decodeClientSettings({ transcriptStyle }).transcriptStyle).toBe(transcriptStyle);

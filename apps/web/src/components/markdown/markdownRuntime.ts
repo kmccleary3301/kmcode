@@ -150,7 +150,22 @@ let snapshotCompiler: MarkdownSnapshotCompiler | undefined;
 // queue limit. Admit one snapshot at a time so mounted history waits rather than
 // permanently falling back to literal Markdown under load.
 let snapshotAdmission: Promise<void> = Promise.resolve();
-const pendingSnapshots = new Map<string, Promise<Block[]>>();
+
+interface PendingSnapshot {
+  readonly blocks: Promise<Block[]>;
+  // Requesters still waiting; when it reaches 0 before admission the compile is skipped.
+  waiters: number;
+}
+const pendingSnapshots = new Map<string, PendingSnapshot>();
+
+function admitSnapshot<T>(run: () => Promise<T>): Promise<T> {
+  const admitted = snapshotAdmission.then(run);
+  snapshotAdmission = admitted.then(
+    () => undefined,
+    () => undefined,
+  );
+  return admitted;
+}
 
 function getSnapshotCompiler(): MarkdownSnapshotCompiler {
   if (snapshotCompiler === undefined) {
@@ -169,14 +184,7 @@ function getSnapshotCompiler(): MarkdownSnapshotCompiler {
 }
 
 export const kmMarkdownSnapshotCompiler: MarkdownSnapshotCompiler = {
-  compile(options) {
-    const compilation = snapshotAdmission.then(() => getSnapshotCompiler().compile(options));
-    snapshotAdmission = compilation.then(
-      () => undefined,
-      () => undefined,
-    );
-    return compilation;
-  },
+  compile: (options) => admitSnapshot(() => getSnapshotCompiler().compile(options)),
 };
 
 function snapshotInit(
@@ -209,25 +217,40 @@ export function kmMarkdownSnapshotCacheKey(text: string, config: KmMarkdownRende
   });
 }
 
+// `signal` marks a requester that may unmount; once every such requester aborts before
+// admission, the compile is skipped so a closed thread's backlog cannot delay the next one.
 export function compileKmMarkdownSnapshot(
   text: string,
   config: KmMarkdownRenderConfig,
+  signal?: AbortSignal,
 ): Promise<Block[]> {
   const key = kmMarkdownSnapshotCacheKey(text, config);
   const cached = kmMarkdownSnapshotCache.get(key);
   if (cached !== undefined) return Promise.resolve(cached);
-  const pending = pendingSnapshots.get(key);
-  if (pending !== undefined) return pending;
 
-  const compilation = kmMarkdownSnapshotCompiler
-    .compile({ text, init: snapshotInit(config) })
-    .then(({ blocks }) => {
-      kmMarkdownSnapshotCache.set(key, blocks);
-      return blocks;
+  let pending = pendingSnapshots.get(key);
+  if (pending === undefined) {
+    const entry: { waiters: number } = { waiters: 0 };
+    const blocks = admitSnapshot(() => {
+      if (entry.waiters === 0) {
+        return Promise.reject(new DOMException("Markdown snapshot abandoned.", "AbortError"));
+      }
+      return getSnapshotCompiler().compile({ text, init: snapshotInit(config) });
     })
-    .finally(() => pendingSnapshots.delete(key));
-  pendingSnapshots.set(key, compilation);
-  return compilation;
+      .then(({ blocks: compiled }) => {
+        kmMarkdownSnapshotCache.set(key, compiled);
+        return compiled;
+      })
+      .finally(() => pendingSnapshots.delete(key));
+    pending = Object.assign(entry, { blocks });
+    pendingSnapshots.set(key, pending);
+  }
+
+  const request = pending;
+  if (signal?.aborted) return request.blocks;
+  request.waiters += 1;
+  signal?.addEventListener("abort", () => (request.waiters -= 1), { once: true });
+  return request.blocks;
 }
 
 function createSyntaxDescriptor(

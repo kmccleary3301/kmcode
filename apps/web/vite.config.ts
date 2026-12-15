@@ -1,3 +1,4 @@
+import * as NodeModule from "node:module";
 import * as NodeZlib from "node:zlib";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
@@ -118,12 +119,29 @@ const namesUnitTest = namedTestFiles?.some((file) => !/\.browser\.test\.tsx?$/.t
 // Stay below ephemeral ranges: Windows reserves Hyper-V/WSL blocks there and EACCES is not skipped.
 const browserTestApiPort = 20_000 + ((Hash.string(import.meta.dirname) >>> 0) % 4_000);
 
+// The optimizer bundles worker deps for the browser condition, whose entity decoder reads
+// `document` on import and kills the markdown worker. Production worker builds pick this file.
+const universalEntityDecoder = NodeModule.createRequire(
+  NodeModule.createRequire(new URL("../../packages/shared/package.json", import.meta.url)).resolve(
+    "micromark-util-decode-string",
+  ),
+).resolve("decode-named-character-reference");
+
 const browserTestProject = {
   extends: true,
+  resolve: {
+    alias: [
+      {
+        find: /^decode-named-character-reference$/u,
+        replacement: universalEntityDecoder,
+      },
+    ],
+  },
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
       "vite-plus/test/browser",
+      "@stream-mdx/worker/engine",
       "@base-ui/react/autocomplete",
       "@effect/vitest",
       "@pierre/diffs/ssr",

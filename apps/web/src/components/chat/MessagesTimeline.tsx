@@ -688,11 +688,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const liveStepsKeptOpen = useClientSettings((settings) => settings.liveStepsKeptOpen);
   const autoOpen: TimelineAutoOpen =
-    transcriptStyle === "terminal"
-      ? "foreground"
-      : transcriptStyle === "minimal-plus" || transcriptStyle === "km"
-        ? "live-excerpts"
-        : "none";
+    transcriptStyle === "default"
+      ? "upstream"
+      : transcriptStyle === "terminal"
+        ? "foreground"
+        : transcriptStyle === "minimal"
+          ? "none"
+          : "live-excerpts";
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(() => ({
     identity: listIdentityKey,
@@ -885,6 +887,24 @@ const ConversationTimeline = memo(function ConversationTimeline({
     revealedMessageId,
   });
   const rows = useStableRows(rawRows, listIdentityKey);
+  const [drawPredecessor, setDrawPredecessor] = useState<{
+    readonly data: ReadonlyArray<MessagesTimelineRow>;
+    readonly index: number;
+  } | null>(null);
+  const drawPredecessorIndex = drawPredecessor?.data === rows ? drawPredecessor.index : -1;
+  // An unmeasured row just above the draw buffer can be tall enough to overlap the viewport.
+  const updateDrawPredecessor = () => {
+    const state = listRef.current?.getState();
+    if (state?.data !== rows) return;
+    const index = state.startBuffered - 1;
+    setDrawPredecessor((current) =>
+      current?.data === rows && current.index === index
+        ? current
+        : index < 0
+          ? null
+          : { data: rows, index },
+    );
+  };
   // A long turn can page its user message out; that thread opens at the end like any other.
   const anchorLastUserMessage =
     openAtLastUserMessage &&
@@ -1058,6 +1078,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleListLoad = () => {
     onCitationListLoad();
     setFindListReady(true);
+    updateDrawPredecessor();
   };
   const [minimapHasPersistentGutter, setMinimapHasPersistentGutter] = useState(false);
   // Every full-screen viewer reports false when it unmounts, so a row that leaves the list
@@ -1068,6 +1089,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const selectedRowIds = useSelectedTimelineRowIds(timelineViewportElement);
   const alwaysRenderIndices = [
     ...(restoringAlwaysRender?.indices ?? []),
+    ...(drawPredecessorIndex < 0 ? [] : [drawPredecessorIndex]),
     ...timelineRowSpanIndices(rows, selectedRowIds),
   ];
   // Screen readers can only reach headings in the DOM. Keeping the first and
@@ -1330,6 +1352,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
 
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
+    const viewport = listRef.current?.getScrollableNode();
+    if (insetSettling && liveFollowEnabled && viewport) {
+      const distance = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+      if (distance > 1) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+    }
+    updateDrawPredecessor();
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
       onIsAtEndChange(isAtEnd);
@@ -1486,12 +1514,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const pinEndOnResize = useStableCallback((previousHeight?: number) => {
-    if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH) return;
+    const pinDuringInsetSettle = insetSettling && liveFollowEnabled;
+    if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH && !pinDuringInsetSettle)
+      return;
     const list = listRef.current;
     if (!list) return;
     const state = list.getState();
     // Scroll requests clear isFollowingEnd while settling, so also honor the pre-resize end band.
     if (
+      !pinDuringInsetSettle &&
       !state.isFollowingEnd &&
       !resolveTimelineIsAtEnd({ ...state, scrollLength: previousHeight ?? state.scrollLength })
     ) {
@@ -1503,6 +1534,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
       pendingResizePinRef.current = false;
       if (listRef.current !== list) return;
       flushSync(() => void list.scrollToEnd({ animated: false }));
+      if (pinDuringInsetSettle) {
+        const viewport = list.getScrollableNode();
+        if (viewport) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+      }
     });
   });
   const pinEndOnViewportResize = useStableCallback(
@@ -1510,14 +1545,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const { width, height } = event.nativeEvent.layout;
       const previous = listViewportSizeRef.current;
       listViewportSizeRef.current = { width, height };
+      updateDrawPredecessor();
       if (previous === null || (previous.width === width && previous.height === height)) return;
       markLayoutResized();
       pinEndOnResize(previous.height);
     },
   );
   const handleItemSizeChanged = useStableCallback(() => {
+    updateDrawPredecessor();
     scheduleMinimapRefresh();
-    if (layoutResizedRef.current) pinEndOnResize();
+    if (layoutResizedRef.current || (insetSettling && liveFollowEnabled)) pinEndOnResize();
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
@@ -1970,7 +2007,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {activityAnnouncer}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
-          <TranscriptLinkScope threadRef={citationThreadRef} className="relative h-full min-h-0">
+          <TranscriptLinkScope threadRef={citationThreadRef} className="contents">
             <TooltipScrollDismissArea
               ref={attachTimelineViewportElement}
               className="relative h-full min-h-0"
@@ -2003,8 +2040,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 renderItem={renderItem}
                 estimatedItemSize={90}
                 initialScrollAtEnd={!findActive && citationRequest === null && !opensAwayFromEnd}
-                // Legend needs a data refresh to mount new pins without a scroll event.
-                dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}`}
+                // Legend refreshes the render range when a pinned index or key changes.
+                dataVersion={`${readyCitationRequest?.key ?? listIdentityKey}:${alwaysRenderKeys.join(",")}:${alwaysRenderIndices.join(",")}`}
                 {...(alwaysRender ? { alwaysRender } : {})}
                 onLoad={handleListLoad}
                 {...(anchoredEndSpace ? { anchoredEndSpace } : {})}

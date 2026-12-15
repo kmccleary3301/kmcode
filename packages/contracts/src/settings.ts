@@ -381,7 +381,13 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 const CodeTheme = Schema.Literals(["app", "vscode-default-high-contrast"]);
 const DEFAULT_CODE_THEME = "app" satisfies typeof CodeTheme.Type;
 
-export const TranscriptStyle = Schema.Literals(["km", "terminal", "minimal", "minimal-plus"]);
+export const TranscriptStyle = Schema.Literals([
+  "default",
+  "km",
+  "terminal",
+  "minimal",
+  "minimal-plus",
+]);
 export type TranscriptStyle = typeof TranscriptStyle.Type;
 /** How many of a running turn's latest edits, commands and subagents Minimal+ keeps open. */
 export const MIN_LIVE_STEPS_KEPT_OPEN = 0;

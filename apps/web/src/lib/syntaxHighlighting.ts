@@ -41,37 +41,41 @@ export const PREFERRED_HIGHLIGHTER: HighlighterTypes = "highlights";
 
 const highlighterPromiseCache = new Map<string, Promise<DiffsHighlighter>>();
 
+function registerHighContrastCodeTheme(): void {
+  if (registeredCodeThemeNames.has(highContrastThemeName)) return;
+  registerCustomTheme(highContrastThemeName, () => Promise.resolve(VS_CODE_HIGH_CONTRAST));
+  registerCustomTheme(
+    highContrastThemeName,
+    async () => {
+      const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES.dark, "highlights");
+      if (!base.zed) {
+        throw new Error(`${DIFF_THEME_NAMES.dark} has no Highlights palette`);
+      }
+      return {
+        ...base.zed,
+        name: highContrastThemeName,
+        style: {
+          ...base.zed.style,
+          "editor.background": vscodeHighContrast.colors["editor.background"],
+          "editor.foreground": vscodeHighContrast.colors["editor.foreground"],
+          syntax: highContrastSyntax,
+        },
+      };
+    },
+    "zed",
+  );
+  registeredCodeThemeNames.add(highContrastThemeName);
+}
+
 /** Register the code-only palette once; "app" keeps the appearance theme behavior unchanged. */
 export function codeThemeOverride(preference: ClientSettings["codeTheme"]) {
   if (preference !== highContrastThemeName) return undefined;
-  if (!registeredCodeThemeNames.has(preference)) {
-    registerCustomTheme(preference, () => Promise.resolve(VS_CODE_HIGH_CONTRAST));
-    registerCustomTheme(
-      preference,
-      async () => {
-        const base = await getResolvedOrResolveTheme(DIFF_THEME_NAMES.dark, "highlights");
-        if (!base.zed) {
-          throw new Error(`${DIFF_THEME_NAMES.dark} has no Highlights palette`);
-        }
-        return {
-          ...base.zed,
-          name: preference,
-          style: {
-            ...base.zed.style,
-            "editor.background": vscodeHighContrast.colors["editor.background"],
-            "editor.foreground": vscodeHighContrast.colors["editor.foreground"],
-            syntax: highContrastSyntax,
-          },
-        };
-      },
-      "zed",
-    );
-    registeredCodeThemeNames.add(preference);
-  }
+  registerHighContrastCodeTheme();
   return highContrastOptions;
 }
 
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {
+  registerHighContrastCodeTheme();
   const cached = highlighterPromiseCache.get(language);
   if (cached) return cached;
 

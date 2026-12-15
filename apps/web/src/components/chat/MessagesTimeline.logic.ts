@@ -2174,11 +2174,7 @@ export function deriveMessagesTimelineRows(
     const expanded =
       input.expandedWorkGroupIds?.has(listId) === true ||
       (input.collapsedWorkGroupIds?.has(listId) !== true &&
-        group.entries.some(
-          (entry) =>
-            input.heldOpenEntryIds?.has(entry.id) === true ||
-            input.liveChildEntryIds?.has(entry.id) === true,
-        ));
+        group.entries.some((entry) => input.heldOpenEntryIds?.has(entry.id) === true));
     if (collapsed || (count > 0 && !expanded)) {
       for (const id of [...running, ...settled].slice(collapsed ? 0 : INLINE_AGENT_LIMIT)) {
         collapsedEntryIds.add(id);

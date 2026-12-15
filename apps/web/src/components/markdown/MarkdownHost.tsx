@@ -112,20 +112,18 @@ function SnapshotMarkdownHost({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compiles snapshots asynchronously and ignores results after this request is replaced.
   useEffect(() => {
     if (cached !== undefined) return;
-    let active = true;
-    void compileKmMarkdownSnapshot(text, config).then(
+    const request = new AbortController();
+    void compileKmMarkdownSnapshot(text, config, request.signal).then(
       (snapshot) => {
-        if (active) setCompiled({ key: cacheKey, blocks: snapshot });
+        if (!request.signal.aborted) setCompiled({ key: cacheKey, blocks: snapshot });
       },
       (error: unknown) => {
-        if (!active) return;
+        if (request.signal.aborted) return;
         setFailedKey(cacheKey);
         console.error("[chat-markdown] snapshot compilation failed", error);
       },
     );
-    return () => {
-      active = false;
-    };
+    return () => request.abort();
   }, [cacheKey, cached, config, text]);
 
   if (blocks === undefined) {

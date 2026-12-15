@@ -26,6 +26,14 @@
   [data-user-message-bubble] > button[aria-expanded]:hover {
     background: transparent;
   }
+  /* Full-width prompts leave no room beside them, so actions keep their own line
+     (upstream's narrow-lane layout) instead of floating into the clipped gutter. */
+  [data-user-message-bubble] > .end-full {
+    display: none;
+  }
+  [data-message-role="user"] > .group > [class~="@min-[37rem]:hidden"] {
+    display: flex;
+  }
 
   /* Work-log entries are quiet one-line steps with a single icon gutter. */
   [data-timeline-row-kind="work"] > div {

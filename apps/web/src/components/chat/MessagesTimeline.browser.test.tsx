@@ -493,7 +493,7 @@ describe("MessagesTimeline work rows", () => {
       ...Array.from({ length: 12 }, (_, index) =>
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
-      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
+      message("Progress details\n\n".repeat(1), { role: "assistant", runId }, "progress"),
       work("work-step", { runId, label: "Ran check", tone: "tool" }),
       message("Done", { role: "assistant", runId }, "final"),
     ];
@@ -505,8 +505,16 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+    await vi.waitFor(() => {
+      expect(distanceFromEnd()).toBeLessThan(2);
+      expect(props.listRef.current?.getState().isFollowingEnd).toBe(true);
+    });
+    const headingRect = heading.element().getBoundingClientRect();
+    const viewportRect = viewport.getBoundingClientRect();
+    expect(headingRect.top).toBeGreaterThanOrEqual(viewportRect.top);
+    expect(headingRect.bottom).toBeLessThanOrEqual(viewportRect.bottom);
     await heading.click();
+    await vi.waitFor(() => expect(props.listRef.current?.getState().isFollowingEnd).toBe(true));
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -1196,6 +1204,9 @@ describe("MessagesTimeline messages", () => {
         { role: "assistant" },
       ),
     ]);
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector("[data-markdown-details]")).not.toBeNull(),
+    );
     expect(screen.container.querySelector("[data-markdown-details]")?.textContent).toContain(
       "Safe details",
     );
@@ -2624,8 +2635,17 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByText("Provider process is gone. Interrupt or restart the run to respond."))
     .toBeVisible();
   await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
+  // A settled turn ends with a reply. Without one, KM holds the last foreground step's
+  // group open (the workflow never advanced), so there'd be no collapsed group to restore.
   await screen.rerender(
-    ui({ pendingApprovals: [], timelineEntries: entries(true), isWorking: false }),
+    ui({
+      pendingApprovals: [],
+      timelineEntries: [
+        ...entries(true),
+        message("Done.", { role: "assistant", runId: fixture.runId }, "settled-reply"),
+      ],
+      isWorking: false,
+    }),
   );
   await expect
     .element(screen.getByRole("group", { name: "Command approval" }))

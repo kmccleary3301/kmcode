@@ -169,25 +169,27 @@ export function attachTimelineViewport(
     top: scrollNode.scrollTop,
     height: scrollNode.scrollHeight,
   });
-  // Only a frame's input reaches the timeline unseen. Any other unexplained upward move is not
-  // the reader's: the browser clamps scrollTop when content briefly shrinks.
+  // Text selection drags and embedded frames can scroll without wheel, key or touch input.
+  // Other unexplained upward movement may be the browser clamping a shrinking content area.
   const frameHasInput = () =>
     scrollNode.querySelector("iframe:hover") !== null ||
     (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
   const handleScroll = () => {
+    const selectionScroll = selectingText();
     if (
       scrolledUp({
         top: scrollNode.scrollTop,
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-      (selectingText() || frameHasInput()) &&
-      // LegendList updates its scroll state on the next animation frame.
-      resolveTimelineIsAtEnd({
-        contentLength: scrollNode.scrollHeight,
-        scroll: scrollNode.scrollTop,
-        scrollLength: scrollNode.clientHeight,
-      }) === false
+      (selectionScroll || frameHasInput()) &&
+      (selectionScroll ||
+        // LegendList updates its scroll state on the next animation frame.
+        resolveTimelineIsAtEnd({
+          contentLength: scrollNode.scrollHeight,
+          scroll: scrollNode.scrollTop,
+          scrollLength: scrollNode.clientHeight,
+        }) === false)
     ) {
       emit({ source: "scroll" });
     }

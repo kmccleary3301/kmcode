@@ -18,6 +18,7 @@ import type { AnimatedOptions, MathEngine, StreamingFeatureFlags } from "@stream
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useDiffThemeName } from "../../lib/diffRendering";
+import { useMarkdownCodeThemes } from "../../lib/markdownCodeThemes";
 import { VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
@@ -254,16 +255,15 @@ function createSyntaxDescriptor(
 export function useKmMarkdownRenderConfig(
   options: KmMarkdownRenderOptions,
 ): KmMarkdownRenderConfig {
-  const lightTheme = useDiffThemeName("light");
-  const darkTheme = useDiffThemeName("dark");
+  const lightThemeName = useDiffThemeName("light");
+  const darkThemeName = useDiffThemeName("dark");
+  const markdownThemes = useMarkdownCodeThemes(lightThemeName, darkThemeName);
   const codeTheme = useClientSettings((settings) => settings.codeTheme);
   const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
     options;
   const initOptions = createKmMarkdownInitOptions(lineBreaks ? "hard" : "preserve");
   const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } =
-    codeTheme === VS_CODE_HIGH_CONTRAST.name
-      ? highContrastThemes
-      : { light: lightTheme, dark: darkTheme };
+    codeTheme === VS_CODE_HIGH_CONTRAST.name ? highContrastThemes : markdownThemes;
   const features: StreamingFeatureFlags = initOptions.docPlugins;
   // The shared HAST schema stores property names; stream-mdx takes HTML attribute names.
   const attributes = Object.fromEntries(

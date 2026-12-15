@@ -1101,7 +1101,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
   );
 
   it.effect.skipIf(windowsHost)(
-    "discovers thinking levels when the default model has no effort selector",
+    "keeps a natively configured model separate from the no-config effort family",
     () =>
       Effect.gen(function* () {
         const h = yield* makeHarness({
@@ -1113,6 +1113,7 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         yield* h.refresh();
 
         const { models } = yield* h.instance.snapshot.getSnapshot;
+        expect(models.map((model) => model.slug)).toEqual(["gemini-test", "gemini-test-high"]);
         expect(models.find((model) => model.slug === "gemini-test")).toMatchObject({
           isDefault: true,
           aliases: [ANTIGRAVITY_DEFAULT_MODEL],
@@ -1121,6 +1122,17 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               {
                 id: "thought_level",
                 currentValue: "low",
+                options: [{ id: "low" }],
+              },
+            ],
+          },
+        });
+        expect(models.find((model) => model.slug === "gemini-test-high")).toMatchObject({
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                currentValue: "medium",
                 options: [{ id: "low" }, { id: "medium" }, { id: "high" }],
               },
             ],
@@ -1186,6 +1198,59 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           "gemini-test-low",
         ]);
         expect(modelRequests(refreshRequestCount)).toEqual(["gemini-test-high"]);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "keeps a native suffixed model ID when resolving the default alias",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          defaultChatModel: "gemini-test-high",
+          environment: [{ name: "T3_ACP_ANTIGRAVITY_THOUGHT_LEVEL", value: "1" }],
+        });
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(
+          snapshot.models
+            .filter((model) => model.isDefault || model.aliases !== undefined)
+            .map((model) => [model.slug, model.aliases]),
+        ).toEqual([["gemini-test-high", [ANTIGRAVITY_DEFAULT_MODEL]]]);
+
+        const threadId = ThreadId.make("thread-antigravity-native-default-alias");
+        const modelSelection = {
+          instanceId: h.instance.instanceId,
+          model: ANTIGRAVITY_DEFAULT_MODEL,
+        };
+        const refreshRequestCount = (yield* h.readRequests).length;
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const runtimePolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: yield* h.fs.makeTempDirectoryScoped({ prefix: "t3-ag-native-default-" }),
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-native-default-alias"),
+              modelSelection,
+              runtimePolicy,
+            });
+            yield* session.ensureThread({ threadId, modelSelection, runtimePolicy });
+          }),
+        );
+        const requests = yield* h.readRequests;
+        expect(
+          requests
+            .slice(refreshRequestCount)
+            .filter(
+              (request) =>
+                request.method === "session/set_config_option" &&
+                request.params?.configId === "model",
+            )
+            .map((request) => request.params?.value),
+        ).toEqual(["gemini-test-high"]);
+        yield* h.assertClosed;
       }),
   );
 

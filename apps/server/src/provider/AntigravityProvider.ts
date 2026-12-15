@@ -87,6 +87,30 @@ type ThinkingConfig = Omit<RawThinkingConfig, "currentValue"> & {
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
+function hasNativeThinkingConfig(
+  modelId: string,
+  currentModelId: string | undefined,
+  currentThinking: ThinkingConfig | null | undefined,
+  thinkingLevels: AntigravityThinkingLevels,
+): boolean {
+  const learned = thinkingLevels.get(modelId);
+  return (
+    (modelId === currentModelId && currentThinking !== undefined && currentThinking !== null) ||
+    (learned !== undefined && learned !== null)
+  );
+}
+
+function effortVariantOf(
+  modelId: string,
+  currentModelId: string | undefined,
+  currentThinking: ThinkingConfig | null | undefined,
+  thinkingLevels: AntigravityThinkingLevels,
+) {
+  return hasNativeThinkingConfig(modelId, currentModelId, currentThinking, thinkingLevels)
+    ? null
+    : antigravityEffortVariantOf(modelId);
+}
+
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   const descriptor = config
     ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
@@ -162,6 +186,7 @@ export function buildAntigravityModelsFromSession(
   );
   const currentValue =
     config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
+  const currentThinking = antigravityThinkingConfig(setup.configOptions);
   const entries =
     config?.type === "select"
       ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
@@ -182,7 +207,7 @@ export function buildAntigravityModelsFromSession(
   for (const entry of entries) {
     if (!entry.value.trim() || seenEntries.has(entry.value)) continue;
     seenEntries.add(entry.value);
-    const variant = antigravityEffortVariantOf(entry.value);
+    const variant = effortVariantOf(entry.value, currentValue, currentThinking, thinkingLevels);
     const slug = variant?.family ?? entry.value;
     let group = groupsBySlug.get(slug);
     if (!group) {
@@ -209,20 +234,21 @@ export function buildAntigravityModelsFromSession(
         ? requestedDefault
         : currentValue;
   const defaultFamily = defaultCandidate
-    ? (antigravityEffortVariantOf(defaultCandidate)?.family ?? defaultCandidate)
+    ? (effortVariantOf(defaultCandidate, currentValue, currentThinking, thinkingLevels)?.family ??
+      defaultCandidate)
     : undefined;
   const defaultEffort = defaultCandidate
-    ? antigravityEffortVariantOf(defaultCandidate)?.effort
+    ? effortVariantOf(defaultCandidate, currentValue, currentThinking, thinkingLevels)?.effort
     : undefined;
   const currentModelFamily = currentValue
-    ? (antigravityEffortVariantOf(currentValue)?.family ?? currentValue)
+    ? (effortVariantOf(currentValue, currentValue, currentThinking, thinkingLevels)?.family ??
+      currentValue)
     : undefined;
-  const currentThinking = antigravityThinkingConfig(setup.configOptions);
   const names = new Set<string>();
 
   return groups.map((group): ServerProviderModel => {
     const variants = group.entries.flatMap((entry) => {
-      const variant = antigravityEffortVariantOf(entry.value);
+      const variant = effortVariantOf(entry.value, currentValue, currentThinking, thinkingLevels);
       return variant ? [{ entry, effort: variant.effort }] : [];
     });
     const observed =
@@ -969,6 +995,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
+    hasNativeThinkingConfig: (modelId: string) =>
+      hasNativeThinkingConfig(modelId, undefined, undefined, thinkingLevels),
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.

@@ -584,9 +584,18 @@ export const AntigravityDriver: ProviderDriver<
           const snapshot = stampIdentity(
             // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
             ModelCatalog.applyModelCatalog(draft, catalog, {
-              family: (slug) =>
-                antigravityEffortVariantOf(slug)?.family ??
-                (listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug)),
+              family: (slug) => {
+                const listedModel = draft.models.find((model) => model.slug === slug);
+                const hasNativeThinkingConfig =
+                  listedModel?.capabilities?.optionDescriptors?.some(
+                    (option) => option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+                  ) === true;
+                const variant = hasNativeThinkingConfig ? null : antigravityEffortVariantOf(slug);
+                return (
+                  variant?.family ??
+                  (listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug))
+                );
+              },
             }),
           );
           // A discarded failed check keeps the ready draft, so keep the observation that produced
@@ -1213,26 +1222,33 @@ export const AntigravityDriver: ProviderDriver<
         const defaultEntry = snapshot.models.find((model) =>
           model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL),
         );
-        const configuredVariant = configuredDefault
-          ? antigravityEffortVariantOf(configuredDefault)
-          : null;
+        const configuredDefaultIsNative =
+          configuredDefault !== undefined && provider.hasNativeThinkingConfig(configuredDefault);
+        const configuredVariant =
+          configuredDefault !== undefined && !configuredDefaultIsNative
+            ? antigravityEffortVariantOf(configuredDefault)
+            : null;
         const effortDescriptor = defaultEntry?.capabilities?.optionDescriptors?.find(
           (option) => option.type === "select" && option.id === ANTIGRAVITY_THINKING_OPTION_ID,
         );
-        const defaultEffort =
-          configuredVariant !== null &&
-          configuredVariant.family === defaultEntry?.slug &&
-          effortDescriptor?.type === "select" &&
-          effortDescriptor.options.some((choice) => choice.id === configuredVariant.effort)
-            ? configuredVariant.effort
-            : effortDescriptor?.type === "select"
-              ? effortDescriptor.currentValue
-              : undefined;
-        return defaultEntry
-          ? defaultEffort
-            ? `${defaultEntry.slug}-${defaultEffort}`
-            : defaultEntry.slug
-          : configuredDefault;
+        const defaultEntryIsNative =
+          defaultEntry !== undefined && provider.hasNativeThinkingConfig(defaultEntry.slug);
+        let defaultEffort: string | undefined;
+        if (!defaultEntryIsNative) {
+          if (
+            configuredVariant !== null &&
+            configuredVariant.family === defaultEntry?.slug &&
+            effortDescriptor?.type === "select" &&
+            effortDescriptor.options.some((choice) => choice.id === configuredVariant.effort)
+          ) {
+            defaultEffort = configuredVariant.effort;
+          } else if (effortDescriptor?.type === "select") {
+            defaultEffort = effortDescriptor.currentValue;
+          }
+        }
+        if (defaultEntry === undefined) return configuredDefault;
+        if (defaultEntryIsNative) return defaultEntry.slug;
+        return defaultEffort ? `${defaultEntry.slug}-${defaultEffort}` : defaultEntry.slug;
       }),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapter({

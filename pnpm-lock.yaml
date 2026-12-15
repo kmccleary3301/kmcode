@@ -1396,8 +1396,8 @@ importers:
         specifier: 1.1.2
         version: 1.1.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
       '@stream-mdx/react':
-        specifier: 1.2.2
-        version: 1.2.2(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
+        specifier: 1.3.0
+        version: 1.3.0(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
       '@stream-mdx/worker':
         specifier: 1.2.2
         version: 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
@@ -7767,8 +7767,8 @@ packages:
   '@stream-mdx/protocol@1.0.3':
     resolution: {integrity: sha512-QxzjNDorVfjvLhbidjtTwYoZqxKJUmeLCtoWoxEbV6f+n5OJA+PmPcqS+0VBxTT5qwGslKiMxd1sA3NuyT+/dQ==}
 
-  '@stream-mdx/react@1.2.2':
-    resolution: {integrity: sha512-gWMIkIqEita37YO2breXFisXgrVdB+4fElJGJ4GrNW1Y8ZpDOJHFaxV2Cixhk9EKo3FBHVofiKrPpM/N+K4XMg==}
+  '@stream-mdx/react@1.3.0':
+    resolution: {integrity: sha512-rFZvxjPlZebyLFWnCnV19E7LsHNj/6epYLjWiqaiXCyBfxrqZXkzXjhbtvgT8Jy1ccQY7CRPArJM61ysstJ0bg==}
     peerDependencies:
       '@lezer/lr': ^1.4.2
       katex: ^0.16.0
@@ -19645,7 +19645,7 @@ snapshots:
       - '@lezer/common'
       - '@lezer/markdown'
 
-  '@stream-mdx/react@1.2.2(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
+  '@stream-mdx/react@1.3.0(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
     dependencies:
       '@lezer/lr': 1.4.13
       '@stream-mdx/core': 1.2.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)

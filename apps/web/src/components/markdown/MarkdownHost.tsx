@@ -144,6 +144,7 @@ function SnapshotMarkdownHost({
       components={CHAT_MARKDOWN_PRESENTATIONS}
       urlTransform={config.urlTransform}
       animated={config.animated}
+      engines={config.engines}
     />
   );
 }

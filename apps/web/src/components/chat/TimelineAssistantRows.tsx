@@ -88,6 +88,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               <ChatMarkdown
                 text={messageText}
                 renderInsights
+                previewMarkdownFences
                 cwd={ctx.markdownCwd}
                 agentDirectories={() =>
                   ctx.threadRef && row.projectedItem && ctx.markdownCwd
@@ -105,6 +106,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
                 skills={ctx.skills}
                 headingLevelOffset={MESSAGE_HEADING_LEVEL}
                 onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+                onRunShellCommand={ctx.onRunShellCommand}
                 onImageExpand={ctx.onImageExpand}
               />
             ) : (

@@ -56,6 +56,10 @@
       "types": "./src/sidebarRowLayout.ts",
       "import": "./src/sidebarRowLayout.ts"
     },
+    "./toolDevice": {
+      "types": "./src/toolDevice.ts",
+      "import": "./src/toolDevice.ts"
+    },
     "./themeCss": {
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"

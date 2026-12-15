@@ -16,3 +16,4 @@ export {
   type PiRpcConnection,
 } from "./server/rpc.ts";
 export { buildPiRpcLaunch, resolvePiLaunchArgs } from "./server/mcpInjection.ts";
+export { piToolTurnItemFields, type PiToolTurnItemFields } from "./server/PiToolTurnItem.ts";

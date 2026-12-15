@@ -872,7 +872,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedAttemptIds: visibleExpandedAttemptIds,
     collapsedWorkGroupIds: paintedCollapsedWorkGroupIds,
     heldOpenEntryIds: activityDecisions.heldOpenEntryIds,
-    autoExpandedEntryIds: activityDecisions.autoExpandedEntryIds,
     liveChildEntryIds: activityDecisions.liveChildEntryIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,

@@ -1007,7 +1007,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             instanceEntries={sidebarInstanceEntries}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
-            onOpenRoles={rolesEntry === null ? undefined : () => setRolesOpen(true)}
+            {...(rolesEntry === null ? {} : { onOpenRoles: () => setRolesOpen(true) })}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
             {...(lockedDisabledInstanceIds
               ? {

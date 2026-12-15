@@ -687,11 +687,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const liveStepsKeptOpen = useClientSettings((settings) => settings.liveStepsKeptOpen);
   const autoOpen: TimelineAutoOpen =
-    transcriptStyle === "terminal"
-      ? "foreground"
-      : transcriptStyle === "minimal-plus" || transcriptStyle === "km"
-        ? "live-excerpts"
-        : "none";
+    transcriptStyle === "default"
+      ? "upstream"
+      : transcriptStyle === "terminal"
+        ? "foreground"
+        : transcriptStyle === "minimal"
+          ? "none"
+          : "live-excerpts";
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(() => ({
     identity: listIdentityKey,
@@ -870,6 +872,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     collapsedWorkGroupIds: paintedCollapsedWorkGroupIds,
     heldOpenEntryIds: activityDecisions.heldOpenEntryIds,
     liveChildEntryIds: activityDecisions.liveChildEntryIds,
+    autoExpandLiveAgentLists: autoOpen !== "upstream",
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
     runlessWorkActive,

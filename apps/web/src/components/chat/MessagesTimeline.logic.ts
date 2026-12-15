@@ -1974,6 +1974,7 @@ export function deriveMessagesTimelineRows(
     collapsedWorkGroupIds?: ReadonlySet<string>;
     heldOpenEntryIds?: ReadonlySet<string>;
     liveChildEntryIds?: ReadonlySet<string>;
+    autoExpandLiveAgentLists?: boolean;
     isWorking: boolean;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -2163,7 +2164,8 @@ export function deriveMessagesTimelineRows(
         group.entries.some(
           (entry) =>
             input.heldOpenEntryIds?.has(entry.id) === true ||
-            input.liveChildEntryIds?.has(entry.id) === true,
+            (input.autoExpandLiveAgentLists !== false &&
+              input.liveChildEntryIds?.has(entry.id) === true),
         ));
     if (collapsed || (count > 0 && !expanded)) {
       for (const id of [...running, ...settled].slice(collapsed ? 0 : INLINE_AGENT_LIMIT)) {

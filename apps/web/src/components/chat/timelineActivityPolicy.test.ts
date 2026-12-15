@@ -59,6 +59,23 @@ describe("deriveTimelineActivityDecisions", () => {
     expect(decisions.isGroupAutoExpanded("work-group", ["running"])).toBe(true);
   });
 
+  it("preserves the upstream default without holding settled work open", () => {
+    const live = deriveTimelineActivityDecisions({
+      timelineEntries: [workEntry("running", "command_execution", "inProgress")],
+      autoOpen: "upstream",
+    });
+    expect(live.autoExpandedEntryIds.has("running")).toBe(false);
+    expect(live.heldOpenEntryIds.has("running")).toBe(false);
+    expect(live.liveChildEntryIds.has("running")).toBe(true);
+    expect(live.isGroupAutoExpanded("work-group", ["running"])).toBe(true);
+
+    const settled = deriveTimelineActivityDecisions({
+      timelineEntries: [workEntry("settled", "command_execution")],
+      autoOpen: "upstream",
+    });
+    expect(settled.isGroupAutoExpanded("work-group", ["settled"])).toBe(false);
+  });
+
   it("opens the current foreground body in Terminal and folds its predecessor", () => {
     const decisions = deriveTimelineActivityDecisions({
       timelineEntries: [

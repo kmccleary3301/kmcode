@@ -15,8 +15,8 @@ export interface TimelineActivityDecisions {
   readonly isGroupAutoExpanded: (groupId: string, memberIds: ReadonlyArray<string>) => boolean;
 }
 
-/** Activity bodies that open by themselves: foreground work, live excerpts, or none. */
-export type TimelineAutoOpen = "foreground" | "live-excerpts" | "none";
+/** Activity bodies that open by themselves, or retain upstream's default disclosure behavior. */
+export type TimelineAutoOpen = "upstream" | "foreground" | "live-excerpts" | "none";
 
 /** Live excerpts stay open this long after their step settles. */
 export const EXCERPT_FOLD_DELAY_MS = 500;
@@ -345,7 +345,10 @@ export function deriveTimelineActivityDecisions(
       isForeground &&
       (isLive || isSettling || keptOpen) &&
       showsLiveExcerpt(entry);
-    if (opensAsExcerpt || (isForeground && (isLive || !workflowHasAdvanced))) {
+    if (
+      autoOpen !== "upstream" &&
+      (opensAsExcerpt || (isForeground && (isLive || !workflowHasAdvanced)))
+    ) {
       addEntryIds(heldOpenEntryIds, entry, nativeItemId);
       if (autoOpen === "foreground" || opensAsExcerpt) {
         addEntryIds(autoExpandedEntryIds, entry, nativeItemId);

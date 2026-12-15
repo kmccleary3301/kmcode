@@ -174,6 +174,7 @@ export function TranscriptStylePicker(props: {
         onValueChange={(next) => {
           const value = next[0];
           if (
+            value === "default" ||
             value === "km" ||
             value === "terminal" ||
             value === "minimal" ||
@@ -183,6 +184,9 @@ export function TranscriptStylePicker(props: {
           }
         }}
       >
+        <Toggle value="default">
+          <T>Default</T>
+        </Toggle>
         <Toggle value="minimal">
           <T>Minimal</T>
         </Toggle>

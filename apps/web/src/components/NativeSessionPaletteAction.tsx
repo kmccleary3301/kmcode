@@ -12,10 +12,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { HistoryIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
-import { inferProjectTitleFromPath } from "../lib/projectPaths";
+import { inferProjectTitleFromPath } from "@t3tools/client-runtime/state/projects";
 import { deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
 import { waitForThreadShell } from "../state/entities";
-import { useEnvironments, usePrimaryEnvironmentId } from "../state/environments";
+import {
+  useEnvironmentProviders,
+  useEnvironments,
+  usePrimaryEnvironmentId,
+} from "../state/environments";
 import { primaryServerProvidersAtom, serverEnvironment } from "../state/server";
 import { useAtomCommand } from "../state/use-atom-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
@@ -107,11 +111,12 @@ export function useNativeSessionPaletteAction(input: {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryProviders = useAtomValue(primaryServerProvidersAtom);
+  const providersByEnvironment = useEnvironmentProviders();
   const targets: NativeSessionTarget[] = [];
   for (const environment of environments) {
     if (environment.connection.phase !== "connected") continue;
     const providers =
-      environment.serverConfig?.providers ??
+      providersByEnvironment.get(environment.environmentId) ??
       (environment.environmentId === primaryEnvironmentId ? primaryProviders : []);
     for (const entry of deriveProviderInstanceEntries(providers)) {
       if (

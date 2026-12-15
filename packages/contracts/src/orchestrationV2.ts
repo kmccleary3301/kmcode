@@ -997,6 +997,22 @@ export function orchestrationV2RunWorkStartedAt(
   return run.workStartedAt ?? run.startedAt ?? run.requestedAt;
 }
 
+const OrchestrationV2RunAttemptReason = Schema.Literals([
+  "initial",
+  "steering_restart",
+  "retry",
+  "provider_recovery",
+]);
+
+// KM stored follow-up attempts on an existing run as "continuation". Each carries its own user
+// message and takes no restart paths, so it reads as upstream's "initial".
+const LegacyKmContinuationAttemptReason = Schema.Literal("continuation").pipe(
+  Schema.decodeTo(Schema.Literal("initial"), {
+    decode: SchemaGetter.transform(() => "initial" as const),
+    encode: SchemaGetter.transform(() => "continuation" as const),
+  }),
+);
+
 export const OrchestrationV2RunAttempt = Schema.Struct({
   id: RunAttemptId,
   // Provider-thread rows can be reused after recovery; retain the native input destination.
@@ -1007,7 +1023,7 @@ export const OrchestrationV2RunAttempt = Schema.Struct({
   providerInstanceId: ProviderInstanceId,
   providerThreadId: ProviderThreadId,
   providerTurnId: Schema.NullOr(ProviderTurnId),
-  reason: Schema.Literals(["initial", "steering_restart", "retry", "provider_recovery"]),
+  reason: Schema.Union([OrchestrationV2RunAttemptReason, LegacyKmContinuationAttemptReason]),
   status: Schema.Literals([
     "pending",
     "running",

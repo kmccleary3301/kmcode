@@ -1,6 +1,12 @@
 /* Minimal and Minimal+ transcript rows, retargeted to the upstream timeline DOM. */
 :is([data-transcript-style="minimal"], [data-transcript-style="minimal-plus"]) {
   /* User turns are full-width outlined prompts, not right-aligned bubbles. */
+  /* Stretch prompt sections, but not nested inline context chips. */
+  [data-message-role="user"] > .group > * {
+    width: 100%;
+    max-width: 100%;
+  }
+
   [data-user-message-bubble] {
     width: 100%;
     max-width: 100%;

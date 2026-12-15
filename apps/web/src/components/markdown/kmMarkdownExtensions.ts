@@ -10,17 +10,9 @@ import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import type { Block, InlineNode, InlineExtension } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
 import type { DocumentPlugin } from "@stream-mdx/plugins";
-import {
-  BlockContext,
-  InlineContext,
-  type Element,
-  type LeafBlock,
-  type LeafBlockParser,
-  type Line,
-  type MarkdownConfig,
-} from "@lezer/markdown";
+import { InlineContext } from "@lezer/markdown";
 
-export const KM_MARKDOWN_EXTENSION_ID = "km-markdown-stream-mdx-1.1-v5";
+export const KM_MARKDOWN_EXTENSION_ID = "km-markdown-stream-mdx-1.2-v6";
 
 interface ParsedDirectiveAttributes {
   readonly attributes: Readonly<Record<string, string | null>>;
@@ -262,57 +254,6 @@ function createPullRequestReferenceExtension(): InlineExtension {
   };
 }
 
-const DOTLESS_HOST_URL = /^https?:\/\/[A-Za-z0-9-]+(?!\.?[\w-])(?::\d+)?(?:[/?#][^\s<]*)?/iu;
-
-function dotlessHostUrlLength(source: string, start: number): number {
-  const previous = source[start - 1];
-  if (previous !== undefined && /\w/u.test(previous)) return -1;
-  const url = DOTLESS_HOST_URL.exec(source.slice(start))?.[0];
-  if (url === undefined) return -1;
-  let end = url.length;
-  for (;;) {
-    const kept = url.slice(0, end);
-    const last = kept.at(-1) ?? "";
-    if (
-      /[?!.,:*_~]/u.test(last) ||
-      (last === ")" && kept.split(")").length > kept.split("(").length)
-    ) {
-      end -= 1;
-    } else {
-      return end;
-    }
-  }
-}
-
-function createDotlessHostUrlExtension(): InlineExtension {
-  const nodeName = "DotlessHostUrl";
-  return {
-    name: "dotless-host-url",
-    lezer: {
-      defineNodes: [nodeName],
-      parseInline: [
-        {
-          name: nodeName,
-          before: "Link",
-          parse(context, next, position) {
-            if ((next !== 104 && next !== 72) || context.hasOpenLink) return -1;
-            const localPosition = position - context.offset;
-            if (localPosition < 0) return -1;
-            const length = dotlessHostUrlLength(context.text, localPosition);
-            return length < 0
-              ? -1
-              : context.addElement(context.elt(nodeName, position, position + length));
-          },
-        },
-      ],
-    },
-    toInline(element, text) {
-      const url = text.slice(element.from, element.to);
-      return { kind: "link", href: url, children: [{ kind: "text", text: url }], autolink: true };
-    },
-  };
-}
-
 const PATH_DESTINATION_START = /^(?:\/|~\/|\.{1,2}\/|[A-Za-z]:[\\/]|file:\/\/)/u;
 
 function spacedPathDestinationEnd(source: string, start: number): number {
@@ -457,206 +398,11 @@ function createArtifactTemplatePlugin(): DocumentPlugin {
   };
 }
 
-function findCodeSpanEnd(text: string, start: number): number {
-  if (start > 0 && text.charCodeAt(start - 1) === 96) return -1;
-  let width = 1;
-  while (text.charCodeAt(start + width) === 96) width += 1;
-  let closingTicks = 0;
-  for (let index = start + width; index < text.length; index += 1) {
-    if (text.charCodeAt(index) === 96) {
-      closingTicks += 1;
-      if (closingTicks === width && text.charCodeAt(index + 1) !== 96) return index + 1;
-    } else {
-      closingTicks = 0;
-    }
-  }
-  return -1;
-}
-
-function findMathSpanEnd(text: string, start: number): number {
-  const display = text.charCodeAt(start + 1) === 36;
-  const width = display ? 2 : 1;
-  for (let index = start + width; index < text.length; index += 1) {
-    const next = text.charCodeAt(index);
-    if (!display && (next === 10 || next === 13)) return -1;
-    if (next === 92) {
-      index += 1;
-      continue;
-    }
-    if (next !== 36 || (display && text.charCodeAt(index + 1) !== 36)) continue;
-    if (index === start + width) return -1;
-    const end = index + width;
-    const opening = text.charCodeAt(start + 1);
-    const beforeClose = text.charCodeAt(index - 1);
-    const afterClose = text.charCodeAt(end);
-    const currencySafe =
-      opening !== 32 &&
-      opening !== 9 &&
-      opening !== 44 &&
-      beforeClose !== 32 &&
-      beforeClose !== 9 &&
-      beforeClose !== 44 &&
-      !(afterClose >= 48 && afterClose <= 57);
-    return currencySafe ? end : -1;
-  }
-  return -1;
-}
-
-function parseMathAwareTableRow(
-  cx: BlockContext,
-  line: string,
-  startI = 0,
-  elts?: Element[],
-  offset = 0,
-): number {
-  let count = 0;
-  let first = true;
-  let cellStart = -1;
-  let cellEnd = -1;
-  let esc = false;
-  let codeSpanEnd = -1;
-  let mathSpanEnd = -1;
-  const parseCell = () => {
-    if (elts === undefined) return;
-    elts.push(
-      cx.elt(
-        "TableCell",
-        offset + cellStart,
-        offset + cellEnd,
-        cx.parser.parseInline(line.slice(cellStart, cellEnd), offset + cellStart),
-      ),
-    );
-  };
-
-  for (let index = startI; index < line.length; index += 1) {
-    const next = line.charCodeAt(index);
-    const inCodeSpan = index < codeSpanEnd;
-    const inMathSpan = index < mathSpanEnd;
-    if (!inCodeSpan && !inMathSpan && !esc && next === 96) {
-      codeSpanEnd = findCodeSpanEnd(line, index);
-    }
-    if (!inCodeSpan && !inMathSpan && !esc && next === 36) {
-      const end = findMathSpanEnd(line, index);
-      if (end > index) mathSpanEnd = end;
-    }
-
-    if (next === 124 && !esc && index >= mathSpanEnd) {
-      if (!first || cellStart > -1) count += 1;
-      first = false;
-      if (elts !== undefined) {
-        if (cellStart > -1) parseCell();
-        elts.push(cx.elt("TableDelimiter", index + offset, index + offset + 1));
-      }
-      cellStart = cellEnd = -1;
-    } else if (esc || (next !== 32 && next !== 9)) {
-      if (cellStart < 0) cellStart = index;
-      cellEnd = index + 1;
-    }
-    esc = !esc && next === 92;
-  }
-  if (cellStart > -1) {
-    count += 1;
-    parseCell();
-  }
-  return count;
-}
-
-function hasMathAwarePipe(text: string, start: number): boolean {
-  let esc = false;
-  let codeSpanEnd = -1;
-  let mathSpanEnd = -1;
-  for (let index = start; index < text.length; index += 1) {
-    const next = text.charCodeAt(index);
-    const inCodeSpan = index < codeSpanEnd;
-    const inMathSpan = index < mathSpanEnd;
-    if (!inCodeSpan && !inMathSpan && !esc && next === 96) {
-      codeSpanEnd = findCodeSpanEnd(text, index);
-    }
-    if (!inCodeSpan && !inMathSpan && !esc && next === 36) {
-      const end = findMathSpanEnd(text, index);
-      if (end > index) mathSpanEnd = end;
-    }
-    if (next === 124 && !esc && index >= mathSpanEnd) return true;
-    esc = !esc && next === 92;
-  }
-  return false;
-}
-
-const delimiterLine = /^\|?(\s*:?-+:?\s*\|)+(\s*:?-+:?\s*)?$/;
-
-class MathAwareTableParser implements LeafBlockParser {
-  rows: false | null | Element[] = null;
-
-  nextLine(cx: BlockContext, line: Line, leaf: LeafBlock) {
-    if (this.rows === null) {
-      this.rows = false;
-      let lineText: string | undefined;
-      if (
-        (line.next === 45 || line.next === 58 || line.next === 124) &&
-        delimiterLine.test((lineText = line.text.slice(line.pos)))
-      ) {
-        const firstRow: Element[] = [];
-        const firstCount = parseMathAwareTableRow(cx, leaf.content, 0, firstRow, leaf.start);
-        if (firstCount === parseMathAwareTableRow(cx, lineText)) {
-          this.rows = [
-            cx.elt("TableHeader", leaf.start, leaf.start + leaf.content.length, firstRow),
-            cx.elt("TableDelimiter", cx.lineStart + line.pos, cx.lineStart + line.text.length),
-          ];
-        }
-      }
-    } else if (this.rows !== false) {
-      const content: Element[] = [];
-      parseMathAwareTableRow(cx, line.text, line.pos, content, cx.lineStart);
-      this.rows.push(
-        cx.elt("TableRow", cx.lineStart + line.pos, cx.lineStart + line.text.length, content),
-      );
-    }
-    return false;
-  }
-
-  finish(cx: BlockContext, leaf: LeafBlock) {
-    if (!this.rows) return false;
-    cx.addLeafElement(
-      leaf,
-      cx.elt("Table", leaf.start, leaf.start + leaf.content.length, this.rows),
-    );
-    return true;
-  }
-}
-
-const MathAwareTable: MarkdownConfig = {
-  parseBlock: [
-    {
-      name: "Table",
-      leaf(_cx, leaf) {
-        return hasMathAwarePipe(leaf.content, 0) ? new MathAwareTableParser() : null;
-      },
-      endLeaf(cx, line, leaf) {
-        if (
-          leaf.parsers.some((parser) => parser instanceof MathAwareTableParser) ||
-          !hasMathAwarePipe(line.text, line.basePos)
-        ) {
-          return false;
-        }
-        const next = cx.peekLine();
-        return (
-          delimiterLine.test(next) &&
-          parseMathAwareTableRow(cx, line.text, line.basePos) ===
-            parseMathAwareTableRow(cx, next, line.basePos)
-        );
-      },
-      before: "SetextHeading",
-    },
-  ],
-};
-
 export function createKmMarkdownExtensions(): EngineExtensions {
   return {
-    markdown: [MathAwareTable],
     inline: [
       createFileCitationExtension(),
       createPullRequestReferenceExtension(),
-      createDotlessHostUrlExtension(),
       createSpacedPathLinkExtension(),
     ],
     documentPlugins: [createArtifactTemplatePlugin()],

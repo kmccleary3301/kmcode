@@ -20,7 +20,14 @@ function inlineText(nodes: readonly InlineNode[]): string {
 }
 
 async function linksIn(markdown: string): Promise<Array<{ href: string; text: string }>> {
-  const { blocks } = await compiler.compile({ text: markdown, finalize: true });
+  const { blocks } = await compiler.compile({
+    text: markdown,
+    init: {
+      docPlugins: { autolinkSingleLabelHosts: true, mathPipesInTables: true },
+      mathOptions: { singleDollar: "currency-safe" },
+    },
+    finalize: true,
+  });
   const links: Array<{ href: string; text: string }> = [];
   const visit = (node: InlineNode): void => {
     if (node.kind === "link")
@@ -97,7 +104,14 @@ describe("file links with spaces in the path", () => {
   });
 });
 async function rawTableRows(markdown: string, finalize = true): Promise<string[][]> {
-  const { blocks } = await compiler.compile({ text: markdown, finalize });
+  const { blocks } = await compiler.compile({
+    text: markdown,
+    init: {
+      docPlugins: { autolinkSingleLabelHosts: true, mathPipesInTables: true },
+      mathOptions: { singleDollar: "currency-safe" },
+    },
+    finalize,
+  });
   const tableBlock = blocks.find((block) => block.type === "table");
   const table = tableBlock?.payload.meta?.table;
   if (

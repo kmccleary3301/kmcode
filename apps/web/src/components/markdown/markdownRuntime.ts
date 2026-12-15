@@ -23,6 +23,19 @@ import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdo
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
 
+const kmMarkdownDocumentPluginOptions = {
+  lookaheadBudgets: {
+    maxScanChars: 512,
+    maxNewlines: 2,
+    maxSyntheticOps: 6,
+    maxNestingDepth: 8,
+    maxValidationFailures: 1,
+    maxProviderMs: 5,
+  },
+  autolinkSingleLabelHosts: true,
+  mathPipesInTables: true,
+};
+
 export interface KmMarkdownRenderOptions {
   readonly lineBreaks: boolean;
   readonly parseRawHtml: boolean;
@@ -183,6 +196,7 @@ function snapshotInit(
       softBreaks: config.features.softBreaks ?? "preserve",
       codeHighlighting: "incremental",
       listIndentation: true,
+      ...kmMarkdownDocumentPluginOptions,
     },
     themes: config.themes,
     highlightEngine: config.highlightEngine,
@@ -271,6 +285,7 @@ export function useKmMarkdownRenderConfig(
     softBreaks: lineBreaks ? "hard" : "preserve",
     codeHighlighting: "incremental",
     listIndentation: true,
+    ...kmMarkdownDocumentPluginOptions,
   };
   // The shared HAST schema stores property names; stream-mdx takes HTML attribute names.
   const attributes = Object.fromEntries(

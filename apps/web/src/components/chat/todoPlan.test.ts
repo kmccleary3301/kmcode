@@ -115,9 +115,9 @@ describe("latestNativeTodoPlanForRun", () => {
     const activeRunId = RunId.make("run:active");
     const otherRunId = RunId.make("run:other");
     const items = [
-      { item: todoListItem(activeRunId, "old", "Old plan") },
-      { item: todoListItem(otherRunId, "other", "Other run") },
-      { item: todoListItem(activeRunId, "new", "Latest plan") },
+      todoListItem(activeRunId, "old", "Old plan"),
+      todoListItem(otherRunId, "other", "Other run"),
+      todoListItem(activeRunId, "new", "Latest plan"),
     ];
 
     expect(latestNativeTodoPlanForRun(activeRunId, false, items)?.tasks).toEqual([

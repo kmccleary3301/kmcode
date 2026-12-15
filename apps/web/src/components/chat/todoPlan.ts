@@ -20,6 +20,25 @@ export interface NativeTodoPlan {
   readonly tasks: ReadonlyArray<NativeTodoTask>;
   readonly phases: ReadonlyArray<NativeTodoPhase>;
 }
+type NativeTodoPlanItem =
+  | Pick<
+      Extract<OrchestrationV2TurnItem, { type: "todo_list" }>,
+      "type" | "threadId" | "runId" | "planId" | "steps" | "explanation"
+    >
+  | (Pick<
+      Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>,
+      "type" | "threadId" | "runId" | "id" | "toolName"
+    > & {
+      readonly details?: unknown;
+    });
+
+type TodoRunItem = { readonly type: string; readonly runId: string | null };
+
+function isNativeTodoPlanItem<Item extends TodoRunItem>(
+  item: Item,
+): item is Item & NativeTodoPlanItem {
+  return item.type === "todo_list" || item.type === "dynamic_tool";
+}
 
 function nativeTaskStatus(status: unknown): NativeTodoTaskStatus | null {
   switch (status) {
@@ -102,7 +121,7 @@ function readNativePhases(details: unknown): ReadonlyArray<NativeTodoPhase> | nu
 }
 
 /** Read reported snapshots only; a native todo tool request does not change displayed state. */
-export function readNativeTodoPlan(item: OrchestrationV2TurnItem): NativeTodoPlan | null {
+export function readNativeTodoPlan(item: NativeTodoPlanItem): NativeTodoPlan | null {
   if (item.type === "todo_list") {
     return {
       key: JSON.stringify(["todo-list", item.threadId, item.planId]),
@@ -139,15 +158,15 @@ export function nativeTodoPlanTasks(plan: NativeTodoPlan): ReadonlyArray<NativeT
 }
 
 /** Use the newest reported todo snapshot from the active, still-running run. */
-export function latestNativeTodoPlanForRun(
+export function latestNativeTodoPlanForRun<Item extends TodoRunItem>(
   activeRunId: string | null,
   settled: boolean,
-  items: ReadonlyArray<{ readonly item: OrchestrationV2TurnItem }>,
+  items: ReadonlyArray<Item>,
 ): NativeTodoPlan | null {
   if (activeRunId === null || settled) return null;
   for (let index = items.length - 1; index >= 0; index -= 1) {
-    const item = items[index]?.item;
-    if (!item || item.runId !== activeRunId) continue;
+    const item = items[index];
+    if (!item || item.runId !== activeRunId || !isNativeTodoPlanItem(item)) continue;
     const plan = readNativeTodoPlan(item);
     if (plan !== null) return plan;
   }

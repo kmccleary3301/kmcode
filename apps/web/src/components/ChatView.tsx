@@ -461,6 +461,7 @@ import type { RightPanelTabsHandle } from "./RightPanelTabs";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
+import { latestNativeTodoPlanForRun } from "./chat/todoPlan";
 import { threadRuntimeIsActive, type ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { resolveUnstartedThreadModelSelection } from "@t3tools/client-runtime/state/unstarted-thread-model";
 import { useDelayedStatus } from "../hooks/useDelayedStatus";
@@ -1843,6 +1844,14 @@ export default function ChatView(props: ChatViewProps) {
     serverProjection,
     serverThreadShell,
   );
+  const activeComposerTodoPlan =
+    activeActivityRun === null
+      ? null
+      : latestNativeTodoPlanForRun(
+          activeActivityRun.runId,
+          isLatestRunSettled(activeActivityRun, activeRuntime),
+          serverProjection?.turnItems ?? [],
+        );
   const activeWorkStartedAt =
     deriveActiveWorkStartedAt(activeActivityRun, activeRuntime, localDispatchStartedAt) ??
     runlessWorkStartedAt;
@@ -4428,6 +4437,10 @@ export default function ChatView(props: ChatViewProps) {
                                 activeThreadId={activeThreadId}
                                 activeThread={activeThread}
                                 activeThreadRuns={serverProjection?.runs ?? EMPTY_RUNS}
+                                activeGoal={activeThreadShell?.goal ?? null}
+                                activeTodoPlan={activeComposerTodoPlan}
+                                workNow={workNow}
+                                goalNow={goalNow}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={
                                   forceExpandedMobileComposer && isDraftHeroState

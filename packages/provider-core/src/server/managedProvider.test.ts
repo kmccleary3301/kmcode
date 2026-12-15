@@ -10,6 +10,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -1149,10 +1150,10 @@ describe("makeManagedServerProvider", () => {
         const checkedAt = Date.parse(lastKnownGoodSnapshot.checkedAt);
         const graceMillis = Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
         const recentTimeout = transientTimeoutSnapshot(
-          new Date(checkedAt + graceMillis).toISOString(),
+          DateTime.formatIso(DateTime.makeUnsafe(checkedAt + graceMillis)),
         );
         const expiredTimeout = transientTimeoutSnapshot(
-          new Date(checkedAt + graceMillis + 1).toISOString(),
+          DateTime.formatIso(DateTime.makeUnsafe(checkedAt + graceMillis + 1)),
         );
         const uninstalled = {
           ...expiredTimeout,

@@ -14,6 +14,7 @@ import {
   composerStateAtPromptEnd,
   detectComposerTrigger,
   expandCollapsedComposerCursor,
+  parseComposerGoalCommand,
 } from "./composer-logic";
 import { carryDisplacedCustomAnswerIntoPrompt } from "./pendingUserInput";
 import { formatTerminalContextReference } from "./lib/terminalContext";
@@ -375,5 +376,31 @@ describe("assistant citation cursor offsets", () => {
       ).toBe(cursor);
     }
     expect(clampCollapsedComposerCursor(text, Number.POSITIVE_INFINITY)).toBe(collapsedLength);
+  });
+});
+
+describe("parseComposerGoalCommand", () => {
+  it("recognizes new goals and preserves multiline objectives", () => {
+    expect(parseComposerGoalCommand("/goal set Ship the\nrelease ")).toEqual({
+      kind: "set",
+      objective: "Ship the\nrelease",
+    });
+    expect(parseComposerGoalCommand("/goal Ship it")).toEqual({
+      kind: "set",
+      objective: "Ship it",
+    });
+  });
+
+  it("recognizes goal actions", () => {
+    expect(parseComposerGoalCommand("/goal")).toEqual({ kind: "show" });
+    expect(parseComposerGoalCommand("/goal Pause")).toEqual({ kind: "pause" });
+    expect(parseComposerGoalCommand("/goal drop")).toEqual({ kind: "clear" });
+    expect(parseComposerGoalCommand("/goal budget 50000")).toEqual({ kind: "budget" });
+  });
+
+  it("ignores incomplete commands and prose", () => {
+    expect(parseComposerGoalCommand("/goal set ")).toBeNull();
+    expect(parseComposerGoalCommand("/goals")).toBeNull();
+    expect(parseComposerGoalCommand("set a /goal for me")).toBeNull();
   });
 });

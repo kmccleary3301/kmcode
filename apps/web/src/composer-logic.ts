@@ -344,3 +344,33 @@ export function extendReplacementRangeForTrailingSpace(
 }
 
 export { replaceTextRange } from "@t3tools/shared/composerTrigger";
+
+export type ComposerGoalCommand =
+  | { readonly kind: "set"; readonly objective: string }
+  | { readonly kind: "show" | "pause" | "resume" | "clear" | "budget" };
+
+/** Parse a standalone `/goal` command draft, not prose that mentions a goal. */
+export function parseComposerGoalCommand(text: string): ComposerGoalCommand | null {
+  const match = /^\/goal(?:\s+([\s\S]*))?$/iu.exec(text.trim());
+  if (!match) return null;
+  const args = match[1]?.trim() ?? "";
+  const word = /^\S*/u.exec(args)?.[0].toLowerCase() ?? "";
+  switch (word) {
+    case "":
+    case "show":
+      return { kind: "show" };
+    case "pause":
+    case "resume":
+    case "budget":
+      return { kind: word };
+    case "clear":
+    case "drop":
+      return { kind: "clear" };
+    case "set": {
+      const objective = args.slice(word.length).trim();
+      return objective.length === 0 ? null : { kind: "set", objective };
+    }
+    default:
+      return { kind: "set", objective: args };
+  }
+}

@@ -2152,6 +2152,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
+      data-row-gap={row.kind === "message" && row.groupedWithNext ? "tight" : undefined}
+      data-open-group-header={isExpandedToolGroupHeader ? "true" : undefined}
+      data-subagent-group={
+        row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
+      }
     >
       {isWorkLogRow ? (
         <WorkLogBlock

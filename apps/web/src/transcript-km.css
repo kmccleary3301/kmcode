@@ -137,7 +137,7 @@
   }
 
   @media (hover: hover) and (pointer: fine) {
-    :is([data-work-entry-id], [data-work-log-button], [data-work-log-row]):hover {
+    :is([data-work-log-button], [data-work-log-line][role="button"]):hover {
       background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
     }
   }

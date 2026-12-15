@@ -450,8 +450,9 @@ minimumReleaseAgeExclude:
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
   - agent-device@0.22.0
-  - "@stream-mdx/core@1.2.0"
-  - "@stream-mdx/plugins@1.1.1"
-  - "@stream-mdx/protocol@1.0.2"
-  - "@stream-mdx/react@1.2.0"
-  - "@stream-mdx/worker@1.2.0"
+  - "@stream-mdx/core@1.2.1"
+  - "@stream-mdx/mermaid@1.0.1"
+  - "@stream-mdx/plugins@1.1.2"
+  - "@stream-mdx/protocol@1.0.3"
+  - "@stream-mdx/react@1.2.1"
+  - "@stream-mdx/worker@1.2.1"

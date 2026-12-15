@@ -1646,6 +1646,11 @@ const MonitorPullRequestStamp = Schema.Struct({
   /** Set on a wake covering several pull requests. */
   section: Schema.optional(PullRequestWakeSection),
 });
+/** KM Code stamped pull request wakes before watches had a start time or head. */
+const LegacyKmMonitorPullRequestStamp = Schema.Struct({
+  ...ThreadPullRequestKey.fields,
+  watchEnded: Schema.optional(Schema.Boolean),
+});
 
 /** Encode legacy background_command/background_task shapes first so older clients accept command/subagent sources. */
 export const OrchestrationV2NotificationSource = kindUnionWithFallback(
@@ -1682,6 +1687,17 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
       /** The other pull requests one wake covers; outdated ones leave it before it starts. */
       otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
     }),
+    // Without a watch start a legacy stamp can't be judged stale, so it reads as a plain monitor wake.
+    Schema.Struct({
+      kind: Schema.Literal("monitor"),
+      pullRequest: Schema.optional(LegacyKmMonitorPullRequestStamp),
+      otherPullRequests: Schema.optional(Schema.Array(LegacyKmMonitorPullRequestStamp)),
+    }).pipe(
+      Schema.decodeTo(Schema.Struct({ kind: Schema.Literal("monitor") }), {
+        decode: SchemaGetter.transform(() => ({ kind: "monitor" as const })),
+        encode: SchemaGetter.transform(() => ({ kind: "monitor" as const })),
+      }),
+    ),
     Schema.Struct({ kind: Schema.Literal("background_task") }),
     Schema.Struct({ kind: Schema.Literal("system") }),
   ],

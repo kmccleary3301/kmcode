@@ -650,13 +650,14 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     launchArgs: "",
     customModels: [],
   };
+  const forkFake = options.forkFake;
   const spawner =
     options.spawner ??
-    (options.forkFake === undefined
+    (forkFake === undefined
       ? fake.spawner
       : ChildProcessSpawner.make((command) =>
           ChildProcess.isStandardCommand(command) && command.args.includes("--fork")
-            ? options.forkFake!.spawner.spawn(command)
+            ? forkFake.spawner.spawn(command)
             : fake.spawner.spawn(command),
         ));
   if (options.continuationRequests !== undefined) {
@@ -689,6 +690,6 @@ export const makeFakePiAdapter = Effect.fn("FakePi.makeAdapter")(function* (
     instanceId,
     settings: config,
     environment: {},
-    dialect: options.dialect,
+    ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
   }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
 });

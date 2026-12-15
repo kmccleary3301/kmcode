@@ -150,6 +150,14 @@ import {
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
 import {
+  ApertureConnectionError,
+  ApertureFetchError,
+  ApertureFetchInput,
+  ApertureFetchStreamEvent,
+  ApertureTestConnectionInput,
+  ApertureTestConnectionResult,
+} from "./aperture.ts";
+import {
   PersistChatAttachmentsError,
   PersistChatAttachmentsInput,
   PersistChatAttachmentsResult,
@@ -217,6 +225,23 @@ import {
   ProviderUploadFeedbackError,
   ProviderUploadFeedbackInput,
   ProviderUploadFeedbackResult,
+  ProviderModelRoleError,
+  ProviderModelRolesInput,
+  ProviderModelRolesResult,
+  ProviderSetModelRoleInput,
+  ProviderNativeSessionArchiveInput,
+  ProviderNativeSessionArchiveResult,
+  ProviderNativeSessionError,
+  ProviderNativeSessionForkInput,
+  ProviderNativeSessionForkResult,
+  ProviderNativeSessionListRequest,
+  ProviderNativeSessionListResult,
+  ProviderNativeSessionOpenInput,
+  ProviderNativeSessionOpenResult,
+  ProviderNativeSessionRenameInput,
+  ProviderNativeSessionRenameResult,
+  ProviderNativeSessionStopInput,
+  ProviderNativeSessionStopResult,
 } from "./provider.ts";
 import { ProviderInstanceId, ProviderInstanceMutation } from "./providerInstance.ts";
 import {
@@ -263,6 +288,7 @@ import {
   PullRequestDetail,
   PullRequestPreview,
   PullRequestChecks,
+  PullRequestTrace,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
@@ -557,6 +583,8 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  apertureTestConnection: "aperture.testConnection",
+  apertureFetch: "aperture.fetch",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -566,6 +594,8 @@ export const WS_METHODS = {
   mcpGatewaySignInComplete: "mcpGateway.signIn.complete",
   mcpGatewaySignOut: "mcpGateway.signOut",
   providerMcpSignInComplete: "provider.mcpSignIn.complete",
+  providerModelRoles: "provider.modelRoles",
+  providerSetModelRole: "provider.setModelRole",
   providerAuthStart: "provider.auth.start",
   providerConsumeResetCredit: "provider.consumeResetCredit",
   providerAuthComplete: "provider.auth.complete",
@@ -662,6 +692,12 @@ export const WS_METHODS = {
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
+  serverListNativeSessions: "server.listNativeSessions",
+  serverOpenNativeSession: "server.openNativeSession",
+  serverRenameNativeSession: "server.renameNativeSession",
+  serverForkNativeSession: "server.forkNativeSession",
+  serverStopNativeSession: "server.stopNativeSession",
+  serverArchiveNativeSession: "server.archiveNativeSession",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
@@ -725,6 +761,7 @@ export const WS_METHODS = {
   pullRequestsDetail: "pullRequests.detail",
   pullRequestsPreview: "pullRequests.preview",
   pullRequestsChecks: "pullRequests.checks",
+  pullRequestsTrace: "pullRequests.trace",
   pullRequestsActivity: "pullRequests.activity",
   pullRequestsReviewGuide: "pullRequests.reviewGuide",
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
@@ -1184,6 +1221,42 @@ const WsServerDiscoverSourceControlRpc = Rpc.make(WS_METHODS.serverDiscoverSourc
   error: EnvironmentAuthorizationError,
 });
 
+const WsServerListNativeSessionsRpc = Rpc.make(WS_METHODS.serverListNativeSessions, {
+  payload: ProviderNativeSessionListRequest,
+  success: ProviderNativeSessionListResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerOpenNativeSessionRpc = Rpc.make(WS_METHODS.serverOpenNativeSession, {
+  payload: ProviderNativeSessionOpenInput,
+  success: ProviderNativeSessionOpenResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerRenameNativeSessionRpc = Rpc.make(WS_METHODS.serverRenameNativeSession, {
+  payload: ProviderNativeSessionRenameInput,
+  success: ProviderNativeSessionRenameResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerForkNativeSessionRpc = Rpc.make(WS_METHODS.serverForkNativeSession, {
+  payload: ProviderNativeSessionForkInput,
+  success: ProviderNativeSessionForkResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerStopNativeSessionRpc = Rpc.make(WS_METHODS.serverStopNativeSession, {
+  payload: ProviderNativeSessionStopInput,
+  success: ProviderNativeSessionStopResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
+const WsServerArchiveNativeSessionRpc = Rpc.make(WS_METHODS.serverArchiveNativeSession, {
+  payload: ProviderNativeSessionArchiveInput,
+  success: ProviderNativeSessionArchiveResult,
+  error: Schema.Union([ProviderNativeSessionError, EnvironmentAuthorizationError]),
+});
+
 const WsServerCheckSecretSourceRpc = Rpc.make(WS_METHODS.serverCheckSecretSource, {
   payload: Schema.Struct({ source: SecretReference }),
   success: SecretSourceCheckResult,
@@ -1425,6 +1498,12 @@ const WsPullRequestsPreviewRpc = Rpc.make(WS_METHODS.pullRequestsPreview, {
 const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
   payload: PullRequestRef,
   success: Schema.NullOr(PullRequestChecks),
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsTraceRpc = Rpc.make(WS_METHODS.pullRequestsTrace, {
+  payload: PullRequestRef,
+  success: PullRequestTrace,
   error: PullRequestRpcError,
 });
 
@@ -1977,6 +2056,18 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   success: McpAppReadResourceResult,
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
 });
+const WsApertureTestConnectionRpc = Rpc.make(WS_METHODS.apertureTestConnection, {
+  payload: ApertureTestConnectionInput,
+  success: ApertureTestConnectionResult,
+  error: Schema.Union([ApertureConnectionError, EnvironmentAuthorizationError]),
+});
+
+const WsApertureFetchRpc = Rpc.make(WS_METHODS.apertureFetch, {
+  payload: ApertureFetchInput,
+  success: ApertureFetchStreamEvent,
+  error: Schema.Union([ApertureFetchError, EnvironmentAuthorizationError]),
+  stream: true,
+});
 
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
@@ -1994,6 +2085,18 @@ const WsProviderMcpSignInCompleteRpc = Rpc.make(WS_METHODS.providerMcpSignInComp
   payload: ProviderMcpSignInCompleteInput,
   success: ProviderMcpSignInCompleteResult,
   error: Schema.Union([ProviderMcpSignInError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderModelRolesRpc = Rpc.make(WS_METHODS.providerModelRoles, {
+  payload: ProviderModelRolesInput,
+  success: ProviderModelRolesResult,
+  error: Schema.Union([ProviderModelRoleError, EnvironmentAuthorizationError]),
+});
+
+const WsProviderSetModelRoleRpc = Rpc.make(WS_METHODS.providerSetModelRole, {
+  payload: ProviderSetModelRoleInput,
+  success: ProviderModelRolesResult,
+  error: Schema.Union([ProviderModelRoleError, EnvironmentAuthorizationError]),
 });
 
 const WsMcpGatewayServersRpc = Rpc.make(WS_METHODS.mcpGatewayServers, {
@@ -2797,6 +2900,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
   WsServerDiscoverSourceControlRpc,
+  WsServerListNativeSessionsRpc,
+  WsServerOpenNativeSessionRpc,
+  WsServerRenameNativeSessionRpc,
+  WsServerForkNativeSessionRpc,
+  WsServerStopNativeSessionRpc,
+  WsServerArchiveNativeSessionRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
   WsServerPrepareAcpRegistryAgentRpc,
@@ -2856,6 +2965,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsDetailRpc,
   WsPullRequestsPreviewRpc,
   WsPullRequestsChecksRpc,
+  WsPullRequestsTraceRpc,
   WsPullRequestsActivityRpc,
   WsPullRequestsReviewGuideRpc,
   WsPullRequestsGenerateReviewGuideRpc,
@@ -2924,9 +3034,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsToolInfoRpc,
   WsMcpAppsReadResourceRpc,
   WsMcpAppsUpdateModelContextRpc,
+  WsApertureTestConnectionRpc,
+  WsApertureFetchRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,
+  WsProviderModelRolesRpc,
+  WsProviderSetModelRoleRpc,
   WsMcpGatewayServersRpc,
   WsMcpServerIconsRpc,
   WsMcpGatewaySignInStartRpc,

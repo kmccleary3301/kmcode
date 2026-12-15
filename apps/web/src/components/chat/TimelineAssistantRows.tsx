@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
 import { HtmlRenderFrame } from "./HtmlRenderFrame";
 import { McpAppFrame } from "./McpAppFrame";
+import { ApertureEmbedFrame } from "./ApertureEmbedFrame";
 import {
   readResponseSubagents,
   readThreadTurnItems,
@@ -471,6 +472,25 @@ export function McpAppTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "
         onSendMessage={ctx.onSendAppMessage}
         awaitingUser={awaitingUser}
         onFullscreenChange={(fullscreen) => ctx.onAppFullscreenChange(row.id, fullscreen)}
+      />
+    </div>
+  );
+}
+
+export function ApertureEmbedTimelineRow({
+  row,
+}: {
+  row: Extract<TimelineRow, { kind: "aperture-embed" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+
+  return (
+    <div className="min-w-0 px-1">
+      <ApertureEmbedFrame
+        key={row.apertureEmbed.refId}
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={row.sourceThreadId}
+        reference={row.apertureEmbed}
       />
     </div>
   );

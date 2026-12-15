@@ -2,7 +2,7 @@ import { Toolbar } from "@base-ui/react/toolbar";
 import { type ProviderInstanceId } from "@t3tools/contracts";
 import { memo, type Dispatch, type SetStateAction, useLayoutEffect, useRef, useState } from "react";
 import { msg, T, useMessages } from "gt-react";
-import { PlusIcon, StarIcon } from "lucide-react";
+import { PlusIcon, SlidersHorizontalIcon, StarIcon } from "lucide-react";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { cn } from "~/lib/utils";
@@ -149,6 +149,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   getDisabledInstanceTooltip?: (entry: ProviderInstanceEntry) => string;
   /** Pins an Add provider action under the scrolling provider list. */
   onAddProvider?: () => void;
+  /** Opens the selected OMP instance's model-role settings. */
+  onOpenRoles?: () => void;
 }) {
   const m = useMessages();
   const showFavorites = props.showFavorites ?? true;
@@ -247,32 +249,60 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
           ))}
         </div>
       </div>
-      {props.onAddProvider ? (
-        <div className="shrink-0 p-1 pt-0">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Toolbar.Button
-                  className={cn(
-                    RAIL_BUTTON_CLASS_NAME,
-                    "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
-                  )}
-                  onClick={props.onAddProvider}
-                  type="button"
-                  aria-label={m(msg("Add provider"))}
-                >
-                  <PlusIcon className="size-5 shrink-0" aria-hidden />
-                </Toolbar.Button>
-              }
-            />
-            <TooltipPopup
-              side={PICKER_TOOLTIP_SIDE}
-              sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
-              align="center"
-            >
-              <T>Add provider</T>
-            </TooltipPopup>
-          </Tooltip>
+      {props.onOpenRoles || props.onAddProvider ? (
+        <div className="shrink-0 space-y-1 p-1 pt-0">
+          {props.onOpenRoles ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toolbar.Button
+                    className={cn(
+                      RAIL_BUTTON_CLASS_NAME,
+                      "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+                    )}
+                    onClick={props.onOpenRoles}
+                    type="button"
+                    aria-label={m(msg("Manage OMP model roles"))}
+                  >
+                    <SlidersHorizontalIcon className="size-5 shrink-0" aria-hidden />
+                  </Toolbar.Button>
+                }
+              />
+              <TooltipPopup
+                side={PICKER_TOOLTIP_SIDE}
+                sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+                align="center"
+              >
+                <T>Manage OMP model roles</T>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
+          {props.onAddProvider ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Toolbar.Button
+                    className={cn(
+                      RAIL_BUTTON_CLASS_NAME,
+                      "text-muted-foreground hover:text-foreground focus-visible:text-foreground",
+                    )}
+                    onClick={props.onAddProvider}
+                    type="button"
+                    aria-label={m(msg("Add provider"))}
+                  >
+                    <PlusIcon className="size-5 shrink-0" aria-hidden />
+                  </Toolbar.Button>
+                }
+              />
+              <TooltipPopup
+                side={PICKER_TOOLTIP_SIDE}
+                sideOffset={PICKER_TOOLTIP_SIDE_OFFSET}
+                align="center"
+              >
+                <T>Add provider</T>
+              </TooltipPopup>
+            </Tooltip>
+          ) : null}
         </div>
       ) : null}
     </Toolbar.Root>

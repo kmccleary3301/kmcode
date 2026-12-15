@@ -36,6 +36,7 @@ import type {
   PullRequestState,
   PullRequestPreview,
   PullRequestUpdateMethod,
+  PullRequestTraceSpan,
   PullRequestViewerPermissions,
   PullRequestVisibility,
   SourceControlProviderKind,
@@ -288,6 +289,29 @@ export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
   readonly mergeQueueRemoval?: PullRequestMergeQueueRemoval;
 }
 
+export type ProviderTraceSpan = Omit<PullRequestTraceSpan, "baselineDurationMs">;
+
+export interface ProviderChangeRequestTrace {
+  readonly headSha: string | null;
+  readonly baseBranch: string | null;
+  readonly spans: ReadonlyArray<ProviderTraceSpan>;
+}
+
+export const ProviderTraceBaseline = Schema.Struct({
+  runs: Schema.Array(
+    Schema.Struct({
+      jobs: Schema.Array(
+        Schema.Struct({
+          name: Schema.String,
+          durationMs: Schema.Int,
+          steps: Schema.Array(Schema.Struct({ name: Schema.String, durationMs: Schema.Int })),
+        }),
+      ),
+    }),
+  ),
+});
+export type ProviderTraceBaseline = typeof ProviderTraceBaseline.Type;
+
 export interface ProviderRemarkCursor {
   readonly commentsAfter: string | null;
   readonly reviewsAfter: string | null;
@@ -450,6 +474,19 @@ export interface PullRequestProviderApi {
     },
     PullRequestProviderError
   >;
+
+  /** Timings and workflow hierarchy, when the host exposes workflow runs. */
+  readonly getChangeRequestTrace?: (
+    input: ProviderRepositoryRef & { readonly number: number },
+  ) => Effect.Effect<ProviderChangeRequestTrace, PullRequestProviderError>;
+
+  /** Successful base-branch runs for one workflow, used to calculate timing baselines. */
+  readonly getChangeRequestTraceBaseline?: (
+    input: ProviderRepositoryRef & {
+      readonly workflowId: string;
+      readonly baseBranch: string;
+    },
+  ) => Effect.Effect<ProviderTraceBaseline, PullRequestProviderError>;
 
   readonly getChangeRequest: (
     input: ProviderRepositoryRef & { readonly number: number },

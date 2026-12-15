@@ -564,6 +564,53 @@ describe("pull request detail decoding", () => {
     }
   });
 
+  it("retains check start and completion times without GitHub's unset timestamps", () => {
+    const detail = detailOf([
+      check({
+        name: "finished",
+        status: "COMPLETED",
+        conclusion: "SUCCESS",
+        startedAt: "2026-12-01T10:00:00Z",
+        completedAt: "2026-12-01T10:00:08Z",
+      }),
+      check({
+        name: "running",
+        status: "IN_PROGRESS",
+        startedAt: "2026-12-01T10:00:10Z",
+        completedAt: "9999-12-31T23:59:59Z",
+      }),
+      check({
+        name: "queued",
+        status: "QUEUED",
+        startedAt: "0001-01-01T00:00:00Z",
+        completedAt: null,
+      }),
+    ]);
+
+    expect(
+      detail.checks.map(({ name, status, startedAt, completedAt }) => ({
+        name,
+        status,
+        startedAt: startedAt ?? null,
+        completedAt: completedAt ?? null,
+      })),
+    ).toEqual([
+      {
+        name: "finished",
+        status: "success",
+        startedAt: "2026-12-01T10:00:00Z",
+        completedAt: "2026-12-01T10:00:08Z",
+      },
+      {
+        name: "running",
+        status: "pending",
+        startedAt: "2026-12-01T10:00:10Z",
+        completedAt: null,
+      },
+      { name: "queued", status: "pending", startedAt: null, completedAt: null },
+    ]);
+  });
+
   it("drops a cancelled check whose workflow run was superseded by a newer run on the head", () => {
     const superseded = {
       workflowName: "CI",

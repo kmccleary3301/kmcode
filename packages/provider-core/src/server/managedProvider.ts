@@ -64,6 +64,32 @@ function keepKnownLatestVersion(previous: ServerProvider, probed: ServerProvider
     : probed;
 }
 
+function shouldRetainSnapshotOnTransientTimeout(
+  previous: ServerProvider,
+  next: ServerProvider,
+): boolean {
+  const previousHealthy =
+    previous.enabled &&
+    previous.installed &&
+    (previous.status === "ready" || (previous.status === "warning" && previous.version !== null));
+  const nextIsProbeTimeout =
+    next.enabled &&
+    next.installed &&
+    next.status === "error" &&
+    next.version === null &&
+    next.message !== undefined &&
+    next.message.toLowerCase().includes("timed out");
+  const previousCheckedAt = Date.parse(previous.checkedAt);
+  const nextCheckedAt = Date.parse(next.checkedAt);
+  const timeoutWithinGrace =
+    Number.isFinite(previousCheckedAt) &&
+    Number.isFinite(nextCheckedAt) &&
+    nextCheckedAt >= previousCheckedAt &&
+    nextCheckedAt - previousCheckedAt <=
+      Duration.toMillis(DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL);
+  return previousHealthy && nextIsProbeTimeout && timeoutWithinGrace;
+}
+
 const FAILED_CHECK_RECHECK_DELAY = "30 seconds";
 // Bounds `provider.refresh` so a stalled or long-lived enrichment cannot wedge callers indefinitely.
 const ENRICHMENT_REFRESH_TIMEOUT = Duration.seconds(25);
@@ -284,8 +310,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     },
   ) {
     const previousSettings = yield* Ref.get(settingsRef);
-    const settingsChanged =
-      options?.forceRefresh === true || input.haveSettingsChanged(previousSettings, nextSettings);
+    const settingsChanged = input.haveSettingsChanged(previousSettings, nextSettings);
     // Nothing watches credential files, so any settings apply rechecks a failed sign-in.
     const { snapshot: currentSnapshot } = yield* Ref.get(snapshotStateRef);
     const forceRefresh =
@@ -323,6 +348,26 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     const probedSnapshot = yield* input.checkProvider.pipe(
       Effect.provideService(DeferringFailedCheck, options?.deferFailure === true),
     );
+    const previous = yield* Ref.get(snapshotStateRef);
+    if (
+      !settingsChanged &&
+      shouldRetainSnapshotOnTransientTimeout(previous.snapshot, probedSnapshot)
+    ) {
+      yield* Effect.logWarning(
+        "Provider health check timed out; retaining last known good status.",
+        {
+          provider: previous.snapshot.driver,
+          instanceId: previous.snapshot.instanceId,
+          version: previous.snapshot.version,
+          message: probedSnapshot.message,
+        },
+      );
+      yield* Ref.set(settingsRef, nextSettings);
+      if (!previous.published) {
+        yield* publishPendingSnapshot(previous.enrichmentGeneration);
+      }
+      return yield* Ref.get(snapshotStateRef).pipe(Effect.map((state) => state.snapshot));
+    }
     // One failed periodic check over a ready provider is often transient; recheck before showing it.
     if (
       options?.deferFailure === true &&

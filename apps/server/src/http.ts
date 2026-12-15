@@ -88,6 +88,14 @@ import { requestUrl } from "./requestUrl.ts";
 const OTLP_TRACES_PROXY_PATH = "/api/observability/v1/traces";
 const LOOPBACK_HOSTNAMES = new Set(["127.0.0.1", "::1", "localhost"]);
 const SVG_CONTENT_SECURITY_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+// The runtime may execute agent-written widgets; keep every byte it loads on an opaque,
+// network-isolated origin, and restrict the document itself with a response-header sandbox.
+export const APERTURE_RUNTIME_CONTENT_SECURITY_POLICY =
+  "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; " +
+  "img-src data: blob:; font-src data: blob:; connect-src 'none'; worker-src blob:; " +
+  "base-uri 'none'; form-action 'none'; sandbox allow-scripts";
+const APERTURE_WIDGET_CONTENT_SECURITY_POLICY = "default-src 'none'; sandbox";
+
 // Opaque origin blocks cookies, storage and API access while allowing scripts.
 // Agent HTML can open without a click, so disallow blocking modals.
 const HTML_CONTENT_SECURITY_POLICY =
@@ -722,6 +730,26 @@ export const layerAssetRoute = HttpRouter.add(
     );
     if (!asset) {
       return HttpServerResponse.text("Not Found", { status: 404 });
+    }
+    if (asset.kind === "aperture-widget") {
+      return HttpServerResponse.uint8Array(asset.bytes, {
+        contentType: "text/plain; charset=utf-8",
+        headers: {
+          "Cache-Control": "private, max-age=3600",
+          "Content-Security-Policy": APERTURE_WIDGET_CONTENT_SECURITY_POLICY,
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+    if (asset.kind === "aperture-runtime") {
+      return HttpServerResponse.uint8Array(asset.bytes, {
+        contentType: "text/html; charset=utf-8",
+        headers: {
+          "Cache-Control": "private, max-age=3600",
+          "Content-Security-Policy": APERTURE_RUNTIME_CONTENT_SECURITY_POLICY,
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
     }
     if (asset.kind === "bytes") {
       const digest = yield* Digest.Digest;

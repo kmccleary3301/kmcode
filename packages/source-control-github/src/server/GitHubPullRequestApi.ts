@@ -146,6 +146,8 @@ import {
   type ProviderAcrossListCursor,
   type ProviderChangeRequestActivity,
   type ProviderRemarkCursor,
+  type ProviderChangeRequestTrace,
+  type ProviderTraceBaseline,
   type ProviderChangeRequestSummary,
   type ProviderCheckLog,
   type ProviderCheckReference,
@@ -679,6 +681,20 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly headSha: string;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
+    readonly getPullRequestTrace: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+    }) => Effect.Effect<ProviderChangeRequestTrace, GitHubPullRequestApiError>;
+    readonly getPullRequestTraceBaseline: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly workflowId: string;
+      readonly baseBranch: string;
+    }) => Effect.Effect<ProviderTraceBaseline, GitHubPullRequestApiError>;
+
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
       readonly includeDetails?: boolean;
@@ -982,6 +998,49 @@ const decodeCheckRunAnnotations = Schema.decodeEffect(
     ),
   ),
 );
+const TraceWorkflowRun = Schema.Struct({
+  id: PositiveInt,
+  name: Schema.NullOr(Schema.String),
+  workflow_id: PositiveInt,
+  status: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  created_at: Schema.String,
+  run_started_at: Schema.NullOr(Schema.String),
+  updated_at: Schema.String,
+  html_url: Schema.String,
+});
+const TraceWorkflowRuns = Schema.Struct({ workflow_runs: Schema.Array(TraceWorkflowRun) });
+const TraceWorkflowJob = Schema.Struct({
+  id: PositiveInt,
+  name: Schema.String,
+  status: Schema.String,
+  conclusion: Schema.NullOr(Schema.String),
+  created_at: Schema.optional(Schema.NullOr(Schema.String)),
+  started_at: Schema.NullOr(Schema.String),
+  completed_at: Schema.NullOr(Schema.String),
+  html_url: Schema.String,
+  steps: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.String,
+        status: Schema.String,
+        conclusion: Schema.NullOr(Schema.String),
+        started_at: Schema.optional(Schema.NullOr(Schema.String)),
+        completed_at: Schema.optional(Schema.NullOr(Schema.String)),
+      }),
+    ),
+  ),
+});
+const TraceWorkflowJobs = Schema.Struct({ jobs: Schema.Array(TraceWorkflowJob) });
+const decodeTraceWorkflowRuns = Schema.decodeUnknownResult(
+  Schema.fromJsonString(TraceWorkflowRuns),
+);
+const decodeTraceWorkflowJobs = Schema.decodeUnknownResult(
+  Schema.fromJsonString(TraceWorkflowJobs),
+);
+const TRACE_PAGE_SIZE = 100;
+const TRACE_MAX_PAGES = 10;
+const TRACE_BASELINE_RUNS = 5;
 const FAILED_CONCLUSIONS = new Set(["failure", "cancelled", "timed_out", "startup_failure"]);
 const ONE_JOB_AT_A_TIME =
   "GitHub re-runs one job of a run at a time. Re-run this one after the other finishes.";
@@ -1481,6 +1540,67 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+  const readTraceWorkflowRunPages = Effect.fn("readTraceWorkflowRunPages")(function* (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+    readonly operation: string;
+    readonly path: string;
+    readonly successfulLimit?: number;
+  }) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const runs: Array<typeof TraceWorkflowRun.Type> = [];
+    let successfulCount = 0;
+    for (let page = 1; page <= TRACE_MAX_PAGES; page++) {
+      const current = yield* restRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: input.operation,
+        path: `repos/${owner}/${name}/${input.path}&per_page=${TRACE_PAGE_SIZE}&page=${page}`,
+        decode: (raw) =>
+          Result.map(decodeTraceWorkflowRuns(raw), (response) => response.workflow_runs),
+      });
+      runs.push(...current);
+      successfulCount += current.filter(
+        (run) => run.status === "completed" && run.conclusion === "success",
+      ).length;
+      if (
+        current.length < TRACE_PAGE_SIZE ||
+        (input.successfulLimit !== undefined && successfulCount >= input.successfulLimit)
+      ) {
+        break;
+      }
+    }
+    return input.successfulLimit === undefined
+      ? runs
+      : runs
+          .filter((run) => run.status === "completed" && run.conclusion === "success")
+          .slice(0, input.successfulLimit);
+  });
+
+  const readTraceJobsForRun = Effect.fn("readTraceJobsForRun")(function* (input: {
+    readonly cwd: string;
+    readonly host: string;
+    readonly repository: string;
+    readonly runId: number;
+    readonly operation: string;
+  }) {
+    const { owner, name } = parseRepositorySelector(input.repository);
+    const jobs: Array<typeof TraceWorkflowJob.Type> = [];
+    for (let page = 1; page <= TRACE_MAX_PAGES; page++) {
+      const current = yield* restRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: input.operation,
+        path: `repos/${owner}/${name}/actions/runs/${input.runId}/jobs?per_page=${TRACE_PAGE_SIZE}&page=${page}`,
+        decode: (raw) => Result.map(decodeTraceWorkflowJobs(raw), (response) => response.jobs),
+      });
+      jobs.push(...current);
+      if (current.length < TRACE_PAGE_SIZE) break;
+    }
+    return jobs;
+  });
+
   // The last ETag and body of each polled REST read, so an unchanged answer comes back as a
   // 304, which GitHub does not charge. Keyed by the credential the request is pinned to, so a
   // validator never revalidates another account's body. A 304 writes the entry back, so one
@@ -1866,6 +1986,164 @@ export const make = Effect.gen(function* () {
       ),
     );
   };
+
+  const traceDurationMs = (startedAt: string | null, completedAt: string | null) => {
+    if (startedAt === null || completedAt === null) return null;
+    const start = Date.parse(startedAt);
+    const end = Date.parse(completedAt);
+    return Number.isFinite(start) && Number.isFinite(end) && end >= start ? end - start : null;
+  };
+
+  const traceStatus = (status: string, conclusion: string | null) => {
+    if (status !== "completed") return "pending" as const;
+    switch (conclusion) {
+      case "success":
+        return "success" as const;
+      case "failure":
+      case "timed_out":
+        return "failure" as const;
+      case "cancelled":
+        return "cancelled" as const;
+      case "skipped":
+        return "skipped" as const;
+      case "action_required":
+        return "action-required" as const;
+      case "neutral":
+        return "neutral" as const;
+      default:
+        return "neutral" as const;
+    }
+  };
+
+  const getPullRequestTrace: GitHubPullRequestApi["Service"]["getPullRequestTrace"] = Effect.fn(
+    "getPullRequestTrace",
+  )(function* (input) {
+    const detail = yield* getPullRequestDetail(input);
+    const headSha = detail.headSha ?? null;
+    if (headSha === null) {
+      return { headSha: null, baseBranch: detail.baseBranch ?? null, spans: [] };
+    }
+    const runs = yield* readTraceWorkflowRunPages({
+      ...input,
+      operation: "getPullRequestTrace",
+      path: `actions/runs?head_sha=${encodeURIComponent(headSha)}`,
+    });
+    const jobsByRun = yield* Effect.forEach(
+      runs,
+      (run) =>
+        readTraceJobsForRun({
+          ...input,
+          runId: run.id,
+          operation: "getPullRequestTrace",
+        }),
+      { concurrency: 4 },
+    );
+    const spans: ProviderChangeRequestTrace["spans"][number][] = [];
+    for (const [runIndex, run] of runs.entries()) {
+      const workflowName = run.name?.trim() || `Workflow ${run.workflow_id}`;
+      const workflowId = String(run.workflow_id);
+      const workflowSpanId = `workflow:${run.id}`;
+      const workflowStartedAt = run.run_started_at ?? run.created_at;
+      spans.push({
+        id: workflowSpanId,
+        parentId: null,
+        kind: "workflow",
+        name: workflowName,
+        workflowId,
+        workflowName,
+        status: traceStatus(run.status, run.conclusion),
+        startedAt: workflowStartedAt,
+        completedAt: run.status === "completed" ? run.updated_at : null,
+        url: run.html_url,
+      });
+      spans.push({
+        id: `queue:${run.id}`,
+        parentId: workflowSpanId,
+        kind: "queue",
+        name: "Queued",
+        workflowId,
+        workflowName,
+        status: run.run_started_at === null ? traceStatus(run.status, run.conclusion) : "success",
+        startedAt: run.created_at,
+        completedAt: run.run_started_at ?? (run.status === "completed" ? run.updated_at : null),
+        url: run.html_url,
+      });
+      for (const job of jobsByRun[runIndex] ?? []) {
+        const jobName = job.name.trim() || `Job ${job.id}`;
+        const jobSpanId = `job:${run.id}:${job.id}`;
+        spans.push({
+          id: jobSpanId,
+          parentId: workflowSpanId,
+          kind: "job",
+          name: jobName,
+          workflowId,
+          workflowName,
+          status: traceStatus(job.status, job.conclusion),
+          startedAt: job.started_at,
+          completedAt: job.status === "completed" ? job.completed_at : null,
+          url: job.html_url,
+        });
+        for (const [stepIndex, step] of (job.steps ?? []).entries()) {
+          spans.push({
+            id: `step:${run.id}:${job.id}:${stepIndex}`,
+            parentId: jobSpanId,
+            kind: "step",
+            name: step.name.trim() || `Step ${stepIndex + 1}`,
+            workflowId,
+            workflowName,
+            status: traceStatus(step.status, step.conclusion),
+            startedAt: step.started_at ?? null,
+            completedAt: step.completed_at ?? null,
+            url: job.html_url,
+          });
+        }
+      }
+    }
+    return { headSha, baseBranch: detail.baseBranch ?? null, spans };
+  });
+
+  const getPullRequestTraceBaseline: GitHubPullRequestApi["Service"]["getPullRequestTraceBaseline"] =
+    Effect.fn("getPullRequestTraceBaseline")(function* (input) {
+      const runs = yield* readTraceWorkflowRunPages({
+        ...input,
+        operation: "getPullRequestTraceBaseline",
+        path: `actions/workflows/${encodeURIComponent(input.workflowId)}/runs?branch=${encodeURIComponent(input.baseBranch)}`,
+        successfulLimit: TRACE_BASELINE_RUNS,
+      });
+      const history = yield* Effect.forEach(
+        runs,
+        (run) =>
+          readTraceJobsForRun({
+            ...input,
+            runId: run.id,
+            operation: "getPullRequestTraceBaseline",
+          }),
+        { concurrency: 3 },
+      );
+      return {
+        runs: history.map((jobs) => ({
+          jobs: jobs.flatMap((job) => {
+            const durationMs = traceDurationMs(job.started_at, job.completed_at);
+            if (durationMs === null) return [];
+            return [
+              {
+                name: job.name.trim() || `Job ${job.id}`,
+                durationMs,
+                steps: (job.steps ?? []).flatMap((step) => {
+                  const stepDurationMs = traceDurationMs(
+                    step.started_at ?? null,
+                    step.completed_at ?? null,
+                  );
+                  return stepDurationMs === null
+                    ? []
+                    : [{ name: step.name.trim(), durationMs: stepDurationMs }];
+                }),
+              },
+            ];
+          }),
+        })),
+      };
+    });
 
   const workflowApprovalLimit = 1_000;
   const workflowApprovalReadError = (cwd: string, cause: unknown) =>
@@ -2408,6 +2686,8 @@ export const make = Effect.gen(function* () {
     pullRequestEvents: yield* GitHubPullRequestEvents.make,
 
     getPullRequestDetail,
+    getPullRequestTrace,
+    getPullRequestTraceBaseline,
     getPullRequestPreview: Effect.fn("GitHubPullRequestApi.getPullRequestPreview")(
       function (input) {
         const { owner, name } = parseRepositorySelector(input.repository);

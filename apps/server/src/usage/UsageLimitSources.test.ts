@@ -9,12 +9,12 @@ import {
   SecretProviderKind,
   ServerConfigStreamEvent,
   UsageLimitSourceId,
+  UsageLimitSourceSnapshot,
   applyUsageLimitSourceCheckStamps,
   usageLimitSourceCheckStamps,
   type ServerProvider,
   type ServerProviderUsageWindow,
   type ServerSettings as ServerSettingsValue,
-  type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
@@ -31,10 +31,62 @@ import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
+const decodeUsageLimitSourceSnapshot = Schema.decodeSync(UsageLimitSourceSnapshot);
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
+const ompUsageSnapshot: UsageLimitSourceSnapshot = {
+  id: UsageLimitSourceId.make("omp:team"),
+  kind: "omp",
+  instanceId: ProviderInstanceId.make("team"),
+  label: "Oh My Pi",
+  checkedAt: "2026-11-13T12:00:00.000Z",
+  accounts: [],
+};
+
+it("decodes OMP source snapshots with their provider-instance identity", () => {
+  expect(decodeUsageLimitSourceSnapshot(ompUsageSnapshot)).toEqual(ompUsageSnapshot);
+});
+
+it.effect("aggregates configured snapshots with enabled provider-instance usage readers", () =>
+  Effect.gen(function* () {
+    const configuredSnapshot: UsageLimitSourceSnapshot = {
+      id: UsageLimitSourceId.make("hub"),
+      kind: "cliproxy",
+      label: "Hub",
+      checkedAt: ompUsageSnapshot.checkedAt,
+      accounts: [],
+    };
+    let disabledReads = 0;
+    const instances = [
+      {
+        enabled: true,
+        readUsageLimitSource: Effect.succeed(ompUsageSnapshot),
+      },
+      {
+        enabled: false,
+        readUsageLimitSource: Effect.sync(() => {
+          disabledReads += 1;
+          return ompUsageSnapshot;
+        }),
+      },
+      { enabled: true },
+    ] satisfies ReadonlyArray<{
+      readonly enabled: boolean;
+      readonly readUsageLimitSource?: Effect.Effect<UsageLimitSourceSnapshot | undefined>;
+    }>;
+
+    const snapshots = yield* UsageLimitSources.readUsageLimitSourceSnapshots(
+      [Effect.succeed(configuredSnapshot)],
+      instances,
+    );
+
+    expect(snapshots).toEqual([configuredSnapshot, ompUsageSnapshot]);
+    expect(disabledReads).toBe(0);
+  }),
+);
 
 it.effect("keeps malformed source URLs encodable for config subscribers", () =>
   Effect.gen(function* () {
@@ -116,6 +168,7 @@ it.effect("keeps malformed source URLs encodable for config subscribers", () =>
         HttpClient.HttpClient,
         HttpClient.make(() => Effect.die("Unexpected network request")),
       ),
+      ProviderInstanceRegistry.layerEmpty,
       NodeCrypto.layer,
     ]),
   ),
@@ -194,6 +247,7 @@ it.effect("publishes validated HTTP quotas as display-only accounts", () => {
         shouldRunScopeWork: () => Effect.succeed(false),
       }),
       Layer.succeed(HttpClient.HttpClient, client),
+      ProviderInstanceRegistry.layerEmpty,
       NodeCrypto.layer,
     ]),
   );
@@ -267,6 +321,7 @@ const countHttpQuotaReadsAfterProfileSwitch = (
         shouldRunScopeWork: () => Effect.succeed(true),
       }),
       Layer.succeed(HttpClient.HttpClient, client),
+      ProviderInstanceRegistry.layerEmpty,
       NodeCrypto.layer,
     ]),
   );
@@ -331,6 +386,7 @@ it.effect("names an anonymous HTTP quota source by its exact path", () =>
           ),
         ),
       ),
+      ProviderInstanceRegistry.layerEmpty,
       NodeCrypto.layer,
     ]),
   ),
@@ -397,6 +453,7 @@ it.effect("reads a management key from its secret provider", () => {
           }),
         ),
       ),
+      ProviderInstanceRegistry.layerEmpty,
       NodeCrypto.layer,
     ]),
   );
@@ -711,6 +768,7 @@ it.effect(
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, client),
+        ProviderInstanceRegistry.layerEmpty,
         NodeCrypto.layer,
       ]),
     );
@@ -797,6 +855,7 @@ it.effect(
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, client),
+        ProviderInstanceRegistry.layerEmpty,
         NodeCrypto.layer,
       ]),
     );
@@ -893,6 +952,7 @@ it.effect(
           invalidate: () => Effect.void,
         }),
         Layer.succeed(HttpClient.HttpClient, client),
+        ProviderInstanceRegistry.layerEmpty,
         NodeCrypto.layer,
       ]),
     );

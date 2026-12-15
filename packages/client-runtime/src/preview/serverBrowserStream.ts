@@ -11,6 +11,45 @@ import type { M } from "gt-i18n";
 
 export const PREVIEW_STREAM_BASE_PATH = "/api/preview-stream";
 
+const VALID_STREAM_CURSORS: Readonly<Record<string, true>> = {
+  auto: true,
+  default: true,
+  none: true,
+  "context-menu": true,
+  help: true,
+  pointer: true,
+  progress: true,
+  wait: true,
+  cell: true,
+  crosshair: true,
+  text: true,
+  "vertical-text": true,
+  alias: true,
+  copy: true,
+  move: true,
+  "no-drop": true,
+  "not-allowed": true,
+  grab: true,
+  grabbing: true,
+  "all-scroll": true,
+  "col-resize": true,
+  "row-resize": true,
+  "n-resize": true,
+  "e-resize": true,
+  "s-resize": true,
+  "w-resize": true,
+  "ne-resize": true,
+  "nw-resize": true,
+  "se-resize": true,
+  "sw-resize": true,
+  "ew-resize": true,
+  "ns-resize": true,
+  "nesw-resize": true,
+  "nwse-resize": true,
+  "zoom-in": true,
+  "zoom-out": true,
+};
+
 export interface PreviewStreamViewport {
   readonly width: number;
   readonly height: number;
@@ -219,6 +258,9 @@ export interface PreviewStreamTarget {
   /** Viewer backing-store size in device px. The server never sends larger frames. */
   readonly maxWidth: number;
   readonly maxHeight: number;
+  /** Initial CSS viewport size for fill-mode tabs so the first frame fits the surface. */
+  readonly width?: number;
+  readonly height?: number;
   /** Passive viewers reduce their own access, including automatic control grants. */
   readonly interactive?: boolean;
   /** Starts with frame streaming paused while keeping viewer presence attached. */
@@ -226,11 +268,13 @@ export interface PreviewStreamTarget {
 }
 
 export interface PreviewStreamEvents {
-  readonly onFrame: (jpeg: ArrayBuffer) => void;
+  /** One complete JPEG or PNG frame. */
+  readonly onFrame: (frame: ArrayBuffer) => void;
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
-  readonly onPointer?: (pointer: PreviewStreamPointer) => void;
+  /** CSS cursor keyword under the controlling viewer's pointer. */
   readonly onCursor?: (cursor: string) => void;
+  readonly onPointer?: (pointer: PreviewStreamPointer) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
@@ -276,6 +320,14 @@ export function createPreviewStreamClient(
       maxWidth: String(maxWidth),
       maxHeight: String(maxHeight),
     });
+    if (target.width !== undefined && target.height !== undefined) {
+      const width = Math.round(target.width);
+      const height = Math.round(target.height);
+      if (width >= 100 && height >= 100) {
+        query.set("width", String(width));
+        query.set("height", String(height));
+      }
+    }
     if (target.interactive === false) query.set("interactive", "false");
     if (paused) query.set("paused", "true");
     return withDeviceHubQuery(`${target.access.wsBase}/ws?${query.toString()}`, target.access);
@@ -350,7 +402,6 @@ export function createPreviewStreamClient(
         generation,
         dialog,
         text,
-        cursor,
         id,
         fileName,
         sizeBytes,
@@ -362,6 +413,7 @@ export function createPreviewStreamClient(
         options,
         selectedIndex,
         message: reason,
+        cursor,
       } = message as Record<string, unknown>;
       if (type === "frameCapSupported") {
         frameCapSupported = true;
@@ -408,7 +460,11 @@ export function createPreviewStreamClient(
         typeof sequence === "number"
       ) {
         events.onPointer?.({ phase, x, y, sequence });
-      } else if (type === "cursor" && typeof cursor === "string") {
+      } else if (
+        type === "cursor" &&
+        typeof cursor === "string" &&
+        VALID_STREAM_CURSORS[cursor] === true
+      ) {
         events.onCursor?.(cursor);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
@@ -535,8 +591,20 @@ export function createPreviewStreamClient(
 }
 
 export interface PreviewFramePainter {
-  readonly paint: (jpeg: ArrayBuffer) => void;
+  readonly paint: (frame: ArrayBuffer) => void;
   readonly stop: () => void;
+}
+
+/** Sniffs PNG vs JPEG frame payloads by magic bytes so lossless stills decode cleanly. */
+export function previewFrameMimeType(frame: ArrayBuffer): "image/png" | "image/jpeg" {
+  const header = new Uint8Array(frame, 0, Math.min(4, frame.byteLength));
+  return header.length >= 4 &&
+    header[0] === 0x89 &&
+    header[1] === 0x50 &&
+    header[2] === 0x4e &&
+    header[3] === 0x47
+    ? "image/png"
+    : "image/jpeg";
 }
 
 /** One decode at a time, keeping only the latest waiting frame for slow viewers. */
@@ -548,9 +616,9 @@ export function createPreviewFramePainter(
   let stopped = false;
   let decoding = false;
   let waiting: ArrayBuffer | null = null;
-  const draw = (jpeg: ArrayBuffer) => {
+  const draw = (frame: ArrayBuffer) => {
     decoding = true;
-    void createImageBitmap(new Blob([jpeg], { type: "image/jpeg" }))
+    void createImageBitmap(new Blob([frame], { type: previewFrameMimeType(frame) }))
       .then((bitmap) => {
         if (stopped || !context) {
           bitmap.close();
@@ -573,10 +641,10 @@ export function createPreviewFramePainter(
       });
   };
   return {
-    paint: (jpeg) => {
+    paint: (frame) => {
       if (stopped) return;
-      if (decoding) waiting = jpeg;
-      else draw(jpeg);
+      if (decoding) waiting = frame;
+      else draw(frame);
     },
     stop: () => {
       stopped = true;

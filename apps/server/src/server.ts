@@ -146,6 +146,11 @@ import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import * as ApertureConnection from "./aperture/ApertureConnection.ts";
+import * as ApertureEmbedBridge from "./aperture/ApertureEmbedBridge.ts";
+import * as ApertureEmbedToken from "./aperture/ApertureEmbedToken.ts";
+import * as ApertureRuntime from "./aperture/ApertureRuntime.ts";
+import * as ApertureWidgetStore from "./aperture/ApertureWidgetStore.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -321,6 +326,18 @@ const layerServerSettings = ServerSettings.layer.pipe(
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
 );
+
+const layerApertureCore = Layer.mergeAll(
+  ApertureConnection.layer,
+  ApertureEmbedToken.layer,
+  ApertureRuntime.layer,
+  ApertureWidgetStore.layer,
+).pipe(
+  Layer.provideMerge(FetchHttpClient.layer),
+  Layer.provideMerge(layerServerSettings),
+  Layer.provideMerge(ServerSecretStore.layer),
+);
+const layerAperture = ApertureEmbedBridge.layer.pipe(Layer.provideMerge(layerApertureCore));
 
 const layerNativeTelemetry = NativeTelemetryClient.layer.pipe(
   Layer.provide(ResourceMonitorBinary.layer),
@@ -948,6 +965,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
+  Layer.provideMerge(layerAperture),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),

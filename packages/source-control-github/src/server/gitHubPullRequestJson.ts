@@ -666,7 +666,7 @@ const STILL_RUNNING = "9999-12-31T23:59:59Z";
 
 function realTimestamp(value: string | null | undefined): string | null {
   const at = trimmed(value);
-  return at === null || at === UNSET_TIMESTAMP ? null : at;
+  return at === null || at === UNSET_TIMESTAMP || at === STILL_RUNNING ? null : at;
 }
 
 function isNamelessCheck(raw: CheckFields): boolean {
@@ -702,6 +702,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
   return (raw ?? []).flatMap((check) => {
     const name = trimmed(check.name) ?? trimmed(check.context);
     if (name === null) return [];
+    const startedAt = realTimestamp(check.startedAt);
+    const completedAt = realTimestamp(check.completedAt);
     const status = toCheckStatus(check);
     const run = check.workflowRun;
     if (status === "cancelled" && run != null) {
@@ -717,6 +719,8 @@ function toCheckEntries(raw: ReadonlyArray<CheckFields> | null | undefined): Rea
           description: trimmed(check.description),
           url: trimmed(check.detailsUrl) ?? trimmed(check.targetUrl),
           ...(typeof check.isRequired === "boolean" ? { required: check.isRequired } : {}),
+          ...(startedAt === null ? {} : { startedAt }),
+          ...(completedAt === null ? {} : { completedAt }),
         },
         workflowName: trimmed(check.workflowName),
         at:

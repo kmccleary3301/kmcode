@@ -451,6 +451,12 @@ const THREAD_ONLY = new Set<unknown>([
   McpInvocationContext.hiddenWithoutBackgroundWait,
 ]);
 
+export const threadOnlyEnabledWhen = (isEnabled: () => boolean) => {
+  const enabledWhen = () => isEnabled() && McpInvocationContext.hiddenFromOutsideClients();
+  THREAD_ONLY.add(enabledWhen);
+  return enabledWhen;
+};
+
 /**
  * Every tool that takes a linked environment runs there the same way: its
  * declaration checks the caller here, and the same call goes to the other

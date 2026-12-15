@@ -30,6 +30,7 @@ import {
 import { ChevronRightIcon } from "lucide-react";
 import { ModelListRow } from "./ModelListRow";
 import { ModelPickerSidebar } from "./ModelPickerSidebar";
+import { ModelPickerRolesDialog } from "./ModelPickerRolesDialog";
 import { useProviderWorkspaceSnapshotRefresh } from "./useProviderWorkspaceSnapshotRefresh";
 import { getProviderStatusMessage, hasProviderSetup } from "./ProviderStatusBanner";
 import {
@@ -395,6 +396,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     onOpenProviderSetup,
   } = props;
   const [searchQuery, setSearchQuery] = useState("");
+  const [rolesOpen, setRolesOpen] = useState(false);
   const modelListRef = useRef<LegendListRef | null>(null);
   const pickerContentRef = useRef<HTMLDivElement>(null);
   const view = useOwnerWindow();
@@ -509,6 +511,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
   const handleSelectInstance = (instanceId: ProviderInstanceId | "favorites") => {
     setSelectedInstanceId(instanceId);
     // Focusing the search on touch raises the on-screen keyboard on every provider tap.
+    setRolesOpen(false);
     if (view.matchMedia("(pointer: coarse)").matches) return;
     view.requestAnimationFrame(() => {
       focusSearchInput();
@@ -819,6 +822,13 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
 
   const selectedEntry =
     selectedInstanceId === "favorites" ? undefined : entryByInstanceId.get(selectedInstanceId);
+  const rolesEntry =
+    props.environmentId !== null &&
+    selectedEntry?.driverKind === "omp" &&
+    isProviderInstancePickerReady(selectedEntry) &&
+    !lockedDisabledInstanceIds?.has(selectedEntry.instanceId)
+      ? selectedEntry
+      : null;
   const providerSetupEntries =
     !isSearching && canOpenProviderSetup
       ? instanceEntries.filter(
@@ -969,6 +979,14 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     // One provider, so moving between provider icons does not repeat the hover delay.
     <TooltipProvider>
       <WindowKeyDownListener onKeyDown={onWindowKeyDown} />
+      {rolesOpen && rolesEntry !== null && props.environmentId !== null ? (
+        <ModelPickerRolesDialog
+          environmentId={props.environmentId}
+          entry={rolesEntry}
+          open
+          onOpenChange={setRolesOpen}
+        />
+      ) : null}
       <div
         ref={pickerContentRef}
         className={cn(
@@ -995,6 +1013,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
             instanceEntries={sidebarInstanceEntries}
             showFavorites
             {...(props.onAddProvider ? { onAddProvider: props.onAddProvider } : {})}
+            {...(rolesEntry === null ? {} : { onOpenRoles: () => setRolesOpen(true) })}
             {...(selectableUnavailableInstanceIds ? { selectableUnavailableInstanceIds } : {})}
             {...(lockedDisabledInstanceIds
               ? {

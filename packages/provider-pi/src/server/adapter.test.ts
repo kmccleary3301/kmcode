@@ -29,6 +29,7 @@ import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compactDynamicToolOutput, toolOutputImages } from "@t3tools/shared/toolOutput";
+import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
@@ -51,6 +52,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
 import { PI_PROVIDER } from "./adapter.ts";
+import { OMP_DIALECT } from "./dialect.ts";
 import {
   FAKE_SESSION_FILE,
   type FakePi,
@@ -173,11 +175,14 @@ interface OpenPiOptions {
   readonly initialNativeThreadId?: string;
   readonly backgroundCompaction?: Effect.Effect<boolean>;
   readonly promptSuggestions?: Effect.Effect<boolean>;
+  readonly dialect?: typeof OMP_DIALECT;
   readonly setup?: (fake: FakePi) => void;
 }
 
 const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPiOptions = {}) {
-  const fake = options.fake ?? (yield* makeFakePi());
+  const fake =
+    options.fake ??
+    (yield* makeFakePi(options.dialect === undefined ? {} : { dialect: options.dialect }));
   const offers = options.withOffers
     ? yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>()
     : undefined;
@@ -187,6 +192,7 @@ const openPiSession = Effect.fn("PiTest.openSession")(function* (options: OpenPi
     ...(offers === undefined
       ? {}
       : { continuationRequests: { offer: (req) => Queue.offer(offers, req).pipe(Effect.asVoid) } }),
+    ...(options.dialect === undefined ? {} : { dialect: options.dialect }),
   });
   const harness = yield* AdapterHarness.open(adapter, {
     threadId: THREAD_ID,
@@ -1747,6 +1753,84 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "publishes bounded OMP subagent live content and clears it when the child settles",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.toolStart("call_task", "task", { task: "inspect the layout" }));
+      yield* fake.emit({
+        type: "subagent_lifecycle",
+        payload: {
+          id: "0-Scout",
+          agent: "scout",
+          task: "inspect the layout",
+          status: "running",
+          parentToolCallId: "call_task",
+          index: 0,
+        },
+      });
+      const running = yield* awaitSubagent(harness, (subagent) => subagent.status === "running");
+      const runningItem = yield* awaitItem(
+        harness,
+        "subagent",
+        (item) => item.subagentId === running.id && item.status === "running",
+      );
+
+      const longText = `${"x".repeat(9_000)}END`;
+      yield* fake.emit({
+        type: "subagent_event",
+        payload: {
+          id: "0-Scout",
+          event: {
+            type: "message_update",
+            assistantMessageEvent: {
+              type: "text_delta",
+              contentIndex: 0,
+              delta: "END",
+              partial: { content: [{ type: "text", text: longText }] },
+            },
+          },
+        },
+      });
+      const live = yield* harness.awaitEventOf(
+        "subagent_live.updated",
+        (event) => event.liveContent !== null,
+      );
+      assert.equal(live.threadId, THREAD_ID);
+      assert.equal(live.turnItemId, runningItem.id);
+      assert.equal(live.subagentId, running.id);
+      assert.deepEqual(live.liveContent, {
+        kind: "assistant",
+        text: longText.slice(-8_192),
+        truncated: true,
+      });
+
+      yield* fake.emit({
+        type: "subagent_lifecycle",
+        payload: {
+          id: "0-Scout",
+          agent: "scout",
+          task: "inspect the layout",
+          status: "completed",
+          parentToolCallId: "call_task",
+          index: 0,
+        },
+      });
+      yield* awaitSubagent(
+        harness,
+        (subagent) => subagent.id === running.id && subagent.status === "completed",
+      );
+      const cleared = yield* harness.awaitEventOf(
+        "subagent_live.updated",
+        (event) => event.liveContent === null,
+      );
+      assert.equal(cleared.threadId, THREAD_ID);
+      assert.equal(cleared.turnItemId, runningItem.id);
+      assert.equal(cleared.subagentId, running.id);
+    }),
+  );
+
+  piTest(
     "fails a subagent whose launch the provider refuses",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -1793,6 +1877,80 @@ describe("PiAdapter", () => {
         status: "failed",
         result: toolError,
       });
+    }),
+  );
+
+  piTest(
+    "interrupts an OMP child when its settled session reports no pending async work",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.toolStart("call_workpool", "eval", { code: "await pool.wait()" }));
+      yield* fake.emit({
+        type: "subagent_progress",
+        payload: {
+          index: 0,
+          agent: "task",
+          agentSource: "extension",
+          task: "collect evidence",
+          parentToolCallId: "call_workpool",
+          progress: {
+            id: "researcher-b1",
+            agent: "task",
+            status: "running",
+            task: "collect evidence",
+          },
+        },
+      });
+      yield* fake.emit(
+        pi.toolEnd(
+          "call_workpool",
+          "eval",
+          textResult("Spawned background work", {
+            details: { async: { state: "running", jobId: "research" } },
+          }),
+        ),
+      );
+      yield* fake.emitAll(
+        pi.toolStart("after-workpool", "read", { path: "sentinel" }),
+        pi.toolEnd("after-workpool", "read", textResult("done")),
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.nativeItemRef?.nativeId === "after-workpool" &&
+          event.turnItem.status === "completed",
+      );
+
+      const activeSubagents = harness
+        .events()
+        .flatMap((event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_workpool:subagent:researcher-b1"
+            ? [event.subagent]
+            : [],
+        );
+      assert.equal(activeSubagents.at(-1)?.status, "running");
+      const pendingAfterSpawn = harness.session.hasPendingBackgroundWork;
+      assert.isDefined(pendingAfterSpawn);
+      if (pendingAfterSpawn !== undefined) assert.isTrue(yield* pendingAfterSpawn);
+
+      fake.queueState({ hasPendingAsyncWork: false });
+      yield* fake.emit(pi.settled());
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const settledSubagents = harness
+        .events()
+        .flatMap((event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_workpool:subagent:researcher-b1"
+            ? [event.subagent]
+            : [],
+        );
+      assert.equal(settledSubagents.at(-1)?.status, "interrupted");
+      const pendingAfterSettle = harness.session.hasPendingBackgroundWork;
+      assert.isDefined(pendingAfterSettle);
+      if (pendingAfterSettle !== undefined) assert.isFalse(yield* pendingAfterSettle);
     }),
   );
 
@@ -2805,6 +2963,50 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "keeps OMP turn-scoped confirmations out of session approvals",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const firstTurn = yield* beginTurn(thread, fake, "Check the coding-plan reserve");
+      const reserveConfirm = {
+        ...pi.confirm(
+          "ui-reserve",
+          "Coding-plan reserve reached",
+          "The selected model is inside its configured reserve.",
+        ),
+        allowSessionApproval: false,
+      };
+      const firstRequest = afterEvents(harness);
+      yield* fake.emit(reserveConfirm);
+      const first = yield* awaitItem(harness, "approval_request", undefined, firstRequest);
+      assert.isTrue(
+        first.options?.every((option) => option.decision !== "acceptForSession") === true,
+      );
+      assert.isNotNull(first.providerTurnId);
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: first.requestId,
+        decision: "acceptForSession",
+      });
+      assert.equal((yield* fake.takeRequest("extension_ui_response"))["confirmed"], true);
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* firstTurn.awaitTerminal();
+
+      const secondTurn = yield* beginTurn(thread, fake, "Check the coding-plan reserve again");
+      const nextRequest = afterEvents(harness);
+      yield* fake.emit({ ...reserveConfirm, id: "ui-reserve-next" });
+      const next = yield* awaitItem(harness, "approval_request", undefined, nextRequest);
+      assert.isNotNull(next.providerTurnId);
+      assert.notEqual(next.providerTurnId, first.providerTurnId);
+      yield* harness.session.respondToRuntimeRequest({
+        requestId: next.requestId,
+        decision: "accept",
+      });
+      yield* fake.takeRequest("extension_ui_response");
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* secondTurn.awaitTerminal();
+    }),
+  );
+
+  piTest(
     "renders an ask_user_question select from the tool call's structured question",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();
@@ -3813,6 +4015,42 @@ describe("PiAdapter", () => {
       assert.equal((yield* turn.awaitTerminal()).status, "completed");
     }),
   );
+  piTest(
+    "uses OMP identity, steering, and narration without exposing private thinking",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      assert.equal(harness.session.providerSession.driver, "omp");
+
+      const turn = yield* thread.startTurn("Hello OMP");
+      const prompt = yield* fake.takeRequest("prompt");
+      assert.deepEqual(
+        { message: prompt["message"], streamingBehavior: prompt["streamingBehavior"] },
+        { message: "Hello OMP", streamingBehavior: "steer" },
+      );
+      yield* fake.emitAll(pi.agentStart, pi.assistantStart);
+      yield* fake.emit({
+        type: "message_end",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "thinking", narration: true, thinking: "Checking." },
+            { type: "thinking", thinking: "Private plan" },
+            { type: "text", text: "Done." },
+          ],
+        },
+      });
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      yield* turn.awaitTerminal();
+
+      const narration = yield* awaitItem(
+        harness,
+        "assistant_message",
+        (item) => item.text === "Checking.",
+      );
+      assert.equal(narration.streaming, false);
+      assert.isFalse(harness.assistantText(turn).includes("Private plan"));
+    }),
+  );
 });
 
 describe("PiRpc framing", () => {
@@ -3868,6 +4106,73 @@ describe("PiRpc framing", () => {
   });
 });
 
+describe("OMP Pi RPC negotiation", () => {
+  it.effect("negotiates protocol 2 and reassembles a chunked event", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi({ dialect: OMP_DIALECT });
+      const connection = yield* makePiRpcConnection({
+        command: "omp",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      assert.equal((yield* Queue.take(connection.events))["type"], "ready");
+      const chunkSize = 256 * 1024;
+      const bytes = Buffer.from(
+        JSON.stringify({ type: "omp_payload", payload: "x".repeat(chunkSize + 7) }),
+      );
+      const count = Math.ceil(bytes.length / chunkSize);
+      for (let index = 0; index < count; index += 1) {
+        const part = bytes.subarray(
+          index * chunkSize,
+          Math.min(bytes.length, (index + 1) * chunkSize),
+        );
+        yield* fake.emit({
+          type: "rpc_chunk",
+          chunkId: "test",
+          index,
+          count,
+          byteLength: bytes.length,
+          data: part.toString("base64"),
+        });
+      }
+      const event = yield* Queue.take(connection.events);
+      assert.equal(event["type"], "omp_payload");
+      assert.equal(event["payload"], "x".repeat(chunkSize + 7));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+  it.effect("rejects an OMP chunk sequence interrupted by another RPC record", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakePi({ dialect: OMP_DIALECT });
+      const connection = yield* makePiRpcConnection({
+        command: "omp",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, fake.spawner));
+      assert.equal((yield* Queue.take(connection.events))["type"], "ready");
+      const bytes = Buffer.from("{}");
+      yield* fake.emit({
+        type: "rpc_chunk",
+        chunkId: "test",
+        index: 0,
+        count: 2,
+        byteLength: bytes.length,
+        data: bytes.subarray(0, 1).toString("base64"),
+      });
+      yield* fake.emit({ type: "interruption" });
+      const error = yield* Queue.take(connection.events).pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "PiRpcError",
+        operation: "reassemble",
+        detail: "OMP rpc_chunk sequence was interrupted",
+      });
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
 describe("PiRpc early process exit", () => {
   it.effect("reports a nonzero exit code instead of an unexplained stdout close", () =>
     Effect.gen(function* () {
@@ -3898,6 +4203,49 @@ describe("PiRpc early process exit", () => {
         assert.notInclude(error.detail ?? "", secret);
         assert.notInclude(error.message, secret);
       }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+});
+
+describe("PiRpc crash diagnostics", () => {
+  it.effect("includes a redacted OMP crash signature in the process error", () =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+      const exitCode = yield* Deferred.make<ChildProcessSpawner.ExitCode>();
+      yield* Queue.offer(
+        stdout,
+        new TextEncoder().encode(
+          '{"type":"ready","supportedProtocolVersions":[2]}\n' +
+            '{"type":"response","id":"t3-0","command":"negotiate_protocol","success":true}\n',
+        ),
+      );
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          makeFakeChildHandle({
+            exitCode: Deferred.await(exitCode),
+            stdout: Stream.fromQueue(stdout),
+            stderr: Stream.fromIterable([
+              new TextEncoder().encode(
+                "Bun v1.2.0\npanic(main thread): unable to read API_KEY=super-secret\n",
+              ),
+            ]),
+          }),
+        ),
+      );
+      const connection = yield* makePiRpcConnection({
+        command: "omp",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+        dialect: OMP_DIALECT,
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.equal((yield* Queue.take(connection.events))["type"], "ready");
+      yield* Queue.end(stdout);
+      yield* Deferred.succeed(exitCode, ChildProcessSpawner.ExitCode(1));
+
+      const error = yield* Queue.take(connection.events).pipe(Effect.flip);
+      assert.include(error.detail ?? "", "panic(main thread): unable to read API_KEY=[REDACTED]");
+      assert.notInclude(error.message, "super-secret");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });

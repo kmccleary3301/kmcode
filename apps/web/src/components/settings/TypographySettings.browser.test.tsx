@@ -122,4 +122,15 @@ describe("TypographySection", () => {
 
     expect(state.settings?.fontFamilyText).toBe("monospace");
   });
+  it("adjusts Markdown text font size with its slider", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+    const slider = screen.getByRole("slider", { name: "Text font size slider" });
+
+    await userEvent.click(slider);
+    const valueAfterClick = state.settings?.fontSizeText ?? DEFAULT_UNIFIED_SETTINGS.fontSizeText;
+    await userEvent.keyboard("{ArrowRight}");
+
+    expect(state.settings?.fontSizeText).toBe(valueAfterClick + 1);
+  });
 });

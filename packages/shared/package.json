@@ -60,6 +60,10 @@
       "types": "./src/sidebarRowLayout.ts",
       "import": "./src/sidebarRowLayout.ts"
     },
+    "./toolDevice": {
+      "types": "./src/toolDevice.ts",
+      "import": "./src/toolDevice.ts"
+    },
     "./themeCss": {
       "types": "./src/themeCss.ts",
       "import": "./src/themeCss.ts"
@@ -667,6 +671,10 @@
     "./mcpApp": {
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"
+    },
+    "./apertureEmbed": {
+      "types": "./src/apertureEmbed.ts",
+      "import": "./src/apertureEmbed.ts"
     },
     "./atomicWrite": {
       "types": "./src/atomicWrite.ts",

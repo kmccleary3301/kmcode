@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import {
   DEFAULT_UNIFIED_SETTINGS,
@@ -52,6 +52,10 @@ import {
 } from "./settingsSearch";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
+type FontSizeSliderStyle = CSSProperties & {
+  "--settings-slider-progress": string;
+  "--settings-slider-fill-offset": string;
+};
 
 function resolveFontDefaultFamilies() {
   if (fontDefaultFamilies !== undefined) return fontDefaultFamilies;
@@ -580,9 +584,14 @@ function FontFamilySettingsRow({
         value={draft}
       />
     );
+  const sizeProgress = (size.value - size.min) / (size.max - size.min);
+  const sizeSliderStyle: FontSizeSliderStyle = {
+    "--settings-slider-progress": `${sizeProgress * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - sizeProgress}rem`,
+  };
   const control = (
-    <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto @min-[32rem]/settings-row:flex-nowrap">
-      <div className="min-w-36 flex-1 sm:w-44 sm:flex-none">{familyControl}</div>
+    <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_5.5rem] items-center gap-x-2 gap-y-1 sm:w-68">
+      <div className="min-w-0">{familyControl}</div>
       <Select
         value={String(size.value)}
         onValueChange={(next) => {
@@ -593,7 +602,7 @@ function FontFamilySettingsRow({
           }
         }}
       >
-        <SelectTrigger size="sm" className="w-22 shrink-0" aria-label={size.label}>
+        <SelectTrigger size="sm" className="w-full min-w-0" aria-label={size.label}>
           <SelectValue>{size.value} px</SelectValue>
         </SelectTrigger>
         <SelectPopup align="end" alignItemWithTrigger={false}>
@@ -606,6 +615,18 @@ function FontFamilySettingsRow({
           )}
         </SelectPopup>
       </Select>
+      <input
+        aria-label={gt`${size.label} slider`}
+        aria-valuetext={gt`${size.value} pixels`}
+        className="settings-slider col-span-2 min-w-0 w-full"
+        max={size.max}
+        min={size.min}
+        onChange={(event) => size.onChange(Number(event.currentTarget.value))}
+        step={1}
+        style={sizeSliderStyle}
+        type="range"
+        value={size.value}
+      />
     </div>
   );
   return (

@@ -554,6 +554,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const restoringThreadPosition = positionedThreadKey !== listIdentityKey;
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
+  const [anchorOwnsPosition, setAnchorOwnsPosition] = useState(false);
+  const anchorOwnsPositionRef = useRef(false);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -569,6 +571,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     ? timelineListStateFor(listIdentityKey)
     : listState;
   if (identityChanged) {
+    setAnchorOwnsPosition(false);
     setPlayingAudioRows(new Map());
     setListState({
       identity: listIdentityKey,
@@ -1016,7 +1019,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [attachedViewport, setAttachedViewport] = useState<TimelineViewport | null>(null);
   const navigateTimeline = () => viewportRef.current?.navigate({ releasesFollow: true });
   const restoreReady = restoringThreadPosition && rows.length > 0;
-  const reportLeftEnd = useStableCallback(() => onIsAtEndChange(false));
+  const claimPositionAnchor = useStableCallback(() => {
+    anchorOwnsPositionRef.current = true;
+    setAnchorOwnsPosition(true);
+  });
+  const releasePositionAnchor = useStableCallback(() => {
+    anchorOwnsPositionRef.current = false;
+    setAnchorOwnsPosition(false);
+  });
+  const reportLeftEnd = useStableCallback(() => {
+    claimPositionAnchor();
+    onIsAtEndChange(false);
+  });
   // Z: syncs LegendList's scroll position with which thread it shows. The list
   // is not keyed per thread and reports no "new data" event, and the restore
   // must land before paint, after LegendList's own layout effects applied the
@@ -1353,13 +1367,14 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const viewport = listRef.current?.getScrollableNode();
-    if (insetSettling && liveFollowEnabled && viewport) {
+    if (insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current && viewport) {
       const distance = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (distance > 1) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
     }
     updateDrawPredecessor();
     const isAtEnd = rememberPosition(liveFollowEnabled && !anchoredEndSpace);
     if (isAtEnd !== undefined && !citationPositioning) {
+      if (isAtEnd && anchorOwnsPositionRef.current) releasePositionAnchor();
       onIsAtEndChange(isAtEnd);
     }
     scheduleMinimapRefresh();
@@ -1483,6 +1498,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     (restoringThreadPosition && opensAwayFromEnd) ||
     anchoredEndSpace ||
     !liveFollowEnabled ||
+    anchorOwnsPosition ||
     fullscreenAppRowId !== null
       ? false
       : isWorking &&
@@ -1514,7 +1530,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const pinEndOnResize = useStableCallback((previousHeight?: number) => {
-    const pinDuringInsetSettle = insetSettling && liveFollowEnabled;
+    const pinDuringInsetSettle =
+      insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current;
     if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH && !pinDuringInsetSettle)
       return;
     const list = listRef.current;
@@ -1536,7 +1553,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       flushSync(() => void list.scrollToEnd({ animated: false }));
       if (pinDuringInsetSettle) {
         const viewport = list.getScrollableNode();
-        if (viewport) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+        if (viewport) {
+          viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
+        }
       }
     });
   });
@@ -1554,7 +1573,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleItemSizeChanged = useStableCallback(() => {
     updateDrawPredecessor();
     scheduleMinimapRefresh();
-    if (layoutResizedRef.current || (insetSettling && liveFollowEnabled)) pinEndOnResize();
+    if (
+      layoutResizedRef.current ||
+      (insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current)
+    )
+      pinEndOnResize();
   });
   // The content lane only moves or changes width with the viewport, the chat
   // width setting or the canvas insets (which resize its row frame), never with
@@ -1765,6 +1788,19 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
+      if (navigation.source === "command" && !navigation.releasesFollow) {
+        releasePositionAnchor();
+      } else if (navigation.source === "command" && navigation.releasesFollow) {
+        claimPositionAnchor();
+      } else if (
+        navigation.source === "scroll" ||
+        navigation.source === "touch" ||
+        (navigation.source === "wheel" && navigation.direction === "up") ||
+        (navigation.source === "key" && navigation.direction === "up") ||
+        (navigation.source === "pointer" && navigation.onScrollbar)
+      ) {
+        anchorOwnsPositionRef.current = true;
+      }
       if (
         (navigation.source === "wheel" || navigation.source === "key") &&
         navigation.direction === "up" &&
@@ -2048,10 +2084,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 contentInsetEndAdjustment={anchoredEndSpace ? contentInsetEndAdjustment : 0}
                 maintainScrollAtEnd={maintainScrollAtEnd}
                 onLayout={pinEndOnViewportResize}
-                // A restore owns the scroll position until it lands. Anchoring would
-                // move it for the previous thread's header as the list swaps threads.
+                // A restore owns the scroll position until it lands; anchoring would move
+                // it for the previous thread's header. KM: find keeps anchoring (upstream
+                // gates it) because async markdown resizes rows above a revealed match.
                 maintainVisibleContentPosition={
-                  findActive || citationPositioning || restoringThreadPosition
+                  citationPositioning ||
+                  (restoringThreadPosition && alignedThreadKey !== listIdentityKey)
                     ? false
                     : maintainVisibleContentPosition
                 }

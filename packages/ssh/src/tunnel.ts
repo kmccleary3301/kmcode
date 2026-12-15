@@ -2045,13 +2045,13 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
       );
     });
 
-  const dropUnresponsiveTunnels: Effect.Effect<void, never, HttpClient.HttpClient> =
-    Effect.suspend(() =>
+  const dropUnresponsiveTunnels: Effect.Effect<void, never, HttpClient.HttpClient> = Effect.suspend(
+    () =>
       Effect.forEach([...tunnels.values()], dropTunnelIfUnresponsive, {
         concurrency: "unbounded",
         discard: true,
       }),
-    );
+  );
 
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,

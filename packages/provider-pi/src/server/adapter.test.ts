@@ -1753,6 +1753,84 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "publishes bounded OMP subagent live content and clears it when the child settles",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.toolStart("call_task", "task", { task: "inspect the layout" }));
+      yield* fake.emit({
+        type: "subagent_lifecycle",
+        payload: {
+          id: "0-Scout",
+          agent: "scout",
+          task: "inspect the layout",
+          status: "running",
+          parentToolCallId: "call_task",
+          index: 0,
+        },
+      });
+      const running = yield* awaitSubagent(harness, (subagent) => subagent.status === "running");
+      const runningItem = yield* awaitItem(
+        harness,
+        "subagent",
+        (item) => item.subagentId === running.id && item.status === "running",
+      );
+
+      const longText = `${"x".repeat(9_000)}END`;
+      yield* fake.emit({
+        type: "subagent_event",
+        payload: {
+          id: "0-Scout",
+          event: {
+            type: "message_update",
+            assistantMessageEvent: {
+              type: "text_delta",
+              contentIndex: 0,
+              delta: "END",
+              partial: { content: [{ type: "text", text: longText }] },
+            },
+          },
+        },
+      });
+      const live = yield* harness.awaitEventOf(
+        "subagent_live.updated",
+        (event) => event.liveContent !== null,
+      );
+      assert.equal(live.threadId, THREAD_ID);
+      assert.equal(live.turnItemId, runningItem.id);
+      assert.equal(live.subagentId, running.id);
+      assert.deepEqual(live.liveContent, {
+        kind: "assistant",
+        text: longText.slice(-8_192),
+        truncated: true,
+      });
+
+      yield* fake.emit({
+        type: "subagent_lifecycle",
+        payload: {
+          id: "0-Scout",
+          agent: "scout",
+          task: "inspect the layout",
+          status: "completed",
+          parentToolCallId: "call_task",
+          index: 0,
+        },
+      });
+      yield* awaitSubagent(
+        harness,
+        (subagent) => subagent.id === running.id && subagent.status === "completed",
+      );
+      const cleared = yield* harness.awaitEventOf(
+        "subagent_live.updated",
+        (event) => event.liveContent === null,
+      );
+      assert.equal(cleared.threadId, THREAD_ID);
+      assert.equal(cleared.turnItemId, runningItem.id);
+      assert.equal(cleared.subagentId, running.id);
+    }),
+  );
+
+  piTest(
     "fails a subagent whose launch the provider refuses",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi();

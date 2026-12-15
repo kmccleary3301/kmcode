@@ -16,8 +16,10 @@ describe("legacy KM appearance import", () => {
     assert.equal(imported.localStorageItems["t3code:theme"], "parchment");
     assert.equal(imported.localStorageItems["t3code:theme-appearance-mode"], "light");
     assert.equal(imported.localStorageItems["t3code:km-appearance-imported:v1"], "1");
-    assert.ok(imported.localStorageItems["t3code:themes:v1"].includes('"id":"km-code"'));
-    assert.ok(!imported.localStorageItems["t3code:themes:v1"].includes('"id":"parchment"'));
+    const importedThemes = imported.localStorageItems["t3code:themes:v1"];
+    assert.ok(importedThemes);
+    assert.ok(importedThemes.includes('"id":"km-code"'));
+    assert.ok(!importedThemes.includes('"id":"parchment"'));
     assert.equal(imported.typographyPreference?.code, "Andale Mono");
   });
 

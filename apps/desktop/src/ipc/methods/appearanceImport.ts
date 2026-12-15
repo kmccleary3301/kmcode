@@ -1,5 +1,5 @@
-import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
 import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
@@ -13,13 +13,12 @@ export const getLegacyAppearanceImport = makeSyncIpcMethod({
   handler: Effect.fn("desktop.ipc.appearanceImport.get")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const appearanceDir = environment.path.join(environment.stateDir, "appearance");
+    const fileSystem = yield* FileSystem.FileSystem;
     for (const fileName of ["state.json", "state.last-good.json"]) {
-      let raw: string;
-      try {
-        raw = NodeFS.readFileSync(environment.path.join(appearanceDir, fileName), "utf8");
-      } catch {
-        continue;
-      }
+      const raw = yield* fileSystem
+        .readFileString(environment.path.join(appearanceDir, fileName))
+        .pipe(Effect.catchTags({ PlatformError: () => Effect.succeed(null) }));
+      if (raw === null) continue;
       const imported = parseLegacyAppearanceImport(raw);
       if (imported !== null) return imported.localStorageItems;
     }

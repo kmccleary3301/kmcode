@@ -45,6 +45,8 @@ export type TimelineNavigation =
   | { readonly source: "pointer"; readonly onScrollbar: boolean }
   | { readonly source: "key"; readonly key: string; readonly direction: TimelineScrollDirection }
   | { readonly source: "scroll" }
+  | { readonly source: "selection-drag"; readonly active: boolean }
+  | { readonly source: "selection-drag-pending"; readonly active: boolean }
   | { readonly source: "command"; readonly releasesFollow: boolean };
 
 export interface TimelineViewport {
@@ -79,6 +81,12 @@ const SPACE_ACTIVATED_SELECTOR = [
   '[role="switch"]',
   '[role="tab"]',
 ].join(",");
+const SELECTION_DRAG_INTERACTIVE_SELECTOR = [
+  "a[href]",
+  '[role="link"]',
+  TYPE_TO_FOCUS_EDITABLE_SELECTOR,
+  SPACE_ACTIVATED_SELECTOR,
+].join(",");
 // Wide enough for an overlay scrollbar, which takes no layout space (macOS Firefox).
 const SCROLLBAR_HIT_PX = 16;
 
@@ -107,32 +115,54 @@ export function attachTimelineViewport(
     emit({ source: "wheel", direction: event.deltaY < 0 ? "up" : "down" });
   };
   const handleTouchMove = () => emit({ source: "touch" });
-  // A text selection dragged past the viewport's edge scrolls it with no wheel, key or touch
-  // event, so that scroll counts while the mouse button that started the selection is held.
   let mouseHeld = false;
+  let selectionDragPending = false;
+  let selectionDragActive = false;
   const releaseMouse = () => {
+    const wasPending = selectionDragPending;
     mouseHeld = false;
+    selectionDragPending = false;
+    if (wasPending) emit({ source: "selection-drag-pending", active: false });
+    if (!selectionDragActive) return;
+    selectionDragActive = false;
+    emit({ source: "selection-drag", active: false });
   };
-  const selectingText = () => {
+  const selectionDragHeld = () => mouseHeld && selectionDragPending;
+  const handleSelectionChange = () => {
+    if (!mouseHeld || !selectionDragPending || selectionDragActive) return;
     const selection = doc.getSelection();
-    return (
-      mouseHeld &&
-      selection !== null &&
-      !selection.isCollapsed &&
-      scrollNode.contains(selection.anchorNode)
-    );
+    if (
+      selection === null ||
+      selection.isCollapsed ||
+      !scrollNode.contains(selection.anchorNode) ||
+      !scrollNode.contains(selection.focusNode)
+    ) {
+      return;
+    }
+    selectionDragActive = true;
+    emit({ source: "selection-drag", active: true });
   };
   // Scrollbar drags produce no wheel/touch events. The scroll node's own padding
   // also targets it, so only a press at its trailing edge counts.
   const handlePointerDown = (event: PointerEvent) => {
-    mouseHeld = event.button === 0 && event.pointerType === "mouse";
-    emit({
-      source: "pointer",
-      onScrollbar:
-        event.target === scrollNode &&
-        scrollNode.getBoundingClientRect().right - event.clientX <=
-          Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth),
-    });
+    releaseMouse();
+    const onScrollbar =
+      event.target === scrollNode &&
+      scrollNode.getBoundingClientRect().right - event.clientX <=
+        Math.max(SCROLLBAR_HIT_PX, scrollNode.offsetWidth - scrollNode.clientWidth);
+    const target = event.target;
+    const selectionDragCandidate =
+      event.button === 0 &&
+      event.pointerType === "mouse" &&
+      target instanceof Element &&
+      target !== scrollNode &&
+      scrollNode.contains(target) &&
+      !onScrollbar &&
+      !eventPathContainsSelector(event, SELECTION_DRAG_INTERACTIVE_SELECTOR);
+    mouseHeld = selectionDragCandidate;
+    selectionDragPending = selectionDragCandidate;
+    if (selectionDragCandidate) emit({ source: "selection-drag-pending", active: true });
+    emit({ source: "pointer", onScrollbar });
   };
   // Clicking message text can leave DOM focus on body, and keyboard scrolling
   // bypasses wheel and pointer events, so scroll keys are heard app-wide.
@@ -175,13 +205,15 @@ export function attachTimelineViewport(
     scrollNode.querySelector("iframe:hover") !== null ||
     (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
   const handleScroll = () => {
+    const movedUp = scrolledUp({
+      top: scrollNode.scrollTop,
+      height: scrollNode.scrollHeight,
+      programmatic: programmaticHolds > 0,
+    });
+    const selectionScroll = selectionDragHeld();
     if (
-      scrolledUp({
-        top: scrollNode.scrollTop,
-        height: scrollNode.scrollHeight,
-        programmatic: programmaticHolds > 0,
-      }) &&
-      (selectingText() ||
+      movedUp &&
+      (selectionScroll ||
         (frameHasInput() &&
           // LegendList updates its scroll state on the next animation frame.
           resolveTimelineIsAtEnd({
@@ -210,12 +242,14 @@ export function attachTimelineViewport(
   };
   // Run before frame listeners resize rows, so an accordion cannot drag the reader to the end.
   view.addEventListener("message", handleFrameResize, true);
+  doc.addEventListener("selectionchange", handleSelectionChange);
   scrollNode.addEventListener("scroll", handleScroll, { passive: true });
   scrollNode.addEventListener("wheel", handleWheel, { passive: true });
   scrollNode.addEventListener("touchmove", handleTouchMove, { passive: true });
   scrollNode.addEventListener("pointerdown", handlePointerDown, { passive: true });
   view.addEventListener("pointerup", releaseMouse, true);
   view.addEventListener("pointercancel", releaseMouse, true);
+  view.addEventListener("blur", releaseMouse, true);
   const unregisterKeyDown = registerCommands({}, { observe: handleKeyDown, view });
   return {
     scrollNode,
@@ -241,7 +275,9 @@ export function attachTimelineViewport(
       return () => followReleasedListeners.delete(listener);
     },
     dispose: () => {
+      releaseMouse();
       view.removeEventListener("message", handleFrameResize, true);
+      doc.removeEventListener("selectionchange", handleSelectionChange);
       listeners.clear();
       followReleasedListeners.clear();
       scrollNode.removeEventListener("scroll", handleScroll);
@@ -250,6 +286,7 @@ export function attachTimelineViewport(
       scrollNode.removeEventListener("pointerdown", handlePointerDown);
       view.removeEventListener("pointerup", releaseMouse, true);
       view.removeEventListener("pointercancel", releaseMouse, true);
+      view.removeEventListener("blur", releaseMouse, true);
       unregisterKeyDown();
     },
   };
@@ -278,6 +315,9 @@ export function navigationReleasesFollow(
       return viewport.awayFromEnd();
     case "scroll":
       return true;
+    case "selection-drag-pending":
+    case "selection-drag":
+      return false;
     case "command":
       return navigation.releasesFollow;
   }

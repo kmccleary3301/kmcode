@@ -556,6 +556,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [alignedThreadKey, setAlignedThreadKey] = useState<string | null>(null);
   const [anchorOwnsPosition, setAnchorOwnsPosition] = useState(false);
   const anchorOwnsPositionRef = useRef(false);
+  const [selectionDragActive, setSelectionDragActive] = useState(false);
+  const selectionDragActiveRef = useRef(false);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const [settlingListIdentity, setSettlingListIdentity] = useState<string | null>(listIdentityKey);
   const [playingAudioRows, setPlayingAudioRows] = useState<ReadonlyMap<HTMLAudioElement, string>>(
@@ -1367,7 +1369,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const handleScroll = () => {
     if (restoringThreadPosition || listRef.current?.getState?.().data !== rows) return;
     const viewport = listRef.current?.getScrollableNode();
-    if (insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current && viewport) {
+    if (
+      insetSettling &&
+      liveFollowEnabled &&
+      !anchorOwnsPositionRef.current &&
+      !selectionDragActiveRef.current &&
+      viewport
+    ) {
       const distance = viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
       if (distance > 1) viewport.scrollTop = viewport.scrollHeight - viewport.clientHeight;
     }
@@ -1499,7 +1507,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     anchoredEndSpace ||
     !liveFollowEnabled ||
     anchorOwnsPosition ||
-    fullscreenAppRowId !== null
+    fullscreenAppRowId !== null ||
+    selectionDragActive
       ? false
       : isWorking &&
           !syncing &&
@@ -1530,6 +1539,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
   };
   const pinEndOnResize = useStableCallback((previousHeight?: number) => {
+    if (selectionDragActiveRef.current) return;
     const pinDuringInsetSettle =
       insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current;
     if (maintainScrollAtEnd !== TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH && !pinDuringInsetSettle)
@@ -1549,7 +1559,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     pendingResizePinRef.current = true;
     queueMicrotask(() => {
       pendingResizePinRef.current = false;
-      if (listRef.current !== list) return;
+      if (listRef.current !== list || selectionDragActiveRef.current) return;
       flushSync(() => void list.scrollToEnd({ animated: false }));
       if (pinDuringInsetSettle) {
         const viewport = list.getScrollableNode();
@@ -1575,7 +1585,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
     scheduleMinimapRefresh();
     if (
       layoutResizedRef.current ||
-      (insetSettling && liveFollowEnabled && !anchorOwnsPositionRef.current)
+      (insetSettling &&
+        liveFollowEnabled &&
+        !anchorOwnsPositionRef.current &&
+        !selectionDragActiveRef.current)
     )
       pinEndOnResize();
   });
@@ -1788,7 +1801,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
     const stopListeningToViewportNavigation = viewport?.subscribe((navigation) => {
-      if (navigation.source === "command" && !navigation.releasesFollow) {
+      if (
+        navigation.source === "selection-drag" ||
+        navigation.source === "selection-drag-pending"
+      ) {
+        selectionDragActiveRef.current = navigation.active;
+        setSelectionDragActive(navigation.active);
+      } else if (navigation.source === "command" && !navigation.releasesFollow) {
         releasePositionAnchor();
       } else if (navigation.source === "command" && navigation.releasesFollow) {
         claimPositionAnchor();
@@ -1836,6 +1855,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     });
     scheduleContentSizeChanged();
     return () => {
+      selectionDragActiveRef.current = false;
+      setSelectionDragActive(false);
       stopListeningToContentSize?.();
       stopListeningToHeaderSize?.();
       stopListeningToViewportNavigation?.();

@@ -15,6 +15,8 @@ import {
   reconciledV2PreviewHistory,
   reconcileV2PreviewMigration,
 } from "./reconcileV2PreviewMigration.ts";
+import * as KmLegacyReconciliation from "./KmLegacyReconciliation.ts";
+import * as KmMigrations from "./KmMigrations.ts";
 
 import Migration0001 from "./Migrations/001_OrchestrationEvents.ts";
 import Migration0002 from "./Migrations/002_OrchestrationCommandReceipts.ts";
@@ -341,6 +343,12 @@ export function checkMigrationHistory(
   recorded: ReadonlyArray<MigrationRow>,
   throughId = BUILD_MIGRATION_HEAD,
 ) {
+  if (
+    throughId >= 91 &&
+    KmLegacyReconciliation.isKmLegacyMigrationHistory(recorded, migrationManifest)
+  ) {
+    return { history: recorded, latest: 91, preview: false, kmLegacy: true };
+  }
   const unknown = recorded.findLast(
     ({ id }) => id >= FIRST_V2_MIGRATION_ID && !manifestNames.has(id),
   );
@@ -383,6 +391,7 @@ export const checkMigrations = Effect.fn("checkMigrations")(function* (throughId
     SELECT migration_id AS id, name FROM effect_sql_migrations ORDER BY migration_id
   `;
   const result = checkMigrationHistory(recorded, throughId);
+  if ("kmLegacy" in result) return { latest: result.latest, preview: false };
   if (result.reason !== undefined) {
     return yield* new Migrator.MigrationError({ kind: "BadState", message: result.reason });
   }
@@ -420,8 +429,14 @@ export interface RunMigrationsOptions {
 export const runMigrations = Effect.fn("runMigrations")(function* ({
   toMigrationInclusive,
 }: RunMigrationsOptions = {}) {
+  const sql = yield* SqlClient.SqlClient;
+  const legacyReconciliation =
+    toMigrationInclusive === undefined || toMigrationInclusive >= 60
+      ? yield* KmLegacyReconciliation.prepareKmLegacyReconciliation(migrationManifest)
+      : false;
   const progress = yield* Effect.serviceOption(DatabaseMigrationProgress.DatabaseMigrationProgress);
-  const { latest: latestRecordedId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const { latest: recordedLatestId, preview } = yield* checkMigrations(toMigrationInclusive);
+  const latestRecordedId = recordedLatestId ?? 0;
   // The desktop waits past its readiness budget until the finished line follows this one.
   if (preview || latestRecordedId < (toMigrationInclusive ?? BUILD_MIGRATION_HEAD)) {
     yield* Effect.log(DATABASE_MIGRATIONS_STARTED_MESSAGE);
@@ -452,11 +467,28 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
           }),
         );
       }
-      executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      if (legacyReconciliation && KmLegacyReconciliation.isEquivalentUpstreamMigration(id)) {
+        yield* sql.withTransaction(KmLegacyReconciliation.recordEquivalentMigration(id, name));
+        executedMigrations.push([id, name]);
+      } else {
+        executedMigrations.push(...(yield* run({ loader: makeMigrationLoader(id) })));
+      }
     }
   }).pipe(
     Effect.ensuring(Option.isSome(progress) ? Ref.set(progress.value.current, null) : Effect.void),
   );
+  if (
+    legacyReconciliation &&
+    (toMigrationInclusive === undefined || toMigrationInclusive >= BUILD_MIGRATION_HEAD)
+  ) {
+    yield* KmLegacyReconciliation.finishKmLegacyReconciliation(BUILD_MIGRATION_HEAD);
+  }
+  if (
+    (toMigrationInclusive === undefined || toMigrationInclusive >= BUILD_MIGRATION_HEAD) &&
+    (yield* KmMigrations.needsKmMigrations())
+  ) {
+    yield* KmMigrations.runKmMigrations();
+  }
   const migrations = executedMigrations.map(([id, name]) => `${id}_${name}`);
   yield* migrations.length === 0
     ? Effect.logDebug("Database schema is current")

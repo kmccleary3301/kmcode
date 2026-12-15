@@ -618,6 +618,7 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
+          connectedRef.current = connected;
           if (connected) {
             setReconnecting(false);
             syncNoFrameTimer(getDocumentHidden());
@@ -627,6 +628,7 @@ export function ServerBrowserSurface(props: {
           syncNoFrameTimer(true);
           setFileChooser(null);
           setCursor("default");
+          controlRef.current = null;
           setControl(null);
           controlChanged(null);
           clearInput();

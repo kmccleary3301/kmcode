@@ -34,7 +34,7 @@ import { requestUrl } from "../requestUrl.ts";
 const PREVIEW_STREAM_ROUTE_PREFIX = "/api/preview-stream";
 const TAB_GONE_CODE = 4404;
 
-const DEFAULT_QUALITY = 90;
+const DEFAULT_QUALITY = 70;
 const MAX_SOCKET_BUFFER_BYTES = 8 * 1024 * 1024;
 const LATENCY_PROBE = new Uint8Array(0);
 const textDecoder = new TextDecoder();
@@ -150,7 +150,7 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           }),
         );
       const incoming = NodeHttpServerRequest.toIncomingMessage(request);
-      // JPEGs/PNGs are already compressed. Disabling deflate also keeps all
+      // JPEGs are already compressed. Disabling deflate also keeps all
       // pending writes in the socket buffer we bound below, not a zlib queue.
       delete incoming.headers["sec-websocket-extensions"];
       const transport = incoming.socket;

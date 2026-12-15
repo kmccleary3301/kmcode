@@ -7,14 +7,14 @@ import {
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { Bot, Check, Copy, ExternalLink, Globe2, Link2, PinOff, Plus } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { msg } from "gt-react";
+import { msg, T, useGT, plural, part } from "gt-react";
 
 import { openUrlInPreview, type OpenPreviewMutation } from "~/browser/openFileInPreview";
 import { isPreviewAvailableFor } from "~/browser/previewRuntime";
 import { useFaviconForThreadUrl } from "~/browserFaviconStore";
 import { writeTextToClipboard } from "~/hooks/useCopyToClipboard";
 import { useThreadPinnedLinks } from "~/hooks/useThreadPinnedLinks";
-import { faviconUrlForOrigin } from "~/lib/favicon";
+import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { ensureLocalApi } from "~/localApi";
 import { formatPinnedLinkDisplay, type ResolvedPinnedThreadLink } from "~/pinnedThreadLinks";
 import { formatRelativeTimeLabel } from "~/timestampFormat";
@@ -45,12 +45,14 @@ function AddPinnedLinkForm(props: {
   onSubmit: (url: string, title?: string) => Promise<void>;
   onCancel: () => void;
 }) {
+  const gt = useGT();
   const [urlInput, setUrlInput] = useState("");
   const [titleInput, setTitleInput] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const urlRef = useRef<HTMLInputElement>(null);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Focus the URL field when the add-link form mounts.
   useEffect(() => {
     urlRef.current?.focus();
   }, []);
@@ -60,7 +62,7 @@ function AddPinnedLinkForm(props: {
     if (submitting || props.disabled) return;
     const normalized = coerceSubmittedUrl(urlInput);
     if (normalized === null) {
-      setError("Enter a valid HTTP or HTTPS URL without credentials.");
+      setError(gt`Enter a valid HTTP or HTTPS URL without credentials.`);
       return;
     }
     setSubmitting(true);
@@ -71,7 +73,7 @@ function AddPinnedLinkForm(props: {
       setTitleInput("");
       props.onCancel();
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not pin this link.");
+      setError(cause instanceof Error ? cause.message : gt`Could not pin this link.`);
     } finally {
       setSubmitting(false);
     }
@@ -96,8 +98,8 @@ function AddPinnedLinkForm(props: {
         inputMode="url"
         autoComplete="off"
         spellCheck={false}
-        aria-label="Link URL"
-        placeholder="https://example.com/docs"
+        aria-label={gt`Link URL`}
+        placeholder={gt`https://example.com/docs`}
         value={urlInput}
         disabled={submitting || props.disabled}
         onChange={(event) => {
@@ -111,8 +113,8 @@ function AddPinnedLinkForm(props: {
             size="sm"
             type="text"
             autoComplete="off"
-            aria-label="Link label"
-            placeholder="Label (optional)"
+            aria-label={gt`Link label`}
+            placeholder={gt`Label (optional)`}
             value={titleInput}
             disabled={submitting || props.disabled}
             onChange={(event) => setTitleInput(event.currentTarget.value)}
@@ -125,7 +127,7 @@ function AddPinnedLinkForm(props: {
           disabled={submitting}
           onClick={props.onCancel}
         >
-          Cancel
+          <T>Cancel</T>
         </Button>
         <Button
           type="submit"
@@ -133,7 +135,7 @@ function AddPinnedLinkForm(props: {
           variant="default"
           disabled={submitting || props.disabled || urlInput.trim().length === 0}
         >
-          Pin
+          <T>Pin</T>
         </Button>
       </div>
       {error === null ? null : (
@@ -155,6 +157,7 @@ function PinnedLinkRow(props: {
   onUnpin: (url: string) => Promise<void>;
 }) {
   const { link, threadRef } = props;
+  const gt = useGT();
   const [opening, setOpening] = useState(false);
   const [previewFailed, setPreviewFailed] = useState(false);
   const [externalFailed, setExternalFailed] = useState(false);
@@ -171,11 +174,12 @@ function PinnedLinkRow(props: {
     : display.primary !== display.host
       ? display.host
       : props.isOpenInTab
-        ? "Open in browser tab"
+        ? gt`Open in browser tab`
         : link.source === "agent"
-          ? "Pinned by agent"
-          : "Pinned link";
+          ? gt`Pinned by agent`
+          : gt`Pinned link`;
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Clear the pending clipboard feedback timer when the row unmounts.
   useEffect(
     () => () => {
       if (copyTimerRef.current !== undefined) window.clearTimeout(copyTimerRef.current);
@@ -263,7 +267,11 @@ function PinnedLinkRow(props: {
         <button
           type="button"
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          aria-label={`${external ? "Open in external browser" : "Open in panel"}: ${link.url}`}
+          aria-label={
+            external
+              ? gt`Open in external browser: ${{ url: link.url }}`
+              : gt`Open in panel: ${{ url: link.url }}`
+          }
           disabled={opening}
           onClick={() => void open()}
         >
@@ -278,7 +286,7 @@ function PinnedLinkRow(props: {
               {link.source === "agent" ? (
                 <Bot
                   className="size-3 shrink-0 text-muted-foreground"
-                  aria-label="Pinned by agent"
+                  aria-label={gt`Pinned by agent`}
                 />
               ) : null}
             </span>
@@ -287,14 +295,14 @@ function PinnedLinkRow(props: {
                 {secondaryLabel}
               </span>
               {props.isOpenInTab && display.primary !== display.host ? (
-                <span className="shrink-0 text-success-foreground">· Open</span>
+                <span className="shrink-0 text-success-foreground">{gt`· Open`}</span>
               ) : null}
               {link.pinnedAt !== null ? (
                 <span className="ml-auto shrink-0 whitespace-nowrap tabular-nums">
                   {formatRelativeTimeLabel(link.pinnedAt)}
                 </span>
               ) : link.storage === "local" ? (
-                <span className="ml-auto shrink-0 whitespace-nowrap">Local</span>
+                <span className="ml-auto shrink-0 whitespace-nowrap">{gt`Local`}</span>
               ) : null}
             </span>
           </span>
@@ -302,7 +310,7 @@ function PinnedLinkRow(props: {
         <Button
           variant="ghost-muted"
           size="icon-micro"
-          aria-label={`Copy ${link.url}`}
+          aria-label={gt`Copy ${{ url: link.url }}`}
           onClick={() => void copy()}
         >
           {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
@@ -311,7 +319,7 @@ function PinnedLinkRow(props: {
           <Button
             variant="ghost-muted"
             size="icon-micro"
-            aria-label={`Open externally ${link.url}`}
+            aria-label={gt`Open externally ${{ url: link.url }}`}
             onClick={() => void openExternally()}
           >
             <ExternalLink className="size-3.5" />
@@ -320,7 +328,7 @@ function PinnedLinkRow(props: {
         <Button
           variant="ghost-muted"
           size="icon-micro"
-          aria-label={`Unpin ${link.url}`}
+          aria-label={gt`Unpin ${{ url: link.url }}`}
           disabled={!props.canUnpin || unpinning}
           onClick={() => void unpin()}
         >
@@ -329,22 +337,22 @@ function PinnedLinkRow(props: {
       </div>
       {previewFailed ? (
         <p role="status" className="px-2.5 pb-1 text-2xs text-muted-foreground">
-          Preview could not open. Select the link to open it in your external browser.
+          {gt`Preview could not open. Select the link to open it in your external browser.`}
         </p>
       ) : null}
       {externalFailed ? (
         <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
-          Could not open the external browser.
+          {gt`Could not open the external browser.`}
         </p>
       ) : null}
       {copyFailed ? (
         <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
-          Could not copy this link.
+          {gt`Could not copy this link.`}
         </p>
       ) : null}
       {unpinFailed ? (
         <p role="alert" className="px-2.5 pb-1 text-2xs text-destructive">
-          Could not save this change. The link is still pinned.
+          {gt`Could not save this change. The link is still pinned.`}
         </p>
       ) : null}
     </li>
@@ -352,6 +360,7 @@ function PinnedLinkRow(props: {
 }
 
 export function ThreadLinksPanel(props: { threadRef: ScopedThreadRef }) {
+  const gt = useGT();
   const { links, canPersistToServer, canEdit, pinLink, unpinLink } = useThreadPinnedLinks(
     props.threadRef,
   );
@@ -382,24 +391,26 @@ export function ThreadLinksPanel(props: { threadRef: ScopedThreadRef }) {
   if (links.length === 0 && !adding) {
     return (
       <section
-        aria-label="Pinned links"
+        aria-label={gt`Pinned links`}
         className="flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6 text-center"
       >
         <Link2 aria-hidden className="size-6 text-muted-foreground/60" />
-        <p className="text-sm font-medium text-foreground">No pinned links yet</p>
+        <p className="text-sm font-medium text-foreground">
+          <T>No pinned links yet</T>
+        </p>
         <p className="max-w-60 text-xs text-muted-foreground">
-          Links pinned by you or the agent in this thread stay here for quick access.
+          <T>Links pinned by you or the agent in this thread stay here for quick access.</T>
         </p>
         <Button size="sm" variant="outline" disabled={!canEdit} onClick={() => setAdding(true)}>
           <Plus className="size-3.5" />
-          Pin link
+          <T>Pin link</T>
         </Button>
       </section>
     );
   }
 
   return (
-    <section aria-label="Pinned links" className="flex h-full min-h-0 flex-1 flex-col">
+    <section aria-label={gt`Pinned links`} className="flex h-full min-h-0 flex-1 flex-col">
       {adding ? (
         <AddPinnedLinkForm
           disabled={atLimit || !canEdit}
@@ -410,13 +421,15 @@ export function ThreadLinksPanel(props: { threadRef: ScopedThreadRef }) {
       {!browserAvailable && links.length > 0 ? (
         <div className="flex shrink-0 items-center gap-1.5 border-b border-border/60 px-3 py-1.5 text-2xs text-muted-foreground">
           <ExternalLink aria-hidden className="size-3 shrink-0" />
-          <span>Preview is unavailable. Links open in your external browser.</span>
+          <span>{gt`Preview is unavailable. Links open in your external browser.`}</span>
         </div>
       ) : null}
       <ScrollArea className="min-h-0 flex-1">
         {links.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 p-6 text-center text-xs text-muted-foreground">
-            <p>Paste a URL above to pin it to this thread.</p>
+            <p>
+              <T>Paste a URL above to pin it to this thread.</T>
+            </p>
           </div>
         ) : (
           <ul className="flex flex-col gap-0.5 p-1.5">
@@ -438,9 +451,23 @@ export function ThreadLinksPanel(props: { threadRef: ScopedThreadRef }) {
       {links.length > 0 ? (
         <footer className="flex shrink-0 items-center justify-between border-t border-border/60 px-2.5 py-1.5 text-2xs text-muted-foreground">
           <span className="truncate tabular-nums">
-            {links.length} {links.length === 1 ? "link" : "links"}
-            {agentCount > 0 ? ` · ${agentCount} by agent` : ""}
-            {openCount > 0 ? ` · ${openCount} open` : ""}
+            {gt`${plural(
+              { count: links.length },
+              {
+                one: part`${{ count: links.length }} link`,
+                other: part`${{ count: links.length }} links`,
+              },
+            )}`}
+            {agentCount > 0
+              ? gt` · ${plural(
+                  { count: agentCount },
+                  {
+                    one: part`${{ count: agentCount }} by agent`,
+                    other: part`${{ count: agentCount }} by agents`,
+                  },
+                )}`
+              : ""}
+            {openCount > 0 ? gt` · ${{ count: openCount }} open` : ""}
           </span>
           <Button
             size="xs"
@@ -449,7 +476,7 @@ export function ThreadLinksPanel(props: { threadRef: ScopedThreadRef }) {
             onClick={() => setAdding((current) => !current)}
           >
             <Plus className="size-3.5" />
-            Pin link
+            <T>Pin link</T>
           </Button>
         </footer>
       ) : null}

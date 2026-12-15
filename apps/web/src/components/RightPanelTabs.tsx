@@ -346,7 +346,8 @@ function surfaceShortcutTargetsTypingContext(
   );
 }
 
-function DisabledReasonTooltip(props: { reason: string; trigger: ReactElement }) {
+function DisabledReasonTooltip(props: { reason: string | undefined; trigger: ReactElement }) {
+  if (props.reason === undefined) return props.trigger;
   return <SharedTooltipTrigger render={props.trigger} label={props.reason} disabled={false} />;
 }
 
@@ -1853,7 +1854,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         props.terminalLabelsById,
                         messages,
                       )}
-                      pinnedLinkCount={props.pinnedLinkCount}
+                      {...(props.pinnedLinkCount !== undefined
+                        ? { pinnedLinkCount: props.pinnedLinkCount }
+                        : {})}
 
                       audio={tabAudioState(
                         previewTabId ? (props.desktopByTabId[previewTabId] ?? null) : null,
@@ -1959,7 +1962,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         <SurfaceMenuItem
                           key={action.label}
                           available={action.available}
-                          disabledReason={action.disabledReason}
+                          {...(action.disabledReason !== undefined
+                            ? { disabledReason: action.disabledReason }
+                            : {})}
                           shortcut={action.shortcut}
                           {...("onPreload" in action ? { onPreload: action.onPreload } : {})}
                           onClick={action.onClick}

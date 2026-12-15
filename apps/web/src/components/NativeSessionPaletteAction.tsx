@@ -10,7 +10,7 @@ import type { EnvironmentId, ProviderNativeSessionSummary } from "@t3tools/contr
 import { useGT } from "gt-react";
 import { useNavigate } from "@tanstack/react-router";
 import { HistoryIcon } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { inferProjectTitleFromPath } from "../lib/projectPaths";
 import { deriveProviderInstanceEntries, type ProviderInstanceEntry } from "../providerInstances";
@@ -38,6 +38,11 @@ interface NativeSessionTarget {
 interface LoadedNativeSession {
   readonly target: NativeSessionTarget;
   readonly session: ProviderNativeSessionSummary;
+}
+
+interface NativeSessionRequest {
+  readonly targetSetKey: string;
+  readonly requestVersion: number;
 }
 
 export interface NativeSessionTargetLoadResult {
@@ -102,52 +107,74 @@ export function useNativeSessionPaletteAction(input: {
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const primaryProviders = useAtomValue(primaryServerProvidersAtom);
-  const targets = useMemo(() => {
-    const next: NativeSessionTarget[] = [];
-    for (const environment of environments) {
-      if (environment.connection.phase !== "connected") continue;
-      const providers =
-        environment.serverConfig?.providers ??
-        (environment.environmentId === primaryEnvironmentId ? primaryProviders : []);
-      for (const entry of deriveProviderInstanceEntries(providers)) {
-        if (
-          (entry.driverKind !== "pi" && entry.driverKind !== "omp") ||
-          !entry.enabled ||
-          !entry.installed
-        ) {
-          continue;
-        }
-        next.push({
-          environmentId: environment.environmentId,
-          environmentLabel: environment.label,
-          entry,
-        });
+  const targets: NativeSessionTarget[] = [];
+  for (const environment of environments) {
+    if (environment.connection.phase !== "connected") continue;
+    const providers =
+      environment.serverConfig?.providers ??
+      (environment.environmentId === primaryEnvironmentId ? primaryProviders : []);
+    for (const entry of deriveProviderInstanceEntries(providers)) {
+      if (
+        (entry.driverKind !== "pi" && entry.driverKind !== "omp") ||
+        !entry.enabled ||
+        !entry.installed
+      ) {
+        continue;
       }
+      targets.push({
+        environmentId: environment.environmentId,
+        environmentLabel: environment.label,
+        entry,
+      });
     }
-    return next;
-  }, [environments, primaryEnvironmentId, primaryProviders]);
-  const [loading, setLoading] = useState(false);
-  const loadingRef = useRef(false);
+  }
+  const targetSetKey =
+    JSON.stringify(
+      targets.map(({ environmentId, environmentLabel, entry }) => [
+        environmentId,
+        environmentLabel,
+        entry.instanceId,
+        entry.displayName,
+      ]),
+    ) ?? "";
+  const [loadingRequest, setLoadingRequest] = useState<NativeSessionRequest | null>(null);
+  const [loadingTargetSetKey, setLoadingTargetSetKey] = useState(targetSetKey);
+  if (loadingTargetSetKey !== targetSetKey) {
+    setLoadingTargetSetKey(targetSetKey);
+    setLoadingRequest(null);
+  }
+  const loadingRef = useRef<NativeSessionRequest | null>(null);
+  const targetSetKeyRef = useRef(targetSetKey);
   const requestVersionRef = useRef(0);
+  const loading = loadingRequest?.targetSetKey === targetSetKey;
 
+  // Keep in-flight session requests scoped to their target set and this action's lifetime.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates async session loads when their targets change or this action unmounts
   useEffect(() => {
+    targetSetKeyRef.current = targetSetKey;
     requestVersionRef.current += 1;
-    loadingRef.current = false;
-    setLoading(false);
-  }, [targets]);
-
-  useEffect(
-    () => () => {
+    loadingRef.current = null;
+    return () => {
       requestVersionRef.current += 1;
-    },
-    [],
-  );
+      loadingRef.current = null;
+    };
+  }, [targetSetKey]);
 
-  const openPicker = useCallback(async () => {
-    if (loadingRef.current) return;
-    loadingRef.current = true;
-    setLoading(true);
-    const requestVersion = ++requestVersionRef.current;
+  const openPicker = async () => {
+    const currentRequest = loadingRef.current;
+    if (
+      currentRequest?.targetSetKey === targetSetKey &&
+      currentRequest.requestVersion === requestVersionRef.current
+    ) {
+      return;
+    }
+    const request: NativeSessionRequest = {
+      targetSetKey,
+      requestVersion: ++requestVersionRef.current,
+    };
+    loadingRef.current = request;
+    setLoadingRequest(request);
+    const { requestVersion } = request;
 
     try {
       const results = await Promise.all(
@@ -170,7 +197,12 @@ export function useNativeSessionPaletteAction(input: {
           };
         }),
       );
-      if (requestVersion !== requestVersionRef.current) return;
+      if (
+        requestVersion !== requestVersionRef.current ||
+        targetSetKeyRef.current !== targetSetKey
+      ) {
+        return;
+      }
 
       const outcome = resolveNativeSessionLoadOutcome(results);
       const describeFailures = (errors: ReadonlyArray<string>): string | undefined => {
@@ -287,11 +319,11 @@ export function useNativeSessionPaletteAction(input: {
       });
     } finally {
       if (requestVersion === requestVersionRef.current) {
-        loadingRef.current = false;
-        setLoading(false);
+        loadingRef.current = null;
+        setLoadingRequest(null);
       }
     }
-  }, [gt, input, loadNativeSessions, navigate, openNativeSession, targets]);
+  };
 
   if (targets.length === 0) return null;
   return {

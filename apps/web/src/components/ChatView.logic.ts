@@ -36,6 +36,7 @@ import type {
   EnvironmentThreadShell,
   ThreadStructure,
 } from "@t3tools/client-runtime/state/shell";
+import type { ThreadRuntimeSummary } from "@t3tools/client-runtime/state/models";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
@@ -565,20 +566,27 @@ export function resolveComposerProviderSelection(input: {
     input.entries.find((entry) => entry.instanceId === requestedInstanceId)?.driverKind ??
     input.entries[0]?.driverKind ??
     ProviderDriverKind.make("unconfigured");
+  const lockedEntry = input.entries.find((entry) => entry.instanceId === input.lockedInstanceId);
+  const effectiveLockedEntry =
+    input.lockedProvider && lockedEntry && lockedEntry.driverKind !== input.lockedProvider
+      ? undefined
+      : lockedEntry;
+  // A deleted profile stays locked; only a known wrong-driver entry is discarded.
+  const effectiveLockedInstanceId =
+    lockedEntry !== undefined && effectiveLockedEntry === undefined ? null : input.lockedInstanceId;
   const lockedContinuationGroupKey = input.lockedProvider
-    ? (input.entries.find((entry) => entry.instanceId === input.lockedInstanceId)
-        ?.continuationGroupKey ?? null)
+    ? (effectiveLockedEntry?.continuationGroupKey ?? null)
     : null;
   // Missing metadata must not move Antigravity history into another Google profile.
   const requiresExactInstance =
     input.lockedProvider === "antigravity" &&
-    input.lockedInstanceId != null &&
+    effectiveLockedInstanceId != null &&
     lockedContinuationGroupKey === null;
   const compatibleEntries = input.entries.filter(
     (entry) =>
       (!input.lockedProvider || entry.driverKind === input.lockedProvider) &&
       (!lockedContinuationGroupKey || entry.continuationGroupKey === lockedContinuationGroupKey) &&
-      (!requiresExactInstance || entry.instanceId === input.lockedInstanceId),
+      (!requiresExactInstance || entry.instanceId === effectiveLockedInstanceId),
   );
   const selectedProviderEntry =
     input.candidateInstanceIds
@@ -596,7 +604,7 @@ export function resolveComposerProviderSelection(input: {
   const unavailableProviderInstanceId = selectedProviderEntry
     ? undefined
     : input.lockedProvider
-      ? (input.lockedInstanceId ?? requestedInstanceId)
+      ? (effectiveLockedInstanceId ?? requestedInstanceId)
       : requestedInstanceId;
   return {
     selectedProviderEntry,
@@ -605,6 +613,44 @@ export function resolveComposerProviderSelection(input: {
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
   };
+}
+
+interface NativeProviderIdentity {
+  readonly driver: ProviderDriverKind | null;
+  readonly instanceId: ProviderInstanceId | null;
+}
+
+export function resolveNativeProviderIdentity(input: {
+  runtime?: Pick<ThreadRuntimeSummary, "providerName" | "providerInstanceId"> | null;
+  projection?: Pick<ThreadStructure, "thread" | "providerThreads"> | null;
+}): NativeProviderIdentity | null {
+  const sessionDriver = input.runtime?.providerName ?? null;
+  const sessionInstanceId = input.runtime?.providerInstanceId ?? null;
+  if (sessionDriver && isProviderDriverKind(sessionDriver)) {
+    return {
+      driver: sessionDriver,
+      instanceId: sessionInstanceId,
+    };
+  }
+
+  const activeProviderThreadId = input.projection?.thread?.activeProviderThreadId ?? null;
+  const threadId = input.projection?.thread?.id ?? null;
+  if (activeProviderThreadId !== null && threadId !== null && input.projection?.providerThreads) {
+    const rootProviderThread = input.projection.providerThreads.find(
+      (thread) =>
+        thread.id === activeProviderThreadId &&
+        thread.appThreadId === threadId &&
+        thread.ownerNodeId === null,
+    );
+    if (rootProviderThread && isProviderDriverKind(rootProviderThread.driver)) {
+      return {
+        driver: rootProviderThread.driver,
+        instanceId: rootProviderThread.providerInstanceId,
+      };
+    }
+  }
+
+  return null;
 }
 
 export function snapshotPendingComposerModelSelectionOverride(input: {
@@ -980,6 +1026,7 @@ export function deriveLockedProvider(input: {
   selectedProvider: string | null;
   threadProvider: string | null;
   providers: ReadonlyArray<Pick<ServerProvider, "instanceId" | "driver">>;
+  nativeDriver?: ProviderDriverKind | null;
 }): ProviderDriverKind | null {
   if (!threadHasStarted(input.thread)) {
     return null;
@@ -987,6 +1034,9 @@ export function deriveLockedProvider(input: {
   const sessionProvider = input.thread?.runtime?.providerName ?? null;
   if (sessionProvider && isProviderDriverKind(sessionProvider)) {
     return sessionProvider;
+  }
+  if (input.nativeDriver && isProviderDriverKind(input.nativeDriver)) {
+    return input.nativeDriver;
   }
   // Missing catalog entries must not switch a started thread's driver.
   const threadProvider =

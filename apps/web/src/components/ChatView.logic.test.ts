@@ -63,6 +63,7 @@ import {
   resolveThreadSwitchTimeline,
   createLocalDispatchSnapshot,
   deriveLockedProvider,
+  resolveNativeProviderIdentity,
   hasServerAcknowledgedLocalDispatch,
   waitForRevertedMessage,
 } from "./ChatView.logic";
@@ -350,6 +351,155 @@ describe("resolveComposerProviderSelection", () => {
         providers: [selected.snapshot, sessionEntry.snapshot],
       }),
     ).toBe(sessionEntry.driverKind);
+  });
+  it("locks a detached native OMP thread to its active root provider", () => {
+    const ompEntry = entry("omp", "omp_custom");
+    const codexEntry = entry("codex", "codex");
+    const entries = [ompEntry, codexEntry];
+    const thread = makeThread({
+      id: ThreadId.make("thread-omp-1"),
+      modelSelection: { instanceId: codexEntry.instanceId, model: "gpt-6-luna" },
+      itemCount: 1,
+      runtime: null,
+    });
+    const baseProjection = makeThreadProjectionFixture();
+    const providerThreadId = ProviderThreadId.make("omp-thread-root");
+    const projection = {
+      ...baseProjection,
+      thread: {
+        ...baseProjection.thread,
+        id: thread.id,
+        activeProviderThreadId: providerThreadId,
+        modelSelection: thread.modelSelection,
+      },
+      providerThreads: [
+        {
+          id: providerThreadId,
+          driver: ProviderDriverKind.make("omp"),
+          providerInstanceId: ompEntry.instanceId,
+          providerSessionId: null,
+          appThreadId: thread.id,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle" as const,
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: baseProjection.thread.createdAt,
+          updatedAt: baseProjection.thread.updatedAt,
+        },
+      ],
+    };
+
+    const nativeIdentity = resolveNativeProviderIdentity({
+      runtime: thread.runtime,
+      projection,
+    });
+    expect(nativeIdentity).toEqual({
+      driver: ProviderDriverKind.make("omp"),
+      instanceId: ompEntry.instanceId,
+    });
+
+    const lockedProvider = deriveLockedProvider({
+      thread,
+      selectedProvider: null,
+      threadProvider: thread.modelSelection.instanceId,
+      providers: entries.map((provider) => provider.snapshot),
+      nativeDriver: nativeIdentity?.driver ?? null,
+    });
+    expect(lockedProvider).toBe("omp");
+
+    const selection = resolveComposerProviderSelection({
+      entries,
+      candidateInstanceIds: [
+        null,
+        thread.runtime?.providerInstanceId,
+        nativeIdentity?.instanceId,
+        thread.modelSelection.instanceId,
+      ],
+      lockedProvider,
+      lockedInstanceId: nativeIdentity?.instanceId,
+    });
+    expect(selection.selectedProviderEntry?.instanceId).toBe(ompEntry.instanceId);
+  });
+
+  it("gives attached runtime identity precedence over a detached provider thread", () => {
+    const threadId = ThreadId.make("thread-runtime-precedence");
+    const baseProjection = makeThreadProjectionFixture();
+    const providerThreadId = ProviderThreadId.make("omp-thread-root");
+    const projection = {
+      ...baseProjection,
+      thread: {
+        ...baseProjection.thread,
+        id: threadId,
+        activeProviderThreadId: providerThreadId,
+      },
+      providerThreads: [
+        {
+          id: providerThreadId,
+          driver: ProviderDriverKind.make("omp"),
+          providerInstanceId: ProviderInstanceId.make("omp"),
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "idle" as const,
+          firstRunOrdinal: null,
+          lastRunOrdinal: null,
+          handoffIds: [],
+          forkedFrom: null,
+          createdAt: baseProjection.thread.createdAt,
+          updatedAt: baseProjection.thread.updatedAt,
+        },
+      ],
+    };
+    const runtime = {
+      ...readySession,
+      providerName: ProviderDriverKind.make("claudeAgent"),
+      providerInstanceId: ProviderInstanceId.make("claude_work"),
+    };
+
+    expect(resolveNativeProviderIdentity({ runtime, projection })).toEqual({
+      driver: ProviderDriverKind.make("claudeAgent"),
+      instanceId: ProviderInstanceId.make("claude_work"),
+    });
+  });
+
+  it("falls back to the model provider when the native projection is absent", () => {
+    const codexEntry = entry("codex", "codex");
+    const thread = makeThread({
+      modelSelection: { instanceId: codexEntry.instanceId, model: "gpt-6-luna" },
+      itemCount: 1,
+      runtime: null,
+    });
+    const nativeIdentity = resolveNativeProviderIdentity({ runtime: null, projection: null });
+
+    expect(nativeIdentity).toBeNull();
+    expect(
+      deriveLockedProvider({
+        thread,
+        selectedProvider: null,
+        threadProvider: thread.modelSelection.instanceId,
+        providers: [codexEntry.snapshot],
+        nativeDriver: nativeIdentity?.driver ?? null,
+      }),
+    ).toBe("codex");
+  });
+
+  it("ignores a known locked instance that belongs to a different driver", () => {
+    const staleCodexEntry = entry("codex", "codex");
+    const antigravityEntry = entry("antigravity", "google_work");
+    const selection = resolveComposerProviderSelection({
+      entries: [staleCodexEntry, antigravityEntry],
+      candidateInstanceIds: [staleCodexEntry.instanceId],
+      lockedProvider: ProviderDriverKind.make("antigravity"),
+      lockedInstanceId: staleCodexEntry.instanceId,
+    });
+
+    expect(selection.selectedProviderEntry?.instanceId).toBe(antigravityEntry.instanceId);
   });
 
   it("keeps a signed-out selection instead of silently switching providers", () => {

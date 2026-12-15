@@ -103,6 +103,7 @@ function piModelsFromSettings(
 function parseDiscoveredModels(
   data: unknown,
   state: unknown,
+  binary: PiDialect["binary"],
 ): Result.Result<ReadonlyArray<ServerProviderModel>, PiRpcError> {
   const models = recordField(data, "models");
   if (!Array.isArray(models)) {
@@ -136,6 +137,7 @@ function parseDiscoveredModels(
         provider === activeProvider && id === activeModelId
           ? recordString(state, "thinkingLevel")
           : undefined,
+        binary,
       ),
     });
   }
@@ -248,7 +250,9 @@ const discoverPiTextGenerationModelSlugs = Effect.fn(
     dialect,
   );
   const modelsData = yield* connection.request({ type: "get_available_models" });
-  const models = yield* Effect.fromResult(parseDiscoveredModels(modelsData, undefined));
+  const models = yield* Effect.fromResult(
+    parseDiscoveredModels(modelsData, undefined, dialect.binary),
+  );
   return new Set(models.map((model) => model.slug));
 }, Effect.scoped);
 
@@ -313,7 +317,9 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
         ),
     ),
   );
-  const discoveredModels = yield* Effect.fromResult(parseDiscoveredModels(modelsData, stateData));
+  const discoveredModels = yield* Effect.fromResult(
+    parseDiscoveredModels(modelsData, stateData, dialect.binary),
+  );
   const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
   const textGenerationModelSlugs = yield* Fiber.join(textGenerationModelSlugsFiber);
   // Pi lists only models of providers it holds credentials for, including extension, virtual and
@@ -371,7 +377,7 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
     return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills };
   },
   Effect.scoped,
-  (effect, _settings, environment, dialect = PI_DIALECT) => {
+  (effect, _settings, environment, _cwd, dialect = PI_DIALECT) => {
     const timeoutMs = resolveProviderProbeTimeoutMs(
       dialect.binary,
       PI_RPC_DISCOVERY_TIMEOUT_MS,

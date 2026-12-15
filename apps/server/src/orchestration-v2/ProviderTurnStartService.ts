@@ -489,9 +489,6 @@ export const layer: Layer.Layer<
       readonly providerThreadId: OrchestrationV2ProviderThread["id"];
       readonly runOrdinal: number;
       readonly worktreePath: string | null;
-      readonly inheritedBackgroundTurnItems: ReturnType<
-        typeof RunExecutionService.selectInheritedBackgroundTurnItems
-      >;
     }) => {
       const isCurrentAttemptIn = (statuses: ReadonlyArray<OrchestrationV2Run["status"]>) =>
         projectionStore
@@ -506,13 +503,11 @@ export const layer: Layer.Layer<
       return {
         isCurrentAttemptInStatus,
         loadInheritedBackgroundTurnItems: () =>
-          projectionStore
-            .getInheritedBackgroundTurnItems({
-              threadId: input.threadId,
-              currentProviderThreadId: input.providerThreadId,
-              currentRunOrdinal: input.runOrdinal,
-            })
-            .pipe(Effect.catchCause(() => Effect.succeed(input.inheritedBackgroundTurnItems))),
+          projectionStore.getInheritedBackgroundTurnItems({
+            threadId: input.threadId,
+            currentProviderThreadId: input.providerThreadId,
+            currentRunOrdinal: input.runOrdinal,
+          }),
         readLatestProviderTurnOrdinal: (turn: {
           readonly threadId: ThreadId;
           readonly providerThreadId: OrchestrationV2ProviderThread["id"];
@@ -1384,7 +1379,6 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const inheritedBackgroundTurnItems = inheritedBackgroundResult.success;
       const providerSessionId = providerThread.providerSessionId;
       const runControls = makeRunControls({
         threadId: projection.thread.id,
@@ -1393,7 +1387,6 @@ export const layer: Layer.Layer<
         providerThreadId: providerThread.id,
         runOrdinal: run.ordinal,
         worktreePath: projection.thread.worktreePath,
-        inheritedBackgroundTurnItems,
       });
       const { isCurrentAttemptInStatus } = runControls;
 

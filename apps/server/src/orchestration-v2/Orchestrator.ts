@@ -1913,6 +1913,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       ),
     );
+  const nextAvailableRunOrdinal = (
+    projection: Pick<OrchestrationV2ThreadProjection, "thread" | "runs">,
+  ) =>
+    projectionStore.getNextRunOrdinal(projection.thread.id).pipe(
+      Effect.mapError(
+        (cause) => new OrchestratorProjectionError({ threadId: projection.thread.id, cause }),
+      ),
+      Effect.map((next) => Math.max(nextRunOrdinal(projection), next)),
+    );
 
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -2969,7 +2978,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           turnItemTypes: ["user_message", "notification"],
           turnItemRunIds: newerRunIds,
         })).turnItems.length > 0;
-      const ordinal = startedAhead ? nextRunOrdinal(projection) : queuedRun.ordinal;
+      let ordinal = queuedRun.ordinal;
+      if (startedAhead) {
+        ordinal = yield* nextAvailableRunOrdinal(projection);
+      }
       const commandId = CommandId.make(`command:system:start-queued:${queuedRun.id}`);
       const rootNodeId = queuedRun.rootNodeId;
       const attemptId = queuedRun.activeAttemptId;
@@ -9088,7 +9100,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const now = yield* DateTime.now;
-      const ordinal = nextRunOrdinal(projection);
+      const ordinal = yield* nextAvailableRunOrdinal(projection);
       const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
       const targetProviderThread = freshContext
         ? undefined
@@ -9483,7 +9495,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             : "A fresh session can't start while a fork or merge is still being applied.",
       });
     }
-    const ordinal = nextRunOrdinal(projection);
+    const ordinal = yield* nextAvailableRunOrdinal(projection);
     const runId = idAllocator.derive.run({ threadId: command.threadId, ordinal });
     const attemptId = idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 });
     const rootNodeId = idAllocator.derive.rootNode({ runId });

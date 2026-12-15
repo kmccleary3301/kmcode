@@ -177,6 +177,68 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect("falls back to an app-run checkpoint for legacy conversation-only rewind", () =>
+    Effect.gen(function* () {
+      const checkpointId = CheckpointId.make("checkpoint-legacy-conversation");
+      const scopeId = CheckpointScopeId.make("scope-legacy-conversation");
+      const nodeId = NodeId.make("node-legacy-conversation");
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        checkpoints: [
+          {
+            id: checkpointId,
+            threadId: v2ThreadId,
+            scopeId,
+            runId: null,
+            nodeId,
+            parentCheckpointId: null,
+            ordinalWithinScope: 2,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/t3/legacy-conversation"),
+            status: "error",
+            files: [],
+            capturedAt: v2Now,
+          },
+        ],
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId: v2ThreadId,
+            runId: null,
+            nodeId,
+            parentScopeId: null,
+            providerThreadId: null,
+            kind: "root_run",
+            ordinalWithinParent: 2,
+            advancesAppRunCount: true,
+            cwd: "/workspace",
+            createdAt: v2Now,
+          },
+        ],
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      yield* revertThreadCheckpoint({
+        commandId: CommandId.make("rollback-legacy-conversation"),
+        threadId: v2ThreadId,
+        turnCount: 2,
+        restoreFiles: false,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        {
+          type: "checkpoint.rollback",
+          commandId: "rollback-legacy-conversation",
+          threadId: v2ThreadId,
+          scopeId,
+          checkpointId,
+          restoreFiles: false,
+        },
+      ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("resolves run ordinal zero to the persisted thread-start checkpoint", () =>
     Effect.gen(function* () {
       const scopeId = CheckpointScopeId.make("checkpoint-scope-root");

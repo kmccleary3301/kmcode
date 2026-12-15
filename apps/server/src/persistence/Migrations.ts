@@ -494,5 +494,8 @@ export const runMigrations = Effect.fn("runMigrations")(function* ({
     ? Effect.logDebug("Database schema is current")
     : Effect.log(DATABASE_MIGRATIONS_FINISHED_MESSAGE).pipe(Effect.annotateLogs({ migrations }));
 
+  if (toMigrationInclusive === undefined) {
+    yield* KmMigrations.runKmMigrations();
+  }
   return executedMigrations;
 });

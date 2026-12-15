@@ -1170,13 +1170,21 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       fields: ["checkpoints", "checkpointScopes"],
       omitCheckpointFiles: true,
     });
-    const checkpoint = findRevertCheckpoint(projection, input.turnCount);
+    const checkpoint =
+      findRevertCheckpoint(projection, input.turnCount) ??
+      (input.restoreFiles === false
+        ? projection.checkpoints.findLast(
+            (candidate) =>
+              candidate.ordinalWithinScope === input.turnCount &&
+              projection.checkpointScopes.some(
+                (scope) => scope.id === candidate.scopeId && scope.advancesAppRunCount,
+              ),
+          )
+        : undefined);
     if (
       checkpoint === undefined ||
-      (checkpoint.conversationOnly && input.restoreFiles !== false) ||
-      // Missing or failed snapshots support conversation rewind only.
-      (checkpoint.status !== "ready" &&
-        !(input.restoreFiles === false && checkpoint.status !== "stale"))
+      ((checkpoint.conversationOnly || checkpoint.status !== "ready") &&
+        input.restoreFiles !== false)
     ) {
       const target =
         input.checkpointId === undefined

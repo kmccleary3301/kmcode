@@ -123,6 +123,43 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
   ).pipe(Effect.asVoid),
 );
 
+const SUSPEND_CHECK_INTERVAL = "2 seconds";
+const SUSPEND_GAP_MS = 10_000;
+
+export function tickFollowsSuspend(input: {
+  readonly previousTickAtMs: number;
+  readonly nowMs: number;
+  readonly visibleBefore: boolean;
+  readonly visibleNow: boolean;
+}): boolean {
+  return (
+    input.visibleBefore &&
+    input.visibleNow &&
+    input.nowMs - input.previousTickAtMs >= SUSPEND_GAP_MS
+  );
+}
+
+const suspendResumes = Stream.callback<"application-active-long">((queue) =>
+  Effect.gen(function* () {
+    let previousTickAtMs = yield* Clock.currentTimeMillis;
+    let visibleBefore = document.visibilityState === "visible";
+    const tick = Effect.gen(function* () {
+      const nowMs = yield* Clock.currentTimeMillis;
+      const visibleNow = document.visibilityState === "visible";
+      if (tickFollowsSuspend({ previousTickAtMs, nowMs, visibleBefore, visibleNow })) {
+        Queue.offerUnsafe(queue, "application-active-long");
+      }
+      previousTickAtMs = nowMs;
+      visibleBefore = visibleNow;
+    });
+    yield* Effect.sleep(SUSPEND_CHECK_INTERVAL).pipe(
+      Effect.andThen(tick),
+      Effect.forever,
+      Effect.forkScoped,
+    );
+  }),
+);
+
 const layerWakeups = Layer.effect(
   Wakeups.ConnectionWakeups,
   Stream.mergeAll(
@@ -177,6 +214,7 @@ const layerWakeups = Layer.effect(
         Stream.map(() => "credentials-changed" as const),
       ),
       networkPathChanges,
+      suspendResumes,
     ],
     { concurrency: "unbounded" },
   ).pipe(

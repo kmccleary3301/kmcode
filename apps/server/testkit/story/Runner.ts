@@ -300,6 +300,21 @@ const run = Effect.fn("Story.run")(function* (
         if (built.ingested !== undefined) yield* awaitRecorded(afterSequence, built.ingested);
         return yield* settle;
       }
+      case "WriteEvents": {
+        const threadId = resolve(step.threadId);
+        touched.add(threadId);
+        const projection = yield* projectionOf(orchestrator, threadId);
+        const events = yield* Effect.try({
+          try: () => step.build(projection),
+          catch: (cause) =>
+            new StepFailed({
+              message: cause instanceof Error ? cause.message : String(cause),
+              label: threadId,
+            }),
+        });
+        yield* eventSink.write({ events }).pipe(Effect.orDie);
+        return yield* settle;
+      }
       case "Projection": {
         const threadId = resolve(step.threadId);
         touched.add(threadId);

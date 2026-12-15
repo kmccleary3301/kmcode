@@ -238,6 +238,7 @@ it.effect.each(["sqlite"] as const)(
         [],
       );
       assert.equal(yield* store.getNextTurnItemOrdinal(threadId), storage === "sqlite" ? 3 : 2);
+      assert.equal(yield* store.getNextRunOrdinal(threadId), 3);
       assert.equal(yield* store.getMessageCount(threadId), storage === "sqlite" ? 2 : 1);
       assert.deepEqual(
         (yield* store.getThreadRecords(threadId, ["messages"], {

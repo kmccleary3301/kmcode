@@ -201,6 +201,8 @@ export interface SshEnvironmentManagerShape {
    * yet. Until each open tunnel answers a probe again, one that does not is replaced.
    */
   readonly markTunnelsUnverified: Effect.Effect<void>;
+  /** Probes open tunnels after resume and closes forwards that no longer answer. */
+  readonly dropUnresponsiveTunnels: Effect.Effect<void, never, HttpClient.HttpClient>;
 }
 
 const RemoteLaunchResult = Schema.Struct({
@@ -1685,7 +1687,7 @@ const startSshTunnel = Effect.fn("ssh/tunnel.startSshTunnel")(function* (input: 
     "-o",
     "ControlPersist=no",
     "-o",
-    "ServerAliveInterval=15",
+    "ServerAliveInterval=5",
     "-o",
     "ServerAliveCountMax=3",
     "-n",
@@ -2004,6 +2006,52 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
   const markTunnelsUnverified = Effect.sync(() => {
     for (const entry of tunnels.values()) unverifiedTunnels.add(entry);
   });
+
+  const dropTunnelIfUnresponsive = (
+    entry: SshTunnelEntry,
+  ): Effect.Effect<void, never, HttpClient.HttpClient> =>
+    Effect.gen(function* () {
+      const sshRunning = yield* entry.process.isRunning.pipe(Effect.orElseSucceed(() => false));
+      const failure = sshRunning
+        ? yield* Effect.exit(
+            waitForHttpReady({
+              baseUrl: entry.httpBaseUrl,
+              timeoutMs: SSH_TUNNEL_READY_PROBE_TIMEOUT_MS,
+            }),
+          ).pipe(
+            Effect.map((result) =>
+              Exit.isSuccess(result) ? undefined : "HTTP readiness probe failed",
+            ),
+          )
+        : "ssh process exited";
+
+      if (failure === undefined) {
+        unverifiedTunnels.delete(entry);
+        return;
+      }
+      yield* withTargetLock(
+        entry.key,
+        Effect.gen(function* () {
+          if (tunnels.get(entry.key) !== entry) return;
+          yield* Effect.logWarning("ssh.environment.tunnel.resumeProbe.failed", {
+            ...sshTargetLogFields(entry.target),
+            key: entry.key,
+            localPort: entry.localPort,
+            failure,
+          });
+          tunnels.delete(entry.key);
+          yield* closeTunnelEntry(entry);
+        }),
+      );
+    });
+
+  const dropUnresponsiveTunnels: Effect.Effect<void, never, HttpClient.HttpClient> = Effect.suspend(
+    () =>
+      Effect.forEach([...tunnels.values()], dropTunnelIfUnresponsive, {
+        concurrency: "unbounded",
+        discard: true,
+      }),
+  );
 
   const promptForPassword = Effect.fn("ssh/tunnel.promptForPassword")(function* (
     target: DesktopSshEnvironmentTarget,
@@ -2489,6 +2537,7 @@ const makeSshEnvironmentManager = Effect.fn("ssh/tunnel.SshEnvironmentManager.ma
     disconnectEnvironment,
     closeAllTunnels,
     markTunnelsUnverified,
+    dropUnresponsiveTunnels,
   });
 });
 

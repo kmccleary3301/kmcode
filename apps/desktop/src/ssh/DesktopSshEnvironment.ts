@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import serverPackageJson from "../../../server/package.json" with { type: "json" };
 
 import type * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -187,9 +188,23 @@ export const make = Effect.gen(function* () {
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const runSync = Effect.runSyncWith(yield* Effect.context<never>());
+  const resumeChecks = yield* Queue.sliding<void>(1);
   yield* powerMonitor.onSimpleEvent("resume", () => {
     runSync(manager.markTunnelsUnverified);
+    Queue.offerUnsafe(resumeChecks, undefined);
   });
+  yield* Effect.forever(
+    Queue.take(resumeChecks).pipe(
+      Effect.andThen(
+        manager.dropUnresponsiveTunnels.pipe(
+          Effect.provide(runtimeContext),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("desktop.ssh.resumeTunnelCheck.failed", { cause }),
+          ),
+        ),
+      ),
+    ),
+  ).pipe(Effect.forkScoped, Effect.asVoid);
 
   return DesktopSshEnvironment.of({
     discoverHosts: Effect.fn("desktop.ssh.discoverHosts")(function* (input) {

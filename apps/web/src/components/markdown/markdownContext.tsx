@@ -152,8 +152,8 @@ export interface ChatMarkdownComponentState {
   readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
   readonly codeWrapOverrides: ReadonlyMap<number, boolean>;
   readonly setCodeWrapOverride: (sourceOffset: number, wrapped: boolean) => void;
-  readonly detailsOpenOverrides: ReadonlyMap<number, boolean>;
-  readonly setDetailsOpenOverride: (sourceOffset: number, isOpen: boolean) => void;
+  readonly detailsOpenOverrides: ReadonlyMap<string, boolean>;
+  readonly setDetailsOpenOverride: (nodeId: string, isOpen: boolean) => void;
   readonly onTaskListChange:
     | ((input: { markerOffset: number; checked: boolean }) => void)
     | undefined;
@@ -328,14 +328,14 @@ export function useChatMarkdownState({
   const [codeWrapOverrides, setCodeWrapOverrides] = useState<ReadonlyMap<number, boolean>>(
     () => new Map(),
   );
-  const [detailsOpenOverrides, setDetailsOpenOverrides] = useState<ReadonlyMap<number, boolean>>(
+  const [detailsOpenOverrides, setDetailsOpenOverrides] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
   const setCodeWrapOverride = (sourceOffset: number, wrapped: boolean) => {
     setCodeWrapOverrides((previous) => new Map(previous).set(sourceOffset, wrapped));
   };
-  const setDetailsOpenOverride = (sourceOffset: number, isOpen: boolean) => {
-    setDetailsOpenOverrides((previous) => new Map(previous).set(sourceOffset, isOpen));
+  const setDetailsOpenOverride = (nodeId: string, isOpen: boolean) => {
+    setDetailsOpenOverrides((previous) => new Map(previous).set(nodeId, isOpen));
   };
   const [mediaScope, setMediaScope] = useState(mediaScopeKey);
   if (mediaScope !== mediaScopeKey) {

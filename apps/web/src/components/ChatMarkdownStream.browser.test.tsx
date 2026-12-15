@@ -75,12 +75,15 @@ function ChatMarkdown(props: ComponentProps<typeof ChatMarkdownRenderer>) {
 async function renderChatMarkdown(element: ReactNode) {
   const registry = createMarkdownTestRegistry();
   const worker = stubGlobal("Worker", undefined);
+  // Rerenders keep the provider; dropping it remounted the tree onto an unseeded registry.
+  const withRegistry = (node: ReactNode) => (
+    <RegistryContext.Provider value={registry}>{node}</RegistryContext.Provider>
+  );
   try {
-    const screen = await render(
-      <RegistryContext.Provider value={registry}>{element}</RegistryContext.Provider>,
-    );
+    const screen = await render(withRegistry(element));
     return {
       ...screen,
+      rerender: (node: ReactNode) => screen.rerender(withRegistry(node)),
       async [Symbol.asyncDispose]() {
         try {
           await screen[Symbol.asyncDispose]();
@@ -440,18 +443,23 @@ describe("ChatMarkdown favicon privacy", () => {
       "https://www.google.com/s2/favicons?domain=example.com&sz=32",
     );
 
-    for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
+    // The previous snapshot stays visible while a changed text recompiles; assert on the new one.
+    const rerenderLink = async (url: string) => {
       await screen.rerender(markdown(url));
-      await waitForMarkdown(screen.container);
+      await vi.waitFor(() => {
+        const href = screen.container.querySelector<HTMLAnchorElement>("a[href]")?.href;
+        expect(href).toBe(new URL(url).href);
+      });
+    };
+    for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
+      await rerenderLink(url);
       expect(screen.container.querySelectorAll("img")).toHaveLength(0);
     }
 
-    await screen.rerender(markdown("https://example.com"));
-    await waitForMarkdown(screen.container);
+    await rerenderLink("https://example.com");
     expect(screen.container.querySelectorAll("img")).toHaveLength(1);
 
-    await screen.rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
-    await waitForMarkdown(screen.container);
+    await rerenderLink("https://github.com/pingdotgg/t3code/pull/1");
     expect(screen.container.querySelectorAll("img")).toHaveLength(0);
     expect(screen.container.querySelector("a svg")).not.toBeNull();
   });
@@ -954,13 +962,11 @@ describe("ChatMarkdown skill chips", () => {
       { name: "20k", path: "/skills/20k", enabled: true, displayName: "MoneySkill" },
     ];
     await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} skills={skills} />);
-    await waitForMarkdown(screen.container);
-    expect(labels("2Spec")).toHaveLength(1);
+    await vi.waitFor(() => expect(labels("2Spec")).toHaveLength(1));
     expect(labels("MoneySkill")).toHaveLength(0);
 
     await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} skills={[]} />);
-    await waitForMarkdown(screen.container);
-    expect(labels("2Spec")).toHaveLength(0);
+    await vi.waitFor(() => expect(labels("2Spec")).toHaveLength(0));
   });
 });
 

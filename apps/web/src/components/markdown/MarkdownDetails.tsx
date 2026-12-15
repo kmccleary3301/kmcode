@@ -1,5 +1,5 @@
 import { ChevronRightIcon } from "lucide-react";
-import { Children, isValidElement, useState, type ReactNode } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
 import type { HtmlNodeViewProps } from "@stream-mdx/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { useChatMarkdownRendererState } from "./markdownContext";
@@ -11,16 +11,11 @@ export function MarkdownDetailsPresentation({ properties, children, metadata }: 
     properties.open === "open" ||
     properties.open === "true";
   const markdownState = useChatMarkdownRendererState();
-  const sourceOffset = metadata.sourceRange?.from;
-  const [localOpen, setLocalOpen] = useState(open);
-  const isOpen =
-    sourceOffset === undefined
-      ? localOpen
-      : (markdownState.detailsOpenOverrides.get(sourceOffset) ?? open);
-  const onOpenChange =
-    sourceOffset === undefined
-      ? setLocalOpen
-      : (nextOpen: boolean) => markdownState.setDetailsOpenOverride(sourceOffset, nextOpen);
+  // HTML node views carry no source range, and streamed HTML blocks remount as text grows;
+  // the node id is stable across those remounts.
+  const isOpen = markdownState.detailsOpenOverrides.get(metadata.id) ?? open;
+  const onOpenChange = (nextOpen: boolean) =>
+    markdownState.setDetailsOpenOverride(metadata.id, nextOpen);
   return (
     <MarkdownDetails open={isOpen} onOpenChange={onOpenChange}>
       {children}
@@ -78,4 +73,3 @@ function MarkdownDetails({
     </div>
   );
 }
-

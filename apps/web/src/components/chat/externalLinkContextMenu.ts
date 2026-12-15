@@ -12,6 +12,25 @@ type ExternalLinkContextMenuAction =
   | "link-to-thread"
   | "unlink-from-thread";
 
+export function threadLinkContextMenuAction(input: {
+  readonly canOperateHost: boolean;
+  readonly isLinked: boolean;
+  readonly canLink: boolean;
+}): "link-to-thread" | "unlink-from-thread" | undefined {
+  if (!input.canOperateHost) return undefined;
+  if (input.isLinked) return "unlink-from-thread";
+  return input.canLink ? "link-to-thread" : undefined;
+}
+
+export async function updateThreadLinkIfAuthorized(
+  isAuthorized: () => boolean,
+  update: () => Promise<void>,
+): Promise<boolean> {
+  if (!isAuthorized()) return false;
+  await update();
+  return true;
+}
+
 export type ExternalLinkContextMenuFailureOperation =
   | "show-link-context-menu"
   | "open-link-in-preview"
@@ -38,7 +57,7 @@ const EXTERNAL_LINK_CONTEXT_MENU_ITEMS = [
   { id: "copy-link", label: msg("Copy Link") },
 ] as const satisfies readonly ContextMenuItem<ExternalLinkContextMenuAction>[];
 
-function externalLinkContextMenuItems(options: {
+export function externalLinkContextMenuItems(options: {
   readonly canOpenInPreview: boolean;
   readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
   readonly pinAction?: "pin-link" | "unpin-link" | null | undefined;
@@ -65,7 +84,6 @@ function externalLinkContextMenuItems(options: {
     ...items,
   ];
 }
-
 interface ShowExternalLinkContextMenuOptions {
   readonly href: string;
   readonly position: { readonly x: number; readonly y: number };

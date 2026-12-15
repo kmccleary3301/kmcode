@@ -18,8 +18,10 @@ import {
   ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH,
   latestProviderTurnForAttempt,
   repositoryRewindCheckpoint,
+  OrchestrationV2NotificationSource,
   OrchestrationV2ProviderCapabilities,
   OrchestrationV2ProviderThread,
+  OrchestrationV2RunAttempt,
   OrchestrationV2ProviderThreadJson,
   OrchestrationV2RpcSchemas,
   OrchestrationV2ShellStreamItem,
@@ -748,5 +750,57 @@ describe("thread stream text-delta contract", () => {
       threadId: ThreadId.make("thread-1"),
       acceptTextDeltas: true,
     });
+  });
+});
+
+describe("OrchestrationV2NotificationSource legacy KM monitor stamps", () => {
+  const decode = Schema.decodeUnknownSync(OrchestrationV2NotificationSource);
+  const encode = Schema.encodeSync(OrchestrationV2NotificationSource);
+  const key = { host: "github.com", repository: "zyphra/aperture", number: 224 };
+
+  it("reads a stamp without a watch start as a plain monitor wake", () => {
+    expect(decode({ kind: "monitor", pullRequest: { ...key, watchEnded: true } })).toEqual({
+      kind: "monitor",
+    });
+    expect(
+      decode({ kind: "monitor", pullRequest: key, otherPullRequests: [{ ...key, number: 223 }] }),
+    ).toEqual({ kind: "monitor" });
+  });
+
+  it("keeps current stamps intact", () => {
+    const current = {
+      kind: "monitor",
+      pullRequest: { ...key, watchStartedAt: "2026-12-01T00:00:00.000Z", headSha: "abc1234" },
+    } as const;
+    const decoded = decode(current);
+    expect(decoded).toEqual(current);
+    expect(encode(decoded)).toEqual(current);
+  });
+});
+
+describe("OrchestrationV2RunAttempt legacy KM continuation reason", () => {
+  const decode = Schema.decodeUnknownSync(OrchestrationV2RunAttempt);
+  const encode = Schema.encodeSync(OrchestrationV2RunAttempt);
+  const attempt = {
+    id: "run-attempt:run-1:attempt:2",
+    runId: "run-1",
+    attemptOrdinal: 2,
+    rootNodeId: "node-2",
+    providerInstanceId: "codex",
+    providerThreadId: "provider-thread-1",
+    providerTurnId: null,
+    status: "completed",
+    startedAt: null,
+    completedAt: null,
+  };
+
+  it("reads a KM continuation attempt as an initial attempt", () => {
+    expect(decode({ ...attempt, reason: "continuation" }).reason).toBe("initial");
+  });
+
+  it("keeps current reasons intact", () => {
+    const decoded = decode({ ...attempt, reason: "steering_restart" });
+    expect(decoded.reason).toBe("steering_restart");
+    expect(encode(decoded).reason).toBe("steering_restart");
   });
 });

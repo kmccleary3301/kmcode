@@ -1,112 +1,121 @@
-// @vitest-environment jsdom
-
-import { EnvironmentId, type AuthEnvironmentScope } from "@t3tools/contracts";
-import { act, type ComponentProps, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
-import { create, type ReactTestInstance, type ReactTestRenderer } from "react-test-renderer";
+import { RegistryContext } from "@effect/atom-react";
+import { AuthStandardClientScopes, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type ConnectionCatalogEntry,
+} from "@t3tools/client-runtime/connection";
+import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import { type ComponentProps, type ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
+import { userEvent } from "vite-plus/test/browser";
 
-import { GitHubIcon } from "./Icons";
-import { Button } from "./ui/button";
-import { setMarkdownTaskChecked } from "./files/filePreviewMode";
+import { render, stubGlobal } from "../../test/render";
+import { environmentCatalog } from "../connection/catalog";
+import { environmentSession } from "../state/session";
 
-vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
-vi.mock("../hooks/useTheme", () => ({ useTheme: () => ({ resolvedTheme: "dark" }) }));
-vi.mock("../hooks/useSettings", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../hooks/useSettings")>();
-  const settings = actual.getClientSettings();
-  return {
-    ...actual,
-    useClientSettings: (select?: (value: typeof settings) => unknown) =>
-      select ? select(settings) : settings,
-  };
-});
-vi.mock("./ui/tooltip", async () => {
-  const { cloneElement, isValidElement } = await import("react");
-  return {
-    Tooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
-    TooltipTrigger({
-      render,
-      children,
-    }: ComponentProps<typeof import("./ui/tooltip").TooltipTrigger>) {
-      if (!isValidElement(render)) return <>{children}</>;
-      return children === undefined ? render : cloneElement(render, undefined, children);
-    },
-    TooltipPopup: () => null,
-  };
-});
-vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
-vi.mock("../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
-vi.mock("../state/session", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../state/session")>();
-  const { AuthStandardClientScopes } = await import("@t3tools/contracts");
-  const grantedScopes = new Set<AuthEnvironmentScope>(AuthStandardClientScopes);
-  const hasScope = (environmentId: EnvironmentId | null, scope: AuthEnvironmentScope) =>
-    environmentId !== null && grantedScopes.has(scope);
-  return {
-    ...actual,
-    useEnvironmentScope: hasScope,
-    readEnvironmentScope: hasScope,
-    usePreparedConnection: () => ({ _tag: "Loading" }),
-  };
-});
-vi.mock("../state/entities", () => ({
-  readThreadShell: () => null,
-  readThreadProjection: () => undefined,
-  useThreadProjection: () => undefined,
-  useProjects: () => [],
-  useServerConfigs: () => new Map(),
-}));
-vi.mock("../remoteOpen", () => ({
-  useRemoteOpenResolution: () => ({ state: { mode: "local-exec" }, isResolved: true }),
-}));
-vi.mock("../editorPreferences", () => ({
-  useOpenInPreferredEditor: () => vi.fn(),
-  usePreferredEditor: () => [null, vi.fn()],
-}));
-vi.mock("~/lib/openPullRequestLink", () => ({
-  findProjectOnChangeRequestHost: () => undefined,
-  parseChangeRequestUrl: () => null,
-  resolvePullRequestPreviewTarget: () => null,
-  useOpenChangeRequestLink: () => vi.fn(),
-}));
-
-import ChatMarkdown from "./ChatMarkdownStream";
-import { canUseMarkdownFileShellActions } from "./markdown/markdownContext";
+import ChatMarkdownRenderer from "./ChatMarkdownStream";
+import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import {
   hasMarkdownFilePrimaryAction,
   shouldUseMarkdownFileBrowserPrimaryAction,
 } from "./markdown/MarkdownLinks";
+const markdownEnvironmentId = EnvironmentId.make("markdown-stream-test");
+const markdownSession = {
+  authenticated: true,
+  auth: {
+    policy: "loopback-browser",
+    bootstrapMethods: ["one-time-token"],
+    sessionMethods: ["browser-session-cookie"],
+    sessionCookieName: "t3_session",
+  },
+  scopes: AuthStandardClientScopes,
+} satisfies AuthSessionState;
+const markdownCatalogEntry: ConnectionCatalogEntry = {
+  target: new PrimaryConnectionTarget({
+    environmentId: markdownEnvironmentId,
+    label: "Markdown test",
+    httpBaseUrl: "http://127.0.0.1:20658",
+    wsBaseUrl: "ws://127.0.0.1:20658",
+  }),
+  profile: Option.none(),
+  enabled: true,
+};
+
+function createMarkdownTestRegistry() {
+  return AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(
+        environmentCatalog.catalogAtom,
+        AsyncResult.success({
+          isReady: true,
+          entries: new Map([[markdownEnvironmentId, markdownCatalogEntry]]),
+        }),
+        { skipInitialRun: true },
+      ),
+      Atom.initialValue(
+        environmentCatalog.stateAtom(markdownEnvironmentId),
+        AsyncResult.success(AVAILABLE_CONNECTION_STATE),
+        { skipInitialRun: true },
+      ),
+      Atom.initialValue(
+        environmentSession.sessionStateAtom(markdownEnvironmentId),
+        AsyncResult.success(markdownSession),
+        { skipInitialRun: true },
+      ),
+    ],
+  });
+}
+function ChatMarkdown(props: ComponentProps<typeof ChatMarkdownRenderer>) {
+  return <ChatMarkdownRenderer {...props} />;
+}
+
+async function renderChatMarkdown(element: ReactNode) {
+  const registry = createMarkdownTestRegistry();
+  const worker = stubGlobal("Worker", undefined);
+  // Rerenders keep the provider; dropping it remounted the tree onto an unseeded registry.
+  const withRegistry = (node: ReactNode) => (
+    <RegistryContext.Provider value={registry}>{node}</RegistryContext.Provider>
+  );
+  try {
+    const screen = await render(withRegistry(element));
+    return {
+      ...screen,
+      rerender: (node: ReactNode) => screen.rerender(withRegistry(node)),
+      async [Symbol.asyncDispose]() {
+        try {
+          await screen[Symbol.asyncDispose]();
+        } finally {
+          registry.dispose();
+          worker[Symbol.dispose]();
+        }
+      },
+    };
+  } catch (error) {
+    registry.dispose();
+    worker[Symbol.dispose]();
+    throw error;
+  }
+}
+
+async function waitForMarkdown(root: ParentNode, expectedText?: string) {
+  await vi.waitFor(() => {
+    if (root.querySelector("[data-markdown-error]")) {
+      throw new Error("ChatMarkdown compilation failed");
+    }
+    expect(root.querySelector("[data-markdown-pending]")).toBeNull();
+    if (expectedText !== undefined) {
+      expect(root.querySelector('[data-t3-part="markdown"]')?.textContent).toContain(expectedText);
+    }
+  });
+}
 
 async function renderChatMarkdownMarkup(element: ReactNode, expectedText?: string) {
-  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const container = document.createElement("div");
-  const root = createRoot(container);
-  try {
-    await act(async () => {
-      root.render(element);
-    });
-    const deadline = Date.now() + 10_000;
-    while (true) {
-      if (container.querySelector("[data-markdown-error]")) {
-        throw new Error("ChatMarkdown compilation failed");
-      }
-      const markdown = container.querySelector('[data-t3-part="markdown"]');
-      const textIsReady =
-        expectedText === undefined || markdown?.textContent?.includes(expectedText) === true;
-      if (!container.querySelector("[data-markdown-pending]") && textIsReady) break;
-      if (Date.now() >= deadline) {
-        throw new Error("Timed out waiting for compiled ChatMarkdown");
-      }
-      await act(async () => {
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
-      });
-    }
-    return container.innerHTML;
-  } finally {
-    await act(async () => root.unmount());
-    container.remove();
-  }
+  await using screen = await renderChatMarkdown(element);
+  await waitForMarkdown(screen.container, expectedText);
+  return screen.container.innerHTML;
 }
 
 async function renderChatMarkdownDocument(element: ReactNode, expectedText?: string) {
@@ -114,36 +123,6 @@ async function renderChatMarkdownDocument(element: ReactNode, expectedText?: str
     await renderChatMarkdownMarkup(element, expectedText),
     "text/html",
   );
-}
-
-function textContent(instance: ReactTestInstance): string {
-  return instance.children
-    .map((child) => (typeof child === "string" ? child : textContent(child)))
-    .join("");
-}
-
-async function waitForMarkdownState(renderer: ReactTestRenderer, assertion: () => void) {
-  await vi.waitFor(() => {
-    expect(renderer.root.findAllByProps({ "data-markdown-pending": "" })).toHaveLength(0);
-    expect(renderer.root.findAllByProps({ "data-markdown-error": "" })).toHaveLength(0);
-    assertion();
-  });
-}
-async function waitForMarkdownSnapshot(renderer: ReactTestRenderer, expectedText?: string) {
-  await waitForMarkdownState(renderer, () => {
-    if (expectedText !== undefined) {
-      const markdown = renderer.root.findByProps({ "data-t3-part": "markdown" });
-      expect(textContent(markdown)).toContain(expectedText);
-    }
-  });
-}
-
-function codeButton(renderer: ReactTestRenderer, label: string) {
-  const button = renderer.root
-    .findAllByType(Button)
-    .find((instance) => instance.props["aria-label"] === label);
-  if (!button) throw new Error(`Missing code button: ${label}`);
-  return button.props as ComponentProps<typeof Button>;
 }
 
 describe("ChatMarkdown bare anchor placeholders", () => {
@@ -408,123 +387,81 @@ describe("ChatMarkdown over-indented list recovery", () => {
 
 describe("ChatMarkdown context references", () => {
   it("renders text and image references through the chip renderer, with readable fallback", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const text =
       "See [Terminal output](t3-context://v1/terminal/term-1) and ![Error image](t3-context://v1/image/img-1).";
-    try {
-      await act(async () => {
-        renderer = create(
-          <ChatMarkdown
-            cwd={undefined}
-            text={text}
-            renderContextReference={({ kind, label }) => (
-              <button>
-                {kind}: {label}
-              </button>
-            )}
-          />,
-        );
-      });
-      await waitForMarkdownSnapshot(renderer!, "Terminal output");
-      expect(
-        renderer!.root.findAllByType("button").map((button) => button.children.join("")),
-      ).toEqual(["terminal: Terminal output", "image: Error image"]);
-      expect(renderer!.root.findAllByType("img")).toHaveLength(0);
-      expect(renderer!.root.findAllByType("a")).toHaveLength(0);
-      await act(async () => {
-        renderer!.update(<ChatMarkdown cwd={undefined} text={text} />);
-      });
-      await waitForMarkdownSnapshot(renderer!, "Terminal output");
-      expect(renderer!.root.findAllByType("span").map((span) => span.children.join(""))).toEqual([
-        "Terminal output",
-        "Error image",
-      ]);
-      expect(renderer!.root.findAllByType("img")).toHaveLength(0);
-    } finally {
-      await act(async () => {
-        renderer?.unmount();
-      });
-      vi.unstubAllGlobals();
-    }
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown
+        cwd={undefined}
+        text={text}
+        renderContextReference={({ kind, label }) => (
+          <button>
+            {kind}: {label}
+          </button>
+        )}
+      />,
+    );
+    await waitForMarkdown(screen.container, "Terminal output");
+
+    expect(
+      Array.from(screen.container.querySelectorAll("button"), (button) => button.textContent),
+    ).toEqual(["terminal: Terminal output", "image: Error image"]);
+    expect(screen.container.querySelectorAll("img")).toHaveLength(0);
+    expect(screen.container.querySelectorAll("a")).toHaveLength(0);
+
+    await screen.rerender(<ChatMarkdown cwd={undefined} text={text} />);
+    await waitForMarkdown(screen.container, "Terminal output");
+    const markdown = screen.container.querySelector('[data-t3-part="markdown"]');
+    expect(markdown?.textContent).toContain("Error image");
+    expect(markdown?.textContent).not.toContain("term-1");
+    expect(screen.container.querySelectorAll("img")).toHaveLength(0);
   });
 
   it("reads formatted context labels through nested markup instead of the context id", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const seen: Array<string> = [];
-    try {
-      await act(async () => {
-        renderer = create(
-          <ChatMarkdown
-            cwd={undefined}
-            text="See [**Bold** `code`](t3-context://v1/terminal/term-1)."
-            renderContextReference={({ kind, label }) => {
-              seen.push(`${kind}: ${label}`);
-              return <button>{label}</button>;
-            }}
-          />,
-        );
-      });
-      await waitForMarkdownSnapshot(renderer!);
-      expect(seen).toEqual(["terminal: Bold code"]);
-    } finally {
-      await act(async () => {
-        renderer?.unmount();
-      });
-      vi.unstubAllGlobals();
-    }
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown
+        cwd={undefined}
+        text="See [**Bold** `code`](t3-context://v1/terminal/term-1)."
+        renderContextReference={({ kind, label }) => {
+          seen.push(`${kind}: ${label}`);
+          return <button>{label}</button>;
+        }}
+      />,
+    );
+    await waitForMarkdown(screen.container);
+
+    expect(seen).toEqual(["terminal: Bold code"]);
   });
 });
-
 describe("ChatMarkdown favicon privacy", () => {
   it("suppresses private link images while preserving public links across updates", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
-    try {
-      await act(async () => {
-        renderer = create(markdown("https://example.com"));
+    await using screen = await renderChatMarkdown(markdown("https://example.com"));
+    await waitForMarkdown(screen.container);
+    expect(screen.container.querySelectorAll("img")).toHaveLength(1);
+    expect(screen.container.querySelector("img")?.getAttribute("src")).toBe(
+      "https://www.google.com/s2/favicons?domain=example.com&sz=32",
+    );
+
+    // The previous snapshot stays visible while a changed text recompiles; assert on the new one.
+    const rerenderLink = async (url: string) => {
+      await screen.rerender(markdown(url));
+      await vi.waitFor(() => {
+        const href = screen.container.querySelector<HTMLAnchorElement>("a[href]")?.href;
+        expect(href).toBe(new URL(url).href);
       });
-      await waitForMarkdownState(renderer!, () => {
-        expect(renderer!.root.findAllByType("img").map((image) => image.props.src)).toEqual([
-          "https://www.google.com/s2/favicons?domain=example.com&sz=32",
-        ]);
-      });
-      expect(renderer!.root.findAllByType("img").map((image) => image.props.src)).toEqual([
-        "https://www.google.com/s2/favicons?domain=example.com&sz=32",
-      ]);
-      for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
-        await act(async () => {
-          renderer!.update(markdown(url));
-        });
-        await waitForMarkdownState(renderer!, () => {
-          expect(renderer!.root.findAllByType("img")).toHaveLength(0);
-        });
-        expect(renderer!.root.findAllByType("img")).toHaveLength(0);
-      }
-      await act(async () => {
-        renderer!.update(markdown("https://example.com"));
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(renderer!.root.findAllByType("img")).toHaveLength(1);
-      });
-      expect(renderer!.root.findAllByType("img")).toHaveLength(1);
-      // GitHub links draw the brand mark in currentColor instead of fetching a favicon.
-      await act(async () => {
-        renderer!.update(markdown("https://github.com/pingdotgg/t3code/pull/1"));
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(renderer!.root.findAllByType(GitHubIcon)).toHaveLength(1);
-      });
-      expect(renderer!.root.findAllByType("img")).toHaveLength(0);
-      expect(renderer!.root.findAllByType(GitHubIcon)).toHaveLength(1);
-    } finally {
-      await act(async () => {
-        renderer?.unmount();
-      });
-      vi.unstubAllGlobals();
+    };
+    for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
+      await rerenderLink(url);
+      expect(screen.container.querySelectorAll("img")).toHaveLength(0);
     }
+
+    await rerenderLink("https://example.com");
+    expect(screen.container.querySelectorAll("img")).toHaveLength(1);
+
+    await rerenderLink("https://github.com/pingdotgg/t3code/pull/1");
+    expect(screen.container.querySelectorAll("img")).toHaveLength(0);
+    expect(screen.container.querySelector("a svg")).not.toBeNull();
   });
 });
 
@@ -550,88 +487,51 @@ describe("ChatMarkdown bare URLs", () => {
 
 describe("ChatMarkdown Mermaid controls", () => {
   it("uses KM diagram actions and toggles to source code without native copy", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const source = "```mermaid\nflowchart TD\n  A --> B\n```";
-    try {
-      await act(async () => {
-        renderer = create(<ChatMarkdown cwd="/tmp/project" text={source} />);
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(codeButton(renderer!, "Show code")).toBeDefined();
-        expect(codeButton(renderer!, "Copy code")).toBeDefined();
-        expect(codeButton(renderer!, "Expand diagram")).toBeDefined();
-        expect(
-          renderer!.root
-            .findAllByType(Button)
-            .some((button) => button.props["aria-label"] === "Copy diagram code"),
-        ).toBe(false);
-        expect(
-          renderer!.root.findByProps({ className: "chat-markdown-mermaid" }).props[
-            "data-markdown-copy"
-          ],
-        ).toBe(source);
-      });
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text={source} />,
+    );
+    await waitForMarkdown(screen.container);
+    expect(screen.getByRole("button", { name: "Show code" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Expand diagram" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Copy diagram code" }).query()).toBeNull();
+    expect(
+      screen.container.querySelector(".chat-markdown-mermaid")?.getAttribute("data-markdown-copy"),
+    ).toBe(source);
 
-      await act(async () => {
-        codeButton(renderer!, "Show code").onClick?.({} as never);
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(codeButton(renderer!, "Show diagram")).toBeDefined();
-        expect(
-          renderer!.root
-            .findAllByType(Button)
-            .some((button) => button.props["aria-label"] === "Expand diagram"),
-        ).toBe(false);
-        expect(
-          renderer!.root
-            .findAllByProps({ "data-t3-part": "code" })
-            .some((code) => textContent(code).includes("flowchart TD")),
-        ).toBe(true);
-      });
-    } finally {
-      await act(async () => {
-        renderer?.unmount();
-      });
-      vi.unstubAllGlobals();
-    }
+    await userEvent.click(screen.getByRole("button", { name: "Show code" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show diagram" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Expand diagram" }).query()).toBeNull();
+      expect(screen.container.querySelector('[data-t3-part="code"]')?.textContent).toContain(
+        "flowchart TD",
+      );
+    });
   });
 });
-
 describe("ChatMarkdown fenced Markdown previews", () => {
   it("toggles a closed Markdown fence between source and a rendered preview", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const source = "```markdown\n# Previewed heading\n\n**bold text**\n```";
-    try {
-      await act(async () => {
-        renderer = create(<ChatMarkdown cwd="/tmp/project" text={source} previewMarkdownFences />);
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(codeButton(renderer!, "Preview Markdown")).toBeDefined();
-        expect(renderer!.root.findAllByType("h1")).toHaveLength(0);
-      });
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text={source} previewMarkdownFences />,
+    );
+    await waitForMarkdown(screen.container);
+    expect(screen.getByRole("button", { name: "Preview Markdown" })).toBeTruthy();
+    expect(screen.container.querySelector("h1")).toBeNull();
 
-      await act(async () => {
-        codeButton(renderer!, "Preview Markdown").onClick?.({} as never);
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(codeButton(renderer!, "Show code")).toBeDefined();
-        expect(renderer!.root.findAllByType("h1")).toHaveLength(1);
-        expect(renderer!.root.findAllByType("strong")).toHaveLength(1);
-      });
+    await userEvent.click(screen.getByRole("button", { name: "Preview Markdown" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Show code" })).toBeTruthy();
+      expect(screen.container.querySelectorAll("h1")).toHaveLength(1);
+      expect(screen.container.querySelectorAll("strong")).toHaveLength(1);
+    });
 
-      await act(async () => {
-        codeButton(renderer!, "Show code").onClick?.({} as never);
-      });
-      await waitForMarkdownState(renderer!, () => {
-        expect(codeButton(renderer!, "Preview Markdown")).toBeDefined();
-        expect(renderer!.root.findAllByType("h1")).toHaveLength(0);
-      });
-    } finally {
-      await act(async () => renderer?.unmount());
-      vi.unstubAllGlobals();
-    }
+    await userEvent.click(screen.getByRole("button", { name: "Show code" }));
+    await vi.waitFor(() => {
+      expect(screen.getByRole("button", { name: "Preview Markdown" })).toBeTruthy();
+      expect(screen.container.querySelector("h1")).toBeNull();
+    });
   });
 
   it("keeps the preview toggle out of non-assistant Markdown by default", async () => {
@@ -662,9 +562,8 @@ describe("ChatMarkdown streaming", () => {
       "",
       "Final line.",
     ].join("\n");
-    const staticDocument = new DOMParser().parseFromString(
-      await renderChatMarkdownMarkup(<ChatMarkdown cwd="/tmp/project" text={text} />),
-      "text/html",
+    const staticDocument = await renderChatMarkdownDocument(
+      <ChatMarkdown cwd="/tmp/project" text={text} />,
     );
     const expectedText = staticDocument.querySelector('[data-t3-part="markdown"]')?.textContent;
     if (expectedText === null || expectedText === undefined) {
@@ -681,35 +580,19 @@ describe("ChatMarkdown streaming", () => {
       .filter((point) => point > 0 && point < text.length)
       .filter((point, index, points) => points.indexOf(point) === index)
       .sort((left, right) => left - right);
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    let streamedText = "";
-
-    try {
-      await act(async () => {
-        root.render(<ChatMarkdown cwd="/tmp/project" text="" isStreaming />);
-      });
-      for (const end of [...splitPoints, text.length]) {
-        streamedText = text.slice(0, end);
-        await act(async () => {
-          root.render(<ChatMarkdown cwd="/tmp/project" text={streamedText} isStreaming />);
-        });
-      }
-      await act(async () => {
-        root.render(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
-      });
-      await act(async () => {
-        await vi.waitFor(() => {
-          expect(container.querySelector('[data-t3-part="markdown"]')?.textContent).toBe(
-            expectedText,
-          );
-        });
-      });
-    } finally {
-      await act(async () => root.unmount());
-      container.remove();
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text="" isStreaming />,
+    );
+    for (const end of [...splitPoints, text.length]) {
+      await screen.rerender(
+        <ChatMarkdown cwd="/tmp/project" text={text.slice(0, end)} isStreaming />,
+      );
     }
+    await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
+    await waitForMarkdown(screen.container, expectedText);
+    expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).toBe(
+      expectedText,
+    );
   });
 
   it("renders every file link and codespan when history mounts beyond the compiler queue limit", async () => {
@@ -734,7 +617,6 @@ describe("ChatMarkdown streaming", () => {
       expect(message?.textContent).not.toContain(`\`span_${index}\``);
     }
   });
-
   it("re-parses completed long nested items after streamed chunk boundaries", async () => {
     const path = "/tmp/agent-session-42/docs/a_b.md:18";
     const item = `The **finished emphasis** and \`inline_code\` link to [a_b.md:18](${path}); escaped \\*\\*stars\\*\\* and \`**code text**\` stay literal. ${"completed context ".repeat(36)}`;
@@ -793,37 +675,23 @@ describe("ChatMarkdown streaming", () => {
       .filter((point) => point > 0 && point < text.length)
       .filter((point, index, points) => points.indexOf(point) === index)
       .sort((left, right) => left - right);
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
 
     for (const chunkEnds of [[text.length], delimiterSplitPoints]) {
-      const container = document.createElement("div");
-      const root = createRoot(container);
-      try {
-        await act(async () => {
-          root.render(<ChatMarkdown cwd="/tmp/project" text="" isStreaming />);
-        });
-        for (const end of [...chunkEnds, text.length]) {
-          await act(async () => {
-            root.render(<ChatMarkdown cwd="/tmp/project" text={text.slice(0, end)} isStreaming />);
-          });
-        }
-        await act(async () => {
-          root.render(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
-        });
-        await act(async () => {
-          await vi.waitFor(() => assertSemantics(container));
-        });
-      } finally {
-        await act(async () => root.unmount());
-        container.remove();
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown cwd="/tmp/project" text="" isStreaming />,
+      );
+      for (const end of [...chunkEnds, text.length]) {
+        await screen.rerender(
+          <ChatMarkdown cwd="/tmp/project" text={text.slice(0, end)} isStreaming />,
+        );
       }
+      await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
+      await vi.waitFor(() => assertSemantics(screen.container));
     }
   });
 
   it("runs only a complete single-line shell block after a click", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const onRunShellCommand = vi.fn();
-    let renderer: ReactTestRenderer | undefined;
     const message = (text: string, isStreaming = false) => (
       <ChatMarkdown
         cwd="/tmp/project"
@@ -832,148 +700,98 @@ describe("ChatMarkdown streaming", () => {
         onRunShellCommand={onRunShellCommand}
       />
     );
-    try {
-      await act(async () => {
-        renderer = create(message("```bash\necho hello\n```", true));
-      });
-      await waitForMarkdownSnapshot(renderer!, "echo hello");
-      const mounted = renderer!;
-      expect(
-        mounted.root
-          .findAllByType(Button)
-          .some((button) => button.props["aria-label"] === "Run in terminal"),
-      ).toBe(false);
+    await using screen = await renderChatMarkdown(message("```bash\necho hello\n```", true));
+    await waitForMarkdown(screen.container, "echo hello");
+    expect(screen.getByRole("button", { name: "Run in terminal" }).query()).toBeNull();
 
-      await act(async () => {
-        mounted.update(message("```bash\necho hello\n```"));
-      });
-      await waitForMarkdownState(mounted, () => {
-        expect(
-          mounted.root
-            .findAllByType(Button)
-            .some((button) => button.props["aria-label"] === "Run in terminal"),
-        ).toBe(true);
-      });
-      await act(async () => {
-        codeButton(mounted, "Run in terminal").onClick?.({} as never);
-      });
-      expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
+    await screen.rerender(message("```bash\necho hello\n```"));
+    await waitForMarkdown(screen.container, "echo hello");
+    await userEvent.click(screen.getByRole("button", { name: "Run in terminal" }));
+    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
 
-      for (const text of [
-        "~~~bash\necho tilde\n~~~",
-        "> ```bash\n> echo quote\n> ```",
-        "````bash\necho four\n````",
-      ]) {
-        await act(async () => {
-          mounted.update(message(text));
-        });
-        await waitForMarkdownState(mounted, () => {
-          const visibleText = textContent(mounted.root.findByProps({ "data-t3-part": "markdown" }));
-          expect(visibleText).toContain(
-            text.includes("tilde")
-              ? "echo tilde"
-              : text.includes("quote")
-                ? "echo quote"
-                : "echo four",
-          );
-          expect(
-            mounted.root
-              .findAllByType(Button)
-              .some((button) => button.props["aria-label"] === "Run in terminal"),
-          ).toBe(true);
-        });
-        expect(codeButton(mounted, "Run in terminal")).toBeDefined();
+    for (const text of [
+      "~~~bash\necho tilde\n~~~",
+      "> ```bash\n> echo quote\n> ```",
+      "````bash\necho four\n````",
+    ]) {
+      await screen.rerender(message(text));
+      const expectedText = text.includes("tilde")
+        ? "echo tilde"
+        : text.includes("quote")
+          ? "echo quote"
+          : "echo four";
+      await waitForMarkdown(screen.container, expectedText);
+      expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).toContain(
+        expectedText,
+      );
+      expect(screen.getByRole("button", { name: "Run in terminal" })).toBeTruthy();
+    }
+
+    for (const text of [
+      "```bash\necho one\necho two\n```",
+      "```typescript\necho hello\n```",
+      "```bash\n\n```",
+      "```bash\necho hello\n\n```",
+      "```bash\necho hello\\\n```",
+      "```bash\necho safe \u202e#\n```",
+      "```bash\necho incomplete",
+      "~~~bash\necho incomplete",
+      "````bash\necho incomplete\n```",
+      '<pre><code class="language-bash">echo html</code></pre>',
+    ]) {
+      const previousText = screen.container.querySelector('[data-t3-part="markdown"]')?.textContent;
+      const expectedText = text.includes("echo one")
+        ? "echo one"
+        : text.includes("typescript")
+          ? "echo hello"
+          : text.includes("echo safe")
+            ? "echo safe"
+            : text.includes("incomplete")
+              ? "echo incomplete"
+              : text.includes("echo html")
+                ? "echo html"
+                : undefined;
+      await screen.rerender(message(text));
+      if (expectedText === undefined) {
+        await vi.waitFor(() =>
+          expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).not.toBe(
+            previousText,
+          ),
+        );
+      } else {
+        await waitForMarkdown(screen.container, expectedText);
+        expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).toContain(
+          expectedText,
+        );
       }
-
-      for (const text of [
-        "```bash\necho one\necho two\n```",
-        "```typescript\necho hello\n```",
-        "```bash\n\n```",
-        "```bash\necho hello\n\n```",
-        "```bash\necho hello\\\n```",
-        "```bash\necho safe \u202e#\n```",
-        "```bash\necho incomplete",
-        "~~~bash\necho incomplete",
-        "````bash\necho incomplete\n```",
-        '<pre><code class="language-bash">echo html</code></pre>',
-      ]) {
-        await act(async () => {
-          mounted.update(message(text));
-        });
-        await waitForMarkdownState(mounted, () => {
-          const visibleText = textContent(mounted.root.findByProps({ "data-t3-part": "markdown" }));
-          const expectedText = text.includes("echo one")
-            ? "echo one"
-            : text.includes("typescript")
-              ? "echo hello"
-              : text.includes("echo safe")
-                ? "echo safe"
-                : text.includes("incomplete")
-                  ? "echo incomplete"
-                  : text.includes("echo html")
-                    ? "echo html"
-                    : null;
-          if (expectedText !== null) expect(visibleText).toContain(expectedText);
-          expect(
-            mounted.root
-              .findAllByType(Button)
-              .some((button) => button.props["aria-label"] === "Run in terminal"),
-          ).toBe(false);
-        });
-        expect(
-          mounted.root
-            .findAllByType(Button)
-            .some((button) => button.props["aria-label"] === "Run in terminal"),
-        ).toBe(false);
-      }
-    } finally {
-      await act(async () => renderer?.unmount());
-      vi.unstubAllGlobals();
+      expect(screen.getByRole("button", { name: "Run in terminal" }).query()).toBeNull();
     }
   });
 
   it("keeps code controls and wrapping available when streamed code changes", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text={"```text\ninitial\n```"} isStreaming />,
+    );
+    await waitForMarkdown(screen.container, "initial");
+    const codeBlock = screen.container.querySelector('[data-language="text"]');
+    const initialWrap = codeBlock?.getAttribute("data-wrap") === "true";
+    const wrapLabel = initialWrap ? "Disable line wrap" : "Wrap lines";
+    await userEvent.click(screen.getByRole("button", { name: wrapLabel }));
 
-    try {
-      await act(async () => {
-        renderer = create(
-          <ChatMarkdown cwd="/tmp/project" text={"```text\ninitial\n```"} isStreaming />,
-        );
-      });
-      await waitForMarkdownSnapshot(renderer!, "initial");
-      const mounted = renderer!;
-      const codeBlock = mounted.root.findByProps({ "data-language": "text" });
-      const initialWrap = codeBlock.props["data-wrap"] === "true";
-      const wrap = codeButton(mounted, initialWrap ? "Disable line wrap" : "Wrap lines");
-      await act(async () => {
-        wrap.onClick?.({} as Parameters<NonNullable<typeof wrap.onClick>>[0]);
-      });
+    await screen.rerender(
+      <ChatMarkdown cwd="/tmp/project" text={"```text\nrecovered\n```"} isStreaming />,
+    );
+    await waitForMarkdown(screen.container, "recovered");
+    const updatedCodeBlock = screen.container.querySelector('[data-language="text"]');
 
-      await act(async () => {
-        mounted.update(
-          <ChatMarkdown cwd="/tmp/project" text={"```text\nrecovered\n```"} isStreaming />,
-        );
-      });
-      await waitForMarkdownSnapshot(mounted, "recovered");
-      const updatedCodeBlock = mounted.root.findByProps({ "data-language": "text" });
-
-      expect(textContent(updatedCodeBlock)).toContain("recovered");
-      expect(updatedCodeBlock.props["data-wrap"]).toBe(String(!initialWrap));
-      expect(codeButton(mounted, initialWrap ? "Wrap lines" : "Disable line wrap")).toBeDefined();
-    } finally {
-      await act(async () => renderer?.unmount());
-      vi.unstubAllGlobals();
-    }
+    expect(updatedCodeBlock?.textContent).toContain("recovered");
+    expect(updatedCodeBlock?.getAttribute("data-wrap")).toBe(String(!initialWrap));
+    expect(
+      screen.getByRole("button", { name: initialWrap ? "Wrap lines" : "Disable line wrap" }),
+    ).toBeTruthy();
   });
-
   it("preserves code controls and details while streaming text grows", async () => {
-    const writeText = vi.fn(async (_text: string) => {});
-    vi.stubGlobal("navigator", { clipboard: { writeText } });
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    let renderer: ReactTestRenderer | undefined;
+    const writeText = vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async () => {});
     const text = [
       "```text",
       "First code block",
@@ -989,122 +807,85 @@ describe("ChatMarkdown streaming", () => {
     ].join("\n");
 
     try {
-      await act(async () => {
-        renderer = create(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming />);
-      });
-      const mounted = renderer!;
-      await waitForMarkdownSnapshot(mounted, "Streaming reply");
-      const codeBlock = mounted.root.findByProps({ "data-language": "text" });
-      const initialWrap = codeBlock.props["data-wrap"] === "true";
-      const wrap = codeButton(mounted, initialWrap ? "Disable line wrap" : "Wrap lines");
-      const copy = codeButton(mounted, "Copy code");
-      await act(async () => {
-        wrap.onClick?.({} as Parameters<NonNullable<typeof wrap.onClick>>[0]);
-        copy.onClick?.({} as Parameters<NonNullable<typeof copy.onClick>>[0]);
-      });
-
-      const detailsButton = mounted.root.find(
-        (instance) =>
-          instance.type === "button" && instance.props["data-markdown-details-summary"] === "",
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown cwd="/tmp/project" text={text} isStreaming />,
       );
-      await act(async () => {
-        detailsButton.props.onClick({ nativeEvent: new Event("click") });
+      await waitForMarkdown(screen.container, "Streaming reply");
+      const codeBlock = screen.container.querySelector('[data-language="text"]');
+      const initialWrap = codeBlock?.getAttribute("data-wrap") === "true";
+      const wrapLabel = initialWrap ? "Disable line wrap" : "Wrap lines";
+      await userEvent.click(screen.getByRole("button", { name: wrapLabel }));
+      await userEvent.click(screen.getByRole("button", { name: "Copy code" }));
+      await userEvent.click(screen.getByRole("button", { name: "More" }));
+      await vi.waitFor(() => {
+        expect(
+          screen.container
+            .querySelector("[data-markdown-details]")
+            ?.getAttribute("data-markdown-details-open"),
+        ).toBe("true");
       });
-      expect(
-        mounted.root.findByProps({ "data-markdown-details": "" }).props[
-          "data-markdown-details-open"
-        ],
-      ).toBe("true");
       expect(writeText).toHaveBeenCalledWith("First code block\n");
 
       for (let index = 0; index < 10; index += 1) {
-        await act(async () => {
-          mounted.update(<ChatMarkdown cwd="/tmp/project" text={`${text} ${index}`} isStreaming />);
-        });
-        await waitForMarkdownSnapshot(mounted, "Streaming reply");
+        await screen.rerender(
+          <ChatMarkdown cwd="/tmp/project" text={`${text} ${index}`} isStreaming />,
+        );
+        await waitForMarkdown(screen.container, "Streaming reply");
       }
 
-      const currentCodeBlock = mounted.root.findByProps({ "data-language": "text" });
-      expect(textContent(currentCodeBlock)).toContain("First code block");
-      expect(currentCodeBlock.props["data-wrap"]).toBe(String(!initialWrap));
+      const currentCodeBlock = screen.container.querySelector('[data-language="text"]');
+      expect(currentCodeBlock?.textContent).toContain("First code block");
+      expect(currentCodeBlock?.getAttribute("data-wrap")).toBe(String(!initialWrap));
       expect(
-        mounted.root.findByProps({ "data-markdown-details": "" }).props[
-          "data-markdown-details-open"
-        ],
+        screen.container
+          .querySelector("[data-markdown-details]")
+          ?.getAttribute("data-markdown-details-open"),
       ).toBe("true");
-      await act(async () => {
-        mounted.update(
-          <ChatMarkdown
-            cwd="/tmp/project"
-            text={text.replace("First code block", "Updated code block")}
-            isStreaming
-          />,
-        );
-      });
-      await waitForMarkdownSnapshot(mounted, "Updated code block");
-      const copyUpdated = codeButton(mounted, "Copied");
-      await act(async () => {
-        copyUpdated.onClick?.({} as Parameters<NonNullable<typeof copyUpdated.onClick>>[0]);
-      });
-      expect(writeText).toHaveBeenLastCalledWith("Updated code block\n");
+      const updatedText = text.replace("First code block", "Updated code block");
+      await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={updatedText} isStreaming />);
+      await waitForMarkdown(screen.container, "Updated code block");
+      await userEvent.click(screen.getByRole("button", { name: /Copy code|Copied/ }));
+      await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith("Updated code block\n"));
     } finally {
-      await act(async () => renderer?.unmount());
-      vi.useRealTimers();
-      vi.unstubAllGlobals();
+      writeText.mockRestore();
     }
   });
-
   it("edits the current task text and marker after reusing a renderer", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
-    let editedText: string | undefined;
-    const message = (text: string) => (
-      <ChatMarkdown
-        cwd="/tmp/project"
-        text={text}
-        onTaskListChange={({ markerOffset, checked }) => {
-          editedText = setMarkdownTaskChecked(text, markerOffset, checked);
-          renderer!.update(message(editedText));
-        }}
-      />
+    let editedText = "- [ ] First\n- [ ] Second";
+    const onTaskListChange = ({
+      markerOffset,
+      checked,
+    }: {
+      readonly markerOffset: number;
+      readonly checked: boolean;
+    }) => {
+      editedText = setMarkdownTaskChecked(editedText, markerOffset, checked);
+    };
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text={editedText} onTaskListChange={onTaskListChange} />,
     );
+    await waitForMarkdown(screen.container, "Second");
+    editedText = "- [ ] A longer first task\n- [ ] Second";
+    await screen.rerender(
+      <ChatMarkdown cwd="/tmp/project" text={editedText} onTaskListChange={onTaskListChange} />,
+    );
+    await waitForMarkdown(screen.container, "A longer first task");
 
-    try {
-      await act(async () => {
-        renderer = create(message("- [ ] First\n- [ ] Second"));
-      });
-      await waitForMarkdownSnapshot(renderer!, "Second");
-      const mounted = renderer!;
-      await act(async () => {
-        mounted.update(message("- [ ] A longer first task\n- [ ] Second"));
-      });
-      await waitForMarkdownSnapshot(mounted, "A longer first task");
-
-      const input = mounted.root.findAllByType("input")[1]!;
-      const listItem = mounted.root.findAllByType("li")[1]!;
-      const { onChange } = input.props as ComponentProps<"input">;
-      if (!onChange) throw new Error("Task checkbox has no edit handler");
-      await act(async () => {
-        onChange({
-          currentTarget: {
-            checked: true,
-            closest: () => ({
-              dataset: { taskMarkerOffset: String(listItem.props["data-task-marker-offset"]) },
-            }),
-          },
-        } as unknown as Parameters<typeof onChange>[0]);
-      });
-      await waitForMarkdownSnapshot(mounted, "A longer first task");
-      await waitForMarkdownState(mounted, () => {
-        expect(mounted.root.findAllByType("input")[1]?.props.checked).toBe(true);
-      });
-
-      expect(editedText).toBe("- [ ] A longer first task\n- [x] Second");
-      expect(mounted.root.findAllByType("input")[1]!.props.checked).toBe(true);
-    } finally {
-      await act(async () => renderer?.unmount());
-      vi.unstubAllGlobals();
-    }
+    const checkboxes =
+      screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
+    const secondTask = checkboxes.item(1);
+    if (!secondTask) throw new Error("Expected a second task checkbox");
+    await userEvent.click(secondTask);
+    expect(editedText).toBe("- [ ] A longer first task\n- [x] Second");
+    await screen.rerender(
+      <ChatMarkdown cwd="/tmp/project" text={editedText} onTaskListChange={onTaskListChange} />,
+    );
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').item(1)
+          ?.checked,
+      ).toBe(true);
+    });
   });
 });
 
@@ -1167,48 +948,25 @@ describe("hasMarkdownFilePrimaryAction", () => {
 
 describe("ChatMarkdown skill chips", () => {
   it("updates digit-leading skill labels when discovered skills change", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    let renderer: ReactTestRenderer | undefined;
     const text = "Use $2spec with a $20k budget.";
-    try {
-      await act(async () => {
-        renderer = create(<ChatMarkdown cwd="/tmp/project" text={text} />);
-      });
-      await waitForMarkdownSnapshot(renderer!);
-      const mounted = renderer!;
-      const labels = (label: string) =>
-        mounted.root.findAllByType("span").filter((node) => node.children.includes(label));
-      expect(labels("2Spec")).toHaveLength(0);
+    await using screen = await renderChatMarkdown(<ChatMarkdown cwd="/tmp/project" text={text} />);
+    await waitForMarkdown(screen.container);
+    const labels = (label: string) =>
+      Array.from(screen.container.querySelectorAll("span"), (node) => node.textContent).filter(
+        (value) => value === label,
+      );
+    expect(labels("2Spec")).toHaveLength(0);
 
-      await act(async () => {
-        mounted.update(
-          <ChatMarkdown
-            cwd="/tmp/project"
-            text={text}
-            skills={[
-              { name: "2spec", displayName: "2Spec" },
-              { name: "20k", displayName: "MoneySkill" },
-            ]}
-          />,
-        );
-      });
-      await waitForMarkdownState(mounted, () => {
-        expect(labels("2Spec")).toHaveLength(1);
-      });
-      expect(labels("2Spec")).toHaveLength(1);
-      expect(labels("MoneySkill")).toHaveLength(0);
+    const skills = [
+      { name: "2spec", path: "/skills/2spec", enabled: true, displayName: "2Spec" },
+      { name: "20k", path: "/skills/20k", enabled: true, displayName: "MoneySkill" },
+    ];
+    await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} skills={skills} />);
+    await vi.waitFor(() => expect(labels("2Spec")).toHaveLength(1));
+    expect(labels("MoneySkill")).toHaveLength(0);
 
-      await act(async () => {
-        mounted.update(<ChatMarkdown cwd="/tmp/project" text={text} skills={[]} />);
-      });
-      await waitForMarkdownState(mounted, () => {
-        expect(labels("2Spec")).toHaveLength(0);
-      });
-      expect(labels("2Spec")).toHaveLength(0);
-    } finally {
-      await act(async () => renderer?.unmount());
-      vi.unstubAllGlobals();
-    }
+    await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} skills={[]} />);
+    await vi.waitFor(() => expect(labels("2Spec")).toHaveLength(0));
   });
 });
 
@@ -1537,7 +1295,7 @@ describe("shouldUseMarkdownFileBrowserPrimaryAction", () => {
 });
 
 describe("ChatMarkdown Windows file links", () => {
-  const environmentId = EnvironmentId.make("env-windows");
+  const environmentId = markdownEnvironmentId;
 
   it.each([true, false])("preserves drive paths with parseRawHtml=%s", async (parseRawHtml) => {
     const document = await renderChatMarkdownDocument(
@@ -1553,14 +1311,16 @@ describe("ChatMarkdown Windows file links", () => {
 
     expect(link).not.toBeNull();
     expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(link?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])("normalizes backslashes with parseRawHtml=%s", async (parseRawHtml) => {
+    const markdown = String.raw`[Open](C:\Users\shawn\project\src\main.ts)`;
     const document = await renderChatMarkdownDocument(
       <ChatMarkdown
         cwd="C:/Users/shawn/project"
         environmentId={environmentId}
-        text={String.raw`[Open](C:\Users\shawn\project\src\main.ts)`}
+        text={markdown}
         lineBreaks={!parseRawHtml}
         parseRawHtml={parseRawHtml}
       />,
@@ -1569,24 +1329,27 @@ describe("ChatMarkdown Windows file links", () => {
 
     expect(link).not.toBeNull();
     expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(link?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])(
     "keeps backslashes CommonMark would read as escapes with parseRawHtml=%s",
     async (parseRawHtml) => {
+      const markdown = String.raw`[settings](C:\Users\shawn\.claude\settings.json)`;
       const document = await renderChatMarkdownDocument(
         <ChatMarkdown
           cwd="C:/Users/shawn/project"
           environmentId={environmentId}
-          text={String.raw`[settings](C:\Users\shawn\.claude\settings.json)`}
+          text={markdown}
           lineBreaks={!parseRawHtml}
           parseRawHtml={parseRawHtml}
         />,
       );
+      const link = document.querySelector('a[href="C:/Users/shawn/.claude/settings.json"]');
 
-      expect(
-        document.querySelector('a[href="C:/Users/shawn/.claude/settings.json"]'),
-      ).not.toBeNull();
+      expect(link).not.toBeNull();
+      expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+      expect(link?.textContent).toContain("settings.json");
     },
   );
 
@@ -1643,6 +1406,7 @@ describe("ChatMarkdown Windows file links", () => {
 
     expect(link).not.toBeNull();
     expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(link?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])(
@@ -1737,7 +1501,7 @@ describe("ChatMarkdown math and graphics safety", () => {
       const document = await renderChatMarkdownDocument(
         <ChatMarkdown
           cwd="/tmp"
-          environmentId={EnvironmentId.make("env-math-links")}
+          environmentId={markdownEnvironmentId}
           text={text}
           isStreaming={isStreaming}
         />,
@@ -1768,7 +1532,7 @@ describe("ChatMarkdown math and graphics safety", () => {
       `${fileLink}[Read \`]\` for the $n$th term](${path})`,
     ].join("\n\n");
     const document = await renderChatMarkdownDocument(
-      <ChatMarkdown cwd="/tmp" environmentId={EnvironmentId.make("env-math-links")} text={text} />,
+      <ChatMarkdown cwd="/tmp" environmentId={markdownEnvironmentId} text={text} />,
     );
 
     expect(document.querySelector("p")?.textContent).toContain("It costs $5. Open");
@@ -1796,30 +1560,23 @@ describe("ChatMarkdown math and graphics safety", () => {
     const message = (content: string, isStreaming: boolean) => (
       <ChatMarkdown
         cwd="/tmp"
-        environmentId={EnvironmentId.make("env-math-links")}
+        environmentId={markdownEnvironmentId}
         text={content}
         isStreaming={isStreaming}
       />
     );
     assertLink(await renderChatMarkdownDocument(message(text, false)));
-    const container = document.createElement("div");
-    const root = createRoot(container);
-    try {
-      await act(async () => root.render(message("Open ", true)));
-      await vi.waitFor(() => expect(container.querySelector("p")?.textContent).toContain("Open"));
-      for (const end of [text.indexOf("]") + 1, text.indexOf("$") + 1, text.length - 1]) {
-        await act(async () => root.render(message(text.slice(0, end), true)));
-      }
-      // The closing parenthesis arrived, but the paragraph hasn't even received its period.
-      await vi.waitFor(() => assertLink(container));
-      await act(async () => root.render(message(text, false)));
-      await vi.waitFor(() => {
-        assertLink(container);
-        expect(container.querySelector("p")?.textContent?.endsWith(".")).toBe(true);
-      });
-    } finally {
-      await act(async () => root.unmount());
+    await using screen = await renderChatMarkdown(message("Open ", true));
+    await waitForMarkdown(screen.container, "Open");
+    for (const end of [text.indexOf("]") + 1, text.indexOf("$") + 1, text.length - 1]) {
+      await screen.rerender(message(text.slice(0, end), true));
     }
+    await vi.waitFor(() => assertLink(screen.container));
+    await screen.rerender(message(text, false));
+    await vi.waitFor(() => {
+      assertLink(screen.container);
+      expect(screen.container.querySelector("p")?.textContent?.endsWith(".")).toBe(true);
+    });
   });
 
   it("keeps authored SVG as escaped source while the response streams", async () => {
@@ -1882,46 +1639,30 @@ describe("ChatMarkdown math and graphics safety", () => {
     "re-renders custom macros including non-letter macros when mathMacros arrives asynchronously (streaming=%s)",
     async (isStreaming) => {
       const text = "Far set $\\Sfar$ and indicator $\\1_{A}$.";
-      const container = document.createElement("div");
-      const root = createRoot(container);
-      try {
-        await act(async () =>
-          root.render(
-            <ChatMarkdown
-              cwd="/tmp/project"
-              isStreaming={isStreaming}
-              mathMacros={{}}
-              text={text}
-            />,
-          ),
-        );
-        await vi.waitFor(() => {
-          expect(container.querySelectorAll("math").length).toBeGreaterThanOrEqual(2);
-        });
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown cwd="/tmp/project" isStreaming={isStreaming} mathMacros={{}} text={text} />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.querySelectorAll("math").length).toBeGreaterThanOrEqual(2);
+      });
 
-        await act(async () =>
-          root.render(
-            <ChatMarkdown
-              cwd="/tmp/project"
-              isStreaming={isStreaming}
-              mathMacros={{
-                "\\Sfar": "S_{\\mathrm{far}}",
-                "\\1": "\\mathbb{1}",
-              }}
-              text={text}
-            />,
-          ),
-        );
-
-        await vi.waitFor(() => {
-          expect(container.querySelectorAll(".chat-markdown-math-source")).toHaveLength(0);
-          expect(container.querySelectorAll(".katex-error")).toHaveLength(0);
-          expect(container.innerHTML).not.toContain("#cc0000");
-          expect(container.textContent).toContain("far");
-        });
-      } finally {
-        await act(async () => root.unmount());
-      }
+      await screen.rerender(
+        <ChatMarkdown
+          cwd="/tmp/project"
+          isStreaming={isStreaming}
+          mathMacros={{
+            "\\Sfar": "S_{\\mathrm{far}}",
+            "\\1": "\\mathbb{1}",
+          }}
+          text={text}
+        />,
+      );
+      await vi.waitFor(() => {
+        expect(screen.container.querySelectorAll(".chat-markdown-math-source")).toHaveLength(0);
+        expect(screen.container.querySelectorAll(".katex-error")).toHaveLength(0);
+        expect(screen.container.innerHTML).not.toContain("#cc0000");
+        expect(screen.container.textContent).toContain("far");
+      });
     },
   );
 });

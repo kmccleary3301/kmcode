@@ -15,6 +15,44 @@ export function canUseMarkdownFileShellActions(
   return environmentId !== null && isRemoteOpenResolved && remoteOpenMode === "local-exec";
 }
 
+export function canUseMarkdownFileHostActions(
+  canOperateHost: boolean,
+  environmentId: EnvironmentId | null,
+  remoteOpenMode: RemoteOpenMode,
+  isRemoteOpenResolved: boolean,
+): boolean {
+  return (
+    canOperateHost &&
+    canUseMarkdownFileShellActions(environmentId, remoteOpenMode, isRemoteOpenResolved)
+  );
+}
+
+export type MarkdownFileContextMenuAction =
+  | "preview-media"
+  | "open"
+  | "open-in-browser"
+  | "reveal"
+  | "download"
+  | "copy-relative"
+  | "copy-full";
+
+export function markdownFileContextMenuActions(input: {
+  readonly canOpenMedia: boolean;
+  readonly canOpen: boolean;
+  readonly canOpenInBrowser: boolean;
+  readonly canReveal: boolean;
+  readonly canDownload: boolean;
+}): ReadonlyArray<MarkdownFileContextMenuAction> {
+  const actions: MarkdownFileContextMenuAction[] = [];
+  if (input.canOpenMedia) actions.push("preview-media");
+  if (input.canOpen) actions.push("open");
+  if (input.canOpenInBrowser) actions.push("open-in-browser");
+  if (input.canReveal) actions.push("reveal");
+  if (input.canDownload) actions.push("download");
+  actions.push("copy-relative", "copy-full");
+  return actions;
+}
+
 export function hasMarkdownFilePrimaryAction(input: {
   canOpenInEditor: boolean;
   canOpenInBrowser: boolean;

@@ -2,12 +2,20 @@ import { STREAM_MDX_SCHEMA_VERSION, type InlineNode, type WorkerOut } from "@str
 import { MarkdownEngine } from "@stream-mdx/worker/engine";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdownExtensions.ts";
+import {
+  createKmMarkdownExtensions,
+  createKmMarkdownInitOptions,
+  KM_MARKDOWN_EXTENSION_ID,
+} from "./kmMarkdownExtensions.ts";
+const kmMarkdownInit = createKmMarkdownInitOptions();
 
 // While a list item streams, stream-mdx shows it as raw text once it outgrows the
 // 512-char lookahead budget. Items that later scroll out of the reparse window kept
 // that raw text for good, so finished long items showed literal `**` and `[x](y)`.
-async function streamListItemInline(markdown: string, chunkSize: number): Promise<InlineNode[][]> {
+async function streamListItemInline(
+  markdown: string,
+  chunkSize: number,
+): Promise<ListItemInline[]> {
   const messages: WorkerOut[] = [];
   const engine = new MarkdownEngine({
     post: (message) => messages.push(message),
@@ -19,7 +27,7 @@ async function streamListItemInline(markdown: string, chunkSize: number): Promis
       type: "INIT",
       schemaVersion: STREAM_MDX_SCHEMA_VERSION,
       extensionId: KM_MARKDOWN_EXTENSION_ID,
-      docPlugins: { tables: true, math: true, html: true, listIndentation: true },
+      ...kmMarkdownInit,
     });
     for (let offset = 0; offset < markdown.length; offset += chunkSize) {
       await engine.handle({ type: "APPEND", text: markdown.slice(offset, offset + chunkSize) });
@@ -41,14 +49,73 @@ function isInlineNode(value: unknown): value is InlineNode {
   );
 }
 
-function listItemInline(nested: unknown): InlineNode[][] {
-  if (typeof nested !== "object" || nested === null || !("children" in nested)) return [];
-  if (!Array.isArray(nested.children)) return [];
-  return nested.children.map((item: unknown) => {
+interface ListItemInline {
+  readonly nodes: readonly InlineNode[];
+  readonly spanProvisional: readonly unknown[];
+}
+
+function listItemInline(nested: unknown): ListItemInline[] {
+  if (
+    typeof nested !== "object" ||
+    nested === null ||
+    !("children" in nested) ||
+    !Array.isArray(nested.children)
+  ) {
+    return [];
+  }
+  return nested.children.map((item: unknown): ListItemInline => {
     const props = typeof item === "object" && item !== null && "props" in item ? item.props : null;
-    const inline =
-      typeof props === "object" && props !== null && "inline" in props ? props.inline : null;
-    return Array.isArray(inline) ? inline.filter(isInlineNode) : [];
+    if (typeof props !== "object" || props === null) return { nodes: [], spanProvisional: [] };
+    const children: readonly unknown[] =
+      typeof item === "object" &&
+      item !== null &&
+      "children" in item &&
+      Array.isArray(item.children)
+        ? item.children
+        : [];
+    const paragraph = children.find(
+      (child) =>
+        typeof child === "object" &&
+        child !== null &&
+        "type" in child &&
+        child.type === "paragraph",
+    );
+    const paragraphData =
+      typeof paragraph === "object" && paragraph !== null && "paragraph" in paragraph
+        ? paragraph.paragraph
+        : null;
+    const spans: readonly unknown[] =
+      typeof paragraphData === "object" &&
+      paragraphData !== null &&
+      "spans" in paragraphData &&
+      Array.isArray(paragraphData.spans)
+        ? paragraphData.spans
+        : [];
+    if (spans.length > 0) {
+      return {
+        nodes: spans.flatMap((span) => {
+          if (
+            typeof span !== "object" ||
+            span === null ||
+            !("nodes" in span) ||
+            !Array.isArray(span.nodes)
+          ) {
+            return [];
+          }
+          return span.nodes.filter(isInlineNode);
+        }),
+        spanProvisional: spans.map((span) =>
+          typeof span === "object" && span !== null && "isProvisional" in span
+            ? span.isProvisional
+            : undefined,
+        ),
+      };
+    }
+    const inline = "inline" in props ? props.inline : null;
+    return {
+      nodes: Array.isArray(inline) ? inline.filter(isInlineNode) : [],
+      spanProvisional: [],
+    };
   });
 }
 
@@ -69,9 +136,10 @@ describe("streamed list items", () => {
     async (chunk) => {
       const items = await streamListItemInline(markdown, chunk);
       expect(items).toHaveLength(3);
-      for (const inline of items) {
-        expect(inline[0]?.kind).toBe("strong");
-        expect(inline.some((node) => node.kind === "text" && node.text.includes("**"))).toBe(false);
+      for (const { nodes, spanProvisional } of items) {
+        expect(nodes[0]?.kind).toBe("strong");
+        expect(nodes.some((node) => node.kind === "text" && node.text.includes("**"))).toBe(false);
+        expect(spanProvisional.every((provisional) => provisional === false)).toBe(true);
       }
     },
   );

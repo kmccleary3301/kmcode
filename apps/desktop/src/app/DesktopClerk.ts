@@ -9,6 +9,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import { msg } from "gt-i18n";
+import type { ProductProfile } from "@t3tools/contracts";
 
 import { codexAuthDeliveryUrl, readCodexAuthHandoff } from "@t3tools/shared/codexAuthHandoff";
 import { receiveCodexAuthCallback, CodexAuthCallbackError } from "./CodexAuthCallback.ts";
@@ -104,13 +105,17 @@ const decodeLaunchInstanceMetadata = Schema.decodeUnknownOption(
   }),
 );
 
-function createDesktopClerkBridge(tokenDirectory: string, isDevelopment: boolean) {
+function createDesktopClerkBridge(
+  tokenDirectory: string,
+  isDevelopment: boolean,
+  profile: ProductProfile,
+) {
   return createClerkBridge({
     storage: storage({ path: tokenDirectory }),
     manageSingleInstanceLock: false,
     passkeys: true,
     renderer: {
-      scheme: ElectronProtocol.getDesktopScheme(isDevelopment),
+      scheme: ElectronProtocol.getDesktopScheme(isDevelopment, profile),
       host: ElectronProtocol.DESKTOP_HOST,
     },
   });
@@ -172,6 +177,7 @@ export const make = Effect.gen(function* () {
         createDesktopClerkBridge(
           path.resolve(environment.stateDir, "clerk"),
           environment.isDevelopment,
+          environment.productProfile,
         ),
       catch: (cause) =>
         new DesktopClerkBridgeInitializationError({
@@ -297,7 +303,10 @@ export const make = Effect.gen(function* () {
       };
       const resumeProviderAuth = (value: string | undefined) => {
         const destination = providerAuthReturnUrl(value);
-        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://app`;
+        const expectedOrigin = `${ElectronProtocol.getDesktopScheme(
+          environment.isDevelopment,
+          environment.productProfile,
+        )}://app`;
         if (!destination?.startsWith(`${expectedOrigin}/`)) return false;
         void runPromise(
           Effect.gen(function* () {
@@ -337,7 +346,10 @@ export const make = Effect.gen(function* () {
         event.preventDefault();
         void runPromise(webLinks.receive(NodeURL.pathToFileURL(path).href));
       });
-      const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(environment.isDevelopment)}://`;
+      const appSchemePrefix = `${ElectronProtocol.getDesktopScheme(
+        environment.isDevelopment,
+        environment.productProfile,
+      )}://`;
       handleSecondInstance = (argv, additionalData) => {
         // dev-electron.mjs tags its launches. One that lost the single-instance lock to a
         // window still running must not pull that window forward.

@@ -1,4 +1,4 @@
-import { CircleAlertIcon, RefreshCwIcon } from "lucide-react";
+import { CircleAlertIcon } from "lucide-react";
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -77,7 +77,16 @@ export function ThreadSyncStatus({ phase }: { readonly phase: ThreadSyncPhase })
       role={phase === "failed" ? "alert" : "status"}
       data-composer-sync-status={phase}
     >
-      {phase === "failed" ? <CircleAlertIcon aria-hidden /> : <RefreshCwIcon aria-hidden />}
+      {phase === "failed" ? (
+        <CircleAlertIcon aria-hidden />
+      ) : (
+        <img
+          src="/mascot/kyle-mascot-64.png"
+          alt=""
+          className="h-3.5 w-3.5 shrink-0 self-center rounded-full object-cover shadow-xs motion-safe:animate-bounce"
+          draggable={false}
+        />
+      )}
       <span className="truncate">{threadSyncLabel(phase, m)}</span>
     </div>
   );

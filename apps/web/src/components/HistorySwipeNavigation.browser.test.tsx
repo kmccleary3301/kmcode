@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { __setClientSettingsForTests } from "../hooks/useSettings";
 import { render } from "../../test/render";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
 
@@ -145,5 +147,22 @@ describe("HistorySwipeNavigation", () => {
     }
 
     expect(navigateHistory).toHaveBeenCalledTimes(navigates ? 1 : 0);
+  });
+
+  it("respects an explicit preference to disable history swipes", async () => {
+    navigateHistory.mockReset();
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      trackpadSwipeNavigationEnabled: false,
+    });
+    try {
+      using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+      await using screen = await render(<HistorySwipeNavigation />);
+      const content = screen.container.appendChild(document.createElement("div"));
+      swipe(content, -130);
+      expect(navigateHistory).not.toHaveBeenCalled();
+    } finally {
+      __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
+    }
   });
 });

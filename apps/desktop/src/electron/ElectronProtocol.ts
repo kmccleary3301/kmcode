@@ -10,25 +10,33 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
+import { resolveProductIdentity, type ProductProfile } from "@t3tools/contracts";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = "t3code";
-const DESKTOP_DEVELOPMENT_SCHEME = "t3code-dev";
-
-export function getDesktopScheme(isDevelopment: boolean): string {
-  return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+export function getDesktopScheme(
+  isDevelopment: boolean,
+  profile: ProductProfile = "upstream",
+): string {
+  const identity = resolveProductIdentity(profile);
+  return isDevelopment ? identity.developmentScheme : identity.productionScheme;
 }
 
-export function getDesktopOrigin(isDevelopment: boolean): string {
-  return `${getDesktopScheme(isDevelopment)}://${DESKTOP_HOST}`;
+export function getDesktopOrigin(
+  isDevelopment: boolean,
+  profile: ProductProfile = "upstream",
+): string {
+  return `${getDesktopScheme(isDevelopment, profile)}://${DESKTOP_HOST}`;
 }
 
-export function getDesktopUrl(isDevelopment: boolean): string {
-  return `${getDesktopOrigin(isDevelopment)}/`;
+export function getDesktopUrl(
+  isDevelopment: boolean,
+  profile: ProductProfile = "upstream",
+): string {
+  return `${getDesktopOrigin(isDevelopment, profile)}/`;
 }
 
 export class ElectronProtocolRegistrationError extends Schema.TaggedError<ElectronProtocolRegistrationError>()(
@@ -113,29 +121,26 @@ function withContentSecurityPolicy(response: Response, policy: string): Response
 
 // Must run synchronously before Electron emits ready.
 function registerDesktopSchemePrivilegesSync(): void {
+  const upstreamIdentity = resolveProductIdentity("upstream");
+  const piOmpIdentity = resolveProductIdentity("pi-omp");
+  const sharedPrivileges = {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    corsEnabled: true,
+    stream: true,
+  };
   Electron.protocol.registerSchemesAsPrivileged([
     {
-      scheme: DESKTOP_PRODUCTION_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-        // Custom schemes must opt into V8 caching; dev URLs serve changing code.
-        codeCache: true,
-      },
+      scheme: upstreamIdentity.productionScheme,
+      privileges: { ...sharedPrivileges, codeCache: true },
     },
+    { scheme: upstreamIdentity.developmentScheme, privileges: sharedPrivileges },
     {
-      scheme: DESKTOP_DEVELOPMENT_SCHEME,
-      privileges: {
-        standard: true,
-        secure: true,
-        supportFetchAPI: true,
-        corsEnabled: true,
-        stream: true,
-      },
+      scheme: piOmpIdentity.productionScheme,
+      privileges: { ...sharedPrivileges, codeCache: true },
     },
+    { scheme: piOmpIdentity.developmentScheme, privileges: sharedPrivileges },
   ]);
 }
 

@@ -1089,6 +1089,13 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "trackpad-swipe-navigation",
+    title: msg("Trackpad swipe navigation"),
+    to: "/settings/general",
+    searchTerms: [msg("Navigation"), msg("trackpad swipe back forward gesture history")],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

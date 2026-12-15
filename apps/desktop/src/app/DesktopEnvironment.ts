@@ -1,9 +1,15 @@
-import type {
-  DesktopAppBranding,
-  DesktopAppStageLabel,
-  DesktopRuntimeArch,
-  DesktopRuntimeInfo,
+import {
+  type DesktopAppBranding,
+  type DesktopAppStageLabel,
+  type DesktopRuntimeArch,
+  type DesktopRuntimeInfo,
+  type ProductIdentity,
+  type ProductProfile,
+  parseProductProfile,
+  resolveProductDisplayName,
+  resolveProductIdentity,
 } from "@t3tools/contracts";
+import type { OtlpProtocol } from "@t3tools/shared/observability";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -16,7 +22,8 @@ import * as DesktopConfig from "./DesktopConfig.ts";
 import { resolveLinuxDesktopEntryName } from "./DesktopEarlyElectronStartup.ts";
 import { resolveDesktopBaseDir, resolveDesktopStateDir } from "./DesktopStatePaths.ts";
 import { isNightlyDesktopVersion } from "../updates/updateChannels.ts";
-import type { OtlpProtocol } from "@t3tools/shared/observability";
+
+declare const __T3CODE_BUILD_PRODUCT_PROFILE__: string | undefined;
 
 export interface MakeDesktopEnvironmentInput {
   readonly dirname: string;
@@ -74,6 +81,10 @@ export class DesktopEnvironment extends Context.Service<
     readonly otlpProtocol: OtlpProtocol;
     readonly branding: DesktopAppBranding;
     readonly displayName: string;
+    readonly productProfile: ProductProfile;
+    readonly productIdentity: ProductIdentity;
+    readonly cliPackageName: string;
+    readonly linuxWmClass: string;
     readonly appUserModelId: string;
     readonly linuxDesktopEntryName: string;
     readonly linuxApplicationsDir: string;
@@ -85,8 +96,6 @@ export class DesktopEnvironment extends Context.Service<
     readonly resolveResourcePathCandidates: (fileName: string) => readonly string[];
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
-
-const APP_BASE_NAME = "T3 Code";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -100,14 +109,19 @@ function resolveDesktopAppStageLabel(input: {
 }
 
 export function resolveDesktopAppBranding(input: {
+  readonly profile: ProductProfile;
   readonly isDevelopment: boolean;
   readonly appVersion: string;
 }): DesktopAppBranding {
   const stageLabel = resolveDesktopAppStageLabel(input);
+  const identity = resolveProductIdentity(input.profile);
   return {
-    baseName: APP_BASE_NAME,
+    baseName: identity.baseName,
     stageLabel,
-    displayName: `${APP_BASE_NAME} (${stageLabel})`,
+    displayName:
+      stageLabel === "Beta" || stageLabel === "Alpha"
+        ? identity.baseName
+        : resolveProductDisplayName(input.profile, stageLabel),
   };
 }
 
@@ -149,6 +163,13 @@ const make = Effect.fn("desktop.environment.make")(function* (
   const homeDirectory = input.homeDirectory;
   const devServerUrl = config.devServerUrl;
   const isDevelopment = Option.isSome(devServerUrl);
+  const configuredProfile = Option.getOrElse(config.productProfile, () =>
+    typeof __T3CODE_BUILD_PRODUCT_PROFILE__ === "string"
+      ? __T3CODE_BUILD_PRODUCT_PROFILE__
+      : process.env.T3_PRODUCT_PROFILE,
+  );
+  const productProfile = parseProductProfile(configuredProfile);
+  const productIdentity = resolveProductIdentity(productProfile);
   const appDataDirectory =
     input.platform === "win32"
       ? Option.getOrElse(config.appDataDirectory, () =>
@@ -157,11 +178,15 @@ const make = Effect.fn("desktop.environment.make")(function* (
       : input.platform === "darwin"
         ? path.join(homeDirectory, "Library", "Application Support")
         : Option.getOrElse(config.xdgConfigHome, () => path.join(homeDirectory, ".config"));
-  const baseDir = resolveDesktopBaseDir({
+  const baseDirRoot = resolveDesktopBaseDir({
     homeDirectory,
     joinPath: path.join,
     t3Home: config.t3Home,
   });
+  const baseDir =
+    productProfile === "upstream"
+      ? baseDirRoot
+      : path.join(baseDirRoot, productIdentity.stateDirectoryName);
   const rootDir = path.resolve(input.dirname, "../../..");
   const appRoot = input.isPackaged ? input.appPath : rootDir;
   const serverRoot =
@@ -169,6 +194,7 @@ const make = Effect.fn("desktop.environment.make")(function* (
       ? path.join(input.resourcesPath, "server.asar")
       : appRoot;
   const branding = resolveDesktopAppBranding({
+    profile: productProfile,
     isDevelopment,
     appVersion: input.appVersion,
   });
@@ -229,10 +255,16 @@ const make = Effect.fn("desktop.environment.make")(function* (
     otlpProtocol: config.otlpProtocol,
     branding,
     displayName,
+    productProfile,
+    productIdentity,
+    cliPackageName: productIdentity.packageName,
     appUserModelId: Option.getOrElse(config.appUserModelIdOverride, () =>
-      isDevelopment ? "com.t3tools.t3code.dev" : "com.t3tools.t3code",
+      isDevelopment ? `${productIdentity.bundleIdentifier}.dev` : productIdentity.bundleIdentifier,
     ),
-    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment),
+    linuxDesktopEntryName: resolveLinuxDesktopEntryName(isDevelopment, productProfile),
+    linuxWmClass: isDevelopment
+      ? `${productIdentity.linuxWmClass}-dev`
+      : productIdentity.linuxWmClass,
     linuxApplicationsDir,
     desktopLauncherPath: config.desktopLauncherPath,
     appImagePath: config.appImagePath,

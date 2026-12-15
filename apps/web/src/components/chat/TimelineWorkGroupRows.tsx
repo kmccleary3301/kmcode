@@ -417,6 +417,12 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
           agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
         )}
       >
+        <img
+          src="/mascot/kyle-head.png"
+          alt=""
+          className="size-4 shrink-0 self-center object-contain object-left origin-[41%_50%] select-none motion-safe:animate-spin"
+          draggable={false}
+        />
         {agents ? (
           <WorkDisclosure
             label={label}

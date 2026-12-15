@@ -183,6 +183,14 @@ describe("ClientSettings quit confirmation", () => {
   });
 });
 
+describe("ClientSettings trackpad swipe navigation", () => {
+  it("defaults to enabled while preserving an explicit opt-out", () => {
+    expect(decodeClientSettings({}).trackpadSwipeNavigationEnabled).toBe(true);
+    const settings = decodeClientSettings({ trackpadSwipeNavigationEnabled: false });
+    expect(settings.trackpadSwipeNavigationEnabled).toBe(false);
+  });
+});
+
 describe("provider enabled defaults", () => {
   it("resolves instance enabled state with explicit false winning", () => {
     const cursor = ProviderDriverKind.make("cursor");

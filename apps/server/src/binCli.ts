@@ -13,11 +13,15 @@ import { Argument, Command } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 
 import * as NetService from "@t3tools/shared/Net";
+
+import { resolveProductIdentity } from "@t3tools/contracts";
+import { resolveRuntimeProductProfile } from "./cloud/pinnedRuntime.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { acpMcpBridgeCommand, acpMcpCallCommand } from "./cli/acpMcpBridge.ts";
 import { authCommand } from "./cli/auth.ts";
 import { environmentCommand } from "./cli/environment.ts";
 import { appCommand } from "./cli/app.ts";
+import { bannerCommand } from "./cli/banner.ts";
 import { browserCommand } from "./cli/browser.ts";
 import { pairCommand } from "./cli/pair.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
@@ -54,6 +58,10 @@ const layerCliRuntime = Layer.mergeAll(
   FetchHttpClient.layer,
 );
 
+const selectedProductProfile = resolveRuntimeProductProfile();
+process.env.T3_PRODUCT_PROFILE = selectedProductProfile;
+const productIdentity = resolveProductIdentity(selectedProductProfile);
+
 const connectPublicConfigMissingMessage =
   "T3 Connect commands are unavailable: this build is missing T3 Connect public configuration.";
 
@@ -79,16 +87,18 @@ const connectUnavailableCommand = Command.make("connect", {
 );
 
 export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
-  Command.make("t3", { ...sharedServerCommandFlags }).pipe(
+  Command.make(productIdentity.cliBinaryName, { ...sharedServerCommandFlags }).pipe(
     Command.withDescription(
-      "Run T3 Code in this terminal and open it in your browser. To use it from your other devices, run `t3 up`.",
+      `Run ${productIdentity.baseName} in this terminal and open it in your browser. To use it from your other devices, run \`${productIdentity.cliBinaryName} up\`.`,
     ),
     Command.withHandler(runDefaultServerCommand),
     Command.withSubcommands([
       Command.make("help").pipe(
         Command.withDescription("Show command help."),
         Command.withHandler(() =>
-          Effect.fail(new CliError.ShowHelp({ commandPath: ["t3"], errors: [] })),
+          Effect.fail(
+            new CliError.ShowHelp({ commandPath: [productIdentity.cliBinaryName], errors: [] }),
+          ),
         ),
       ),
       acpMcpBridgeCommand,
@@ -100,6 +110,7 @@ export const makeCli = ({ cloudEnabled = hasCloudPublicConfig } = {}) =>
       authCommand,
       environmentCommand,
       browserCommand,
+      bannerCommand,
       projectCommand,
       threadCommand,
       feedbackCommand,

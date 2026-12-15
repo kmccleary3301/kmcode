@@ -483,7 +483,7 @@ export const make = Effect.gen(function* () {
   > {
     if (yield* Ref.get(desktopState.quitting)) return Option.none();
     yield* previewManager.getBrowserSession();
-    const applicationUrl = getDesktopUrl(environment.isDevelopment);
+    const applicationUrl = getDesktopUrl(environment.isDevelopment, environment.productProfile);
     const iconPaths = yield* assets.iconPaths;
     const iconOption = getIconOption(iconPaths, environment.platform);
     shouldUseDarkColors = yield* electronTheme.shouldUseDarkColors;
@@ -1022,11 +1022,27 @@ export const make = Effect.gen(function* () {
     });
 
     if (environment.platform === "darwin") {
-      // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
       window.on("swipe", (_event, direction) => {
-        const history = window.webContents.navigationHistory;
-        if (direction === "left" && history.canGoBack()) history.goBack();
-        else if (direction === "right" && history.canGoForward()) history.goForward();
+        if (direction !== "left" && direction !== "right") return;
+        runFork(
+          clientSettings.get.pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => DEFAULT_CLIENT_SETTINGS.trackpadSwipeNavigationEnabled,
+                onSome: (settings) => settings.trackpadSwipeNavigationEnabled,
+              }),
+            ),
+            Effect.orElseSucceed(() => DEFAULT_CLIENT_SETTINGS.trackpadSwipeNavigationEnabled),
+            Effect.tap((enabled) =>
+              Effect.sync(() => {
+                if (!enabled || window.isDestroyed()) return;
+                const history = window.webContents.navigationHistory;
+                if (direction === "left" && history.canGoBack()) history.goBack();
+                else if (direction === "right" && history.canGoForward()) history.goForward();
+              }),
+            ),
+          ),
+        );
       });
       window.on("enter-full-screen", () => {
         window.webContents.send(WINDOW_FULLSCREEN_STATE_CHANNEL, true);
@@ -1201,7 +1217,7 @@ export const make = Effect.gen(function* () {
     const detachRemoteRequestHeaders = installMainWindowRemoteRequestHeaderPolicy(
       window.webContents.session,
       {
-        desktopOrigin: getDesktopOrigin(environment.isDevelopment),
+        desktopOrigin: getDesktopOrigin(environment.isDevelopment, environment.productProfile),
         mainWebContentsId: window.webContents.id,
         clerkFrontendApiHostname: DesktopClerk.desktopClerkFrontendApiHostname,
         devServerOrigin: Option.getOrUndefined(

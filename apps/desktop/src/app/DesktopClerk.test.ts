@@ -74,6 +74,7 @@ const layerDesktopClerk = (
   pathLayer = NodePathLayer.layerPosix,
 ) => {
   const branding = DesktopEnvironment.resolveDesktopAppBranding({
+    profile: "upstream",
     isDevelopment,
     appVersion: "0.1.15",
   });

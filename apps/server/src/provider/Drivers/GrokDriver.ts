@@ -77,8 +77,6 @@ export type GrokDriverEnv =
   | FileSystem.FileSystem
   | Path.Path
   | HttpClient.HttpClient
-  | typeof HostProcess.Platform
-  | typeof HostProcess.Environment
   | IdAllocator.IdAllocatorV2
   | McpProviderSessions.McpProviderSessions
   | ProviderEventLoggers.ProviderEventLoggers

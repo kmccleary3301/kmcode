@@ -53,7 +53,6 @@ import {
 } from "../../session-logic";
 import { ViewedImagesTimelineRow } from "./TimelineWorkEntryRow";
 import { thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
-import type { NativeTerminalFallback } from "../../nativeTerminalFallback";
 import { wordsHast } from "~/markdown/wordsHast";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { collectThreadFindRanges } from "./threadFindHighlights";
@@ -1205,41 +1204,6 @@ describe("MessagesTimeline messages", () => {
     expect(screen.container.innerHTML).not.toContain("javascript:");
     await click(screen.button("Safe details"));
     expect((globalThis as { __t3Xss?: number }).__t3Xss).toBeUndefined();
-  });
-
-  it("opens the provider's native client from a fallback activity", async () => {
-    setup();
-    const fallback: NativeTerminalFallback = {
-      runtime: "pi",
-      providerInstanceId: "provider-worker",
-      feature: "interactive-ui",
-    };
-    const onOpenNativeTerminal = vi.fn();
-    await using screen = await renderElement(
-      <MessagesTimeline
-        {...baseProps()}
-        timelineEntries={[
-          message("Start", {}, "prompt"),
-          {
-            id: "native-fallback-entry",
-            kind: "work",
-            createdAt: CREATED_AT,
-            entry: {
-              id: "native-fallback",
-              createdAt: CREATED_AT,
-              label: "Interactive client unavailable",
-              tone: "tool",
-              itemType: "dynamic_tool",
-              nativeTerminalFallback: fallback,
-            },
-          },
-        ]}
-        onOpenNativeTerminal={onOpenNativeTerminal}
-      />,
-    );
-
-    await click(screen.button("Open PI client in terminal"));
-    expect(onOpenNativeTerminal).toHaveBeenCalledWith(fallback);
   });
 
   const disclosureModes = ["inline", "delayed"];

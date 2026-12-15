@@ -53,10 +53,6 @@ import {
   type SessionPhase,
   type TurnDiffSummary,
 } from "./types";
-import {
-  nativeTerminalFallbackFromItem,
-  type NativeTerminalFallback,
-} from "./nativeTerminalFallback";
 import { m, type MessageResolver } from "./i18n/messages";
 import * as DateTime from "effect/DateTime";
 import * as Equal from "effect/Equal";
@@ -90,7 +86,6 @@ export interface WorkLogEntry {
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
   readonly sourceActivityKind?: string;
-  readonly nativeTerminalFallback?: NativeTerminalFallback;
   readonly taskId?: string;
   readonly agentRole?: string;
   readonly toolData?: unknown;
@@ -166,7 +161,6 @@ export type TimelineEntry = (
 };
 
 export function workLogEntryIsToolLike(entry: WorkLogEntry): boolean {
-  if (entry.nativeTerminalFallback !== undefined) return false;
   return (
     entry.tone === "tool" ||
     entry.tone === "thinking" ||
@@ -433,7 +427,6 @@ function projectedWorkEntry(
 ): WorkLogEntry {
   const { item } = row;
   const title = item.title?.trim() || null;
-  const nativeTerminalFallback = nativeTerminalFallbackFromItem(item);
   const common = {
     id: item.id,
     createdAt: projectedItemCreatedAt(row),
@@ -444,7 +437,6 @@ function projectedWorkEntry(
     structuredPayload: item,
     projectedItem: row,
     ...extractToolActivityPresentation(item),
-    ...(nativeTerminalFallback !== undefined ? { nativeTerminalFallback } : {}),
   } as const;
 
   switch (item.type) {

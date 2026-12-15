@@ -1,10 +1,12 @@
-// @effect-diagnostics nodeBuiltinImport:off
-import * as NodeFS from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary config, SQLite, and filesystem fixtures use native Node APIs outside Effect programs.
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary config, SQLite, and filesystem fixtures use native Node APIs outside Effect programs.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
 import { ProviderModelRoleError } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -14,12 +16,14 @@ import {
   writeModelRole,
 } from "./NativeModelRoles.ts";
 
+const isProviderModelRoleError = Schema.is(ProviderModelRoleError);
+
 async function withAgentDir<T>(run: (agentDir: string) => Promise<T>): Promise<T> {
-  const agentDir = await NodeFS.mkdtemp(NodePath.join(NodeOS.tmpdir(), "omp-roles-"));
+  const agentDir = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "omp-roles-"));
   try {
     return await run(agentDir);
   } finally {
-    await NodeFS.rm(agentDir, { recursive: true, force: true });
+    await NodeFSP.rm(agentDir, { recursive: true, force: true });
   }
 }
 
@@ -57,7 +61,7 @@ describe("OMP model role config", () => {
   it("updates one binding while preserving comments, order, and unrelated settings", async () => {
     await withAgentDir(async (agentDir) => {
       const configPath = NodePath.join(agentDir, "config.yml");
-      await NodeFS.writeFile(
+      await NodeFSP.writeFile(
         configPath,
         [
           "# harness config",
@@ -72,12 +76,12 @@ describe("OMP model role config", () => {
       );
 
       const { roles } = await writeModelRole(agentDir, "smol", "d/faster", "high");
-      const text = await NodeFS.readFile(configPath, "utf8");
+      const text = await NodeFSP.readFile(configPath, "utf8");
       expect(text).toContain("# harness config");
       expect(text).toContain("theme: dark");
       expect(text).toContain("smol: d/faster:high # cheap");
       expect(text.indexOf("smol:")).toBeLessThan(text.indexOf("reviewer:"));
-      expect((await NodeFS.stat(configPath)).mode & 0o777).toBe(0o600);
+      expect((await NodeFSP.stat(configPath)).mode & 0o777).toBe(0o600);
       expect(roles.find((role) => role.role === "smol")).toMatchObject({
         selector: "d/faster:high",
         model: "d/faster",
@@ -94,7 +98,7 @@ describe("OMP model role config", () => {
   it("rebinds only the primary model in a fallback chain and serializes concurrent writes", async () => {
     await withAgentDir(async (agentDir) => {
       const configPath = NodePath.join(agentDir, "config.yml");
-      await NodeFS.writeFile(configPath, "modelRoles:\n  slow: a/deep:high, b/backup,c/last\n");
+      await NodeFSP.writeFile(configPath, "modelRoles:\n  slow: a/deep:high, b/backup,c/last\n");
       const { roles } = await writeModelRole(agentDir, "slow", "x/new", "max");
       expect(roles.find((role) => role.role === "slow")?.selector).toBe(
         "x/new:max, b/backup, c/last",
@@ -120,19 +124,19 @@ describe("OMP model role config", () => {
     await withAgentDir(async (agentDir) => {
       const configPath = NodePath.join(agentDir, "config.yml");
       const original = "modelRoles:\n  task: a/b\n";
-      await NodeFS.writeFile(configPath, original);
+      await NodeFSP.writeFile(configPath, original);
       const failures = await Promise.all([
         writeModelRole(agentDir, "task", "no-slash").catch((cause: unknown) => cause),
         writeModelRole(agentDir, "task", "a/b, c/d").catch((cause: unknown) => cause),
         writeModelRole(agentDir, "task", "a/b", "turbo").catch((cause: unknown) => cause),
       ]);
-      expect(failures.every((failure) => failure instanceof ProviderModelRoleError)).toBe(true);
-      expect(await NodeFS.readFile(configPath, "utf8")).toBe(original);
-      await NodeFS.writeFile(configPath, "modelRoles: a/b\n");
+      expect(failures.every(isProviderModelRoleError)).toBe(true);
+      expect(await NodeFSP.readFile(configPath, "utf8")).toBe(original);
+      await NodeFSP.writeFile(configPath, "modelRoles: a/b\n");
       const malformed = await writeModelRole(agentDir, "task", "c/d").catch(
         (cause: unknown) => cause,
       );
-      if (!(malformed instanceof ProviderModelRoleError)) {
+      if (!isProviderModelRoleError(malformed)) {
         throw new Error("Expected an invalid model role error");
       }
       expect(malformed.code).toBe("invalid");

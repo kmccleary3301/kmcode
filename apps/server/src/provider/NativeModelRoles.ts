@@ -1,7 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off
 /** OMP model-role bindings in config.yml and the harness's recent model history. */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- OMP config and SQLite access use native async file APIs outside Effect programs.
 import * as NodeCrypto from "node:crypto";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- OMP config and SQLite access use native async file APIs outside Effect programs.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- OMP config and SQLite access use native async file APIs outside Effect programs.
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import * as DateTime from "effect/DateTime";

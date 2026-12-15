@@ -9,6 +9,165 @@ import {
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderInteractionMode } from "./providerPolicy.ts";
 import { SignInUrl } from "./providerSetup.ts";
+import { ProviderInstanceId } from "./providerInstance.ts";
+
+export const ProviderNativeSessionStatus = Schema.Literals([
+  "complete",
+  "interrupted",
+  "aborted",
+  "error",
+  "pending",
+  "unknown",
+]);
+export type ProviderNativeSessionStatus = typeof ProviderNativeSessionStatus.Type;
+
+export const ProviderNativeSessionRuntime = Schema.Literals(["pi", "omp"]);
+export type ProviderNativeSessionRuntime = typeof ProviderNativeSessionRuntime.Type;
+
+export const ProviderNativeSessionSummary = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  runtime: ProviderNativeSessionRuntime,
+  sessionId: TrimmedNonEmptyString,
+  cwd: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+  model: Schema.optional(TrimmedNonEmptyString),
+  createdAt: IsoDateTime,
+  updatedAt: IsoDateTime,
+  status: ProviderNativeSessionStatus,
+});
+export type ProviderNativeSessionSummary = typeof ProviderNativeSessionSummary.Type;
+
+export const ProviderNativeSessionListRequest = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+});
+export type ProviderNativeSessionListRequest = typeof ProviderNativeSessionListRequest.Type;
+
+export const ProviderNativeSessionListResult = Schema.Struct({
+  sessions: Schema.Array(ProviderNativeSessionSummary),
+});
+export type ProviderNativeSessionListResult = typeof ProviderNativeSessionListResult.Type;
+
+export const ProviderNativeSessionOpenInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionOpenInput = typeof ProviderNativeSessionOpenInput.Type;
+
+export const ProviderNativeSessionOpenResult = Schema.Struct({
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type ProviderNativeSessionOpenResult = typeof ProviderNativeSessionOpenResult.Type;
+
+export const ProviderNativeSessionRenameInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+  name: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionRenameInput = typeof ProviderNativeSessionRenameInput.Type;
+
+export const ProviderNativeSessionRenameResult = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  title: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionRenameResult = typeof ProviderNativeSessionRenameResult.Type;
+
+export const ProviderNativeSessionForkInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionForkInput = typeof ProviderNativeSessionForkInput.Type;
+
+export const ProviderNativeSessionForkResult = Schema.Struct({
+  sessionId: TrimmedNonEmptyString,
+  projectId: ProjectId,
+  threadId: ThreadId,
+});
+export type ProviderNativeSessionForkResult = typeof ProviderNativeSessionForkResult.Type;
+
+export const ProviderNativeSessionStopInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionStopInput = typeof ProviderNativeSessionStopInput.Type;
+
+export const ProviderNativeSessionStopResult = Schema.Struct({
+  threadId: Schema.optional(ThreadId),
+});
+export type ProviderNativeSessionStopResult = typeof ProviderNativeSessionStopResult.Type;
+
+export const ProviderNativeSessionArchiveInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  sessionId: TrimmedNonEmptyString,
+});
+export type ProviderNativeSessionArchiveInput = typeof ProviderNativeSessionArchiveInput.Type;
+
+export const ProviderNativeSessionArchiveResult = Schema.Struct({
+  threadId: ThreadId,
+});
+export type ProviderNativeSessionArchiveResult = typeof ProviderNativeSessionArchiveResult.Type;
+
+export class ProviderNativeSessionError extends Schema.TaggedError<ProviderNativeSessionError>()(
+  "ProviderNativeSessionError",
+  {
+    code: Schema.Literals(["unsupported", "not_found", "invalid", "native"]),
+    message: TrimmedNonEmptyString,
+  },
+) {}
+
+/**
+ * OMP model-role bindings. A role maps to a model selector that the harness
+ * resolves for tasks such as planning, vision, or commits.
+ */
+export const ProviderModelRoleId = TrimmedNonEmptyString.check(
+  Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/),
+);
+export type ProviderModelRoleId = typeof ProviderModelRoleId.Type;
+
+export const ProviderModelRoleBinding = Schema.Struct({
+  role: ProviderModelRoleId,
+  builtIn: Schema.Boolean,
+  selector: Schema.NullOr(TrimmedNonEmptyString),
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  thinkingLevel: Schema.NullOr(TrimmedNonEmptyString),
+  aliasOf: Schema.NullOr(ProviderModelRoleId),
+});
+export type ProviderModelRoleBinding = typeof ProviderModelRoleBinding.Type;
+
+export const ProviderModelUsage = Schema.Struct({
+  model: TrimmedNonEmptyString,
+  usedAt: IsoDateTime,
+});
+export type ProviderModelUsage = typeof ProviderModelUsage.Type;
+
+export const ProviderModelRolesInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+});
+export type ProviderModelRolesInput = typeof ProviderModelRolesInput.Type;
+
+export const ProviderModelRolesResult = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  configPath: TrimmedNonEmptyString,
+  roles: Schema.Array(ProviderModelRoleBinding),
+  recentModels: Schema.Array(ProviderModelUsage),
+});
+export type ProviderModelRolesResult = typeof ProviderModelRolesResult.Type;
+
+export const ProviderSetModelRoleInput = Schema.Struct({
+  providerInstanceId: ProviderInstanceId,
+  role: ProviderModelRoleId,
+  model: Schema.NullOr(TrimmedNonEmptyString),
+  thinkingLevel: Schema.optional(TrimmedNonEmptyString),
+});
+export type ProviderSetModelRoleInput = typeof ProviderSetModelRoleInput.Type;
+
+export class ProviderModelRoleError extends Schema.TaggedError<ProviderModelRoleError>()(
+  "ProviderModelRoleError",
+  {
+    code: Schema.Literals(["unknown", "unsupported", "invalid", "io"]),
+    message: TrimmedNonEmptyString,
+  },
+) {}
 
 export const ProviderSendTurnInput = Schema.Struct({
   threadId: ThreadId,

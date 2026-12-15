@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -19,7 +20,9 @@ import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
 } from "@t3tools/shared/toolOutput";
 
+import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
+import { PI_DIALECT, type PiDialect } from "./dialect.ts";
 
 export class PiRpcError extends Schema.TaggedError<PiRpcError>()("PiRpcError", {
   operation: Schema.String,
@@ -91,6 +94,7 @@ export interface PiRpcSpawnOptions {
   readonly args: ReadonlyArray<string>;
   readonly cwd: string | undefined;
   readonly env: NodeJS.ProcessEnv;
+  readonly dialect?: PiDialect;
   /** Puts the running Pi in its agent scope, where the platform can only do that after spawn. */
   readonly hold?: ((pid: number) => Effect.Effect<void>) | undefined;
 }
@@ -104,6 +108,7 @@ export interface PiRpcConnection {
   readonly events: Queue.Queue<PiRpcRecord, PiRpcError>;
   readonly exited: Effect.Effect<number, PiRpcError>;
   readonly terminate: Effect.Effect<void>;
+  readonly getAvailableCommands: () => PiRpcRecord | undefined;
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -165,6 +170,103 @@ const UnknownFromJsonString = Schema.fromJsonString(Schema.Unknown);
 const decodeJsonLine = Schema.decodeSync(UnknownFromJsonString);
 const encodeJsonLine = Schema.encodeSync(UnknownFromJsonString);
 
+const OMP_CHUNK_PAYLOAD_BYTES = 256 * 1024;
+const OMP_MAX_REASSEMBLED_BYTES = 64 * 1024 * 1024;
+
+interface PendingOmpChunks {
+  readonly chunkId: string;
+  readonly count: number;
+  readonly byteLength: number;
+  readonly chunks: Array<Uint8Array>;
+  nextIndex: number;
+  receivedBytes: number;
+}
+
+function piRpcRecord(value: unknown): PiRpcRecord | undefined {
+  return Predicate.isObject(value) && !Array.isArray(value) ? value : undefined;
+}
+
+class OmpChunkAssembler {
+  private pending: PendingOmpChunks | undefined;
+
+  accept(record: PiRpcRecord): PiRpcRecord | undefined {
+    if (record["type"] !== "rpc_chunk") {
+      if (this.pending !== undefined) {
+        this.pending = undefined;
+        throw new Error("OMP rpc_chunk sequence was interrupted");
+      }
+      return record;
+    }
+    const chunkId = piRecordString(record, "chunkId");
+    const index = piRecordNumber(record, "index");
+    const count = piRecordNumber(record, "count");
+    const byteLength = piRecordNumber(record, "byteLength");
+    const data = piRecordString(record, "data");
+    if (
+      chunkId === undefined ||
+      chunkId.length === 0 ||
+      chunkId.length > 128 ||
+      index === undefined ||
+      !Number.isSafeInteger(index) ||
+      count === undefined ||
+      !Number.isSafeInteger(count) ||
+      count < 2 ||
+      count > OMP_MAX_REASSEMBLED_BYTES / OMP_CHUNK_PAYLOAD_BYTES ||
+      byteLength === undefined ||
+      !Number.isSafeInteger(byteLength) ||
+      byteLength < 1 ||
+      byteLength > OMP_MAX_REASSEMBLED_BYTES ||
+      index < 0 ||
+      index >= count ||
+      data === undefined ||
+      data.length === 0 ||
+      data.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(data)
+    ) {
+      this.pending = undefined;
+      throw new Error("Invalid OMP rpc_chunk metadata");
+    }
+    const chunk = Buffer.from(data, "base64");
+    if (chunk.byteLength === 0 || chunk.byteLength > OMP_CHUNK_PAYLOAD_BYTES) {
+      this.pending = undefined;
+      throw new Error("OMP rpc_chunk payload exceeds the transport limit");
+    }
+    if (this.pending === undefined) {
+      if (index !== 0) throw new Error("OMP rpc_chunk sequence must start at index 0");
+      this.pending = { chunkId, count, byteLength, chunks: [], nextIndex: 0, receivedBytes: 0 };
+    }
+    const pending = this.pending;
+    if (
+      pending.chunkId !== chunkId ||
+      pending.count !== count ||
+      pending.byteLength !== byteLength ||
+      pending.nextIndex !== index
+    ) {
+      this.pending = undefined;
+      throw new Error("OMP rpc_chunk sequence mismatch");
+    }
+    pending.receivedBytes += chunk.byteLength;
+    if (pending.receivedBytes > pending.byteLength) {
+      this.pending = undefined;
+      throw new Error("OMP rpc_chunk sequence exceeds declared length");
+    }
+    pending.chunks.push(chunk);
+    pending.nextIndex += 1;
+    if (pending.nextIndex < pending.count) return undefined;
+    this.pending = undefined;
+    if (pending.receivedBytes !== pending.byteLength) {
+      throw new Error("OMP rpc_chunk sequence length mismatch");
+    }
+    const bytes = Buffer.concat(pending.chunks, pending.receivedBytes);
+    const parsed = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const result = piRpcRecord(parsed);
+    if (result === undefined || typeof result["type"] !== "string") {
+      throw new Error("Reassembled OMP RPC frame is not a record");
+    }
+    return result;
+  }
+}
+
 const PI_ERROR_DETAIL_MAX_CHARS = 200;
 
 function summarizePiError(error: unknown): string {
@@ -175,12 +277,54 @@ function summarizePiError(error: unknown): string {
     : text;
 }
 
+const PI_STDERR_TAIL_BYTES = 16 * 1024;
+
+class PiStderrTail {
+  private readonly bytes = new Uint8Array(PI_STDERR_TAIL_BYTES);
+  private start = 0;
+  private length = 0;
+
+  append(chunk: Uint8Array): void {
+    if (chunk.byteLength === 0) return;
+    if (chunk.byteLength >= PI_STDERR_TAIL_BYTES) {
+      this.bytes.set(chunk.subarray(chunk.byteLength - PI_STDERR_TAIL_BYTES));
+      this.start = 0;
+      this.length = PI_STDERR_TAIL_BYTES;
+      return;
+    }
+
+    const overflow = Math.max(0, this.length + chunk.byteLength - PI_STDERR_TAIL_BYTES);
+    this.start = (this.start + overflow) % PI_STDERR_TAIL_BYTES;
+    this.length -= overflow;
+    const writeAt = (this.start + this.length) % PI_STDERR_TAIL_BYTES;
+    const firstLength = Math.min(chunk.byteLength, PI_STDERR_TAIL_BYTES - writeAt);
+    this.bytes.set(chunk.subarray(0, firstLength), writeAt);
+    this.bytes.set(chunk.subarray(firstLength), 0);
+    this.length += chunk.byteLength;
+  }
+
+  toString(): string {
+    const tail = new Uint8Array(this.length);
+    const firstLength = Math.min(this.length, PI_STDERR_TAIL_BYTES - this.start);
+    tail.set(this.bytes.subarray(this.start, this.start + firstLength));
+    tail.set(this.bytes.subarray(0, this.length - firstLength), firstLength);
+    return new TextDecoder().decode(tail);
+  }
+}
+
 // Pi 0.84+ may exit 1 during import without any protocol output.
-function describePiStdoutClosure(exitCode: number | undefined): string {
+function makePiCrashSignature(stderr: string): string | undefined {
+  const lines = stderr.split(/\r?\n/u).filter((line) => line.trim().length > 0);
+  if (lines.length === 0) return undefined;
+  return makeProviderFailure({ message: lines.slice(-5).join(" | ") }).message;
+}
+
+function describePiStdoutClosure(exitCode: number | undefined, crashSignature?: string): string {
   if (exitCode === undefined || !Number.isFinite(exitCode)) {
     return "pi process closed stdout";
   }
-  return `pi process exited with code ${exitCode}`;
+  const exitDetail = `pi process exited with code ${exitCode}`;
+  return crashSignature === undefined ? exitDetail : `${exitDetail}: ${crashSignature}`;
 }
 
 function parsePiRecord(line: string): PiRpcRecord | undefined {
@@ -216,6 +360,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = yield* HostProcess.Platform;
   const scope = yield* Effect.scope;
+  const dialect = options.dialect ?? PI_DIALECT;
 
   const spawnCommand = yield* resolveSpawnCommand(options.command, [...options.args], {
     env: options.env,
@@ -299,11 +444,18 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const outgoing = yield* Queue.unbounded<Uint8Array, PiRpcError>();
   const transportDown = yield* Deferred.make<never, PiRpcError>();
   const exitDeferred = yield* Deferred.make<number, PiRpcError>();
+  const stderrTail = new PiStderrTail();
+  const stderrDone = yield* Deferred.make<void>();
+  const isOmp = dialect.binary === "omp";
+  const readyDeferred = isOmp ? yield* Deferred.make<PiRpcRecord, PiRpcError>() : undefined;
+  const chunkAssembler = isOmp ? new OmpChunkAssembler() : undefined;
+  let lastAvailableCommands: PiRpcRecord | undefined;
   let nextRequestId = 0;
 
   const failTransport = Effect.fn("PiRpc.failTransport")(function* (error: PiRpcError) {
     const claimed = yield* Deferred.fail(transportDown, error);
     if (!claimed) return;
+    if (readyDeferred !== undefined) yield* Deferred.fail(readyDeferred, error);
     for (const [key, pending] of pendingRequests) {
       pendingRequests.delete(key);
       yield* Deferred.fail(pending.deferred, error);
@@ -315,6 +467,12 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   const routeRecord =
     /* Protocol records and writes include streaming deltas; avoid a span per record. */
     Effect.fnUntraced(function* (record: PiRpcRecord) {
+      if (record["type"] === "ready" && readyDeferred !== undefined) {
+        yield* Deferred.succeed(readyDeferred, record);
+      }
+      if (record["type"] === "available_commands_update") {
+        lastAvailableCommands = record;
+      }
       if (record["type"] === "response" && typeof record["id"] === "string") {
         const pending = pendingRequests.get(record["id"]);
         if (pending !== undefined) {
@@ -336,6 +494,29 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       }
       yield* Queue.offer(events, record);
     });
+
+  const routeFrame = Effect.fnUntraced(function* (record: PiRpcRecord) {
+    if (chunkAssembler === undefined) {
+      yield* routeRecord(record);
+      return;
+    }
+    const result = yield* Effect.result(
+      Effect.try({
+        try: () => chunkAssembler.accept(record),
+        catch: (cause) =>
+          new PiRpcError({
+            operation: "reassemble",
+            detail: cause instanceof Error ? cause.message : String(cause),
+            cause,
+          }),
+      }),
+    );
+    if (Result.isFailure(result)) {
+      yield* failTransport(result.failure);
+      return;
+    }
+    if (result.success !== undefined) yield* routeRecord(result.success);
+  });
 
   // Watch exit before reading stdout so immediate crashes populate exitDeferred for diagnosis.
   yield* child.exitCode.pipe(
@@ -367,7 +548,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               });
               continue;
             }
-            yield* routeRecord(record);
+            yield* routeFrame(record);
           }
         }),
       ),
@@ -376,7 +557,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     yield* logDroppedPiRecords(flushed.droppedLengths);
     for (const line of flushed.lines) {
       const trailing = parsePiRecord(line);
-      if (trailing !== undefined) yield* routeRecord(trailing);
+      if (trailing !== undefined) yield* routeFrame(trailing);
     }
   }).pipe(
     Effect.matchCauseEffect({
@@ -397,11 +578,21 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
               Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
               Effect.orElseSucceed(() => Option.none<number>()),
             );
+        let crashSignature: string | undefined;
+        if (isOmp && Option.isSome(maybeExitCode) && maybeExitCode.value !== 0) {
+          yield* Deferred.await(stderrDone).pipe(
+            Effect.timeoutOption(Duration.millis(250)),
+            Effect.provideService(Clock.Clock, Clock.Clock.defaultValue()),
+            Effect.ignore,
+          );
+          crashSignature = makePiCrashSignature(stderrTail.toString());
+        }
         return yield* failTransport(
           new PiRpcError({
             operation: "read",
             detail: describePiStdoutClosure(
               Option.isSome(maybeExitCode) ? maybeExitCode.value : undefined,
+              crashSignature,
             ),
           }),
         );
@@ -411,6 +602,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
   );
 
   yield* child.stderr.pipe(
+    Stream.tap((chunk) => Effect.sync(() => stderrTail.append(chunk))),
     Stream.decodeText(),
     Stream.runForEach((chunk) =>
       chunk.trim().length === 0
@@ -418,6 +610,7 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
         : // Log stderr length only; unbounded text may contain credentials or prompts.
           Effect.logDebug("pi stderr", { stderrLength: chunk.length }),
     ),
+    Effect.ensuring(Deferred.succeed(stderrDone, undefined).pipe(Effect.asVoid)),
     Effect.ignore,
     Effect.forkIn(scope),
   );
@@ -470,6 +663,42 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
       Effect.onError(() => Effect.sync(() => pendingRequests.delete(id))),
     );
   });
+  if (readyDeferred !== undefined) {
+    const readyRecord = yield* Effect.raceFirst(
+      Deferred.await(readyDeferred),
+      Deferred.await(transportDown),
+    ).pipe(
+      Effect.timeoutOrElse({
+        duration: Duration.millis(DEFAULT_REQUEST_TIMEOUT_MS),
+        orElse: () =>
+          Effect.fail(
+            new PiRpcError({
+              operation: "ready",
+              detail: `timed out after ${DEFAULT_REQUEST_TIMEOUT_MS}ms`,
+            }),
+          ),
+      }),
+    );
+    const supported = readyRecord["supportedProtocolVersions"];
+    if (!Array.isArray(supported) || !supported.includes(2)) {
+      const error = new PiRpcError({
+        operation: "negotiate_protocol",
+        detail: "OMP did not advertise protocol version 2",
+      });
+      yield* failTransport(error);
+      return yield* error;
+    }
+    yield* request({ type: "negotiate_protocol", protocolVersion: 2 }).pipe(
+      Effect.mapError((error) =>
+        error._tag === "PiRpcError"
+          ? error
+          : new PiRpcError({
+              operation: "negotiate_protocol",
+              detail: `timed out after ${error.timeoutMs}ms`,
+            }),
+      ),
+    );
+  }
 
   return {
     send,
@@ -479,5 +708,6 @@ export const makePiRpcConnection = Effect.fnUntraced(function* (options: PiRpcSp
     terminate: failTransport(
       new PiRpcError({ operation: "terminate", detail: "pi process was stopped" }),
     ).pipe(Effect.andThen(terminateProcess), Effect.ignore, Effect.uninterruptible),
+    getAvailableCommands: () => lastAvailableCommands,
   } satisfies PiRpcConnection;
 });

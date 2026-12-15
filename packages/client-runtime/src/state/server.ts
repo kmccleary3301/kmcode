@@ -1300,6 +1300,11 @@ export function createServerEnvironmentAtoms<R, E>(
   },
 ) {
   const configScheduler = createAtomCommandScheduler();
+  const nativeSessionScheduler = createAtomCommandScheduler();
+  const nativeSessionConcurrency = {
+    mode: "serial" as const,
+    key: ({ environmentId }: { readonly environmentId: EnvironmentId }) => environmentId,
+  };
   const updateScheduler = createAtomCommandScheduler();
   const forcedFreshUsageEnvironments = new Set<EnvironmentId>();
   const configConcurrency = {
@@ -1980,6 +1985,62 @@ export function createServerEnvironmentAtoms<R, E>(
     },
   });
 
+  const modelRoles = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:model-roles",
+    tag: WS_METHODS.providerModelRoles,
+    staleTimeMs: 0,
+  });
+  const setModelRole = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:set-model-role",
+    tag: WS_METHODS.providerSetModelRole,
+    scheduler: configScheduler,
+    concurrency: configConcurrency,
+    onSuccess: ({ environmentId, input }, registry) =>
+      Effect.sync(() =>
+        registry.refresh(
+          modelRoles({
+            environmentId,
+            input: { providerInstanceId: input.providerInstanceId },
+          }),
+        ),
+      ),
+  });
+  const nativeSessions = createEnvironmentRpcQueryAtomFamily(runtime, {
+    label: "environment-data:server:native-sessions",
+    tag: WS_METHODS.serverListNativeSessions,
+    staleTimeMs: 0,
+  });
+  const openNativeSession = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:open-native-session",
+    tag: WS_METHODS.serverOpenNativeSession,
+    scheduler: nativeSessionScheduler,
+    concurrency: nativeSessionConcurrency,
+  });
+  const renameNativeSession = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:rename-native-session",
+    tag: WS_METHODS.serverRenameNativeSession,
+    scheduler: nativeSessionScheduler,
+    concurrency: nativeSessionConcurrency,
+  });
+  const forkNativeSession = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:fork-native-session",
+    tag: WS_METHODS.serverForkNativeSession,
+    scheduler: nativeSessionScheduler,
+    concurrency: nativeSessionConcurrency,
+  });
+  const stopNativeSession = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:stop-native-session",
+    tag: WS_METHODS.serverStopNativeSession,
+    scheduler: nativeSessionScheduler,
+    concurrency: nativeSessionConcurrency,
+  });
+  const archiveNativeSession = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:server:archive-native-session",
+    tag: WS_METHODS.serverArchiveNativeSession,
+    scheduler: nativeSessionScheduler,
+    concurrency: nativeSessionConcurrency,
+  });
+
   return {
     configValueAtom,
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
@@ -2010,6 +2071,14 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    modelRoles,
+    setModelRole,
+    nativeSessions,
+    openNativeSession,
+    renameNativeSession,
+    forkNativeSession,
+    stopNativeSession,
+    archiveNativeSession,
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

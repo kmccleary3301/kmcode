@@ -712,6 +712,11 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     <WorkLogRow
       data-work-entry-id={workEntry.id}
       data-v2-item-type={workEntry.projectedItem?.item.type}
+      data-tool-name={
+        workEntry.projectedItem?.item.type === "dynamic_tool"
+          ? workEntry.projectedItem.item.toolName
+          : undefined
+      }
       data-v2-item-visibility={workEntry.projectedItem?.visibility}
       onClick={
         canExpandProjectedItem

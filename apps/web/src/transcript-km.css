@@ -1,1 +1,123 @@
-/* KM transcript rows: turn rhythm, steps, tool traces, disclosure motion (ported from KM transcript.css, motion.css, cursor-elements.css). */
+/* KM transcript rhythm and motion, retargeted to upstream timeline rows. */
+
+:is(
+  [data-transcript-style="km"],
+  [data-transcript-style="minimal"],
+  [data-transcript-style="minimal-plus"],
+  [data-transcript-style="terminal"]
+) {
+  --transcript-step-pitch: 1.75rem;
+  --transcript-row-rail: color-mix(in srgb, var(--border) 85%, transparent);
+  --transcript-motion-duration: 160ms;
+  --transcript-ease-disclosure: cubic-bezier(0.32, 0.72, 0, 1);
+
+  /* A work item is one line at a 28px pitch; group spacing belongs to its block. */
+  [data-timeline-row-kind="work"] > [data-work-log-block],
+  [data-timeline-row-kind="work-live"] > [data-work-log-block],
+  [data-timeline-row-kind="work-toggle"] > [data-work-log-block],
+  [data-timeline-row-kind="thinking"] > [data-work-log-block],
+  [data-timeline-row-kind="event"] > [data-work-log-block] {
+    padding-block-end: 0;
+  }
+
+  [data-timeline-row-kind="event"]:has([data-v2-item-type="subagent"]) {
+    padding-block-start: 0.5rem;
+  }
+
+  [data-work-entry-id],
+  [data-work-log-button],
+  [data-work-log-row] {
+    min-height: var(--transcript-step-pitch);
+    padding-inline: 0.125rem;
+    border-radius: 0;
+  }
+
+  [data-work-log-line] {
+    min-height: var(--transcript-step-pitch);
+    gap: 0.5rem;
+    line-height: 1.25rem;
+  }
+
+  [data-work-log-line] > :first-child {
+    column-gap: 0.5rem;
+  }
+
+  [data-work-log-line] .relative.w-6 > .inline-block.size-6 {
+    width: 1rem;
+    height: 1rem;
+  }
+
+  [data-work-log-line] .relative.w-6 svg {
+    width: 0.875rem;
+    height: 0.875rem;
+  }
+
+  [data-work-log-list] {
+    gap: 0;
+    margin-inline-start: 0.25rem;
+    padding-inline-start: 0.75rem;
+    border-inline-start: 1px solid var(--transcript-row-rail);
+  }
+
+  [data-work-log-details] {
+    margin-inline-start: 1.875rem;
+    padding-inline-start: 0.75rem;
+    border-inline-start: 1px solid var(--transcript-row-rail);
+  }
+
+  [data-subagent-activity-toggle] {
+    margin-inline-start: 1.875rem;
+    border-radius: 0;
+  }
+
+  [data-v2-item-type="subagent"] {
+    border-radius: 0;
+  }
+
+  [data-tool-group-scroll] {
+    border-radius: 0;
+    scrollbar-width: none;
+  }
+
+  [data-tool-group-scroll]::-webkit-scrollbar,
+  [data-work-log-details]::-webkit-scrollbar {
+    display: none;
+  }
+
+  [data-work-log-details] {
+    scrollbar-width: none;
+  }
+
+  [data-activity-disclosure] {
+    display: grid;
+    grid-template-rows: 0fr;
+    transition-property: grid-template-rows;
+    transition-duration: var(--transcript-motion-duration);
+    transition-timing-function: var(--transcript-ease-disclosure);
+  }
+
+  [data-activity-disclosure][data-open="true"] {
+    grid-template-rows: 1fr;
+  }
+
+  [data-activity-disclosure-panel] {
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  [data-activity-disclosure][data-instant] {
+    transition: none;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    :is([data-work-entry-id], [data-work-log-button], [data-work-log-row]):hover {
+      background-color: color-mix(in srgb, var(--foreground) 4%, transparent);
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    [data-activity-disclosure] {
+      transition: none;
+    }
+  }
+}

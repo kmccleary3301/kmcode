@@ -23,6 +23,7 @@ export function WorkLogBlock({
 }) {
   return (
     <div
+      data-work-log-block={layout}
       className={
         continues || layout === "group-header"
           ? "pb-0"
@@ -39,7 +40,9 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div className="flex min-w-0 flex-col ps-4">{children}</div>
+      <div data-work-log-list="" className="flex min-w-0 flex-col ps-4">
+        {children}
+      </div>
     </GroupedRows>
   );
 }
@@ -60,6 +63,7 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
   return (
     <div
       {...lineProps}
+      data-work-log-line=""
       className={cn(
         "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
         wrapLabel ? "items-start" : "items-center",
@@ -108,7 +112,7 @@ export function WorkLogButton({
 }: RowContent & Omit<ComponentProps<"button">, "className" | "style" | "children">) {
   const className = useRowClassName(true);
   return (
-    <button {...buttonProps} type="button" className={className}>
+    <button {...buttonProps} type="button" data-work-log-button="" className={className}>
       <WorkLogLine icon={icon} label={label} trailing={trailing} wrapLabel={wrapLabel} />
     </button>
   );
@@ -134,7 +138,7 @@ export function WorkLogRow({
   const className = useRowClassName(rowProps.onClick !== undefined, false);
   const detailsId = useId();
   return (
-    <div {...rowProps} className={className}>
+    <div {...rowProps} data-work-log-row="" className={className}>
       <WorkLogLine
         aria-controls={toggle ? detailsId : undefined}
         {...toggle}
@@ -171,6 +175,7 @@ export function WorkLogDetails({
   });
   return (
     <div
+      data-work-log-details={kind}
       ref={scrollerRef}
       onScroll={(event) => {
         const { scrollHeight, scrollTop, clientHeight } = event.currentTarget;

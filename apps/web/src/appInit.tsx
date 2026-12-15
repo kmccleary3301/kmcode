@@ -106,6 +106,9 @@ function startClientAppearance(): void {
     if (previous?.appearanceContrast !== settings.appearanceContrast) {
       applyAppearanceContrast(root, settings.appearanceContrast);
     }
+    if (previous?.shimmerFrameRate !== settings.shimmerFrameRate) {
+      root.style.setProperty("--shimmer-fps", String(settings.shimmerFrameRate));
+    }
     if (previous?.glassOpacity !== settings.glassOpacity) {
       root.style.setProperty("--glass-opacity", `${settings.glassOpacity}%`);
       if (settings.glassOpacity === 100) {

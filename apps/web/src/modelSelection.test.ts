@@ -313,6 +313,41 @@ describe("instance-scoped model selection", () => {
 
     expect(state.selectedModel).toBe("gpt-6.2-sol");
   });
+  it("keeps a pending model override ahead of the reported thread model", () => {
+    const instanceId = ProviderInstanceId.make("codex");
+    const driver = ProviderDriverKind.make("codex");
+    const draftSelection = createModelSelection(instanceId, "gpt-6.1-sol", [
+      { id: "effort", value: "xhigh" },
+    ]);
+    const reportedSelection = createModelSelection(instanceId, "gpt-6.2-sol", [
+      { id: "effort", value: "high" },
+    ]);
+    const providers = [
+      provider({
+        provider: driver,
+        instanceId,
+        models: ["gpt-6.1-sol", "gpt-6.2-sol"],
+      }),
+    ];
+    const state = deriveEffectiveComposerModelState({
+      threadStarted: true,
+      draft: {
+        activeProvider: instanceId,
+        modelSelectionByProvider: { [instanceId]: draftSelection },
+        modelSelectionOverridePending: true,
+      },
+      providers,
+      selectedProvider: driver,
+      selectedInstanceId: instanceId,
+      threadModelSelection: reportedSelection,
+      reportedModelSelection: reportedSelection,
+      projectModelSelection: null,
+      settings: settingsWithProviderInstances(),
+    });
+
+    expect(state.selectedModel).toBe("gpt-6.1-sol");
+    expect(state.modelOptions?.[instanceId]).toEqual([{ id: "effort", value: "xhigh" }]);
+  });
 
   it("keeps a started thread's saved model after the user hides it", () => {
     const instanceId = ProviderInstanceId.make("codex");

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { msg, useGT, useMessages, type Msg } from "gt-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
@@ -8,12 +8,15 @@ import {
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
+  MAX_LIVE_STEPS_KEPT_OPEN,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
+  MIN_LIVE_STEPS_KEPT_OPEN,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
+  SHIMMER_FRAME_RATES,
 } from "@t3tools/contracts/settings";
 import {
   resolveSidebarStageBackdropVariant,
@@ -39,6 +42,13 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+
+// The preview renders a real transcript; load it with the Appearance page only when shown.
+const TranscriptStylePicker = lazy(() =>
+  import("./TranscriptStylePreview").then((module) => ({
+    default: module.TranscriptStylePicker,
+  })),
+);
 
 const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
   artwork: msg("Artwork"),
@@ -336,6 +346,83 @@ export function AppearanceSettingsPanel() {
           }
         />
         <SettingsRow
+          {...searchableSetting("transcript-style")}
+          description={gt`Choose how tool work, commands and agent activity appear in the chat transcript.`}
+          resetAction={
+            settings.transcriptStyle !== DEFAULT_UNIFIED_SETTINGS.transcriptStyle ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset transcript style to default`}
+                onClick={() =>
+                  updateSettings({ transcriptStyle: DEFAULT_UNIFIED_SETTINGS.transcriptStyle })
+                }
+              />
+            ) : null
+          }
+        >
+          <Suspense fallback={<div className="h-120" />}>
+            <TranscriptStylePicker
+              value={settings.transcriptStyle}
+              onChange={(transcriptStyle) => updateSettings({ transcriptStyle })}
+            />
+          </Suspense>
+        </SettingsRow>
+        <SettingsRow
+          {...searchableSetting("live-steps-kept-open")}
+          description={gt`Minimal+ keeps this many of a running turn's latest edits, commands and subagents open; older ones fold as work continues, and all fold when the turn ends.`}
+          resetAction={
+            settings.liveStepsKeptOpen !== DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset live steps kept open to default`}
+                onClick={() =>
+                  updateSettings({
+                    liveStepsKeptOpen: DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={String(settings.liveStepsKeptOpen)}
+                disabled={settings.transcriptStyle !== "minimal-plus"}
+                onValueChange={(value) => {
+                  const liveStepsKeptOpen = Number(value);
+                  if (
+                    Number.isInteger(liveStepsKeptOpen) &&
+                    liveStepsKeptOpen >= MIN_LIVE_STEPS_KEPT_OPEN &&
+                    liveStepsKeptOpen <= MAX_LIVE_STEPS_KEPT_OPEN
+                  ) {
+                    updateSettings({ liveStepsKeptOpen });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Steps kept open`}
+                >
+                  <SelectValue>
+                    {settings.liveStepsKeptOpen === 0
+                      ? gt`Running only`
+                      : gt`Latest ${{ count: settings.liveStepsKeptOpen }}`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {Array.from(
+                    { length: MAX_LIVE_STEPS_KEPT_OPEN - MIN_LIVE_STEPS_KEPT_OPEN + 1 },
+                    (_, index) => MIN_LIVE_STEPS_KEPT_OPEN + index,
+                  ).map((count) => (
+                    <SelectItem key={count} value={String(count)}>
+                      {count === 0 ? gt`Running only` : gt`Latest ${{ count }}`}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}
           resetAction={
@@ -438,6 +525,7 @@ export function AppearanceSettingsPanel() {
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,
+            searchableSetting("shimmer-frame-rate").id,
             searchableSetting("environment-identification").id,
             searchableSetting("composer-context").id,
           ]}
@@ -491,6 +579,52 @@ export function AppearanceSettingsPanel() {
                   }
                 />
               ) : null
+            }
+          />
+          <SettingsRow
+            {...searchableSetting("shimmer-frame-rate")}
+            description={gt`How many times a second live labels draw their shimmer. Lower rates use less GPU and CPU; higher rates look smoother. Only labels on screen in a visible window shimmer.`}
+            resetAction={
+              settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset shimmer frame rate to default`}
+                  onClick={() =>
+                    updateSettings({
+                      shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
+                    })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="w-full sm:w-40">
+                <Select
+                  value={String(settings.shimmerFrameRate)}
+                  onValueChange={(value) => {
+                    const shimmerFrameRate = SHIMMER_FRAME_RATES.find(
+                      (rate) => String(rate) === value,
+                    );
+                    if (shimmerFrameRate !== undefined) updateSettings({ shimmerFrameRate });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt`Shimmer frame rate`}
+                  >
+                    <SelectValue>{gt`${settings.shimmerFrameRate} fps`}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    {SHIMMER_FRAME_RATES.map((rate) => (
+                      <SelectItem key={rate} value={String(rate)}>
+                        {rate === DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
+                          ? gt`${rate} fps (default)`
+                          : gt`${rate} fps`}
+                      </SelectItem>
+                    ))}
+                  </SelectPopup>
+                </Select>
+              </div>
             }
           />
           <SettingsRow

@@ -59,12 +59,30 @@ describe("relative links inside a rendered host file", () => {
 });
 
 describe("resolveInlineCodeFileLinkMeta", () => {
-  it("links bare filenames only when a line suffix marks them as file references", () => {
-    expect(resolveInlineCodeFileLinkMeta("script.ts:10", "/Users/julius/project")).toMatchObject({
-      targetPath: "/Users/julius/project/script.ts:10",
-      line: 10,
+  it("links bare filenames with known extensions and leaves field-like names as code", () => {
+    expect(resolveInlineCodeFileLinkMeta("AGENTS.md", "/Users/julius/project")).toMatchObject({
+      workspaceRelativePath: "AGENTS.md",
     });
-    expect(resolveInlineCodeFileLinkMeta("AGENTS.md", "/Users/julius/project")).toBeNull();
+    expect(resolveInlineCodeFileLinkMeta("package.json", "/repo")).toMatchObject({
+      filePath: "/repo/package.json",
+      workspaceRelativePath: "package.json",
+      basename: "package.json",
+    });
+    expect(resolveInlineCodeFileLinkMeta("Cargo.toml", "/repo")).toMatchObject({
+      workspaceRelativePath: "Cargo.toml",
+    });
+    for (const value of [
+      "client.raw",
+      "event.systemPrompt",
+      "os.path",
+      "console.log",
+      "process.env",
+      "mutex.lock",
+      "v1.2",
+      "/favicon.ico",
+    ]) {
+      expect(resolveInlineCodeFileLinkMeta(value, "/repo"), value).toBeNull();
+    }
   });
 
   it("ignores hosts, ports, and versions", () => {

@@ -18,18 +18,24 @@ export function fileBreadcrumbs(projectName: string, relativePath: string): File
   // `\` is a legal filename character outside Windows paths.
   // The server reads `~\` as home; the rest keeps the usual relative-path spelling.
   const homePath = relativePath.startsWith("~\\") ? `~/${relativePath.slice(2)}` : relativePath;
+  const trailingSeparator =
+    relativePath.endsWith("/") ||
+    ((windowsPath || relativePath.startsWith("~\\")) && relativePath.endsWith("\\"));
   const parts = homePath.split(windowsPath ? /[\\/]/ : "/").filter(Boolean);
   const root = relativePath.startsWith("\\\\") ? "\\\\" : relativePath.startsWith("/") ? "/" : "";
+  const rootBreadcrumbs: FileBreadcrumb[] = hostPath
+    ? []
+    : [{ label: projectName, path: "", kind: "project" }];
   return [
-    ...(hostPath ? [] : [{ label: projectName, path: "", kind: "project" as const }]),
-    ...parts.map((part, index) => {
+    ...rootBreadcrumbs,
+    ...parts.map((part, index): FileBreadcrumb => {
       const path = root + parts.slice(0, index + 1).join(separator);
       return {
         label: part,
         // A bare drive (`C:`) means the drive's current directory; its root is `C:\`.
         // A bare `~` is not a host path; the home folder is `~/`.
         path: /^[A-Za-z]:$/.test(path) ? `${path}\\` : hostPath && path === "~" ? "~/" : path,
-        kind: index === parts.length - 1 ? ("file" as const) : ("directory" as const),
+        kind: index === parts.length - 1 && !trailingSeparator ? "file" : "directory",
       };
     }),
   ];

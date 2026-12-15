@@ -281,6 +281,7 @@ import { refreshPushedPullRequests } from "./git/refreshPushedPullRequests.ts";
 import { linkCreatedPullRequest } from "./git/linkCreatedPullRequest.ts";
 import * as ReviewService from "./review/ReviewService.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
+import { resolveProjectLatexMacros } from "./project/LatexMacroResolver.ts";
 import * as ProjectService from "./project/ProjectService.ts";
 import { threadWorkspaceRoot } from "./project/threadWorkspaceRoot.ts";
 import * as ManagedProjectFolders from "./project/ManagedProjectFolders.ts";
@@ -4061,6 +4062,11 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [WS_METHODS.projectsMathMacros]: (input) =>
+          resolveProjectLatexMacros(input.cwd).pipe(
+            Effect.map((macros) => ({ macros: { ...macros } })),
+          ),
+
         [WS_METHODS.projectsListEntries]: (input) =>
           workspaceEntries.list(input).pipe(
             Effect.mapError(

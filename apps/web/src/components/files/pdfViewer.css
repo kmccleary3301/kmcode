@@ -48,5 +48,5 @@
   background: #4a90e266;
 }
 [data-pdf-text-layer] .pdf-find-match {
-  background: #ffc80066;
+  background: color-mix(in srgb, var(--warning) 40%, transparent);
 }

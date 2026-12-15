@@ -1,0 +1,222 @@
+/* Terminal transcript presentation retargeted to upstream timeline rows. */
+[data-transcript-style="terminal"] {
+  --transcript-terminal-teal: #5a8080;
+  --transcript-terminal-blue: #547da7;
+  --transcript-terminal-green: #588458;
+  --transcript-terminal-red: #aa5555;
+  --transcript-terminal-yellow: #9a7326;
+  --transcript-terminal-muted: #6c6c6c;
+  --transcript-terminal-dim: #767676;
+  --transcript-terminal-border-muted: #b0b0b0;
+  --transcript-terminal-accent: var(--transcript-terminal-teal);
+  --transcript-terminal-border: var(--transcript-terminal-blue);
+  --transcript-terminal-text: var(--foreground, #222222);
+  --transcript-terminal-success: var(--transcript-terminal-green);
+  --transcript-terminal-error: var(--transcript-terminal-red);
+  --transcript-terminal-warning: var(--transcript-terminal-yellow);
+  color: var(--transcript-terminal-text);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+
+.dark [data-transcript-style="terminal"] {
+  --transcript-terminal-teal: #e5c1ff;
+  --transcript-terminal-green: #89d281;
+  --transcript-terminal-red: #fc3a4b;
+  --transcript-terminal-yellow: #e4c00f;
+  --transcript-terminal-muted: #777d88;
+  --transcript-terminal-dim: #5f6673;
+  --transcript-terminal-border-muted: #3d424a;
+  --transcript-terminal-accent: #febc38;
+  --transcript-terminal-text: var(--foreground, #ececec);
+}
+
+[data-transcript-style="terminal"] * {
+  font-family: inherit;
+}
+
+/* Terminal turns read as full-width blocks and work as compact ruled lines. */
+[data-transcript-style="terminal"] [data-timeline-row-kind] {
+  margin-block: 0;
+  padding-block-end: 1lh;
+}
+[data-transcript-style="terminal"] [data-timeline-row-kind="work"] > div,
+[data-transcript-style="terminal"] [data-timeline-row-kind="work-toggle"],
+[data-transcript-style="terminal"] [data-timeline-row-kind="work-live"],
+[data-transcript-style="terminal"] [data-timeline-row-kind="thinking"] {
+  padding-block: 0;
+}
+[data-transcript-style="terminal"] [data-user-message-bubble] {
+  width: 100%;
+  max-width: 100%;
+  padding: 0.75lh 1ch;
+  border: 1px solid var(--transcript-terminal-border-muted);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--transcript-terminal-text) 6%, transparent);
+  box-shadow: none;
+  color: var(--transcript-terminal-text);
+  text-align: left;
+}
+[data-transcript-style="terminal"] [data-user-message-bubble] > button[aria-expanded] {
+  min-height: 1.75rem;
+  padding: 0.25rem 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--transcript-terminal-muted);
+}
+[data-transcript-style="terminal"] [data-user-message-bubble] > button[aria-expanded]:hover {
+  background: transparent;
+}
+[data-transcript-style="terminal"] [data-user-message-body] {
+  width: 100%;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+[data-transcript-style="terminal"] [data-work-entry-id] {
+  min-height: 1.5lh;
+  padding-block: 0.25lh;
+  border-top: 1px solid var(--transcript-terminal-border-muted);
+  border-radius: 0;
+  color: var(--transcript-terminal-text);
+}
+[data-transcript-style="terminal"] [data-work-entry-id] .text-secondary-label {
+  color: var(--transcript-terminal-muted);
+}
+[data-transcript-style="terminal"] [data-v2-item-type="reasoning"] .text-secondary-label {
+  color: var(--transcript-terminal-muted);
+  font-style: italic;
+}
+[data-transcript-style="terminal"] [data-work-entry-id] .tabular-nums {
+  color: var(--transcript-terminal-dim);
+}
+[data-transcript-style="terminal"] [data-v2-item-type="file_change"] {
+  color: var(--transcript-terminal-success);
+}
+[data-transcript-style="terminal"] [data-v2-item-type="error"] {
+  color: var(--transcript-terminal-error);
+}
+[data-transcript-style="terminal"] [data-v2-item-type="approval_request"] {
+  color: var(--transcript-terminal-warning);
+}
+[data-transcript-style="terminal"] [class~="group/timeline-row"]:focus-visible,
+[data-transcript-style="terminal"] [class~="group/live-work"]:focus-visible {
+  outline-color: var(--transcript-terminal-accent);
+}
+[data-transcript-style="terminal"] [class~="group/live-work"] {
+  border-radius: 0;
+}
+
+/* ChatMarkdown uses OMP's text-first terminal rhythm inside the upstream rows. */
+[data-transcript-style="terminal"] .chat-markdown {
+  color: var(--transcript-terminal-text);
+  font-size: inherit;
+  line-height: inherit;
+  overflow-wrap: anywhere;
+}
+[data-transcript-style="terminal"] .chat-markdown p {
+  margin-block: 0 1lh;
+}
+[data-transcript-style="terminal"] .chat-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin-block: 1lh 0.5lh;
+  color: var(--transcript-terminal-yellow);
+  font-size: 1em;
+  font-weight: 600;
+}
+[data-transcript-style="terminal"] .chat-markdown h1 {
+  font-size: 1.125em;
+}
+[data-transcript-style="terminal"] .chat-markdown ul {
+  margin-block: 0 1lh;
+  padding-inline-start: 2ch;
+  list-style: none;
+}
+[data-transcript-style="terminal"] .chat-markdown ul > li {
+  position: relative;
+}
+[data-transcript-style="terminal"] .chat-markdown ul > li::before {
+  position: absolute;
+  inset-inline-start: -2ch;
+  color: var(--transcript-terminal-success);
+  content: "•";
+}
+[data-transcript-style="terminal"] .chat-markdown ol {
+  margin-block: 0 1lh;
+  padding-inline-start: 3ch;
+}
+[data-transcript-style="terminal"] .chat-markdown :not(pre) > code,
+[data-transcript-style="terminal"] .chat-markdown p code {
+  padding-inline: 0.25ch;
+  color: var(--transcript-terminal-teal);
+  background: color-mix(in srgb, var(--transcript-terminal-text) 7%, transparent);
+}
+[data-transcript-style="terminal"] .chat-markdown pre {
+  position: relative;
+  max-width: 100%;
+  margin-block: 0 1lh;
+  padding: 0.75lh 1ch;
+  overflow: auto;
+  border: 1px solid var(--transcript-terminal-border-muted);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--transcript-terminal-text) 4%, transparent);
+  color: var(--transcript-terminal-green);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-transcript-style="terminal"] .chat-markdown pre code {
+  color: inherit;
+}
+[data-transcript-style="terminal"] .chat-markdown blockquote {
+  position: relative;
+  margin: 0 0 1lh;
+  padding-inline-start: 2ch;
+  color: var(--transcript-terminal-muted);
+}
+[data-transcript-style="terminal"] .chat-markdown blockquote::before {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  border-inline-start: 1px solid var(--transcript-terminal-border-muted);
+  content: "";
+}
+[data-transcript-style="terminal"] .chat-markdown a {
+  color: var(--transcript-terminal-blue);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+[data-transcript-style="terminal"] .chat-markdown hr {
+  margin-block: 1lh;
+  border: 0;
+  border-top: 1px solid var(--transcript-terminal-border-muted);
+}
+
+/* Expanded upstream tool output uses a frame instead of KM's pane component. */
+[data-transcript-style="terminal"]
+  [data-work-entry-id][data-v2-item-type="dynamic_tool"]
+  > div
+  > .cursor-auto {
+  margin-inline-start: 0;
+  padding: 0.5lh 1ch;
+  border: 1px solid var(--transcript-terminal-border);
+  border-radius: 0.25rem;
+  background: color-mix(in srgb, var(--transcript-terminal-text) 4%, transparent);
+  color: var(--transcript-terminal-text);
+  font-size: inherit;
+}
+[data-transcript-style="terminal"] [data-v2-item-inspector="dynamic_tool"] {
+  min-width: 0;
+  line-height: inherit;
+}
+[data-transcript-style="terminal"] [data-v2-item-inspector="dynamic_tool"] pre {
+  max-width: 100%;
+  overflow: auto;
+  color: var(--transcript-terminal-green);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-transcript-style="terminal"]
+  [data-v2-item-inspector="dynamic_tool"]
+  :is(code, .text-muted-foreground) {
+  color: var(--transcript-terminal-muted);
+}

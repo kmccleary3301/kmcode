@@ -63,6 +63,7 @@ const isPreviewStreamDialog = (value: unknown): value is PreviewStreamControl["d
 export type PreviewStreamInput =
   | { readonly type: "takeControl" }
   | { readonly type: "releaseControl" }
+  | { readonly type: "cursorState" }
   | {
       readonly type: "dialog";
       readonly accept: boolean;
@@ -229,6 +230,7 @@ export interface PreviewStreamEvents {
   readonly onViewport: (viewport: PreviewStreamViewport) => void;
   readonly onProbe?: (probe: PreviewStreamProbe) => void;
   readonly onPointer?: (pointer: PreviewStreamPointer) => void;
+  readonly onCursor?: (cursor: string) => void;
   readonly onControl?: (control: PreviewStreamControl) => void;
   readonly onClipboard?: (text: string) => void;
   readonly onDownload?: (download: PreviewStreamDownload) => void;
@@ -348,6 +350,7 @@ export function createPreviewStreamClient(
         generation,
         dialog,
         text,
+        cursor,
         id,
         fileName,
         sizeBytes,
@@ -405,6 +408,8 @@ export function createPreviewStreamClient(
         typeof sequence === "number"
       ) {
         events.onPointer?.({ phase, x, y, sequence });
+      } else if (type === "cursor" && typeof cursor === "string") {
+        events.onCursor?.(cursor);
       } else if (type === "popup" && typeof tabId === "string") {
         events.onPopup?.(tabId);
       } else if (type === "clipboard" && typeof text === "string") {

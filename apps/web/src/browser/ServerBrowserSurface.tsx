@@ -242,6 +242,7 @@ export function ServerBrowserSurface(props: {
   const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
+  const [cursor, setCursor] = useState("default");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const [uploadingChooser, setUploadingChooser] = useState<PreviewStreamFileChooser | null>(null);
@@ -562,6 +563,7 @@ export function ServerBrowserSurface(props: {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
+        onCursor: setCursor,
         onClipboard: (text) => void copyPageText(text),
         onDownload: offerDownload,
         onPopup: popupOpened,
@@ -603,6 +605,7 @@ export function ServerBrowserSurface(props: {
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
             if (followSize && size) client.send({ type: "resize", ...size });
+            client.send({ type: "cursorState" });
           }
         },
         onConnectedChange: (connected) => {
@@ -996,10 +999,15 @@ export function ServerBrowserSurface(props: {
         <canvas
           ref={canvasRef}
           className="block size-full touch-none object-contain"
+          style={{ cursor }}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}
           onPointerCancel={handlePointer}
+          onPointerLeave={() => {
+            setCursor("default");
+            send({ type: "cursorState" });
+          }}
           onMouseDown={(event) => event.preventDefault()}
           onContextMenu={(event) => event.preventDefault()}
         />

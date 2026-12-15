@@ -20,6 +20,23 @@ describe("fileBreadcrumbs", () => {
       "\\\\server\\share\\report.md",
     ]);
   });
+  it("keeps trailing-separator paths as directories without treating relative backslashes as separators", () => {
+    expect(fileBreadcrumbs("t3code", "/tmp/workspace/docs/").at(-1)).toEqual({
+      label: "docs",
+      path: "/tmp/workspace/docs",
+      kind: "directory",
+    });
+    expect(fileBreadcrumbs("t3code", "C:\\workspace\\docs\\").at(-1)).toEqual({
+      label: "docs",
+      path: "C:\\workspace\\docs",
+      kind: "directory",
+    });
+    expect(fileBreadcrumbs("t3code", "src\\").at(-1)).toEqual({
+      label: "src\\",
+      path: "src\\",
+      kind: "file",
+    });
+  });
 });
 
 describe("fileBreadcrumbChildren", () => {

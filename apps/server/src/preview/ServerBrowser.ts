@@ -141,6 +141,7 @@ const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
 const VIEWER_STILL_TIMEOUT_MS = 2_000;
 const VIEWER_OUTPUT_LIMIT = 64;
+const CURSOR_POLL_INTERVAL_MS = 80;
 const RECORDING_SCREENCAST = { format: "jpeg", quality: 90, everyNthFrame: 1 } as const;
 const RECORDING_BINARY_EXPORT_MIN_BYTES = 8 * 1024 * 1024;
 const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
@@ -203,6 +204,26 @@ const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
   if (element.tagName !== "INPUT") return false;
   const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
   return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
+}`;
+const CURSOR_AT_POINT_SCRIPT = `(x, y) => {
+  let element = document.elementFromPoint(x, y);
+  while (element && element.shadowRoot) {
+    const inner = element.shadowRoot.elementFromPoint(x, y);
+    if (!inner || inner === element) break;
+    element = inner;
+  }
+  if (!element) return "default";
+  const style = getComputedStyle(element);
+  const cursor = style ? style.cursor : "";
+  if (cursor && cursor !== "auto") return cursor;
+  if (element.closest("a[href], button, summary, [role=\x27button\x27], [role=\x27link\x27]")) {
+    return "pointer";
+  }
+  if (element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
+    const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
+    if (element.tagName !== "INPUT" || !nonText.includes(element.type)) return "text";
+  }
+  return "default";
 }`;
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
@@ -364,6 +385,7 @@ export type ServerBrowserViewerOutput =
       readonly editable: boolean;
     }
   | { readonly _tag: "clipboard"; readonly text: string }
+  | { readonly _tag: "cursor"; readonly cursor: string }
   | {
       readonly _tag: "pointer";
       readonly phase: "move" | "click";
@@ -466,6 +488,9 @@ interface ViewerState {
   readonly resume: () => Promise<void>;
   paused: boolean;
   scrolledAt: number;
+  /** Last CSS cursor sent to this viewer so duplicate hover updates are skipped. */
+  cursor: string;
+  cursorCheckedAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
 }
@@ -3551,6 +3576,10 @@ const make = Effect.gen(function* () {
   ) => {
     const message = asRecord(raw);
     if (!message) return;
+    if (message.type === "cursorState") {
+      viewer.push({ _tag: "cursor", cursor: viewer.cursor });
+      return;
+    }
     const modifiers = modifiersOf(message);
     switch (message.type) {
       case "mouse": {
@@ -3598,6 +3627,25 @@ const make = Effect.gen(function* () {
           if (action === "down")
             viewer.pressedButtons.set(button, { x: num(message.x), y: num(message.y) });
           else if (action === "up") viewer.pressedButtons.delete(button);
+        } else if (type === "mouseMoved" && num(message.buttons) === 0) {
+          const now = Date.now();
+          if (now - viewer.cursorCheckedAt >= CURSOR_POLL_INTERVAL_MS) {
+            viewer.cursorCheckedAt = now;
+            const x = num(message.x);
+            const y = num(message.y);
+            const result = await session
+              .send("Runtime.evaluate", {
+                expression: `(${CURSOR_AT_POINT_SCRIPT})(${x}, ${y})`,
+                returnByValue: true,
+              })
+              .catch(() => null);
+            const nextCursor =
+              typeof result?.result.value === "string" ? result.result.value : "default";
+            if (nextCursor !== viewer.cursor) {
+              viewer.cursor = nextCursor;
+              viewer.push({ _tag: "cursor", cursor: nextCursor });
+            }
+          }
         }
         const press = left && action === "up" ? viewer.selectPress : null;
         if (press) {
@@ -3921,6 +3969,7 @@ const make = Effect.gen(function* () {
             "reconnect",
             "control",
             "viewport",
+            "cursor",
             "fileChooser",
             "selectMenu",
             "selectMenuClosed",
@@ -3930,12 +3979,16 @@ const make = Effect.gen(function* () {
           if (dropped._tag === "Failure") return;
           const items = [...dropped.value, next];
           // Without its latest size and control the viewer cannot map input at all.
-          const state = (["control", "viewport"] as const).flatMap(
+          const state = (["control", "viewport", "cursor"] as const).flatMap(
             (tag) => items.findLast((item) => item._tag === tag) ?? [],
           );
           // Everything else is one-time; if it no longer fits, the oldest goes first.
           const rest = items.filter(
-            (item) => item._tag !== "frame" && item._tag !== "control" && item._tag !== "viewport",
+            (item) =>
+              item._tag !== "frame" &&
+              item._tag !== "control" &&
+              item._tag !== "viewport" &&
+              item._tag !== "cursor",
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
@@ -3962,6 +4015,8 @@ const make = Effect.gen(function* () {
       resume: () => startScreencast(screencastScale),
       paused: streamPaused,
       scrolledAt: 0,
+      cursor: "default",
+      cursorCheckedAt: 0,
       requestedSize: null,
     };
     yield* Effect.acquireRelease(

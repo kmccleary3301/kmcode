@@ -49,14 +49,16 @@ describe("preview stream control", () => {
   const connect = () => {
     const onFrame = vi.fn();
     const onControl = vi.fn();
+    const onCursor = vi.fn();
     const client = createPreviewStreamClient(target, {
       onFrame,
       onControl,
+      onCursor,
       onViewport: vi.fn(),
       onConnectedChange: vi.fn(),
       onUnauthorized: vi.fn(),
     });
-    return { client, socket: FakeSocket.current, onFrame, onControl };
+    return { client, socket: FakeSocket.current, onFrame, onControl, onCursor };
   };
   const agent: PreviewStreamControl = {
     canOperate: true,
@@ -64,6 +66,12 @@ describe("preview stream control", () => {
     generation: 1,
     dialog: null,
   };
+  it("forwards server cursor state to the surface", () => {
+    const { client, socket, onCursor } = connect();
+    socket.message(JSON.stringify({ type: "cursor", cursor: "text" }));
+    expect(onCursor).toHaveBeenCalledExactlyOnceWith("text");
+    client.stop();
+  });
 
   it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
     vi.useFakeTimers();

@@ -24,6 +24,11 @@ Style with Tailwind classes in the component that renders the element.
   runtime are fine.
 - Theme-only rules use `@variant dark` and `@variant light`, not `.dark` selectors.
 
+Transcript prompt-width rules target direct children of the outer user-message wrapper. Inline
+context chips also use `.group`; selecting every descendant lets full-width styles collapse file
+labels and overlap adjacent Markdown. Verify prompt and chip bounds in a real browser because
+jsdom does not lay out inline flex content.
+
 ## Composition
 
 The composer banners are the reference.

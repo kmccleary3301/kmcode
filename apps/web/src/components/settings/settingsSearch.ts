@@ -413,6 +413,18 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("wide full width column layout messages composer monitor")],
   },
   {
+    id: "transcript-style",
+    title: msg("Transcript style"),
+    to: "/settings/appearance",
+    searchTerms: [msg("minimal terminal compact transcript timeline tool rows work log density")],
+  },
+  {
+    id: "live-steps-kept-open",
+    title: msg("Live steps kept open"),
+    to: "/settings/appearance",
+    searchTerms: [msg("minimal plus running latest edits commands subagents fold")],
+  },
+  {
     id: "html-preview-width",
     title: msg("HTML preview width"),
     to: "/settings/appearance",
@@ -454,6 +466,12 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",
+  },
+  {
+    id: "shimmer-frame-rate",
+    title: msg("Shimmer frame rate"),
+    to: "/settings/appearance",
+    searchTerms: [msg("fps frames shine sweep animation gpu cpu battery performance smooth")],
   },
   {
     id: "environment-identification",

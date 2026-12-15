@@ -1,0 +1,126 @@
+diff --git a/dist/index.cjs b/dist/index.cjs
+index 8a45231528b696a4b0f669a556422b611e583652..b493265b7dbb6226845ee894d101d0fcd7d69236 100644
+--- a/dist/index.cjs
++++ b/dist/index.cjs
+@@ -26229,6 +26229,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core18.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26245,7 +26246,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+diff --git a/dist/index.mjs b/dist/index.mjs
+index 2fdaa2849e7ff7be9e88fe553249ecf2f2609dbd..b643f70fa518e8274e759a440875f39a9a7aa43a 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -26316,6 +26316,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26332,7 +26333,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+diff --git a/dist/direct.cjs b/dist/direct.cjs
+index 533455d4b4f37adfdc3a82072e519fcefa11a5df..e8c11bc0f9a077cb90a4f1968aa5415b0295fd6d 100644
+--- a/dist/direct.cjs
++++ b/dist/direct.cjs
+@@ -26059,6 +26059,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core17.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26075,7 +26076,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+diff --git a/dist/direct.mjs b/dist/direct.mjs
+index e6cfa295f8684d9c90c05f73143cad4f01327b3a..9c626eece976aa04015b49cabdee4a5036618f20 100644
+--- a/dist/direct.mjs
++++ b/dist/direct.mjs
+@@ -26149,6 +26149,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26165,7 +26166,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+diff --git a/dist/engine/index.cjs b/dist/engine/index.cjs
+index f0582977ebdc386e04ca57cb2f4d1bd8d463ed61..b2e5e6633d4fea6de8d91cddd9e8f6b1c419cf83 100644
+--- a/dist/engine/index.cjs
++++ b/dist/engine/index.cjs
+@@ -26409,6 +26409,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = (0, import_core18.prepareInlineStreamingLookahead)(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26425,7 +26426,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);
+diff --git a/dist/engine/index.mjs b/dist/engine/index.mjs
+index 76c673433c0d34ab446be2c269a77ed5cd5ccbfd..d4d611369100c600bd719f11d6ee2af022e18dcd 100644
+--- a/dist/engine/index.mjs
++++ b/dist/engine/index.mjs
+@@ -26499,6 +26499,7 @@
+   parseInlineStreaming(content3, context, existingInline, onAttemptedReference, recordSourceUnits) {
+     let regexEnabled = this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation), orchestration = prepareInlineStreamingLookahead(content3, {
+       formatAnticipation: { ...this.formatAnticipationConfig, regex: regexEnabled },
++      inlineParser: this.inlineParser,
+       math: this.enableMath,
+       regexAppend: regexEnabled ? this.inlineParser.getRegexAnticipationAppend(content3) : null,
+       context
+@@ -26515,7 +26516,7 @@
+   }
+   updateInlineLookaheadMeta(block, parsed, shouldTrackInline) {
+     let meta = { ...block.payload.meta }, previousSignature = meta.inlineContainerSignature;
+-    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && shouldTrackInline ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
++    parsed ? (meta.inlineContainerSignature = parsed.containerSignature, meta.inlineLookahead = parsed.lookahead, typeof previousSignature == "string" && previousSignature !== parsed.containerSignature ? meta.inlineLookaheadInvalidated = "container-signature-changed" : delete meta.inlineLookaheadInvalidated) : (delete meta.inlineContainerSignature, delete meta.inlineLookahead, delete meta.inlineLookaheadInvalidated, delete meta.mixedLookahead), parsed && (shouldTrackInline || parsed.status === "complete") ? meta.inlineStatus = parsed.status : delete meta.inlineStatus, block.payload.meta = Object.keys(meta).length > 0 ? meta : void 0;
+   }
+   tracksInlineStatus() {
+     return this.formatAnticipationConfig.inline || this.formatAnticipationConfig.mathInline || this.formatAnticipationConfig.mathBlock || this.formatAnticipationConfig.regex || this.syntaxRules.some((rule) => rule.anticipation);

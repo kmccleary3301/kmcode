@@ -38,6 +38,51 @@ const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
+describe("ClientSettings transcript style", () => {
+  it("defaults to Minimal for existing clients", () => {
+    expect(decodeClientSettings({}).transcriptStyle).toBe("minimal");
+  });
+
+  it.each(["minimal", "minimal-plus", "km", "terminal"])(
+    "accepts the %s style",
+    (transcriptStyle) => {
+      expect(decodeClientSettings({ transcriptStyle }).transcriptStyle).toBe(transcriptStyle);
+    },
+  );
+
+  it("rejects unknown styles", () => {
+    expect(() => decodeClientSettings({ transcriptStyle: "unknown" })).toThrow();
+  });
+});
+
+describe("ClientSettings live steps kept open", () => {
+  it("defaults to two for existing clients", () => {
+    expect(decodeClientSettings({}).liveStepsKeptOpen).toBe(2);
+  });
+
+  it.each([0, 2, 8])("accepts an offered count: %s", (value) => {
+    expect(decodeClientSettings({ liveStepsKeptOpen: value }).liveStepsKeptOpen).toBe(value);
+  });
+
+  it.each([-1, 9, 2.5])("rejects a count outside the offered range: %s", (value) => {
+    expect(() => decodeClientSettings({ liveStepsKeptOpen: value })).toThrow();
+  });
+});
+
+describe("ClientSettings shimmer frame rate", () => {
+  it("defaults to 30 fps for existing clients", () => {
+    expect(decodeClientSettings({}).shimmerFrameRate).toBe(30);
+  });
+
+  it.each([12, 15, 24, 30, 60, 120])("accepts an offered rate: %s", (value) => {
+    expect(decodeClientSettings({ shimmerFrameRate: value }).shimmerFrameRate).toBe(value);
+  });
+
+  it.each([0, 25, 29.5])("rejects a rate the picker does not offer: %s", (value) => {
+    expect(() => decodeClientSettings({ shimmerFrameRate: value })).toThrow();
+  });
+});
+
 describe("storage cleanup settings", () => {
   it("keeps cleanup disabled for existing installations", () => {
     expect(decodeServerSettings({}).worktreeCleanup).toBeNull();

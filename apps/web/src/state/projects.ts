@@ -25,6 +25,12 @@ export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connecti
   staleTimeMs: 5_000,
   idleTtlMs: 60_000,
 });
+export const projectMathMacros = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:projects:math-macros",
+  tag: WS_METHODS.projectsMathMacros,
+  staleTimeMs: 30_000,
+  idleTtlMs: 300_000,
+});
 
 export const defaultProjectFallbackReadyAtom = Atom.family((projectKey: string | null) =>
   Atom.make((get) => {

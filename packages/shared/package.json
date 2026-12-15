@@ -763,6 +763,10 @@
     "./turnFoldReplies": {
       "types": "./src/turnFoldReplies.ts",
       "import": "./src/turnFoldReplies.ts"
+    },
+    "./latexMacros": {
+      "types": "./src/latexMacros.ts",
+      "import": "./src/latexMacros.ts"
     }
   },
   "scripts": {

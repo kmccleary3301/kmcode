@@ -24,6 +24,12 @@ import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
+import { TranscriptStyleCtx } from "./transcriptStyle";
+import {
+  deriveTimelineActivityDecisions,
+  EXCERPT_FOLD_DELAY_MS,
+  type TimelineAutoOpen,
+} from "./timelineActivityPolicy";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
 import { deriveTimelineMinimapItems } from "./timelineMinimapItems";
@@ -37,6 +43,7 @@ import {
   type RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { TranscriptStyle } from "@t3tools/contracts/settings";
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/scroll-anchor";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
@@ -176,6 +183,12 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
 
+interface ExcerptFold {
+  readonly identity: string;
+  readonly live: ReadonlySet<string>;
+  readonly settling: ReadonlySet<string>;
+}
+
 function timelineListStateFor(identity: string): {
   readonly identity: string;
   readonly rememberedPosition: RememberedTimelinePosition | undefined;
@@ -188,6 +201,7 @@ function timelineListStateFor(identity: string): {
     workGroupViewState: rememberedPosition?.disclosures?.workGroupState ?? {
       scrollPositions: new Map(),
       expandedEntries: new Set(),
+      collapsedEntries: new Set(),
     },
   };
 }
@@ -298,6 +312,8 @@ interface MessagesTimelineProps {
   footer?: ReactNode;
   /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
+  /** Preview override; regular timelines follow the client setting. */
+  transcriptStyle?: TranscriptStyle | undefined;
 
   listRef: React.RefObject<LegendListRef | null>;
   timelineEntries: ReadonlyArray<TimelineEntry>;
@@ -393,14 +409,19 @@ export function MessagesTimeline(props: MessagesTimelineProps) {
   );
   const find = useContext(ThreadFindTimelineContext);
   const findOpen = find?.findOpen ?? props.findOpen;
+  const configuredTranscriptStyle = useClientSettings((settings) => settings.transcriptStyle);
+  const transcriptStyle = props.transcriptStyle ?? configuredTranscriptStyle;
   return (
-    <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
-      <ConversationTimeline
-        {...props}
-        {...find}
-        liveFollowEnabled={!findOpen && props.liveFollowEnabled}
-      />
-    </McpServerIconsProvider>
+    <TranscriptStyleCtx value={transcriptStyle}>
+      <McpServerIconsProvider environmentId={props.activeThreadEnvironmentId}>
+        <ConversationTimeline
+          {...props}
+          {...find}
+          transcriptStyle={transcriptStyle}
+          liveFollowEnabled={!findOpen && props.liveFollowEnabled}
+        />
+      </McpServerIconsProvider>
+    </TranscriptStyleCtx>
   );
 }
 
@@ -416,6 +437,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   getShortcutContext,
   onAskAssistantTextInSideChat,
   onReplyToResponse,
+  transcriptStyle,
   isWorking,
   syncing = false,
   runlessWorkActive = false,
@@ -516,6 +538,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [expandedWorkGroupIds, setExpandedWorkGroupIds] = useState<ReadonlySet<string>>(
     () => listState.rememberedPosition?.disclosures?.workGroups ?? new Set(),
   );
+  const [collapsedWorkGroupIds, setCollapsedWorkGroupIds] = useState<ReadonlySet<string>>(
+    () => listState.rememberedPosition?.disclosures?.collapsedWorkGroups ?? new Set(),
+  );
   const [expandedAttemptIds, setExpandedAttemptIds] = useState<ReadonlySet<RunAttemptId>>(
     () => listState.rememberedPosition?.disclosures?.attempts ?? new Set(),
   );
@@ -537,6 +562,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   let paintedExpandedRunIds = expandedRunIds;
   let paintedExpandedWorkGroupIds = expandedWorkGroupIds;
   let paintedExpandedAttemptIds = expandedAttemptIds;
+  let paintedCollapsedWorkGroupIds = collapsedWorkGroupIds;
   const identityChanged = listState.identity !== listIdentityKey;
   const { rememberedPosition, workGroupViewState } = identityChanged
     ? timelineListStateFor(listIdentityKey)
@@ -557,9 +583,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
     paintedExpandedRunIds = rememberedPosition?.disclosures?.runs ?? new Set();
     paintedExpandedWorkGroupIds = rememberedPosition?.disclosures?.workGroups ?? new Set();
     paintedExpandedAttemptIds = rememberedPosition?.disclosures?.attempts ?? new Set();
+    paintedCollapsedWorkGroupIds =
+      rememberedPosition?.disclosures?.collapsedWorkGroups ?? new Set();
     setExpandedRunIds(paintedExpandedRunIds);
     setExpandedWorkGroupIds(paintedExpandedWorkGroupIds);
     setExpandedAttemptIds(paintedExpandedAttemptIds);
+    setCollapsedWorkGroupIds(paintedCollapsedWorkGroupIds);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
@@ -587,15 +616,18 @@ const ConversationTimeline = memo(function ConversationTimeline({
       return next;
     });
   };
-  const onToggleWorkGroup = (groupId: string, anchorKey: string) => {
+  const onToggleWorkGroup = (groupId: string, anchorKey: string, expanded: boolean) => {
     preserveDisclosurePosition(anchorKey, true);
     setExpandedWorkGroupIds((existing) => {
       const next = new Set(existing);
-      if (next.has(groupId)) {
-        next.delete(groupId);
-      } else {
-        next.add(groupId);
-      }
+      if (expanded) next.delete(groupId);
+      else next.add(groupId);
+      return next;
+    });
+    setCollapsedWorkGroupIds((existing) => {
+      const next = new Set(existing);
+      if (expanded) next.add(groupId);
+      else next.delete(groupId);
       return next;
     });
   };
@@ -652,6 +684,80 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
+  );
+  const liveStepsKeptOpen = useClientSettings((settings) => settings.liveStepsKeptOpen);
+  const autoOpen: TimelineAutoOpen =
+    transcriptStyle === "terminal"
+      ? "foreground"
+      : transcriptStyle === "minimal-plus" || transcriptStyle === "km"
+        ? "live-excerpts"
+        : "none";
+  const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
+  const [excerptFold, setExcerptFold] = useState<ExcerptFold>(() => ({
+    identity: listIdentityKey,
+    live: new Set(),
+    settling: new Set(),
+  }));
+  const currentExcerptFold =
+    excerptFold.identity === listIdentityKey
+      ? excerptFold
+      : { identity: listIdentityKey, live: new Set<string>(), settling: new Set<string>() };
+  if (excerptFold.identity !== listIdentityKey) setExcerptFold(currentExcerptFold);
+  const activityDecisions = deriveTimelineActivityDecisions({
+    timelineEntries,
+    autoOpen,
+    settlingExcerptIds: currentExcerptFold.settling,
+    excerptsKeptOpen,
+  });
+  const openExcerptIds = activityDecisions.autoExpandedExcerptEntryIds;
+  const liveExcerptIds = new Set<string>();
+  for (const id of openExcerptIds) {
+    if (!currentExcerptFold.settling.has(id)) liveExcerptIds.add(id);
+  }
+  let liveExcerptIdsChanged = liveExcerptIds.size !== currentExcerptFold.live.size;
+  if (!liveExcerptIdsChanged) {
+    for (const id of liveExcerptIds) {
+      if (!currentExcerptFold.live.has(id)) {
+        liveExcerptIdsChanged = true;
+        break;
+      }
+    }
+  }
+  if (liveExcerptIdsChanged) {
+    const settling = new Set(currentExcerptFold.settling);
+    for (const id of currentExcerptFold.live) {
+      if (!openExcerptIds.has(id)) settling.add(id);
+    }
+    setExcerptFold({ identity: listIdentityKey, live: liveExcerptIds, settling });
+  }
+  const excerptFoldTimersRef = useRef(new Map<string, number>());
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- schedules one fold timer per settling excerpt so it closes EXCERPT_FOLD_DELAY_MS after its step finishes
+  useEffect(() => {
+    const timers = excerptFoldTimersRef.current;
+    for (const id of currentExcerptFold.settling) {
+      const timerKey = `${listIdentityKey}\0${id}`;
+      if (timers.has(timerKey)) continue;
+      timers.set(
+        timerKey,
+        window.setTimeout(() => {
+          timers.delete(timerKey);
+          setExcerptFold((current) => {
+            if (current.identity !== listIdentityKey) return current;
+            const settling = new Set(current.settling);
+            settling.delete(id);
+            return { ...current, settling };
+          });
+        }, EXCERPT_FOLD_DELAY_MS),
+      );
+    }
+  }, [currentExcerptFold.settling, listIdentityKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending excerpt fold timers on unmount
+  useEffect(
+    () => () => {
+      for (const timer of excerptFoldTimersRef.current.values()) window.clearTimeout(timer);
+      excerptFoldTimersRef.current.clear();
+    },
+    [],
   );
   const toolCallVisibility =
     findActive && preferredToolCallVisibility === "zen" ? "hideAll" : preferredToolCallVisibility;
@@ -761,6 +867,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     expandedRunIds: visibleExpandedRunIds,
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
+    collapsedWorkGroupIds: paintedCollapsedWorkGroupIds,
+    heldOpenEntryIds: activityDecisions.heldOpenEntryIds,
+    liveChildEntryIds: activityDecisions.liveChildEntryIds,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking,
     runlessWorkActive,
@@ -1112,6 +1221,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           disclosures: {
             runs: paintedExpandedRunIds,
             workGroups: paintedExpandedWorkGroupIds,
+            collapsedWorkGroups: paintedCollapsedWorkGroupIds,
             attempts: paintedExpandedAttemptIds,
             workGroupState: workGroupViewState,
           },
@@ -1464,6 +1574,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
     threadRef: citationThreadRef,
     markdownCwd,
     resolvedTheme,
+    autoExpandedEntryIds: activityDecisions.autoExpandedEntryIds,
+    autoExpandedSubagentItemIds:
+      autoOpen === "live-excerpts" ? activityDecisions.autoExpandedSubagentItemIds : null,
     workspaceRoot,
     windowsHost,
     skills,
@@ -1860,6 +1973,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <TooltipScrollDismissArea
               ref={attachTimelineViewportElement}
               className="relative h-full min-h-0"
+              data-transcript-style={transcriptStyle}
               data-assistant-citation-viewport="true"
               data-timeline-loading={loading ? "true" : undefined}
               // Scopes the find ::highlight rules in index.css to a timeline that is searching.
@@ -2144,6 +2258,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
+      data-row-gap={row.kind === "message" && row.groupedWithNext ? "tight" : undefined}
+      data-open-group-header={isExpandedToolGroupHeader ? "true" : undefined}
+      data-subagent-group={
+        row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
+      }
     >
       {isWorkLogRow ? (
         <WorkLogBlock

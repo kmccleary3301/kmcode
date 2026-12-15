@@ -313,6 +313,14 @@ export function resolveDefaultFamilyLabel(stack: string): string | null {
       if (resolved !== null) return resolved;
       continue;
     }
+    // Canvas misses bundled faces until loaded; their @font-face entry still identifies them.
+    if (typeof document !== "undefined" && document.fonts) {
+      for (const face of document.fonts) {
+        if (face.status !== "error" && face.family.replace(/^(['"])(.*)\1$/, "$2") === family) {
+          return family;
+        }
+      }
+    }
     if (isFontFamilyAvailable(family)) return family;
   }
   return null;

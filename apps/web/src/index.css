@@ -1,6 +1,11 @@
 /* Clerk injects its component styles into the clerk layer (clerkAppearance.cssLayerName). */
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
+@import "./transcript-minimal.css";
+@import "./transcript-terminal.css";
+@import "./transcript-km.css";
+@import "./omp-pane.css";
+@import "./markdown.css";
 
 /* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
 @property --resizable-width {
@@ -641,32 +646,86 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-@keyframes live-tool-shine {
+:where(.shimmer-base) {
+  display: contents;
+}
+:where(.shimmer-clip) {
+  display: none;
+}
+
+@keyframes live-tool-shine-window {
   from {
-    background-position:
-      -4.5rem 0,
-      0 0;
+    transform: translateX(-4.5rem);
   }
   to {
-    background-position:
-      calc(100% + 4.5rem) 0,
-      0 0;
+    transform: translateX(100%);
+  }
+}
+@keyframes live-tool-shine-copy {
+  from {
+    transform: translateX(4.5rem);
+  }
+  to {
+    transform: translateX(-100%);
   }
 }
 
 @utility live-tool-shine {
   @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+    position: relative;
     color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--contrast-foreground), transparent),
-      linear-gradient(var(--contrast-secondary-label), var(--contrast-secondary-label));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-clip: text;
-    animation: live-tool-shine 2.2s steps(30) infinite;
-    animation-play-state: var(--visible-animation-state, paused);
+    isolation: isolate;
+    & > .shimmer-base[data-live] {
+      display: inherit;
+      flex: 1 1 auto;
+      flex-flow: inherit;
+      place-items: inherit;
+      place-content: inherit;
+      gap: inherit;
+      min-width: 0;
+      overflow: inherit;
+      text-overflow: inherit;
+      -webkit-text-fill-color: var(--contrast-secondary-label);
+    }
+    & > .shimmer-clip {
+      display: block;
+      position: absolute;
+      inset: 0;
+      overflow: clip;
+      pointer-events: none;
+      user-select: none;
+      z-index: -1;
+    }
+    & > .shimmer-clip > .shimmer-underlay {
+      position: absolute;
+      inset: 0;
+      -webkit-text-fill-color: var(--contrast-secondary-label);
+    }
+    & > .shimmer-clip > .shimmer-window,
+    & > .shimmer-clip .shimmer-copy {
+      position: absolute;
+      inset-block: 0;
+      animation-iteration-count: infinite;
+      animation-play-state: var(--visible-animation-state, paused);
+      will-change: var(--visible-animation-will-change, auto);
+    }
+    & > .shimmer-clip > .shimmer-window {
+      inset-inline: 0;
+      -webkit-mask-image: linear-gradient(to right, transparent, #000, transparent);
+      mask-image: linear-gradient(to right, transparent, #000, transparent);
+      mask-size: 4.5rem 100%;
+      mask-repeat: no-repeat;
+      animation-name: live-tool-shine-window;
+      animation-duration: 2.2s;
+      animation-timing-function: steps(min(30, calc(var(--shimmer-fps, 30) * 2.2)));
+    }
+    & > .shimmer-clip .shimmer-copy {
+      inset-inline: 0;
+      -webkit-text-fill-color: var(--contrast-foreground);
+      animation-name: live-tool-shine-copy;
+      animation-duration: 2.2s;
+      animation-timing-function: steps(min(30, calc(var(--shimmer-fps, 30) * 2.2)));
+    }
   }
 }
 
@@ -724,7 +783,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     transparent 100%
   );
   mask-repeat: no-repeat;
-  animation: live-activity-focus 2.2s steps(30) infinite;
+  animation: live-activity-focus 2.2s steps(calc(var(--shimmer-fps, 30) * 2.2)) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 
@@ -737,7 +796,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 @utility live-activity-focus-counter {
   width: 100%;
-  animation: live-activity-focus-counter 2.2s steps(30) infinite;
+  animation: live-activity-focus-counter 2.2s steps(calc(var(--shimmer-fps, 30) * 2.2)) infinite;
   animation-play-state: var(--visible-animation-state, paused);
   will-change: var(--visible-animation-will-change, auto);
 

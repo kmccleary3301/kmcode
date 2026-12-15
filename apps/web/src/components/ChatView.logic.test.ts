@@ -17,6 +17,7 @@ import {
   deriveThreadPendingBackgroundTasks,
   hasThreadStartCheckpoint,
   snapshotComposerSend,
+  snapshotPendingComposerModelSelectionOverride,
   resolveProactiveSubagentsOfferRevision,
 } from "./ChatView.logic";
 import {
@@ -381,6 +382,40 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
+  });
+});
+
+describe("pending composer model selection override", () => {
+  const instanceId = ProviderInstanceId.make("codex");
+  const selection = { instanceId, model: "gpt-5.4" };
+  const otherSelection = { instanceId, model: "gpt-5.3" };
+
+  it("snapshots only the active pending selection", () => {
+    const draft = {
+      activeProvider: instanceId,
+      modelSelectionByProvider: { [instanceId]: selection },
+      modelSelectionOverridePending: true,
+      modelSelectionOverrideRevision: 2,
+    };
+
+    expect(
+      snapshotPendingComposerModelSelectionOverride({
+        draft,
+        selectedModelSelection: selection,
+      }),
+    ).toEqual({ revision: 2, selection });
+    expect(
+      snapshotPendingComposerModelSelectionOverride({
+        draft,
+        selectedModelSelection: otherSelection,
+      }),
+    ).toBeNull();
+    expect(
+      snapshotPendingComposerModelSelectionOverride({
+        draft: { ...draft, modelSelectionOverridePending: false },
+        selectedModelSelection: selection,
+      }),
+    ).toBeNull();
   });
 });
 

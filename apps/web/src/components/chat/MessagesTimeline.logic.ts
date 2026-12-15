@@ -1368,7 +1368,8 @@ function deriveStandaloneTrailingWorkEntryIds(input: {
       if (
         entry.kind === "work" &&
         !timelineEntryIsCompaction(entry) &&
-        !workEntryIsFoldableTrailingActivity(entry.entry)
+        (entry.entry.nativeTerminalFallback !== undefined ||
+          !workEntryIsFoldableTrailingActivity(entry.entry))
       ) {
         standaloneIds.add(entry.id);
       }
@@ -1498,7 +1499,9 @@ function deriveTurnFolds(input: {
       }
       const isCompaction = timelineEntryIsCompaction(entry);
       const isFoldableTrailingActivity =
-        entry.kind === "work" && workEntryIsFoldableTrailingActivity(entry.entry);
+        entry.kind === "work" &&
+        entry.entry.nativeTerminalFallback === undefined &&
+        workEntryIsFoldableTrailingActivity(entry.entry);
       if (!isCompaction && index > terminalEntryIndex && !isFoldableTrailingActivity) {
         continue;
       }
@@ -2516,7 +2519,8 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.itemType === "system_notice" ||
         timelineEntry.entry.itemType === "notification" ||
         timelineEntry.entry.itemType === "todo_list" ||
-        timelineEntry.entry.questionAnswer !== undefined
+        timelineEntry.entry.questionAnswer !== undefined ||
+        timelineEntry.entry.nativeTerminalFallback !== undefined
       ) {
         nextRows.push({
           kind: "work",
@@ -2535,6 +2539,7 @@ export function deriveMessagesTimelineRows(
           if (
             !nextEntry ||
             nextEntry.kind !== "work" ||
+            nextEntry.entry.nativeTerminalFallback !== undefined ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||

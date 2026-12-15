@@ -1975,8 +1975,8 @@ export function summarizeT3ToolCalls(
               msg`${plural(
                 { count: requestedTargets.size },
                 {
-                  one: part`${{ count: deliveredTargets.size }} of ${{ count: requestedTargets.size }} thread`,
-                  other: part`${{ count: deliveredTargets.size }} of ${{ count: requestedTargets.size }} threads`,
+                  one: part`${{ delivered: deliveredTargets.size }} of ${{ count: requestedTargets.size }} thread`,
+                  other: part`${{ delivered: deliveredTargets.size }} of ${{ count: requestedTargets.size }} threads`,
                 },
               )}`,
             )

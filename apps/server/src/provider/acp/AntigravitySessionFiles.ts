@@ -386,6 +386,15 @@ function repairAntigravityConversationDbFile(dbPath: string): number {
   }
 }
 
+class AntigravitySessionDatabaseRepairError extends Schema.TaggedError<AntigravitySessionDatabaseRepairError>()(
+  "AntigravitySessionDatabaseRepairError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not repair Antigravity conversation database.";
+  }
+}
+
 export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb")(
   function* (input: {
     readonly profileDirectory: string;
@@ -405,7 +414,7 @@ export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb"
     if (hasSessionLease(input.instanceId, input.sessionId)) return 0;
     const repaired = yield* Effect.try({
       try: () => repairAntigravityConversationDbFile(dbPath),
-      catch: (cause) => new Error("Could not repair Antigravity conversation database.", { cause }),
+      catch: (cause) => new AntigravitySessionDatabaseRepairError({ cause }),
     });
     if (repaired > 0) {
       yield* Effect.logInfo("Repaired orphaned in-flight Antigravity conversation steps.", {

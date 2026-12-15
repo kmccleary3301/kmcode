@@ -247,7 +247,7 @@ it.layer(NodeServices.layer)("AntigravitySessionFiles repair", (it) => {
           .prepare("SELECT status, step_payload FROM steps WHERE idx = ?")
           .get(7);
         expect(row?.status).toBe(6);
-        expect(row?.step_payload).toEqual(Buffer.from([0x08, 0x15, 0x20, 0x06]));
+        expect(row?.step_payload).toEqual(new Uint8Array([0x08, 0x15, 0x20, 0x06]));
       } finally {
         repairedDb.close();
       }

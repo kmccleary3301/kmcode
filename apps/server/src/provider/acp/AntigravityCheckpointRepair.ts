@@ -1,13 +1,22 @@
-// oxlint-disable effecttsgo/node-builtin-import -- node:sqlite edits Antigravity's native session log.
 import * as NodeSqlite from "node:sqlite";
 
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { antigravityManagedPath, antigravityProfileRoot } from "./AntigravityProfilePaths.ts";
 
 const CHECKPOINT_STEP_TYPE = 23;
 const RUNNING_STEP_STATUS = 2;
 const NATIVE_SESSION_ID = /^[\w-]+$/;
+
+class AntigravityCheckpointRepairError extends Schema.TaggedError<AntigravityCheckpointRepairError>()(
+  "AntigravityCheckpointRepairError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not repair Antigravity checkpoint.";
+  }
+}
 
 export const removeOrphanedAntigravityCheckpoints = Effect.fn(
   "removeOrphanedAntigravityCheckpoints",
@@ -40,7 +49,7 @@ export const removeOrphanedAntigravityCheckpoints = Effect.fn(
           database.close();
         }
       },
-      catch: (cause) => new Error("Could not repair Antigravity checkpoint.", { cause }),
+      catch: (cause) => new AntigravityCheckpointRepairError({ cause }),
     });
     if (removed > 0) {
       yield* Effect.logWarning("Removed an orphaned Antigravity checkpoint before resuming.", {

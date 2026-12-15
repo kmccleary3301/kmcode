@@ -1,22 +1,35 @@
 import { ChevronRightIcon } from "lucide-react";
-import { Children, isValidElement, useState, type ReactNode } from "react";
+import { Children, isValidElement, type ReactNode } from "react";
 import type { HtmlNodeViewProps } from "@stream-mdx/react";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
+import { useChatMarkdownRendererState } from "./markdownContext";
 
-export function MarkdownDetailsPresentation({ properties, children }: HtmlNodeViewProps) {
+export function MarkdownDetailsPresentation({ properties, children, metadata }: HtmlNodeViewProps) {
   const open =
     properties.open === true ||
     properties.open === "" ||
     properties.open === "open" ||
     properties.open === "true";
-  return <MarkdownDetails open={open}>{children}</MarkdownDetails>;
+  const markdownState = useChatMarkdownRendererState();
+  // HTML node views carry no source range, and streamed HTML blocks remount as text grows;
+  // the node id is stable across those remounts.
+  const isOpen = markdownState.detailsOpenOverrides.get(metadata.id) ?? open;
+  const onOpenChange = (nextOpen: boolean) =>
+    markdownState.setDetailsOpenOverride(metadata.id, nextOpen);
+  return (
+    <MarkdownDetails open={isOpen} onOpenChange={onOpenChange}>
+      {children}
+    </MarkdownDetails>
+  );
 }
 
 function MarkdownDetails({
   children,
   open = false,
-}: Pick<React.ComponentProps<"details">, "children" | "open">) {
-  const [isOpen, setIsOpen] = useState(open);
+  onOpenChange,
+}: Pick<React.ComponentProps<"details">, "children" | "open"> & {
+  readonly onOpenChange: (open: boolean) => void;
+}) {
   const childNodes = Children.toArray(children);
   const summaryIndex = childNodes.findIndex(
     (child) =>
@@ -33,10 +46,10 @@ function MarkdownDetails({
   return (
     <div className="my-2 border-y border-border/60">
       <Collapsible
-        defaultOpen={open}
-        onOpenChange={setIsOpen}
+        open={open}
+        onOpenChange={onOpenChange}
         data-markdown-details=""
-        data-markdown-details-open={isOpen ? "true" : "false"}
+        data-markdown-details-open={open ? "true" : "false"}
       >
         <CollapsibleTrigger
           className="flex w-full items-center gap-2 py-2 text-left text-sm font-medium text-foreground data-panel-open:[&_svg]:rotate-90"

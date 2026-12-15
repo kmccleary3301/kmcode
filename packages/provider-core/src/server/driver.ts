@@ -11,6 +11,7 @@ import type {
   ProviderRuntimeModeLimit,
   ServerProvider,
   ServerProviderWorkspaceSnapshot,
+  UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
@@ -65,6 +66,8 @@ export interface ProviderInstance {
    */
   readonly workspaceRescans?: Stream.Stream<string>;
   readonly refreshModels?: () => Effect.Effect<void, ProviderDriverError>;
+  /** Quotas for the individual accounts behind a multi-account harness. */
+  readonly readUsageLimitSource?: Effect.Effect<UsageLimitSourceSnapshot | undefined>;
   readonly invalidateCaches?: Effect.Effect<void>;
   /** Stops idle processes T3 keeps running from the binary an update is about to replace. */
   readonly beforeUpdate?: Effect.Effect<void>;

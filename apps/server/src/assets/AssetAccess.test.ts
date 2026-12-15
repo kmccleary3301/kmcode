@@ -37,6 +37,8 @@ import * as T3ProjectFileLoader from "../project/T3ProjectFileLoader.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { assetFileResponse, layerAssetRoute } from "../http.ts";
 import { ASSET_ROUTE_PREFIX, issueAssetUrl, readMcpAppHtml, resolveAsset } from "./AssetAccess.ts";
+import * as ApertureRuntime from "../aperture/ApertureRuntime.ts";
+import * as ApertureWidgetStore from "../aperture/ApertureWidgetStore.ts";
 import * as NativeAppIconResolver from "./NativeAppIconResolver.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
@@ -141,7 +143,7 @@ const gitHubMediaDriver = (respond: (url: string) => Response, upstreamMillis = 
     ]),
   );
 
-const layerTest = Layer.mergeAll(
+const layerTestBase = Layer.mergeAll(
   NodeHttpPlatform.layer,
   gitHubMediaDriver(() => new Response(null, { status: 404 })),
   Layer.mock(Orchestrator.OrchestratorV2)({
@@ -166,6 +168,17 @@ const layerTest = Layer.mergeAll(
   ),
   WorkspacePreviewRevisions.layer,
 ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+const layerTest = Layer.mergeAll(
+  layerTestBase,
+  Layer.mock(ApertureRuntime.ApertureRuntime)({
+    getLatest: Effect.succeed({ version: "0".repeat(64), bytes: new Uint8Array() }),
+    getCached: () => Effect.succeed(null),
+  }),
+  Layer.mock(ApertureWidgetStore.ApertureWidgetStore)({
+    module: () => Effect.succeed(""),
+  }),
+);
 
 describe("AssetAccess", () => {
   describe("readMcpAppHtml", () => {
@@ -1958,6 +1971,83 @@ describe("AssetAccess", () => {
         expect(unchanged.headers.get("etag")).toBe(etag);
         expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
         expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+      }),
+    ),
+  );
+
+  it.effect("serves signed Aperture assets with isolated response policies", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const clock = yield* Clock.Clock;
+        const runtimeVersion = "1".repeat(64);
+        const cachedRuntimeVersion = "2".repeat(64);
+        const widgetVersion = "3".repeat(64);
+        const latestRuntimeBytes = new TextEncoder().encode("<html>latest runtime</html>");
+        const cachedRuntimeBytes = new TextEncoder().encode("<html>cached runtime</html>");
+        const widgetSource = "export default function Widget() {}";
+        const shared = yield* Layer.build(
+          Layer.mergeAll(
+            layerTestBase,
+            Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({}),
+            Layer.mock(ApertureRuntime.ApertureRuntime)({
+              getLatest: Effect.succeed({ version: runtimeVersion, bytes: latestRuntimeBytes }),
+              getCached: (version) =>
+                Effect.succeed(version === cachedRuntimeVersion ? cachedRuntimeBytes : null),
+            }),
+            Layer.mock(ApertureWidgetStore.ApertureWidgetStore)({
+              module: () => Effect.succeed(widgetSource),
+            }),
+            Layer.succeed(Clock.Clock, clock),
+          ),
+        );
+        const latestRuntime = yield* issueAssetUrl({
+          resource: { _tag: "aperture-runtime", version: runtimeVersion },
+        }).pipe(Effect.provide(shared));
+        const cachedRuntime = yield* issueAssetUrl({
+          resource: { _tag: "aperture-runtime", version: cachedRuntimeVersion },
+        }).pipe(Effect.provide(shared));
+        const widget = yield* issueAssetUrl({
+          resource: { _tag: "aperture-widget", id: "demo", version: widgetVersion },
+        }).pipe(Effect.provide(shared));
+        const { handler, dispose } = HttpRouter.toWebHandler(
+          layerAssetRoute.pipe(Layer.provideMerge(Layer.succeedContext(shared))),
+          { disableLogger: true },
+        );
+        yield* Effect.addFinalizer(() => Effect.promise(dispose));
+
+        const latestResponse = yield* Effect.promise(() =>
+          handler(new Request(`http://localhost${latestRuntime.relativeUrl}`)),
+        );
+        expect(latestResponse.status).toBe(200);
+        expect(latestResponse.headers.get("content-type")).toBe("text/html; charset=utf-8");
+        expect(latestResponse.headers.get("content-security-policy")).toContain(
+          "connect-src 'none'",
+        );
+        expect(latestResponse.headers.get("content-security-policy")).toContain(
+          "sandbox allow-scripts",
+        );
+        expect(latestResponse.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(new Uint8Array(yield* Effect.promise(() => latestResponse.arrayBuffer()))).toEqual(
+          latestRuntimeBytes,
+        );
+
+        const cachedResponse = yield* Effect.promise(() =>
+          handler(new Request(`http://localhost${cachedRuntime.relativeUrl}`)),
+        );
+        expect(new Uint8Array(yield* Effect.promise(() => cachedResponse.arrayBuffer()))).toEqual(
+          cachedRuntimeBytes,
+        );
+
+        const widgetResponse = yield* Effect.promise(() =>
+          handler(new Request(`http://localhost${widget.relativeUrl}`)),
+        );
+        expect(widgetResponse.status).toBe(200);
+        expect(widgetResponse.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+        expect(widgetResponse.headers.get("content-security-policy")).toBe(
+          "default-src 'none'; sandbox",
+        );
+        expect(widgetResponse.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(yield* Effect.promise(() => widgetResponse.text())).toBe(widgetSource);
       }),
     ),
   );

@@ -3453,3 +3453,32 @@ it.effect(
       }),
     ),
 );
+
+it.effect("reads a pull request trace through its RPC query", () =>
+  Effect.gen(function* () {
+    const reads: Array<number> = [];
+    const expected = { headSha: "abc123", spans: [] };
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsTrace]: (input: { readonly number: number }) =>
+        Effect.sync(() => {
+          reads.push(input.number);
+          return expected;
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const target = {
+      environmentId: TARGET.environmentId,
+      input: {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 7,
+      },
+    };
+    const trace = atoms.trace(target);
+    const unmount = registry.mount(trace);
+    yield* Effect.addFinalizer(() => Effect.sync(unmount));
+
+    expect(yield* AtomRegistry.getResult(registry, trace)).toEqual(expected);
+    expect(reads).toEqual([7]);
+  }),
+);

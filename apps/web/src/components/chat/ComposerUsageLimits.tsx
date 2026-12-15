@@ -137,6 +137,7 @@ function UsageLimitsBannerBody({
   readonly environmentId: EnvironmentId;
 }) {
   const messages = useMessages();
+  const gt = useGT();
   const now = Date.parse(report.createdAt);
   return (
     <ComposerBanner.Scroll>
@@ -153,6 +154,15 @@ function UsageLimitsBannerBody({
                 <span className="truncate text-xs text-muted-foreground">
                   <AccountSummary account={account} />
                 </span>
+              ) : null}
+              {!account.instanceId && account.email && !account.label.includes(account.email) ? (
+                <RedactedSensitiveText
+                  value={account.email}
+                  ariaLabel={gt`Toggle account email visibility`}
+                  revealTooltip={gt`Click to reveal email`}
+                  hideTooltip={gt`Click to hide email`}
+                  className="w-fit text-xs"
+                />
               ) : null}
               {notice ? (
                 <span className="text-xs text-muted-foreground">{notice}</span>

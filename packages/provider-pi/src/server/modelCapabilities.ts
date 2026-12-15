@@ -6,6 +6,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as Predicate from "effect/Predicate";
 import { PI_ANTHROPIC_FAST_MODE_MODELS } from "./mcpExtensionSource.ts";
+import type { PiDialect } from "./dialect.ts";
 
 // xhigh/max require per-model thinkingLevelMap opt-in; global advertising makes set_thinking_level fail.
 const PI_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -36,9 +37,10 @@ export const PI_STANDARD_SERVICE_TIER = "default";
 export function piModelCapabilities(
   model: unknown,
   defaultThinkingLevel: unknown,
+  binary: PiDialect["binary"] = "pi",
 ): ModelCapabilities {
   const optionDescriptors = [
-    thinkingDescriptor(model, defaultThinkingLevel),
+    thinkingDescriptor(model, defaultThinkingLevel, binary),
     serviceTierDescriptor(model),
   ].filter(Predicate.isNotUndefined);
   return optionDescriptors.length === 0
@@ -49,10 +51,17 @@ export function piModelCapabilities(
 function thinkingDescriptor(
   model: unknown,
   defaultThinkingLevel: unknown,
+  binary: PiDialect["binary"],
 ): ProviderOptionDescriptor | undefined {
-  const levels = supportedPiThinkingLevelsFromModel(model);
+  const levels =
+    binary === "omp"
+      ? supportedOmpThinkingLevelsFromModel(model)
+      : supportedPiThinkingLevelsFromModel(model);
   if (levels.length === 0) return undefined;
-  const defaultLevel = clampPiThinkingLevel(defaultThinkingLevel, levels);
+  const defaultLevel =
+    binary === "omp"
+      ? clampOmpThinkingLevel(defaultThinkingLevel, levels)
+      : clampPiThinkingLevel(defaultThinkingLevel, levels);
   return {
     id: "thinking",
     label: "Thinking",
@@ -119,6 +128,23 @@ function clampPiThinkingLevel(
   return availableLevels[0];
 }
 
+/**
+ * Mirrors OMP's `clampThinkingLevelForModel`: the highest supported effort at
+ * or below the request, else the lowest effort. `off` only matches itself.
+ */
+function clampOmpThinkingLevel(
+  input: unknown,
+  availableLevels: ReadonlyArray<PiThinkingLevel>,
+): PiThinkingLevel | undefined {
+  if (input === "off") return "off";
+  const requestedIndex = PI_THINKING_LEVELS.findIndex((level) => level === input);
+  if (requestedIndex === -1) return undefined;
+  const efforts = availableLevels.filter((level) => level !== "off");
+  return (
+    efforts.findLast((level) => PI_THINKING_LEVELS.indexOf(level) <= requestedIndex) ?? efforts[0]
+  );
+}
+
 function supportedPiThinkingLevelsFromModel(model: unknown): ReadonlyArray<PiThinkingLevel> {
   if (recordField(model, "reasoning") !== true) return [];
   const thinkingLevelMap = thinkingLevelMapFromModel(model);
@@ -128,6 +154,18 @@ function supportedPiThinkingLevelsFromModel(model: unknown): ReadonlyArray<PiThi
     if (level === "xhigh" || level === "max") return mapped !== undefined;
     return true;
   });
+}
+
+/**
+ * Mirrors OMP's `getSupportedThinkingLevels`: `off`, then the effort ladder in
+ * `thinking.efforts`. OMP models carry no `thinkingLevelMap`; a reasoning model
+ * without an effort ladder gets no selector.
+ */
+function supportedOmpThinkingLevelsFromModel(model: unknown): ReadonlyArray<PiThinkingLevel> {
+  if (recordField(model, "reasoning") !== true) return [];
+  const efforts = recordField(recordField(model, "thinking"), "efforts");
+  if (!Array.isArray(efforts) || efforts.length === 0) return [];
+  return PI_THINKING_LEVELS.filter((level) => level === "off" || efforts.includes(level));
 }
 
 function thinkingLevelMapFromModel(model: unknown): Record<string, unknown> | undefined {

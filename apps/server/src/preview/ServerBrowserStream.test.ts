@@ -119,6 +119,7 @@ it.effect.each([
     const frame = new Uint8Array([255, 216, 255, 217]);
     const output = yield* Queue.make<ServerBrowser.ServerBrowserViewerOutput>();
     yield* Queue.offer(output, { _tag: "viewport", width: 1280, height: 800 });
+    yield* Queue.offer(output, { _tag: "cursor", cursor: "pointer" });
     yield* Queue.offerAll(output, [
       { _tag: "frame", data: frame, ack: Effect.void },
       { _tag: "frame", data: frame, ack: Effect.void },
@@ -187,6 +188,7 @@ it.effect.each([
     expect(viewports).toEqual([
       { type: "frameCapSupported" },
       { type: "viewport", width: 1280, height: 800 },
+      { type: "cursor", cursor: "pointer" },
     ]);
     expect(inputs).toEqual(canOperate ? [...mutations, null] : []);
     expect(attachments).toEqual([

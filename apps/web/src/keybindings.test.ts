@@ -407,6 +407,26 @@ describe("cross-command precedence", () => {
 });
 
 describe("resolveChatShortcutCommand", () => {
+  it.each([
+    ["ArrowUp", "chat.scrollToTop"],
+    ["ArrowDown", "chat.scrollToBottom"],
+  ])("resolves Cmd+%s while reading chat but preserves text editing", (key, command) => {
+    const resolve = (context: Record<string, boolean>) =>
+      resolveChatShortcutCommand(
+        event({ key, metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        { platform: "MacIntel", context },
+      );
+
+    assert.strictEqual(resolve({}), command);
+    assert.strictEqual(resolve({ editableFocus: true, composerFocus: true }), command);
+    assert.isNull(resolve({ editableFocus: true, composerFocus: true, composerDraft: true }));
+    assert.isNull(resolve({ editableFocus: true }));
+    assert.isNull(resolve({ terminalFocus: true }));
+    assert.isNull(resolve({ previewFocus: true }));
+  });
+
   it("runs the active environment's script shortcut instead of the primary environment's", () => {
     const primary = compile([{ shortcut: modShortcut("r"), command: "script.setup.run" }]);
     const active = compile([{ shortcut: modShortcut("t"), command: "script.setup.run" }]);

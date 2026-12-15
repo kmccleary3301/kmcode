@@ -2008,6 +2008,16 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       },
     ),
   );
+
+  const trace = normalizePullRequestQuery(
+    createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:pull-requests:trace",
+      tag: WS_METHODS.pullRequestsTrace,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsTrace, input),
+      staleTimeMs: 15_000,
+      refreshTrigger: refRefreshTrigger,
+    }),
+  );
   const acceptEdit = (
     registry: AtomRegistry.AtomRegistry,
     environmentId: EnvironmentId,
@@ -2102,6 +2112,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     previewCard,
     checks,
     activity,
+    trace,
     threadComments: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:thread-comments",
       tag: WS_METHODS.pullRequestsThreadComments,

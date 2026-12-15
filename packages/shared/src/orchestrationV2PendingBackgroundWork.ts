@@ -418,7 +418,9 @@ function pullRequestWatchTasks(
   pullRequests: ReadonlyArray<PendingBackgroundWorkPullRequest> | undefined,
 ): Array<PendingBackgroundWorkTask> {
   return (pullRequests ?? []).flatMap((link) =>
-    link.watch === undefined || link.source === "stack-dismissed"
+    link.watch === undefined ||
+    link.source === "stack-dismissed" ||
+    (link.snapshot !== null && link.snapshot !== undefined && link.snapshot.state !== "open")
       ? []
       : [
           {
@@ -427,9 +429,8 @@ function pullRequestWatchTasks(
             taskId: pullRequestWatchTaskId(link),
             description: `Watching pull request #${link.number}`,
             kind: "monitor" as const,
-            // Once every check finished, a person moves the PR next: the watch stays on but holds
-            // nothing, unless the agent said it acts on the PR itself. A merged PR's watch holds
-            // until its read wakes the agent, so settling on merge waits.
+            // Once a pull request closes or merges, there is nothing left to watch. While an
+            // open or unsynced request is watched, it holds the thread between agent wakes.
             ...(link.watch.checksPending === false &&
             link.watch.until !== "merged" &&
             link.snapshot?.state !== "merged"

@@ -405,7 +405,7 @@ describe("ssh tunnel scripts", () => {
       );
       const netService = NetService.NetService.of({
         ...testNetService,
-        hasListenerOnHost: () => Effect.succeed(false),
+        hasListenerOnHost: () => Effect.succeed(true),
         reserveLoopbackPort: () => Effect.sync(() => nextLocalPort++),
       });
       const layer = Layer.mergeAll(
@@ -439,7 +439,8 @@ describe("ssh tunnel scripts", () => {
         unresponsive = true;
         const drop = yield* Effect.forkChild(manager.dropUnresponsiveTunnels);
         yield* Deferred.await(probeStarted);
-        yield* TestClock.adjust(Duration.seconds(2));
+        yield* TestClock.adjust(Duration.zero);
+        yield* TestClock.adjust(Duration.seconds(6));
         yield* Fiber.join(drop);
         assert.equal(kills, 1);
         assert.equal(stops, 0);

@@ -1186,6 +1186,68 @@ it.effect("caps oversized viewer stills to the viewer's negotiated bounds withou
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("sizes the first viewer still and reports the hovered page cursor", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const browser = yield* ServerBrowser.ServerBrowser;
+      const manager = yield* Manager.PreviewManager;
+      const { tabId } = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+      });
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, true),
+        width: 540,
+        height: 900,
+      });
+      const context = contexts.at(0);
+      if (context === undefined) throw new Error("The test browser context was not created.");
+      expect(context.page.setViewportSize).toHaveBeenCalledWith({ width: 540, height: 900 });
+      const session = context.sessions.at(-1);
+      if (session === undefined) throw new Error("The viewer CDP session was not created.");
+      const still = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(still)).toBe(true);
+      expect(session.send).toHaveBeenCalledWith("Page.captureScreenshot", {
+        format: "jpeg",
+        quality: 70,
+      });
+
+      const send = session.send.getMockImplementation();
+      if (send === undefined) throw new Error("The CDP session has no send implementation.");
+      session.send.mockImplementation(async (method, input) => {
+        if (
+          method === "Runtime.evaluate" &&
+          typeof input === "object" &&
+          input !== null &&
+          "expression" in input &&
+          typeof input.expression === "string" &&
+          input.expression.includes("document.elementFromPoint")
+        ) {
+          return { result: { value: "pointer" } };
+        }
+        return send(method, input);
+      });
+      yield* viewer.input({
+        type: "mouse",
+        action: "move",
+        x: 42,
+        y: 24,
+        button: "none",
+        buttons: 0,
+        clickCount: 0,
+        modifiers: 0,
+      });
+      expect(yield* Queue.takeAll(viewer.output)).toContainEqual({
+        _tag: "cursor",
+        cursor: "pointer",
+      });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect(
   "downscales sustained non-scroll high-FPS motion and restores crisp quality on settle",
   () =>

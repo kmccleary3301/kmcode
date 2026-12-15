@@ -225,3 +225,33 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
 });
+
+it("blocks queued-message editing while another composer request is active", async () => {
+  setup();
+  const queuedRunId = RunId.make("run:blocked-edit");
+  let editStarted = false;
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: queuedRunId, userMessageId: "message:blocked-edit" },
+        text: "Update this queued message",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({
+    ref,
+    editBlockedReason: "Answer the open question first.",
+    onEditQueuedRun: () => {
+      editStarted = true;
+    },
+  });
+
+  await expect.element(page.getByRole("button", { name: "Edit queued message" })).toBeDisabled();
+  expect(ref.current?.editLatest(false)).toBe(false);
+  expect(editStarted).toBe(false);
+});

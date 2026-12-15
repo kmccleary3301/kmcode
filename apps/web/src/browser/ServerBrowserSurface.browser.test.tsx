@@ -51,7 +51,7 @@ function setup() {
   }));
 }
 
-async function renderSurface(controller: PreviewStreamControl["controller"]) {
+async function renderSurface(controller: PreviewStreamControl["controller"], agentOwned = false) {
   const container = document.createElement("div");
   container.style.cssText = "width: 400px; height: 300px; display: flex;";
   await using stack = new AsyncDisposableStack();
@@ -63,6 +63,7 @@ async function renderSurface(controller: PreviewStreamControl["controller"]) {
         tabId="tab-copy"
         visible
         followSize={false}
+        agentOwned={agentOwned}
         className="flex-1"
       />,
       { container },
@@ -90,7 +91,7 @@ describe("ServerBrowserSurface CSS cursor", () => {
     if (!handlers) throw new Error("Preview stream client handlers were not installed.");
 
     await act(() => handlers.onCursor?.("text"));
-    expect(canvas.style.cursor).toBe("text");
+    expect(canvas.style.cursor).toBe("default");
 
     await act(() =>
       handlers.onControl?.({
@@ -101,6 +102,8 @@ describe("ServerBrowserSurface CSS cursor", () => {
       }),
     );
     expect(mocks.sent).toContainEqual({ type: "cursorState" });
+    await act(() => handlers.onCursor?.("text"));
+    expect(canvas.style.cursor).toBe("text");
 
     mocks.sent.length = 0;
     await userEvent.hover(canvas);
@@ -147,6 +150,35 @@ describe("ServerBrowserSurface clipboard commands", () => {
         { type: "key", action: "up", key: "c", code: "KeyC", keyCode: 67, modifiers: 2 },
       ]);
     }
+  });
+
+  describe("ServerBrowserSurface stream feedback", () => {
+    it("uses the server cursor only while the viewer controls the page", async () => {
+      setup();
+      const { screen, canvas } = await renderSurface("you");
+      await using _screen = screen;
+      const client = mocks.createClient.mock.calls.at(-1);
+      if (client === undefined) throw new Error("The preview stream client was not created.");
+
+      await act(() => client[1].onCursor?.("pointer"));
+      expect(canvas.style.cursor).toBe("pointer");
+      await act(() =>
+        client[1].onControl?.({
+          canOperate: true,
+          controller: "another-viewer",
+          generation: 2,
+          dialog: null,
+        }),
+      );
+      expect(canvas.style.cursor).toBe("default");
+    });
+
+    it("keeps the control bar available for an agent-owned tab", async () => {
+      setup();
+      const { screen } = await renderSurface("you", true);
+      await using _screen = screen;
+      expect(screen.getByRole("button", { name: "Release control" })).toBeVisible();
+    });
   });
 });
 

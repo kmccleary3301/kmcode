@@ -104,6 +104,7 @@ import {
   ProjectSearchEntriesError,
   ProjectWriteFileError,
   ProjectMutationError,
+  ProviderNativeSessionError,
   ProviderUploadFeedbackError,
   ProviderSetupError,
   RelayClientInstallFailedError,
@@ -128,6 +129,10 @@ import {
   FilesystemBrowseError,
   AssetWorkspaceContextNotFoundError,
   AssetWorkspaceContextResolutionError,
+  type ApertureConnectionError,
+  type ApertureFetchError as ApertureFetchErrorType,
+  type ApertureFetchInput,
+  type ApertureTestConnectionInput,
   SOURCE_CONTROL_MEDIA_ASSET,
   ChatAttachmentId,
   PersistChatAttachmentsError,
@@ -156,6 +161,8 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
+import * as ApertureConnection from "./aperture/ApertureConnection.ts";
+import * as ApertureEmbedBridge from "./aperture/ApertureEmbedBridge.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as McpAppRequests from "./mcpApps/McpAppRequests.ts";
@@ -228,6 +235,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as NativeSessionCoordinator from "./provider/NativeSessionCoordinator.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -1207,12 +1215,16 @@ const PROVIDER_STATUS_DEBOUNCE_MS = 200;
 
 // Middleware added later wraps middleware added earlier, so instrumentation wraps authorization.
 const ServerWsRpcGroup = WsRpcGroup.middleware(RpcInstrumentation.RpcInstrumentation);
+const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
+  WS_METHODS.apertureTestConnection,
+  WS_METHODS.apertureFetch,
+);
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
 // the group, so its type cost grows with handlers × RPCs. Near 200 methods that
 // crosses TypeScript's instantiation limit and the layer's requirements degrade to
 // `any`, so the handlers are registered as two disjoint, smaller groups.
-type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsRpcGroup>;
+type ServerWsRpc = RpcGroup.Rpcs<typeof ServerWsCoreRpcGroup>;
 const SPLIT_WS_RPC_PREFIXES = [
   "server",
   "pullRequests",
@@ -1229,7 +1241,7 @@ const isSplitWsRpc = (rpc: ServerWsRpc): rpc is SplitWsRpc =>
   SPLIT_WS_RPC_PREFIXES.some((prefix) => rpc._tag.startsWith(`${prefix}.`));
 const isOtherWsRpc = (rpc: ServerWsRpc): rpc is Exclude<ServerWsRpc, SplitWsRpc> =>
   !isSplitWsRpc(rpc);
-const serverWsRpcs = Array.from(ServerWsRpcGroup.requests.values());
+const serverWsRpcs = Array.from(ServerWsCoreRpcGroup.requests.values());
 const SplitWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isSplitWsRpc));
 const OtherWsRpcGroup = RpcGroup.make(...serverWsRpcs.filter(isOtherWsRpc));
 function toAuthAccessStreamEvent(
@@ -2186,6 +2198,7 @@ export const layerWsRpc = (
       const previewManager = yield* PreviewManager.PreviewManager;
       const portDiscovery = yield* PortScanner.PortDiscovery;
       const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
+      const nativeSessionCoordinator = yield* NativeSessionCoordinator.NativeSessionCoordinator;
       const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
       const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
       const acpRegistryRuntimeCoordinator =
@@ -2209,6 +2222,21 @@ export const layerWsRpc = (
       const peerClientPairing = yield* PeerClientPairing.PeerClientPairing;
       const threadHandoff = yield* ThreadHandoff.ThreadHandoff;
       const startup = yield* ServerRuntimeStartup.ServerRuntimeStartup;
+      const enqueueNativeSessionCommand = <A>(
+        effect: Effect.Effect<A, ProviderNativeSessionError>,
+      ) =>
+        startup.enqueueCommand(effect).pipe(
+          Effect.catchTags({
+            ServerRuntimeStartupError: () =>
+              Effect.fail(
+                new ProviderNativeSessionError({
+                  code: "native",
+                  message:
+                    "The server could not finish starting, so the session was left unchanged.",
+                }),
+              ),
+          }),
+        );
       const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
       const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
       const taskFolders = yield* TaskFolders.TaskFolders;
@@ -2733,7 +2761,7 @@ export const layerWsRpc = (
         },
       );
 
-      const handlers = ServerWsRpcGroup.of({
+      const handlers = ServerWsCoreRpcGroup.of({
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesSummaries]: (input) => issues.summaries(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
@@ -3321,6 +3349,38 @@ export const layerWsRpc = (
             workspaceSnapshotsOnDemand: false,
             deferOpenDiscovery: false,
           }),
+        [WS_METHODS.serverListNativeSessions]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.list(input)),
+          ),
+        [WS_METHODS.serverOpenNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.open(input))),
+          ),
+        [WS_METHODS.serverRenameNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.rename(input))),
+          ),
+        [WS_METHODS.serverForkNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.fork(input))),
+          ),
+        [WS_METHODS.serverStopNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.stop(input))),
+          ),
+        [WS_METHODS.serverArchiveNativeSession]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(enqueueNativeSessionCommand(nativeSessionCoordinator.archive(input))),
+          ),
+        [WS_METHODS.providerModelRoles]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.modelRoles(input)),
+          ),
+        [WS_METHODS.providerSetModelRole]: (input) =>
+          Effect.annotateCurrentSpan({ "provider.instance_id": input.providerInstanceId }).pipe(
+            Effect.andThen(nativeSessionCoordinator.setModelRole(input)),
+          ),
         [WS_METHODS.serverSearchAcpRegistry]: (input) =>
           acpRegistryCatalog
             .search(input)
@@ -3885,6 +3945,8 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.preview(input)),
         [WS_METHODS.pullRequestsChecks]: (input) =>
           withPullRequestViewer(input, pullRequests.checks(input)),
+        [WS_METHODS.pullRequestsTrace]: (input) =>
+          withPullRequestViewer(input, pullRequests.trace(input)),
         [WS_METHODS.pullRequestsActivity]: (input) =>
           withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
         [WS_METHODS.pullRequestsReviewGuide]: (input) =>
@@ -4210,6 +4272,12 @@ export const layerWsRpc = (
                   ? { projectCheckout: clone.phase === "done" ? "cloned" : "pending" }
                   : {}),
               });
+            }
+            if (
+              input.resource._tag === "aperture-runtime" ||
+              input.resource._tag === "aperture-widget"
+            ) {
+              return yield* issueAssetUrl({ resource: input.resource });
             }
             const thread = yield* threadManagement
               .getThreadRecords(input.resource.threadId, [])
@@ -4815,6 +4883,59 @@ export const layerWsRpc = (
     }),
   );
 
+const layerApertureRpc = Layer.mergeAll(
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.apertureTestConnection,
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const apertureConnection = yield* ApertureConnection.ApertureConnection;
+      const testConnection = Effect.gen(function* () {
+        const settings = yield* serverSettings.getSettings.pipe(
+          Effect.mapError((): ApertureConnectionError => ({
+            _tag: "ApertureConnectionError",
+            code: "bad_response",
+            message: "Aperture settings could not be loaded.",
+          })),
+        );
+        const viewer = yield* apertureConnection.viewer;
+        const configuredEntity = settings.aperture.defaultEntity.trim();
+        const entity = configuredEntity || viewer.memberships[0]?.entity.name;
+        const projects = entity === undefined ? [] : yield* apertureConnection.projects(entity);
+        return {
+          viewer: {
+            id: viewer.user.id,
+            ...(viewer.user.email ? { email: viewer.user.email } : {}),
+            name: viewer.user.display_name || viewer.user.username,
+          },
+          projects: projects.map((project) => ({
+            name: project.name,
+            ...(project.display_name ? { displayName: project.display_name } : {}),
+          })),
+        };
+      });
+      return (_input: ApertureTestConnectionInput) => testConnection;
+    }),
+  ),
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.apertureFetch,
+    Effect.gen(function* () {
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const apertureEmbedBridge = yield* ApertureEmbedBridge.ApertureEmbedBridge;
+      return (input: ApertureFetchInput) =>
+        Stream.unwrap(
+          threadManagement.getThreadRecords(input.threadId, []).pipe(
+            Effect.mapError((): ApertureFetchErrorType => ({
+              _tag: "ApertureFetchError",
+              code: "invalid_ref",
+              message: "Aperture reference is not available in this thread.",
+            })),
+            Effect.as(apertureEmbedBridge.fetch(input)),
+          ),
+        );
+    }),
+  ),
+);
+
 // Default socket-level Defect frames end every pending client request.
 export const WS_RPC_SERVER_OPTIONS = {
   disableTracing: true,
@@ -4913,18 +5034,21 @@ export const layer = Layer.unwrap(
           return httpEffect;
         }).pipe(
           Effect.provide(
-            layerWsRpc(
-              session,
-              clientAnalyticsProps,
-              serverBrowser,
-              reportProfiles,
-              readSettingsClient(url.value),
-              isDirectRouteRequest(request)
-                ? {
-                    maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
-                    ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
-                  }
-                : undefined,
+            Layer.mergeAll(
+              layerWsRpc(
+                session,
+                clientAnalyticsProps,
+                serverBrowser,
+                reportProfiles,
+                readSettingsClient(url.value),
+                isDirectRouteRequest(request)
+                  ? {
+                      maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,
+                      ...(isTailscalePeerRequest(request) ? { tailscalePeer: true as const } : {}),
+                    }
+                  : undefined,
+              ),
+              layerApertureRpc,
             ).pipe(
               Layer.provideMerge(RpcSerialization.layerJson),
               // Handler-context reporters see only request defects, not server-wide defects.

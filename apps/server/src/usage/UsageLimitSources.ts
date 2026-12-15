@@ -8,10 +8,11 @@ import {
   type ServerSettings,
   UsageLimitSourceConfig,
   settingsSecretLiteral,
-  type UsageLimitSourceId,
+  UsageLimitSourceId,
   type UsageLimitSourceSnapshot,
 } from "@t3tools/contracts";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { hubRoutes } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -28,6 +29,7 @@ import * as HttpClientError from "effect/http/HttpClientError";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
 import { resolveSettingsSecrets } from "../secrets/settingsSecretValue.ts";
@@ -168,11 +170,30 @@ function missingManagementKey(config: UsageLimitSourceConfig): string {
     : "Could not read the management key from its secret provider.";
 }
 
+function instanceUsageLimitSourceReads(
+  instances: ReadonlyArray<Pick<ProviderInstance, "enabled" | "readUsageLimitSource">>,
+) {
+  return instances.flatMap((instance) =>
+    instance.enabled && instance.readUsageLimitSource ? [instance.readUsageLimitSource] : [],
+  );
+}
+
+export function readUsageLimitSourceSnapshots(
+  configuredReads: ReadonlyArray<Effect.Effect<UsageLimitSourceSnapshot | undefined>>,
+  instances: ReadonlyArray<Pick<ProviderInstance, "enabled" | "readUsageLimitSource">>,
+) {
+  return Effect.all([...configuredReads, ...instanceUsageLimitSourceReads(instances)], {
+    concurrency: "unbounded",
+  }).pipe(Effect.map((snapshots) => snapshots.filter((source) => source !== undefined)));
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* makeCliproxyApi;
   const http = yield* HttpClient.HttpClient;
   const settingsService = yield* Settings.ServerSettingsService;
+  const registry = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const instanceSources = registry.listInstances.pipe(Effect.map(instanceUsageLimitSourceReads));
   const secrets = yield* SecretResolver.SecretResolver;
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
   const readManagementKey = Effect.fn("UsageLimitSources.readManagementKey")(function* (
@@ -278,12 +299,14 @@ export const make = Effect.gen(function* () {
     const entries = Object.entries(settings?.usageLimitSources ?? {}).filter(
       ([, config]) => config.enabled,
     );
-    const snapshots = yield* Effect.forEach(
-      entries,
-      ([id, config]) => readSource(id as UsageLimitSourceId, config),
-      { concurrency: "unbounded" },
+    const reads = entries.map(([id, config]) => readSource(UsageLimitSourceId.make(id), config));
+    const snapshots = yield* readUsageLimitSourceSnapshots(reads, yield* registry.listInstances);
+    yield* publish(
+      keepLastGoodReadings(
+        yield* Ref.get(stateRef),
+        snapshots.filter((source) => source !== undefined),
+      ),
     );
-    yield* publish(keepLastGoodReadings(yield* Ref.get(stateRef), snapshots));
   }).pipe(refreshLock.withPermits(1), Effect.ignoreCause({ log: true }));
 
   // Shares the refresh lock so a stale in-flight read cannot overwrite a redemption.
@@ -347,6 +370,13 @@ export const make = Effect.gen(function* () {
   ).pipe(
     Stream.changesWith((previous, next) => samePlainValue(previous, next)),
     Stream.drop(1),
+    Stream.runForEach(() => refresh),
+    Effect.forkScoped,
+  );
+  const instanceChanges = yield* registry.subscribeChanges;
+  yield* Stream.fromSubscription(instanceChanges).pipe(
+    Stream.mapEffect(() => instanceSources),
+    Stream.changes,
     Stream.runForEach(() => refresh),
     Effect.forkScoped,
   );

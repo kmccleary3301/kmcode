@@ -269,6 +269,7 @@ import {
   sourceControlHostIcon,
 } from "./CommandPaletteAddProject";
 import { useCommandPaletteThreadActions } from "./CommandPaletteThreadActions";
+import { useNativeSessionPaletteAction } from "./NativeSessionPaletteAction";
 import {
   CommandPaletteThreadQueryContext,
   useCommandPaletteThreadItems,
@@ -1217,6 +1218,10 @@ function OpenCommandPaletteDialog(props: {
     dispatchSearch({ type: "back" });
     setHighlightedItemValue(null);
   });
+  const nativeSessionAction = useNativeSessionPaletteAction({
+    pushView: pushPaletteView,
+    closePalette: () => setOpen(false),
+  });
 
   function handleQueryChange(nextQuery: string, source: EventTarget | null): void {
     browseNavigation.invalidate();
@@ -1568,6 +1573,7 @@ function OpenCommandPaletteDialog(props: {
   };
 
   const actionItems: Array<CommandPaletteActionItem | CommandPaletteSubmenuItem> = [];
+  if (nativeSessionAction) actionItems.push(nativeSessionAction);
 
   if (projects.length > 0) {
     const activeProjectTitle =

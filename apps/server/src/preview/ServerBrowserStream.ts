@@ -50,6 +50,12 @@ const intValue = (raw: unknown, fallback: number, max: number) => {
 
 const intParam = (params: URLSearchParams, name: string, fallback: number, max: number) =>
   intValue(params.get(name), fallback, max);
+const optionalIntParam = (params: URLSearchParams, name: string, min: number, max: number) => {
+  const raw = params.get(name);
+  if (raw === null) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) && value >= min ? Math.min(Math.round(value), max) : undefined;
+};
 
 type Frame = Extract<ServerBrowser.ServerBrowserViewerOutput, { readonly _tag: "frame" }>;
 
@@ -112,6 +118,8 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
   if (threadId.length === 0 || tabId.length === 0) {
     return HttpServerResponse.text("Not Found", { status: 404 });
   }
+  const initialWidth = optionalIntParam(params, "width", 100, 3840);
+  const initialHeight = optionalIntParam(params, "height", 100, 2160);
   const sessions = yield* SessionStore.SessionStore;
   const stream = Effect.scoped(
     Effect.gen(function* () {
@@ -122,6 +130,9 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
           canOperate,
           maxWidth: intParam(params, "maxWidth", 1280, MAX_FRAME_WIDTH),
           maxHeight: intParam(params, "maxHeight", 800, MAX_FRAME_HEIGHT),
+          ...(initialWidth !== undefined && initialHeight !== undefined
+            ? { width: initialWidth, height: initialHeight }
+            : {}),
           quality: intParam(params, "quality", DEFAULT_QUALITY, 100),
           ...(paused ? { paused: true } : {}),
         })
@@ -235,13 +246,13 @@ const makeHandler = Effect.fnUntraced(function* (browser: ServerBrowser.ServerBr
             case "control":
             case "clipboard":
             case "download":
+            case "cursor":
             case "fileChooser":
             case "fileChooserClosed":
             case "selectMenu":
             case "selectMenuClosed":
             case "popup":
             case "pointer":
-            case "cursor":
             case "probe": {
               const { _tag: type, ...data } = output;
               return write(JSON.stringify({ type, ...data }));

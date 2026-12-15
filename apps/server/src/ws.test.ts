@@ -2457,19 +2457,22 @@ it.effect("access changes made while the snapshot loads reach the client after i
       );
     const revokedElsewhere = AuthSessionId.make("revoked-elsewhere");
     const responses = yield* Queue.unbounded<AuthAccessStreamEvent>();
-    const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
-      ...WS_RPC_SERVER_OPTIONS,
-      onFromServer: (response) =>
-        response._tag === "Chunk"
-          ? Effect.forEach(
-              response.values,
-              (event) => Queue.offer(responses, event as AuthAccessStreamEvent),
-              {
-                discard: true,
-              },
-            )
-          : Effect.void,
-    }).pipe(
+    const server = yield* RpcServer.makeNoSerialization(
+      pickWsRpcs([WS_METHODS.subscribeAuthAccess]),
+      {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: (response) =>
+          response._tag === "Chunk"
+            ? Effect.forEach(
+                response.values,
+                (event) => Queue.offer(responses, event as AuthAccessStreamEvent),
+                {
+                  discard: true,
+                },
+              )
+            : Effect.void,
+      },
+    ).pipe(
       Effect.provide(
         makeTestWsRpcLayer("current", yield* ServerBrowser.ServerBrowser).pipe(
           Layer.merge(RpcAuthorization.layer([AuthAccessReadScope])),
@@ -3230,11 +3233,14 @@ it.effect(
             }),
           ),
         );
-        const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
-          ...WS_RPC_SERVER_OPTIONS,
-          onFromServer: (response) =>
-            response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
-        }).pipe(
+        const server = yield* RpcServer.makeNoSerialization(
+          pickWsRpcs([WS_METHODS.vcsCreateWorktree, WS_METHODS.vcsRemoveWorktree]),
+          {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
+          },
+        ).pipe(
           Effect.provide(
             makeTestWsRpcLayer("worktree-test", browser, scopes).pipe(
               Layer.provide(services),
@@ -3301,11 +3307,14 @@ it.effect(
             }),
           ),
         );
-        const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
-          ...WS_RPC_SERVER_OPTIONS,
-          onFromServer: (response) =>
-            response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
-        }).pipe(
+        const server = yield* RpcServer.makeNoSerialization(
+          pickWsRpcs([WS_METHODS.workspaceApproveLayoutCommands]),
+          {
+            ...WS_RPC_SERVER_OPTIONS,
+            onFromServer: (response) =>
+              response._tag === "Exit" ? Queue.offer(exits, response.exit._tag) : Effect.void,
+          },
+        ).pipe(
           Effect.provide(
             makeTestWsRpcLayer("layout-test", browser, scopes).pipe(
               Layer.provide(services),
@@ -3367,11 +3376,14 @@ it.effect("a git action that fails partway still refreshes the repository status
         }),
       ),
     );
-    const server = yield* RpcServer.makeNoSerialization(WsRpcGroup, {
-      ...WS_RPC_SERVER_OPTIONS,
-      onFromServer: (response) =>
-        response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
-    }).pipe(
+    const server = yield* RpcServer.makeNoSerialization(
+      pickWsRpcs([WS_METHODS.gitRunStackedAction]),
+      {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: (response) =>
+          response._tag === "Exit" ? Queue.offer(exits, response.exit) : Effect.void,
+      },
+    ).pipe(
       Effect.provide(
         makeTestWsRpcLayer("git-test", yield* ServerBrowser.ServerBrowser, [
           AuthSourceControlWriteScope,
@@ -6148,7 +6160,7 @@ it.effect(
                   projection: fullProjection,
                   historyCursor: null,
                   hasMoreHistory: false,
-                  latestLocalTurnOrdinal: null,
+                  hasOlderTimelineRows: false,
                 };
               }),
           }),

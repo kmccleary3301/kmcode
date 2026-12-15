@@ -320,6 +320,15 @@
       }
     },
     {
+      "name": "rehype-katex",
+      "version": "7.0.1",
+      "sourceUrl": "https://github.com/remarkjs/remark-math/blob/main/license",
+      "generatedNotice": {
+        "licenseId": "MIT",
+        "copyrights": ["Copyright (c) Junyoung Choi <fluke8259@gmail.com>"]
+      }
+    },
+    {
       "name": "@bufbuild/protobuf",
       "version": "1.10.0",
       "generatedNotices": [

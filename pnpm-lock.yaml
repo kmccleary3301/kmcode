@@ -323,7 +323,6 @@ overrides:
   micromark-core-commonmark: 2.0.3
   micromark-extension-gfm-footnote: 2.1.0
   mdast-util-to-hast: 13.2.1
-  '@lezer/markdown': 1.6.4
   alchemy: 2.0.0-beta.85
   expo-audio: 58.0.12
   expo-network: 58.0.5
@@ -428,8 +427,6 @@ patchedDependencies:
   '@react-native-menu/menu@2.0.0': 931b0e1b5b2ec7329f194d1fa4f4096ac4a92576b5b2f9e6b69d86ac6a8d69e3
   '@react-native/normalize-colors@0.88.1': 0c038b393348a4a113ca2e152d982c76f09f0cf5e46b19383c6232032b1e0928
   '@react-navigation/native-stack@7.21.0': 990d575444c4af2ce8218b3b7a8280fe244c03abbdb32b822a2e862f791dbf42
-  '@stream-mdx/core@1.1.0': 0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724
-  '@stream-mdx/worker@1.1.0': 41ba449e4eba89c142ea852db6829543f5fcd0fb9a6133990185308f4196c2ed
   '@vitest/browser@5.1.2': 92f36cbf5b1f90691fa696db358eaaf7be96c34fb051b218348437998005cf36
   '@zip.js/zip.js@2.25.0': 62b608aaa02ac3c9e1307c4980f1544b74574da22b26fbca9c29ef8724a6911d
   alchemy@2.0.0-beta.85: 07cc8c7e14b3b9af143ddd40a059f117c27e55139fbf20bd5dde2eb30509cedd
@@ -1115,6 +1112,9 @@ importers:
       '@muse-code/sdk':
         specifier: 1.4.6
         version: 1.4.6(patch_hash=e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9)(@types/node@24.12.4)
+      '@noble/hashes':
+        specifier: 'catalog:'
+        version: 1.8.0
       '@t3tools/issue-tracker-jira':
         specifier: workspace:*
         version: link:../../packages/issue-tracker-jira
@@ -1369,8 +1369,8 @@ importers:
         specifier: 3.9.0
         version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@lezer/markdown':
-        specifier: 1.6.4
-        version: 1.6.4
+        specifier: ^1.6.4
+        version: 1.8.3
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -1387,20 +1387,20 @@ importers:
         specifier: file:deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz
         version: file:apps/web/deps/pierre-words-0.2.2-t3.4-7c04b7f1.tgz(@pierre/highlights@0.5.1)(react@19.3.0)
       '@stream-mdx/core':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)
+        specifier: 1.2.0
+        version: 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
       '@stream-mdx/mermaid':
         specifier: 1.0.0
         version: 1.0.0(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@stream-mdx/plugins':
-        specifier: 1.1.0
-        version: 1.1.0(react@19.3.0)
+        specifier: 1.1.1
+        version: 1.1.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
       '@stream-mdx/react':
-        specifier: 1.1.0
-        version: 1.1.0(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
+        specifier: 1.2.0
+        version: 1.2.0(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)
       '@stream-mdx/worker':
-        specifier: 1.1.0
-        version: 1.1.0(patch_hash=41ba449e4eba89c142ea852db6829543f5fcd0fb9a6133990185308f4196c2ed)(react@19.3.0)(supports-color@8.1.1)
+        specifier: 1.2.0
+        version: 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -5440,8 +5440,8 @@ packages:
   '@lezer/lr@1.4.13':
     resolution: {integrity: sha512-Ez6qF9rXdnR/7hTcA6kHq1uTcPV+17hyUFjiHBVYNi0a81TgbkC0SwiNvxcuUMkvX7phuhTHo+QAXh9L2kjGdg==}
 
-  '@lezer/markdown@1.6.4':
-    resolution: {integrity: sha512-N0SxazMj4k65DBfaf1azqtMZd6u7MqluP84/NZnB/io8Td9aleFmAhz9hcbvSfsxT5tdYlJ5qgv5aMJGY4zEtA==}
+  '@lezer/markdown@1.8.3':
+    resolution: {integrity: sha512-rI5BN6IpWmigtUPwvWvFck8/nptMhyYshEKCnyponMu8B+lBlt1d9rMbwHm4ejS+wd1fwd6P7hgAWZirfZ1lYg==}
 
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
@@ -7744,8 +7744,11 @@ packages:
   '@statsig/js-client@3.31.0':
     resolution: {integrity: sha512-LFa5E0LjT6sTfZv3sNGoyRLSZ1078+agdgOA+Vm1ecjG+KbSOfBLTW7hMwimrJ29slRwbYDzbtKaPJo/R37N2g==}
 
-  '@stream-mdx/core@1.1.0':
-    resolution: {integrity: sha512-cFX4Cve7wNnUNph8WAcT2Sl+7GAKGikG0y2/U3DOw/9918UtwEHM6rwC/xrkX6dizalC50Zf7XgGLvwz46nQ5Q==}
+  '@stream-mdx/core@1.2.0':
+    resolution: {integrity: sha512-/RCbZ/XEfEgIn7+QjFF4k5wxoRlSl73mpDEPlKDNUREP/ckIq6SppAjSWYTBzfc8VX5kTbtRLVTPgUn7wbaV9w==}
+    peerDependencies:
+      '@lezer/common': ^1.2.3
+      '@lezer/markdown': ^1.6.1
 
   '@stream-mdx/mermaid@1.0.0':
     resolution: {integrity: sha512-JSTOonWyTPp7/1NWcL4/1oHsak3W1kzbAlH5ydxHqJHS5avXKEErbjvWbaZMpkvdoCuF4zit1I3w5x1nx3DQiw==}
@@ -7753,20 +7756,21 @@ packages:
       react: '>=18.2.0'
       react-dom: '>=18.2.0'
 
-  '@stream-mdx/plugins@1.1.0':
-    resolution: {integrity: sha512-p1tuxn1ap1Stb4wuhG8e+q3U2TYaqmdeMY6ToW3YT9aJqqjIP1HeIGrQEPJTdPlvKu7zesNZ1rYdSdbzfJvlfw==}
+  '@stream-mdx/plugins@1.1.1':
+    resolution: {integrity: sha512-qe02nb/pRpAthQrHTI4UX6tJlElD//1qfWDcRtrMUtqHZlbJoszrSO+G2dfvwUZk0HeGcjPLAwUd5iSrhdiNLA==}
     peerDependencies:
       react: '>=18.2.0'
     peerDependenciesMeta:
       react:
         optional: true
 
-  '@stream-mdx/protocol@1.0.1':
-    resolution: {integrity: sha512-vcMB1bv/Y8SbGjiGh2EYrudyd6Zonn/NhHecNHxIxj5PopU1WO/drf0fyw/deLFUXU50kMo5tYkgOIfMuOvS0w==}
+  '@stream-mdx/protocol@1.0.2':
+    resolution: {integrity: sha512-+rvSTaGcseW6b6RqWwfI9yFpY/2cJ/1wYycDYEGMsZEG+n2eBmnXKvOnWqMJr3Zm+yLT9AeRTQ+AjWsc2oI3hA==}
 
-  '@stream-mdx/react@1.1.0':
-    resolution: {integrity: sha512-faUaZV4NyzWjbFxWLyW76IkUhC90OSXvLK7bUlEe669B+0RXrZRvZOJN41TaqyjKvw+mNB98Y9k1XqAzX2IYvA==}
+  '@stream-mdx/react@1.2.0':
+    resolution: {integrity: sha512-aclnoTG170a147tKo441CVe+SqTc4D59AuIpuGuCzRQnEH4NwK27GH0J8uh/wSg9rCmIYpzrueeUOXsn2K7mpQ==}
     peerDependencies:
+      '@lezer/lr': ^1.4.2
       katex: ^0.16.0
       react: '>=18.2.0'
       react-dom: '>=18.2.0'
@@ -7774,8 +7778,11 @@ packages:
       katex:
         optional: true
 
-  '@stream-mdx/worker@1.1.0':
-    resolution: {integrity: sha512-tJwsN+JVGMQchNZ4G3LkdGRKOnb6CsBFIh5xjCsqgdQd9sFYXjlbR5znG+TSDzS2eHw0eWNsBh7GKSJ4AgpqqA==}
+  '@stream-mdx/worker@1.2.0':
+    resolution: {integrity: sha512-Eh1RUGvfHp1ZS6Cu12n24PQ6lMiPlLOoG2toJ7LEhOUUinsm2StrBHSP2OWf6T4x5EB+KvSqa/sfCQuttL4/sQ==}
+    peerDependencies:
+      '@lezer/common': ^1.2.3
+      '@lezer/markdown': ^1.6.1
 
   '@stripe/stripe-js@5.6.0':
     resolution: {integrity: sha512-w8CEY73X/7tw2KKlL3iOk679V9bWseE4GzNz3zlaYxcTjmcmWOathRb0emgo/QQ3eoNzmq68+2Y2gxluAv3xGw==}
@@ -18015,7 +18022,7 @@ snapshots:
     dependencies:
       '@lezer/common': 1.5.7
 
-  '@lezer/markdown@1.6.4':
+  '@lezer/markdown@1.8.3':
     dependencies:
       '@lezer/common': 1.5.7
       '@lezer/highlight': 1.2.5
@@ -19605,10 +19612,10 @@ snapshots:
     dependencies:
       '@statsig/client-core': 3.31.0
 
-  '@stream-mdx/core@1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)':
+  '@stream-mdx/core@1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
     dependencies:
       '@lezer/common': 1.5.7
-      '@lezer/markdown': 1.6.4
+      '@lezer/markdown': 1.8.3
       dompurify: 3.4.17
       entities: 6.0.1
       rehype-parse: 9.0.1
@@ -19622,38 +19629,46 @@ snapshots:
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
 
-  '@stream-mdx/plugins@1.1.0(react@19.3.0)':
+  '@stream-mdx/plugins@1.1.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)':
     dependencies:
-      '@stream-mdx/core': 1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)
+      '@stream-mdx/core': 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
     optionalDependencies:
       react: 19.3.0
+    transitivePeerDependencies:
+      - '@lezer/common'
+      - '@lezer/markdown'
 
-  '@stream-mdx/protocol@1.0.1':
+  '@stream-mdx/protocol@1.0.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
     dependencies:
-      '@stream-mdx/core': 1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)
+      '@stream-mdx/core': 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+    transitivePeerDependencies:
+      - '@lezer/common'
+      - '@lezer/markdown'
 
-  '@stream-mdx/react@1.1.0(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
+  '@stream-mdx/react@1.2.0(@lezer/common@1.5.7)(@lezer/lr@1.4.13)(@lezer/markdown@1.8.3)(katex@0.16.47)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)(supports-color@8.1.1)':
     dependencies:
-      '@stream-mdx/core': 1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)
-      '@stream-mdx/protocol': 1.0.1
-      '@stream-mdx/worker': 1.1.0(patch_hash=41ba449e4eba89c142ea852db6829543f5fcd0fb9a6133990185308f4196c2ed)(react@19.3.0)(supports-color@8.1.1)
+      '@lezer/lr': 1.4.13
+      '@stream-mdx/core': 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/protocol': 1.0.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/worker': 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)
       react: 19.3.0
       react-dom: 19.3.0(react@19.3.0)
     optionalDependencies:
       katex: 0.16.47
     transitivePeerDependencies:
+      - '@lezer/common'
+      - '@lezer/markdown'
       - supports-color
 
-  '@stream-mdx/worker@1.1.0(patch_hash=41ba449e4eba89c142ea852db6829543f5fcd0fb9a6133990185308f4196c2ed)(react@19.3.0)(supports-color@8.1.1)':
+  '@stream-mdx/worker@1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)(supports-color@8.1.1)':
     dependencies:
       '@lezer/common': 1.5.7
-      '@lezer/lr': 1.4.13
-      '@lezer/markdown': 1.6.4
+      '@lezer/markdown': 1.8.3
       '@mdx-js/mdx': 3.1.1(supports-color@8.1.1)
       '@shikijs/engine-javascript': 1.29.2
       '@shikijs/engine-oniguruma': 1.29.2
-      '@stream-mdx/core': 1.1.0(patch_hash=0fa7d928237c6e2b1623cbb02659cb15426fa9421b352547d8c4124afc682724)
-      '@stream-mdx/plugins': 1.1.0(react@19.3.0)
+      '@stream-mdx/core': 1.2.0(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/plugins': 1.1.1(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react@19.3.0)
       character-entities: 2.0.2
       rehype-katex: 7.0.1
       rehype-slug: 6.0.0

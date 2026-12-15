@@ -72,6 +72,8 @@ import {
   type OpenMediaFile,
 } from "./MediaFile.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
+import * as ApertureRuntime from "../aperture/ApertureRuntime.ts";
+import * as ApertureWidgetStore from "../aperture/ApertureWidgetStore.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 export const ASSET_ROUTE_PREFIX = "/api/assets";
@@ -82,6 +84,8 @@ const HTML_ATTACHMENT_TOKEN_BUCKET_MS = 30 * 60 * 1000;
 const PROJECT_FAVICON_VERSION_PREFIX = "v";
 const PROJECT_FAVICON_ICNS_MIN_SIZE = 96;
 const INLINE_VIDEO_MIME_TYPE_PATTERN = /^video\/[\w!#$&^.+-]+$/i;
+const ASSET_TEXT_ENCODER = new TextEncoder();
+
 // Use server-assigned attachment extensions, never client MIME types.
 const INLINE_PREVIEW_MIME_TYPES: Record<string, string> = {
   svg: "image/svg+xml",
@@ -210,6 +214,19 @@ const AssetClaimsSchema = Schema.Union([
     repository: Schema.optionalKey(Schema.String),
     expiresAt: Schema.Number,
   }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("aperture-widget"),
+    widgetId: Schema.String,
+    widgetVersion: Schema.String,
+    expiresAt: Schema.Number,
+  }),
+  Schema.Struct({
+    version: Schema.Literal(1),
+    kind: Schema.Literal("aperture-runtime"),
+    runtimeVersion: Schema.String,
+    expiresAt: Schema.Number,
+  }),
 ]);
 type AssetClaims = typeof AssetClaimsSchema.Type;
 
@@ -239,6 +256,17 @@ export type ResolvedAsset =
       readonly cwd: string;
       readonly repository?: string;
       readonly expiresAt: number;
+    }
+  | {
+      readonly kind: "aperture-runtime";
+      readonly version: string;
+      readonly bytes: Uint8Array;
+    }
+  | {
+      readonly kind: "aperture-widget";
+      readonly id: string;
+      readonly version: string;
+      readonly bytes: Uint8Array;
     };
 
 function decodeClaims(encodedPayload: string): AssetClaims | null {
@@ -984,6 +1012,27 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
       fileName = media.fileName;
       break;
     }
+    case "aperture-widget": {
+      claims = {
+        version: 1,
+        kind: "aperture-widget",
+        widgetId: input.resource.id,
+        widgetVersion: input.resource.version,
+        expiresAt,
+      };
+      fileName = `${input.resource.id}.${input.resource.version}.txt`;
+      break;
+    }
+    case "aperture-runtime": {
+      claims = {
+        version: 1,
+        kind: "aperture-runtime",
+        runtimeVersion: input.resource.version,
+        expiresAt,
+      };
+      fileName = "runtime.html";
+      break;
+    }
   }
 
   if (claims.kind === "project-favicon" || claims.kind === "project-favicon-external") {
@@ -1109,6 +1158,39 @@ export const resolveAsset = Effect.fn("AssetAccess.resolveAsset")(function* (
     return { ...media, kind: "source-control-media" } satisfies ResolvedAsset;
   }
 
+  if (claims.kind === "aperture-widget") {
+    const widgetStore = yield* ApertureWidgetStore.ApertureWidgetStore;
+    const source = yield* widgetStore
+      .module({ id: claims.widgetId, version: claims.widgetVersion })
+      .pipe(Effect.option);
+    return Option.isSome(source)
+      ? ({
+          kind: "aperture-widget",
+          id: claims.widgetId,
+          version: claims.widgetVersion,
+          bytes: ASSET_TEXT_ENCODER.encode(source.value),
+        } satisfies ResolvedAsset)
+      : null;
+  }
+  if (claims.kind === "aperture-runtime") {
+    const runtime = yield* ApertureRuntime.ApertureRuntime;
+    const cached = yield* runtime.getCached(claims.runtimeVersion);
+    if (cached !== null) {
+      return {
+        kind: "aperture-runtime",
+        version: claims.runtimeVersion,
+        bytes: cached,
+      } satisfies ResolvedAsset;
+    }
+    const latest = yield* runtime.getLatest.pipe(Effect.option);
+    return Option.isSome(latest) && latest.value.version === claims.runtimeVersion
+      ? ({
+          kind: "aperture-runtime",
+          version: latest.value.version,
+          bytes: latest.value.bytes,
+        } satisfies ResolvedAsset)
+      : null;
+  }
   if (claims.kind === "tool-output-image") {
     const image = yield* readToolOutputImage(claims).pipe(
       Effect.tapError((cause) =>

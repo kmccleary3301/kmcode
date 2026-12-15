@@ -1,0 +1,513 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { EnvironmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import type { ApertureEmbedTokenIssueInput } from "@t3tools/shared/apertureEmbed";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import { describe, expect, it } from "@effect/vitest";
+
+import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
+import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
+import * as AperturePreview from "../../../aperture/AperturePreview.ts";
+import * as ApertureRuntime from "../../../aperture/ApertureRuntime.ts";
+import * as ApertureWidgetStore from "../../../aperture/ApertureWidgetStore.ts";
+import * as ServerSettings from "../../../serverSettings.ts";
+import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as McpToolAccess from "../../McpToolAccess.ts";
+import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
+import * as ApertureHandlers from "./handlers.ts";
+import {
+  ApertureFigureRenderTool,
+  ApertureGuideTool,
+  ApertureQueryTool,
+  ApertureStatusTool,
+  ApertureToolkit,
+  ApertureWidgetDeleteTool,
+  ApertureWidgetListTool,
+  ApertureWidgetPreviewTool,
+  ApertureWidgetPreviewToolkit,
+  ApertureWidgetPushTool,
+} from "./tools.ts";
+
+const threadId = ThreadId.make("thread-aperture");
+const widgetIdPrefix = "km-thread-a-";
+const widgetId = `${widgetIdPrefix}demo-widget`;
+const foreignWidgetId = "km-other-t-demo-widget";
+const runtimeVersion = "a".repeat(64);
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeQueryBody = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ kind: Schema.String, as_of: Schema.optional(Schema.Number) }),
+  ),
+);
+const decodeQueryResult = Schema.decodeUnknownEffect(ApertureQueryTool.successSchema);
+const decodeFigureRenderResult = Schema.decodeUnknownEffect(ApertureFigureRenderTool.successSchema);
+const decodeStatusResult = Schema.decodeUnknownEffect(ApertureStatusTool.successSchema);
+const decodeWidgetListResult = Schema.decodeUnknownEffect(ApertureWidgetListTool.successSchema);
+const decodeWidgetDeleteResult = Schema.decodeUnknownEffect(ApertureWidgetDeleteTool.successSchema);
+const decodeGuideResult = Schema.decodeUnknownEffect(ApertureGuideTool.successSchema);
+const decodeWidgetPushResult = Schema.decodeUnknownEffect(ApertureWidgetPushTool.successSchema);
+const decodeWidgetPreviewResult = Schema.decodeUnknownEffect(
+  ApertureWidgetPreviewTool.successSchema,
+);
+
+const apertureSettings = (enabled: boolean) => ({
+  aperture: {
+    enabled,
+    webUrl: "http://aperture.test",
+    defaultEntity: "admin",
+    defaultProject: "demo",
+  },
+});
+
+const historyResponse = {
+  kind: "history",
+  series: [
+    {
+      run: "run-1",
+      key: "train/loss",
+      step: [0, 10, 20],
+      y: [3.1, 2.2, 1.9],
+      y_min: [2.9, 2.0, 1.4],
+      y_max: [4.2, 2.4, 2.0],
+      x_last: [9, 19, 29],
+      y_last: [2.8, 2.1, 1.7],
+      count: [10, 10, 10],
+    },
+  ],
+};
+
+const makeHarness = (fixture: {
+  readonly enabled?: boolean;
+  readonly embedErrors?: AperturePreview.AperturePreviewResult["embedErrors"];
+  readonly dataStatus?: AperturePreview.AperturePreviewResult["dataStatus"];
+  readonly pushDiagnostics?: ReadonlyArray<ApertureWidgetStore.ApertureWidgetDiagnostic>;
+}) =>
+  Effect.gen(function* () {
+    const requests = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureRequestInput>>([]);
+    const issued = yield* Ref.make<ReadonlyArray<ApertureEmbedTokenIssueInput>>([]);
+    const widgetCalls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const previewCalls = yield* Ref.make(0);
+    const dependencies = Layer.mergeAll(
+      liveThreadsLayer,
+      Layer.succeed(McpInvocationContext.McpInvocationContext, {
+        environmentId: EnvironmentId.make("environment:aperture"),
+        requestNamespace: "provider:aperture",
+        thread: {
+          threadId,
+          providerSessionId: "provider:aperture",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
+        issuedAt: 0,
+      }),
+      ServerSettings.layerTest(apertureSettings(fixture.enabled ?? true)),
+      Layer.succeed(ApertureConnection.ApertureConnection, {
+        viewer: Effect.succeed({
+          user: { id: "viewer-1", username: "viewer" },
+          memberships: [],
+        }),
+        projects: () => Effect.succeed([]),
+        health: Effect.succeed(true),
+        ready: Effect.succeed(true),
+        request: (input) =>
+          Ref.update(requests, (all) => [...all, input]).pipe(
+            Effect.as(
+              HttpClientResponse.fromWeb(
+                HttpClientRequest.post(input.path),
+                new Response(encodeJson(historyResponse), { status: 200 }),
+              ),
+            ),
+          ),
+      } satisfies ApertureConnection.ApertureConnection["Service"]),
+      Layer.succeed(ApertureRuntime.ApertureRuntime, {
+        getLatest: Effect.succeed({ version: runtimeVersion, bytes: new Uint8Array() }),
+        getCached: () => Effect.succeed(null),
+      } satisfies ApertureRuntime.ApertureRuntime["Service"]),
+      Layer.succeed(AperturePreview.AperturePreview, {
+        preview: (input) =>
+          Ref.update(previewCalls, (count) => count + 1).pipe(
+            Effect.as({
+              png: new Uint8Array([137, 80, 78, 71]),
+              width: input.width,
+              contentHeight: 312.4,
+              capturedHeight: 313,
+              consoleMessages: [],
+              embedErrors: fixture.embedErrors ?? [],
+              failedRequests: [],
+              dataStatus: fixture.dataStatus ?? "unknown",
+              runtimeVersion,
+            }),
+          ),
+      } satisfies AperturePreview.AperturePreview["Service"]),
+      Layer.succeed(ApertureEmbedToken.ApertureEmbedToken, {
+        issue: (input) =>
+          Ref.update(issued, (all) => [...all, input]).pipe(Effect.as("signed-embed-token")),
+        verify: () => Effect.succeedNone,
+      } satisfies ApertureEmbedToken.ApertureEmbedToken["Service"]),
+      Layer.succeed(ApertureWidgetStore.ApertureWidgetStore, {
+        push: (input) =>
+          Ref.update(widgetCalls, (all) => [...all, `push:${input.id}`]).pipe(
+            Effect.as({
+              id: input.id,
+              version: fixture.pushDiagnostics === undefined ? "c".repeat(64) : null,
+              diagnostics: fixture.pushDiagnostics ?? [],
+            }),
+          ),
+        module: ({ id }) =>
+          Ref.update(widgetCalls, (all) => [...all, `module:${id}`]).pipe(
+            Effect.as("export default function Widget() {}"),
+          ),
+        list: ({ prefix }) =>
+          Ref.update(widgetCalls, (all) => [...all, `list:${prefix}`]).pipe(
+            Effect.as([
+              {
+                id: `${prefix}demo-widget`,
+                version: "d".repeat(64),
+                updatedAt: "2026-11-04T00:00:00.000Z",
+              },
+            ]),
+          ),
+        delete: ({ id }) => Ref.update(widgetCalls, (all) => [...all, `delete:${id}`]),
+      } satisfies ApertureWidgetStore.ApertureWidgetStore["Service"]),
+      NodeServices.layer,
+    );
+    const layer = Layer.mergeAll(
+      McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerStandard),
+      McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerFigurePreview),
+      McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerWidgetPreview),
+    ).pipe(Layer.provideMerge(dependencies));
+    return { layer, requests, issued, widgetCalls, previewCalls };
+  });
+
+describe("Aperture MCP tools", () => {
+  it.effect("pins history to the asOf it reports, and renders with that same asOf", () =>
+    makeHarness({}).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const queried = yield* toolkit
+            .handle("aperture_query", {
+              operation: "history",
+              runIds: ["run-1"],
+              keys: ["train/loss"],
+            })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const query = yield* decodeQueryResult(queried.at(-1)?.result);
+          const { asOf } = query;
+          expect(query.history).toEqual([
+            {
+              runId: "run-1",
+              key: "train/loss",
+              min: 1.4,
+              max: 4.2,
+              last: 1.7,
+              count: 30,
+              lastStep: 29,
+            },
+          ]);
+          const [request] = yield* Ref.get(harness.requests);
+          expect(decodeQueryBody(request?.body)).toMatchObject({
+            kind: "history",
+            as_of: Date.parse(asOf) / 1000,
+          });
+
+          const rendered = yield* toolkit
+            .handle("aperture_figure_render", {
+              spec: { kind: "line", runs: ["run-1"], key: "train/loss" },
+              title: "Loss",
+              height: 300,
+              asOf,
+            })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const render = yield* decodeFigureRenderResult(rendered.at(-1)?.result);
+          expect(render.apertureEmbed).toMatchObject({
+            kind: "figure",
+            entity: "admin",
+            project: "demo",
+            mode: "pinned",
+            asOf,
+            height: 313,
+            runtime: { version: runtimeVersion },
+            embedToken: "signed-embed-token",
+          });
+          expect(yield* Ref.get(harness.issued)).toMatchObject([
+            { threadId, entity: "admin", project: "demo", asOf },
+          ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("reports a thread-scoped widget prefix and lists/deletes only that namespace", () =>
+    makeHarness({}).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const statusResults = yield* toolkit
+            .handle("aperture_status", {})
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const status = yield* decodeStatusResult(statusResults.at(-1)?.result);
+          expect(status.widgetIdPrefix).toBe(widgetIdPrefix);
+
+          const listedResults = yield* toolkit
+            .handle("aperture_widget_list", {})
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const listed = yield* decodeWidgetListResult(listedResults.at(-1)?.result);
+          expect(listed).toEqual({
+            widgetIdPrefix,
+            widgets: [
+              {
+                id: widgetId,
+                version: "d".repeat(64),
+                updatedAt: "2026-11-04T00:00:00.000Z",
+              },
+            ],
+          });
+
+          const deletedResults = yield* toolkit
+            .handle("aperture_widget_delete", { id: widgetId })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const deleted = yield* decodeWidgetDeleteResult(deletedResults.at(-1)?.result);
+          expect(deleted).toEqual({ id: widgetId, deleted: true });
+          expect(yield* Ref.get(harness.widgetCalls)).toEqual([
+            `list:${widgetIdPrefix}`,
+            `delete:${widgetId}`,
+          ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect(
+    "returns the guide with this thread's widget id prefix filled in, defaulting to the overview",
+    () =>
+      makeHarness({}).pipe(
+        Effect.flatMap((harness) =>
+          Effect.gen(function* () {
+            const toolkit = yield* ApertureToolkit;
+            const overviewResults = yield* toolkit
+              .handle("aperture_guide", {})
+              .pipe(Stream.unwrap, Stream.runCollect);
+            const overview = yield* decodeGuideResult(overviewResults.at(-1)?.result);
+            expect(overview.topic).toBe("overview");
+            expect(overview.topics).toEqual(["overview", "widgets", "figures", "examples"]);
+
+            const widgetsResults = yield* toolkit
+              .handle("aperture_guide", { topic: "widgets" })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            const widgets = yield* decodeGuideResult(widgetsResults.at(-1)?.result);
+            expect(widgets.text).toContain(`id: "${widgetIdPrefix}my-widget"`);
+            expect(widgets.text).not.toContain("PREFIX");
+          }).pipe(Effect.provide(harness.layer)),
+        ),
+      ),
+  );
+
+  it.effect("returns original diagnostics, formatted locations, and source lines", () =>
+    makeHarness({
+      pushDiagnostics: [
+        {
+          file: "widget.tsx",
+          line: 2,
+          column: 4,
+          severity: "error",
+          text: "Unexpected token",
+        },
+        {
+          file: "widget.tsx",
+          line: 1,
+          column: 1,
+          severity: "warning",
+          text: "Unused value",
+          lineText: " upstream line text ",
+        },
+      ],
+    }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const pushedResults = yield* toolkit
+            .handle("aperture_widget_push", {
+              id: widgetId,
+              source: "first line\r\n  source line  \r\nthird line",
+            })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const pushed = yield* decodeWidgetPushResult(pushedResults.at(-1)?.result);
+          expect(pushed.diagnostics).toEqual([
+            {
+              file: "widget.tsx",
+              line: 2,
+              column: 4,
+              severity: "error",
+              text: "Unexpected token",
+              lineText: "  source line  ",
+              formatted: "widget.tsx:2:4: error: Unexpected token",
+            },
+            {
+              file: "widget.tsx",
+              line: 1,
+              column: 1,
+              severity: "warning",
+              text: "Unused value",
+              lineText: " upstream line text ",
+              formatted: "widget.tsx:1:1: warning: Unused value",
+            },
+          ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect(
+    "reports preview data status and rejects foreign-thread widget ids before side effects",
+    () =>
+      makeHarness({ dataStatus: "empty" }).pipe(
+        Effect.flatMap((harness) =>
+          Effect.gen(function* () {
+            const toolkit = yield* ApertureToolkit;
+            const previewToolkit = yield* ApertureWidgetPreviewToolkit;
+            const previewResults = yield* previewToolkit
+              .handle("aperture_widget_preview", {
+                id: widgetId,
+                version: "a".repeat(64),
+              })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            const preview = yield* decodeWidgetPreviewResult(previewResults.at(-1)?.result);
+            expect(preview.dataStatus).toBe("empty");
+
+            const foreignPush = yield* toolkit
+              .handle("aperture_widget_push", { id: foreignWidgetId, source: "source" })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            expect(foreignPush.at(-1)).toMatchObject({
+              isFailure: true,
+              result: { code: "invalid_request" },
+            });
+
+            const foreignPreview = yield* previewToolkit
+              .handle("aperture_widget_preview", {
+                id: foreignWidgetId,
+                version: "a".repeat(64),
+              })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            expect(foreignPreview.at(-1)).toMatchObject({
+              isFailure: true,
+              result: { code: "invalid_request" },
+            });
+
+            const foreignRender = yield* toolkit
+              .handle("aperture_widget_render", {
+                id: foreignWidgetId,
+                version: "a".repeat(64),
+                title: "Foreign",
+                height: 300,
+              })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            expect(foreignRender.at(-1)).toMatchObject({
+              isFailure: true,
+              result: { code: "invalid_request" },
+            });
+
+            const foreignDelete = yield* toolkit
+              .handle("aperture_widget_delete", { id: foreignWidgetId })
+              .pipe(Stream.unwrap, Stream.runCollect);
+            expect(foreignDelete.at(-1)).toMatchObject({
+              isFailure: true,
+              result: { code: "invalid_request" },
+            });
+
+            expect(yield* Ref.get(harness.widgetCalls)).toEqual([]);
+            expect(yield* Ref.get(harness.previewCalls)).toBe(1);
+            expect(yield* Ref.get(harness.issued)).toEqual([]);
+          }).pipe(Effect.provide(harness.layer)),
+        ),
+      ),
+  );
+
+  it.effect("refuses to render a figure the runtime rejects, and issues no embed token", () =>
+    makeHarness({
+      embedErrors: [{ code: "spec_invalid", message: "Unknown figure kind." }],
+    }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const rendered = yield* toolkit
+            .handle("aperture_figure_render", { spec: { kind: "pie" }, title: "Pie", height: 300 })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(rendered.at(-1)).toMatchObject({
+            isFailure: true,
+            result: { code: "invalid_request", message: expect.stringContaining("spec_invalid") },
+          });
+          expect(yield* Ref.get(harness.issued)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("refuses an asOf later than the server clock", () =>
+    makeHarness({}).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const rendered = yield* toolkit
+            .handle("aperture_figure_render", {
+              spec: { kind: "line" },
+              title: "Loss",
+              height: 300,
+              asOf: "2999-01-01T00:00:00.000Z",
+            })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(rendered.at(-1)).toMatchObject({
+            isFailure: true,
+            result: { code: "invalid_request" },
+          });
+          expect(yield* Ref.get(harness.issued)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("refuses queries while Aperture is disabled, without contacting it", () =>
+    makeHarness({ enabled: false }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const queried = yield* toolkit
+            .handle("aperture_query", { operation: "runs" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(queried.at(-1)).toMatchObject({
+            isFailure: true,
+            result: { code: "capability_denied" },
+          });
+          expect(yield* Ref.get(harness.requests)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("rejects a render height outside the transcript bounds before running", () =>
+    makeHarness({}).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const rendered = yield* toolkit
+            .handle("aperture_figure_render", {
+              spec: { kind: "line" },
+              title: "Loss",
+              height: 40,
+            })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(rendered.at(-1)).toMatchObject({
+            isFailure: true,
+            result: { reason: { _tag: "ToolParameterValidationError" } },
+          });
+          expect(yield* Ref.get(harness.issued)).toEqual([]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+});

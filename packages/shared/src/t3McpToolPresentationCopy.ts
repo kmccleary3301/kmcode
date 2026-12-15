@@ -122,6 +122,13 @@ const DISPLAY_NAMES: ReadonlyMap<string, string> = new Map([
   ["Send attachments", msg("Send attachments")],
   ["Preview an HTML page", msg("Preview an HTML page")],
   ["Render an HTML page", msg("Render an HTML page")],
+  ["Check Aperture's connection", msg("Check Aperture's connection")],
+  ["Query Aperture data", msg("Query Aperture data")],
+  ["Preview an Aperture figure", msg("Preview an Aperture figure")],
+  ["Render an Aperture figure", msg("Render an Aperture figure")],
+  ["Publish an Aperture widget", msg("Publish an Aperture widget")],
+  ["Preview an Aperture widget", msg("Preview an Aperture widget")],
+  ["Render an Aperture widget", msg("Render an Aperture widget")],
   ["Send a message", msg("Send a message")],
 ]);
 

@@ -8761,11 +8761,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         dispatchMode = { type: "queue_after_active" };
       }
     }
+    // Auto admission may resolve a queued wake to a steer or immediate start.
+    const automaticallyAdmittedQueuedMessage =
+      command.dispatchMode.type === "queue_after_active" && command.deliveryIntent === "auto";
     if (
       command.notification !== undefined &&
       (command.createdBy !== "agent" ||
         (command.creationSource !== "server" && command.creationSource !== "provider") ||
         (dispatchMode.type !== "queue_after_active" &&
+          !automaticallyAdmittedQueuedMessage &&
           !(
             command.restartContinuationOfRunId !== undefined &&
             dispatchMode.type === "start_immediately"
@@ -8783,7 +8787,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         command.createdBy !== "agent" ||
         command.creationSource !== "server" ||
-        dispatchMode.type !== "queue_after_active"
+        (dispatchMode.type !== "queue_after_active" && !automaticallyAdmittedQueuedMessage)
       ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,

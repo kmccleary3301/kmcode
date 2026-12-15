@@ -1581,10 +1581,37 @@ describe("MessagesTimeline citations", () => {
     const lastAnswer = screen.container.querySelector<HTMLElement>(
       '[data-timeline-row-id="entry-select-assistant-15"]',
     )!;
-    const answerBox = lastAnswer.getBoundingClientRect();
+    // KM assistant rows end with metadata, so start selection in rendered answer text.
+    const answerTextPoint = () => {
+      if (lastAnswer.querySelector("[data-markdown-pending], [data-markdown-error]")) return null;
+      const answerText = lastAnswer.querySelector<HTMLElement>('[data-thread-find-text="true"]');
+      if (!answerText) return null;
+      const range = viewport.ownerDocument.createRange();
+      range.selectNodeContents(answerText);
+      const viewportBox = viewport.getBoundingClientRect();
+      const textRects = range.getClientRects();
+      for (let index = textRects.length - 1; index >= 0; index -= 1) {
+        const rect = textRects.item(index);
+        if (!rect) continue;
+        const left = Math.max(rect.left, viewportBox.left);
+        const right = Math.min(rect.right, viewportBox.right);
+        const top = Math.max(rect.top, viewportBox.top);
+        const bottom = Math.min(rect.bottom, viewportBox.bottom);
+        if (right <= left || bottom <= top) continue;
+        return {
+          x: Math.round(left + Math.min(2, (right - left) / 2)),
+          y: Math.round(top + (bottom - top) / 2),
+        };
+      }
+      return null;
+    };
+    await vi.waitFor(() => {
+      expect(answerTextPoint()).not.toBeNull();
+    });
+    const start = answerTextPoint();
+    if (!start) throw new Error("Expected a rendered answer text rect inside the timeline");
+    const { x, y: startY } = start;
     const box = viewport.getBoundingClientRect();
-    const x = Math.round(answerBox.left + 60);
-    const startY = Math.round(Math.min(answerBox.bottom, box.bottom) - 30);
     const mouse = (
       type: "mousePressed" | "mouseMoved" | "mouseReleased",
       y: number,

@@ -620,12 +620,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
   environmentId: OrchestratorMcpEnvironmentTarget,
   threadId: ThreadId,
   message: OrchestratorMcpPrompt,
-  mode: Schema.optional(
-    Schema.Literals(["auto", "queue", "steer", "restart"]).annotate({
-      description:
-        "For an agent sending from another thread, `queue` behaves like `auto`: steer a running turn when supported, otherwise queue behind active work or start if idle.",
-    }),
-  ),
+  mode: Schema.optional(Schema.Literals(["auto", "queue", "steer", "restart"])),
   freshContext: Schema.optional(
     Schema.Boolean.annotate({
       description:

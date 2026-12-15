@@ -974,13 +974,10 @@ const make = Effect.gen(function* () {
     const startsNewTurn = input.freshContext === true || input.outputSchema !== undefined;
     const mode =
       startsNewTurn && (input.mode === "steer" || input.mode === "restart") ? "queue" : input.mode;
-    const agentQueueAsAuto =
-      !startsNewTurn && mode === "queue" && input.senderThreadId !== undefined;
-    const autoDelivery = mode === "auto" || agentQueueAsAuto;
-    const explicitQueue = mode === "queue" && !agentQueueAsAuto;
-    const target = explicitQueue
-      ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
-      : yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
+    const target =
+      mode === "queue"
+        ? { ...(yield* getProjectThreadRecords(input, [])), runs: [], providerTurns: [] }
+        : yield* getProjectThreadRecords(input, ["runs", "providerTurns"]);
     if (target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
@@ -994,7 +991,7 @@ const make = Effect.gen(function* () {
         problem: schemaProblem,
       });
     }
-    const steerableRun = explicitQueue ? undefined : latestSteerableRun(target);
+    const steerableRun = mode === "queue" ? undefined : latestSteerableRun(target);
     const explicitSteer = mode === "steer" || mode === "restart";
     const missingSteeringTarget = explicitSteer && steerableRun === undefined;
     // A command receipt outlives its target turn. Dispatch validates and replays it.
@@ -1009,7 +1006,7 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (!startsNewTurn && (explicitSteer || autoDelivery) && steerableRun !== undefined) {
+    if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
       dispatchMode = {
         type: mode === "restart" ? "restart_active" : "steer_active",
         targetRunId: steerableRun.id,
@@ -1017,7 +1014,7 @@ const make = Effect.gen(function* () {
     } else {
       dispatchMode = {
         type:
-          explicitQueue || (startsNewTurn && steerableRun !== undefined)
+          mode === "queue" || (startsNewTurn && steerableRun !== undefined)
             ? "queue_after_active"
             : "start_immediately",
       };
@@ -1057,8 +1054,8 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       dispatchMode,
-      ...(autoDelivery ? { deliveryIntent: "auto" } : {}),
-      ...(explicitQueue ? { explicitQueue: true as const } : {}),
+      ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
+      ...(mode === "queue" ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });

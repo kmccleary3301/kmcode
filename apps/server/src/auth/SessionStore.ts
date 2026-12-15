@@ -10,6 +10,7 @@ import {
   RuntimeMode,
   type ServerAuthSessionMethod,
 } from "@t3tools/contracts";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -19,6 +20,7 @@ import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 
@@ -559,6 +561,7 @@ const make = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
   const serverConfig = yield* ServerConfig.ServerConfig;
   const serverEnvironment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const scope = yield* Scope.Scope;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
   const authSessions = yield* AuthSessions.AuthSessionRepository;
   const signer = yield* PayloadSigner.fromSecret(
@@ -569,6 +572,76 @@ const make = Effect.gen(function* () {
   // Newest session per DPoP key. A live socket moves to it at expiry, so a
   // client that renews its short-lived token keeps its socket.
   const latestSessionByProofKey = new Map<string, AuthSessionId>();
+  const LAST_CONNECTED_PERSIST_INTERVAL_MS = 30_000;
+  const lastConnectedAtBySession = new Map<AuthSessionId, DateTime.Utc>();
+  const lastPersistedConnectedAtMs = new Map<AuthSessionId, number>();
+  const pendingLastConnectedAtPersists = new Set<AuthSessionId>();
+  const resolveLastConnectedAt = (
+    sessionId: AuthSessionId,
+    stored: DateTime.Utc | null,
+  ): DateTime.Utc | null => {
+    const cached = lastConnectedAtBySession.get(sessionId);
+    if (cached === undefined) return stored;
+    if (stored === null) return cached;
+    return cached.epochMilliseconds >= stored.epochMilliseconds ? cached : stored;
+  };
+  const forgetSessionCaches = (sessionId: AuthSessionId) => {
+    lastConnectedAtBySession.delete(sessionId);
+    lastPersistedConnectedAtMs.delete(sessionId);
+    pendingLastConnectedAtPersists.delete(sessionId);
+  };
+  const persistLatestLastConnectedAt = (sessionId: AuthSessionId): Effect.Effect<void> =>
+    Effect.suspend(() => {
+      const latest = lastConnectedAtBySession.get(sessionId);
+      if (latest === undefined) {
+        pendingLastConnectedAtPersists.delete(sessionId);
+        return Effect.void;
+      }
+      const latestMs = latest.epochMilliseconds;
+      const persistedMs = lastPersistedConnectedAtMs.get(sessionId);
+      if (persistedMs !== undefined && latestMs <= persistedMs) {
+        pendingLastConnectedAtPersists.delete(sessionId);
+        return Effect.void;
+      }
+      lastPersistedConnectedAtMs.set(sessionId, latestMs);
+      return authSessions.setLastConnectedAt({ sessionId, lastConnectedAt: latest }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to persist session lastConnectedAt.").pipe(
+            Effect.annotateLogs({ sessionId, cause }),
+          ),
+        ),
+        Effect.andThen(
+          Effect.suspend(() => {
+            const newest = lastConnectedAtBySession.get(sessionId);
+            const newestPersistedMs = lastPersistedConnectedAtMs.get(sessionId);
+            if (
+              newest !== undefined &&
+              newestPersistedMs !== undefined &&
+              newest.epochMilliseconds > newestPersistedMs
+            ) {
+              return persistLatestLastConnectedAt(sessionId);
+            }
+            pendingLastConnectedAtPersists.delete(sessionId);
+            return Effect.void;
+          }),
+        ),
+      );
+    });
+  const scheduleLastConnectedAtPersist = (sessionId: AuthSessionId, delayMs: number) => {
+    if (pendingLastConnectedAtPersists.has(sessionId)) return Effect.void;
+    pendingLastConnectedAtPersists.add(sessionId);
+    return Effect.sleep(Duration.millis(delayMs)).pipe(
+      Effect.andThen(persistLatestLastConnectedAt(sessionId)),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to persist session lastConnectedAt.").pipe(
+          Effect.annotateLogs({ sessionId, cause }),
+          Effect.andThen(Effect.sync(() => pendingLastConnectedAtPersists.delete(sessionId))),
+        ),
+      ),
+      Effect.forkIn(scope),
+      Effect.asVoid,
+    );
+  };
   const cookieInput = {
     mode: serverConfig.mode,
     port: serverConfig.port,
@@ -620,7 +693,7 @@ const make = Effect.gen(function* () {
   const loadActiveSession = Effect.fn("SessionStore.loadActiveSession")(function* (
     sessionId: AuthSessionId,
   ) {
-    const row = yield* authSessions.getById({ sessionId });
+    const row = yield* NodeSqliteClient.readOnly(authSessions.getById({ sessionId }));
     if (Option.isNone(row) || row.value.revokedAt !== null) {
       return Option.none<AuthClientSession>();
     }
@@ -640,7 +713,7 @@ const make = Effect.gen(function* () {
         client: toClientMetadata(row.value.client),
         issuedAt: row.value.issuedAt,
         expiresAt: row.value.expiresAt,
-        lastConnectedAt: row.value.lastConnectedAt,
+        lastConnectedAt: resolveLastConnectedAt(row.value.sessionId, row.value.lastConnectedAt),
         connected,
       }),
     );
@@ -656,12 +729,17 @@ const make = Effect.gen(function* () {
       Effect.flatMap((wasDisconnected) =>
         wasDisconnected
           ? DateTime.now.pipe(
-              Effect.flatMap((lastConnectedAt) =>
-                authSessions.setLastConnectedAt({
-                  sessionId,
-                  lastConnectedAt,
-                }),
-              ),
+              Effect.flatMap((lastConnectedAt) => {
+                lastConnectedAtBySession.set(sessionId, lastConnectedAt);
+                const previousPersistedMs = lastPersistedConnectedAtMs.get(sessionId);
+                const nowMs = lastConnectedAt.epochMilliseconds;
+                const delayMs =
+                  previousPersistedMs === undefined ||
+                  nowMs - previousPersistedMs >= LAST_CONNECTED_PERSIST_INTERVAL_MS
+                    ? 0
+                    : LAST_CONNECTED_PERSIST_INTERVAL_MS - (nowMs - previousPersistedMs);
+                return scheduleLastConnectedAtPersist(sessionId, delayMs);
+              }),
             )
           : Effect.void,
       ),
@@ -943,7 +1021,7 @@ const make = Effect.gen(function* () {
         onlyIfExpiresBy: DateTime.subtract(expiresAt, { milliseconds: Duration.toMillis(step) }),
       });
       if (!extended) {
-        const row = yield* authSessions.getById({ sessionId });
+        const row = yield* NodeSqliteClient.readOnly(authSessions.getById({ sessionId }));
         return Option.filter(
           Option.map(row, (current) => current.expiresAt),
           (current) =>
@@ -1156,10 +1234,12 @@ const make = Effect.gen(function* () {
     function* () {
       const now = yield* DateTime.now;
       const connectedSessions = yield* Ref.get(connectedSessionsRef);
-      const rows = yield* authSessions.listActive({
-        now,
-        connectedSessionIds: Array.from(connectedSessions.keys()),
-      });
+      const rows = yield* NodeSqliteClient.readOnly(
+        authSessions.listActive({
+          now,
+          connectedSessionIds: Array.from(connectedSessions.keys()),
+        }),
+      );
 
       return rows.map((row) =>
         toAuthClientSession({
@@ -1170,7 +1250,7 @@ const make = Effect.gen(function* () {
           client: toClientMetadata(row.client),
           issuedAt: row.issuedAt,
           expiresAt: row.expiresAt,
-          lastConnectedAt: row.lastConnectedAt,
+          lastConnectedAt: resolveLastConnectedAt(row.sessionId, row.lastConnectedAt),
           connected: connectedSessions.has(row.sessionId),
         }),
       );
@@ -1188,6 +1268,7 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError((cause) => new SessionRevocationError({ sessionId, cause })));
       if (revoked) {
+        forgetSessionCaches(sessionId);
         yield* Ref.update(connectedSessionsRef, (current) => {
           const next = new Map(current);
           next.delete(sessionId);
@@ -1211,6 +1292,7 @@ const make = Effect.gen(function* () {
     const revokedSessionIds = yield* authSessions
       .revokeByProofKey({ proofKeyThumbprint, revokedAt })
       .pipe(Effect.mapError((cause) => new ProofKeySessionsError({ operation: "revoke", cause })));
+    for (const revokedSessionId of revokedSessionIds) forgetSessionCaches(revokedSessionId);
     yield* Ref.update(connectedSessionsRef, (current) => {
       const next = new Map(current);
       for (const revokedSessionId of revokedSessionIds) next.delete(revokedSessionId);
@@ -1235,6 +1317,7 @@ const make = Effect.gen(function* () {
         ),
       );
     if (revokedSessionIds.length > 0) {
+      for (const revokedSessionId of revokedSessionIds) forgetSessionCaches(revokedSessionId);
       yield* Ref.update(connectedSessionsRef, (current) => {
         const next = new Map(current);
         for (const revokedSessionId of revokedSessionIds) {

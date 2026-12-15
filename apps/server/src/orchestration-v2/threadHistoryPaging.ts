@@ -859,6 +859,7 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
   readonly prefix?: ThreadHistoryPrefix | undefined;
   readonly deferredTurn?: boolean | undefined;
   readonly deferredSubagents?: boolean | undefined;
+  readonly olderRowsBeforeItems?: boolean | undefined;
 }): SelectTimelinePageResult<Row> {
   const policy: ThreadHistoryPagePolicy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const rowCost = input.rowEncodedBytes ?? projectedRowEncodedBytes;
@@ -914,7 +915,8 @@ function selectOlderTimelinePage<Row extends HistoryRow>(input: {
           row.sourceThreadId === oldest.sourceThreadId && row.sourceItemId === oldest.sourceItemId,
       )
     : -1;
-  const hasMoreHistory = oldestIndex > 0;
+  const hasMoreHistory =
+    oldestIndex > 0 || (oldestIndex === 0 && input.olderRowsBeforeItems === true);
   const hasHumanSteer =
     hasMoreHistory &&
     userTurns === 0 &&
@@ -959,6 +961,7 @@ export function selectRecentTimelineWindow(input: {
   readonly prefix?: ThreadHistoryPrefix | undefined;
   readonly deferredTurn?: boolean | undefined;
   readonly deferredSubagents?: boolean | undefined;
+  readonly olderRowsBeforeItems?: boolean | undefined;
 }): SelectTimelinePageResult {
   return selectOlderTimelinePage({
     items: input.items,
@@ -970,6 +973,9 @@ export function selectRecentTimelineWindow(input: {
     ...(input.deferredTurn === true
       ? { deferredTurn: true, deferredSubagents: input.deferredSubagents }
       : {}),
+    ...(input.olderRowsBeforeItems === undefined
+      ? {}
+      : { olderRowsBeforeItems: input.olderRowsBeforeItems }),
   });
 }
 
@@ -1357,6 +1363,7 @@ export function buildBoundedThreadProjection(input: {
   readonly pruneOffWindowMessages?: boolean | undefined;
   /** Leads the window when the window has no user turn of its own. */
   readonly detachedPrompt?: DetachedPrompt | undefined;
+  readonly hasOlderTimelineRows?: boolean | undefined;
 }): BoundedProjectionResult {
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
@@ -1427,6 +1434,7 @@ export function buildBoundedThreadProjection(input: {
       snapshotSequence: input.snapshotSequence,
       policy: { ...windowPolicy, maxEncodedBytes },
       rowEncodedBytes,
+      olderRowsBeforeItems: input.hasOlderTimelineRows === true,
     });
   const withPrompt = selectRecent(windowPolicy.maxEncodedBytes);
   // The selector always admits the newest row; when that row alone leaves no room, the prompt

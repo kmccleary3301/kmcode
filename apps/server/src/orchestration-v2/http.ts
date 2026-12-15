@@ -296,6 +296,7 @@ export const layer = HttpApiBuilder.group(
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
             snapshotSequence: snapshot.snapshotSequence,
+            hasOlderTimelineRows: snapshot.hasOlderTimelineRows,
             pruneOffWindowMessages,
             detachedPrompt: snapshot.detachedPrompt,
           });

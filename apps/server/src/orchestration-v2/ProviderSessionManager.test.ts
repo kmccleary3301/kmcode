@@ -5,16 +5,19 @@ import { assert, it } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  NodeId,
   type ModelSelection,
   type OrchestrationV2AppThread,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
+  type OrchestrationV2ThreadLiveItem,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   type ProviderSessionId,
   ThreadId,
+  TurnItemId,
   ServerSettingsError,
   type ThreadToolOverrides,
   type McpServerProjectOverrides,
@@ -69,6 +72,7 @@ import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ThreadLiveOverlay from "./ThreadLiveOverlay.ts";
 import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
@@ -820,6 +824,7 @@ function layerTest(input: {
     ),
   ).pipe(
     Layer.provideMerge(ThreadViewers.layer),
+    Layer.provideMerge(ThreadLiveOverlay.layer),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 }
@@ -1086,6 +1091,58 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
         }),
       ),
     );
+  }),
+);
+
+it.effect("ProviderSessionManagerV2 routes live subagent events to the thread overlay", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const overlay = yield* ThreadLiveOverlay.ThreadLiveOverlay;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-session-manager-live-subagent");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+      });
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* overlay.view(threadId);
+
+      const turnItemId = TurnItemId.make("turn-item-live-subagent");
+      const subagentId = NodeId.make("subagent-live-output");
+      const event = {
+        type: "subagent_live.updated",
+        driver: CODEX_DRIVER,
+        threadId,
+        turnItemId,
+        subagentId,
+        liveContent: { kind: "assistant", text: "Live child output" },
+      } satisfies ProviderAdapter.ProviderAdapterEvent;
+      const expectedItem = {
+        kind: "subagent-live",
+        turnItemId,
+        subagentId,
+        liveContent: event.liveContent,
+      } satisfies OrchestrationV2ThreadLiveItem;
+      const consumer = yield* overlay
+        .items(threadId)
+        .pipe(Stream.runHead, Effect.forkScoped({ startImmediately: true }));
+      const events = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+      if (events === undefined) {
+        throw new Error("The provider session event queue was not registered.");
+      }
+      yield* Queue.offer(events, event);
+      const received = yield* Fiber.join(consumer);
+      assert.deepEqual(Option.getOrNull(received), expectedItem);
+    });
+
+    yield* effect.pipe(Effect.provide(layerTest({ state })));
   }),
 );
 

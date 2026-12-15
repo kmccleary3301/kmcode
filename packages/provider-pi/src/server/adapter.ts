@@ -7,6 +7,7 @@ import { readToolOutputImage } from "@t3tools/shared/toolOutput";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import * as Predicate from "effect/Predicate";
 import {
+  ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH,
   isDelegatedAppThread,
   ProviderDriverKind,
   type ChatAttachment,
@@ -21,6 +22,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentLiveContent,
   type OrchestrationV2TurnItem,
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
@@ -266,6 +268,77 @@ function piUpdateBlock(event: unknown, update: unknown, contentIndex: number): u
   return Array.isArray(content) ? content[contentIndex] : undefined;
 }
 
+function piSubagentLiveContent(event: unknown): OrchestrationV2SubagentLiveContent | undefined {
+  const type = recordString(event, "type");
+  let kind: OrchestrationV2SubagentLiveContent["kind"];
+  let text: string | undefined;
+  if (type === "message_update") {
+    const update = recordField(event, "assistantMessageEvent");
+    const updateType = recordString(update, "type") ?? "";
+    const contentIndex = recordNumber(update, "contentIndex");
+    const part =
+      contentIndex === undefined ? undefined : piUpdateBlock(event, update, contentIndex);
+    if (updateType.startsWith("thinking_")) {
+      kind = isOmpNarration(part) ? "assistant" : "reasoning";
+      text = recordString(part, "thinking") ?? recordString(update, "content");
+    } else if (updateType.startsWith("text_")) {
+      kind = "assistant";
+      text = recordString(part, "text");
+    } else if (updateType.startsWith("toolcall_")) {
+      kind = "tool";
+      text = piToolPreviewText(recordString(part, "name"), recordField(part, "arguments"));
+    } else {
+      return undefined;
+    }
+  } else if (type === "message_end") {
+    const message = recordField(event, "message");
+    const content = recordField(message, "content");
+    if (recordString(message, "role") !== "assistant" || !Array.isArray(content)) {
+      return undefined;
+    }
+    const part = content.at(-1);
+    if (recordField(part, "type") === "thinking") {
+      kind = isOmpNarration(part) ? "assistant" : "reasoning";
+      text = recordString(part, "thinking");
+    } else if (recordField(part, "type") === "text") {
+      kind = "assistant";
+      text = recordString(part, "text");
+    } else {
+      return undefined;
+    }
+  } else if (
+    type === "tool_execution_start" ||
+    type === "tool_execution_update" ||
+    type === "tool_execution_end"
+  ) {
+    kind = "tool";
+    const output = contentText(
+      recordField(
+        recordField(event, type === "tool_execution_end" ? "result" : "partialResult"),
+        "content",
+      ),
+    );
+    const preview = piToolPreviewText(recordString(event, "toolName"), recordField(event, "args"));
+    text = output.length > 0 ? output : preview;
+  } else {
+    return undefined;
+  }
+  if (text === undefined || text.length === 0) return undefined;
+  const truncated = text.length > ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH;
+  return truncated
+    ? {
+        kind,
+        text: text.slice(-ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH),
+        truncated: true,
+      }
+    : { kind, text };
+}
+
+function piToolPreviewText(toolName: string | undefined, args: unknown): string {
+  const name = toolName ?? "tool";
+  return args === undefined ? name : `${name} ${JSON.stringify(args)}`;
+}
+
 const MAX_STRUCTURED_TOOL_OUTPUT_BYTES = 64 * 1024;
 
 function isBoundedStructuredToolValue(value: unknown): boolean {
@@ -407,6 +480,7 @@ interface OpenPiSubagentTask {
   readonly agent: string;
   readonly task: string;
   readonly model: string | null;
+  readonly status: OrchestrationV2Subagent["status"];
   readonly nativeAgentId?: string;
 }
 
@@ -1786,6 +1860,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               agent,
               task,
               model,
+              status: "running",
               ...(nativeAgentId === undefined ? {} : { nativeAgentId }),
             });
             openSubagentTaskTurns.set(toolCallId, turn);
@@ -2037,7 +2112,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const open =
           openSubagentTasks.get(parentToolCallId) ?? new Map<string, OpenPiSubagentTask>();
         if (active) {
-          open.set(taskKey, { agent, task, model, nativeAgentId });
+          open.set(taskKey, { agent, task, model, nativeAgentId, status });
           openSubagentTasks.set(parentToolCallId, open);
           openSubagentTaskTurns.set(parentToolCallId, turn);
         } else {
@@ -2075,6 +2150,48 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           });
         }
       });
+
+      const emitOmpSubagentLiveEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
+        if (driver !== "omp") return;
+        const payload = recordField(event, "payload");
+        const nativeAgentId = recordString(payload, "nativeAgentId") ?? recordString(payload, "id");
+        if (nativeAgentId === undefined) return;
+        const parentToolCallId = recordString(payload, "parentToolCallId");
+        let matchedToolCallId: string | undefined;
+        let matchedTaskKey: string | undefined;
+        for (const [candidateToolCallId, tasks] of openSubagentTasks) {
+          if (parentToolCallId !== undefined && candidateToolCallId !== parentToolCallId) continue;
+          for (const [taskKey, task] of tasks) {
+            if (task.nativeAgentId !== nativeAgentId && taskKey !== nativeAgentId) continue;
+            matchedToolCallId = candidateToolCallId;
+            matchedTaskKey = taskKey;
+            break;
+          }
+          if (matchedTaskKey !== undefined) break;
+        }
+        if (matchedToolCallId === undefined || matchedTaskKey === undefined) return;
+        const task = openSubagentTasks.get(matchedToolCallId)?.get(matchedTaskKey);
+        if (task?.status !== "running") return;
+        const turn = openSubagentTaskTurns.get(matchedToolCallId);
+        if (turn === undefined) return;
+        const liveContent = piSubagentLiveContent(recordField(payload, "event"));
+        if (liveContent === undefined) return;
+        const nativeTaskId = `${matchedToolCallId}:subagent:${matchedTaskKey}`;
+        yield* emit({
+          type: "subagent_live.updated",
+          driver,
+          threadId: turn.turnInput.threadId,
+          turnItemId: idAllocator.derive.turnItemFromProviderItem({
+            driver,
+            nativeItemId: nativeTaskId,
+          }),
+          subagentId: idAllocator.derive.nodeFromProviderItem({
+            driver,
+            nativeItemId: nativeTaskId,
+          }),
+          liveContent,
+        });
+      });
       const emitSubagent = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         toolCallId: string,
@@ -2094,6 +2211,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           nativeItemId: toolCallId,
         });
         const nativeTaskId = `${toolCallId}:subagent:${taskKey}`;
+        const turnItemId = idAllocator.derive.turnItemFromProviderItem({
+          driver,
+          nativeItemId: nativeTaskId,
+        });
         const subagentId = idAllocator.derive.nodeFromProviderItem({
           driver,
           nativeItemId: nativeTaskId,
@@ -2148,6 +2269,16 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             result: task.result,
           },
         });
+        if (driver === "omp" && finished) {
+          yield* emit({
+            type: "subagent_live.updated",
+            driver,
+            threadId: turn.turnInput.threadId,
+            turnItemId,
+            subagentId,
+            liveContent: null,
+          });
+        }
       });
 
       const updateAsyncRun = Effect.fnUntraced(function* (
@@ -2869,7 +3000,9 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             ? recordString(event, "toolCallId")
             : undefined;
         const openSubagentToolCallId =
-          event["type"] === "subagent_lifecycle" || event["type"] === "subagent_progress"
+          event["type"] === "subagent_lifecycle" ||
+          event["type"] === "subagent_progress" ||
+          event["type"] === "subagent_event"
             ? recordString(recordField(event, "payload"), "parentToolCallId")
             : undefined;
         const openToolTurn =
@@ -2882,6 +3015,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           pendingWake !== null &&
           openToolTurn === undefined &&
           !interactiveUiRequest &&
+          event["type"] !== "subagent_event" &&
           !String(event["type"]).startsWith("t3.") &&
           event["type"] !== "response"
         ) {
@@ -3110,6 +3244,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               yield* emitToolItem(turn, event, "start");
             }
             return;
+          case "subagent_event":
+            yield* emitOmpSubagentLiveEvent(event);
+            return;
+
           case "subagent_lifecycle":
           case "subagent_progress":
             yield* emitOmpSubagentTaskEvent(event);

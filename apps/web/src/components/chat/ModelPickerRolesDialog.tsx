@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { useGT } from "gt-react";
 import { LoaderCircleIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { useEnvironmentQuery } from "../../state/query";
@@ -26,6 +26,7 @@ import {
   DialogTitle,
 } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { thinkingLevelsForModel } from "./ompModelRoles";
 
 const NO_MODEL = "__omp_model_default__";
@@ -158,18 +159,17 @@ export function ModelPickerRolesDialog(props: {
   const setModelRole = useAtomCommand(serverEnvironment.setModelRole, {
     reportFailure: false,
   });
-  const [rolesOverride, setRolesOverride] = useState<ProviderModelRolesResult | null>(null);
+  const [rolesOverride, setRolesOverride] = useState<{
+    readonly dataUpdatedAt: number;
+    readonly roles: ProviderModelRolesResult;
+  } | null>(null);
   const [busyRole, setBusyRole] = useState<string | null>(null);
   const [roleError, setRoleError] = useState<string | null>(null);
-  const modelsBySlug = useMemo(
-    () => new Map(props.entry.models.map((model) => [model.slug, model])),
-    [props.entry.models],
-  );
-  const roles = rolesOverride ?? rolesQuery.data;
-
-  useEffect(() => {
-    setRolesOverride(null);
-  }, [rolesQuery.dataUpdatedAt]);
+  const modelsBySlug = new Map(props.entry.models.map((model) => [model.slug, model]));
+  const roles =
+    rolesOverride?.dataUpdatedAt === rolesQuery.dataUpdatedAt
+      ? rolesOverride.roles
+      : rolesQuery.data;
 
   const writeRole = async (
     binding: ProviderModelRoleBinding,
@@ -189,7 +189,7 @@ export function ModelPickerRolesDialog(props: {
     });
     setBusyRole(null);
     if (result._tag === "Success") {
-      setRolesOverride(result.value);
+      setRolesOverride({ dataUpdatedAt: rolesQuery.dataUpdatedAt, roles: result.value });
       return;
     }
     if (isAtomCommandInterrupted(result)) return;
@@ -223,54 +223,59 @@ export function ModelPickerRolesDialog(props: {
             {gt`Choose the models OMP uses for built-in and custom roles in new sessions.`}
           </DialogDescription>
         </DialogHeader>
-        <DialogPanel className="max-h-[min(70dvh,36rem)] space-y-2 overflow-y-auto">
-          {roleError ? (
-            <div
-              className="rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
-              role="alert"
-            >
-              {roleError}
-            </div>
-          ) : null}
-          {rolesQuery.error ? (
-            <div
-              className="flex items-center gap-2 rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
-              role="alert"
-            >
-              <span className="min-w-0 flex-1">{rolesQuery.error}</span>
-              <Button size="sm" variant="ghost" onClick={rolesQuery.refresh}>
-                {gt`Retry`}
-              </Button>
-            </div>
-          ) : null}
-          {roles === null && rolesQuery.error === null ? (
-            <div
-              className="flex min-h-32 items-center justify-center gap-2 text-xs text-muted-foreground"
-              role="status"
-            >
-              <LoaderCircleIcon className="size-4 animate-spin" />
-              {gt`Reading OMP model roles…`}
-            </div>
-          ) : null}
-          {roles !== null ? (
-            <>
-              <div className="flex items-center justify-between gap-3 px-2 text-2xs text-muted-foreground">
-                <span className="font-medium text-foreground">{props.entry.displayName}</span>
-                <span className="truncate" title={roles.configPath}>
-                  {abbreviateHome(roles.configPath)}
-                </span>
+        <DialogPanel className="max-h-[min(70dvh,36rem)] overflow-y-auto">
+          <div className="space-y-2">
+            {roleError ? (
+              <div
+                className="rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+                role="alert"
+              >
+                {roleError}
               </div>
-              <div className="space-y-1" data-model-picker-roles="true">
-                {roles.roles.filter((binding) => binding.builtIn).map(renderRole)}
-                {customRoles.length > 0 ? (
-                  <div className="px-2 pt-3 text-2xs font-medium text-muted-foreground">
-                    {gt`Custom roles`}
-                  </div>
-                ) : null}
-                {customRoles.map(renderRole)}
+            ) : null}
+            {rolesQuery.error ? (
+              <div
+                className="flex items-center gap-2 rounded-md bg-destructive/8 px-3 py-2 text-xs text-destructive-foreground"
+                role="alert"
+              >
+                <span className="min-w-0 flex-1">{rolesQuery.error}</span>
+                <Button size="sm" variant="ghost" onClick={rolesQuery.refresh}>
+                  {gt`Retry`}
+                </Button>
               </div>
-            </>
-          ) : null}
+            ) : null}
+            {roles === null && rolesQuery.error === null ? (
+              <div
+                className="flex min-h-32 items-center justify-center gap-2 text-xs text-muted-foreground"
+                role="status"
+              >
+                <LoaderCircleIcon className="size-4 animate-spin" />
+                {gt`Reading OMP model roles…`}
+              </div>
+            ) : null}
+            {roles !== null ? (
+              <>
+                <div className="flex items-center justify-between gap-3 px-2 text-2xs text-muted-foreground">
+                  <span className="font-medium text-foreground">{props.entry.displayName}</span>
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="truncate" />}>
+                      {abbreviateHome(roles.configPath)}
+                    </TooltipTrigger>
+                    <TooltipPopup variant="path">{roles.configPath}</TooltipPopup>
+                  </Tooltip>
+                </div>
+                <div className="space-y-1" data-model-picker-roles="true">
+                  {roles.roles.filter((binding) => binding.builtIn).map(renderRole)}
+                  {customRoles.length > 0 ? (
+                    <div className="px-2 pt-3 text-2xs font-medium text-muted-foreground">
+                      {gt`Custom roles`}
+                    </div>
+                  ) : null}
+                  {customRoles.map(renderRole)}
+                </div>
+              </>
+            ) : null}
+          </div>
         </DialogPanel>
       </DialogPopup>
     </Dialog>

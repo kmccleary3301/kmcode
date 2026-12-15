@@ -224,6 +224,7 @@ function BrowserMiniPlayer({
               visible
               followSize={false}
               controlPosition="bottom"
+              agentOwned={snapshot?.automationOwner !== undefined}
               onViewport={(viewport) =>
                 useStreamedSourceSize.setState(
                   (state) =>

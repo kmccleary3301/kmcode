@@ -117,6 +117,9 @@ export const PullRequestCheck = Schema.Struct({
   description: Schema.NullOr(Schema.String),
   url: Schema.NullOr(Schema.String),
   required: Schema.optional(Schema.Boolean),
+  /** Start and completion times where the host reports them. */
+  startedAt: Schema.optional(IsoDateTime),
+  completedAt: Schema.optional(IsoDateTime),
   /**
    * Not a check: it stands for ones the host could not list, such as workflow runs awaiting
    * approval when that read fails, so nothing waits on it or counts it as passing.
@@ -722,6 +725,30 @@ export const PullRequestChecks = Schema.Struct({
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;
+
+/** One timed item in a pull request's CI run, job tree, or one-level host check list. */
+export const PullRequestTraceSpan = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  parentId: Schema.NullOr(TrimmedNonEmptyString),
+  kind: Schema.Literals(["workflow", "job", "queue", "step", "check"]),
+  name: TrimmedNonEmptyString,
+  workflowId: Schema.NullOr(TrimmedNonEmptyString),
+  workflowName: Schema.NullOr(Schema.String),
+  status: PullRequestCheckStatus,
+  startedAt: Schema.NullOr(IsoDateTime),
+  completedAt: Schema.NullOr(IsoDateTime),
+  url: Schema.NullOr(Schema.String),
+  /** Median duration of the same job or step in recent successful base-branch runs. */
+  baselineDurationMs: Schema.NullOr(NonNegativeInt),
+});
+export type PullRequestTraceSpan = typeof PullRequestTraceSpan.Type;
+
+/** CI timing for the pull request's current head commit. */
+export const PullRequestTrace = Schema.Struct({
+  headSha: Schema.NullOr(TrimmedNonEmptyString),
+  spans: Schema.Array(PullRequestTraceSpan),
+});
+export type PullRequestTrace = typeof PullRequestTrace.Type;
 
 export const PullRequestActivity = Schema.Struct({
   author: Schema.optional(Schema.NullOr(PullRequestActor)),

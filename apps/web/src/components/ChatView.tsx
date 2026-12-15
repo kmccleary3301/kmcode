@@ -73,6 +73,7 @@ import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
+import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -85,6 +86,7 @@ import {
 } from "./chat/preparingComposerImages";
 import { useUsageLimitsPanel } from "./chat/useUsageLimitsPanel";
 import { useWorktreeSetup } from "./chat/useWorktreeSetup";
+import { eventPathContainsSelector } from "./chat/composerFocusRedirect";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
@@ -343,6 +345,7 @@ import {
 } from "../state/entities";
 import { useEnvironmentShellHasSnapshot } from "../state/shell";
 import { ChatComposer, type ChatComposerHandle } from "./chat/ChatComposer";
+import { PullRequestChecksDock } from "./chat/PullRequestChecksDock";
 import {
   buildComposerPromptHistoryEntries,
   type ComposerPromptHistory,
@@ -2475,6 +2478,10 @@ export default function ChatView(props: ChatViewProps) {
     threadBranch: activeThread?.branch ?? null,
     gitStatus: gitStatusQuery.data ?? null,
   });
+  const checksDockLink = supportsThreadPullRequests
+    ? resolveThreadCurrentPullRequestLink((activeThreadShell ?? activeThread)?.pullRequests ?? [])
+    : null;
+  const checksDockNumber = checksDockLink?.number ?? linkedThreadPullRequest?.number ?? null;
   const proactivePullRequestsKey = pullRequestsSurfaceAvailable
     ? JSON.stringify(
         visiblePullRequests.map((link) => [link.host, link.repository, link.number]).sort(),
@@ -2595,6 +2602,7 @@ export default function ChatView(props: ChatViewProps) {
     onComposerPageScrollKeyUpStable,
     onComposerPageScrollReleaseStable,
     scrollToEnd,
+    scrollToBoundary,
     onTimelineAnchorReadyStable,
     onTimelineAnchorSizeChangedStable,
     onTimelineFooterGrowStable,
@@ -3256,6 +3264,7 @@ export default function ChatView(props: ChatViewProps) {
       composerFocus:
         activeElement?.getAttribute("data-testid") === "composer-editor" &&
         isInSideChatPane(activeElement) === embedded,
+      composerDraft: promptRef.current.length > 0,
       draftThreadRoute: routeKind === "draft",
       turnRunning: phase === "running" || phase === "connecting",
       // A queued-message edit, question answer, active dictation, or resolving attachment owns the composer.
@@ -3319,6 +3328,30 @@ export default function ChatView(props: ChatViewProps) {
         if (!isServerThread || serverConfig?.threadFind !== true || activeThreadKey === null)
           return false;
         openThreadFind(activeThreadKey);
+      },
+      "chat.scrollToTop": ({ event }) => {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          (event.target !== ownerDocument.body &&
+            event.target !== ownerDocument.documentElement &&
+            !eventPathContainsSelector(event, "[data-timeline-root]") &&
+            !getShortcutContext(event.target).composerFocus)
+        )
+          return false;
+        if (!event.repeat) scrollToBoundary("Home");
+      },
+      "chat.scrollToBottom": ({ event }) => {
+        if (
+          event.isComposing ||
+          event.keyCode === 229 ||
+          (event.target !== ownerDocument.body &&
+            event.target !== ownerDocument.documentElement &&
+            !eventPathContainsSelector(event, "[data-timeline-root]") &&
+            !getShortcutContext(event.target).composerFocus)
+        )
+          return false;
+        if (!event.repeat) scrollToBoundary("End");
       },
       "composer.cycleHost": ({ event }) => {
         if (!canChangeEnvironment) return false;
@@ -4476,6 +4509,27 @@ export default function ChatView(props: ChatViewProps) {
                                 }
                                 pullRequestRepository={
                                   supportsPullRequests ? activeProjectRepository : null
+                                }
+                                pullRequestChecksDock={
+                                  isServerThread &&
+                                  activeThreadRef !== null &&
+                                  checksDockNumber !== null ? (
+                                    <PullRequestChecksDock
+                                      key={JSON.stringify([
+                                        activeThreadRef.threadId,
+                                        checksDockLink?.host ?? null,
+                                        checksDockLink?.repository ?? null,
+                                        checksDockNumber,
+                                      ])}
+                                      environmentId={activeThreadRef.environmentId}
+                                      threadRef={activeThreadRef}
+                                      project={activeProject ?? null}
+                                      reference={checksDockLink}
+                                      number={checksDockNumber}
+                                      fallbackState={checksDockLink?.snapshot?.state}
+                                      onFix={sendAppMessageStable}
+                                    />
+                                  ) : null
                                 }
                                 threadPullRequests={
                                   (activeThreadShell ?? activeThread)?.pullRequests

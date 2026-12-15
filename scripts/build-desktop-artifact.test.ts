@@ -53,6 +53,14 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
+const decodeMacOtpConfig = Schema.decodeUnknownEffect(
+  Schema.Struct({
+    extendInfo: Schema.Struct({
+      NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac: Schema.Boolean,
+    }),
+  }),
+);
+
 // Keeps pnpm from auto-installing TypeScript, a types-only peer, into the app.
 
 const makeLinuxCliArchiveFixture = Effect.fn("test.makeLinuxCliArchiveFixture")(function* (input: {
@@ -390,6 +398,23 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         enableNodeCliInspectArguments: false,
         resetAdHocDarwinSignature: false,
       });
+    }),
+  );
+
+  it.effect("requires matching content types for macOS one-time-code autofill", () =>
+    Effect.gen(function* () {
+      const config = yield* createBuildConfig(
+        "mac",
+        "dmg",
+        "0.0.33-pr.8182.1",
+        false,
+        false,
+        undefined,
+        undefined,
+      );
+      const macConfig = yield* decodeMacOtpConfig(config.mac);
+
+      assert.isTrue(macConfig.extendInfo.NSAutoFillRequiresTextContentTypeForOneTimeCodeOnMac);
     }),
   );
 

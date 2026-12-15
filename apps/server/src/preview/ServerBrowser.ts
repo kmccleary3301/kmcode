@@ -136,12 +136,12 @@ const SCREENCAST_SETTLE_MS = 200;
 const SCREENCAST_MOTION_FRAMES = 4;
 const SCREENCAST_MOTION_WINDOW_MS = 300;
 const SCREENCAST_MOTION_QUALITY = 50;
+const CURSOR_POLL_INTERVAL_MS = 80;
 const HOST_RECONNECT_DELAY = "1 second";
 const DESKTOP_ATTACH_TIMEOUT = "10 seconds";
 // A viewer still is best-effort; a capture Chromium never answers must not hold the capture lock.
 const VIEWER_STILL_TIMEOUT_MS = 2_000;
 const VIEWER_OUTPUT_LIMIT = 64;
-const CURSOR_POLL_INTERVAL_MS = 80;
 const RECORDING_SCREENCAST = { format: "jpeg", quality: 90, everyNthFrame: 1 } as const;
 const RECORDING_BINARY_EXPORT_MIN_BYTES = 8 * 1024 * 1024;
 const RECORDING_DOWNLOAD_TIMEOUT_MS = 5_000;
@@ -213,10 +213,9 @@ const CURSOR_AT_POINT_SCRIPT = `(x, y) => {
     element = inner;
   }
   if (!element) return "default";
-  const style = getComputedStyle(element);
-  const cursor = style ? style.cursor : "";
+  const cursor = getComputedStyle(element).cursor;
   if (cursor && cursor !== "auto") return cursor;
-  if (element.closest("a[href], button, summary, [role=\x27button\x27], [role=\x27link\x27]")) {
+  if (element.closest("a[href], button, summary, [role='button'], [role='link']")) {
     return "pointer";
   }
   if (element.isContentEditable || element.tagName === "TEXTAREA" || element.tagName === "INPUT") {
@@ -225,6 +224,7 @@ const CURSOR_AT_POINT_SCRIPT = `(x, y) => {
   }
   return "default";
 }`;
+
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -441,6 +441,8 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly width?: number;
+      readonly height?: number;
       readonly paused?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
@@ -486,9 +488,9 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  readonly scheduleStill: () => void;
   paused: boolean;
   scrolledAt: number;
-  /** Last CSS cursor sent to this viewer so duplicate hover updates are skipped. */
   cursor: string;
   cursorCheckedAt: number;
 
@@ -3519,6 +3521,8 @@ const make = Effect.gen(function* () {
         .catch(constVoid);
     }
     viewer.pressedButtons.clear();
+    viewer.cursor = "default";
+    viewer.cursorCheckedAt = 0;
     const press = viewer.selectPress;
     viewer.selectPress = null;
     if (press) releaseSelectHandle(viewer, session, press);
@@ -3729,6 +3733,7 @@ const make = Effect.gen(function* () {
         await tab.page.setViewportSize({ width, height });
         await applyZoom(tab);
         await broadcastViewport(tab);
+        for (const attachedViewer of tab.viewers) attachedViewer.scheduleStill();
         return;
       }
       case "viewport": {
@@ -4013,6 +4018,15 @@ const make = Effect.gen(function* () {
         return screencastParams;
       },
       resume: () => startScreencast(screencastScale),
+      scheduleStill: () => {
+        if (viewerClosed || streamPaused) return;
+        if (settleTimer !== null) clearTimeout(settleTimer);
+        settleTimer = setTimeout(() => {
+          settleTimer = null;
+          if (viewerClosed || streamPaused) return;
+          void pushStill(true);
+        }, SCREENCAST_SETTLE_MS);
+      },
       paused: streamPaused,
       scrolledAt: 0,
       cursor: "default",
@@ -4040,6 +4054,20 @@ const make = Effect.gen(function* () {
     );
     if (input.canOperate && tab.control.agentId === null && tab.control.controller === null) {
       yield* Effect.promise(() => tab.control.take(viewer.id));
+    }
+    if (
+      input.canOperate &&
+      input.width !== undefined &&
+      input.height !== undefined &&
+      input.width >= 100 &&
+      input.height >= 100
+    ) {
+      const width = Math.min(3840, Math.round(input.width));
+      const height = Math.min(2160, Math.round(input.height));
+      viewer.requestedSize = { width, height, order: ++viewerResizeOrder };
+      if (tab.setting._tag === "fill" && !tab.desktop) {
+        yield* Effect.promise(() => applySetting(tab, tab.setting).catch(constVoid));
+      }
     }
     broadcastControl(tab);
     pushFileChooser(tab);

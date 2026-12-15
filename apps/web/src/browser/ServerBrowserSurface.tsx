@@ -200,6 +200,7 @@ export function ServerBrowserSurface(props: {
   readonly visible: boolean;
   readonly followSize?: boolean;
   readonly controlPosition?: "top" | "bottom";
+  readonly agentOwned?: boolean;
   readonly onFirstFrame?: () => void;
   readonly onNoFrames?: () => void;
   readonly onViewport?: (viewport: PreviewStreamViewport) => void;
@@ -216,6 +217,7 @@ export function ServerBrowserSurface(props: {
     visible,
     followSize = true,
     controlPosition = "top",
+    agentOwned = false,
     onFirstFrame,
     onNoFrames,
     onViewport,
@@ -227,6 +229,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const surfaceRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -238,11 +241,13 @@ export function ServerBrowserSurface(props: {
   // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [sawAgentControl, setSawAgentControl] = useState(false);
+  const [cursor, setCursor] = useState("default");
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
   const [fileChooser, setFileChooser] = useState<PreviewStreamFileChooser | null>(null);
   const [agentCursor, setAgentCursor] = useState<AgentCursorPlacement | null>(null);
-  const [cursor, setCursor] = useState("default");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectMenu, setSelectMenu] = useState<PreviewStreamSelectMenu | null>(null);
   const [uploadingChooser, setUploadingChooser] = useState<PreviewStreamFileChooser | null>(null);
@@ -466,9 +471,10 @@ export function ServerBrowserSurface(props: {
       capTimer = null;
       const size = sizeRef.current;
       if (!size) return;
+      const capRect = (surfaceRef.current ?? element).getBoundingClientRect();
       const ratio = window.devicePixelRatio || 1;
-      const width = Math.max(1, Math.round(size.width * ratio));
-      const height = Math.max(1, Math.round(size.height * ratio));
+      const width = Math.round(Math.max(size.width, capRect.width) * ratio);
+      const height = Math.round(Math.max(size.height, capRect.height) * ratio);
       const current = capRef.current;
       const nextWidth =
         current === null || width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
@@ -533,6 +539,7 @@ export function ServerBrowserSurface(props: {
       setFramesStalled(false);
       firstFrame();
     });
+    const initialSize = followSize ? sizeRef.current : null;
     const client = createPreviewStreamClient(
       {
         access,
@@ -540,13 +547,15 @@ export function ServerBrowserSurface(props: {
         tabId,
         maxWidth: cap.width,
         maxHeight: cap.height,
+        ...(initialSize ? { width: initialSize.width, height: initialSize.height } : {}),
         paused: getDocumentHidden(),
       },
       {
-        onFrame: (jpeg) => {
+        onFrame: (frame) => {
           unauthorizedRef.current = 0;
-          painter.paint(jpeg);
+          painter.paint(frame);
         },
+        onCursor: setCursor,
         onProbe: (result) => {
           if (controlRef.current?.controller !== "you") return;
           lastProbeRef.current = { ...result, at: performance.now() };
@@ -563,7 +572,6 @@ export function ServerBrowserSurface(props: {
           const placed = placeAgentCursor(pointer, canvasRef.current, viewportRef.current);
           if (placed) setAgentCursor(placed);
         },
-        onCursor: setCursor,
         onClipboard: (text) => void copyPageText(text),
         onDownload: offerDownload,
         onPopup: popupOpened,
@@ -577,6 +585,7 @@ export function ServerBrowserSurface(props: {
           const previous = controlRef.current;
           controlRef.current = next;
           setControl(next);
+          if (next.controller === "agent") setSawAgentControl(true);
           controlChanged(next);
           const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
           const nextDialogIdentity: DialogIdentity | null =
@@ -601,6 +610,7 @@ export function ServerBrowserSurface(props: {
           }
           if (next.controller !== "you") {
             setSelectMenu(null);
+            setCursor("default");
             clearInput();
           } else if (previous?.controller !== "you") {
             const size = sizeRef.current;
@@ -611,11 +621,14 @@ export function ServerBrowserSurface(props: {
         onConnectedChange: (connected) => {
           connectedRef.current = connected;
           if (connected) {
+            setReconnecting(false);
             syncNoFrameTimer(getDocumentHidden());
             return;
           }
+          setReconnecting(true);
           syncNoFrameTimer(true);
           setFileChooser(null);
+          setCursor("default");
           controlRef.current = null;
           setControl(null);
           controlChanged(null);
@@ -646,6 +659,9 @@ export function ServerBrowserSurface(props: {
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
       controlRef.current = null;
+      setReconnecting(false);
+      setSawAgentControl(false);
+      setCursor("default");
       setControl(null);
       controlChanged(null);
       clearInput();
@@ -959,34 +975,45 @@ export function ServerBrowserSurface(props: {
     resetInput(textarea);
   };
 
+  const showControlBar =
+    reconnecting ||
+    (control !== null &&
+      (!control.canOperate ||
+        control.controller !== "you" ||
+        control.dialog !== null ||
+        agentOwned ||
+        sawAgentControl));
   return (
     <div
+      ref={surfaceRef}
       className={cn("relative flex flex-col overflow-hidden", className)}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >
-      <div
-        className={cn(
-          "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
-          controlPosition === "bottom" ? "order-last border-t" : "border-b",
-        )}
-      >
-        <span role="status" className="text-xs text-muted-foreground">
-          {previewStreamControlLabel(control, resolve)}
-        </span>
-        {control?.canOperate ? (
-          <Button
-            variant="outline"
-            size="xs"
-            disabled={control.controller === "another-viewer"}
-            onClick={() =>
-              send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
-            }
-          >
-            {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
-          </Button>
-        ) : null}
-      </div>
+      {showControlBar ? (
+        <div
+          className={cn(
+            "visible relative z-20 flex shrink-0 items-center justify-between gap-2 border-border bg-background px-2 py-1",
+            controlPosition === "bottom" ? "order-last border-t" : "border-b",
+          )}
+        >
+          <span role="status" className="text-xs text-muted-foreground">
+            {previewStreamControlLabel(control, resolve)}
+          </span>
+          {control?.canOperate ? (
+            <Button
+              variant="outline"
+              size="xs"
+              disabled={control.controller === "another-viewer"}
+              onClick={() =>
+                send({ type: control.controller === "you" ? "releaseControl" : "takeControl" })
+              }
+            >
+              {control.controller === "you" ? <T>Release control</T> : <T>Take control</T>}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="relative min-h-0 flex-1">
         {pdfUrl ? (
           <embed
@@ -999,7 +1026,7 @@ export function ServerBrowserSurface(props: {
         <canvas
           ref={canvasRef}
           className="block size-full touch-none object-contain"
-          style={{ cursor }}
+          style={{ cursor: control?.controller === "you" ? cursor : "default" }}
           onPointerDown={handlePointer}
           onPointerMove={handlePointer}
           onPointerUp={handlePointer}

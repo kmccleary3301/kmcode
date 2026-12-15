@@ -964,12 +964,16 @@ function ThreadPullRequestMiniListItem({
   const Icon = presentation?.Icon ?? PullRequestGlyph.pullRequest;
   const content = (
     <>
+      {/* Top-align the icon so a wrapped title hangs under itself, with the glyph on line one. */}
       <Icon
         aria-hidden
-        className={cn("size-3 shrink-0", presentation?.toneClassName ?? "stroke-muted-foreground")}
+        className={cn(
+          "mt-[calc((1lh_-_0.75rem)/2)] size-3 shrink-0",
+          presentation?.toneClassName ?? "stroke-muted-foreground",
+        )}
       />
       <span className="shrink-0 font-mono tabular-nums">#{number}</span>
-      <span className="min-w-0 truncate text-foreground/75" dir={textDirection(title)}>
+      <span className="min-w-0 line-clamp-2 text-foreground/75" dir={textDirection(title)}>
         {title}
       </span>
     </>
@@ -981,7 +985,7 @@ function ThreadPullRequestMiniListItem({
           href={url}
           target="_blank"
           rel="noopener noreferrer"
-          className="flex min-w-0 items-center gap-2 rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+          className="flex min-w-0 items-start gap-2 rounded-sm px-1 py-1 hover:bg-accent focus-visible:bg-accent focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}
           onPointerDown={(event) => event.stopPropagation()}
@@ -990,7 +994,7 @@ function ThreadPullRequestMiniListItem({
           {content}
         </a>
       ) : (
-        <div className="flex min-w-0 items-center gap-2">{content}</div>
+        <div className="flex min-w-0 items-start gap-2">{content}</div>
       )}
     </li>
   );

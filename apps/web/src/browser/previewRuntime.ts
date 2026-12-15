@@ -5,6 +5,9 @@ import {
   type PreviewRuntime,
   type PreviewSessionSnapshot,
 } from "@t3tools/contracts";
+import { isLocalLoopbackHost, normalizeHostname } from "@t3tools/shared/hostClassification";
+import { isLoopbackHost, normalizePreviewUrl } from "@t3tools/shared/preview";
+
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "~/connection/catalog";
@@ -30,17 +33,52 @@ const desktopLoadsLoopbackAtom = Atom.family((environmentId: EnvironmentId) =>
   }).pipe(Atom.withLabel(`preview:desktop-loads-loopback:${environmentId}`)),
 );
 
-export function previewRuntimeFor(environmentId: EnvironmentId): PreviewRuntime | undefined {
-  if (!readEnvironmentSupportsServerBrowser(environmentId)) return undefined;
-  // Without its tunnel, another environment's tabs stream from it, as on the web.
-  if (
-    isPreviewSupportedInRuntime() &&
-    environmentId !== appAtomRegistry.get(primaryEnvironmentIdAtom) &&
-    appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
-  ) {
-    return undefined;
+const isLoopbackPreviewUrl = (rawUrl: string): boolean => {
+  try {
+    const hostname = normalizeHostname(new URL(normalizePreviewUrl(rawUrl)).hostname);
+    return (
+      isLoopbackHost(hostname) || isLocalLoopbackHost(hostname) || hostname.endsWith(".localhost")
+    );
+  } catch {
+    return true;
   }
-  return "server";
+};
+
+export function selectPreviewRuntime(input: {
+  readonly environmentId: EnvironmentId;
+  readonly primaryEnvironmentId: EnvironmentId | null;
+  readonly supportsServerBrowser: boolean;
+  readonly supportsNativePreview: boolean;
+  readonly desktopLoadsLoopback: boolean;
+  readonly url?: string;
+}): PreviewRuntime | undefined {
+  if (!input.supportsServerBrowser) return undefined;
+  if (!input.supportsNativePreview || input.environmentId === input.primaryEnvironmentId) {
+    return "server";
+  }
+  if (input.url === undefined || !isLoopbackPreviewUrl(input.url)) return undefined;
+  return input.desktopLoadsLoopback ? undefined : "server";
+}
+
+export function previewRuntimeFor(
+  environmentId: EnvironmentId,
+  url?: string,
+): PreviewRuntime | undefined {
+  const supportsServerBrowser = readEnvironmentSupportsServerBrowser(environmentId);
+  if (!supportsServerBrowser) return undefined;
+  const primaryEnvironmentId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  const supportsNativePreview = isPreviewSupportedInRuntime();
+  return selectPreviewRuntime({
+    environmentId,
+    primaryEnvironmentId,
+    supportsServerBrowser,
+    supportsNativePreview,
+    desktopLoadsLoopback:
+      supportsNativePreview && environmentId !== primaryEnvironmentId
+        ? appAtomRegistry.get(desktopLoadsLoopbackAtom(environmentId))
+        : false,
+    ...(url === undefined ? {} : { url }),
+  });
 }
 
 export function alternatePreviewRuntime(

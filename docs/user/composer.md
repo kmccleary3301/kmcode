@@ -183,6 +183,9 @@ With Codex, Claude, and OpenCode 2.2.5+, send `/goal <criteria>` (for example, `
 - On Claude, stopping ends the current turn but keeps the goal active for your next message.
 - Sending a new goal or `/goal resume` while working interrupts the current turn unless queued; `/goal clear` and `/goal pause` interrupt only when the agent is actively working on the goal.
 
+- The active goal, running to-dos, and background work (including monitors, commands, and subagents) appear above the composer. Open a status line for details and available controls.
+- A `/goal` draft names its action on the send button; setting a goal shows whether it starts a new goal or replaces the current one.
+
 ## Context in your message
 
 Attached context—files, terminal excerpts, diff/file review comments, preview annotations, pull requests, and threads—appears as inline chips at your cursor. Click a chip to inspect or open its source; copy/paste and [Prompt stash](#prompt-stash) preserve chips across drafts.

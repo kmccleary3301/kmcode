@@ -109,6 +109,7 @@ import {
   formatAssistantCitationForComposer,
   isPathSuggestionCurrent,
   extendReplacementRangeForTrailingSpace,
+  parseComposerGoalCommand,
   replaceTextRange,
 } from "../../composer-logic";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
@@ -153,6 +154,9 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
+import { ComposerStatusBumps } from "./ComposerStatusBumps";
+import type { NativeTodoPlan } from "./todoPlan";
+import type { ThreadNowItem } from "./ThreadNow";
 import {
   attachmentsToReleaseOnUploadCapabilityLoss,
   classifyComposerAttachmentFile,
@@ -245,6 +249,7 @@ import { useLinkedEnvironments } from "~/state/peerLinks";
 import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import type {
   ComposerContextRecord,
+  OrchestrationV2ProviderGoal,
   OrchestrationV2Run,
   ThreadPullRequestLink,
 } from "@t3tools/contracts";
@@ -291,7 +296,7 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 import { m as resolveMessage } from "../../i18n/messages";
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon, TargetIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation } from "../../lib/assistantCitationNavigation";
@@ -478,6 +483,10 @@ export interface ChatComposerProps {
   activeThreadId: ThreadId | null;
   activeThread: Thread | undefined;
   activeThreadRuns: ReadonlyArray<OrchestrationV2Run>;
+  activeGoal: Pick<OrchestrationV2ProviderGoal, "objective" | "status"> | null;
+  activeTodoPlan: NativeTodoPlan | null;
+  workNow: ThreadNowItem | null;
+  goalNow: ThreadNowItem | null;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
   projectSelectionRequired: boolean;
@@ -2348,6 +2357,22 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         isComplete: Boolean(activePendingResolvedAnswers),
       }
     : null;
+  const goalCommand = activePendingProgress === null ? parseComposerGoalCommand(prompt) : null;
+  const replacesGoal = props.activeGoal !== null && props.activeGoal.status !== "complete";
+  const goalCommandLabel =
+    goalCommand === null
+      ? null
+      : goalCommand.kind === "set"
+        ? replacesGoal
+          ? gt`Replace goal`
+          : gt`Set goal`
+        : {
+            show: gt`Show goal`,
+            pause: gt`Pause goal`,
+            resume: gt`Resume goal`,
+            clear: gt`Clear goal`,
+            budget: gt`Set goal budget`,
+          }[goalCommand.kind];
   const citationVoiceDraft = createComposerCitationVoiceDraft({
     label: activeThread?.title ?? null,
     composerDraftTarget,
@@ -4504,6 +4529,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         ) {
           onTypingGuardFocus();
         }
+        if (
+          activeElement instanceof Element &&
+          activeElement.closest("[data-composer-status-bumps]")
+        ) {
+          return;
+        }
         if (composerControlsCollapsed && isInsideRestingComposerControlScope(activeElement)) {
           return;
         }
@@ -4552,6 +4583,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
+      <ComposerStatusBumps
+        key={`composer-status:${activeThreadId ?? ""}`}
+        canStartGoal={canOperateThread}
+        goal={props.goalNow}
+        onStartGoal={() => {
+          composerRef.current?.insertTextAtEnd("/goal ", { ensureLeadingBoundary: true });
+          scheduleComposerFocus();
+        }}
+        todoPlan={props.activeTodoPlan}
+        work={props.workNow}
+      />
       <ComposerBanner.Dock>
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
@@ -4771,6 +4813,23 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               {composerAttachmentMediaRow}
 
               {composerAttachmentFileList}
+              {goalCommand?.kind === "set" ? (
+                // A new goal starts autonomous work, so name the effect before it is sent.
+                <div
+                  className="mb-1.5 flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground"
+                  data-composer-goal-draft
+                >
+                  <TargetIcon aria-hidden className="size-3.5 shrink-0 text-foreground" />
+                  <span className="shrink-0 font-medium text-foreground">
+                    {replacesGoal ? gt`Replaces the current goal` : gt`New goal`}
+                  </span>
+                  <span className="min-w-0 truncate">
+                    {replacesGoal && props.activeGoal !== null
+                      ? props.activeGoal.objective
+                      : gt`The agent keeps working until it judges the objective met`}
+                  </span>
+                </div>
+              ) : null}
 
               <div
                 className={cn(
@@ -4986,6 +5045,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}
                     compactBeforeSendTokens={props.resumeCompactionTokens}
+                    goalCommandLabel={goalCommandLabel}
                     hideCompactToggle={false}
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}

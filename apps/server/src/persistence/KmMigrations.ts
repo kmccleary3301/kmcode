@@ -50,11 +50,8 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       WHERE status IN ('pending', 'running')`,
     ]),
   ],
-  // Legacy KM databases carry these indexes, but no undrift query plan needs them:
-  // upstream indexes cover recovery and queue reads, upstream 029 covers message
-  // ordering, upstream turn-item positions have no run_id, and upstream's full
-  // child_thread_idx serves child-thread lookups (the partial KM copy outranked
-  // it in the planner). Each one only adds write cost, so drop them.
+  // Legacy KM indexes no undrift query plan needs; upstream indexes (incl. 029 and the full
+  // child_thread_idx, which the partial KM copy outranked) cover these reads. Drop the write cost.
   [
     "drop-unused-legacy-indexes",
     runStatements([

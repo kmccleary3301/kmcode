@@ -74,7 +74,9 @@ import {
   MarkdownFileLink,
   normalizeMarkdownLinkHrefKey,
 } from "./MarkdownLinks";
-import { useRemoteOpenResolution, type RemoteOpenMode } from "../../remoteOpen";
+import { useRemoteOpenResolution } from "../../remoteOpen";
+import { canUseMarkdownFileHostActions } from "../chat/MarkdownFileLink.logic";
+import { updateThreadLinkIfAuthorized } from "../chat/externalLinkContextMenu";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { recordVisitForThread } from "../../browserHistoryStore";
 import { readThreadShell, useProjects } from "../../state/entities";
@@ -263,13 +265,6 @@ export interface ChatMarkdownContextReference {
   label: string;
 }
 
-export function canUseMarkdownFileShellActions(
-  environmentId: EnvironmentId | null,
-  remoteOpenMode: RemoteOpenMode,
-  isRemoteOpenResolved: boolean,
-): boolean {
-  return environmentId !== null && isRemoteOpenResolved && remoteOpenMode === "local-exec";
-}
 interface MarkdownActionFailureContext {
   readonly operation: string;
   readonly target?: string;
@@ -375,9 +370,12 @@ export function useChatMarkdownState({
     (isProjectMathMacrosResult(mathMacrosValue) ? mathMacrosValue.macros : EMPTY_MATH_MACROS);
   const canOperatePreview = useEnvironmentScope(environmentId, AuthPreviewOperateScope);
   const remoteOpen = useRemoteOpenResolution(environmentId);
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
+  const canUseShellActions = canUseMarkdownFileHostActions(
+    canOperateHost,
+    environmentId,
+    remoteOpen.state.mode,
+    remoteOpen.isResolved,
+  );
   const preparedConnection = usePreparedConnection(environmentId);
   const openMarkdownMedia = (
     source: string,
@@ -536,8 +534,10 @@ export function useChatMarkdownState({
   };
   const updateThreadPullRequestLink = async (href: string, linked: boolean) => {
     if (threadRef === undefined || (!linked && linkedThreadPullRequestFor(href) === null)) return;
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    await pullRequestLinking.changeLink(threadRef, href, linked);
+    await updateThreadLinkIfAuthorized(
+      () => readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      () => pullRequestLinking.changeLink(threadRef, href, linked),
+    );
   };
   const openExternalLinkInPreview = (url: string) => {
     if (!threadRef || !canOperatePreview) {

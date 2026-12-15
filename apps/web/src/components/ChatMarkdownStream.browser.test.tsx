@@ -9,7 +9,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render, stubGlobal } from "../../test/render";
 
 import ChatMarkdownRenderer from "./ChatMarkdownStream";
-import { canUseMarkdownFileShellActions } from "./markdown/markdownContext";
+import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import {
   hasMarkdownFilePrimaryAction,
   shouldUseMarkdownFileBrowserPrimaryAction,

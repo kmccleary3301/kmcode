@@ -302,6 +302,7 @@ const PreviewHostStateSchema = Schema.Struct({
     }),
   ),
 });
+const decodePreviewHostState = Schema.decodeUnknownOption(PreviewHostStateSchema);
 
 const previewError = (code: AperturePreviewErrorCode, message: string): AperturePreviewError =>
   new AperturePreviewError({ code, message });
@@ -470,8 +471,9 @@ const make = Effect.gen(function* () {
       | undefined;
     if (input.kind === "widget") {
       if (input.widget === undefined) {
-        return yield* Effect.fail(
-          previewError("widget_unavailable", "A widget id and version are required for preview."),
+        return yield* previewError(
+          "widget_unavailable",
+          "A widget id and version are required for preview.",
         );
       }
       const code = yield* widgetStore
@@ -484,24 +486,22 @@ const make = Effect.gen(function* () {
       widget = { ...input.widget, code };
     }
 
-    let html: string;
-    try {
-      html = previewHostDocument({
-        kind: input.kind,
-        ...(input.spec === undefined ? {} : { spec: input.spec }),
-        ...(widget === undefined ? {} : { widget }),
-        entity: input.entity,
-        project: input.project,
-        asOf: input.asOf,
-        width,
-        appearance: input.appearance,
-        ...(input.vizTheme === undefined ? {} : { vizTheme: input.vizTheme }),
-      });
-    } catch {
-      return yield* Effect.fail(
+    const html = yield* Effect.try({
+      try: () =>
+        previewHostDocument({
+          kind: input.kind,
+          ...(input.spec === undefined ? {} : { spec: input.spec }),
+          ...(widget === undefined ? {} : { widget }),
+          entity: input.entity,
+          project: input.project,
+          asOf: input.asOf,
+          width,
+          appearance: input.appearance,
+          ...(input.vizTheme === undefined ? {} : { vizTheme: input.vizTheme }),
+        }),
+      catch: () =>
         previewError("render_failed", "Aperture preview inputs could not be serialized."),
-      );
-    }
+    });
 
     const failedRequests: Array<{
       readonly method: string;
@@ -510,12 +510,15 @@ const make = Effect.gen(function* () {
       readonly code: string | null;
     }> = [];
     const dataStatusObservations: PreviewDataStatus[] = [];
-    const handleRequest: HeadlessChrome.HtmlRenderBrowserRequestHandler = (request) =>
+    const handleRequest: HeadlessChrome.HtmlRenderBrowserRequestHandler = Effect.fn(
+      "AperturePreview.handleRequest",
+    )((request: HeadlessChrome.HtmlRenderBrowserRequest) =>
       Effect.gen(function* () {
-        let url: URL;
-        try {
-          url = new URL(request.url);
-        } catch {
+        const url = yield* Effect.try({
+          try: () => new URL(request.url),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (url === null) {
           return jsonResponse(400, "Bad Request", {
             code: "bad_response",
             message: "Aperture preview request URL is invalid.",
@@ -686,7 +689,8 @@ const make = Effect.gen(function* () {
           },
           body: bytes,
         };
-      });
+      }),
+    );
 
     const executable = yield* previewBrowser.executable.pipe(
       Effect.mapError(() =>
@@ -712,10 +716,11 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    const hostState = Schema.decodeUnknownOption(PreviewHostStateSchema)(capture.pageState);
+    const hostState = decodePreviewHostState(capture.pageState);
     if (Option.isNone(hostState)) {
-      return yield* Effect.fail(
-        previewError("render_failed", "The Aperture preview host returned invalid state."),
+      return yield* previewError(
+        "render_failed",
+        "The Aperture preview host returned invalid state.",
       );
     }
     return {

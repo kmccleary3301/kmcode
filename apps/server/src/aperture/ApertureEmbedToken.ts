@@ -15,6 +15,7 @@ import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "../auth/utils.ts";
 
 const SIGNING_SECRET_NAME = "aperture-embed-signing-key";
+const decodePayload = Schema.decodeUnknownOption(ApertureEmbedTokenPayloadSchema);
 
 const canonicalPayloadJson = (payload: ApertureEmbedTokenPayload): string =>
   JSON.stringify({
@@ -38,7 +39,7 @@ const decodeApertureEmbedToken = (token: string, threadId: string) => {
     return null;
   }
 
-  const payload = Schema.decodeUnknownOption(ApertureEmbedTokenPayloadSchema)(decoded);
+  const payload = decodePayload(decoded);
   if (Option.isNone(payload)) return null;
   if (payload.value.threadId !== threadId) return null;
   if (canonicalPayloadJson(payload.value) !== payloadJson) return null;
@@ -64,20 +65,18 @@ const make = Effect.gen(function* () {
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
 
   return ApertureEmbedToken.of({
-    issue: (input) => {
+    issue: Effect.fn("ApertureEmbedToken.issue")(function* (input) {
       const payloadJson = canonicalPayloadJson(input);
       const encodedPayload = base64UrlEncode(payloadJson);
-      return signer
-        .sign(payloadJson)
-        .pipe(Effect.map((signature) => `${encodedPayload}.${signature}`));
-    },
-    verify: ({ token, threadId }) => {
+      const signature = yield* signer.sign(payloadJson);
+      return `${encodedPayload}.${signature}`;
+    }),
+    verify: Effect.fn("ApertureEmbedToken.verify")(function* ({ token, threadId }) {
       const decoded = decodeApertureEmbedToken(token, threadId);
-      if (decoded === null) return Effect.succeed(Option.none());
-      return signer
-        .verify(decoded.payloadJson, decoded.signature)
-        .pipe(Effect.map((valid) => (valid ? Option.some(decoded.payload) : Option.none())));
-    },
+      if (decoded === null) return Option.none();
+      const valid = yield* signer.verify(decoded.payloadJson, decoded.signature);
+      return valid ? Option.some(decoded.payload) : Option.none();
+    }),
   });
 });
 

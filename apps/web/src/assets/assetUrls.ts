@@ -129,13 +129,16 @@ export function useFrameAssetSrc(
   const cacheFailed = assetUrl._tag === "Failure";
   const refresh = useAssetUrlRefresh(environmentId, resource);
   const refreshRef = useRef(refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps in-flight frame URL refreshes on the latest callback as connection state changes
   useEffect(() => {
     refreshRef.current = refresh;
   }, [refresh]);
   const minting = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mints a long-lived asset URL from the environment service and retains it so the iframe document does not reload
   useEffect(() => {
     if (src !== null || minting.current || cacheFailed || cachedUrl === null) return;
     if (cachedExpiresAt - Date.now() > MIN_FRAME_URL_LIFE_MS) {
+      // oxlint-disable-next-line react/set-state-in-effect -- A cached URL with enough life left becomes the frame's src once; changing src later would reload the document.
       setSrc(cachedUrl);
       return;
     }
@@ -151,7 +154,6 @@ export function useFrameAssetSrc(
     refresh,
   };
 }
-
 
 export function useAssetUrls(
   environmentId: EnvironmentId,

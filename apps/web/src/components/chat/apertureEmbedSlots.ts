@@ -25,7 +25,6 @@ interface LiveFrame {
   readonly onStreamingChange: (streaming: boolean) => void;
 }
 
-
 export interface ApertureLiveFrameRegistration {
   readonly update: (state: { readonly live: boolean; readonly visible: boolean }) => void;
   readonly dispose: () => void;

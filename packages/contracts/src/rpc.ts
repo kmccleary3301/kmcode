@@ -1991,7 +1991,6 @@ const WsApertureFetchRpc = Rpc.make(WS_METHODS.apertureFetch, {
   stream: true,
 });
 
-
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,

@@ -100,6 +100,8 @@ const HistorySeriesSchema = Schema.Struct({
 });
 
 const HistoryResponseSchema = Schema.Struct({ series: Schema.Array(HistorySeriesSchema) });
+const decodeAsOf = Schema.decodeOption(Schema.DateTimeUtcFromString);
+const decodeApertureEmbedReference = Schema.decodeUnknownEffect(ApertureEmbedReferenceSchema);
 
 const nowIso = Clock.currentTimeMillis.pipe(
   Effect.map((nowMillis) => DateTime.formatIso(DateTime.makeUnsafe(nowMillis))),
@@ -120,19 +122,20 @@ const readEnabledApertureSettings = Effect.gen(function* () {
   return settings.aperture;
 });
 
-const callerThreadId = (toolName: string) =>
+const callerThreadId = Effect.fn("ApertureHandlers.callerThreadId")((toolName: string) =>
   Effect.gen(function* () {
     const invocation = yield* McpInvocationContext.McpInvocationContext;
     const { thread } = yield* McpInvocationContext.requireThreadScope(invocation, toolName);
     return thread.threadId;
-  });
+  }),
+);
 
 /** A caller-supplied asOf must be a real instant no later than now; absent means now. */
-const resolveAsOf = (value: string | undefined) =>
+const resolveAsOf = Effect.fn("ApertureHandlers.resolveAsOf")((value: string | undefined) =>
   Effect.gen(function* () {
     const nowMillis = yield* Clock.currentTimeMillis;
     if (value === undefined) return DateTime.formatIso(DateTime.makeUnsafe(nowMillis));
-    const decoded = Schema.decodeOption(Schema.DateTimeUtcFromString)(value);
+    const decoded = decodeAsOf(value);
     if (Option.isNone(decoded)) {
       return yield* failure("asOf must be an ISO timestamp.", "invalid_request");
     }
@@ -140,7 +143,8 @@ const resolveAsOf = (value: string | undefined) =>
       return yield* failure("asOf cannot be later than the server time.", "invalid_request");
     }
     return DateTime.formatIso(decoded.value);
-  });
+  }),
+);
 
 const resolveScope = (
   settings: { readonly defaultEntity: string; readonly defaultProject: string },
@@ -162,40 +166,38 @@ const resolveScope = (
  * Runs one JSON request through the same read-only allowlist and pinned clamp the
  * transcript embeds use, so tool numbers and a pinned render at `token.asOf` agree.
  */
-const requestJson = <A, I>(
-  token: ApertureEmbedTokenPayload,
-  query: unknown,
-  schema: Schema.Codec<A, I>,
-) =>
-  Effect.gen(function* () {
-    const connection = yield* ApertureConnection.ApertureConnection;
-    const decision = ApertureEmbedPolicy.authorizeApertureEmbedRequest({
-      request: { method: "POST", mode: "pinned", path: "/api/v1/query", body: encodeJson(query) },
-      token,
-    });
-    if (!decision.allowed) return yield* failure(decision.message, "invalid_request");
-    return yield* Effect.scoped(
-      Effect.gen(function* () {
-        const response = yield* connection
-          .request({
-            method: "POST",
-            path: decision.path,
-            body: decision.body,
-            accept: "application/json",
-          })
-          .pipe(Effect.mapError((error) => failure(error.message)));
-        if (response.status < 200 || response.status >= 300) {
-          return yield* failure(`Aperture returned HTTP ${response.status}.`);
-        }
-        const json = yield* response.json.pipe(
-          Effect.mapError(() => failure("Aperture returned invalid JSON.")),
-        );
-        return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
-          Effect.mapError(() => failure("Aperture returned an unexpected response.")),
-        );
-      }),
-    );
-  });
+const requestJson = Effect.fn("ApertureHandlers.requestJson")(
+  <A, I>(token: ApertureEmbedTokenPayload, query: unknown, schema: Schema.Codec<A, I>) =>
+    Effect.gen(function* () {
+      const connection = yield* ApertureConnection.ApertureConnection;
+      const decision = ApertureEmbedPolicy.authorizeApertureEmbedRequest({
+        request: { method: "POST", mode: "pinned", path: "/api/v1/query", body: encodeJson(query) },
+        token,
+      });
+      if (!decision.allowed) return yield* failure(decision.message, "invalid_request");
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const response = yield* connection
+            .request({
+              method: "POST",
+              path: decision.path,
+              body: decision.body,
+              accept: "application/json",
+            })
+            .pipe(Effect.mapError((error) => failure(error.message)));
+          if (response.status < 200 || response.status >= 300) {
+            return yield* failure(`Aperture returned HTTP ${response.status}.`);
+          }
+          const json = yield* response.json.pipe(
+            Effect.mapError(() => failure("Aperture returned invalid JSON.")),
+          );
+          return yield* Schema.decodeUnknownEffect(schema)(json).pipe(
+            Effect.mapError(() => failure("Aperture returned an unexpected response.")),
+          );
+        }),
+      );
+    }),
+);
 
 const finiteNumber = (value: unknown): number | null =>
   typeof value === "number" && Number.isFinite(value) ? value : null;
@@ -260,53 +262,55 @@ const widgetFailure = (error: ApertureWidgetStore.ApertureWidgetError) =>
       : "orchestration_error",
   );
 
-const preview = (
-  toolName: string,
-  target: Pick<AperturePreview.AperturePreviewInput, "kind" | "spec" | "widget">,
-  options: PreviewOptions,
-) =>
-  Effect.gen(function* () {
-    const apertureSettings = yield* readEnabledApertureSettings;
-    const threadId = yield* callerThreadId(toolName);
-    if (
-      target.widget !== undefined &&
-      !isThreadWidgetId(target.widget.id, widgetIdPrefixForThread(threadId))
-    ) {
-      return yield* failure(INVALID_WIDGET_ID_MESSAGE, "invalid_request");
-    }
-    const scope = yield* resolveScope(apertureSettings, options);
-    const asOf = yield* resolveAsOf(options.asOf);
-    const previewService = yield* AperturePreview.AperturePreview;
-    const result = yield* previewService
-      .preview({
-        ...target,
-        ...scope,
+const preview = Effect.fn("ApertureHandlers.preview")(
+  (
+    toolName: string,
+    target: Pick<AperturePreview.AperturePreviewInput, "kind" | "spec" | "widget">,
+    options: PreviewOptions,
+  ) =>
+    Effect.gen(function* () {
+      const apertureSettings = yield* readEnabledApertureSettings;
+      const threadId = yield* callerThreadId(toolName);
+      if (
+        target.widget !== undefined &&
+        !isThreadWidgetId(target.widget.id, widgetIdPrefixForThread(threadId))
+      ) {
+        return yield* failure(INVALID_WIDGET_ID_MESSAGE, "invalid_request");
+      }
+      const scope = yield* resolveScope(apertureSettings, options);
+      const asOf = yield* resolveAsOf(options.asOf);
+      const previewService = yield* AperturePreview.AperturePreview;
+      const result = yield* previewService
+        .preview({
+          ...target,
+          ...scope,
+          asOf,
+          width: Math.min(1600, Math.max(320, options.width ?? RENDER_MEASURE_WIDTH)),
+          appearance: options.appearance ?? "dark",
+          ...(options.theme === undefined ? {} : { vizTheme: options.theme }),
+        })
+        .pipe(Effect.mapError(previewFailure));
+      return {
         asOf,
-        width: Math.min(1600, Math.max(320, options.width ?? RENDER_MEASURE_WIDTH)),
-        appearance: options.appearance ?? "dark",
-        ...(options.theme === undefined ? {} : { vizTheme: options.theme }),
-      })
-      .pipe(Effect.mapError(previewFailure));
-    return {
-      asOf,
-      width: result.width,
-      contentHeight: result.contentHeight,
-      capturedHeight: result.capturedHeight,
-      runtimeVersion: result.runtimeVersion,
-      dataStatus: result.dataStatus,
-      consoleMessages: result.consoleMessages,
-      embedErrors: result.embedErrors,
-      failedRequests: result.failedRequests,
-      screenshot: {
-        mimeType: "image/png" as const,
-        data: Buffer.from(result.png).toString("base64"),
         width: result.width,
-        height: result.capturedHeight,
-      },
-    };
-  });
+        contentHeight: result.contentHeight,
+        capturedHeight: result.capturedHeight,
+        runtimeVersion: result.runtimeVersion,
+        dataStatus: result.dataStatus,
+        consoleMessages: result.consoleMessages,
+        embedErrors: result.embedErrors,
+        failedRequests: result.failedRequests,
+        screenshot: {
+          mimeType: "image/png" as const,
+          data: Buffer.from(result.png).toString("base64"),
+          width: result.width,
+          height: result.capturedHeight,
+        },
+      };
+    }),
+);
 
-const render = (toolName: string, options: RenderOptions) =>
+const render = Effect.fn("ApertureHandlers.render")((toolName: string, options: RenderOptions) =>
   Effect.gen(function* () {
     const apertureSettings = yield* readEnabledApertureSettings;
     const threadId = yield* callerThreadId(toolName);
@@ -360,7 +364,7 @@ const render = (toolName: string, options: RenderOptions) =>
     const embedToken = yield* tokens
       .issue({ refId, threadId, ...scope, asOf })
       .pipe(Effect.mapError(() => failure("Aperture embed token could not be issued.")));
-    const apertureEmbed = yield* Schema.decodeUnknownEffect(ApertureEmbedReferenceSchema)({
+    const apertureEmbed = yield* decodeApertureEmbedReference({
       refId,
       ...target,
       ...scope,
@@ -374,7 +378,8 @@ const render = (toolName: string, options: RenderOptions) =>
       embedToken,
     }).pipe(Effect.mapError(() => failure("The rendered Aperture reference was invalid.")));
     return { apertureEmbed, message: RENDER_MESSAGE };
-  });
+  }),
+);
 
 const handlers = {
   aperture_status: McpToolAccess.readsAsCaller(() =>

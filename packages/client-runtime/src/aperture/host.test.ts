@@ -12,7 +12,6 @@ import {
   type ApertureEmbedHost,
   type ApertureEmbedHostFetchRequest,
   type ApertureEmbedHostFetchResult,
-  type ApertureEmbedHostOptions,
 } from "./host.ts";
 
 const THEME: ApertureEmbedTheme = {
@@ -38,7 +37,10 @@ interface PendingFetch {
 
 interface ApertureHostHarness {
   readonly host: ApertureEmbedHost;
-  readonly posts: Array<{ readonly message: ApertureEmbedHostMessage; readonly transfer: Transferable[] }>;
+  readonly posts: Array<{
+    readonly message: ApertureEmbedHostMessage;
+    readonly transfer: Transferable[];
+  }>;
   readonly fetches: PendingFetch[];
   readonly readyVersions: string[];
   readonly mismatchedProtocols: unknown[];

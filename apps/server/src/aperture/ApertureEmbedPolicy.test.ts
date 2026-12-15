@@ -117,13 +117,11 @@ const policyRows = [
 ] satisfies ReadonlyArray<{ name: string; request: PolicyRequest; allowed: boolean }>;
 
 describe("Aperture embed request policy", () => {
-  for (const row of policyRows) {
-    it(`${row.allowed ? "allows" : "denies"} ${row.name}`, () => {
-      expect(authorizeApertureEmbedRequest({ request: row.request, token }).allowed).toBe(
-        row.allowed,
-      );
-    });
-  }
+  it.each(policyRows)("$name", (row) => {
+    expect(authorizeApertureEmbedRequest({ request: row.request, token }).allowed).toBe(
+      row.allowed,
+    );
+  });
 
   it("rejects pinned live subscriptions with the pinned-live error", () => {
     const decision = authorizeApertureEmbedRequest({

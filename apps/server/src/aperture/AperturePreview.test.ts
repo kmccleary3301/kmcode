@@ -50,6 +50,7 @@ const arrowHistoryResponse = (rows = 0): Uint8Array => {
   return bytes;
 };
 const QueryResultSchema = Schema.Struct({ as_of: Schema.Number });
+const decodeQueryResult = Schema.decodeUnknownSync(QueryResultSchema);
 
 describe("Aperture preview bridge authorization", () => {
   it("pins history query requests to the preview timestamp", () => {
@@ -70,7 +71,7 @@ describe("Aperture preview bridge authorization", () => {
     expect(decision.allowed).toBe(true);
     if (!decision.allowed || decision.body === null)
       throw new Error("expected an allowed query body");
-    const query = Schema.decodeUnknownSync(QueryResultSchema)(JSON.parse(decision.body));
+    const query = decodeQueryResult(JSON.parse(decision.body));
     expect(query.as_of).toBe(1_577_836_800);
   });
 

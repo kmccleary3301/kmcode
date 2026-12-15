@@ -87,12 +87,10 @@ const make = Effect.gen(function* () {
         connectionError("unreachable", "Aperture API URL is not configured."),
       );
     }
-    let parsedUrl: URL;
-    try {
-      parsedUrl = new URL(baseUrl);
-    } catch {
-      return yield* Effect.fail(connectionError("bad_response", "Aperture API URL is invalid."));
-    }
+    const parsedUrl = yield* Effect.try({
+      try: () => new URL(baseUrl),
+      catch: () => connectionError("bad_response", "Aperture API URL is invalid."),
+    });
     if (
       (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") ||
       parsedUrl.username.length > 0 ||
@@ -118,34 +116,30 @@ const make = Effect.gen(function* () {
         connectionError("unauthorized", "Aperture API key is not configured."),
       );
     }
-    try {
-      const token = new TextDecoder("utf-8", { fatal: true }).decode(storedKey.value);
-      if (token.trim().length === 0) {
-        return yield* Effect.fail(
-          connectionError("unauthorized", "Aperture API key is not configured."),
-        );
-      }
-      return token;
-    } catch {
-      return yield* Effect.fail(connectionError("unauthorized", "Aperture API key is invalid."));
+    const token = yield* Effect.try({
+      try: () => new TextDecoder("utf-8", { fatal: true }).decode(storedKey.value),
+      catch: () => connectionError("unauthorized", "Aperture API key is invalid."),
+    });
+    if (token.trim().length === 0) {
+      return yield* Effect.fail(
+        connectionError("unauthorized", "Aperture API key is not configured."),
+      );
     }
+    return token;
   });
 
-  const request = (input: ApertureRequestInput) =>
+  const request = Effect.fn("ApertureConnection.request")((input: ApertureRequestInput) =>
     Effect.gen(function* () {
       const [baseUrl, token] = yield* Effect.all([apiUrl, apiToken]);
-      let url: URL;
-      try {
-        const base = new URL(baseUrl);
-        url = new URL(input.path, `${base.origin}/`);
-        if (url.origin !== base.origin || url.hash.length > 0) {
-          return yield* Effect.fail(
-            connectionError("bad_response", "Aperture request path is invalid."),
-          );
-        }
-      } catch {
-        return yield* Effect.fail(
+      const base = new URL(baseUrl);
+      const url = yield* Effect.try({
+        try: () => new URL(input.path, `${base.origin}/`),
+        catch: () =>
           connectionError("bad_response", "Aperture API URL or request path is invalid."),
+      });
+      if (url.origin !== base.origin || url.hash.length > 0) {
+        return yield* Effect.fail(
+          connectionError("bad_response", "Aperture request path is invalid."),
         );
       }
 
@@ -179,7 +173,8 @@ const make = Effect.gen(function* () {
         }),
         Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
       );
-    });
+    }),
+  );
 
   const decodeJson = <A, I>(
     response: HttpClientResponse.HttpClientResponse,
@@ -208,12 +203,7 @@ const make = Effect.gen(function* () {
   const health = Effect.scoped(
     Effect.gen(function* () {
       const baseUrl = yield* apiUrl;
-      let url: URL;
-      try {
-        url = new URL("/healthz", `${baseUrl}/`);
-      } catch {
-        return yield* Effect.fail(connectionError("bad_response", "Aperture API URL is invalid."));
-      }
+      const url = new URL("/healthz", `${baseUrl}/`);
       const response = yield* httpClient.execute(HttpClientRequest.get(url)).pipe(
         Effect.timeout(REQUEST_TIMEOUT),
         Effect.mapError(() =>
@@ -230,12 +220,7 @@ const make = Effect.gen(function* () {
   const ready = Effect.scoped(
     Effect.gen(function* () {
       const baseUrl = yield* apiUrl;
-      let url: URL;
-      try {
-        url = new URL("/readyz", `${baseUrl}/`);
-      } catch {
-        return yield* Effect.fail(connectionError("bad_response", "Aperture API URL is invalid."));
-      }
+      const url = new URL("/readyz", `${baseUrl}/`);
       const response = yield* httpClient.execute(HttpClientRequest.get(url)).pipe(
         Effect.timeout(REQUEST_TIMEOUT),
         Effect.mapError(() =>
@@ -256,7 +241,7 @@ const make = Effect.gen(function* () {
       { method: "GET", path: "/api/v1/viewer", body: null, accept: "application/json" },
       ApertureViewerDto,
     ),
-    projects: (entity) =>
+    projects: Effect.fn("ApertureConnection.projects")((entity) =>
       readJson(
         {
           method: "GET",
@@ -266,6 +251,7 @@ const make = Effect.gen(function* () {
         },
         Schema.Array(ApertureProjectDto),
       ),
+    ),
     health,
     ready,
   });

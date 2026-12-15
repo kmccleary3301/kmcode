@@ -3,7 +3,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
@@ -47,7 +47,7 @@ const tokenService: ApertureEmbedToken.ApertureEmbedToken["Service"] = {
 };
 
 const secretStore: ServerSecretStore.ServerSecretStore["Service"] = {
-  get: () => Effect.succeed(Option.some(new TextEncoder().encode("upstream-test-key"))),
+  get: () => Effect.succeedSome(new TextEncoder().encode("upstream-test-key")),
   set: () => Effect.void,
   create: () => Effect.void,
   getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes)),
@@ -105,74 +105,78 @@ const collectBridgeFetch = (input: ApertureFetchInput) =>
   });
 
 describe("Aperture embed bridge", () => {
-  it("rejects an invalid embed token before making an upstream request", async () => {
-    let requestCount = 0;
-    const invalidInput = {
-      ...fetchInput,
-      embedToken: "invalid-token",
-    } satisfies ApertureFetchInput;
-    const responseBody = new ReadableStream<Uint8Array>();
-    const layer = makeBridgeLayer(responseBody, () => {
-      requestCount += 1;
-    });
-    const result = await Effect.runPromise(
-      Effect.provide(Effect.result(collectBridgeFetch(invalidInput)), layer),
-    );
+  it.effect("rejects an invalid embed token before making an upstream request", () =>
+    Effect.gen(function* () {
+      let requestCount = 0;
+      const invalidInput = {
+        ...fetchInput,
+        embedToken: "invalid-token",
+      } satisfies ApertureFetchInput;
+      const responseBody = new ReadableStream<Uint8Array>();
+      const layer = makeBridgeLayer(responseBody, () => {
+        requestCount += 1;
+      });
+      const result = yield* Effect.provide(Effect.result(collectBridgeFetch(invalidInput)), layer);
 
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure.code).toBe("invalid_ref");
-    expect(requestCount).toBe(0);
-  });
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure.code).toBe("invalid_ref");
+      expect(requestCount).toBe(0);
+    }),
+  );
 
-  it("returns the upstream unauthorized error code", async () => {
-    const layer = ApertureEmbedBridge.layer.pipe(
-      Layer.provide(
-        Layer.mergeAll(
-          Layer.succeed(ApertureConnection.ApertureConnection, unauthorizedConnection),
-          Layer.succeed(ApertureEmbedToken.ApertureEmbedToken, tokenService),
+  it.effect("returns the upstream unauthorized error code", () =>
+    Effect.gen(function* () {
+      const layer = ApertureEmbedBridge.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            Layer.succeed(ApertureConnection.ApertureConnection, unauthorizedConnection),
+            Layer.succeed(ApertureEmbedToken.ApertureEmbedToken, tokenService),
+          ),
         ),
-      ),
-    );
-    const result = await Effect.runPromise(
-      Effect.provide(Effect.result(collectBridgeFetch(fetchInput)), layer),
-    );
-
-    expect(result._tag).toBe("Failure");
-    if (result._tag === "Failure") expect(result.failure.code).toBe("unauthorized");
-  });
-
-  it("cancels the upstream response body when the consumer interrupts the bridge stream", async () => {
-    let upstreamCanceled = false;
-    const chunkConsumed = Promise.withResolvers<void>();
-    const canceled = Promise.withResolvers<void>();
-    const responseBody = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3]));
-      },
-      cancel() {
-        upstreamCanceled = true;
-        canceled.resolve();
-      },
-    });
-    const layer = makeBridgeLayer(responseBody);
-    const interruptAfterChunk = Effect.gen(function* () {
-      const bridge = yield* ApertureEmbedBridge.ApertureEmbedBridge;
-      const fiber = yield* Effect.forkChild(
-        Stream.runForEach(bridge.fetch(fetchInput), (event) => {
-          if (event.type === "chunk") {
-            return Effect.sync(chunkConsumed.resolve).pipe(Effect.flatMap(() => Effect.never));
-          }
-          return Effect.void;
-        }),
-        { startImmediately: true },
       );
+      const result = yield* Effect.provide(Effect.result(collectBridgeFetch(fetchInput)), layer);
 
-      yield* Effect.promise(() => chunkConsumed.promise);
-      yield* Fiber.interrupt(fiber);
-      yield* Effect.promise(() => canceled.promise);
-      expect(upstreamCanceled).toBe(true);
-    });
+      expect(result._tag).toBe("Failure");
+      if (result._tag === "Failure") expect(result.failure.code).toBe("unauthorized");
+    }),
+  );
 
-    await Effect.runPromise(Effect.provide(interruptAfterChunk, layer));
-  });
+  it.effect(
+    "cancels the upstream response body when the consumer interrupts the bridge stream",
+    () =>
+      Effect.gen(function* () {
+        let upstreamCanceled = false;
+        const chunkConsumed = Promise.withResolvers<void>();
+        const canceled = Promise.withResolvers<void>();
+        const responseBody = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array([1, 2, 3]));
+          },
+          cancel() {
+            upstreamCanceled = true;
+            canceled.resolve();
+          },
+        });
+        const layer = makeBridgeLayer(responseBody);
+        const interruptAfterChunk = Effect.gen(function* () {
+          const bridge = yield* ApertureEmbedBridge.ApertureEmbedBridge;
+          const fiber = yield* Effect.forkChild(
+            Stream.runForEach(bridge.fetch(fetchInput), (event) => {
+              if (event.type === "chunk") {
+                return Effect.sync(chunkConsumed.resolve).pipe(Effect.flatMap(() => Effect.never));
+              }
+              return Effect.void;
+            }),
+            { startImmediately: true },
+          );
+
+          yield* Effect.promise(() => chunkConsumed.promise);
+          yield* Fiber.interrupt(fiber);
+          yield* Effect.promise(() => canceled.promise);
+          expect(upstreamCanceled).toBe(true);
+        });
+
+        yield* Effect.provide(interruptAfterChunk, layer);
+      }),
+  );
 });

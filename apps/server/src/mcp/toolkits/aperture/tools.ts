@@ -402,40 +402,83 @@ export const ApertureWidgetRenderTool = Tool.make("aperture_widget_render", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, false);
 
-const threadOnly = <T extends Tool.Any>(tool: T) =>
-  tool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
-
 export const ApertureToolkit = Toolkit.make(
-  threadOnly(ApertureStatusTool),
-  threadOnly(ApertureGuideTool),
-  threadOnly(ApertureQueryTool),
-  threadOnly(ApertureFigurePreviewTool),
-  threadOnly(ApertureFigureRenderTool),
-  threadOnly(ApertureWidgetPushTool),
-  threadOnly(ApertureWidgetListTool),
-  threadOnly(ApertureWidgetDeleteTool),
-  threadOnly(ApertureWidgetPreviewTool),
-  threadOnly(ApertureWidgetRenderTool),
+  ApertureStatusTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureGuideTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureFigurePreviewTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureFigureRenderTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetPushTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetListTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetDeleteTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetPreviewTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetRenderTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
 );
 
 export const ApertureStandardToolkit = Toolkit.make(
-  threadOnly(ApertureStatusTool),
-  threadOnly(ApertureGuideTool),
-  threadOnly(ApertureQueryTool),
-  threadOnly(ApertureFigureRenderTool),
-  threadOnly(ApertureWidgetPushTool),
-  threadOnly(ApertureWidgetListTool),
-  threadOnly(ApertureWidgetDeleteTool),
-  threadOnly(ApertureWidgetRenderTool),
+  ApertureStatusTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureGuideTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureFigureRenderTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetPushTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetListTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetDeleteTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+  ApertureWidgetRenderTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
 );
 
-export const ApertureFigurePreviewToolkit = Toolkit.make(threadOnly(ApertureFigurePreviewTool));
-export const ApertureWidgetPreviewToolkit = Toolkit.make(threadOnly(ApertureWidgetPreviewTool));
+export const ApertureFigurePreviewToolkit = Toolkit.make(
+  ApertureFigurePreviewTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+);
+export const ApertureWidgetPreviewToolkit = Toolkit.make(
+  ApertureWidgetPreviewTool.annotate(
+    McpSchema.EnabledWhen,
+    McpInvocationContext.hiddenFromOutsideClients,
+  ),
+);
 
 export interface ApertureToolkitSet {
-  readonly standard: Toolkit.Toolkit<typeof ApertureStandardToolkit.tools>;
-  readonly figurePreview: Toolkit.Toolkit<typeof ApertureFigurePreviewToolkit.tools>;
-  readonly widgetPreview: Toolkit.Toolkit<typeof ApertureWidgetPreviewToolkit.tools>;
+  readonly standard: typeof ApertureStandardToolkit;
+  readonly figurePreview: typeof ApertureFigurePreviewToolkit;
+  readonly widgetPreview: typeof ApertureWidgetPreviewToolkit;
 }
 
 export const apertureToolkitsWhen = (isEnabled: () => boolean): ApertureToolkitSet => {

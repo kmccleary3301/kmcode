@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -52,12 +52,10 @@ const runInStateDir = <A, E>(
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | Digest.Digest
   >,
 ) =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-aperture-widgets-" }).pipe(
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
+  effect.pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-aperture-widgets-" }).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   );
@@ -68,7 +66,7 @@ const widgetVersion = Effect.gen(function* () {
 });
 
 describe("Aperture widget store", () => {
-  it("maps successful pushes and compile diagnostics", () =>
+  it.effect("maps successful pushes and compile diagnostics", () =>
     runInStateDir(
       Effect.gen(function* () {
         const compiled = yield* makeStore(() =>
@@ -99,47 +97,53 @@ describe("Aperture widget store", () => {
           diagnostics: widgetDiagnostics,
         });
       }),
-    ));
+    ),
+  );
 
-  it("loads and verifies a widget module, keeps it available after restart, and rejects tampering", () =>
-    runInStateDir(
-      Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { stateDir } = yield* ServerConfig.ServerConfig;
-        const version = yield* widgetVersion;
-        const modulePath = path.join(
-          stateDir,
-          "aperture-widgets",
-          `km-thread-a-demo-widget.${version}.js`,
-        );
-        let requestedPath = "";
-        const online = yield* makeStore((url) => {
-          requestedPath = url;
-          return new Response(widgetModule, { status: 200 });
-        });
-        expect(yield* online.module({ id: "km-thread-a-demo-widget", version })).toBe(widgetModule);
-        expect(requestedPath).toBe(`/api/dev/widgets/km-thread-a-demo-widget.js?v=${version}`);
-        expect(yield* fs.readFileString(modulePath)).toBe(widgetModule);
+  it.effect(
+    "loads and verifies a widget module, keeps it available after restart, and rejects tampering",
+    () =>
+      runInStateDir(
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const version = yield* widgetVersion;
+          const modulePath = path.join(
+            stateDir,
+            "aperture-widgets",
+            `km-thread-a-demo-widget.${version}.js`,
+          );
+          let requestedPath = "";
+          const online = yield* makeStore((url) => {
+            requestedPath = url;
+            return new Response(widgetModule, { status: 200 });
+          });
+          expect(yield* online.module({ id: "km-thread-a-demo-widget", version })).toBe(
+            widgetModule,
+          );
+          expect(requestedPath).toBe(`/api/dev/widgets/km-thread-a-demo-widget.js?v=${version}`);
+          expect(yield* fs.readFileString(modulePath)).toBe(widgetModule);
 
-        const restarted = yield* makeStore(() => new Response("offline", { status: 503 }));
-        expect(yield* restarted.module({ id: "km-thread-a-demo-widget", version })).toBe(
-          widgetModule,
-        );
+          const restarted = yield* makeStore(() => new Response("offline", { status: 503 }));
+          expect(yield* restarted.module({ id: "km-thread-a-demo-widget", version })).toBe(
+            widgetModule,
+          );
 
-        yield* fs.writeFileString(modulePath, `${widgetModule}tampered`);
-        const tampered = yield* makeStore(
-          () => new Response(`${widgetModule}tampered`, { status: 200 }),
-        );
-        const error = yield* tampered
-          .module({ id: "km-thread-a-demo-widget", version })
-          .pipe(Effect.flip);
-        expect(error.code).toBe("integrity");
-        expect(yield* fs.exists(modulePath)).toBe(false);
-      }),
-    ));
+          yield* fs.writeFileString(modulePath, `${widgetModule}tampered`);
+          const tampered = yield* makeStore(
+            () => new Response(`${widgetModule}tampered`, { status: 200 }),
+          );
+          const error = yield* tampered
+            .module({ id: "km-thread-a-demo-widget", version })
+            .pipe(Effect.flip);
+          expect(error.code).toBe("integrity");
+          expect(yield* fs.exists(modulePath)).toBe(false);
+        }),
+      ),
+  );
 
-  it("preserves pinned module bytes across re-push and upstream deletion", () =>
+  it.effect("preserves pinned module bytes across re-push and upstream deletion", () =>
     runInStateDir(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -205,9 +209,10 @@ describe("Aperture widget store", () => {
         ]);
         expect(requests).toHaveLength(requestCount);
       }),
-    ));
+    ),
+  );
 
-  it("rejects invalid widget ids before making a request", () =>
+  it.effect("rejects invalid widget ids before making a request", () =>
     runInStateDir(
       Effect.gen(function* () {
         let requests = 0;
@@ -221,5 +226,6 @@ describe("Aperture widget store", () => {
         expect(error.code).toBe("invalid");
         expect(requests).toBe(0);
       }),
-    ));
+    ),
+  );
 });

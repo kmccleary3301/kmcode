@@ -1556,57 +1556,61 @@ export const layerHtmlToolkit = Layer.mergeAll(
   imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
 ).pipe(Layer.provide(HtmlRender.layer));
 
-const registerApertureFigurePreview = (toolkit: ApertureToolkitSet["figurePreview"]) =>
-  Effect.gen(function* () {
-    const preview = yield* AperturePreview.AperturePreview;
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const built = yield* toolkit;
-    yield* registerImageTool(
-      toolkit.tools.aperture_figure_preview,
-      (payload) =>
-        built
-          .handle("aperture_figure_preview", payload)
-          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-      (effect) =>
-        effect.pipe(
-          Effect.provideService(AperturePreview.AperturePreview, preview),
-          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-          Effect.provideService(ServerSettings.ServerSettingsService, settings),
-        ),
-      "preview",
-      (error) =>
-        isOrchestratorMcpFailure(error) || AiError.isAiError(error)
-          ? error.message
-          : "Aperture figure preview failed.",
-    );
-  });
+const registerApertureFigurePreview = Effect.fn("McpHttpServer.registerApertureFigurePreview")(
+  (toolkit: ApertureToolkitSet["figurePreview"]) =>
+    Effect.gen(function* () {
+      const preview = yield* AperturePreview.AperturePreview;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const built = yield* toolkit;
+      yield* registerImageTool(
+        toolkit.tools.aperture_figure_preview,
+        (payload) =>
+          built
+            .handle("aperture_figure_preview", payload)
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+        (effect) =>
+          effect.pipe(
+            Effect.provideService(AperturePreview.AperturePreview, preview),
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+            Effect.provideService(ServerSettings.ServerSettingsService, settings),
+          ),
+        "preview",
+        (error) =>
+          isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+            ? error.message
+            : "Aperture figure preview failed.",
+      );
+    }),
+);
 
-const registerApertureWidgetPreview = (toolkit: ApertureToolkitSet["widgetPreview"]) =>
-  Effect.gen(function* () {
-    const preview = yield* AperturePreview.AperturePreview;
-    const threads = yield* ThreadManagementService.ThreadManagementService;
-    const settings = yield* ServerSettings.ServerSettingsService;
-    const built = yield* toolkit;
-    yield* registerImageTool(
-      toolkit.tools.aperture_widget_preview,
-      (payload) =>
-        built
-          .handle("aperture_widget_preview", payload)
-          .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
-      (effect) =>
-        effect.pipe(
-          Effect.provideService(AperturePreview.AperturePreview, preview),
-          Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
-          Effect.provideService(ServerSettings.ServerSettingsService, settings),
-        ),
-      "preview",
-      (error) =>
-        isOrchestratorMcpFailure(error) || AiError.isAiError(error)
-          ? error.message
-          : "Aperture widget preview failed.",
-    );
-  });
+const registerApertureWidgetPreview = Effect.fn("McpHttpServer.registerApertureWidgetPreview")(
+  (toolkit: ApertureToolkitSet["widgetPreview"]) =>
+    Effect.gen(function* () {
+      const preview = yield* AperturePreview.AperturePreview;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const built = yield* toolkit;
+      yield* registerImageTool(
+        toolkit.tools.aperture_widget_preview,
+        (payload) =>
+          built
+            .handle("aperture_widget_preview", payload)
+            .pipe(Stream.unwrap, Stream.run(Sink.last()), Effect.flatMap(Effect.fromOption)),
+        (effect) =>
+          effect.pipe(
+            Effect.provideService(AperturePreview.AperturePreview, preview),
+            Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
+            Effect.provideService(ServerSettings.ServerSettingsService, settings),
+          ),
+        "preview",
+        (error) =>
+          isOrchestratorMcpFailure(error) || AiError.isAiError(error)
+            ? error.message
+            : "Aperture widget preview failed.",
+      );
+    }),
+);
 
 const apertureToolkitLayer = Effect.gen(function* () {
   const settings = yield* ServerSettings.ServerSettingsService;

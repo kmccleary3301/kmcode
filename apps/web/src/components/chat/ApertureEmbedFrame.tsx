@@ -23,6 +23,7 @@ import { useAssetUrlRefresh, useFrameAssetSrc } from "~/assets/assetUrls";
 import { useHtmlRenderTheme } from "~/hooks/useHtmlRenderTheme";
 import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
+import { observeResize } from "~/lib/observeResize";
 import { apertureEnvironment } from "~/state/aperture";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { getThemeDefinition, resolveThemeHalf } from "~/themePalette";
@@ -119,29 +120,30 @@ export function ApertureEmbedFrame(props: {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [visible, setVisible] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the embed box and tracks visibility through DOM observers so live requests pause off-screen
   useLayoutEffect(() => {
     const box = boxRef.current;
     if (box === null) return;
     setWidth(box.clientWidth);
-    const resize = new ResizeObserver(([entry]) => {
+    const stopObservingResize = observeResize(box, ([entry]) => {
       if (entry !== undefined) setWidth(entry.contentRect.width);
     });
     const intersection = new IntersectionObserver(([entry]) => {
       if (entry !== undefined) setVisible(entry.isIntersecting);
     });
-    resize.observe(box);
     intersection.observe(box);
     return () => {
-      resize.disconnect();
+      stopObservingResize();
       intersection.disconnect();
     };
-  }, [linkOnly]);
+  }, []);
 
   const frameId = useId();
   const [streaming, setStreaming] = useState(false);
   const live = mode.kind === "live";
   const liveFrame = useRef<ApertureLiveFrameRegistration | null>(null);
   const liveState = useRef({ live, visible });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this frame with the shared request scheduler for its mounted lifetime
   useEffect(() => {
     const handle = registerApertureLiveFrame(threadKey, frameId, setStreaming);
     liveFrame.current = handle;
@@ -151,6 +153,7 @@ export function ApertureEmbedFrame(props: {
       liveFrame.current = null;
     };
   }, [frameId, threadKey]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the scheduler's live and visible state in sync so hidden frames pause streaming
   useEffect(() => {
     liveState.current = { live, visible };
     liveFrame.current?.update({ live, visible });
@@ -167,41 +170,47 @@ export function ApertureEmbedFrame(props: {
   });
   const src = reload.src ?? runtime.src;
 
+  const widgetId = reference.widget?.id ?? null;
+  const widgetVersion = reference.widget?.version ?? null;
   const widgetResource =
-    reference.widget === undefined
+    widgetId === null || widgetVersion === null
       ? null
       : {
           _tag: "aperture-widget" as const,
-          id: reference.widget.id,
-          version: reference.widget.version,
+          id: widgetId,
+          version: widgetVersion,
         };
   const mintWidgetUrl = useAssetUrlRefresh(environmentId, widgetResource);
   const mintWidgetUrlRef = useRef(mintWidgetUrl);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the async widget loader on the latest URL mint callback without restarting it
   useLayoutEffect(() => {
     mintWidgetUrlRef.current = mintWidgetUrl;
   }, [mintWidgetUrl]);
   const [widgetCode, setWidgetCode] = useState<string | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the selected widget module and surfaces its load state while the frame is mounted
   useEffect(() => {
-    if (widgetResource === null) return;
+    if (environmentId === null || widgetId === null || widgetVersion === null) return;
     let cancelled = false;
     void (async () => {
       const url = await mintWidgetUrlRef.current();
       if (url === null) throw new Error(gt`No connection to the environment.`);
       const response = await fetch(url, { cache: "no-store" });
-      if (!response.ok) throw new Error(gt`The widget's code returned ${{ status: response.status }}.`);
+      if (!response.ok)
+        throw new Error(gt`The widget's code returned ${{ status: response.status }}.`);
       return response.text();
     })().then(
       (code) => {
         if (!cancelled) setWidgetCode(code);
       },
       () => {
-        if (!cancelled) setIssue({ kind: "unavailable", message: gt`The widget's code could not be loaded.` });
+        if (!cancelled)
+          setIssue({ kind: "unavailable", message: gt`The widget's code could not be loaded.` });
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [environmentId, gt, reference.widget?.id, reference.widget?.version, reload.key]);
+  }, [environmentId, gt, widgetId, widgetVersion]);
 
   const contentBase = {
     kind: reference.kind,
@@ -315,7 +324,10 @@ export function ApertureEmbedFrame(props: {
               <span className="flex items-center gap-1">
                 <span
                   aria-hidden
-                  className={cn("size-1.5 rounded-full", paused ? "bg-muted-foreground/60" : "bg-success")}
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    paused ? "bg-muted-foreground/60" : "bg-success",
+                  )}
                 />
                 {paused ? gt`Live · paused` : gt`Live`}
               </span>
@@ -376,7 +388,9 @@ export function ApertureEmbedFrame(props: {
       <div className="flex flex-col gap-1">
         {header}
         <p className="text-muted-foreground text-xs">
-          <T>This <Var>{reference.kind}</Var> needs a newer KM Code to show here.</T>
+          <T>
+            This <Var>{reference.kind}</Var> needs a newer KM Code to show here.
+          </T>
         </p>
       </div>
     );
@@ -399,7 +413,7 @@ export function ApertureEmbedFrame(props: {
           {shownIssue.kind === "embed" && shownIssue.detail !== undefined ? (
             <details className="mt-1">
               <summary className="cursor-pointer select-none">{gt`Details`}</summary>
-              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-[11px]">
+              <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap font-mono text-2xs">
                 {shownIssue.detail}
               </pre>
             </details>
@@ -463,10 +477,12 @@ function ApertureEmbedDocument(props: {
 }) {
   const frameRef = useRef<HTMLIFrameElement>(null);
   const latest = useRef(props);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps sandbox callbacks pointed at current props while preserving host identity
   useLayoutEffect(() => {
     latest.current = props;
   });
   const hostRef = useRef<ApertureEmbedHost | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the sandbox host and message listener for this iframe's lifetime
   useLayoutEffect(() => {
     const initial = latest.current;
     const host = makeApertureEmbedHost({
@@ -495,10 +511,14 @@ function ApertureEmbedDocument(props: {
       hostRef.current = null;
     };
   }, []);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards theme changes to the imperative sandbox host
   useEffect(() => hostRef.current?.setTheme(props.theme), [props.theme]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forwards live or pinned mode changes to the imperative sandbox host
   useEffect(() => hostRef.current?.setMode(props.mode), [props.mode]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps sandbox visibility aligned with the frame intersection state
   useEffect(() => hostRef.current?.setVisible(props.visible), [props.visible]);
   const { ready } = props;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- times out runtime startup because the sandbox cannot report a failed launch before responding
   useEffect(() => {
     if (ready) return;
     const timer = setTimeout(() => latest.current.onStartFailed(), READY_TIMEOUT_MS);

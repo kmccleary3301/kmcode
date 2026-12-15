@@ -1687,7 +1687,7 @@ type ApertureConnectionTestState =
 function ApertureIntegrationSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const { selected } = useSettingsScope();
+  const { environment: selected } = useSettingsScope();
   const aperture = useScopedSettings((settings) => settings.aperture);
   const updateScopedSettings = useUpdateScopedSettings();
   const canWriteSettings = useScopedSettingsWriteAllowed();
@@ -1731,9 +1731,7 @@ function ApertureIntegrationSettings() {
       </span>
     ) : connectionTest?.kind === "success" ? (
       <div role="status" className="space-y-1">
-        <p>
-          {gt`Connected as ${{ viewer: connectedViewerName }}`}
-        </p>
+        <p>{gt`Connected as ${{ viewer: connectedViewerName }}`}</p>
         {connectionTest.result.projects.length > 0 ? (
           <ul className="list-disc pl-4">
             {connectionTest.result.projects.map((project) => (

@@ -17,7 +17,7 @@ const payload = {
 } satisfies ApertureEmbedTokenIssueInput;
 
 const secretStore: ServerSecretStore.ServerSecretStore["Service"] = {
-  get: () => Effect.succeed(Option.none()),
+  get: () => Effect.succeedNone,
   set: () => Effect.void,
   create: () => Effect.void,
   getOrCreateRandom: (_name, bytes) => Effect.succeed(new Uint8Array(bytes).fill(42)),

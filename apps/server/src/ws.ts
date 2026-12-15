@@ -4203,6 +4203,12 @@ export const layerWsRpc = (
                   : {}),
               });
             }
+            if (
+              input.resource._tag === "aperture-runtime" ||
+              input.resource._tag === "aperture-widget"
+            ) {
+              return yield* issueAssetUrl({ resource: input.resource });
+            }
             const thread = yield* threadManagement
               .getThreadRecords(input.resource.threadId, [])
               .pipe(
@@ -4815,13 +4821,11 @@ const layerApertureRpc = Layer.mergeAll(
       const apertureConnection = yield* ApertureConnection.ApertureConnection;
       const testConnection = Effect.gen(function* () {
         const settings = yield* serverSettings.getSettings.pipe(
-          Effect.mapError(
-            (): ApertureConnectionError => ({
-              _tag: "ApertureConnectionError",
-              code: "bad_response",
-              message: "Aperture settings could not be loaded.",
-            }),
-          ),
+          Effect.mapError((): ApertureConnectionError => ({
+            _tag: "ApertureConnectionError",
+            code: "bad_response",
+            message: "Aperture settings could not be loaded.",
+          })),
         );
         const viewer = yield* apertureConnection.viewer;
         const configuredEntity = settings.aperture.defaultEntity.trim();
@@ -4850,13 +4854,11 @@ const layerApertureRpc = Layer.mergeAll(
       return (input: ApertureFetchInput) =>
         Stream.unwrap(
           threadManagement.getThreadRecords(input.threadId, []).pipe(
-            Effect.mapError(
-              (): ApertureFetchErrorType => ({
-                _tag: "ApertureFetchError",
-                code: "invalid_ref",
-                message: "Aperture reference is not available in this thread.",
-              }),
-            ),
+            Effect.mapError((): ApertureFetchErrorType => ({
+              _tag: "ApertureFetchError",
+              code: "invalid_ref",
+              message: "Aperture reference is not available in this thread.",
+            })),
             Effect.as(apertureEmbedBridge.fetch(input)),
           ),
         );

@@ -1,4 +1,8 @@
-import { WS_METHODS, type ApertureFetchInput, type ApertureFetchStreamEvent } from "@t3tools/contracts";
+import {
+  WS_METHODS,
+  type ApertureFetchInput,
+  type ApertureFetchStreamEvent,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import type { Atom } from "effect/reactivity";

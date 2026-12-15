@@ -68,12 +68,10 @@ export const make = Effect.gen(function* () {
     if (baseUrl.length === 0) {
       return yield* Effect.fail(runtimeError("unreachable", "Aperture web URL is not configured."));
     }
-    let url: URL;
-    try {
-      url = new URL(baseUrl);
-    } catch {
-      return yield* Effect.fail(runtimeError("bad_response", "Aperture web URL is invalid."));
-    }
+    const url = yield* Effect.try({
+      try: () => new URL(baseUrl),
+      catch: () => runtimeError("bad_response", "Aperture web URL is invalid."),
+    });
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
       url.username.length > 0 ||
@@ -169,18 +167,19 @@ export const make = Effect.gen(function* () {
     digest.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
 
   // The runtime embeds its own version, so the hash covers the document with that version masked.
-  const isVerifiedDocument = (version: string, bytes: Uint8Array) =>
-    Effect.gen(function* () {
-      let html: string;
-      try {
-        html = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-      } catch {
-        return false;
-      }
+  const isVerifiedDocument = Effect.fn("ApertureRuntime.isVerifiedDocument")(
+    function* (version: string, bytes: Uint8Array) {
+      const html = yield* Effect.try({
+        try: () => new TextDecoder("utf-8", { fatal: true }).decode(bytes),
+        catch: () => null,
+      }).pipe(Effect.orElseSucceed(() => null));
+      if (html === null) return false;
       if (!html.includes(version)) return false;
       const template = html.replaceAll(version, RUNTIME_VERSION_PLACEHOLDER);
-      return (yield* sha256Hex(template)) === version;
-    }).pipe(Effect.orElseSucceed(() => false));
+      return yield* sha256Hex(template).pipe(Effect.map((hash) => hash === version));
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   const remember = (version: string, bytes: Uint8Array) =>
     Ref.update(cache, (current) => {
@@ -199,14 +198,16 @@ export const make = Effect.gen(function* () {
 
   // Pinned messages keep referencing the runtime version they were rendered with, so verified
   // documents outlive restarts; a file that no longer verifies is treated as absent.
-  const readStored = (version: string) =>
-    Effect.gen(function* () {
+  const readStored = Effect.fn("ApertureRuntime.readStored")(
+    function* (version: string) {
       const bytes = yield* fs.readFile(storedPath(version));
       return (yield* isVerifiedDocument(version, bytes)) ? bytes : null;
-    }).pipe(Effect.orElseSucceed(() => null));
+    },
+    Effect.orElseSucceed(() => null),
+  );
 
-  const store = (version: string, bytes: Uint8Array) =>
-    Effect.gen(function* () {
+  const store = Effect.fn("ApertureRuntime.store")(
+    function* (version: string, bytes: Uint8Array) {
       yield* writeFileStringAtomically({
         filePath: storedPath(version),
         contents: new TextDecoder().decode(bytes),
@@ -229,33 +230,28 @@ export const make = Effect.gen(function* () {
       yield* Effect.forEach(aged.slice(0, aged.length - RUNTIME_STORE_MAX_VERSIONS), ({ entry }) =>
         fs.remove(path.join(storeDirectory, entry)),
       );
-    }).pipe(
-      Effect.provideService(FileSystem.FileSystem, fs),
-      Effect.provideService(Path.Path, path),
-      Effect.ignoreCause({ log: true }),
-    );
+    },
+    Effect.provideService(FileSystem.FileSystem, fs),
+    Effect.provideService(Path.Path, path),
+    Effect.ignoreCause({ log: true }),
+  );
 
-  const lookup = (version: string) =>
-    Effect.gen(function* () {
-      const remembered = (yield* Ref.get(cache)).get(version);
-      if (remembered !== undefined) return remembered;
-      const stored = yield* readStored(version);
-      if (stored !== null) yield* remember(version, stored);
-      return stored;
-    });
+  const lookup = Effect.fn("ApertureRuntime.lookup")(function* (version: string) {
+    const remembered = (yield* Ref.get(cache)).get(version);
+    if (remembered !== undefined) return remembered;
+    const stored = yield* readStored(version);
+    if (stored !== null) yield* remember(version, stored);
+    return stored;
+  });
 
   const getLatest = Effect.gen(function* () {
     const baseUrl = yield* runtimeBaseUrl;
     const versionUrl = new URL(`${baseUrl}/embed/runtime.version`);
     const versionBytes = yield* fetchBytes(versionUrl, 128);
-    let version: string;
-    try {
-      version = new TextDecoder("utf-8", { fatal: true }).decode(versionBytes).trim();
-    } catch {
-      return yield* Effect.fail(
-        runtimeError("bad_response", "Aperture runtime version is not valid UTF-8."),
-      );
-    }
+    const version = yield* Effect.try({
+      try: () => new TextDecoder("utf-8", { fatal: true }).decode(versionBytes).trim(),
+      catch: () => runtimeError("bad_response", "Aperture runtime version is not valid UTF-8."),
+    });
     if (!RUNTIME_VERSION_PATTERN.test(version)) {
       return yield* Effect.fail(
         runtimeError("bad_response", "Aperture runtime version is not a SHA-256 hash."),
@@ -279,8 +275,9 @@ export const make = Effect.gen(function* () {
 
   return ApertureRuntime.of({
     getLatest,
-    getCached: (version) =>
+    getCached: Effect.fn("ApertureRuntime.getCached")((version) =>
       RUNTIME_VERSION_PATTERN.test(version) ? lookup(version) : Effect.succeed(null),
+    ),
   });
 });
 

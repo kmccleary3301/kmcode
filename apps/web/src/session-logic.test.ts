@@ -1323,12 +1323,7 @@ describe("HTML renders in the timeline", () => {
       sourceThreadId: "source-thread",
       apertureEmbed,
     });
-    expect(rowsFor(entries, false)).toEqual([
-      "message",
-      "turn-fold",
-      "aperture-embed",
-      "message",
-    ]);
+    expect(rowsFor(entries, false)).toEqual(["message", "turn-fold", "aperture-embed", "message"]);
     expect(turn(apertureCall("running")).some((entry) => entry.kind === "aperture-embed")).toBe(
       false,
     );

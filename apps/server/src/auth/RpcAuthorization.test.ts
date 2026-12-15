@@ -94,7 +94,6 @@ describe("RPC authorization scopes", () => {
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.apertureFetch)).toBe(AuthOrchestrationReadScope);
   });
-
 });
 
 it("requires operate permission for host retry while preserving read-only listing", () => {

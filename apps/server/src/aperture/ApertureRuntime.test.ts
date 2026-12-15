@@ -7,7 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import { HttpClient, HttpClientResponse } from "effect/http";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -49,18 +49,16 @@ const runInStateDir = <A, E>(
     ServerConfig.ServerConfig | FileSystem.FileSystem | Path.Path | Digest.Digest
   >,
 ) =>
-  Effect.runPromise(
-    effect.pipe(
-      Effect.provide(
-        ServerConfig.layerTest(process.cwd(), { prefix: "t3-aperture-runtime-" }).pipe(
-          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-        ),
+  effect.pipe(
+    Effect.provide(
+      ServerConfig.layerTest(process.cwd(), { prefix: "t3-aperture-runtime-" }).pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     ),
   );
 
 describe("Aperture runtime store", () => {
-  it("serves a verified runtime version after a restart while Aperture is down", () =>
+  it.effect("serves a verified runtime version after a restart while Aperture is down", () =>
     runInStateDir(
       Effect.gen(function* () {
         const { version, html } = yield* runtimeDocument;
@@ -75,9 +73,10 @@ describe("Aperture runtime store", () => {
         expect(cached === null ? null : new TextDecoder().decode(cached)).toBe(html);
         expect(yield* restarted.getCached("0".repeat(64))).toBeNull();
       }),
-    ));
+    ),
+  );
 
-  it("drops a stored runtime whose contents no longer match its version", () =>
+  it.effect("drops a stored runtime whose contents no longer match its version", () =>
     runInStateDir(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -97,9 +96,10 @@ describe("Aperture runtime store", () => {
         const restarted = yield* makeRuntime(null);
         expect(yield* restarted.getCached(version)).toBeNull();
       }),
-    ));
+    ),
+  );
 
-  it("rejects and does not store a runtime whose contents do not match its version", () =>
+  it.effect("rejects and does not store a runtime whose contents do not match its version", () =>
     runInStateDir(
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -117,5 +117,6 @@ describe("Aperture runtime store", () => {
           false,
         );
       }),
-    ));
+    ),
+  );
 });

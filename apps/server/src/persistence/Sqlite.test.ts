@@ -53,10 +53,6 @@ const kmMigrationExpectations: ReadonlyArray<{
     migrationName: "runtime-runs-recovery-index",
     indexName: "orchestration_v2_projection_runs_runtime_recovery_idx",
   },
-  {
-    migrationName: "subagent-child-recovery-index",
-    indexName: "orchestration_v2_projection_subagents_child_recovery_idx",
-  },
 ];
 const kmIndexNames = new Set(kmMigrationExpectations.map(({ indexName }) => indexName));
 const droppedLegacyIndexNames = new Set([
@@ -65,6 +61,7 @@ const droppedLegacyIndexNames = new Set([
   "orchestration_v2_projection_subagents_recovery_idx",
   "idx_projection_thread_messages_thread_created_sequence",
   "orchestration_v2_turn_item_positions_run_idx",
+  "orchestration_v2_projection_subagents_child_recovery_idx",
 ]);
 const workerData = vi.hoisted((): Array<unknown> => []);
 

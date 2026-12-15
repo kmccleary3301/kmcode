@@ -40,15 +40,6 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       WHERE status IN ('preparing', 'starting', 'running', 'waiting')`,
     ]),
   ],
-  // ProjectionStore.getRecoveryThreadIds finds child threads with live root nodes.
-  [
-    "subagent-child-recovery-index",
-    runStatements([
-      `CREATE INDEX IF NOT EXISTS orchestration_v2_projection_subagents_child_recovery_idx
-      ON orchestration_v2_projection_subagents(child_thread_id)
-      WHERE child_thread_id IS NOT NULL`,
-    ]),
-  ],
   // ProviderRuntimeRecovery settles open provider turns whose attempt ended
   // (km/undrift-recovery 41ec68f9e4); that scan filters on status alone.
   [
@@ -59,10 +50,11 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       WHERE status IN ('pending', 'running')`,
     ]),
   ],
-  // Legacy KM databases carry these indexes, but no undrift query plan uses them:
+  // Legacy KM databases carry these indexes, but no undrift query plan needs them:
   // upstream indexes cover recovery and queue reads, upstream 029 covers message
-  // ordering, and upstream turn-item positions have no run_id. Each one only adds
-  // write cost, so drop them.
+  // ordering, upstream turn-item positions have no run_id, and upstream's full
+  // child_thread_idx serves child-thread lookups (the partial KM copy outranked
+  // it in the planner). Each one only adds write cost, so drop them.
   [
     "drop-unused-legacy-indexes",
     runStatements([
@@ -71,6 +63,7 @@ export const kmMigrationEntries: ReadonlyArray<KmMigrationEntry> = [
       "DROP INDEX IF EXISTS orchestration_v2_projection_subagents_recovery_idx",
       "DROP INDEX IF EXISTS idx_projection_thread_messages_thread_created_sequence",
       "DROP INDEX IF EXISTS orchestration_v2_turn_item_positions_run_idx",
+      "DROP INDEX IF EXISTS orchestration_v2_projection_subagents_child_recovery_idx",
     ]),
   ],
 ];

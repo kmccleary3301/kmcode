@@ -1802,6 +1802,80 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piTest(
+    "interrupts an OMP child when its settled session reports no pending async work",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emit(pi.toolStart("call_workpool", "eval", { code: "await pool.wait()" }));
+      yield* fake.emit({
+        type: "subagent_progress",
+        payload: {
+          index: 0,
+          agent: "task",
+          agentSource: "extension",
+          task: "collect evidence",
+          parentToolCallId: "call_workpool",
+          progress: {
+            id: "researcher-b1",
+            agent: "task",
+            status: "running",
+            task: "collect evidence",
+          },
+        },
+      });
+      yield* fake.emit(
+        pi.toolEnd(
+          "call_workpool",
+          "eval",
+          textResult("Spawned background work", {
+            details: { async: { state: "running", jobId: "research" } },
+          }),
+        ),
+      );
+      yield* fake.emitAll(
+        pi.toolStart("after-workpool", "read", { path: "sentinel" }),
+        pi.toolEnd("after-workpool", "read", textResult("done")),
+      );
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "dynamic_tool" &&
+          event.turnItem.nativeItemRef?.nativeId === "after-workpool" &&
+          event.turnItem.status === "completed",
+      );
+
+      const activeSubagents = harness
+        .events()
+        .flatMap((event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_workpool:subagent:researcher-b1"
+            ? [event.subagent]
+            : [],
+        );
+      assert.equal(activeSubagents.at(-1)?.status, "running");
+      const pendingAfterSpawn = harness.session.hasPendingBackgroundWork;
+      assert.isDefined(pendingAfterSpawn);
+      if (pendingAfterSpawn !== undefined) assert.isTrue(yield* pendingAfterSpawn);
+
+      fake.queueState({ hasPendingAsyncWork: false });
+      yield* fake.emit(pi.settled());
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      const settledSubagents = harness
+        .events()
+        .flatMap((event) =>
+          event.type === "subagent.updated" &&
+          event.subagent.nativeTaskRef?.nativeId === "call_workpool:subagent:researcher-b1"
+            ? [event.subagent]
+            : [],
+        );
+      assert.equal(settledSubagents.at(-1)?.status, "interrupted");
+      const pendingAfterSettle = harness.session.hasPendingBackgroundWork;
+      assert.isDefined(pendingAfterSettle);
+      if (pendingAfterSettle !== undefined) assert.isFalse(yield* pendingAfterSettle);
+    }),
+  );
+
   const emitAsyncWidget = (fake: FakePi, id: string, runs: ReadonlyArray<unknown>) =>
     fake.emit({
       type: "extension_ui_request",

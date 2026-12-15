@@ -113,6 +113,8 @@ const PI_INHERIT_MODEL_SLUG = "default";
 const STREAM_FLUSH_MS = 50;
 const PI_REQUEST_TIMEOUT_MS = 15_000;
 const PI_SUBAGENT_ASYNC_PREFIX = "PI_SUBAGENT_ASYNC_JSON:";
+const PI_WORKPOOL_BATCH_RESULT_PATTERN =
+  /^## ([^\r\n]+?) · agent `[^`\r\n]+` · (completed|failed|cancelled)\s*$/gm;
 const decodePiJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodePiJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const PI_SESSION_TIMEOUT_MS = 60_000;
@@ -405,6 +407,7 @@ interface OpenPiSubagentTask {
   readonly agent: string;
   readonly task: string;
   readonly model: string | null;
+  readonly nativeAgentId?: string;
 }
 
 interface ActivePiTurn {
@@ -739,6 +742,31 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       const openTools = new Map<string, ActivePiTurn>();
       // Subagents a `subagent` call showed as running, by call and task key, until they finish.
       const openSubagentTasks = new Map<string, Map<string, OpenPiSubagentTask>>();
+      const openSubagentTaskTurns = new Map<string, ActivePiTurn>();
+      const hasOpenOmpSubagentTasks = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
+        if (driver !== "omp") return false;
+        for (const [toolCallId, turn] of openSubagentTaskTurns) {
+          if ((openSubagentTasks.get(toolCallId)?.size ?? 0) === 0) continue;
+          if (
+            providerThreadId === undefined ||
+            turn.turnInput.providerThread.id === providerThreadId
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
+      const hasOpenOmpSubagentWorkForTurn = (providerTurnId: OrchestrationV2ProviderTurn["id"]) => {
+        for (const [toolCallId, turn] of openSubagentTaskTurns) {
+          if (
+            turn.providerTurn.id === providerTurnId &&
+            (openSubagentTasks.get(toolCallId)?.size ?? 0) > 0
+          ) {
+            return true;
+          }
+        }
+        return false;
+      };
       const hasOutlivedOpenTools = (providerThreadId?: OrchestrationV2ProviderThread["id"]) => {
         const currentTurn = threadState?.activeTurn ?? null;
         for (const toolTurn of openTools.values()) {
@@ -1726,15 +1754,20 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         completed: boolean,
       ) {
         const details = recordField(resultRecord, "details");
-        const results = recordField(details, "results");
-        if (!Array.isArray(results)) return;
+        const asyncJobRunning =
+          driver === "omp" && recordString(recordField(details, "async"), "state") === "running";
+        const resultRows = recordField(details, "results");
+        const results = Array.isArray(resultRows) ? resultRows : [];
+        const hadPendingOmpWork =
+          driver === "omp" && hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
         let emitted = false;
         for (const [index, result] of results.entries()) {
           const agent = recordString(result, "agent");
           const task = recordString(result, "task");
           if (agent === undefined || task === undefined) continue;
           emitted = true;
-          const finished = completed || recordField(result, "finished") === true;
+          const finished =
+            (completed && !asyncJobRunning) || recordField(result, "finished") === true;
           const stopReason = recordString(result, "stopReason");
           const interrupted = finished && stopReason === "aborted";
           const failed =
@@ -1744,10 +1777,25 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           const outputText = piSubagentOutput(result, dialect.binary === "omp");
           const taskKey = `${recordNumber(result, "step") ?? index}`;
           const model = recordString(result, "model") ?? null;
+          const nativeAgentId = recordString(result, "id") ?? recordString(result, "jobId");
           const open = openSubagentTasks.get(toolCallId) ?? new Map<string, OpenPiSubagentTask>();
-          openSubagentTasks.set(toolCallId, open);
-          if (finished) open.delete(taskKey);
-          else open.set(taskKey, { agent, task, model });
+          if (finished) {
+            open.delete(taskKey);
+          } else {
+            open.set(taskKey, {
+              agent,
+              task,
+              model,
+              ...(nativeAgentId === undefined ? {} : { nativeAgentId }),
+            });
+            openSubagentTaskTurns.set(toolCallId, turn);
+          }
+          if (open.size === 0) {
+            openSubagentTasks.delete(toolCallId);
+            openSubagentTaskTurns.delete(toolCallId);
+          } else {
+            openSubagentTasks.set(toolCallId, open);
+          }
           yield* emitSubagent(turn, toolCallId, taskKey, {
             agent,
             task,
@@ -1763,12 +1811,28 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             result: finished && outputText.length > 0 ? outputText.slice(0, 10_000) : null,
           });
         }
-        // Async launches return no results; their members arrive in the subagent-async widget.
+        if (driver === "omp") {
+          const pending = hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
+          if (!hadPendingOmpWork && pending) {
+            yield* emit({
+              type: "background_work.updated",
+              driver,
+              providerTurnId: turn.providerTurn.id,
+              pending: true,
+            });
+          } else if (hadPendingOmpWork && !pending) {
+            yield* emit({
+              type: "background_work.updated",
+              driver,
+              providerTurnId: turn.providerTurn.id,
+              pending: false,
+            });
+          }
+        }
         const asyncId = recordString(details, "asyncId");
         if (!emitted && asyncId !== undefined && !piAsyncRuns.has(asyncId)) {
           const tracked = { turn, toolCallId, emitted: new Map<string, string>() };
           piAsyncRuns.set(asyncId, tracked);
-          // Keeps the run ingesting after the coordinator's turn ends, until the run settles.
           yield* emit({
             type: "background_work.updated",
             driver,
@@ -1780,8 +1844,6 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
-      // Pi answers a `subagent` call that throws, such as on a refused provider key, with the
-      // message alone. Without its results the subagents it showed would stay running for good.
       const closeOpenSubagentTasks = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         toolCallId: string,
@@ -1790,16 +1852,229 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       ) {
         const open = openSubagentTasks.get(toolCallId);
         if (open === undefined) return;
+        const hadPendingOmpWork =
+          driver === "omp" && hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
         openSubagentTasks.delete(toolCallId);
+        openSubagentTaskTurns.delete(toolCallId);
         for (const [taskKey, task] of open) {
           yield* emitSubagent(turn, toolCallId, taskKey, {
-            ...task,
+            agent: task.agent,
+            task: task.task,
+            model: task.model,
             status,
             result: error.length > 0 ? error.slice(0, 10_000) : null,
           });
         }
+        if (hadPendingOmpWork && !hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id)) {
+          yield* emit({
+            type: "background_work.updated",
+            driver,
+            providerTurnId: turn.providerTurn.id,
+            pending: false,
+          });
+        }
       });
 
+      const interruptOpenOmpSubagents = Effect.fnUntraced(function* () {
+        if (driver !== "omp") return;
+        for (const [toolCallId, turn] of openSubagentTaskTurns) {
+          yield* closeOpenSubagentTasks(turn, toolCallId, "interrupted", "");
+        }
+      });
+
+      const reconcileOmpSubagents = Effect.fnUntraced(function* (stateData: unknown) {
+        if (driver === "omp" && recordField(stateData, "hasPendingAsyncWork") === false) {
+          yield* interruptOpenOmpSubagents();
+        }
+      });
+
+      const settleOpenOmpSubagent = Effect.fnUntraced(function* (
+        nativeAgentId: string,
+        status: OrchestrationV2Subagent["status"],
+      ) {
+        if (driver !== "omp") return;
+        for (const [toolCallId, open] of openSubagentTasks) {
+          let entry: [string, OpenPiSubagentTask] | undefined;
+          for (const candidate of open) {
+            if (candidate[0] === nativeAgentId || candidate[1].nativeAgentId === nativeAgentId) {
+              entry = candidate;
+              break;
+            }
+          }
+          if (entry === undefined) continue;
+          const turn = openSubagentTaskTurns.get(toolCallId);
+          if (turn === undefined) continue;
+          const hadPendingOmpWork = hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
+          const [taskKey, task] = entry;
+          open.delete(taskKey);
+          if (open.size === 0) {
+            openSubagentTasks.delete(toolCallId);
+            openSubagentTaskTurns.delete(toolCallId);
+          }
+          yield* emitSubagent(turn, toolCallId, taskKey, {
+            agent: task.agent,
+            task: task.task,
+            model: task.model,
+            status,
+            result: null,
+          });
+          if (hadPendingOmpWork && !hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id)) {
+            yield* emit({
+              type: "background_work.updated",
+              driver,
+              providerTurnId: turn.providerTurn.id,
+              pending: false,
+            });
+          }
+          return;
+        }
+      });
+
+      const settleOmpWorkpoolBatchResults = Effect.fnUntraced(function* (text: string) {
+        if (driver !== "omp") return;
+        for (const [, nativeAgentId = "", nativeStatus = ""] of text.matchAll(
+          PI_WORKPOOL_BATCH_RESULT_PATTERN,
+        )) {
+          const status =
+            nativeStatus === "failed"
+              ? "failed"
+              : nativeStatus === "cancelled"
+                ? "interrupted"
+                : "completed";
+          yield* settleOpenOmpSubagent(nativeAgentId, status);
+        }
+      });
+
+      const reconcileOmpProcSnapshot = Effect.fnUntraced(function* (event: PiRpcRecord) {
+        if (driver !== "omp") return;
+        const toolName = recordString(event, "toolName");
+        const path =
+          recordString(event["args"], "path") ?? recordString(event["args"], "file_path");
+        const text = contentText(recordField(event["result"], "content"));
+        yield* settleOmpWorkpoolBatchResults(text);
+        if (
+          toolName !== "wait" &&
+          ((toolName !== "read" && toolName !== "write") || !path?.startsWith("proc://"))
+        ) {
+          return;
+        }
+        let inCompletedSection = false;
+        for (const line of text.split(/\r?\n/)) {
+          if (line.startsWith("## ")) {
+            inCompletedSection = /^## Completed(?: \(\d+\))?$/.test(line);
+            continue;
+          }
+          if (!inCompletedSection) continue;
+          const match = /^### (\S+) \[task\] — (completed|cancelled|failed)\s*$/.exec(line);
+          if (match === null) continue;
+          const nativeAgentId = match[1];
+          const nativeStatus = match[2];
+          if (nativeAgentId === undefined || nativeStatus === undefined) continue;
+          const status =
+            nativeStatus === "cancelled"
+              ? "interrupted"
+              : nativeStatus === "failed"
+                ? "failed"
+                : "completed";
+          yield* settleOpenOmpSubagent(nativeAgentId, status);
+        }
+      });
+
+      const emitOmpSubagentTaskEvent = Effect.fnUntraced(function* (event: PiRpcRecord) {
+        if (driver !== "omp") return;
+        const payload = recordField(event, "payload");
+        const progress = recordField(payload, "progress");
+        const taskData = progress ?? payload;
+        const nativeAgentId = recordString(taskData, "id") ?? recordString(payload, "id");
+        const parentToolCallId =
+          recordString(payload, "parentToolCallId") ?? recordString(taskData, "parentToolCallId");
+        if (nativeAgentId === undefined || parentToolCallId === undefined) return;
+        const turn =
+          openTools.get(parentToolCallId) ??
+          openSubagentTaskTurns.get(parentToolCallId) ??
+          threadState?.activeTurn ??
+          null;
+        if (turn === null) return;
+        let taskKey = nativeAgentId;
+        for (const [candidateKey, candidateTask] of openSubagentTasks.get(parentToolCallId) ?? []) {
+          if (candidateKey === nativeAgentId || candidateTask.nativeAgentId === nativeAgentId) {
+            taskKey = candidateKey;
+            break;
+          }
+        }
+        const agent =
+          recordString(taskData, "displayLabel") ??
+          recordString(taskData, "agent") ??
+          recordString(payload, "agent") ??
+          "task";
+        const task =
+          recordString(taskData, "assignment") ??
+          recordString(taskData, "task") ??
+          recordString(payload, "assignment") ??
+          recordString(payload, "task") ??
+          "";
+        const model =
+          recordString(taskData, "resolvedModel") ?? recordString(taskData, "model") ?? null;
+        const nativeStatus = recordString(taskData, "status") ?? recordString(payload, "status");
+        const status: OrchestrationV2Subagent["status"] =
+          nativeStatus === "completed" || nativeStatus === "complete"
+            ? "completed"
+            : nativeStatus === "failed" || nativeStatus === "error" || nativeStatus === "rejected"
+              ? "failed"
+              : nativeStatus === "cancelled" ||
+                  nativeStatus === "canceled" ||
+                  nativeStatus === "stopped" ||
+                  nativeStatus === "aborted" ||
+                  nativeStatus === "interrupted"
+                ? "interrupted"
+                : nativeStatus === "pending" || nativeStatus === "queued"
+                  ? "pending"
+                  : nativeStatus === "waiting" || nativeStatus === "paused"
+                    ? "waiting"
+                    : "running";
+        const active = status === "pending" || status === "running" || status === "waiting";
+        const hadPendingOmpWork = hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
+        const open =
+          openSubagentTasks.get(parentToolCallId) ?? new Map<string, OpenPiSubagentTask>();
+        if (active) {
+          open.set(taskKey, { agent, task, model, nativeAgentId });
+          openSubagentTasks.set(parentToolCallId, open);
+          openSubagentTaskTurns.set(parentToolCallId, turn);
+        } else {
+          open.delete(taskKey);
+          if (open.size === 0) {
+            openSubagentTasks.delete(parentToolCallId);
+            openSubagentTaskTurns.delete(parentToolCallId);
+          }
+        }
+        turn.usedSubagents = true;
+        yield* emitSubagent(turn, parentToolCallId, taskKey, {
+          agent,
+          task,
+          model,
+          status,
+          ...(active && recordString(taskData, "progress") !== undefined
+            ? { progress: recordString(taskData, "progress") }
+            : {}),
+          result: recordString(taskData, "result") ?? recordString(taskData, "error") ?? null,
+        });
+        const pending = hasOpenOmpSubagentWorkForTurn(turn.providerTurn.id);
+        if (!hadPendingOmpWork && pending) {
+          yield* emit({
+            type: "background_work.updated",
+            driver,
+            providerTurnId: turn.providerTurn.id,
+            pending: true,
+          });
+        } else if (hadPendingOmpWork && !pending) {
+          yield* emit({
+            type: "background_work.updated",
+            driver,
+            providerTurnId: turn.providerTurn.id,
+            pending: false,
+          });
+        }
+      });
       const emitSubagent = Effect.fnUntraced(function* (
         turn: ActivePiTurn,
         toolCallId: string,
@@ -2589,8 +2864,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           event["type"] === "tool_execution_update" || event["type"] === "tool_execution_end"
             ? recordString(event, "toolCallId")
             : undefined;
+        const openSubagentToolCallId =
+          event["type"] === "subagent_lifecycle" || event["type"] === "subagent_progress"
+            ? recordString(recordField(event, "payload"), "parentToolCallId")
+            : undefined;
         const openToolTurn =
-          openToolCallId === undefined ? undefined : openTools.get(openToolCallId);
+          (openToolCallId === undefined ? undefined : openTools.get(openToolCallId)) ??
+          (openSubagentToolCallId === undefined
+            ? undefined
+            : openSubagentTaskTurns.get(openSubagentToolCallId));
         if (
           threadState?.activeTurn === null &&
           pendingWake !== null &&
@@ -2751,6 +3033,14 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           }
           case "message_end": {
             const message = event["message"];
+            if (
+              driver === "omp" &&
+              recordString(message, "role") === "custom" &&
+              recordString(message, "customType") === "async-result"
+            ) {
+              yield* settleOmpWorkpoolBatchResults(contentText(recordField(message, "content")));
+              return;
+            }
             // pi.sendMessage({ display: true }) records, shown in Pi's own UI whenever they arrive.
             if (
               recordString(message, "role") === "custom" &&
@@ -2816,6 +3106,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               yield* emitToolItem(turn, event, "start");
             }
             return;
+          case "subagent_lifecycle":
+          case "subagent_progress":
+            yield* emitOmpSubagentTaskEvent(event);
+            return;
           case "tool_execution_update": {
             const targetTurn = openToolTurn ?? turn;
             if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "update");
@@ -2824,6 +3118,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           case "tool_execution_end": {
             const targetTurn = openToolTurn ?? turn;
             if (targetTurn !== null) yield* emitToolItem(targetTurn, event, "end");
+            if (driver === "omp") yield* reconcileOmpProcSnapshot(event);
             return;
           }
           case "compaction_start": {
@@ -2982,6 +3277,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 Effect.orElseSucceed(() => undefined),
               );
               adoptLiveSessionFile(state, liveState);
+              yield* reconcileOmpSubagents(liveState);
               yield* finalizeTurn(state);
               return;
             }
@@ -3217,7 +3513,15 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               turn.settleWhenIdle = false;
               if (state === null) return;
               adoptLiveSessionFile(state, data);
+              yield* reconcileOmpSubagents(data);
               yield* finalizeTurn(state);
+            }
+            return;
+          }
+          case "custom_message": {
+            const message = recordField(event, "message") ?? event;
+            if (driver === "omp" && recordString(message, "customType") === "async-result") {
+              yield* settleOmpWorkpoolBatchResults(contentText(recordField(message, "content")));
             }
             return;
           }
@@ -3301,6 +3605,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 extensionStatusReset === null &&
                 pendingPromptResponsesDrained === null;
               closed = true;
+              yield* interruptOpenOmpSubagents();
               openTools.clear();
               if (pendingPromptResponsesDrained !== null)
                 yield* Deferred.fail(
@@ -4262,6 +4567,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           () =>
             pendingWake !== null ||
             piAsyncRuns.size > 0 ||
+            hasOpenOmpSubagentTasks() ||
             asyncCompletionWakeHolds.size > 0 ||
             hasOutlivedOpenTools(),
         ),
@@ -4270,6 +4576,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             () =>
               (pendingWake !== null && pendingWake.state.providerThread.id === providerThread.id) ||
               hasOutlivedOpenTools(providerThread.id) ||
+              hasOpenOmpSubagentTasks(providerThread.id) ||
               (probe?.includeSubagents === true &&
                 ([...piAsyncRuns.values()].some(
                   (run) => run.turn.turnInput.providerThread.id === providerThread.id,

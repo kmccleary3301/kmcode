@@ -258,6 +258,9 @@ export function buildPiRpcLaunch(input: {
   readonly mcpSession: McpProviderSessionConfig | undefined;
   readonly extensionPath: string | undefined;
   readonly sessionPath?: string | undefined;
+  // Sent as --model beside --session: Pi restores a session's saved model from its offline
+  // catalog only, so a discovery-only model would otherwise fail startup.
+  readonly sessionModel?: string | undefined;
   readonly ephemeral?: boolean;
   // T3 stops these processes as soon as they answer. They run --offline because Pi's startup
   // catalog refresh renews expired OAuth tokens, and a stop mid-request loses the rotated one.
@@ -284,7 +287,15 @@ export function buildPiRpcLaunch(input: {
     ...(input.ephemeral === true
       ? ["--no-session"]
       : input.sessionPath !== undefined
-        ? ["--session", input.sessionPath]
+        ? [
+            "--session",
+            input.sessionPath,
+            ...(input.sessionModel !== undefined &&
+            input.sessionModel.length > 0 &&
+            !launchArgs.includes("--model")
+              ? ["--model", input.sessionModel]
+              : []),
+          ]
         : []),
     ...launchArgs,
     ...(input.shortLived === true && !launchArgs.includes("--offline") ? ["--offline"] : []),

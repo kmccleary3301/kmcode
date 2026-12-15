@@ -116,6 +116,32 @@ describe("pi T3 MCP injection", () => {
     );
   });
 
+  it("pins the session model beside --session unless launch args choose one", () => {
+    const base = {
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      sessionPath: "/fake/persisted.jsonl",
+      sessionModel: "openai-codex/gpt-6.3-astra",
+    };
+    assert.deepEqual(buildPiRpcLaunch({ ...base, launchArgs: [] }).args, [
+      "--mode",
+      "rpc",
+      "--session",
+      "/fake/persisted.jsonl",
+      "--model",
+      "openai-codex/gpt-6.3-astra",
+    ]);
+    assert.deepEqual(
+      buildPiRpcLaunch({ ...base, launchArgs: ["--model", "anthropic/opus"] }).args,
+      ["--mode", "rpc", "--session", "/fake/persisted.jsonl", "--model", "anthropic/opus"],
+    );
+    assert.deepEqual(buildPiRpcLaunch({ ...base, sessionPath: undefined, launchArgs: [] }).args, [
+      "--mode",
+      "rpc",
+    ]);
+  });
+
   it("forces tools and user extensions off for unattended text generation", () => {
     const launch = buildPiRpcLaunch({
       launchArgs: [

@@ -704,6 +704,10 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             mcpSession,
             extensionPath,
             sessionPath,
+            sessionModel:
+              sessionPath === undefined || input.modelSelection.model === PI_INHERIT_MODEL_SLUG
+                ? undefined
+                : input.modelSelection.model,
             runtimeMode: input.runtimePolicy.runtimeMode,
             runtimeInstructions,
           });

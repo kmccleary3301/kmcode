@@ -454,5 +454,5 @@ minimumReleaseAgeExclude:
   - "@stream-mdx/mermaid@1.0.1"
   - "@stream-mdx/plugins@1.1.2"
   - "@stream-mdx/protocol@1.0.3"
-  - "@stream-mdx/react@1.2.1"
-  - "@stream-mdx/worker@1.2.1"
+  - "@stream-mdx/react@1.2.2"
+  - "@stream-mdx/worker@1.2.2"

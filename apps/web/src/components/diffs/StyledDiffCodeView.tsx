@@ -8,6 +8,7 @@ import {
 } from "@pierre/diffs/react";
 /* oxlint-enable eslint/no-restricted-imports */
 import { useGT } from "gt-react";
+import { useCodeThemeOverride } from "~/hooks/useCodeThemeOverride";
 import type { Ref } from "react";
 
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
@@ -236,6 +237,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
   unsafeCSSExtra,
   ...props
 }: StyledDiffCodeViewProps<LAnnotation>) {
+  const codeTheme = useCodeThemeOverride();
   const gt = useGT();
   // The change bars are colour alone; this names each changed line for screen readers.
   const lineKindCss = `[data-indicators="bars"] [data-line][data-line-type="change-deletion"]::before {
@@ -256,6 +258,7 @@ export function StyledDiffCodeView<LAnnotation = undefined>({
         }
         options={{
           ...options,
+          ...codeTheme,
           unsafeCSS: unsafeCSSExtra
             ? `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}\n${unsafeCSSExtra}`
             : `${DIFF_VIEW_UNSAFE_CSS}\n${lineKindCss}`,

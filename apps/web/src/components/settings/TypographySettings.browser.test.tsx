@@ -35,6 +35,7 @@ vi.mock(import("./SettingsFontPreviews"), () => ({
   CodeFontPreview: () => <div />,
   PromptFontPreview: () => <div />,
   TerminalFontPreview: () => <div />,
+  TextFontPreview: () => <div />,
 }));
 vi.mock(import("./settingsLayout"), async (original) => ({
   ...(await original()),
@@ -109,5 +110,16 @@ describe("TypographySection", () => {
     await expect.element(input).toHaveValue("  NoSuchFont  ");
     await expect.element(input).toHaveAttribute("aria-invalid", "true");
     expect(state.settings).toBe(savedSettings);
+  });
+
+  it("saves a separate Markdown text family", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+    const input = screen.getByRole("textbox", { name: "Text font family" });
+
+    await input.fill("monospace");
+    await userEvent.keyboard("{Enter}");
+
+    expect(state.settings?.fontFamilyText).toBe("monospace");
   });
 });

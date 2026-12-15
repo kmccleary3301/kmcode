@@ -189,6 +189,13 @@ export const InterfaceFontSize = Schema.Int.check(
 );
 export type InterfaceFontSize = typeof InterfaceFontSize.Type;
 export const DEFAULT_INTERFACE_FONT_SIZE: InterfaceFontSize = 16;
+export const MIN_TEXT_FONT_SIZE = 12;
+export const MAX_TEXT_FONT_SIZE = 24;
+export const TextFontSize = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_TEXT_FONT_SIZE, maximum: MAX_TEXT_FONT_SIZE }),
+);
+export type TextFontSize = typeof TextFontSize.Type;
+export const DEFAULT_TEXT_FONT_SIZE: TextFontSize = 14;
 
 export const MIN_PROMPT_FONT_SIZE = 12;
 export const MAX_PROMPT_FONT_SIZE = 20;
@@ -365,6 +372,8 @@ export const LoadBalancingWeights = Schema.Record(
 );
 
 export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
+const CodeTheme = Schema.Literals(["app", "vscode-default-high-contrast"]);
+const DEFAULT_CODE_THEME = "app" satisfies typeof CodeTheme.Type;
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 export type ChatWidth = typeof ChatWidth.Type;
@@ -438,6 +447,7 @@ export const ClientSettingsSchema = Schema.Struct({
   diffColorScheme: DiffColorScheme.pipe(
     Schema.withDecodingDefault(Effect.succeed("red-green" as const)),
   ),
+  codeTheme: CodeTheme.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_CODE_THEME))),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
@@ -520,6 +530,9 @@ export const ClientSettingsSchema = Schema.Struct({
   fontSizeInterface: InterfaceFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_INTERFACE_FONT_SIZE)),
   ),
+  fontSizeText: TextFontSize.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_TEXT_FONT_SIZE)),
+  ),
   fontSizePrompt: PromptFontSize.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_PROMPT_FONT_SIZE)),
   ),
@@ -531,6 +544,7 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   fontFamilyCode: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   fontFamilyComposer: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  fontFamilyText: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   fontFamilySans: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   fontFamilyTerminal: FontFamilyPreference.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
 

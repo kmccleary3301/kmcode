@@ -588,6 +588,10 @@ export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
     rgb(from var(--diffs-deletion-base) r g b / 15%),
     rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
   );
+  :is([data-diff], [data-file]) [data-gutter] {
+    border-inline-end: var(--code-gutter-guide);
+  }
+
 
   background-color: var(--diffs-bg) !important;
   color: var(--code-foreground) !important;

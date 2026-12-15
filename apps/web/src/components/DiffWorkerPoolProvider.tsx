@@ -4,9 +4,11 @@ import DiffsWorker from "@pierre/diffs/worker/worker.js?worker";
 import * as Schema from "effect/Schema";
 import { T } from "gt-react";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCodeThemeOverride } from "../hooks/useCodeThemeOverride";
+import { getClientSettings } from "../hooks/useSettings";
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
+import { codeThemeOverride, PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
 import { subscribeToThemeSyntax } from "../themePalette";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
@@ -33,9 +35,14 @@ let sharedWorkerPool:
       idleTimer: ReturnType<typeof setTimeout> | undefined;
     }
   | undefined;
+function activeDiffThemeName() {
+  return (
+    codeThemeOverride(getClientSettings().codeTheme)?.theme ??
+    resolveDiffThemeName(getRenderedAppearance())
+  );
+}
 
-function applyDiffWorkerTheme(pool: WorkerPoolManager) {
-  const themeName = resolveDiffThemeName(getRenderedAppearance());
+function applyDiffWorkerTheme(pool: WorkerPoolManager, themeName = activeDiffThemeName()) {
   let operation: DiffWorkerError["operation"] = "get-render-options";
   void (async () => {
     try {
@@ -52,7 +59,7 @@ function applyDiffWorkerTheme(pool: WorkerPoolManager) {
 // The pool follows the rendered appearance for as long as it lives, so it never depends on a
 // mounted provider to carry a theme change across.
 function createDiffWorkerPool(poolSize: number) {
-  const themeName = resolveDiffThemeName(getRenderedAppearance());
+  const themeName = activeDiffThemeName();
   const pool = new WorkerPoolManager(
     {
       workerFactory: () => {
@@ -159,6 +166,11 @@ export function useDiffWorkerPool() {
 
 export function DiffWorkerPoolProvider({ children }: { children?: ReactNode }) {
   const workerPool = useDiffWorkerPool();
+  const codeTheme = useCodeThemeOverride();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- syncs the shared diff worker pool's render theme with the selected code theme
+  useEffect(() => {
+    if (workerPool) applyDiffWorkerTheme(workerPool, codeTheme?.theme ?? activeDiffThemeName());
+  }, [codeTheme?.theme, workerPool]);
 
   return (
     <WorkerPoolContext value={workerPool}>

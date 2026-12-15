@@ -9,9 +9,11 @@ import {
   ComposerPromptEditorTiptap as ComposerPromptEditor,
   type ComposerPromptEditorHandle,
 } from "../ComposerPromptEditorTiptap";
+import ChatMarkdown from "../ChatMarkdown";
 import { EMPTY_COMPOSER_CONTEXT_RECORDS } from "../composerContextPresentation";
 import { terminalThemeFromApp } from "../ThreadTerminalDrawer";
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { useCodeThemeOverride } from "../../hooks/useCodeThemeOverride";
 import { DEFAULT_COMPOSER_PLACEHOLDER } from "../../composerPlaceholder";
 import { useDiffThemeName, type DiffThemeName } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
@@ -53,6 +55,18 @@ export function PromptFontPreview() {
         className="max-h-42"
         onChange={onChange}
         onPaste={noop}
+      />
+    </div>
+  );
+}
+/** Use the same Markdown renderer as messages and the turn preview. */
+export function TextFontPreview() {
+  const gt = useGT();
+  return (
+    <div className="mt-1 mb-2 rounded-lg border border-border bg-background px-3 py-2">
+      <ChatMarkdown
+        text={gt`A request with **emphasis**, a [link](https://example.com), and \`inline code\`.`}
+        cwd={undefined}
       />
     </div>
   );
@@ -117,8 +131,11 @@ const diffPreviewHtmlAtom = Atom.family((theme: DiffThemeName) =>
 
 export function CodeFontPreview() {
   const resolvedTheme = useRenderedAppearance();
+  const codeTheme = useCodeThemeOverride();
+  const appearanceThemeName = useDiffThemeName(resolvedTheme);
+  const themeName = codeTheme?.theme ?? appearanceThemeName;
   const loadedHtml = AsyncResult.getOrElse(
-    useAtomValue(diffPreviewHtmlAtom(useDiffThemeName(resolvedTheme))),
+    useAtomValue(diffPreviewHtmlAtom(themeName)),
     () => null,
   );
   // An appearance switch keeps the previous theme's preview up while the new one renders.
@@ -126,7 +143,7 @@ export function CodeFontPreview() {
   if (loadedHtml !== null && loadedHtml !== htmlByFile) setHtmlByFile(loadedHtml);
   if (htmlByFile === null) return <Skeleton shape="card" className="mt-1 mb-2 h-32" />;
   return (
-    <div className="mt-1 mb-2 space-y-2">
+    <div className="code-font-preview mt-1 mb-2 space-y-2">
       {htmlByFile.map((html) => (
         <StaticDiffHtml key={html} html={html} />
       ))}

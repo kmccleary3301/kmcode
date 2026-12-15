@@ -468,6 +468,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("typography family size system sans")],
   },
   {
+    id: "text-font",
+    title: msg("Text font"),
+    to: "/settings/appearance",
+    searchTerms: [msg("typography family size Markdown messages requests replies prose")],
+  },
+  {
     id: "prompt-font",
     title: msg("Prompt font"),
     to: "/settings/appearance",
@@ -478,6 +484,14 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Code font"),
     to: "/settings/appearance",
     searchTerms: [msg("typography family size monospace code blocks diffs file previews")],
+  },
+  {
+    id: "code-theme",
+    title: msg("Code theme"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg("syntax highlighting high contrast VS Code code tokens independent interface"),
+    ],
   },
   {
     id: "terminal-font",

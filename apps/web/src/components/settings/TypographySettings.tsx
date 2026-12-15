@@ -6,10 +6,12 @@ import {
   MAX_INTERFACE_FONT_SIZE,
   MAX_PROMPT_FONT_SIZE,
   MAX_TERMINAL_FONT_SIZE,
+  MAX_TEXT_FONT_SIZE,
   MIN_CODE_FONT_SIZE,
   MIN_INTERFACE_FONT_SIZE,
   MIN_PROMPT_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
+  MIN_TEXT_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
@@ -28,7 +30,12 @@ import {
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../../appearanceFonts";
 import { AdvancedSettings } from "./AdvancedSettings";
-import { CodeFontPreview, PromptFontPreview, TerminalFontPreview } from "./SettingsFontPreviews";
+import {
+  CodeFontPreview,
+  PromptFontPreview,
+  TerminalFontPreview,
+  TextFontPreview,
+} from "./SettingsFontPreviews";
 import { discoverInstalledFonts, FontFamilyPicker, useFontEnumeration } from "./FontFamilyPicker";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
@@ -98,6 +105,40 @@ function InterfaceFontRow({ preview }: { preview?: ReactNode }) {
         onChange: (fontSizeInterface) => updateSettings({ fontSizeInterface }),
       }}
       {...(preview !== undefined ? { preview } : {})}
+    />
+  );
+}
+
+function TextFontRow() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const defaults = useFontDefaultFamilies();
+  return (
+    <FontFamilySettingsRow
+      {...searchableSetting("text-font")}
+      resetLabel={gt`Reset text font to default`}
+      description={gt`Requests, replies, thinking, and Markdown. Code keeps the monospace font.`}
+      defaultFamily={defaults.interfaceFamily}
+      defaultValue={DEFAULT_UNIFIED_SETTINGS.fontFamilyText}
+      value={settings.fontFamilyText}
+      onValueChange={(fontFamilyText) => updateSettings({ fontFamilyText })}
+      onReset={() =>
+        updateSettings({
+          fontFamilyText: DEFAULT_UNIFIED_SETTINGS.fontFamilyText,
+          fontSizeText: DEFAULT_UNIFIED_SETTINGS.fontSizeText,
+        })
+      }
+      size={{
+        label: gt`Text font size`,
+        min: MIN_TEXT_FONT_SIZE,
+        max: MAX_TEXT_FONT_SIZE,
+        value: settings.fontSizeText,
+        defaultValue: DEFAULT_UNIFIED_SETTINGS.fontSizeText,
+        onChange: (fontSizeText) => updateSettings({ fontSizeText }),
+      }}
+      preview={<TextFontPreview />}
     />
   );
 }
@@ -289,6 +330,7 @@ function FontSettingsGroup() {
   return (
     <>
       <InterfaceFontRow />
+      <TextFontRow />
       <PromptFontRow />
       <CodeFontRow />
       <TerminalFontRow />
@@ -326,6 +368,7 @@ function SimpleFontRows() {
   return (
     <>
       <InterfaceFontRow preview={<PromptFontPreview />} />
+      <TextFontRow />
       <CodeFontRow
         title={gt`Monospace font`}
         resetLabel={gt`Reset monospace font to default`}

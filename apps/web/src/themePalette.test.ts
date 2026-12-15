@@ -22,6 +22,7 @@ import {
   THEME_FILE_VERSION,
   themeIdFromName,
   withInstalledThemeId,
+  getThemeDefinition,
 } from "./themePalette";
 
 function asHex(value: string): string {
@@ -53,6 +54,14 @@ function contrastRatio(first: string, second: string): number {
 }
 
 describe("theme files", () => {
+  it("makes Parchment available in both light and dark modes", () => {
+    const parchment = getThemeDefinition("parchment");
+    if (parchment === null) throw new Error("Parchment is missing from the built-in catalog.");
+
+    expect(getThemeModes(parchment)).toEqual(expect.arrayContaining(["light", "dark"]));
+    expect(getThemeColorsForMode(parchment, "light")).toEqual(parchment.colors);
+    expect(getThemeColorsForMode(parchment, "dark")).toEqual(parchment.variants?.dark);
+  });
   it("gives canonically equivalent names the same id", () => {
     expect(themeIdFromName("Cafe\u0301 Noir")).toBe(themeIdFromName("Caf\u00e9 Noir"));
     expect(themeIdFromName("\u30c6\u3099\u30de")).toBe(themeIdFromName("\u30c7\u30de"));

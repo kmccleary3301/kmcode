@@ -12,6 +12,7 @@ import {
   ClientSettingsSchema,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
+  DEFAULT_TEXT_FONT_SIZE,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -349,3 +350,18 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+describe("client appearance settings", () => {
+  it("defaults code-theme and text typography preferences and preserves selections", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      codeTheme: "app",
+      fontFamilyText: "",
+      fontSizeText: DEFAULT_TEXT_FONT_SIZE,
+    });
+    const selected = {
+      codeTheme: "vscode-default-high-contrast",
+      fontFamilyText: "Inter Variable",
+      fontSizeText: 18,
+    };
+    expect(encodeClientSettings(decodeClientSettings(selected))).toMatchObject(selected);
+  });
+});

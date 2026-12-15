@@ -175,21 +175,20 @@ export function attachTimelineViewport(
     scrollNode.querySelector("iframe:hover") !== null ||
     (doc.activeElement instanceof HTMLIFrameElement && scrollNode.contains(doc.activeElement));
   const handleScroll = () => {
-    const selectionScroll = selectingText();
     if (
       scrolledUp({
         top: scrollNode.scrollTop,
         height: scrollNode.scrollHeight,
         programmatic: programmaticHolds > 0,
       }) &&
-      (selectionScroll || frameHasInput()) &&
-      (selectionScroll ||
-        // LegendList updates its scroll state on the next animation frame.
-        resolveTimelineIsAtEnd({
-          contentLength: scrollNode.scrollHeight,
-          scroll: scrollNode.scrollTop,
-          scrollLength: scrollNode.clientHeight,
-        }) === false)
+      (selectingText() ||
+        (frameHasInput() &&
+          // LegendList updates its scroll state on the next animation frame.
+          resolveTimelineIsAtEnd({
+            contentLength: scrollNode.scrollHeight,
+            scroll: scrollNode.scrollTop,
+            scrollLength: scrollNode.clientHeight,
+          }) === false))
     ) {
       emit({ source: "scroll" });
     }

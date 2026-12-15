@@ -374,6 +374,14 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 
 export const TranscriptStyle = Schema.Literals(["km", "terminal", "minimal", "minimal-plus"]);
 export type TranscriptStyle = typeof TranscriptStyle.Type;
+/** How many of a running turn's latest edits, commands and subagents Minimal+ keeps open. */
+export const MIN_LIVE_STEPS_KEPT_OPEN = 0;
+export const MAX_LIVE_STEPS_KEPT_OPEN = 8;
+export const LiveStepsKeptOpen = Schema.Int.check(
+  Schema.isBetween({ minimum: MIN_LIVE_STEPS_KEPT_OPEN, maximum: MAX_LIVE_STEPS_KEPT_OPEN }),
+);
+export type LiveStepsKeptOpen = typeof LiveStepsKeptOpen.Type;
+const DEFAULT_LIVE_STEPS_KEPT_OPEN: LiveStepsKeptOpen = 2;
 
 export const ChatWidth = Schema.Literals(["comfortable", "wide", "full"]);
 export type ChatWidth = typeof ChatWidth.Type;
@@ -449,6 +457,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable"))),
   transcriptStyle: TranscriptStyle.pipe(Schema.withDecodingDefault(Effect.succeed("minimal"))),
+  liveStepsKeptOpen: LiveStepsKeptOpen.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIVE_STEPS_KEPT_OPEN)),
+  ),
   htmlPreviewWidth: HtmlPreviewWidth.pipe(
     Schema.withDecodingDefault(Effect.succeed("chat" as const)),
   ),

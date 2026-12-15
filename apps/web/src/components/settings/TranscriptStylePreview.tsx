@@ -144,7 +144,11 @@ if (readTimelinePosition(PREVIEW_THREAD_KEY) === undefined) {
         runs: new Set([PREVIEW_RUN_ID]),
         workGroups: new Set(),
         attempts: new Set(),
-        workGroupState: { scrollPositions: new Map(), expandedEntries: new Set() },
+        workGroupState: {
+          scrollPositions: new Map(),
+          expandedEntries: new Set(),
+          collapsedEntries: new Set(),
+        },
       },
     },
     false,

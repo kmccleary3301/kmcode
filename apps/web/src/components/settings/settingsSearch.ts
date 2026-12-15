@@ -419,6 +419,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("minimal terminal compact transcript timeline tool rows work log density")],
   },
   {
+    id: "live-steps-kept-open",
+    title: msg("Live steps kept open"),
+    to: "/settings/appearance",
+    searchTerms: [msg("minimal plus running latest edits commands subagents fold")],
+  },
+  {
     id: "html-preview-width",
     title: msg("HTML preview width"),
     to: "/settings/appearance",

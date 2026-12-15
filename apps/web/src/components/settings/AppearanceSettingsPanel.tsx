@@ -8,9 +8,11 @@ import {
   type HtmlPreviewWidth,
   type EffortDisplay,
   type EnvironmentIdentificationMode,
+  MAX_LIVE_STEPS_KEPT_OPEN,
   MAX_APPEARANCE_CONTRAST,
   MAX_GLASS_OPACITY,
   MAX_PANEL_ANIMATION_DURATION_MS,
+  MIN_LIVE_STEPS_KEPT_OPEN,
   MIN_APPEARANCE_CONTRAST,
   MIN_GLASS_OPACITY,
   MIN_PANEL_ANIMATION_DURATION_MS,
@@ -331,6 +333,62 @@ export function AppearanceSettingsPanel() {
             />
           </Suspense>
         </SettingsRow>
+        <SettingsRow
+          {...searchableSetting("live-steps-kept-open")}
+          description={gt`Minimal+ keeps this many of a running turn's latest edits, commands and subagents open; older ones fold as work continues, and all fold when the turn ends.`}
+          resetAction={
+            settings.liveStepsKeptOpen !== DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset live steps kept open to default`}
+                onClick={() =>
+                  updateSettings({
+                    liveStepsKeptOpen: DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={String(settings.liveStepsKeptOpen)}
+                disabled={settings.transcriptStyle !== "minimal-plus"}
+                onValueChange={(value) => {
+                  const liveStepsKeptOpen = Number(value);
+                  if (
+                    Number.isInteger(liveStepsKeptOpen) &&
+                    liveStepsKeptOpen >= MIN_LIVE_STEPS_KEPT_OPEN &&
+                    liveStepsKeptOpen <= MAX_LIVE_STEPS_KEPT_OPEN
+                  ) {
+                    updateSettings({ liveStepsKeptOpen });
+                  }
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Steps kept open`}
+                >
+                  <SelectValue>
+                    {settings.liveStepsKeptOpen === 0
+                      ? gt`Running only`
+                      : gt`Latest ${{ count: settings.liveStepsKeptOpen }}`}
+                  </SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {Array.from(
+                    { length: MAX_LIVE_STEPS_KEPT_OPEN - MIN_LIVE_STEPS_KEPT_OPEN + 1 },
+                    (_, index) => MIN_LIVE_STEPS_KEPT_OPEN + index,
+                  ).map((count) => (
+                    <SelectItem key={count} value={String(count)}>
+                      {count === 0 ? gt`Running only` : gt`Latest ${{ count }}`}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
         <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}

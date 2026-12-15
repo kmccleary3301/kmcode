@@ -429,7 +429,14 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const groupView = use(WorkGroupViewCtx);
   const expandedEntries =
     groupView?.state.expandedEntries ?? ctx.workGroupViewState.expandedEntries;
-  const [expanded, setExpanded] = useState(() => expandedEntries.has(workEntry.id));
+  const collapsedEntries =
+    groupView?.state.collapsedEntries ?? ctx.workGroupViewState.collapsedEntries;
+  const [expandedOverride, setExpandedOverride] = useState<boolean | null>(() => {
+    if (expandedEntries.has(workEntry.id)) return true;
+    if (collapsedEntries.has(workEntry.id)) return false;
+    return null;
+  });
+  const expanded = expandedOverride ?? ctx.autoExpandedEntryIds.has(workEntry.id);
   const syncLayout = useSyncLayout();
   const labelRef = useRef<HTMLSpanElement>(null);
   const [labelCutOff, setLabelCutOff] = useState(false);
@@ -437,10 +444,15 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     const next = !expanded;
     if (groupView) groupView.onToggleEntry();
     else if (groupAnchorKey !== undefined) ctx.onToggleWorkEntry(groupAnchorKey);
-    if (next) expandedEntries.add(workEntry.id);
-    else expandedEntries.delete(workEntry.id);
+    if (next) {
+      expandedEntries.add(workEntry.id);
+      collapsedEntries.delete(workEntry.id);
+    } else {
+      expandedEntries.delete(workEntry.id);
+      collapsedEntries.add(workEntry.id);
+    }
     if (!next && workEntry.projectedItem?.item.type === "file_change") setLabelCutOff(false);
-    setExpanded(next);
+    setExpandedOverride(next);
     syncLayout();
   };
   const isReasoning = workEntry.itemType === "reasoning";

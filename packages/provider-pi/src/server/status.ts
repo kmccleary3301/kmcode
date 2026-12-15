@@ -224,9 +224,13 @@ const readPiInventory = Effect.fn("PiProviderStatus.readPiInventory")(function* 
   );
   const stateData = yield* connection.request({ type: "get_state" }, timeoutMs);
   const modelsData = yield* connection.request({ type: "get_available_models" }, timeoutMs);
-  const commandsData = yield* connection
-    .request({ type: "get_commands" }, timeoutMs)
-    .pipe(Effect.orElseSucceed(() => undefined));
+  // OMP has no get_commands; it pushes the same payload as available_commands_update after ready.
+  const commandsData =
+    dialect.binary === "omp"
+      ? connection.getAvailableCommands()
+      : yield* connection
+          .request({ type: "get_commands" }, timeoutMs)
+          .pipe(Effect.orElseSucceed(() => undefined));
   return { stateData, modelsData, commandsData };
 }, Effect.scoped);
 
@@ -368,11 +372,26 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
       false,
       dialect,
     );
-    // A failed read must not replace a previously usable workspace catalog with an empty one.
-    const commandsData = yield* connection.request(
-      { type: "get_commands" },
-      resolveProviderProbeTimeoutMs(dialect.binary, PI_RPC_DISCOVERY_TIMEOUT_MS, environment),
+    const timeoutMs = resolveProviderProbeTimeoutMs(
+      dialect.binary,
+      PI_RPC_DISCOVERY_TIMEOUT_MS,
+      environment,
     );
+    // A failed read must not replace a previously usable workspace catalog with an empty one.
+    let commandsData: unknown;
+    if (dialect.binary === "omp") {
+      // OMP pushes its catalog after ready; a round trip orders the read after that push.
+      yield* connection.request({ type: "get_state" }, timeoutMs);
+      commandsData = connection.getAvailableCommands();
+      if (commandsData === undefined) {
+        return yield* new PiRpcError({
+          operation: "available_commands_update",
+          detail: "OMP sent no command catalog",
+        });
+      }
+    } else {
+      commandsData = yield* connection.request({ type: "get_commands" }, timeoutMs);
+    }
     const { slashCommands, skills } = parsePiDiscoveredCommands(commandsData);
     return { slashCommands: withPiBuiltinSlashCommands(slashCommands), skills };
   },

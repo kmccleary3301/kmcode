@@ -21,7 +21,9 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import type { PiSettings } from "../settings.ts";
+import { OMP_DIALECT } from "./dialect.ts";
 import { PiDriver } from "./driver.ts";
+import { discoverPiCommandsForCwd } from "./status.ts";
 
 const layerTest = Layer.mergeAll(
   TestProviderHost.layer({
@@ -49,7 +51,12 @@ const personalSkill = {
 };
 
 const makePiSpawner = Effect.fnUntraced(function* (
-  discovery: { readonly state?: unknown; readonly models?: ReadonlyArray<unknown> } = {},
+  discovery: {
+    readonly state?: unknown;
+    readonly models?: ReadonlyArray<unknown>;
+    // OMP mode: push these after ready and reject get_commands, as omp 19.5 does.
+    readonly ompCommands?: ReadonlyArray<unknown>;
+  } = {},
 ) {
   const pendingCommand = yield* Deferred.make<void>();
   const launches: Array<ChildProcess.StandardCommand> = [];
@@ -60,6 +67,14 @@ const makePiSpawner = Effect.fnUntraced(function* (
       launches.push(command);
       const version = command.args.includes("--version");
       const stdout = yield* Queue.unbounded<Uint8Array>();
+      if (!version && discovery.ompCommands !== undefined) {
+        yield* Queue.offerAll(stdout, [
+          encoder.encode(`${JSON.stringify({ type: "ready", supportedProtocolVersions: [2] })}\n`),
+          encoder.encode(
+            `${JSON.stringify({ type: "available_commands_update", commands: discovery.ompCommands })}\n`,
+          ),
+        ]);
+      }
       const cwd = command.options.cwd;
       return ChildProcessSpawner.makeHandle({
         // Outside the valid PID range, so transport cleanup cannot signal a real process.
@@ -76,7 +91,9 @@ const makePiSpawner = Effect.fnUntraced(function* (
           if (cwd === "/pending" && request.type === "get_commands") {
             return Deferred.succeed(pendingCommand, undefined).pipe(Effect.asVoid);
           }
-          const failed = cwd === "/failed" && request.type === "get_commands";
+          const failed =
+            (cwd === "/failed" || discovery.ompCommands !== undefined) &&
+            request.type === "get_commands";
           const data =
             request.type === "get_commands"
               ? {
@@ -105,7 +122,7 @@ const makePiSpawner = Effect.fnUntraced(function* (
           return Queue.offer(
             stdout,
             encoder.encode(
-              `${JSON.stringify({ type: "response", id: request.id, success: !failed, data, ...(failed ? { error: "commands unavailable" } : {}) })}\n`,
+              `${JSON.stringify({ type: "response", id: request.id, success: !failed, data, ...(failed ? { error: discovery.ompCommands === undefined ? "commands unavailable" : "Unknown command: get_commands" } : {}) })}\n`,
             ),
           ).pipe(Effect.asVoid);
         }),
@@ -118,6 +135,30 @@ const makePiSpawner = Effect.fnUntraced(function* (
     }),
   );
   return { spawner, launches, pendingCommand };
+});
+
+it.layer(layerTest)("OMP workspace discovery", (it) => {
+  it.effect("reads the catalog OMP pushes after ready instead of calling get_commands", () =>
+    Effect.gen(function* () {
+      const { spawner } = yield* makePiSpawner({
+        ompCommands: [personalSkill, { name: "review", source: "prompt" }],
+      });
+      const discovered = yield* discoverPiCommandsForCwd(
+        { ...PiDriver.defaultConfig(), binaryPath: "omp" },
+        {},
+        "/first",
+        OMP_DIALECT,
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+      assert.deepEqual(
+        discovered.skills.map((skill) => skill.name),
+        ["personal"],
+      );
+      assert.deepEqual(
+        discovered.slashCommands.map((command) => command.name),
+        ["compact", "review"],
+      );
+    }),
+  );
 });
 
 const create = (config: Partial<PiSettings> = {}, enabled = true) =>

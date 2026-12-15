@@ -17,14 +17,6 @@
     box-shadow: none;
     color: var(--foreground);
   }
-  /* Match upstream markdown's edge-margin reset inside the stream renderer wrapper. */
-  .chat-markdown .markdown-v2-output > :first-child {
-    margin-top: 0;
-  }
-  .chat-markdown .markdown-v2-output > :last-child {
-    margin-bottom: 0;
-  }
-
   [data-user-message-bubble] > button[aria-expanded] {
     min-height: 1.75rem;
     padding: 0.25rem 0;

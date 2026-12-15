@@ -1667,6 +1667,12 @@ const LegacyKmMonitorPullRequestStamp = Schema.Struct({
   ...ThreadPullRequestKey.fields,
   watchEnded: Schema.optional(Schema.Boolean),
 });
+const MonitorNotificationSource = Schema.Struct({
+  kind: Schema.Literal("monitor"),
+  pullRequest: Schema.optional(MonitorPullRequestStamp),
+  /** The other pull requests one wake covers; outdated ones leave it before it starts. */
+  otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
+});
 
 /** Encode legacy background_command/background_task shapes first so older clients accept command/subagent sources. */
 export const OrchestrationV2NotificationSource = kindUnionWithFallback(
@@ -1697,19 +1703,14 @@ export const OrchestrationV2NotificationSource = kindUnionWithFallback(
     Schema.Struct({ kind: Schema.Literal("background_command").transform("command") }),
     SubagentNotificationSource,
     CommandNotificationSource,
-    Schema.Struct({
-      kind: Schema.Literal("monitor"),
-      pullRequest: Schema.optional(MonitorPullRequestStamp),
-      /** The other pull requests one wake covers; outdated ones leave it before it starts. */
-      otherPullRequests: Schema.optional(Schema.Array(MonitorPullRequestStamp)),
-    }),
+    MonitorNotificationSource,
     // Without a watch start a legacy stamp can't be judged stale, so it reads as a plain monitor wake.
     Schema.Struct({
       kind: Schema.Literal("monitor"),
       pullRequest: Schema.optional(LegacyKmMonitorPullRequestStamp),
       otherPullRequests: Schema.optional(Schema.Array(LegacyKmMonitorPullRequestStamp)),
     }).pipe(
-      Schema.decodeTo(Schema.Struct({ kind: Schema.Literal("monitor") }), {
+      Schema.decodeTo(Schema.toType(MonitorNotificationSource), {
         decode: SchemaGetter.transform(() => ({ kind: "monitor" as const })),
         encode: SchemaGetter.transform(() => ({ kind: "monitor" as const })),
       }),

@@ -25,7 +25,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 export function readResolvedPinnedThreadLinks(
   ref: ScopedThreadRef,
 ): readonly ResolvedPinnedThreadLink[] {
-  const serverLinks = readThreadProjection(ref)?.projection.thread.pinnedLinks;
+  const serverLinks = readThreadProjection(ref)?.projection.thread?.pinnedLinks;
   return mergePinnedThreadLinks(serverLinks, getPinnedThreadLinks(ref));
 }
 
@@ -42,7 +42,7 @@ export function useThreadPinnedLinks(threadRef: ScopedThreadRef | null | undefin
   const canEdit = ref !== null && (!supportsServerPinnedLinks || canOperate);
   const pinCommand = useAtomCommand(threadEnvironment.pinLink, { reportFailure: false });
   const unpinCommand = useAtomCommand(threadEnvironment.unpinLink, { reportFailure: false });
-  const links = mergePinnedThreadLinks(projection?.projection.thread.pinnedLinks, localUrls);
+  const links = mergePinnedThreadLinks(projection?.projection.thread?.pinnedLinks, localUrls);
 
   const pinLink = async (rawUrl: string, rawTitle?: string | null) => {
     if (ref === null) throw new Error("Cannot save links for this thread.");

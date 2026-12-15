@@ -1969,7 +1969,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {activityAnnouncer}
       <MarkdownFindContext value={findActive}>
         <TimelineRowActivityCtx value={activityState}>
-          <TranscriptLinkScope threadRef={citationThreadRef} className="relative h-full min-h-0">
+          <TranscriptLinkScope threadRef={citationThreadRef} className="contents">
             <TooltipScrollDismissArea
               ref={attachTimelineViewportElement}
               className="relative h-full min-h-0"

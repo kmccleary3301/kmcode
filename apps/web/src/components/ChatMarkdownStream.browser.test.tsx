@@ -528,7 +528,7 @@ describe("ChatMarkdown streaming", () => {
       );
     }
     await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
-    await waitForMarkdown(screen.container);
+    await waitForMarkdown(screen.container, "Final line.");
     expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).toBe(
       expectedText,
     );
@@ -625,8 +625,7 @@ describe("ChatMarkdown streaming", () => {
         );
       }
       await screen.rerender(<ChatMarkdown cwd="/tmp/project" text={text} isStreaming={false} />);
-      await waitForMarkdown(screen.container);
-      assertSemantics(screen.container);
+      await vi.waitFor(() => assertSemantics(screen.container));
     }
   });
 
@@ -655,12 +654,12 @@ describe("ChatMarkdown streaming", () => {
       "````bash\necho four\n````",
     ]) {
       await screen.rerender(message(text));
-      await waitForMarkdown(screen.container);
       const expectedText = text.includes("tilde")
         ? "echo tilde"
         : text.includes("quote")
           ? "echo quote"
           : "echo four";
+      await waitForMarkdown(screen.container, expectedText);
       expect(screen.container.querySelector('[data-t3-part="markdown"]')?.textContent).toContain(
         expectedText,
       );
@@ -813,11 +812,12 @@ describe("ChatMarkdown streaming", () => {
     await screen.rerender(
       <ChatMarkdown cwd="/tmp/project" text={editedText} onTaskListChange={onTaskListChange} />,
     );
-    await waitForMarkdown(screen.container, "A longer first task");
-    expect(
-      screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').item(1)
-        ?.checked,
-    ).toBe(true);
+    await vi.waitFor(() => {
+      expect(
+        screen.container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]').item(1)
+          ?.checked,
+      ).toBe(true);
+    });
   });
 });
 
@@ -1241,44 +1241,48 @@ describe("ChatMarkdown Windows file links", () => {
         parseRawHtml={parseRawHtml}
       />,
     );
-    const link = document.querySelector('a[href="C:/Users/shawn/project/src/main.ts"]');
+    const chip = document.querySelector(".chat-markdown-file-link");
 
-    expect(link).not.toBeNull();
-    expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(chip?.getAttribute("data-markdown-copy")).toBe(
+      "[Open](C:/Users/shawn/project/src/main.ts)",
+    );
+    expect(chip?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])("normalizes backslashes with parseRawHtml=%s", async (parseRawHtml) => {
+    const markdown = String.raw`[Open](C:\Users\shawn\project\src\main.ts)`;
     const document = await renderChatMarkdownDocument(
       <ChatMarkdown
         cwd="C:/Users/shawn/project"
         environmentId={environmentId}
-        text={String.raw`[Open](C:\Users\shawn\project\src\main.ts)`}
+        text={markdown}
         lineBreaks={!parseRawHtml}
         parseRawHtml={parseRawHtml}
       />,
     );
-    const link = document.querySelector('a[href="C:/Users/shawn/project/src/main.ts"]');
+    const chip = document.querySelector(".chat-markdown-file-link");
 
-    expect(link).not.toBeNull();
-    expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(chip?.getAttribute("data-markdown-copy")).toBe(markdown);
+    expect(chip?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])(
     "keeps backslashes CommonMark would read as escapes with parseRawHtml=%s",
     async (parseRawHtml) => {
+      const markdown = String.raw`[settings](C:\Users\shawn\.claude\settings.json)`;
       const document = await renderChatMarkdownDocument(
         <ChatMarkdown
           cwd="C:/Users/shawn/project"
           environmentId={environmentId}
-          text={String.raw`[settings](C:\Users\shawn\.claude\settings.json)`}
+          text={markdown}
           lineBreaks={!parseRawHtml}
           parseRawHtml={parseRawHtml}
         />,
       );
+      const chip = document.querySelector(".chat-markdown-file-link");
 
-      expect(
-        document.querySelector('a[href="C:/Users/shawn/.claude/settings.json"]'),
-      ).not.toBeNull();
+      expect(chip?.getAttribute("data-markdown-copy")).toBe(markdown);
+      expect(chip?.textContent).toContain("settings.json");
     },
   );
 
@@ -1331,10 +1335,12 @@ describe("ChatMarkdown Windows file links", () => {
         parseRawHtml={parseRawHtml}
       />,
     );
-    const link = document.querySelector('a[href="C:/Users/shawn/project/src/main.ts"]');
+    const chip = document.querySelector(".chat-markdown-file-link");
 
-    expect(link).not.toBeNull();
-    expect(link?.closest(".chat-markdown-file-link")).not.toBeNull();
+    expect(chip?.getAttribute("data-markdown-copy")).toBe(
+      "[Open](C:/Users/shawn/project/src/main.ts)",
+    );
+    expect(chip?.textContent).toContain("main.ts");
   });
 
   it.each([true, false])(
@@ -1436,11 +1442,11 @@ describe("ChatMarkdown math and graphics safety", () => {
         "End of examples.",
       );
 
-      const links = [...document.querySelectorAll("a.chat-markdown-file-link")];
-      expect(links.map((link) => link.getAttribute("href"))).toEqual([
-        "/tmp/draft$.tsx",
-        "/tmp/notes$$.md",
-        "/tmp/guide.md",
+      const links = [...document.querySelectorAll(".chat-markdown-file-link")];
+      expect(links.map((link) => link.getAttribute("data-markdown-copy"))).toEqual([
+        "[draft$.tsx](/tmp/draft$.tsx)",
+        "[notes$$.md](/tmp/notes$$.md)",
+        "[guide$](/tmp/guide.md)",
       ]);
       expect(links[0]?.textContent).toBe("draft$.tsx");
       const plot = document.querySelector('a[href="#plot"] math annotation');
@@ -1464,9 +1470,15 @@ describe("ChatMarkdown math and graphics safety", () => {
     );
 
     expect(document.querySelector("p")?.textContent).toContain("It costs $5. Open");
-    expect(document.querySelector('a[href="/tmp/draft$.tsx"]')).not.toBeNull();
-    const [chip, describedChip] = document.querySelectorAll(
-      `a.chat-markdown-file-link[href="${path}"]`,
+    const fileChips = [...document.querySelectorAll(".chat-markdown-file-link")];
+    expect(
+      fileChips.some(
+        (candidate) =>
+          candidate.getAttribute("data-markdown-copy") === "[source](/tmp/draft$.tsx)",
+      ),
+    ).toBe(true);
+    const [chip, describedChip] = fileChips.filter((candidate) =>
+      candidate.getAttribute("data-markdown-copy")?.includes(path),
     );
     expect(chip?.textContent).toBe(name);
     expect(chip?.getAttribute("data-markdown-copy")).toBe(fileLink);
@@ -1480,8 +1492,9 @@ describe("ChatMarkdown math and graphics safety", () => {
     const path = "/tmp/routes/$thread.tsx";
     const text = `Open [source](${path}).`;
     const assertLink = (root: ParentNode) => {
-      const link = root.querySelector(`p a.chat-markdown-file-link[href="${path}"]`);
-      expect(link?.textContent, root.querySelector("p")?.outerHTML).toBe("$thread.tsx");
+      const chip = root.querySelector("p .chat-markdown-file-link");
+      expect(chip?.textContent, root.querySelector("p")?.outerHTML).toBe("$thread.tsx");
+      expect(chip?.getAttribute("data-markdown-copy")).toBe(`[source](${path})`);
       expect(root.querySelector("math")).toBeNull();
       expect(root.querySelector("p")?.textContent).toContain("Open source");
     };

@@ -172,6 +172,8 @@ function MarkdownCodeBlock({
   leadingActions,
   canWrap = true,
   diagram = false,
+  wrappedOverride,
+  onWrappedChange,
   children,
 }: {
   code: string;
@@ -184,12 +186,14 @@ function MarkdownCodeBlock({
   leadingActions?: ReactNode;
   canWrap?: boolean;
   diagram?: boolean;
+  wrappedOverride?: boolean | undefined;
+  onWrappedChange?: ((wrapped: boolean) => void) | undefined;
   children: ReactNode;
 }) {
   const [copied, setCopied] = useState(false);
   const defaultWrapped = useClientSettings((settings) => settings.wordWrap);
-  const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
-  const wrapped = wrapOverride ?? defaultWrapped;
+  const [localWrapOverride, setLocalWrapOverride] = useState<boolean | null>(null);
+  const wrapped = wrappedOverride ?? localWrapOverride ?? defaultWrapped;
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gt = useGT();
   const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
@@ -290,7 +294,14 @@ function MarkdownCodeBlock({
                     variant={wrapped ? "secondary" : "ghost-muted"}
                     size="icon-xs"
                     aria-pressed={wrapped}
-                    onClick={() => setWrapOverride(!wrapped)}
+                    onClick={() => {
+                      const nextWrapped = !wrapped;
+                      if (onWrappedChange) {
+                        onWrappedChange(nextWrapped);
+                      } else {
+                        setLocalWrapOverride(nextWrapped);
+                      }
+                    }}
                     aria-label={wrapLabel}
                   />
                 }
@@ -342,6 +353,8 @@ function MarkdownFencePreviewCodeBlock({
   theme,
   isStreaming,
   markdownState,
+  wrappedOverride,
+  onWrappedChange,
   children,
 }: {
   code: string;
@@ -350,6 +363,8 @@ function MarkdownFencePreviewCodeBlock({
   theme: "light" | "dark";
   isStreaming: boolean;
   markdownState: ChatMarkdownComponentState;
+  wrappedOverride?: boolean | undefined;
+  onWrappedChange?: ((wrapped: boolean) => void) | undefined;
   children: ReactNode;
 }) {
   const [showPreview, setShowPreview] = useState(false);
@@ -361,6 +376,8 @@ function MarkdownFencePreviewCodeBlock({
       fenceTitle={fenceTitle}
       theme={theme}
       isStreaming={isStreaming}
+      wrappedOverride={wrappedOverride}
+      onWrappedChange={onWrappedChange}
       reportMarkdownActionFailure={markdownState.reportMarkdownActionFailure}
       canWrap={!showPreview}
       leadingActions={
@@ -413,6 +430,13 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
   const gt = useGT();
   const state = useChatMarkdownRendererState();
   const sourceRange = metadata.sourceRange;
+  const codeSourceOffset = sourceRange?.from;
+  const wrappedOverride =
+    codeSourceOffset === undefined ? undefined : state.codeWrapOverrides.get(codeSourceOffset);
+  const onWrappedChange =
+    codeSourceOffset === undefined
+      ? undefined
+      : (wrapped: boolean) => state.setCodeWrapOverride(codeSourceOffset, wrapped);
   const authoredSource = sourceRange ? state.text.slice(sourceRange.from, sourceRange.to) : "";
   const fullSource = sourceRange ? state.text.slice(sourceRange.from) : state.text;
   const rangedFence = inspectFenceSource(authoredSource);
@@ -431,6 +455,8 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
         theme={state.resolvedTheme}
         isStreaming={state.isStreaming}
         markdownState={state}
+        wrappedOverride={wrappedOverride}
+        onWrappedChange={onWrappedChange}
       >
         {children}
       </MarkdownFencePreviewCodeBlock>
@@ -456,6 +482,8 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
         onRunShellCommand={fence.isClosed ? state.onRunShellCommand : undefined}
         reportMarkdownActionFailure={state.reportMarkdownActionFailure}
         isStreaming={state.isStreaming}
+        wrappedOverride={wrappedOverride}
+        onWrappedChange={onWrappedChange}
         diagram
         leadingActions={
           fence.isClosed ? (
@@ -494,6 +522,8 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
       onRunShellCommand={fence.isClosed ? state.onRunShellCommand : undefined}
       reportMarkdownActionFailure={state.reportMarkdownActionFailure}
       isStreaming={state.isStreaming}
+      wrappedOverride={wrappedOverride}
+      onWrappedChange={onWrappedChange}
     >
       {children}
     </MarkdownCodeBlock>

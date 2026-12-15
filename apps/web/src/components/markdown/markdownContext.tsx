@@ -150,6 +150,10 @@ export interface ChatMarkdownComponentState {
   readonly mathMacros: Readonly<Record<string, string>>;
   readonly linkTargetPreference: BrowserLinkTarget;
   readonly markdownFileLinkMetaByHref: Map<string, MarkdownFileLinkMeta>;
+  readonly codeWrapOverrides: ReadonlyMap<number, boolean>;
+  readonly setCodeWrapOverride: (sourceOffset: number, wrapped: boolean) => void;
+  readonly detailsOpenOverrides: ReadonlyMap<number, boolean>;
+  readonly setDetailsOpenOverride: (sourceOffset: number, isOpen: boolean) => void;
   readonly onTaskListChange:
     | ((input: { markerOffset: number; checked: boolean }) => void)
     | undefined;
@@ -321,6 +325,18 @@ export function useChatMarkdownState({
   const expandMedia = onImageExpand ?? setLocalMediaPreview;
   const mediaRequestId = useRef(0);
   const markdownRef = useRef<HTMLDivElement>(null);
+  const [codeWrapOverrides, setCodeWrapOverrides] = useState<ReadonlyMap<number, boolean>>(
+    () => new Map(),
+  );
+  const [detailsOpenOverrides, setDetailsOpenOverrides] = useState<ReadonlyMap<number, boolean>>(
+    () => new Map(),
+  );
+  const setCodeWrapOverride = (sourceOffset: number, wrapped: boolean) => {
+    setCodeWrapOverrides((previous) => new Map(previous).set(sourceOffset, wrapped));
+  };
+  const setDetailsOpenOverride = (sourceOffset: number, isOpen: boolean) => {
+    setDetailsOpenOverrides((previous) => new Map(previous).set(sourceOffset, isOpen));
+  };
   const [mediaScope, setMediaScope] = useState(mediaScopeKey);
   if (mediaScope !== mediaScopeKey) {
     setMediaScope(mediaScopeKey);
@@ -732,6 +748,10 @@ export function useChatMarkdownState({
     previewMarkdownFences,
     mathMacros,
     markdownFileLinkMetaByHref,
+    codeWrapOverrides,
+    setCodeWrapOverride,
+    detailsOpenOverrides,
+    setDetailsOpenOverride,
     onTaskListChange,
     onUseArtifactTemplate,
     onRunShellCommand,

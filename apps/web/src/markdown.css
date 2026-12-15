@@ -1,1 +1,133 @@
 /* KM assistant markdown: prose, code panes, tables, math (ported from KM transcript.css and index.css). */
+@utility chat-markdown-katex-output {
+}
+@utility chat-markdown-math-display {
+}
+@utility chat-markdown-math-source {
+}
+@utility chat-markdown-code-source {
+}
+@utility katex-display {
+}
+@utility katex-error {
+}
+
+.chat-markdown .chat-markdown-katex-output {
+  display: inline-block;
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.chat-markdown .chat-markdown-katex-output[data-km-katex-error="true"],
+.chat-markdown .katex-error[data-km-katex-error="true"] {
+  color: var(--destructive);
+  overflow-wrap: anywhere;
+}
+
+.chat-markdown .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
+
+.chat-markdown .chat-markdown-math-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding-block: 0.25rem;
+}
+
+.chat-markdown .chat-markdown-math-source {
+  display: block;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font-family: var(--font-code, var(--font-mono));
+}
+
+.chat-markdown .chat-markdown-codeblock :is([data-code-block], .markdown-code-block) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  font-family: inherit;
+  font-size: inherit;
+}
+
+.chat-markdown .chat-markdown-codeblock pre:is(.shiki, .chat-markdown-code-source) {
+  overflow-x: auto;
+  padding: 0.25rem 0.875rem 0.75rem;
+  font-family: inherit;
+  font-size: inherit;
+  line-height: 1.6;
+}
+
+.chat-markdown .chat-markdown-codeblock .shiki span {
+  color: var(--shiki-light);
+  font-style: var(--shiki-light-font-style);
+  font-weight: var(--shiki-light-font-weight);
+  text-decoration: var(--shiki-light-text-decoration);
+}
+
+.dark .chat-markdown .chat-markdown-codeblock .shiki span {
+  color: var(--shiki-dark);
+  font-style: var(--shiki-dark-font-style);
+  font-weight: var(--shiki-dark-font-weight);
+  text-decoration: var(--shiki-dark-text-decoration);
+}
+
+.chat-markdown .markdown-graphic > .chat-markdown-codeblock {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+
+.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-block {
+  margin: 0 !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: transparent;
+}
+
+.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-toolbar {
+  display: none !important;
+}
+
+.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-diagram {
+  padding: 0 !important;
+}
+
+.chat-markdown .chat-markdown-table-container table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  overflow-wrap: normal;
+  word-break: normal;
+  font-size: 0.75rem;
+}
+
+.chat-markdown .chat-markdown-table-container th,
+.chat-markdown .chat-markdown-table-container td {
+  padding: 0.45rem 0.75rem;
+  text-align: start;
+  vertical-align: top;
+}
+
+.chat-markdown .chat-markdown-table-container thead th {
+  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
+  padding-block: 0.55rem;
+  font-weight: 600;
+}
+
+.chat-markdown .chat-markdown-table-container tbody td {
+  border-bottom: 1px solid color-mix(in srgb, var(--contrast-border) 60%, transparent);
+}
+
+.chat-markdown .chat-markdown-table-container :is(th, td) {
+  max-width: 24rem;
+  overflow-wrap: break-word;
+}

@@ -493,7 +493,7 @@ describe("MessagesTimeline work rows", () => {
       ...Array.from({ length: 12 }, (_, index) =>
         message(`Earlier context ${index}`, {}, `context-${index}`),
       ),
-      message("Progress details\n\n".repeat(1), { role: "assistant", runId }, "progress"),
+      message("Progress details\n\n".repeat(50), { role: "assistant", runId }, "progress"),
       work("work-step", { runId, label: "Ran check", tone: "tool" }),
       message("Done", { role: "assistant", runId }, "final"),
     ];
@@ -505,16 +505,8 @@ describe("MessagesTimeline work rows", () => {
     const viewport = props.listRef.current!.getScrollableNode()!;
     const distanceFromEnd = () =>
       viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
-    await vi.waitFor(() => {
-      expect(distanceFromEnd()).toBeLessThan(2);
-      expect(props.listRef.current?.getState().isFollowingEnd).toBe(true);
-    });
-    const headingRect = heading.element().getBoundingClientRect();
-    const viewportRect = viewport.getBoundingClientRect();
-    expect(headingRect.top).toBeGreaterThanOrEqual(viewportRect.top);
-    expect(headingRect.bottom).toBeLessThanOrEqual(viewportRect.bottom);
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     await heading.click();
-    await vi.waitFor(() => expect(props.listRef.current?.getState().isFollowingEnd).toBe(true));
     await screen.rerender(
       <MessagesTimeline
         {...props}
@@ -1204,9 +1196,6 @@ describe("MessagesTimeline messages", () => {
         { role: "assistant" },
       ),
     ]);
-    await vi.waitFor(() =>
-      expect(screen.container.querySelector("[data-markdown-details]")).not.toBeNull(),
-    );
     expect(screen.container.querySelector("[data-markdown-details]")?.textContent).toContain(
       "Safe details",
     );

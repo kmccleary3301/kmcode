@@ -305,6 +305,22 @@ describe("orchestrator MCP toolkit", () => {
               Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
               Effect.provideService(McpSchema.McpServerClient, client),
             );
+        const missingThreadIds = [
+          ThreadId.make("thread:mcp-broadcast-missing-a"),
+          ThreadId.make("thread:mcp-broadcast-missing-b"),
+        ];
+        const broadcastCall = yield* invoke("t3_thread_broadcast", {
+          threadIds: missingThreadIds,
+          message: "Report status to both threads.",
+          clientRequestId: "thread-broadcast-missing-1",
+        });
+        expect(broadcastCall.isError).toBe(false);
+        expect(broadcastCall.structuredContent).toMatchObject({
+          results: [
+            { threadId: missingThreadIds[0], error: { code: "thread_not_found" } },
+            { threadId: missingThreadIds[1], error: { code: "thread_not_found" } },
+          ],
+        });
 
         const delegationStartSequence = yield* orchestrator.getThreadEventSequence(parentThreadId);
         const delegatedCall = yield* invoke("delegate_task", {

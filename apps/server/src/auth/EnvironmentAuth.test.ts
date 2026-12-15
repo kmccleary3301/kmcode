@@ -421,6 +421,39 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
       }).pipe(Effect.provide(layerEnvironmentAuth({ mode: "web", host: "192.168.1.50" }))),
     );
 
+    it.effect("remembers only the selected bearer pairing until revoked", () =>
+      Effect.gen(function* () {
+        const auth = yield* EnvironmentAuth.EnvironmentAuth;
+        const sessions = yield* SessionStore.SessionStore;
+        const remembered = yield* auth.createPairingLink({
+          subject: EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT,
+          scopes: ["orchestration:read"],
+        });
+        const normal = yield* auth.issuePairingCredential({
+          label: EnvironmentAuth.REMEMBERED_DEVICE_SUBJECT,
+        });
+        const exchange = (credential: string) =>
+          auth.exchangeBootstrapCredentialForAccessToken(credential, undefined, requestMetadata);
+        const phone = yield* exchange(remembered.credential);
+        const other = yield* exchange(normal.credential);
+        expect((yield* Effect.flip(exchange(remembered.credential)))._tag).toBe(
+          "ServerAuthInvalidCredentialError",
+        );
+
+        yield* TestClock.adjust("365 days");
+        const verified = yield* sessions.verify(phone.access_token);
+        expect(verified.scopes).toEqual(["orchestration:read"]);
+        expect(verified.expiresAt).toEqual(SessionStore.NO_SESSION_EXPIRY);
+        expect((yield* Effect.flip(sessions.verify(other.access_token)))._tag).toBe(
+          "SessionTokenExpiredError",
+        );
+        yield* auth.revokeSession(verified.sessionId);
+        expect((yield* Effect.flip(sessions.verify(phone.access_token)))._tag).toBe(
+          "SessionTokenRevokedError",
+        );
+      }).pipe(Effect.provide(Layer.merge(layerEnvironmentAuth(), TestClock.layer()))),
+    );
+
     it.effect("renews a peer link's session while it is used, and no other MCP client's", () =>
       Effect.gen(function* () {
         const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;

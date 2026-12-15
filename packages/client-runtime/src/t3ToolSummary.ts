@@ -1917,6 +1917,83 @@ export function summarizeT3ToolCalls(
       }
       break;
     }
+    case "thread-broadcast": {
+      const requestedTargets = new Set<string>();
+      const deliveredTargets = new Set<string>();
+      const successfulBroadcasts = new Set<string>();
+      let failedTargets = 0;
+      for (const [callIndex, call] of selected.entries()) {
+        const inputTargets = Array.isArray(call.input?.threadIds)
+          ? call.input.threadIds.map(id)
+          : [];
+        const outputResults = Array.isArray(call.output?.results) ? call.output.results : [];
+        let hasSuccessfulTarget = false;
+        if (outputResults.length > 0) {
+          outputResults.forEach((result, index) => {
+            const targetResult = asRecord(result);
+            const targetId = id(targetResult?.threadId) ?? inputTargets[index];
+            const targetKey = targetId ?? `call-${callIndex}-target-${index}`;
+            requestedTargets.add(targetKey);
+            if (targetResult?.error != null) {
+              failedTargets += 1;
+            } else {
+              deliveredTargets.add(targetKey);
+              hasSuccessfulTarget = true;
+            }
+          });
+        } else {
+          inputTargets.forEach((targetId, index) => {
+            const targetKey = targetId ?? `call-${callIndex}-target-${index}`;
+            requestedTargets.add(targetKey);
+            if (call.outcome === "completed") {
+              deliveredTargets.add(targetKey);
+              hasSuccessfulTarget = true;
+            }
+          });
+        }
+        if (hasSuccessfulTarget) {
+          successfulBroadcasts.add(id(call.input?.clientRequestId) ?? `call-${callIndex}`);
+        }
+      }
+      failedCount += failedTargets;
+      const message =
+        successfulBroadcasts.size > 1
+          ? resolve(
+              msg`${plural(
+                { count: successfulBroadcasts.size },
+                {
+                  one: part`${{ count: successfulBroadcasts.size }} message`,
+                  other: part`${{ count: successfulBroadcasts.size }} messages`,
+                },
+              )}`,
+            )
+          : "a message";
+      const deliveredCount = completed.length === 0 ? requestedTargets.size : deliveredTargets.size;
+      const targetSummary =
+        failedTargets > 0
+          ? resolve(
+              msg`${plural(
+                { count: requestedTargets.size },
+                {
+                  one: part`${{ count: deliveredTargets.size }} of ${{ count: requestedTargets.size }} thread`,
+                  other: part`${{ count: deliveredTargets.size }} of ${{ count: requestedTargets.size }} threads`,
+                },
+              )}`,
+            )
+          : resolve(
+              msg`${plural(
+                { count: deliveredCount },
+                {
+                  one: part`${{ count: deliveredCount }} thread`,
+                  other: part`${{ count: deliveredCount }} threads`,
+                },
+              )}`,
+            );
+      label = done
+        ? resolve(msg`Sent ${message} to ${targetSummary}`)
+        : resolve(msg`Tried to send ${message} to ${targetSummary}`);
+      break;
+    }
     case "thread-create": {
       const createdIds: string[] = [];
       const resultsKnown =

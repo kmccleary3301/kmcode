@@ -56,6 +56,7 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ThreadPullRequestKey,
+  normalizePinnedThreadLinkTitle,
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
@@ -122,6 +123,11 @@ import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
 } from "./chat/externalLinkContextMenu";
+import {
+  reportTranscriptPinFailure,
+  TranscriptLinkContext,
+  transcriptPinAction,
+} from "./chat/TranscriptLinkScope";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Button } from "./ui/button";
 import { stackedThreadToast, toastManager } from "./ui/toast";
@@ -1468,6 +1474,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       fileLinkChip,
       renderContextReference,
     } = use(ChatMarkdownRendererContext);
+    const transcriptLinkContext = use(TranscriptLinkContext);
     const text = use(ChatMarkdownTextContext);
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
@@ -1583,6 +1590,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               : undefined;
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
+      const pinAction = transcriptPinAction(transcriptLinkContext, href);
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a
@@ -1707,6 +1715,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   ? undefined
                   : "link-to-thread";
             void showExternalLinkContextMenu({
+              pinAction,
+              pinTitle: normalizePinnedThreadLinkTitle(plainHastText(node)),
+              updatePinnedLink: async (target, pinned, title) => {
+                if (transcriptLinkContext === null) return;
+                if (pinned) await transcriptLinkContext.pinLink(target, title);
+                else await transcriptLinkContext.unpinLink(target);
+              },
               href,
               canOpenInPreview,
               threadLinkAction,
@@ -1731,6 +1746,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
               updateThreadLink: updateThreadPullRequestLink,
               reportFailure: (operation, cause) => {
                 reportMarkdownActionFailure({ operation, target: href }, cause);
+                reportTranscriptPinFailure(operation, cause);
                 if (
                   operation === "link-pull-request-to-thread" ||
                   operation === "unlink-pull-request-from-thread"

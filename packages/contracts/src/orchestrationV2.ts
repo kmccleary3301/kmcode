@@ -77,6 +77,7 @@ import {
   ThreadPullRequestWatch,
   PullRequestWatchUntil,
 } from "./threadPullRequest.ts";
+import { ThreadPinnedLink, ThreadPinnedLinkSource } from "./threadPinnedLink.ts";
 import {
   ProviderApprovalDecision,
   ProviderApprovalFullAccessOverride,
@@ -653,6 +654,8 @@ export const OrchestrationV2AppThread = Schema.Struct({
   group: Schema.optional(Schema.NullOr(ThreadGroup)),
   /** MCP servers and skills this thread switches on or off. Absent: tools follow settings. */
   toolOverrides: Schema.optional(ThreadToolOverrides),
+  /** Web links pinned to this thread by the user or an agent. */
+  pinnedLinks: Schema.optional(Schema.Array(ThreadPinnedLink)),
   lastVisitedAt: Schema.NullOr(Schema.DateTimeUtc).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
@@ -1202,6 +1205,17 @@ export const OrchestrationV2Subagent = Schema.Struct({
   resultOmitted: DedupedBodyMarker,
 });
 export type OrchestrationV2Subagent = typeof OrchestrationV2Subagent.Type;
+
+export const ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH = 8_192;
+
+/** Latest bounded child-agent output, shown while a native subagent runs. */
+export const OrchestrationV2SubagentLiveContent = Schema.Struct({
+  kind: Schema.Literals(["assistant", "reasoning", "tool"]),
+  /** The newest UTF-16 units; older text is dropped and `truncated` set. */
+  text: Schema.String.check(Schema.isMaxLength(ORCHESTRATION_V2_SUBAGENT_LIVE_CONTENT_MAX_LENGTH)),
+  truncated: Schema.optional(Schema.Boolean),
+});
+export type OrchestrationV2SubagentLiveContent = typeof OrchestrationV2SubagentLiveContent.Type;
 
 /** The status to show for a subagent: a parked child reads as waiting, not as finished. */
 export function orchestrationV2SubagentDisplayStatus(
@@ -2392,6 +2406,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
       result: Schema.NullOr(Schema.String),
+      liveContent: Schema.optional(OrchestrationV2SubagentLiveContent),
       /** Omitted on the wire by body deduplication or `compactItemBodies`; restore from subagent `subagentId` or fetch via `getTurnItem`. */
       promptOmitted: DedupedBodyMarker,
       resultOmitted: DedupedBodyMarker,
@@ -2485,6 +2500,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
       "thread.marked-unread",
       "thread.metadata-updated",
       "thread.pull-request-synced",
+      "thread.links-updated",
       "thread.issue-synced",
       "thread.runtime-mode-updated",
       "thread.interaction-mode-updated",
@@ -3365,6 +3381,7 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
       "thread.visited",
       "thread.marked-unread",
       "thread.pull-request-synced",
+      "thread.links-updated",
       "thread.issue-synced",
       "thread.metadata-updated",
       "thread.runtime-mode-updated",
@@ -3706,6 +3723,20 @@ export const OrchestrationV2Command = Schema.Union([
     limitRecovery: Schema.optional(Schema.NullOr(OrchestrationV2LimitRecoveryUpdate)),
     /** Link (object) or unlink (null) a pull request; absent leaves it unchanged. */
     linkedPullRequest: Schema.optional(Schema.NullOr(ThreadLinkedPullRequest)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.link.pin"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    url: TrimmedNonEmptyString,
+    title: Schema.optional(Schema.NullOr(TrimmedNonEmptyString)),
+    source: Schema.optional(ThreadPinnedLinkSource),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("thread.link.unpin"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    url: TrimmedNonEmptyString,
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request.link"),
@@ -4395,12 +4426,14 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getThreadProjection: "orchestration.getThreadProjection",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
+  getSubagentTranscript: "orchestration.getSubagentTranscript",
   stopWorkflow: "orchestration.stopWorkflow",
   forceStopThread: "orchestration.forceStopThread",
   getTurnItem: "orchestration.getTurnItem",
   launchThread: "orchestration.launchThread",
   subscribeShell: "orchestration.subscribeShell",
   subscribeThread: "orchestration.subscribeThread",
+  subscribeThreadLive: "orchestration.subscribeThreadLive",
   subscribeCommandOutput: "orchestration.subscribeCommandOutput",
   subscribePromptSuggestion: "orchestration.subscribePromptSuggestion",
 } as const;
@@ -4890,6 +4923,21 @@ export const OrchestrationV2ThreadStreamItem = withRecordIdTable(
 );
 export type OrchestrationV2ThreadStreamItem = typeof OrchestrationV2ThreadStreamItem.Type;
 
+export const OrchestrationV2ThreadLiveItem = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("subagent-live"),
+    turnItemId: TurnItemId,
+    subagentId: NodeId,
+    liveContent: Schema.NullOr(OrchestrationV2SubagentLiveContent),
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("live-mode"),
+    mode: Schema.Literals(["events", "progress"]),
+    reason: Schema.Literals(["viewing", "idle", "rate-limited"]),
+  }),
+]);
+export type OrchestrationV2ThreadLiveItem = typeof OrchestrationV2ThreadLiveItem.Type;
+
 export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<OrchestrationV2DispatchCommandError>()(
   "OrchestrationV2DispatchCommandError",
   {
@@ -5055,6 +5103,69 @@ export class OrchestrationV2GetNativeChildWorkError extends Schema.TaggedError<O
     return "Failed to read the subagent's work.";
   }
 }
+
+export const ORCHESTRATION_V2_SUBAGENT_TRANSCRIPT_TEXT_MAX_LENGTH = 8_192;
+
+export const OrchestrationV2SubagentTranscriptEntryKind = Schema.Literals([
+  "user",
+  "assistant",
+  "reasoning",
+  "tool",
+  "system",
+]);
+export type OrchestrationV2SubagentTranscriptEntryKind =
+  typeof OrchestrationV2SubagentTranscriptEntryKind.Type;
+
+export const OrchestrationV2SubagentTranscriptEntry = Schema.Struct({
+  id: TrimmedNonEmptyString,
+  kind: OrchestrationV2SubagentTranscriptEntryKind,
+  text: Schema.String.check(
+    Schema.isMaxLength(ORCHESTRATION_V2_SUBAGENT_TRANSCRIPT_TEXT_MAX_LENGTH),
+  ),
+  timestamp: IsoDateTime,
+  toolName: Schema.optional(TrimmedNonEmptyString),
+  isError: Schema.optional(Schema.Boolean),
+  truncated: Schema.optional(Schema.Boolean),
+  tool: Schema.optional(
+    Schema.Struct({
+      phase: Schema.Literals(["call", "result"]),
+      callId: Schema.optional(TrimmedNonEmptyString),
+      arguments: Schema.optional(Schema.Unknown),
+      result: Schema.optional(Schema.Unknown),
+    }),
+  ),
+});
+export type OrchestrationV2SubagentTranscriptEntry =
+  typeof OrchestrationV2SubagentTranscriptEntry.Type;
+
+export const OrchestrationV2GetSubagentTranscriptInput = Schema.Struct({
+  threadId: ThreadId,
+  turnItemId: Schema.optional(TurnItemId),
+  subagentId: Schema.optional(TrimmedNonEmptyString),
+  cursor: Schema.optional(TrimmedNonEmptyString),
+});
+export type OrchestrationV2GetSubagentTranscriptInput =
+  typeof OrchestrationV2GetSubagentTranscriptInput.Type;
+
+export const OrchestrationV2GetSubagentTranscriptResult = Schema.Struct({
+  entries: Schema.Array(OrchestrationV2SubagentTranscriptEntry),
+  nextCursor: TrimmedNonEmptyString,
+  reset: Schema.Boolean,
+});
+export type OrchestrationV2GetSubagentTranscriptResult =
+  typeof OrchestrationV2GetSubagentTranscriptResult.Type;
+
+export class OrchestrationV2GetSubagentTranscriptError extends Schema.TaggedError<OrchestrationV2GetSubagentTranscriptError>()(
+  "OrchestrationV2GetSubagentTranscriptError",
+  {
+    reason: Schema.Literals(["not-found", "no-transcript-file", "file-not-found", "read-failed"]),
+    threadId: ThreadId,
+    turnItemId: Schema.optional(TurnItemId),
+    subagentId: Schema.optional(TrimmedNonEmptyString),
+    message: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
 
 const WORKFLOW_FILE_ERROR_MESSAGES = {
   "invalid-path": "Workflow files must be absolute paths with the expected extension.",
@@ -5264,6 +5375,10 @@ export const OrchestrationV2RpcSchemas = {
     input: OrchestrationV2GetNativeChildWorkInput,
     output: OrchestrationV2GetNativeChildWorkResult,
   },
+  getSubagentTranscript: {
+    input: OrchestrationV2GetSubagentTranscriptInput,
+    output: OrchestrationV2GetSubagentTranscriptResult,
+  },
   getTurnItem: {
     input: OrchestrationV2GetTurnItemInput,
     output: OrchestrationV2GetTurnItemResult,
@@ -5279,6 +5394,10 @@ export const OrchestrationV2RpcSchemas = {
   subscribeThread: {
     input: OrchestrationV2SubscribeThreadInput,
     output: OrchestrationV2ThreadStreamItem,
+  },
+  subscribeThreadLive: {
+    input: Schema.Struct({ threadId: ThreadId }),
+    output: OrchestrationV2ThreadLiveItem,
   },
   subscribeCommandOutput: {
     input: OrchestrationV2SubscribeCommandOutputInput,

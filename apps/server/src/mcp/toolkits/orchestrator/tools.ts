@@ -36,6 +36,8 @@ import {
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendInput,
   OrchestratorMcpThreadSendResult,
+  OrchestratorMcpThreadBroadcastInput,
+  OrchestratorMcpThreadBroadcastResult,
   OrchestratorMcpThreadWaitInput,
   OrchestratorMcpThreadWaitResult,
   ThreadMetadataMcpUpdateInput,
@@ -301,6 +303,19 @@ const ThreadSendTool = Tool.make("t3_thread_send", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const ThreadBroadcastTool = Tool.make("t3_thread_broadcast", {
+  description:
+    "Send one message to 1–32 unique threads. Prefer `auto` (default). For agent callers with a sender thread, `queue` behaves like `auto`: it starts idle targets, steers running steerable targets, and otherwise queues after active work; other callers keep queue-after-active behavior. Per-target failures are returned alongside successful message IDs. Uses the same modes and caller limits as `t3_thread_send`; retry with the same `clientRequestId`.",
+  parameters: OrchestratorMcpThreadBroadcastInput,
+  success: OrchestratorMcpThreadBroadcastResult,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies,
+})
+  .annotate(Tool.Title, "Broadcast to T3 threads")
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.OpenWorld, true);
+
 const ThreadWaitTool = Tool.make("t3_thread_wait", {
   description:
     "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
@@ -412,6 +427,7 @@ export const OrchestratorToolkit = Toolkit.make(
   ThreadReadTool,
   ThreadUpdateTool,
   ThreadSendTool,
+  ThreadBroadcastTool,
   ThreadWaitTool,
   ThreadInterruptTool,
   ThreadForceStopTool,

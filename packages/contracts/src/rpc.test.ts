@@ -3,10 +3,41 @@ import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
-import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import {
+  OrchestrationV2GetSubagentTranscriptInput,
+  OrchestrationV2SubscribeThreadInput,
+  ORCHESTRATION_V2_WS_METHODS,
+} from "./orchestrationV2.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
+const decodeTranscriptPayload = Schema.decodeSync(
+  WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript)?.payloadSchema ??
+    OrchestrationV2GetSubagentTranscriptInput,
+);
+const decodeLiveThreadInput = Schema.decodeSync(
+  WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive)?.payloadSchema ??
+    OrchestrationV2SubscribeThreadInput,
+);
+
 describe("WebSocket RPC contracts", () => {
+  it("registers paged subagent transcripts and live thread subscriptions", () => {
+    const transcript = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.getSubagentTranscript);
+    if (transcript === undefined) throw new Error("getSubagentTranscript is not registered");
+    expect(
+      decodeTranscriptPayload({
+        threadId: "thread-1",
+        turnItemId: "turn-item-1",
+        cursor: "128",
+      }),
+    ).toEqual({ threadId: "thread-1", turnItemId: "turn-item-1", cursor: "128" });
+
+    const live = WsRpcGroup.requests.get(ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive);
+    if (live === undefined) throw new Error("subscribeThreadLive is not registered");
+    expect(decodeLiveThreadInput({ threadId: "thread-1" })).toEqual({
+      threadId: "thread-1",
+    });
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

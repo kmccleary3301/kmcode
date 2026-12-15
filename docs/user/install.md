@@ -63,6 +63,10 @@ If you haven't added the Extras bucket, run `scoop bucket add extras` before ins
 - **Arch Linux**: Update AUR packages with your AUR helper (`yay -Syu`).
 - **NixOS / Home Manager**: Add `pkgs.t3code` to `environment.systemPackages` or `home.packages` (`t3code-desktop` launches the app; `t3` is included). Update via Nix rather than the in-app updater.
 
+- **macOS Keychain prompts**: Local ad-hoc signed builds may ask for approval to read saved
+  credentials after an update. The app stays responsive and can quit while the prompt waits; saved
+  connections load once approved.
+
 ### The `t3` command
 
 The desktop app bundles `t3` and sets it up on first launch (manage anytime under **Settings → About → t3 command**). Use **Add to PATH** if needed, then open a new terminal.

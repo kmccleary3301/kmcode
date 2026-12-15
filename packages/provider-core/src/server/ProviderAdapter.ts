@@ -19,6 +19,7 @@ import {
   OrchestrationV2ProviderTurn,
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
+  OrchestrationV2SubagentLiveContent,
   OrchestrationV2TurnItem,
   ProviderApprovalDecision,
   ProviderInteractionMode,
@@ -152,6 +153,14 @@ export const ProviderAdapterEvent = Schema.Union([
     subagent: OrchestrationV2Subagent,
     /** Persist a change seen after the run settled, when no run subscriber receives it. */
     sessionScoped: Schema.optional(Schema.Boolean),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("subagent_live.updated"),
+    driver: ProviderDriverKind,
+    threadId: ThreadId,
+    turnItemId: TurnItemId,
+    subagentId: NodeId,
+    liveContent: Schema.NullOr(OrchestrationV2SubagentLiveContent),
   }),
   Schema.Struct({
     type: Schema.Literal("message.updated"),

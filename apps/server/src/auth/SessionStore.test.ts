@@ -18,9 +18,9 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as AuthSessions from "../persistence/AuthSessions.ts";
 import * as SessionStore from "./SessionStore.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import * as AuthSessions from "../persistence/AuthSessions.ts";
 import { base64UrlDecodeUtf8, base64UrlEncode } from "./utils.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 
@@ -630,5 +630,31 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("SessionStore.lay
         expect(revokedClientWebSocket.revokedAt.epochMilliseconds).toBeGreaterThanOrEqual(0);
       }
     }).pipe(Effect.provide(layerSessionStore())),
+  );
+  it.effect("persists lastConnectedAt after reconnect", () =>
+    Effect.gen(function* () {
+      const sessions = yield* SessionStore.SessionStore;
+      const authSessions = yield* AuthSessions.AuthSessionRepository;
+      const issued = yield* sessions.issue({
+        subject: "reconnect-test",
+        method: "bearer-access-token",
+      });
+
+      yield* sessions.markConnected(issued.sessionId);
+      const firstConnectedAt = (yield* sessions.listActive()).find(
+        (session) => session.sessionId === issued.sessionId,
+      )?.lastConnectedAt;
+      expect(firstConnectedAt).toBeDefined();
+      yield* sessions.markDisconnected(issued.sessionId);
+      yield* TestClock.adjust(Duration.seconds(1));
+      yield* sessions.markConnected(issued.sessionId);
+      yield* TestClock.adjust(Duration.seconds(30));
+
+      const persisted = yield* authSessions.getById({ sessionId: issued.sessionId });
+      expect(Option.isSome(persisted)).toBe(true);
+      if (Option.isSome(persisted)) {
+        expect(persisted.value.lastConnectedAt?.toString()).not.toBe(firstConnectedAt?.toString());
+      }
+    }).pipe(Effect.provide(Layer.merge(layerSessionStore(), TestClock.layer()))),
   );
 });

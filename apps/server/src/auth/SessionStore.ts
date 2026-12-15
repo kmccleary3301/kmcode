@@ -33,11 +33,7 @@ import type {
 } from "./EnvironmentAuth.ts";
 import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
-import {
-  REUSABLE_DEV_SESSION_EXPIRES_AT,
-  REUSABLE_DEV_SESSION_PREFIX,
-  resolveReusableDevAuth,
-} from "./ReusableDevAuth.ts";
+import { REUSABLE_DEV_SESSION_PREFIX, resolveReusableDevAuth } from "./ReusableDevAuth.ts";
 import {
   base64UrlDecodeUtf8,
   base64UrlEncode,
@@ -406,7 +402,7 @@ export class SessionStore extends Context.Service<
     readonly cookieName: string;
     readonly legacyCookieName: string | undefined;
     readonly issue: (input?: {
-      readonly ttl?: Duration.Duration;
+      readonly ttl?: Duration.Duration | "until-revoked";
       readonly subject?: string;
       readonly method?: ServerAuthSessionMethod;
       readonly scopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -493,6 +489,9 @@ export class SessionStore extends Context.Service<
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
+
+// The wire and database require a timestamp even for explicitly remembered credentials.
+export const NO_SESSION_EXPIRY = DateTime.makeUnsafe("9999-12-31T23:59:59.999Z");
 
 const SessionClaims = Schema.Struct({
   v: Schema.Literals([1, 2]),
@@ -669,7 +668,7 @@ const make = Effect.gen(function* () {
           browser: null,
         },
         issuedAt: yield* DateTime.now,
-        expiresAt: REUSABLE_DEV_SESSION_EXPIRES_AT,
+        expiresAt: NO_SESSION_EXPIRY,
       })
       .pipe(
         Effect.mapError(
@@ -804,15 +803,18 @@ const make = Effect.gen(function* () {
   });
   const issue: SessionStore["Service"]["issue"] = Effect.fn("SessionStore.issue")(
     function* (input) {
+      const issuedAt = yield* DateTime.now;
       const sessionId = AuthSessionId.make(
         yield* random
           .uuidV4()
           .pipe(Effect.mapError((cause) => new SessionCredentialIssueError({ cause }))),
       );
-      const issuedAt = yield* DateTime.now;
-      const expiresAt = DateTime.add(issuedAt, {
-        milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
-      });
+      const expiresAt =
+        input?.ttl === "until-revoked"
+          ? NO_SESSION_EXPIRY
+          : DateTime.add(issuedAt, {
+              milliseconds: Duration.toMillis(input?.ttl ?? DEFAULT_SESSION_TTL),
+            });
       const sessionExpiresAt = input?.renewalWindow
         ? DateTime.add(issuedAt, { milliseconds: Duration.toMillis(input.renewalWindow) })
         : expiresAt;

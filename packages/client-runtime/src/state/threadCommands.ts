@@ -47,6 +47,8 @@ import {
   reorderQueuedRun,
   resumeThreadQueue,
   retryWorkspacePreparation,
+  pinThreadLinkCommand,
+  unpinThreadLinkCommand,
   linkThreadPullRequest,
   linkThreadIssue,
   respondToThreadApproval,
@@ -385,6 +387,19 @@ export function createThreadEnvironmentAtoms<R, E>(
       scheduler,
       concurrency,
     }),
+    pinLink: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:pin-link",
+      execute: pinThreadLinkCommand,
+      scheduler,
+      concurrency,
+    }),
+    unpinLink: createEnvironmentCommand(runtime, {
+      label: "environment-data:commands:thread:unpin-link",
+      execute: unpinThreadLinkCommand,
+      scheduler,
+      concurrency,
+    }),
+
     linkPullRequest: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:link-pull-request",
       execute: linkThreadPullRequest,

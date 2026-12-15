@@ -10,26 +10,26 @@ import {
 } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
-import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
+import { mediaKindFromPath } from "@t3tools/shared/filePreview";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { normalizeMarkdownLinkDestination } from "../../markdown-links";
+import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import { useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import React, {
   createContext,
   use,
-  useCallback,
   useState,
-  memo,
+  type CSSProperties,
   type HTMLAttributes,
   type ComponentProps,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
-  type ReactNode,
 } from "react";
 import { markdownImageGallery, markdownImageItems } from "../chat/markdownImageGallery";
 import { type ExpandedImagePreview } from "../chat/ExpandedImagePreview";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import { MediaActions, type MediaActionSource } from "../media/MediaActions";
+import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -90,7 +90,7 @@ export const MarkdownLinkContext = createContext(false);
 
 function expandableMarkdownImageProps(
   onImageExpand: ((preview: ExpandedImagePreview) => void) | undefined,
-  alt: string,
+  ariaLabel: string,
 ): Partial<
   Pick<
     HTMLAttributes<HTMLImageElement>,
@@ -98,7 +98,6 @@ function expandableMarkdownImageProps(
   >
 > {
   if (!onImageExpand) return {};
-  const previewName = alt.trim() || "image";
   const expand = (event: ReactMouseEvent | ReactKeyboardEvent) => {
     if (event.currentTarget.closest("a")) return;
     event.preventDefault();
@@ -109,7 +108,7 @@ function expandableMarkdownImageProps(
   return {
     role: "button",
     tabIndex: 0,
-    "aria-label": `Preview ${previewName}`,
+    "aria-label": ariaLabel,
     onClick: expand,
     onKeyDown: (event: ReactKeyboardEvent) => {
       if (event.key === "Enter" || event.key === " ") expand(event);
@@ -119,13 +118,19 @@ function expandableMarkdownImageProps(
 
 function ChatMarkdownMediaUnavailableLabel(props: {
   readonly alt: string;
-  readonly kind?: "image" | "video" | undefined;
+  readonly kind?: "image" | "video" | "audio" | undefined;
 }) {
-  const label = props.kind === "video" ? "Video unavailable" : "Image unavailable";
+  const gt = useGT();
+  const label =
+    props.kind === "video"
+      ? gt`Video unavailable`
+      : props.kind === "audio"
+        ? gt`Audio unavailable`
+        : gt`Image unavailable`;
   return (
     <span className="inline-flex items-center gap-1.5">
       <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-      {props.alt.length > 0 ? `${label} · ${props.alt}` : label}
+      {props.alt.length > 0 ? gt`${{ label }} · ${{ alt: props.alt }}` : label}
     </span>
   );
 }
@@ -134,7 +139,7 @@ function ChatMarkdownMediaUnavailableLabel(props: {
 function ChatMarkdownImageFallback(props: {
   readonly alt: string;
   readonly copyMarkdown?: string | undefined;
-  readonly kind?: "image" | "video";
+  readonly kind?: "image" | "video" | "audio";
   readonly actionsSource?: MediaActionSource | undefined;
 }) {
   const content = (
@@ -161,19 +166,7 @@ const CHAT_MARKDOWN_IMAGE_FRAME_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_FRAME_CLASS_NAME,
 );
 
-/**
- * A standalone image holds a 16:9 slot (or its authored size) until it has
- * decoded, and keeps that slot if it fails, so a timeline row moves at most
- * once: when the natural size arrives. A bare `<img>` is zero height until
- * then. Once decoded the image renders bare again so its box, hit area, and
- * alignment are exactly the image's own. Inline images (badges, icons in a
- * sentence) skip the slot: a placeholder taller than the image would move the
- * page more than the image does.
- *
- * Callers key this on the file's identity, not its URL: a re-signed URL for
- * the same file keeps the decoded image on screen while the new bytes arrive,
- * and a different file starts from the slot again.
- */
+/** Reserve image layout before decode; identity keys preserve decoded content across re-signs. */
 function ChatMarkdownImage(props: {
   /** Null while the URL is being resolved; the last decoded image stays up. */
   readonly src: string | null;
@@ -198,19 +191,17 @@ function ChatMarkdownImage(props: {
   // A failure forgets the decoded image so the next URL loads behind the slot.
   const settled = src !== null && !failed && (!props.standalone || loadedSrc !== null);
   // Cached images are complete before `onLoad` can fire.
-  const markLoadedIfComplete = useCallback(
-    (image: HTMLImageElement | null) => {
-      if (!image) return;
-      if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
-      markdownImageItems.set(image, {
-        src,
-        name: props.alt.trim() || "image",
-        actionsSource: props.actionsSource,
-        ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
-      });
-    },
-    [props.actionsSource, props.alt, props.originalUrl, src],
-  );
+  const gt = useGT();
+  const markLoadedIfComplete = (image: HTMLImageElement | null) => {
+    if (!image) return;
+    if (image.complete && image.naturalWidth > 0) setLoadedSrc(image.currentSrc || image.src);
+    markdownImageItems.set(image, {
+      src,
+      name: props.alt.trim() || gt`image`,
+      actionsSource: props.actionsSource,
+      ...(props.originalUrl ? { originalUrl: props.originalUrl } : {}),
+    });
+  };
   const imageEvents = (loadingSrc: string) => ({
     onLoad: () => {
       setLoadedSrc(loadingSrc);
@@ -239,7 +230,10 @@ function ChatMarkdownImage(props: {
             props.onImageExpand && "cursor-zoom-in",
           )}
           style={props.style}
-          {...expandableMarkdownImageProps(props.onImageExpand, props.alt)}
+          {...expandableMarkdownImageProps(
+            props.onImageExpand,
+            gt`Preview ${{ image: props.alt.trim() || gt`image` }}`,
+          )}
           {...imageEvents(src)}
         />
       </MediaActions>
@@ -257,7 +251,7 @@ function ChatMarkdownImage(props: {
         id={props.imageProps?.id}
         data-markdown-copy={props.copyMarkdown}
         role="status"
-        aria-label="Loading image"
+        aria-label={gt`Loading image`}
         className={CHAT_MARKDOWN_MEDIA_LAYOUT_CLASS_NAME}
       />
     );
@@ -277,7 +271,7 @@ function ChatMarkdownImage(props: {
           ? ({ role: "alert" } satisfies HTMLAttributes<HTMLSpanElement>)
           : ({
               role: "status",
-              "aria-label": "Loading image",
+              "aria-label": gt`Loading image`,
             } satisfies HTMLAttributes<HTMLSpanElement>))}
       >
         {failed ? (
@@ -336,7 +330,7 @@ function ChatMarkdownVideo(props: {
 }
 
 /** Environment-hosted media loads through an exact-file signed asset URL. */
-export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props: {
+export function ChatMarkdownAssetImage(props: {
   readonly environmentId: EnvironmentId;
   readonly resource: Extract<
     AssetResource,
@@ -463,7 +457,7 @@ export const ChatMarkdownAssetImage = memo(function ChatMarkdownAssetImage(props
       onImageExpand={props.onImageExpand}
     />
   );
-});
+}
 export function MarkdownImage({
   src,
   title,
@@ -498,6 +492,7 @@ export function MarkdownImage({
     renderContextReference,
   } = markdownState;
   const imageExpand = use(MarkdownLinkContext) ? undefined : expandMedia;
+  const gt = useGT();
   const contextReference = typeof src === "string" ? parseComposerContextHref(src) : null;
   if (contextReference) {
     const label = alt || contextReference.contextId;
@@ -518,7 +513,38 @@ export function MarkdownImage({
   };
   const authoredSizeStyle = authoredImageSizeStyle(width, height);
   const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
-  const kind = mediaKindFromPath(classifiedSrc) ?? "image";
+  const mediaKind = mediaKindFromPath(classifiedSrc);
+  if (mediaKind === "audio") {
+    const filePath = imageSource._tag === "WorkspaceFile" ? imageSource.path : null;
+    const name =
+      (filePath ?? classifiedSrc.split(/[?#]/, 1)[0] ?? "").split(/[\\/]/).at(-1) ||
+      altText ||
+      gt`Audio`;
+    if (imageSource._tag !== "Direct" && !(filePath && threadRef)) {
+      return <ChatMarkdownImageFallback alt={altText} copyMarkdown={copyMarkdown} kind="audio" />;
+    }
+    return (
+      <InlineAudioPreview
+        key={classifiedSrc}
+        name={name}
+        copyMarkdown={copyMarkdown}
+        {...(filePath && threadRef
+          ? {
+              environmentId: threadRef.environmentId,
+              resource: {
+                _tag: "media-file",
+                threadId: threadRef.threadId,
+                path: filePath,
+              } satisfies Extract<AssetResource, { readonly _tag: "media-file" }>,
+              onOpen: () => useRightPanelStore.getState().openFile(threadRef, filePath),
+            }
+          : imageSource._tag === "Direct"
+            ? { src: resolveProtocolRelativeMediaUrl(imageSource.uri) }
+            : {})}
+      />
+    );
+  }
+  const kind = mediaKind ?? "image";
   const directUri = imageSource._tag === "Direct" ? imageSource.uri : null;
   const hostMediaUrl =
     directUri === null

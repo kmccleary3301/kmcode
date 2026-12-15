@@ -20,6 +20,7 @@ import {
   orderedListPresentationProps,
 } from "./MarkdownSemantics";
 import { MarkdownTablePresentation } from "./MarkdownTable";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { useChatMarkdownRendererState } from "./markdownContext";
 
 function stringProperty(
@@ -58,15 +59,23 @@ function MarkdownHtmlAnchorPresentation({ properties, children, metadata }: Html
   const markdownState = useChatMarkdownRendererState();
   const href = stringProperty(properties, "href");
   if (href === undefined) {
-    return (
+    const title = stringProperty(properties, "title");
+    const anchor = (
       <a
-        title={stringProperty(properties, "title")}
         className={stringProperty(properties, "className")}
         id={stringProperty(properties, "id")}
         aria-label={stringProperty(properties, "aria-label")}
       >
         {children}
       </a>
+    );
+    return title ? (
+      <Tooltip>
+        <TooltipTrigger render={anchor} />
+        <TooltipPopup side="top">{title}</TooltipPopup>
+      </Tooltip>
+    ) : (
+      anchor
     );
   }
   return (

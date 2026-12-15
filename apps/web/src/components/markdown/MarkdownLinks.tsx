@@ -5,7 +5,7 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { type EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { type ScopedThreadRef } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
@@ -16,7 +16,6 @@ import {
   isValidElement,
   memo,
   use,
-  useCallback,
   useState,
   type ComponentProps,
   type MouseEvent as ReactMouseEvent,
@@ -29,22 +28,19 @@ import {
   resolveCodexFileCitationLink,
 } from "@t3tools/shared/codexFileCitations";
 import {
-  resolveInlineCodeFileLinkMeta,
+  normalizeMarkdownLinkHrefKey,
   resolveMarkdownFileLinkMeta,
-  rewriteMarkdownFileUriHref,
-  shouldOpenMarkdownFileLinkInBrowserByDefault,
   shouldOpenMarkdownFileLinkInEditor,
-  type MarkdownFileLinkMeta,
-  normalizeMarkdownLinkDestination,
 } from "../../markdown-links";
-import {
-  pullRequestCandidateUrlFromReferenceAutolink,
-  resolvePullRequestPreviewTarget,
-} from "~/lib/openPullRequestLink";
+import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
+import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { m } from "../../i18n/messages";
+import { readThreadShell } from "../../state/entities";
 import { resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
-import { BrowserSettingsReadError } from "../../browser/openFileInPreview";
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
+import { namedClipboardTarget, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -63,10 +59,7 @@ import { reportTranscriptPinFailure, TranscriptLinkThread } from "../chat/Transc
 import { useChatMarkdownRendererState, type ChatMarkdownComponentState } from "./markdownContext";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
-import {
-  revealInFileExplorerLabelForKind,
-  revealInFileExplorerLabelForOs,
-} from "../preview/fileExplorerLabel";
+import { useGT } from "gt-react";
 
 export function hasMarkdownFilePrimaryAction(input: {
   canOpenInEditor: boolean;
@@ -88,11 +81,7 @@ export function shouldUseMarkdownFileBrowserPrimaryAction(input: {
   canOpenInBrowser: boolean;
   canOpenInPanel: boolean;
 }): boolean {
-  return (
-    input.canOpenInBrowser &&
-    (shouldOpenMarkdownFileLinkInBrowserByDefault(input.iconPath) ||
-      (!input.canOpenInEditor && !input.canOpenInPanel))
-  );
+  return input.canOpenInBrowser && !input.canOpenInEditor && !input.canOpenInPanel;
 }
 export const WINDOWS_DRIVE_PATH_REGEX = /^[A-Za-z]:[\\/]/;
 export function nodeToPlainText(node: ReactNode): string {
@@ -244,39 +233,30 @@ export function buildFileLinkParentSuffixByPath(
   return suffixByPath;
 }
 
-export { extractInlineCodeSpans };
-
-export function normalizeMarkdownLinkHrefKey(href: string): string {
-  const normalizedHref = normalizeMarkdownLinkDestination(href);
-  const rewrittenHref = rewriteMarkdownFileUriHref(normalizedHref) ?? normalizedHref;
-  return WINDOWS_DRIVE_PATH_REGEX.test(rewrittenHref)
-    ? rewrittenHref.replaceAll("\\", "/")
-    : rewrittenHref;
-}
+export { extractInlineCodeSpans, normalizeMarkdownLinkHrefKey };
 
 const MARKDOWN_LINK_FAVICON_CLASS_NAME = "block size-full shrink-0 select-none";
 
 /** Hosts whose favicon request already failed this session — skip straight to the globe. */
 const failedFaviconHosts = new Set<string>();
 
-/** Sites whose brand mark (drawn in `currentColor`) replaces the fetched favicon so it follows the theme. */
-function brandLinkIcon(host: string): typeof GitHubIcon | null {
+/** GitHub's brand mark (drawn in `currentColor`) replaces the fetched favicon so it follows the theme. */
+function isGitHubHost(host: string): boolean {
   const hostname = host.toLowerCase();
-  if (hostname === "github.com" || hostname.endsWith(".github.com")) return GitHubIcon;
-  return null;
+  return hostname === "github.com" || hostname.endsWith(".github.com");
 }
 
 const MarkdownLinkFavicon = memo(function MarkdownLinkFavicon({ host }: { host: string }) {
   const [failedHost, setFailedHost] = useState<string | null>(null);
-  const BrandIcon = brandLinkIcon(host);
-  const faviconUrl = BrandIcon ? null : faviconUrlForOrigin(`https://${host}`);
+  const isGitHub = isGitHubHost(host);
+  const faviconUrl = isGitHub ? null : faviconUrlForOrigin(`https://${host}`);
   return (
     <span
       className="ms-[0.25em] me-[0.2em] inline-flex size-[14px] [vertical-align:-0.125em]"
       aria-hidden
     >
-      {BrandIcon ? (
-        <BrandIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
+      {isGitHub ? (
+        <GitHubIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : faviconUrl === null || failedHost === host || failedFaviconHosts.has(host) ? (
         <GlobeIcon className={MARKDOWN_LINK_FAVICON_CLASS_NAME} />
       ) : (
@@ -424,7 +404,7 @@ function MarkdownExternalLinkContent({
   );
 }
 
-export const MarkdownFileLink = memo(function MarkdownFileLink({
+export function MarkdownFileLink({
   href,
   targetPath,
   iconPath,
@@ -445,16 +425,13 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
   revealLabel,
   reportMarkdownActionFailure,
 }: MarkdownFileLinkProps) {
-  const handleOpenInEditor = useCallback(() => {
-    if (!onOpen) {
-      return;
-    }
+  const gt = useGT();
+  const handleOpenInEditor = () => {
+    if (!onOpen) return;
     void (async () => {
       try {
         const result = await onOpen(targetPath);
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
-          return;
-        }
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
         reportMarkdownActionFailure(
           { operation: "open-file-in-editor", target: targetPath },
           result.cause,
@@ -463,8 +440,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: gt`Unable to open file`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -475,15 +452,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: gt`Unable to open file`,
+            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
           }),
         );
       }
     })();
-  }, [onOpen, targetPath]);
-
-  const handleOpenInFilePreview = useCallback(() => {
+  };
+  const handleOpenInFilePreview = () => {
     if (threadRef && panelPath) {
       onOpenInPanel(panelPath, line);
       return;
@@ -493,18 +469,14 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
       return;
     }
     handleOpenInEditor();
-  }, [handleOpenInEditor, line, onOpenInPanel, onOpenMedia, panelPath, threadRef]);
+  };
 
-  const handleOpenInBrowser = useCallback(() => {
-    if (!onOpenInBrowser) {
-      return;
-    }
+  const handleOpenInBrowser = () => {
+    if (!onOpenInBrowser) return;
     void (async () => {
       try {
         const result = await onOpenInBrowser();
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
-          return;
-        }
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
         reportMarkdownActionFailure(
           { operation: "open-file-in-browser", target: targetPath },
           result.cause,
@@ -513,8 +485,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file in browser",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: gt`Unable to open file in browser`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -525,24 +497,19 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to open file in browser",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: gt`Unable to open file in browser`,
+            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
           }),
         );
       }
     })();
-  }, [onOpenInBrowser, targetPath]);
-
-  const handleRevealInFileManager = useCallback(() => {
-    if (!onReveal) {
-      return;
-    }
+  };
+  const handleRevealInFileManager = () => {
+    if (!onReveal) return;
     void (async () => {
       try {
         const result = await onReveal();
-        if (result._tag === "Success" || isAtomCommandInterrupted(result)) {
-          return;
-        }
+        if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
         reportMarkdownActionFailure(
           { operation: "reveal-file-in-file-manager", target: targetPath },
           result.cause,
@@ -551,8 +518,8 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to reveal file",
-            description: error instanceof Error ? error.message : "An error occurred.",
+            title: gt`Unable to reveal file`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
           }),
         );
       } catch (cause) {
@@ -563,138 +530,113 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Unable to reveal file",
-            description: cause instanceof Error ? cause.message : "An error occurred.",
+            title: gt`Unable to reveal file`,
+            description: cause instanceof Error ? cause.message : gt`An error occurred.`,
           }),
         );
       }
     })();
-  }, [onReveal, targetPath]);
+  };
 
-  const handleCopy = useCallback(
-    (value: string, title: string) => {
-      if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
+  const handleCopy = (value: string, title: string) => {
+    if (typeof window === "undefined" || !navigator.clipboard?.writeText) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to copy ${{ target: title.toLowerCase() }}`,
+          description: gt`Clipboard API unavailable.`,
+        }),
+      );
+      return;
+    }
+
+    void writeTextToClipboard(value, namedClipboardTarget("link")).then(
+      () => {
+        toastManager.add({
+          type: "success",
+          title: gt`${{ target: title }} copied`,
+          description: value,
+        });
+      },
+      (error) => {
+        reportMarkdownActionFailure(
+          { operation: "copy-file-path", target: targetPath, copyTarget: title },
+          error,
+        );
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: `Failed to copy ${title.toLowerCase()}`,
-            description: "Clipboard API unavailable.",
+            title: gt`Failed to copy ${{ target: title.toLowerCase() }}`,
+            description: error instanceof Error ? error.message : gt`An error occurred.`,
           }),
         );
+      },
+    );
+  };
+
+  const showFileContextMenu = async (position: { x: number; y: number }) => {
+    const api = readLocalApi();
+    if (!api) return;
+
+    try {
+      const menuItems = [
+        ...(onOpenMedia ? [{ id: "preview-media", label: gt`Preview media` }] : []),
+        ...(onOpen ? [{ id: "open", label: openInEditorMenuLabel }] : []),
+        ...(onOpenInBrowser
+          ? [{ id: "open-in-browser", label: gt`Open in integrated browser` }]
+          : []),
+        ...(onReveal && revealLabel ? [{ id: "reveal", label: revealLabel }] : []),
+        ...(onDownload ? [{ id: "download", label: gt`Download` }] : []),
+        { id: "copy-relative", label: gt`Copy relative path` },
+        { id: "copy-full", label: gt`Copy full path` },
+      ];
+      const clicked = await api.contextMenu.show(menuItems, position);
+
+      if (clicked === "preview-media") {
+        onOpenMedia?.();
         return;
       }
-
-      void navigator.clipboard.writeText(value).then(
-        () => {
-          toastManager.add({
-            type: "success",
-            title: `${title} copied`,
-            description: value,
-          });
-        },
-        (error) => {
-          reportMarkdownActionFailure(
-            { operation: "copy-file-path", target: targetPath, copyTarget: title },
-            error,
-          );
-          toastManager.add(
-            stackedThreadToast({
-              type: "error",
-              title: `Failed to copy ${title.toLowerCase()}`,
-              description: error instanceof Error ? error.message : "An error occurred.",
-            }),
-          );
-        },
-      );
-    },
-    [targetPath],
-  );
-
-  const showFileContextMenu = useCallback(
-    async (position: { x: number; y: number }) => {
-      const api = readLocalApi();
-      if (!api) return;
-
-      try {
-        const menuItems = [
-          ...(onOpenMedia ? [{ id: "preview-media", label: "Preview media" }] : []),
-          ...(onOpen ? [{ id: "open", label: openInEditorMenuLabel }] : []),
-          ...(onOpenInBrowser
-            ? [{ id: "open-in-browser", label: "Open in integrated browser" }]
-            : []),
-          ...(onReveal && revealLabel ? [{ id: "reveal", label: revealLabel }] : []),
-          ...(onDownload ? [{ id: "download", label: "Download" }] : []),
-          { id: "copy-relative", label: "Copy relative path" },
-          { id: "copy-full", label: "Copy full path" },
-        ];
-        const clicked = await api.contextMenu.show(menuItems, position);
-
-        if (clicked === "preview-media") {
-          onOpenMedia?.();
-          return;
-        }
-        if (clicked === "open") {
-          handleOpenInEditor();
-          return;
-        }
-        if (clicked === "open-in-browser") {
-          handleOpenInBrowser();
-          return;
-        }
-        if (clicked === "reveal") {
-          handleRevealInFileManager();
-          return;
-        }
-        if (clicked === "download") {
-          onDownload?.();
-          return;
-        }
-        if (clicked === "copy-relative") {
-          handleCopy(displayPath, "Relative path");
-          return;
-        }
-        if (clicked === "copy-full") {
-          handleCopy(targetPath, "Full path");
-        }
-      } catch (cause) {
-        reportMarkdownActionFailure(
-          { operation: "show-file-context-menu", target: targetPath },
-          cause,
-        );
+      if (clicked === "open") {
+        handleOpenInEditor();
+        return;
       }
-    },
-    [
-      displayPath,
-      handleCopy,
-      handleOpenInBrowser,
-      handleOpenInEditor,
-      handleRevealInFileManager,
-      onOpenInBrowser,
-      onOpenMedia,
-      onOpen,
-      onReveal,
-      openInEditorMenuLabel,
-      revealLabel,
-      targetPath,
-      onDownload,
-    ],
-  );
+      if (clicked === "open-in-browser") {
+        handleOpenInBrowser();
+        return;
+      }
+      if (clicked === "reveal") {
+        handleRevealInFileManager();
+        return;
+      }
+      if (clicked === "download") {
+        onDownload?.();
+        return;
+      }
+      if (clicked === "copy-relative") {
+        handleCopy(displayPath, gt`Relative path`);
+        return;
+      }
+      if (clicked === "copy-full") {
+        handleCopy(targetPath, gt`Full path`);
+      }
+    } catch (cause) {
+      reportMarkdownActionFailure(
+        { operation: "show-file-context-menu", target: targetPath },
+        cause,
+      );
+    }
+  };
 
-  const handleContextMenu = useCallback(
-    (event: ReactMouseEvent<HTMLElement>) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const position =
-        event.clientX === 0 && event.clientY === 0
-          ? (() => {
-              const bounds = event.currentTarget.getBoundingClientRect();
-              return { x: bounds.left, y: bounds.bottom };
-            })()
-          : { x: event.clientX, y: event.clientY };
-      void showFileContextMenu(position);
-    },
-    [showFileContextMenu],
-  );
+  const handleContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const position =
+      event.clientX === 0 && event.clientY === 0
+        ? { x: bounds.left, y: bounds.bottom }
+        : { x: event.clientX, y: event.clientY };
+    void showFileContextMenu(position);
+  };
 
   const canOpenInEditor = onOpen !== undefined;
   const canOpenInBrowser = onOpenInBrowser !== undefined;
@@ -747,7 +689,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
             <ContextChip
               kind="mention"
               render={<button type="button" />}
-              aria-label={`File options for ${label}`}
+              aria-label={gt`File options for ${{ label }}`}
               aria-haspopup="menu"
               className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
               data-markdown-copy={copyMarkdown}
@@ -767,33 +709,6 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
         </div>
       </TooltipPopup>
     </Tooltip>
-  );
-}, areMarkdownFileLinkPropsEqual);
-
-function areMarkdownFileLinkPropsEqual(
-  previous: Readonly<MarkdownFileLinkProps>,
-  next: Readonly<MarkdownFileLinkProps>,
-): boolean {
-  return (
-    previous.href === next.href &&
-    previous.targetPath === next.targetPath &&
-    previous.iconPath === next.iconPath &&
-    previous.displayPath === next.displayPath &&
-    previous.panelPath === next.panelPath &&
-    previous.line === next.line &&
-    previous.label === next.label &&
-    previous.copyMarkdown === next.copyMarkdown &&
-    previous.theme === next.theme &&
-    previous.threadRef === next.threadRef &&
-    previous.onOpen === next.onOpen &&
-    previous.onOpenInPanel === next.onOpenInPanel &&
-    previous.openInEditorMenuLabel === next.openInEditorMenuLabel &&
-    previous.onOpenInBrowser === next.onOpenInBrowser &&
-    previous.onOpenMedia === next.onOpenMedia &&
-    previous.onReveal === next.onReveal &&
-    previous.onDownload === next.onDownload &&
-    previous.reportMarkdownActionFailure === next.reportMarkdownActionFailure &&
-    previous.revealLabel === next.revealLabel
   );
 }
 export function MarkdownAnchor({
@@ -839,6 +754,7 @@ export function MarkdownAnchor({
     renderContextReference,
     text,
   } = markdownState;
+  const gt = useGT();
   const transcriptThread = use(TranscriptLinkThread);
   const plainText = suppliedPlainText ?? nodeToPlainText(children);
   const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
@@ -847,7 +763,17 @@ export function MarkdownAnchor({
   // A thread link opens the thread here, never a browser.
   const threadLink = href ? parseThreadLinkHref(href) : null;
   if (threadLink) {
-    return <MarkdownThreadLink {...threadLink}>{linkChildren}</MarkdownThreadLink>;
+    const label = plainText && parseThreadLinkHref(plainText) === null ? plainText : null;
+    return environmentId ? (
+      <MarkdownThreadLink
+        environmentId={environmentId}
+        threadRef={threadRef}
+        link={threadLink}
+        label={label}
+      />
+    ) : (
+      <span>{label ?? gt`Thread`}</span>
+    );
   }
   const contextReference = href ? parseComposerContextHref(href) : null;
   if (contextReference) {
@@ -868,20 +794,23 @@ export function MarkdownAnchor({
     const pullRequestCopy =
       pullRequestCopyOverride ??
       (pullRequestAutolink === "commit"
-        ? /\/commit\/([0-9a-f]{40})$/iu.exec(href ?? "")?.[1]
-        : pullRequestAutolink === "reference"
+        ? /\/commit\/([0-9a-f]{7,40})$/iu.exec(href ?? "")?.[1]
+        : pullRequestAutolink === "reference" || pullRequestAutolink === "mention"
           ? plainText
           : undefined);
     const isPullRequestAutolink = pullRequestCopy !== undefined;
     const confirmBeforeOpen = pullRequestAutolink === "reference";
     const pullRequestCandidateUrl =
-      confirmBeforeOpen && href ? pullRequestCandidateUrlFromReferenceAutolink(href) : href;
+      confirmBeforeOpen && href
+        ? sourceControlClients.changeRequestUrlFromReferenceAutolink(href)
+        : href;
     const pullRequestPreviewTarget = pullRequestCandidateUrl
       ? resolvePullRequestPreviewTarget({
           environmentId,
           projects,
           pullRequestsEnabled: serverConfig?.environment.capabilities.pullRequests === true,
           url: pullRequestCandidateUrl,
+          projectId: threadRef ? readThreadShell(threadRef)?.projectId : undefined,
         })
       : null;
     const isSameDocumentLink = href?.startsWith("#") ?? false;
@@ -973,7 +902,7 @@ export function MarkdownAnchor({
               { operation: "open-link-in-preview", target: href },
               result.cause,
             );
-            if (squashAtomCommandFailure(result) instanceof BrowserSettingsReadError) return;
+            if (isBrowserSettingsReadError(squashAtomCommandFailure(result))) return;
             void readLocalApi()?.shell.openExternal(href);
           });
         }}
@@ -1021,7 +950,7 @@ export function MarkdownAnchor({
               }
             },
             openExternal: (target) => api.shell.openExternal(target),
-            copyLink: (target) => writeTextToClipboard(target, "link"),
+            copyLink: (target) => writeTextToClipboard(target, namedClipboardTarget("link")),
             updateThreadLink: updateThreadPullRequestLink,
             reportFailure: (operation, cause) => {
               reportMarkdownActionFailure({ operation, target: href }, cause);
@@ -1035,9 +964,9 @@ export function MarkdownAnchor({
                     type: "error",
                     title:
                       operation === "link-pull-request-to-thread"
-                        ? "Unable to link pull request"
-                        : "Unable to unlink pull request",
-                    description: cause instanceof Error ? cause.message : "The request failed.",
+                        ? gt`Unable to link pull request`
+                        : gt`Unable to unlink pull request`,
+                    description: thrownErrorMessage(cause, m) ?? gt`The request failed.`,
                   }),
                 );
               }

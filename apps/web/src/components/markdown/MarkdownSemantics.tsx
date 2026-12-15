@@ -16,10 +16,11 @@ import {
   MessageSquareWarningIcon,
   OctagonAlertIcon,
   PresentationIcon,
-  SparklesIcon,
+  PlusIcon,
   TriangleAlertIcon,
   type LucideIcon,
 } from "lucide-react";
+import { T, useGT } from "gt-react";
 import {
   Children,
   cloneElement,
@@ -39,7 +40,7 @@ import type {
 import { useChatMarkdownRendererState } from "./markdownContext";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { Button } from "../ui/button";
-import { SkillInlineText } from "../chat/SkillInlineText";
+import { renderSkillInlineMarkdownChildren } from "../chat/SkillInlineText";
 import { cn } from "../../lib/utils";
 
 export const MarkdownSkillScopeContext = createContext(false);
@@ -62,12 +63,13 @@ function CodexArtifactTemplateCard(props: {
   readonly onUse?: ((template: CodexArtifactTemplate) => void) | undefined;
 }) {
   const Icon = ARTIFACT_TEMPLATE_ICON_BY_KIND[props.template.artifactKind];
+  const gt = useGT();
   const presentationLabel = codexArtifactTemplatePresentationLabel(props.template.artifactKind);
 
   return (
     <div
       role="group"
-      aria-label={`${props.template.displayName} template`}
+      aria-label={gt`${{ name: props.template.displayName }} template`}
       data-chat-markdown-artifact-template
       className="my-[0.65rem] flex w-full min-w-0 items-center gap-3 rounded-xl border border-border/70 bg-card/60 px-3 py-2.5 text-foreground shadow-xs"
       data-artifact-kind={props.template.artifactKind}
@@ -78,7 +80,7 @@ function CodexArtifactTemplateCard(props: {
         <span className="relative flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-background text-muted-foreground shadow-xs">
           <Icon aria-hidden className="size-5" />
           <span className="absolute -right-1 -bottom-1 flex size-4 items-center justify-center rounded-full border border-background bg-primary text-primary-foreground shadow-xs">
-            <SparklesIcon aria-hidden className="size-2.5" />
+            <PlusIcon aria-hidden className="size-2.5" />
           </span>
         </span>
         <span className="min-w-0">
@@ -96,7 +98,7 @@ function CodexArtifactTemplateCard(props: {
           className="shrink-0"
           onClick={() => props.onUse?.(props.template)}
         >
-          Use template
+          <T>Use template</T>
         </Button>
       ) : null}
     </div>
@@ -158,38 +160,33 @@ export function MarkdownListItemPresentation({ children, metadata }: NodeViewPro
 
 const GITHUB_ALERT_PRESENTATIONS = {
   note: {
-    label: "Note",
     Icon: InfoIcon,
     borderClassName: "border-blue-500/70",
     titleClassName: "text-blue-600 dark:text-blue-400",
   },
   tip: {
-    label: "Tip",
     Icon: LightbulbIcon,
     borderClassName: "border-emerald-500/70",
     titleClassName: "text-emerald-600 dark:text-emerald-400",
   },
   important: {
-    label: "Important",
     Icon: MessageSquareWarningIcon,
     borderClassName: "border-purple-500/70",
     titleClassName: "text-purple-600 dark:text-purple-400",
   },
   warning: {
-    label: "Warning",
     Icon: TriangleAlertIcon,
     borderClassName: "border-amber-500/70",
     titleClassName: "text-amber-600 dark:text-amber-500",
   },
   caution: {
-    label: "Caution",
     Icon: OctagonAlertIcon,
     borderClassName: "border-red-500/70",
     titleClassName: "text-red-600 dark:text-red-400",
   },
 } satisfies Record<
   NonNullable<NodeViewMetadata["calloutKind"]>,
-  { label: string; Icon: LucideIcon; borderClassName: string; titleClassName: string }
+  { Icon: LucideIcon; borderClassName: string; titleClassName: string }
 >;
 
 export function MarkdownBlockquotePresentation({ children, metadata }: NodeViewProps) {
@@ -207,6 +204,7 @@ export function MarkdownTaskCheckboxPresentation({
   checked,
   markerOffset,
 }: HeadlessNodeViewProps<"task-checkbox">) {
+  const gt = useGT();
   const { onTaskListChange } = useChatMarkdownRendererState();
   const validMarkerOffset = Number.isSafeInteger(markerOffset) ? markerOffset : undefined;
   const canChange = onTaskListChange !== undefined && validMarkerOffset !== undefined;
@@ -214,7 +212,7 @@ export function MarkdownTaskCheckboxPresentation({
     <input
       type="checkbox"
       name="markdown-task"
-      aria-label="Toggle task"
+      aria-label={gt`Toggle task`}
       checked={checked}
       disabled={!canChange}
       readOnly={!canChange}
@@ -234,13 +232,18 @@ export function MarkdownTaskCheckboxPresentation({
 export function MarkdownSkillPresentation({ node }: InlineNodeViewProps) {
   const inSkillScope = use(MarkdownSkillScopeContext);
   const inLink = use(MarkdownLinkContext);
-  const { skills } = useChatMarkdownRendererState();
+  const state = useChatMarkdownRendererState();
   if (node.kind !== "plugin" || node.name !== "skill") return null;
   const name = node.attrs.name;
-  if (!inSkillScope || inLink || !name || !skills.some((skill) => skill.name === name)) {
+  if (!inSkillScope || inLink || !name || !state.skills.some((skill) => skill.name === name)) {
     return node.raw;
   }
-  return <SkillInlineText text={`$${name}`} skills={skills} />;
+  return renderSkillInlineMarkdownChildren(
+    `$${name}`,
+    state.skills,
+    state.threadRef,
+    state.environmentId,
+  );
 }
 
 export function MarkdownArtifactTemplatePresentation({

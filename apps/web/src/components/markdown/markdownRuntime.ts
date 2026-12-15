@@ -1,5 +1,6 @@
 import {
   createMarkdownSnapshotCompiler,
+  type CompileMarkdownSnapshotDirectOptions,
   type MarkdownSnapshotCompiler,
 } from "@stream-mdx/worker/direct";
 import {
@@ -13,26 +14,14 @@ import {
   type UrlTransform,
 } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
-import type {
-  AnimatedOptions,
-  MathEngine,
-  MermaidEngine,
-  StreamingFeatureFlags,
-} from "@stream-mdx/react";
-import { defaultSchema } from "rehype-sanitize";
-import { useMemo } from "react";
-import { THREAD_LINK_PROTOCOL } from "@t3tools/shared/threadLinks";
-import { resolveAppearanceForMode } from "../../appearanceRuntime";
-import { useClientSettings } from "../../hooks/useSettings";
-import { useTheme } from "../../hooks/useTheme";
-import { syntaxThemeRegistration, VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
+import type { AnimatedOptions, MathEngine, StreamingFeatureFlags } from "@stream-mdx/react";
+import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
+import { useDiffThemeName } from "../../lib/diffRendering";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
-import { useThemedMermaidEngine } from "../chat/ThemedMermaidBlock";
 import { createKmMarkdownExtensions, KM_MARKDOWN_EXTENSION_ID } from "./kmMarkdownExtensions";
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
-const highContrastThemes = { light: VS_CODE_HIGH_CONTRAST, dark: VS_CODE_HIGH_CONTRAST };
 
 export interface KmMarkdownRenderOptions {
   readonly lineBreaks: boolean;
@@ -56,7 +45,7 @@ export interface KmMarkdownRenderConfig {
   readonly syntax?: SyntaxExtensionDescriptor;
   readonly urlTransform: UrlTransform;
   readonly animated: AnimatedOptions | false;
-  readonly engines: { readonly math: MathEngine; readonly mermaid: MermaidEngine };
+  readonly engines: { readonly math: MathEngine };
 }
 
 export function createKmMarkdownWorker(): Worker {
@@ -181,7 +170,9 @@ export const kmMarkdownSnapshotCompiler: MarkdownSnapshotCompiler = {
   },
 };
 
-function snapshotInit(config: KmMarkdownRenderConfig) {
+function snapshotInit(
+  config: KmMarkdownRenderConfig,
+): NonNullable<CompileMarkdownSnapshotDirectOptions["init"]> {
   return {
     docPlugins: {
       tables: true,
@@ -208,7 +199,7 @@ export function kmMarkdownSnapshotCacheKey(text: string, config: KmMarkdownRende
     text,
     extensionId: config.extensionId,
     features: config.features,
-    themes: config.themes === highContrastThemes ? VS_CODE_HIGH_CONTRAST.name : config.themes,
+    themes: config.themes,
     highlightEngine: config.highlightEngine,
     syntax: config.syntax,
     html: config.html,
@@ -260,131 +251,89 @@ function createSyntaxDescriptor(
   return inline.length === 0 ? undefined : { contractVersion: 1, inline };
 }
 
-function stableThemeName(appearance: "light" | "dark", variantId: string, source: string): string {
-  let hash = 0x811c9dc5;
-  for (let index = 0; index < source.length; index += 1) {
-    hash = Math.imul(hash ^ source.charCodeAt(index), 0x01000193);
-  }
-  const safeVariant = variantId.replace(/[^A-Za-z0-9_-]/gu, "-");
-  return `t3-markdown-${appearance}-${safeVariant}-${(hash >>> 0).toString(36)}`;
-}
-
-function markdownTheme(appearance: "light" | "dark"): CodeHighlightTheme {
-  const resolved = resolveAppearanceForMode(appearance);
-  const variant = resolved?.variant;
-  if (variant === null || variant === undefined || variant.syntax.tokens.length === 0) {
-    return `github-${appearance}`;
-  }
-  const source = JSON.stringify([variant.appearance, variant.syntax, variant.diff]);
-  return syntaxThemeRegistration(stableThemeName(appearance, variant.id, source), variant);
-}
-
 export function useKmMarkdownRenderConfig(
   options: KmMarkdownRenderOptions,
 ): KmMarkdownRenderConfig {
-  const mermaidEngine = useThemedMermaidEngine();
-  const { theme, appearanceMode, themeHalves, resolvedTheme } = useTheme();
-  const codeTheme = useClientSettings((settings) => settings.codeTheme);
+  const lightTheme = useDiffThemeName("light");
+  const darkTheme = useDiffThemeName("dark");
   const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
     options;
-  const skillNamesKey = skillNames.join("\u0000");
-  return useMemo(() => {
-    const themes =
-      codeTheme === VS_CODE_HIGH_CONTRAST.name
-        ? highContrastThemes
-        : { light: markdownTheme("light"), dark: markdownTheme("dark") };
-    const features: StreamingFeatureFlags = {
-      tables: true,
-      math: true,
-      html: true,
-      footnotes: true,
-      callouts: "github-alerts",
-      softBreaks: lineBreaks ? "hard" : "preserve",
-      codeHighlighting: "incremental",
-      listIndentation: true,
-    };
-    // rehype-sanitize lists HAST property names; the stream-mdx policy takes HTML attribute names.
-    const attributes = Object.fromEntries(
-      Object.entries(defaultSchema.attributes ?? {}).map(([tag, definitions]) => [
-        tag,
-        definitions
-          .map((definition) => (typeof definition === "string" ? definition : definition[0]))
-          .filter((name) => tag !== "*" || name !== "title")
-          .map((name) =>
-            name === "className"
-              ? "class"
-              : /^(?:data|aria)[A-Z]/u.test(name)
-                ? name.replace(/[A-Z]/gu, (letter) => `-${letter.toLowerCase()}`)
-                : name,
-          ),
-      ]),
-    );
-    const mergedAttributes = {
-      ...attributes,
-      code: [...(attributes.code ?? []), "data-code-meta", "data-inline-code"],
-      blockquote: [...(attributes.blockquote ?? []), "data-alert"],
-      div: [
-        ...(attributes.div ?? []),
-        "data-codex-artifact-template",
-        "data-artifact-kind",
-        "data-display-name",
-        "data-gallery-kind",
-        "data-skill-directory",
-        "data-skill-name",
-      ],
-      a: [...(attributes.a ?? []), "data-pull-request-autolink"],
-      img: [...(attributes.img ?? []), "data-local-src", "data-markdown-title", "data-standalone"],
-    };
-    const html: HtmlOptions = {
-      mode: parseRawHtml ? "sanitize" : "literal",
-      sanitization: {
-        tagNames: [...(defaultSchema.tagNames ?? [])],
-        attributes: mergedAttributes,
-        protocols: {
-          href: [
-            ...(defaultSchema.protocols?.href ?? []),
-            "file",
-            "t3-citation",
-            "t3-context",
-            THREAD_LINK_PROTOCOL,
-          ],
-          src: [...(defaultSchema.protocols?.src ?? []), "file", "t3-context"],
-        },
+  const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } = {
+    light: lightTheme,
+    dark: darkTheme,
+  };
+  const features: StreamingFeatureFlags = {
+    tables: true,
+    math: true,
+    html: true,
+    footnotes: true,
+    callouts: "github-alerts",
+    softBreaks: lineBreaks ? "hard" : "preserve",
+    codeHighlighting: "incremental",
+    listIndentation: true,
+  };
+  // The shared HAST schema stores property names; stream-mdx takes HTML attribute names.
+  const attributes = Object.fromEntries(
+    Object.entries(CHAT_MARKDOWN_SANITIZE_SCHEMA.attributes ?? {}).map(([tag, definitions]) => [
+      tag,
+      definitions
+        .map((definition) => (typeof definition === "string" ? definition : definition[0]))
+        .filter((name) => tag !== "*" || name !== "title")
+        .map((name) =>
+          name === "className"
+            ? "class"
+            : /^(?:data|aria)[A-Z]/u.test(name)
+              ? name.replace(/[A-Z]/gu, (letter: string) => `-${letter.toLowerCase()}`)
+              : name,
+        ),
+    ]),
+  );
+  const mergedAttributes = {
+    ...attributes,
+    code: [...(attributes.code ?? []), "data-code-meta", "data-inline-code"],
+    blockquote: [...(attributes.blockquote ?? []), "data-alert"],
+    div: [
+      ...(attributes.div ?? []),
+      "data-codex-artifact-template",
+      "data-artifact-kind",
+      "data-display-name",
+      "data-gallery-kind",
+      "data-skill-directory",
+      "data-skill-name",
+    ],
+    a: [...(attributes.a ?? []), "data-pull-request-autolink"],
+    img: [...(attributes.img ?? []), "data-local-src", "data-markdown-title", "data-standalone"],
+  };
+  const html: HtmlOptions = {
+    mode: parseRawHtml ? "sanitize" : "literal",
+    sanitization: {
+      tagNames: [...(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames ?? [])],
+      attributes: mergedAttributes,
+      protocols: {
+        href: [...(CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols?.href ?? [])],
+        src: [...(CHAT_MARKDOWN_SANITIZE_SCHEMA.protocols?.src ?? [])],
       },
-      unmatchedAnchors: "literal-bare",
-      standaloneSvg: "code",
-    };
-    const linkDestinations: LinkDestinationOptions = { windowsDrivePaths: "preserve" };
-    const mathOptions: MathParseOptions = { singleDollar: "currency-safe" };
-    const animated: AnimatedOptions | false =
-      streamWordFade && isStreaming ? { scope: "last-block", className: "stream-word" } : false;
-    const syntax = createSyntaxDescriptor(skillNames);
-    return {
-      features,
-      mathOptions,
-      linkDestinations,
-      html,
-      themes,
-      highlightEngine: "oniguruma",
-      extensionId: KM_MARKDOWN_EXTENSION_ID,
-      engineExtensions: kmMarkdownEngineExtensions,
-      ...(syntax === undefined ? {} : { syntax }),
-      urlTransform: urlTransform ?? defaultUrlTransform,
-      animated,
-      engines: { math: chatMarkdownMathEngine, mermaid: mermaidEngine },
-    };
-  }, [
-    codeTheme,
-    isStreaming,
-    lineBreaks,
-    parseRawHtml,
-    resolvedTheme,
-    theme,
-    appearanceMode,
-    themeHalves,
-    skillNamesKey,
-    streamWordFade,
-    mermaidEngine,
-    urlTransform,
-  ]);
+    },
+    unmatchedAnchors: "literal-bare",
+    standaloneSvg: "code",
+  };
+  const linkDestinations: LinkDestinationOptions = { windowsDrivePaths: "preserve" };
+  const mathOptions: MathParseOptions = { singleDollar: "currency-safe" };
+  const animated: AnimatedOptions | false =
+    streamWordFade && isStreaming ? { scope: "last-block", className: "stream-word" } : false;
+  const syntax = createSyntaxDescriptor(skillNames);
+  return {
+    features,
+    mathOptions,
+    linkDestinations,
+    html,
+    themes,
+    highlightEngine: "oniguruma",
+    extensionId: KM_MARKDOWN_EXTENSION_ID,
+    engineExtensions: kmMarkdownEngineExtensions,
+    ...(syntax === undefined ? {} : { syntax }),
+    urlTransform: urlTransform ?? defaultUrlTransform,
+    animated,
+    engines: { math: chatMarkdownMathEngine },
+  };
 }

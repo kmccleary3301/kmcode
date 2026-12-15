@@ -440,7 +440,7 @@ function createArtifactTemplatePlugin(): DocumentPlugin {
         if (template === null) continue;
         block.type = "mdx";
         block.payload.inline = [];
-        const meta = { ...(block.payload.meta ?? {}) };
+        const meta = { ...block.payload.meta };
         delete meta.mixedSegments;
         delete meta.mixedHtmlTrees;
         delete meta.paragraph;

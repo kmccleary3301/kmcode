@@ -1,7 +1,7 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
-import { CodeIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
-import { Check, Copy } from "lucide";
-import React, { use, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckIcon, CodeIcon, CopyIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
+import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
+import { useGT } from "gt-react";
 import type { InlineNodeViewProps, NodeViewProps } from "@stream-mdx/react";
 import { resolveInlineCodeFileLinkMeta } from "../../markdown-links";
 import { useClientSettings } from "../../hooks/useSettings";
@@ -9,7 +9,6 @@ import { cn } from "../../lib/utils";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Button } from "../ui/button";
-import { MorphIcon } from "../MorphIcon";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { useChatMarkdownRendererState, type ChatMarkdownComponentState } from "./markdownContext";
@@ -63,9 +62,8 @@ function fenceMeta(info: string): string {
 }
 
 export function MarkdownInlineCodePresentation({ node, children }: InlineNodeViewProps) {
-  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = use(
-    ChatMarkdownRendererContext,
-  );
+  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } =
+    useChatMarkdownRendererState();
   const insideLink = use(MarkdownLinkContext);
   if (node.kind !== "code") return children ?? null;
   const codeText = node.text;
@@ -193,8 +191,9 @@ function MarkdownCodeBlock({
   const [wrapOverride, setWrapOverride] = useState<boolean | null>(null);
   const wrapped = wrapOverride ?? defaultWrapped;
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const wrapLabel = wrapped ? "Disable line wrap" : "Wrap lines";
-  const copyLabel = copied ? "Copied" : "Copy code";
+  const gt = useGT();
+  const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
+  const copyLabel = copied ? gt`Copied` : gt`Copy code`;
   const command = code.trim();
   const canRun =
     onRunShellCommand !== undefined &&
@@ -205,7 +204,7 @@ function MarkdownCodeBlock({
     !command.endsWith("\\") &&
     !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1));
 
-  const handleCopy = useCallback(() => {
+  const handleCopy = () => {
     if (typeof navigator === "undefined" || navigator.clipboard == null) return;
     void navigator.clipboard
       .writeText(code)
@@ -223,11 +222,13 @@ function MarkdownCodeBlock({
           cause,
         );
       });
-  }, [code, fenceTitle, language, reportMarkdownActionFailure]);
+  };
 
+  // Clears the outstanding clipboard feedback timer when this code block unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the timer resource from updating React state after unmount.
   useEffect(
     () => () => {
-      if (copiedTimerRef.current !== null) clearTimeout(copiedTimerRef.current);
+      clearTimeout(copiedTimerRef.current ?? undefined);
     },
     [],
   );
@@ -245,7 +246,11 @@ function MarkdownCodeBlock({
           />
         }
       >
-        <MorphIcon className="size-3" icon={copied ? Check : Copy} />
+        {copied ? (
+          <CheckIcon aria-hidden className="size-3" />
+        ) : (
+          <CopyIcon aria-hidden className="size-3" />
+        )}
       </TooltipTrigger>
       <TooltipPopup side="top">{copyLabel}</TooltipPopup>
     </Tooltip>
@@ -273,7 +278,7 @@ function MarkdownCodeBlock({
         <span
           className="flex items-center gap-0.5 transition-opacity duration-150 group-focus-within/code:opacity-100 group-hover/code:opacity-100 [@media(hover:hover)]:opacity-0"
           role="toolbar"
-          aria-label="Code block actions"
+          aria-label={gt`Code block actions`}
         >
           {leadingActions}
           {canWrap ? (
@@ -304,13 +309,13 @@ function MarkdownCodeBlock({
                     variant="ghost-muted"
                     size="icon-xs"
                     onClick={() => onRunShellCommand(command)}
-                    aria-label="Run in terminal"
+                    aria-label={gt`Run in terminal`}
                   />
                 }
               >
                 <PlayIcon className="size-3" />
               </TooltipTrigger>
-              <TooltipPopup side="top">Run in terminal</TooltipPopup>
+              <TooltipPopup side="top">{gt`Run in terminal`}</TooltipPopup>
             </Tooltip>
           ) : null}
           {copyButton}
@@ -403,8 +408,9 @@ function MarkdownFencePreviewCodeBlock({
   );
 }
 
-export function MarkdownCodeBlockPresentation({ children, metadata, actions }: NodeViewProps) {
+export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewProps) {
   const [showMermaidCode, setShowMermaidCode] = useState(false);
+  const gt = useGT();
   const state = useChatMarkdownRendererState();
   const sourceRange = metadata.sourceRange;
   const authoredSource = sourceRange ? state.text.slice(sourceRange.from, sourceRange.to) : "";
@@ -440,7 +446,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata, actions }: N
     ) : (
       plainCodeBody(code)
     );
-    const toggleLabel = showMermaidCode ? "Show diagram" : "Show code";
+    const toggleLabel = showMermaidCode ? gt`Show diagram` : gt`Show code`;
     return (
       <MarkdownCodeBlock
         code={code}

@@ -51,6 +51,8 @@ function StreamingMarkdownHost({
   }
   const wasStreaming = useRef(isStreaming);
 
+  // Keeps the append-only worker stream in sync with text and closes it when streaming ends.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates the worker stream resource as Markdown text arrives.
   useLayoutEffect(() => {
     stream.push(text.slice(stream.sent.length));
     if (!isStreaming) {
@@ -106,6 +108,8 @@ function SnapshotMarkdownHost({
   // Keep the previous snapshot visible while a changed text compiles; a failure for this key wins.
   const blocks = failedKey === cacheKey ? undefined : (cached ?? compiled?.blocks);
 
+  // Keeps the worker snapshot request and its result synchronized with the mounted component.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compiles snapshots asynchronously and ignores results after this request is replaced.
   useEffect(() => {
     if (cached !== undefined) return;
     let active = true;
@@ -142,7 +146,6 @@ function SnapshotMarkdownHost({
       components={CHAT_MARKDOWN_PRESENTATIONS}
       urlTransform={config.urlTransform}
       animated={config.animated}
-      engines={{ mermaid: config.engines.mermaid }}
     />
   );
 }

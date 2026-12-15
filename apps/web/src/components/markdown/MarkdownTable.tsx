@@ -1,5 +1,5 @@
-import { Check, Copy } from "lucide";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { CheckIcon, CopyIcon } from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { NodeViewProps } from "@stream-mdx/react";
 import {
   serializeTableElementForChat,
@@ -7,9 +7,9 @@ import {
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
 } from "../../markdown-clipboard";
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { namedClipboardTarget, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { renderTablePng } from "./tablePng";
-import { MorphIcon } from "../MorphIcon";
+import { T, useGT } from "gt-react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
@@ -24,54 +24,48 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copyLabel = copied ? "Copied" : "Copy table";
+  const gt = useGT();
+  const copyLabel = copied ? gt`Copied` : gt`Copy table`;
   const canCopyPng =
     typeof navigator !== "undefined" &&
     typeof ClipboardItem !== "undefined" &&
     typeof navigator.clipboard?.write === "function";
 
-  const markCopied = useCallback(() => {
+  const markCopied = () => {
     clearTimeout(copiedTimerRef.current ?? undefined);
     setCopied(true);
     copiedTimerRef.current = setTimeout(() => {
       setCopied(false);
       copiedTimerRef.current = null;
     }, 1200);
-  }, []);
+  };
 
-  const handleCopy = useCallback(
-    (format: "markdown" | "csv" | "html" | "chat") => {
-      const table = containerRef.current?.querySelector("table");
-      if (!table) return;
-      if (format === "chat") {
-        const payload = serializeTableElementForChat(table);
-        void writeTextToClipboard(payload.text, "table for chat apps", {
-          "text/html": payload.html,
-        }).then(markCopied, (cause) =>
-          reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
-        );
-        return;
-      }
-      const text =
-        format === "csv"
-          ? serializeTableElementToCsv(table)
-          : serializeTableElementToMarkdown(table);
-      const html =
-        format === "html"
-          ? `<meta charset="utf-8">${serializeTableElementToHtml(table)}`
-          : undefined;
-      void writeTextToClipboard(
-        text,
-        `table as ${format}`,
-        html ? { "text/html": html } : undefined,
-      ).then(markCopied, (cause) =>
+  const handleCopy = (format: "markdown" | "csv" | "html" | "chat") => {
+    const table = containerRef.current?.querySelector("table");
+    if (!table) return;
+    if (format === "chat") {
+      const payload = serializeTableElementForChat(table);
+      void writeTextToClipboard(payload.text, namedClipboardTarget("table for chat apps"), {
+        "text/html": payload.html,
+      }).then(markCopied, (cause) =>
         reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
       );
-    },
-    [markCopied],
-  );
+      return;
+    }
+    const text =
+      format === "csv" ? serializeTableElementToCsv(table) : serializeTableElementToMarkdown(table);
+    const html =
+      format === "html" ? `<meta charset="utf-8">${serializeTableElementToHtml(table)}` : undefined;
+    void writeTextToClipboard(
+      text,
+      namedClipboardTarget(`table as ${format}`),
+      html ? { "text/html": html } : undefined,
+    ).then(markCopied, (cause) =>
+      reportMarkdownActionFailure({ operation: "copy-table", format }, cause),
+    );
+  };
 
-  const handleCopyPng = useCallback(async () => {
+  const handleCopyPng = async () => {
     const table = containerRef.current?.querySelector("table");
     if (
       !table ||
@@ -88,8 +82,10 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
     } catch (cause) {
       reportMarkdownActionFailure({ operation: "copy-table", format: "png" }, cause);
     }
-  }, [markCopied]);
+  };
 
+  // Clears the outstanding clipboard feedback timer when this table unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the timer resource from updating React state after unmount.
   useEffect(
     () => () => {
       if (copiedTimerRef.current != null) {
@@ -122,17 +118,31 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
                 />
               }
             >
-              <MorphIcon className="size-3" icon={copied ? Check : Copy} />
+              {copied ? (
+                <CheckIcon aria-hidden className="size-3" />
+              ) : (
+                <CopyIcon aria-hidden className="size-3" />
+              )}
             </TooltipTrigger>
             <TooltipPopup side="top">{copyLabel}</TooltipPopup>
           </Tooltip>
           <MenuPopup align="end">
-            <MenuItem onClick={() => handleCopy("markdown")}>Copy as Markdown</MenuItem>
-            <MenuItem onClick={() => handleCopy("csv")}>Copy as CSV</MenuItem>
-            <MenuItem onClick={() => handleCopy("html")}>Copy as HTML</MenuItem>
-            <MenuItem onClick={() => handleCopy("chat")}>Copy for chat apps</MenuItem>
+            <MenuItem onClick={() => handleCopy("markdown")}>
+              <T>Copy as Markdown</T>
+            </MenuItem>
+            <MenuItem onClick={() => handleCopy("csv")}>
+              <T>Copy as CSV</T>
+            </MenuItem>
+            <MenuItem onClick={() => handleCopy("html")}>
+              <T>Copy as HTML</T>
+            </MenuItem>
+            <MenuItem onClick={() => handleCopy("chat")}>
+              <T>Copy for chat apps</T>
+            </MenuItem>
             {canCopyPng ? (
-              <MenuItem onClick={() => void handleCopyPng()}>Copy as PNG</MenuItem>
+              <MenuItem onClick={() => void handleCopyPng()}>
+                <T>Copy as PNG</T>
+              </MenuItem>
             ) : null}
           </MenuPopup>
         </Menu>

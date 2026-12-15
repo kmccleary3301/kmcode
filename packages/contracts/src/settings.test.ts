@@ -342,6 +342,14 @@ describe("resolveProjectProviderInstanceEnabled", () => {
     };
     expect(resolveProjectProviderInstanceEnabled(settings, projectId, instanceId)).toBe(false);
   });
+
+  it("enables the unconfigured built-in omp instance, as registry hydration does", () => {
+    const omp = ProviderInstanceId.make("omp");
+    expect(resolveProjectProviderInstanceEnabled(DEFAULT_SERVER_SETTINGS, projectId, omp)).toBe(
+      true,
+    );
+    expect(resolveProjectProviderInstanceEnabled(DEFAULT_SERVER_SETTINGS, null, omp)).toBe(true);
+  });
 });
 
 describe("requiredScopesForProjectMutation", () => {

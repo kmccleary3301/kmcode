@@ -2,7 +2,10 @@ import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import { projectedSubagentsToRuntime } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  isActiveSubagentStatus,
+  projectedSubagentsToRuntime,
+} from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -22,6 +25,7 @@ import { sliceThoughtPreviewSource } from "./TimelineWorkEntryRow.logic";
 import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
+import { SubagentActivityDetails } from "./SubagentActivityDetails";
 import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
@@ -420,6 +424,7 @@ export function SubagentNotificationLink(props: {
       origin={agent.origin}
       status={agent.status}
       driver={agent.driver}
+      prompt={agent.prompt}
       title={formatSubagentDisplayTitle(agent.title ?? gt`Subagent`)}
       result={agent.result}
       progress={agent.progress}
@@ -481,6 +486,7 @@ export function SubagentTurnItemLink({
       origin={item.origin}
       status={item.status}
       driver={item.driver}
+      prompt={item.prompt}
       title={formatSubagentDisplayTitle(item.title || background?.fallbackTitle || gt`Subagent`)}
       result={item.result}
       progress={item.progress}
@@ -511,6 +517,7 @@ function SubagentTimelineLink(props: {
   readonly origin: OrchestrationV2Subagent["origin"];
   readonly driver: ProviderDriverKind;
   readonly title: string;
+  readonly prompt: string;
   readonly result: string | null;
   readonly progress: string | undefined;
   readonly liveContent?:
@@ -586,54 +593,64 @@ function SubagentTimelineLink(props: {
     const { action, onOpen } = props.background;
     const showDetail = detail && detail !== props.title;
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ThreadDetailsControl
-              part="backgroundAgent"
-              data-v2-item-type="subagent"
-              aria-label={open && !action ? `${gt`Open subagent`}: ${props.title}` : undefined}
-              aria-description={statusLabel}
-              {...(open
-                ? trigger(
-                    (intent) => {
-                      onOpen();
-                      open(intent);
-                    },
-                    { panel },
-                  )
-                : { render: <div /> })}
-            />
-          }
-        >
-          <span className="flex min-w-0 flex-1 items-baseline gap-2">
-            <span
-              className={cn("truncate text-foreground", showDetail && "sm:max-w-3/5 sm:shrink-0")}
-            >
-              {props.title}
+      <>
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <ThreadDetailsControl
+                part="backgroundAgent"
+                data-v2-item-type="subagent"
+                aria-label={open && !action ? `${gt`Open subagent`}: ${props.title}` : undefined}
+                aria-description={statusLabel}
+                {...(open
+                  ? trigger(
+                      (intent) => {
+                        onOpen();
+                        open(intent);
+                      },
+                      { panel },
+                    )
+                  : { render: <div /> })}
+              />
+            }
+          >
+            <span className="flex min-w-0 flex-1 items-baseline gap-2">
+              <span
+                className={cn("truncate text-foreground", showDetail && "sm:max-w-3/5 sm:shrink-0")}
+              >
+                {props.title}
+              </span>
+              {showDetail ? (
+                <span className="truncate text-xs font-normal text-muted-foreground max-sm:hidden">
+                  {detail}
+                </span>
+              ) : null}
             </span>
-            {showDetail ? (
-              <span className="truncate text-xs font-normal text-muted-foreground max-sm:hidden">
-                {detail}
+            <span
+              className={cn(
+                "shrink-0 text-xs font-normal text-muted-foreground",
+                failed && "text-destructive-foreground",
+              )}
+            >
+              {open && action ? action : statusLabel}
+            </span>
+            {timing.startedAt ? (
+              <span className="min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums">
+                <AgentElapsed agent={timing} compact />
               </span>
             ) : null}
-          </span>
-          <span
-            className={cn(
-              "shrink-0 text-xs font-normal text-muted-foreground",
-              failed && "text-destructive-foreground",
-            )}
-          >
-            {open && action ? action : statusLabel}
-          </span>
-          {timing.startedAt ? (
-            <span className="min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums">
-              <AgentElapsed agent={timing} compact />
-            </span>
-          ) : null}
-        </TooltipTrigger>
-        <ThreadHoverCardPopup {...BACKGROUND_WORK_TOOLTIP}>{tooltip}</ThreadHoverCardPopup>
-      </Tooltip>
+          </TooltipTrigger>
+          <ThreadHoverCardPopup {...BACKGROUND_WORK_TOOLTIP}>{tooltip}</ThreadHoverCardPopup>
+        </Tooltip>
+        <SubagentActivityDetails
+          active={isActiveSubagentStatus(liveStatus)}
+          failed={failed}
+          prompt={props.prompt}
+          progress={progress}
+          result={result}
+          liveContent={props.liveContent}
+        />
+      </>
     );
   }
 
@@ -708,23 +725,33 @@ function SubagentTimelineLink(props: {
     ),
   };
   return (
-    <Tooltip>
-      <TooltipTrigger
-        delay={200}
-        render={
-          open === null ? (
-            <WorkLogRow {...row} tabIndex={0} />
-          ) : (
-            <WorkLogButton
-              {...row}
-              aria-label={gt`Open ${{ title: props.title }}`}
-              {...trigger(open, { panel })}
-            />
-          )
-        }
+    <>
+      <Tooltip>
+        <TooltipTrigger
+          delay={200}
+          render={
+            open === null ? (
+              <WorkLogRow {...row} tabIndex={0} />
+            ) : (
+              <WorkLogButton
+                {...row}
+                aria-label={gt`Open ${{ title: props.title }}`}
+                {...trigger(open, { panel })}
+              />
+            )
+          }
+        />
+        <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
+      </Tooltip>
+      <SubagentActivityDetails
+        active={isActiveSubagentStatus(liveStatus)}
+        failed={failed}
+        prompt={props.prompt}
+        progress={progress}
+        result={result}
+        liveContent={props.liveContent}
       />
-      <ThreadHoverCardPopup>{tooltip}</ThreadHoverCardPopup>
-    </Tooltip>
+    </>
   );
 }
 

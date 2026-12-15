@@ -17,6 +17,7 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   EnvironmentId,
+  MessageId,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -54,6 +55,7 @@ import { DeepMutable } from "effect/Types";
 import {
   createModelSelection,
   draftModelPickMatchesThread,
+  modelSelectionsEqual,
   normalizeCustomModelSlug,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
@@ -370,6 +372,31 @@ const PersistedTerminalContextDraft = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
 });
 type PersistedTerminalContextDraft = typeof PersistedTerminalContextDraft.Type;
+export interface ComposerModelSelectionOverrideDispatch {
+  readonly revision: number;
+  readonly messageId: MessageId;
+  readonly selection: ModelSelection;
+}
+
+const PersistedComposerModelSelectionOverrideDispatch = Schema.Struct({
+  revision: Schema.Number,
+  messageId: MessageId,
+  selection: ModelSelection,
+});
+const isPersistedComposerModelSelectionOverrideDispatch = Schema.is(
+  PersistedComposerModelSelectionOverrideDispatch,
+);
+
+function cloneComposerModelSelectionOverrideDispatch(
+  dispatch: ComposerModelSelectionOverrideDispatch | null | undefined,
+): DeepMutable<ComposerModelSelectionOverrideDispatch> | null {
+  if (dispatch == null) return null;
+  return {
+    revision: dispatch.revision,
+    messageId: dispatch.messageId,
+    selection: cloneModelSelection(dispatch.selection),
+  };
+}
 
 const PersistedComposerThreadDraftState = Schema.Struct({
   prompt: Schema.String,
@@ -384,6 +411,11 @@ const PersistedComposerThreadDraftState = Schema.Struct({
   modelSelectionByProvider: Schema.optionalKey(Schema.Record(ProviderInstanceId, ModelSelection)),
   activeProvider: Schema.optionalKey(Schema.NullOr(ProviderInstanceId)),
   modelSelectionExplicit: Schema.optionalKey(Schema.Boolean),
+  modelSelectionOverridePending: Schema.optionalKey(Schema.Boolean),
+  modelSelectionOverrideRevision: Schema.optionalKey(Schema.Number),
+  modelSelectionOverrideDispatch: Schema.optionalKey(
+    Schema.NullOr(PersistedComposerModelSelectionOverrideDispatch),
+  ),
   runtimeMode: Schema.optionalKey(RuntimeMode),
   interactionMode: Schema.optionalKey(ProviderInteractionMode),
 });
@@ -517,6 +549,9 @@ export interface ComposerThreadDraftState {
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   activeProvider: ProviderInstanceId | null;
   modelSelectionExplicit?: boolean;
+  modelSelectionOverridePending?: boolean;
+  modelSelectionOverrideRevision?: number;
+  modelSelectionOverrideDispatch?: ComposerModelSelectionOverrideDispatch | null;
   runtimeMode: RuntimeMode | null;
   interactionMode: ProviderInteractionMode | null;
 }
@@ -706,6 +741,15 @@ interface ComposerDraftStoreState {
       replaceOptions?: boolean;
     },
   ) => void;
+  recordPendingModelSelectionOverrideDispatch: (
+    threadRef: ComposerThreadTarget,
+    dispatch: ComposerModelSelectionOverrideDispatch,
+  ) => void;
+  clearPendingModelSelectionOverride: (
+    threadRef: ComposerThreadTarget,
+    revision: number,
+    selection: ModelSelection,
+  ) => void;
   /** Lets the thread's model show again once the server accepted this exact pick. */
   releaseModelSelection: (threadRef: ScopedThreadRef, modelSelection: ModelSelection) => void;
   applyStickyState: (threadRef: ComposerThreadTarget) => void;
@@ -844,6 +888,9 @@ interface ComposerDraftModelState {
   activeProvider: ProviderInstanceId | null;
   modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>>;
   modelSelectionExplicit: boolean;
+  modelSelectionOverridePending: boolean;
+  modelSelectionOverrideRevision: number;
+  modelSelectionOverrideDispatch: ComposerModelSelectionOverrideDispatch | null;
 }
 
 function selectionsByInstance(
@@ -947,6 +994,9 @@ const EMPTY_COMPOSER_DRAFT_MODEL_STATE = Object.freeze<ComposerDraftModelState>(
   activeProvider: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   modelSelectionExplicit: false,
+  modelSelectionOverridePending: false,
+  modelSelectionOverrideRevision: 0,
+  modelSelectionOverrideDispatch: null,
 });
 
 const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
@@ -963,6 +1013,9 @@ const EMPTY_THREAD_DRAFT = Object.freeze<ComposerThreadDraftState>({
   replyTo: null,
   modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
   activeProvider: null,
+  modelSelectionOverridePending: false,
+  modelSelectionOverrideRevision: 0,
+  modelSelectionOverrideDispatch: null,
   runtimeMode: null,
   interactionMode: null,
 });
@@ -982,6 +1035,9 @@ function createEmptyThreadDraft(): ComposerThreadDraftState {
     replyTo: null,
     modelSelectionByProvider: EMPTY_MODEL_SELECTION_BY_PROVIDER,
     activeProvider: null,
+    modelSelectionOverridePending: false,
+    modelSelectionOverrideRevision: 0,
+    modelSelectionOverrideDispatch: null,
     runtimeMode: null,
     interactionMode: null,
   };
@@ -992,6 +1048,9 @@ function composerDraftContent({
   modelSelectionByProvider: _modelSelectionByProvider,
   activeProvider: _activeProvider,
   modelSelectionExplicit: _modelSelectionExplicit,
+  modelSelectionOverridePending: _modelSelectionOverridePending,
+  modelSelectionOverrideRevision: _modelSelectionOverrideRevision,
+  modelSelectionOverrideDispatch: _modelSelectionOverrideDispatch,
   runtimeMode: _runtimeMode,
   interactionMode: _interactionMode,
   ...content
@@ -1096,6 +1155,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
     draft.replyTo === null &&
     Object.keys(draft.modelSelectionByProvider).length === 0 &&
     draft.activeProvider === null &&
+    draft.modelSelectionOverridePending !== true &&
+    draft.modelSelectionOverrideDispatch == null &&
     draft.runtimeMode === null &&
     draft.interactionMode === null
   );
@@ -1333,7 +1394,7 @@ export function deriveEffectiveComposerModelState(input: {
   draft:
     | Pick<
         ComposerThreadDraftState,
-        "modelSelectionByProvider" | "activeProvider" | "modelSelectionExplicit"
+        "modelSelectionByProvider" | "activeProvider" | "modelSelectionOverridePending"
       >
     | null
     | undefined;
@@ -1344,10 +1405,16 @@ export function deriveEffectiveComposerModelState(input: {
   /** The instance the draft, thread or project asked for; differs from the selection on fallback. */
   requestedInstanceId?: ProviderInstanceId | null | undefined;
   threadModelSelection: ModelSelection | null | undefined;
+  reportedModelSelection?: ModelSelection | null | undefined;
   projectModelSelection: ModelSelection | null | undefined;
   settings: UnifiedSettings;
 }): EffectiveComposerModelState {
   const draft = draftModelSelectionApplies(input.draft, input.threadStarted) ? input.draft : null;
+  const preferDraftSelection = draft?.modelSelectionOverridePending === true;
+  const reportedSelection =
+    input.reportedModelSelection?.instanceId === input.selectedInstanceId
+      ? input.reportedModelSelection
+      : null;
   const { requestedInstanceId, selectedInstanceId } = input;
   const instanceSelection = selectedInstanceId
     ? draft?.modelSelectionByProvider?.[selectedInstanceId]
@@ -1365,13 +1432,17 @@ export function deriveEffectiveComposerModelState(input: {
     fallbackSource && draft?.activeProvider === fallbackSource
       ? draft.modelSelectionByProvider[fallbackSource]
       : undefined;
-  const baseSelection = input.threadModelSelection ?? input.projectModelSelection;
+  const baseSelection = preferDraftSelection
+    ? input.projectModelSelection
+    : (reportedSelection ?? input.threadModelSelection ?? input.projectModelSelection);
   const baseModelCandidate = requestedDraft?.model ?? baseSelection?.model ?? null;
   const preserveThreadModel =
+    !preferDraftSelection &&
     !requestedDraft &&
-    input.selectedInstanceId !== null &&
-    input.selectedInstanceId !== undefined &&
-    input.threadModelSelection?.instanceId === input.selectedInstanceId;
+    selectedInstanceId !== null &&
+    selectedInstanceId !== undefined &&
+    (reportedSelection?.instanceId === selectedInstanceId ||
+      input.threadModelSelection?.instanceId === selectedInstanceId);
   const baseModel =
     (input.selectedInstanceId
       ? resolveAppModelSelectionForInstance(
@@ -2314,6 +2385,23 @@ function normalizePersistedDraftsByThreadId(
     let modelSelectionByProvider: Partial<Record<ProviderInstanceId, ModelSelection>> = {};
     let activeProvider: ProviderInstanceId | null = null;
     let modelSelectionExplicit: true | undefined = undefined;
+    const overrideDispatchCandidate = draftCandidate.modelSelectionOverrideDispatch;
+    const modelSelectionOverrideDispatch =
+      overrideDispatchCandidate != null &&
+      isPersistedComposerModelSelectionOverrideDispatch(overrideDispatchCandidate)
+        ? cloneComposerModelSelectionOverrideDispatch(overrideDispatchCandidate)
+        : null;
+    const modelSelectionOverrideRevision =
+      typeof draftCandidate.modelSelectionOverrideRevision === "number" &&
+      Number.isSafeInteger(draftCandidate.modelSelectionOverrideRevision) &&
+      draftCandidate.modelSelectionOverrideRevision >= 0
+        ? draftCandidate.modelSelectionOverrideRevision
+        : 0;
+    const modelSelectionOverridePending =
+      draftCandidate.modelSelectionOverridePending ??
+      (modelSelectionOverrideDispatch !== null ||
+        (draftCandidate.modelSelectionExplicit === true &&
+          persistedComposerDraftHasUserContent(draftCandidate)));
 
     if (
       draftCandidate.modelSelectionByProvider &&
@@ -2356,7 +2444,10 @@ function normalizePersistedDraftsByThreadId(
     }
 
     const hasModelData =
-      Object.keys(modelSelectionByProvider).length > 0 || activeProvider !== null;
+      Object.keys(modelSelectionByProvider).length > 0 ||
+      activeProvider !== null ||
+      modelSelectionOverridePending ||
+      modelSelectionOverrideDispatch !== null;
     if (
       promptCandidate.length === 0 &&
       attachments.length === 0 &&
@@ -2399,6 +2490,9 @@ function normalizePersistedDraftsByThreadId(
         ? {
             modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
             activeProvider,
+            modelSelectionOverridePending,
+            modelSelectionOverrideRevision,
+            modelSelectionOverrideDispatch,
             ...(modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
           }
         : {}),
@@ -2511,7 +2605,10 @@ export function partializeComposerDraftStoreState(
       }
     }
     const hasModelData =
-      Object.keys(draft.modelSelectionByProvider).length > 0 || draft.activeProvider !== null;
+      Object.keys(draft.modelSelectionByProvider).length > 0 ||
+      draft.activeProvider !== null ||
+      draft.modelSelectionOverridePending === true ||
+      draft.modelSelectionOverrideDispatch != null;
     if (
       draft.prompt.length === 0 &&
       attachments.length === 0 &&
@@ -2523,6 +2620,8 @@ export function partializeComposerDraftStoreState(
       draft.environmentContexts.length === 0 &&
       draft.replyTo === null &&
       !hasModelData &&
+      draft.modelSelectionOverridePending !== true &&
+      draft.modelSelectionOverrideDispatch == null &&
       draft.runtimeMode === null &&
       draft.interactionMode === null
     ) {
@@ -2590,6 +2689,11 @@ export function partializeComposerDraftStoreState(
             ),
             activeProvider: draft.activeProvider,
             ...(draft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
+            modelSelectionOverridePending: draft.modelSelectionOverridePending === true,
+            modelSelectionOverrideRevision: draft.modelSelectionOverrideRevision ?? 0,
+            modelSelectionOverrideDispatch: cloneComposerModelSelectionOverrideDispatch(
+              draft.modelSelectionOverrideDispatch,
+            ),
           }
         : {}),
       ...(draft.runtimeMode ? { runtimeMode: draft.runtimeMode } : {}),
@@ -2872,6 +2976,9 @@ function toHydratedThreadDraft(
     replyTo: persistedDraft.replyTo ?? null,
     modelSelectionByProvider,
     activeProvider,
+    modelSelectionOverridePending: persistedDraft.modelSelectionOverridePending ?? false,
+    modelSelectionOverrideRevision: persistedDraft.modelSelectionOverrideRevision ?? 0,
+    modelSelectionOverrideDispatch: persistedDraft.modelSelectionOverrideDispatch ?? null,
     ...(persistedDraft.modelSelectionExplicit ? { modelSelectionExplicit: true } : {}),
     runtimeMode: persistedDraft.runtimeMode ?? null,
     interactionMode: persistedDraft.interactionMode ?? null,
@@ -3412,7 +3519,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
               base.activeProvider === stickyActiveProvider &&
-              base.modelSelectionExplicit === undefined
+              base.modelSelectionExplicit === undefined &&
+              base.modelSelectionOverridePending !== true &&
+              base.modelSelectionOverrideDispatch === null
             ) {
               return state;
             }
@@ -3421,6 +3530,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...retained,
               modelSelectionByProvider: nextMap,
               activeProvider: stickyActiveProvider,
+              modelSelectionOverridePending: false,
+              modelSelectionOverrideRevision:
+                (base.modelSelectionOverrideRevision ?? 0) +
+                (base.modelSelectionOverridePending === true ? 1 : 0),
+              modelSelectionOverrideDispatch: null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -3513,11 +3627,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               }
             }
             const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
-            if (
-              opts?.explicit !== true &&
+            const isExplicitSelection = opts?.explicit === true && normalized !== null;
+            const hasSameSelection =
               Equal.equals(base.modelSelectionByProvider, nextMap) &&
-              base.activeProvider === nextActiveProvider &&
-              !base.modelSelectionExplicit
+              base.activeProvider === nextActiveProvider;
+            if (
+              !isExplicitSelection &&
+              hasSameSelection &&
+              base.modelSelectionExplicit === undefined &&
+              base.modelSelectionOverridePending !== true &&
+              base.modelSelectionOverrideDispatch === null
             ) {
               return state;
             }
@@ -3526,7 +3645,10 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...restBase,
               modelSelectionByProvider: nextMap,
               activeProvider: nextActiveProvider,
-              ...(opts?.explicit === true ? { modelSelectionExplicit: true as const } : {}),
+              modelSelectionOverridePending: isExplicitSelection,
+              modelSelectionOverrideRevision: (base.modelSelectionOverrideRevision ?? 0) + 1,
+              modelSelectionOverrideDispatch: null,
+              ...(isExplicitSelection ? { modelSelectionExplicit: true } : {}),
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -3537,19 +3659,91 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             return { draftsByThreadKey: nextDraftsByThreadKey };
           });
         },
+        recordPendingModelSelectionOverrideDispatch: (threadRef, dispatch) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) return;
+          let recorded = false;
+          set((state) => {
+            const draft = state.draftsByThreadKey[threadKey];
+            const currentSelection = draft?.activeProvider
+              ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
+              : null;
+            if (
+              !draft ||
+              draft.modelSelectionOverridePending !== true ||
+              (draft.modelSelectionOverrideRevision ?? 0) !== dispatch.revision ||
+              currentSelection === null ||
+              !modelSelectionsEqual(currentSelection, dispatch.selection)
+            ) {
+              return state;
+            }
+            recorded = true;
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...draft,
+                  modelSelectionOverrideDispatch: dispatch,
+                },
+              },
+            };
+          });
+          if (recorded) composerDebouncedStorage.flush();
+        },
+        clearPendingModelSelectionOverride: (threadRef, revision, expectedSelection) => {
+          const threadKey = resolveComposerDraftKey(get(), threadRef) ?? "";
+          if (threadKey.length === 0) return;
+          set((state) => {
+            const draft = state.draftsByThreadKey[threadKey];
+            const currentSelection = draft?.activeProvider
+              ? (draft.modelSelectionByProvider[draft.activeProvider] ?? null)
+              : null;
+            if (
+              !draft ||
+              draft.modelSelectionOverridePending !== true ||
+              (draft.modelSelectionOverrideRevision ?? 0) !== revision ||
+              currentSelection === null ||
+              !modelSelectionsEqual(currentSelection, expectedSelection)
+            ) {
+              return state;
+            }
+            return {
+              draftsByThreadKey: {
+                ...state.draftsByThreadKey,
+                [threadKey]: {
+                  ...draft,
+                  modelSelectionOverridePending: false,
+                  modelSelectionOverrideDispatch: null,
+                },
+              },
+            };
+          });
+        },
         releaseModelSelection: (threadRef, modelSelection) => {
           const threadKey = scopedThreadKey(threadRef);
           set((state) => {
             const draft = state.draftsByThreadKey[threadKey];
-            // A newer pick, even of the same model, is still waiting for its own reply.
+            // A pending pick must survive the model's eager thread update until its send lands.
             if (
+              draft?.modelSelectionOverridePending === true ||
               !draft?.activeProvider ||
               draft.modelSelectionByProvider[draft.activeProvider] !== modelSelection
             ) {
               return state;
             }
-            const { modelSelectionExplicit: _explicit, ...retained } = draft;
-            const next = { ...retained, activeProvider: null, modelSelectionByProvider: {} };
+            const {
+              modelSelectionExplicit: _explicit,
+              modelSelectionOverridePending: _pending,
+              modelSelectionOverrideDispatch: _dispatch,
+              ...retained
+            } = draft;
+            const next = {
+              ...retained,
+              activeProvider: null,
+              modelSelectionByProvider: {},
+              modelSelectionOverridePending: false,
+              modelSelectionOverrideDispatch: null,
+            };
             const draftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(next)) delete draftsByThreadKey[threadKey];
             else draftsByThreadKey[threadKey] = next;
@@ -3641,6 +3835,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               ...(options?.instanceId ? { activeProvider: instanceKey } : {}),
               modelSelectionByProvider: nextMap,
               modelSelectionExplicit: true,
+              modelSelectionOverridePending: true,
+              modelSelectionOverrideRevision: (base.modelSelectionOverrideRevision ?? 0) + 1,
+              modelSelectionOverrideDispatch: null,
             };
             const nextDraftsByThreadKey = { ...state.draftsByThreadKey };
             if (shouldRemoveDraft(nextDraft)) {
@@ -4803,7 +5000,9 @@ export function subscribeComposerDraftModelReconciliation(input: {
       if (state.draftThreadsByThreadKey[key] || draft.activeProvider === null) continue;
       const ref = parseScopedThreadKey(key);
       const pick = draft.modelSelectionByProvider[draft.activeProvider];
-      if (!ref || !pick || !threadKeys.has(key)) continue;
+      if (draft.modelSelectionOverridePending === true || !ref || !pick || !threadKeys.has(key)) {
+        continue;
+      }
       const thread = get(input.threadShellAtom(ref));
       if (!thread || !draftModelPickMatchesThread(pick, thread.modelSelection)) continue;
       // The pick can match an old model while an earlier pick in flight still replaces it.
@@ -4969,6 +5168,9 @@ export function useComposerDraftModelState(
             activeProvider: draft.activeProvider,
             modelSelectionByProvider: draft.modelSelectionByProvider,
             modelSelectionExplicit: draft.modelSelectionExplicit === true,
+            modelSelectionOverridePending: draft.modelSelectionOverridePending === true,
+            modelSelectionOverrideRevision: draft.modelSelectionOverrideRevision ?? 0,
+            modelSelectionOverrideDispatch: draft.modelSelectionOverrideDispatch ?? null,
           }
         : EMPTY_COMPOSER_DRAFT_MODEL_STATE;
     }),

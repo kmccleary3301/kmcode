@@ -21,6 +21,7 @@ import {
   defaultInstanceIdForDriver,
   DEFAULT_MODEL_BY_PROVIDER,
   EnvironmentId,
+  MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -1262,7 +1263,7 @@ describe("composerDraftStore modelSelection", () => {
     resetComposerDraftStore();
   });
 
-  it("retains a pick matching cached state until the live shell confirms it", () => {
+  it("keeps a pending pick until its dispatched message is acknowledged", () => {
     const h = modelReconciliationHarness(TEST_ENVIRONMENT_ID, threadId, "cached");
     const pick = h.model();
     useComposerDraftStore.getState().setModelSelection(threadRef, pick, { explicit: true });
@@ -1279,7 +1280,63 @@ describe("composerDraftStore modelSelection", () => {
     h.update({ modelSelection: pick }, "synchronizing");
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     h.setStatus("live");
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBeUndefined();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
+  });
+
+  it("persists and acknowledges only the latest dispatched model override", () => {
+    const store = useComposerDraftStore.getState();
+    const pick = modelSelection(CODEX_DRIVER, "gpt-5.5");
+    const messageId = MessageId.make("model-selection-first-dispatch");
+    store.setPrompt(threadRef, "keep this follow-up");
+    store.setModelSelection(threadRef, pick, { explicit: true });
+
+    const initialDraft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    if (!initialDraft) throw new Error("expected a model-selection draft");
+    const initialSelection = initialDraft.modelSelectionByProvider[CODEX_INSTANCE];
+    if (!initialSelection) throw new Error("expected the selected model");
+    const initialRevision = initialDraft.modelSelectionOverrideRevision ?? 0;
+    store.recordPendingModelSelectionOverrideDispatch(threadRef, {
+      revision: initialRevision,
+      messageId,
+      selection: initialSelection,
+    });
+    const recorded = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(recorded?.modelSelectionOverrideDispatch).toEqual({
+      revision: initialRevision,
+      messageId,
+      selection: initialSelection,
+    });
+    const persisted = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(
+      persisted.draftsByThreadKey[scopedThreadKey(threadRef)]?.modelSelectionOverrideDispatch,
+    ).toEqual(recorded?.modelSelectionOverrideDispatch);
+
+    store.setModelSelection(threadRef, pick, { explicit: true });
+    const latestDraft = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    if (!latestDraft) throw new Error("expected the newer model-selection draft");
+    const latestSelection = latestDraft.modelSelectionByProvider[CODEX_INSTANCE];
+    if (!latestSelection) throw new Error("expected the latest selected model");
+    const latestRevision = latestDraft.modelSelectionOverrideRevision ?? 0;
+    expect(latestRevision).toBeGreaterThan(initialRevision);
+    expect(latestDraft.modelSelectionOverrideDispatch).toBeNull();
+
+    store.clearPendingModelSelectionOverride(threadRef, initialRevision, initialSelection);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionOverridePending).toBe(true);
+
+    const latestMessageId = MessageId.make("model-selection-latest-dispatch");
+    store.recordPendingModelSelectionOverrideDispatch(threadRef, {
+      revision: latestRevision,
+      messageId: latestMessageId,
+      selection: latestSelection,
+    });
+    store.clearPendingModelSelectionOverride(threadRef, latestRevision, latestSelection);
+    const acknowledged = draftFor(threadId, TEST_ENVIRONMENT_ID);
+    expect(acknowledged?.modelSelectionOverridePending).toBe(false);
+    expect(acknowledged?.modelSelectionOverrideDispatch).toBeNull();
+
+    store.releaseModelSelection(threadRef, latestSelection);
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.activeProvider).toBeNull();
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
   });
 
   it.each(["consecutive model", "consecutive options", "returning model"] as const)(
@@ -1316,6 +1373,15 @@ describe("composerDraftStore modelSelection", () => {
       store.releaseModelSelection(threadRef, first);
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBe(latest);
       store.releaseModelSelection(threadRef, latest.modelSelectionByProvider[CODEX_INSTANCE]!);
+      expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toBe(latest);
+      const latestSelection = latest.modelSelectionByProvider[CODEX_INSTANCE];
+      if (!latestSelection) throw new Error("expected the latest selected model");
+      store.clearPendingModelSelectionOverride(
+        threadRef,
+        latest.modelSelectionOverrideRevision ?? 0,
+        latestSelection,
+      );
+      store.releaseModelSelection(threadRef, latestSelection);
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionExplicit).toBeUndefined();
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
       expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.prompt).toBe("keep this follow-up");
@@ -1340,12 +1406,7 @@ describe("composerDraftStore modelSelection", () => {
     h.update({ status: "queued" });
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     h.update({ status: "running", modelSelection: modelSelection(CODEX_DRIVER, "gpt-5.5") });
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual({
-      ...before,
-      activeProvider: null,
-      modelSelectionByProvider: {},
-      modelSelectionExplicit: undefined,
-    });
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)).toEqual(before);
     expect(draftFor(threadId, OTHER_TEST_ENVIRONMENT_ID)).toEqual(remoteBefore);
 
     const remoteModel = DEFAULT_MODEL_BY_PROVIDER[CLAUDE_AGENT_DRIVER]!;
@@ -1375,7 +1436,9 @@ describe("composerDraftStore modelSelection", () => {
       settings: DEFAULT_UNIFIED_SETTINGS,
     });
     expect(effective.selectedModel).toBe(remoteModel);
-    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual({});
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider).toEqual(
+      before.modelSelectionByProvider,
+    );
   });
 
   it("replaces only the targeted provider options on the current model selection", () => {

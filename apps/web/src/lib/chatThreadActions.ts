@@ -10,7 +10,10 @@ import type { ComposerThreadDraftState, DraftThreadEnvMode } from "../composerDr
 
 type ComposerModelSelectionState = Pick<
   ComposerThreadDraftState,
-  "activeProvider" | "modelSelectionByProvider" | "modelSelectionExplicit"
+  | "activeProvider"
+  | "modelSelectionByProvider"
+  | "modelSelectionExplicit"
+  | "modelSelectionOverridePending"
 >;
 
 interface ThreadContextLike {
@@ -61,7 +64,7 @@ export function hasExplicitComposerModelSelection(
 ): boolean {
   const activeProvider = draft?.activeProvider;
   return (
-    draft?.modelSelectionExplicit === true &&
+    (draft?.modelSelectionExplicit === true || draft?.modelSelectionOverridePending === true) &&
     activeProvider !== null &&
     activeProvider !== undefined &&
     draft.modelSelectionByProvider[activeProvider] !== undefined
@@ -80,10 +83,17 @@ export function threadHasStarted(
  * wins unless the user picked a model or traits for it.
  */
 export function draftModelSelectionApplies(
-  draft: Pick<ComposerThreadDraftState, "modelSelectionExplicit"> | null | undefined,
+  draft:
+    | Pick<ComposerThreadDraftState, "modelSelectionExplicit" | "modelSelectionOverridePending">
+    | null
+    | undefined,
   threadStarted: boolean,
 ): boolean {
-  return !threadStarted || draft?.modelSelectionExplicit === true;
+  return (
+    !threadStarted ||
+    draft?.modelSelectionExplicit === true ||
+    draft?.modelSelectionOverridePending === true
+  );
 }
 
 export function resolveThreadActionProjectRef(

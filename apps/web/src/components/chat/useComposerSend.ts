@@ -17,6 +17,7 @@ import {
   planComposerTurn,
   deriveComposerSendTitle,
   snapshotComposerSend,
+  snapshotPendingComposerModelSelectionOverride,
   withMessageContext,
   makeThreadErrorSetter,
 } from "../ChatView.logic";
@@ -51,7 +52,7 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, modelSelectionsEqual } from "@t3tools/shared/model";
 import { type SetStateAction, useLayoutEffect, useRef } from "react";
 import { useNavigate } from "@tanstack/react-router";
 import {
@@ -1537,6 +1538,44 @@ export function useComposerSend(input: ComposerSendInput) {
       : null;
     // Keep new-thread flows from reusing this draft while attachments and worktree setup settle.
     if (sentDraftThreadRef) markPromotedDraftThreadByRef(sentDraftThreadRef);
+
+    const draftStore = useComposerDraftStore.getState();
+    let draft = draftStore.getComposerDraft(composerDraftTarget);
+    const draftSelection = draft?.activeProvider
+      ? draft.modelSelectionByProvider[draft.activeProvider]
+      : undefined;
+    const draftOptionsAreIncluded =
+      draftSelection?.options?.every((option) =>
+        ctxSelectedModelSelection.options?.some(
+          (selectedOption) =>
+            selectedOption.id === option.id && selectedOption.value === option.value,
+        ),
+      ) ?? true;
+    if (
+      draft?.modelSelectionOverridePending === true &&
+      draft?.activeProvider === ctxSelectedModelSelection.instanceId &&
+      draftSelection !== undefined &&
+      draftSelection.model === ctxSelectedModelSelection.model &&
+      !modelSelectionsEqual(draftSelection, ctxSelectedModelSelection) &&
+      draftOptionsAreIncluded
+    ) {
+      draftStore.setModelSelection(composerDraftTarget, ctxSelectedModelSelection, {
+        explicit: true,
+        replaceOptions: true,
+      });
+      draft = draftStore.getComposerDraft(composerDraftTarget);
+    }
+    const pendingOverride = snapshotPendingComposerModelSelectionOverride({
+      draft,
+      selectedModelSelection: ctxSelectedModelSelection,
+    });
+    if (pendingOverride !== null) {
+      draftStore.recordPendingModelSelectionOverrideDispatch(composerDraftTarget, {
+        ...pendingOverride,
+        messageId: messageIdForSend,
+      });
+    }
+
     clearComposerDraftContent(composerDraftTarget);
     // The prompt ref and cursor belong to the thread on screen, which may no longer be this one.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
@@ -1719,6 +1758,15 @@ export function useComposerSend(input: ComposerSendInput) {
       if (startResult._tag === "Failure") {
         failure = startResult;
       } else {
+        if (pendingOverride !== null) {
+          useComposerDraftStore
+            .getState()
+            .clearPendingModelSelectionOverride(
+              composerDraftTarget,
+              pendingOverride.revision,
+              pendingOverride.selection,
+            );
+        }
         turnStartSucceeded = true;
         if (isSkillReloadCommand(trimmed)) {
           void refreshProviders({

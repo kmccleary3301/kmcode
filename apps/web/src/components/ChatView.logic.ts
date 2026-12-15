@@ -21,9 +21,11 @@ import {
   usageLimitRunPresentedAsLatest,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import type { SetStateAction } from "react";
 import {
   applyClaudePromptEffortPrefix,
+  modelSelectionsEqual,
   resolvePromptInjectedEffort,
   trimMessageText,
 } from "@t3tools/shared/model";
@@ -87,10 +89,11 @@ import {
 import {
   type ComposerFileAttachment,
   type ComposerImageAttachment,
+  type ComposerModelSelectionOverrideDispatch,
+  type ComposerThreadDraftState,
   type DraftId,
   type DraftThreadState,
 } from "../composerDraftStore";
-import * as Schema from "effect/Schema";
 import { threadHasStarted } from "../lib/chatThreadActions";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentThreadDetails } from "../state/threads";
@@ -601,6 +604,36 @@ export function resolveComposerProviderSelection(input: {
     requestedDriverKind,
     lockedContinuationGroupKey,
     unavailableProviderInstanceId,
+  };
+}
+
+export function snapshotPendingComposerModelSelectionOverride(input: {
+  readonly draft: Pick<
+    ComposerThreadDraftState,
+    | "activeProvider"
+    | "modelSelectionByProvider"
+    | "modelSelectionOverridePending"
+    | "modelSelectionOverrideRevision"
+  > | null;
+  readonly selectedModelSelection: ModelSelection;
+}): Pick<ComposerModelSelectionOverrideDispatch, "revision" | "selection"> | null {
+  const draft = input.draft;
+  if (
+    draft?.modelSelectionOverridePending !== true ||
+    draft.activeProvider !== input.selectedModelSelection.instanceId
+  ) {
+    return null;
+  }
+  const currentSelection = draft.modelSelectionByProvider[input.selectedModelSelection.instanceId];
+  if (
+    currentSelection === undefined ||
+    !modelSelectionsEqual(currentSelection, input.selectedModelSelection)
+  ) {
+    return null;
+  }
+  return {
+    revision: draft.modelSelectionOverrideRevision ?? 0,
+    selection: input.selectedModelSelection,
   };
 }
 

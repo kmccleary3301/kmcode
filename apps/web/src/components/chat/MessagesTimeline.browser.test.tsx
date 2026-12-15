@@ -2635,8 +2635,17 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByText("Provider process is gone. Interrupt or restart the run to respond."))
     .toBeVisible();
   await vi.waitFor(() => expect(screen.buttons("Approve")).toHaveLength(0));
+  // A settled turn ends with a reply. Without one, KM holds the last foreground step's
+  // group open (the workflow never advanced), so there'd be no collapsed group to restore.
   await screen.rerender(
-    ui({ pendingApprovals: [], timelineEntries: entries(true), isWorking: false }),
+    ui({
+      pendingApprovals: [],
+      timelineEntries: [
+        ...entries(true),
+        message("Done.", { role: "assistant", runId: fixture.runId }, "settled-reply"),
+      ],
+      isWorking: false,
+    }),
   );
   await expect
     .element(screen.getByRole("group", { name: "Command approval" }))

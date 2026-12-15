@@ -19,9 +19,8 @@
   }
 
   [data-v2-item-inspector="dynamic_tool"] {
-    display: grid;
+    display: block;
     min-width: 0;
-    gap: 0.5rem;
     color: var(--foreground);
     font-family: var(--font-mono, ui-monospace, monospace);
     font-size: inherit;

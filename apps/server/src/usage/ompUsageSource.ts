@@ -1,4 +1,5 @@
 import {
+  UsageLimitSourceError,
   UsageLimitSourceId,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
@@ -42,7 +43,10 @@ export const readOmpUsageSource = Effect.fn("OmpUsage.readSource")(function* (
     .pipe(Effect.result);
   const parsed =
     output._tag === "Success" && output.success.code === 0
-      ? yield* Effect.try(() => parseOmpUsage(output.success.stdout, checkedAt)).pipe(Effect.result)
+      ? yield* Effect.try({
+          try: () => parseOmpUsage(output.success.stdout, checkedAt),
+          catch: () => new UsageLimitSourceError({ detail: "Invalid OMP usage report." }),
+        }).pipe(Effect.result)
       : undefined;
   const accounts = withOmpCustomUsage(
     parsed?._tag === "Success" ? parsed.success : [],

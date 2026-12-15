@@ -620,6 +620,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         })
       : null;
   const groupViewedImages = groupView?.viewedImages;
+  const terminalFallback = workEntry.nativeTerminalFallback;
+  const nativeTerminalAction =
+    terminalFallback !== undefined && ctx.onOpenNativeTerminal
+      ? {
+          fallback: terminalFallback,
+          onOpen: ctx.onOpenNativeTerminal,
+          label: gt`Open ${{ runtime: terminalFallback.runtime.toUpperCase() }} client in terminal`,
+          ariaLabel: gt`Open ${{ runtime: terminalFallback.runtime.toUpperCase() }} client in terminal for provider ${{ provider: terminalFallback.providerInstanceId }}`,
+        }
+      : null;
   // Images in this entry's expanded body page through the group's viewed images, like its strip.
   const expandImage =
     viewedImage && groupViewedImages
@@ -656,17 +666,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item !== undefined &&
     (turnItemNeedsDetailFetch(item) ||
       (fileRead && item.type === "dynamic_tool" && item.output != null));
-  const canExpandProjectedItem = labelOnly
-    ? expanded || labelCutOff
-    : plainOutput !== undefined
-      ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
-      : item === undefined
-        ? canExpand
-        : isReasoning
-          ? Boolean(
-              workEntry.detail?.trim() || (item.type === "reasoning" && item.textOmitted === true),
-            )
-          : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item));
+  const canExpandProjectedItem =
+    terminalFallback === undefined &&
+    (labelOnly
+      ? expanded || labelCutOff
+      : plainOutput !== undefined
+        ? Boolean(plainOutput || viewedImage || workEntry.questionAnswer || showsPlainToolOutput)
+        : item === undefined
+          ? canExpand
+          : isReasoning
+            ? Boolean(
+                workEntry.detail?.trim() ||
+                (item.type === "reasoning" && item.textOmitted === true),
+              )
+            : Boolean(viewedImage || workEntry.questionAnswer || inspectorHasDetail(item)));
   const iconWrapperClass = cn(
     "flex size-4 items-center justify-center",
     showWarningIndicator
@@ -795,6 +808,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
             ) : null}
             {mcpSignIn}
           </p>
+          {nativeTerminalAction ? (
+            <button
+              type="button"
+              className="max-w-full shrink-0 whitespace-normal rounded-md border border-border/70 px-2 py-1 text-left text-xs font-medium text-foreground transition hover:bg-accent/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              aria-label={nativeTerminalAction.ariaLabel}
+              onClick={(event) => {
+                event.stopPropagation();
+                nativeTerminalAction.onOpen(nativeTerminalAction.fallback);
+              }}
+              onKeyDown={stopRowToggle}
+            >
+              {nativeTerminalAction.label}
+            </button>
+          ) : null}
         </div>
       }
       trailing={

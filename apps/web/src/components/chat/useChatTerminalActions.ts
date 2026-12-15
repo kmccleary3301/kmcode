@@ -10,6 +10,10 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
+import {
+  nativeTerminalLaunchPlan,
+  type NativeTerminalFallback,
+} from "../../nativeTerminalFallback";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import {
   AuthTerminalReadScope,
@@ -121,6 +125,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
   const storeSetTerminalOpen = useTerminalUiStateStore((s) => s.setTerminalOpen);
   const storeEnsureTerminal = useTerminalUiStateStore((state) => state.ensureTerminal);
   const storeSplitTerminal = useTerminalUiStateStore((s) => s.splitTerminal);
+  const storeSetActiveTerminal = useTerminalUiStateStore((s) => s.setActiveTerminal);
   const storeSplitTerminalVertical = useTerminalUiStateStore((s) => s.splitTerminalVertical);
   const storeNewTerminal = useTerminalUiStateStore((s) => s.newTerminal);
   const storeCloseTerminal = useTerminalUiStateStore((s) => s.closeTerminal);
@@ -337,6 +342,57 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     );
   };
   const runShellCommandStable = useStableCallback(runShellCommand);
+  const openNativeTerminalFallback = async (fallback: NativeTerminalFallback) => {
+    if (!activeThreadRef || !activeThreadId || !activeProject || !hasTerminalWriteAccess()) return;
+    const plan = nativeTerminalLaunchPlan(fallback);
+    const terminalExists = terminalUiState.terminalIds.includes(plan.terminalId);
+    if (terminalExists && runningTerminalIds.includes(plan.terminalId)) {
+      storeSetActiveTerminal(activeThreadRef, plan.terminalId);
+      setTerminalOpen(true);
+      focusTerminal(activeThreadRef, plan.terminalId);
+      return;
+    }
+
+    const launched = terminalActions.launchTerminal({
+      terminalId: plan.terminalId,
+      location: {
+        cwd: gitCwd ?? activeProject.workspaceRoot,
+        worktreePath: activeThread?.worktreePath ?? null,
+      },
+      place: (terminalId) => {
+        if (terminalExists) storeSetActiveTerminal(activeThreadRef, terminalId);
+        else storeEnsureTerminal(activeThreadRef, terminalId, { open: true });
+      },
+    });
+    if (!launched) return;
+    setTerminalOpen(true);
+    focusTerminal(activeThreadRef, plan.terminalId);
+
+    const openResult = await launched.result;
+    if (openResult._tag === "Failure") {
+      if (!isAtomCommandInterrupted(openResult)) {
+        const error = squashAtomCommandFailure(openResult);
+        setThreadError(
+          activeThreadId,
+          error instanceof Error ? error.message : m(msg("Failed to open the native terminal.")),
+        );
+      }
+      return;
+    }
+
+    const writeResult = await terminalActions.writeToTerminal(plan.terminalId, `${plan.command}\r`);
+    if (
+      writeResult === null ||
+      (writeResult._tag === "Failure" && !isAtomCommandInterrupted(writeResult))
+    ) {
+      const error = writeResult === null ? null : squashAtomCommandFailure(writeResult);
+      setThreadError(
+        activeThreadId,
+        error instanceof Error ? error.message : m(msg("Failed to start the native terminal.")),
+      );
+    }
+  };
+  const openNativeTerminalFallbackStable = useStableCallback(openNativeTerminalFallback);
   const addTerminalSurface = () => {
     if (!activeThreadRef) return;
     const launched = terminalActions.launchTerminal({
@@ -473,6 +529,12 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     requestClosePanelTerminalStable,
     requestCloseTerminalStable,
     runProjectScriptStable,
+    openNativeTerminalFallbackStable,
+    canOpenNativeTerminalFallback:
+      activeThreadRef !== null &&
+      activeThreadId !== null &&
+      activeProject !== null &&
+      hasTerminalWriteAccess(),
     runShellCommandStable,
     setTerminalOpenStable,
     splitPanelTerminalStable,

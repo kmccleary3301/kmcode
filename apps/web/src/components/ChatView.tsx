@@ -2306,6 +2306,8 @@ export default function ChatView(props: ChatViewProps) {
     addTerminalSurfaceStable,
     closePanelTerminalStable,
     lastInvokedScriptByProjectId,
+    openNativeTerminalFallbackStable,
+    canOpenNativeTerminalFallback,
     runProjectScriptStable,
     runShellCommandStable,
     splitPanelTerminalStable,
@@ -4191,6 +4193,9 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onWorktreeSetupWorkLocally: onWorktreeSetupWorkLocallyStable }
                     : {})}
                   {...(onOpenWorktreeSetupTerminal ? { onOpenWorktreeSetupTerminal } : {})}
+                  {...(canOpenNativeTerminalFallback
+                    ? { onOpenNativeTerminal: openNativeTerminalFallbackStable }
+                    : {})}
                   isPreparingWorktree={isPreparingWorktree}
                   footer={timelineFooter}
                   footerStatus={

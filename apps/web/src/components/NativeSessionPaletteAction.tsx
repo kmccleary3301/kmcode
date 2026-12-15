@@ -181,7 +181,14 @@ export function useNativeSessionPaletteAction(input: {
     setLoadingRequest(request);
     const { requestVersion } = request;
 
-    try {
+    const clearLoading = () => {
+      if (requestVersion === requestVersionRef.current) {
+        loadingRef.current = null;
+        setLoadingRequest(null);
+      }
+    };
+    // React Compiler cannot lower try/finally, so the cleanup rides the promise.
+    await (async () => {
       const results = await Promise.all(
         targets.map(async (target): Promise<NativeSessionTargetLoadResult> => {
           const result = await loadNativeSessions({
@@ -322,12 +329,7 @@ export function useNativeSessionPaletteAction(input: {
           },
         ],
       });
-    } finally {
-      if (requestVersion === requestVersionRef.current) {
-        loadingRef.current = null;
-        setLoadingRequest(null);
-      }
-    }
+    })().finally(clearLoading);
   };
 
   if (targets.length === 0) return null;

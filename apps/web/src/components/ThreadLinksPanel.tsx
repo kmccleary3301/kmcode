@@ -74,9 +74,8 @@ function AddPinnedLinkForm(props: {
       props.onCancel();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : gt`Could not pin this link.`);
-    } finally {
-      setSubmitting(false);
     }
+    setSubmitting(false);
   }
 
   return (
@@ -228,9 +227,8 @@ function PinnedLinkRow(props: {
       if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) setPreviewFailed(true);
     } catch {
       setPreviewFailed(true);
-    } finally {
-      setOpening(false);
     }
+    setOpening(false);
   }
 
   async function copy() {
@@ -256,9 +254,8 @@ function PinnedLinkRow(props: {
       await props.onUnpin(link.url);
     } catch {
       setUnpinFailed(true);
-    } finally {
-      setUnpinning(false);
     }
+    setUnpinning(false);
   }
 
   return (

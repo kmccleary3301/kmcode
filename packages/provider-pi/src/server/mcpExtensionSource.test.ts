@@ -131,13 +131,13 @@ describe("Pi orchestration prompt section", () => {
   it("appends configured runtime instructions without duplicating PR guidance", async () => {
     const runtimeInstructions = `<runtime_info>Running through the OMP harness.</runtime_info>\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
     const bridge = await loadMcpBridge({ runtimeInstructions });
-    const result = await bridge.handlers.get("before_agent_start")!(
-      { systemPrompt: "base" },
-      { ui: { notify: assert.fail } },
-    );
+    const hook = bridge.handlers.get("before_agent_start");
+    if (hook === undefined) throw new Error("Missing before_agent_start hook");
+    const result = await hook({ systemPrompt: "base" }, { ui: { notify: assert.fail } });
     assert.isDefined(result);
-    assert.include(result!.systemPrompt, runtimeInstructions);
-    assert.equal(result!.systemPrompt.split(PULL_REQUEST_LINKING_INSTRUCTIONS).length - 1, 1);
+    const prompt = result?.systemPrompt ?? "";
+    assert.include(prompt, runtimeInstructions);
+    assert.equal(prompt.split(PULL_REQUEST_LINKING_INSTRUCTIONS).length - 1, 1);
   });
 
   it("sets the guidance section on Pi builds with prompt sections", async () => {

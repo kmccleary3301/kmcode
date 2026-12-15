@@ -7,8 +7,6 @@ import {
   DEFAULT_PROVIDER_INTERACTION_MODE,
   DEFAULT_RUNTIME_MODE,
   EventId,
-  OmpSettings,
-  PiSettings,
   ProjectId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -40,11 +38,14 @@ import { normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import {
   buildPiRpcLaunch,
   makePiRpcConnection,
+  piToolTurnItemFields,
   resolvePiLaunchArgs,
 } from "@t3tools/provider-pi/server";
 import { OMP_DIALECT, PI_DIALECT, type PiDialect } from "@t3tools/provider-pi/server/dialect";
+import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
+import { OmpSettings, PiSettings } from "@t3tools/provider-pi/settings";
 import * as Context from "effect/Context";
-import * as Crypto from "effect/Crypto";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -57,10 +58,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerConfig from "../config.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
-import * as IdAllocator from "../orchestration-v2/IdAllocator.ts";
-import { piToolTurnItemFields } from "../orchestration-v2/Adapters/PiToolTurnItem.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
-import { messageEvents } from "../project/AgentSessionImporter.ts";
+import * as ImportedHistory from "../orchestration-v2/importedHistory.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
@@ -78,7 +78,6 @@ import {
   type NativeSessionFile,
   type NativeSessionLocation,
 } from "./NativeSessionStore.ts";
-import { mergeProviderInstanceEnvironment } from "./ProviderInstanceEnvironment.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 
@@ -155,10 +154,9 @@ const make = Effect.gen(function* () {
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const sql = yield* SqlClient.SqlClient;
-  const crypto = yield* Crypto.Crypto;
   const mutations = yield* Semaphore.make(1);
 
-  const newCommandId = crypto.randomUUIDv4.pipe(Effect.orDie, Effect.map(CommandId.make));
+  const newCommandId = randomUuidV4.pipe(Effect.orDie, Effect.map(CommandId.make));
 
   const dispatch = (command: OrchestrationV2ServerCommand) =>
     threadManagement
@@ -200,7 +198,7 @@ const make = Effect.gen(function* () {
         message: launchArgs.message,
       });
     }
-    const environment = mergeProviderInstanceEnvironment(instance.environment);
+    const environment = yield* mergeProviderInstanceEnvironment(instance.environment);
     return {
       dialect,
       binary: config.binaryPath || dialect.binary,
@@ -220,9 +218,10 @@ const make = Effect.gen(function* () {
     sessionId: string,
   ) {
     const instance = yield* resolveInstance(providerInstanceId);
-    const sessions = yield* Effect.tryPromise(() =>
-      listNativeSessionFiles(instance.location, providerInstanceId),
-    ).pipe(Effect.mapError(asNativeSessionError("Could not read native sessions.")));
+    const sessions = yield* Effect.tryPromise({
+      try: () => listNativeSessionFiles(instance.location, providerInstanceId),
+      catch: asNativeSessionError("Could not read native sessions."),
+    });
     const session = sessions.find((candidate) => candidate.summary.sessionId === sessionId);
     if (session === undefined) {
       return yield* new ProviderNativeSessionError({
@@ -233,25 +232,24 @@ const make = Effect.gen(function* () {
     return { instance, session };
   });
 
-  const findThread = Effect.fn("NativeSessionCoordinator.findThread")(function* (
-    session: NativeSessionFile,
-  ) {
-    const rows = yield* sql<{ readonly thread_id: string }>`
+  const findThread = Effect.fn("NativeSessionCoordinator.findThread")(
+    function* (session: NativeSessionFile) {
+      const rows = yield* sql<{ readonly thread_id: string }>`
       SELECT thread_id FROM orchestration_v2_projection_provider_threads
       WHERE provider_instance_id = ${session.summary.providerInstanceId}
         AND owner_node_id IS NULL
         AND thread_id IS NOT NULL
         AND json_extract(payload_json, '$.nativeThreadRef.nativeId') = ${session.filePath}
       ORDER BY updated_at DESC
-    `.pipe(Effect.mapError(asNativeSessionError("Could not read the session's thread.")));
-    for (const row of rows) {
-      const shell = yield* threadManagement
-        .getThreadShell(ThreadId.make(row.thread_id))
-        .pipe(Effect.mapError(asNativeSessionError("Could not read the session's thread.")));
-      if (shell !== null) return shell;
-    }
-    return undefined;
-  });
+    `;
+      for (const row of rows) {
+        const shell = yield* threadManagement.getThreadShell(ThreadId.make(row.thread_id));
+        if (shell !== null) return shell;
+      }
+      return undefined;
+    },
+    Effect.mapError(asNativeSessionError("Could not read the session's thread.")),
+  );
 
   const resolveProject = Effect.fn("NativeSessionCoordinator.resolveProject")(function* (
     workspaceRoot: string,
@@ -267,7 +265,7 @@ const make = Effect.gen(function* () {
     const bootstrapped = yield* projects
       .bootstrap({
         commandId: yield* newCommandId,
-        projectId: ProjectId.make(yield* crypto.randomUUIDv4.pipe(Effect.orDie)),
+        projectId: ProjectId.make(yield* randomUuidV4.pipe(Effect.orDie)),
         workspaceRoot,
         title: workspaceRoot.split(/[\\/]/u).findLast((part) => part.length > 0) ?? workspaceRoot,
       })
@@ -282,9 +280,10 @@ const make = Effect.gen(function* () {
   ) {
     const { summary } = session;
     const project = yield* resolveProject(summary.cwd);
-    const history = yield* Effect.tryPromise(() =>
-      readNativeHistory(session.filePath, summary.runtime),
-    ).pipe(Effect.mapError(asNativeSessionError("Could not read the session history.")));
+    const history = yield* Effect.tryPromise({
+      try: () => readNativeHistory(session.filePath, summary.runtime),
+      catch: asNativeSessionError("Could not read the session history."),
+    });
     const models =
       (yield* providerRegistry.getProviders).find(
         (provider) => provider.instanceId === summary.providerInstanceId,
@@ -364,7 +363,12 @@ const make = Effect.gen(function* () {
           },
           ...history.flatMap((message, index): ReadonlyArray<OrchestrationV2DomainEvent> => {
             if (message.role === "user" || message.role === "assistant") {
-              return messageEvents({ threadId, index, message });
+              return ImportedHistory.importedMessageEvents({
+                prefix: IMPORT_EVENT_PREFIX,
+                threadId,
+                index,
+                message,
+              });
             }
             const suffix = String(index).padStart(6, "0");
             const id = `${IMPORT_EVENT_PREFIX}:turn-item:${threadId}:${suffix}`;
@@ -463,29 +467,32 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const list: NativeSessionCoordinator["Service"]["list"] = (input) =>
-    Effect.gen(function* () {
-      const instance = yield* resolveInstance(input.providerInstanceId);
-      const sessions = yield* Effect.tryPromise(() =>
-        listNativeSessionFiles(instance.location, input.providerInstanceId),
-      ).pipe(Effect.mapError(asNativeSessionError("Could not read native sessions.")));
-      return { sessions: sessions.map((session) => session.summary) };
+  const list: NativeSessionCoordinator["Service"]["list"] = Effect.fn(
+    "NativeSessionCoordinator.list",
+  )(function* (input: ProviderNativeSessionListRequest) {
+    const instance = yield* resolveInstance(input.providerInstanceId);
+    const sessions = yield* Effect.tryPromise({
+      try: () => listNativeSessionFiles(instance.location, input.providerInstanceId),
+      catch: asNativeSessionError("Could not read native sessions."),
     });
+    return { sessions: sessions.map((session) => session.summary) };
+  });
 
-  const open: NativeSessionCoordinator["Service"]["open"] = (input) =>
-    Effect.gen(function* () {
-      const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      return yield* openThread(session, instance);
-    }).pipe(mutations.withPermits(1));
+  const open: NativeSessionCoordinator["Service"]["open"] = Effect.fn(
+    "NativeSessionCoordinator.open",
+  )(function* (input: ProviderNativeSessionOpenInput) {
+    const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
+    return yield* openThread(session, instance);
+  }, mutations.withPermits(1));
 
-  const rename: NativeSessionCoordinator["Service"]["rename"] = (input) =>
-    Effect.gen(function* () {
-      const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      const entryId = (yield* crypto.randomUUIDv4.pipe(Effect.orDie))
-        .replaceAll("-", "")
-        .slice(0, 8);
-      const updatedAt = DateTime.formatIso(yield* DateTime.now);
-      yield* Effect.tryPromise(() =>
+  const rename: NativeSessionCoordinator["Service"]["rename"] = Effect.fn(
+    "NativeSessionCoordinator.rename",
+  )(function* (input: ProviderNativeSessionRenameInput) {
+    const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
+    const entryId = (yield* randomUuidV4.pipe(Effect.orDie)).replaceAll("-", "").slice(0, 8);
+    const updatedAt = DateTime.formatIso(yield* DateTime.now);
+    yield* Effect.tryPromise({
+      try: () =>
         writeNativeSessionTitle({
           filePath: session.filePath,
           runtime: instance.location.runtime,
@@ -493,108 +500,114 @@ const make = Effect.gen(function* () {
           updatedAt,
           entryId,
         }),
-      ).pipe(Effect.mapError(asNativeSessionError("Could not rename the native session.")));
-      const shell = yield* findThread(session);
-      if (shell !== undefined && shell.title !== input.name) {
-        yield* dispatch({
-          type: "thread.metadata.update",
-          commandId: yield* newCommandId,
-          threadId: shell.id,
-          title: input.name,
-        });
-      }
-      return { sessionId: input.sessionId, title: input.name };
-    }).pipe(mutations.withPermits(1));
-
-  const fork: NativeSessionCoordinator["Service"]["fork"] = (input) =>
-    Effect.gen(function* () {
-      const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      const launch = buildPiRpcLaunch({
-        launchArgs: instance.launchArgs,
-        environment: instance.environment,
-        mcpSession: undefined,
-        extensionPath: undefined,
-        disableExtensions: true,
-        disableTools: true,
+      catch: asNativeSessionError("Could not rename the native session."),
+    });
+    const shell = yield* findThread(session);
+    if (shell !== undefined && shell.title !== input.name) {
+      yield* dispatch({
+        type: "thread.metadata.update",
+        commandId: yield* newCommandId,
+        threadId: shell.id,
+        title: input.name,
       });
-      const forkedFile = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const connection = yield* makePiRpcConnection({
-            command: instance.binary,
-            args: [...launch.args, "--fork", session.filePath],
-            cwd: session.summary.cwd,
-            env: launch.env,
-            dialect: instance.dialect,
-          });
-          yield* Stream.fromQueue(connection.events).pipe(
-            Stream.runDrain,
-            Effect.ignore,
-            Effect.forkScoped,
-          );
-          const state = yield* connection.request({ type: "get_state" });
-          const sessionFile =
-            typeof state === "object" && state !== null && "sessionFile" in state
-              ? state.sessionFile
-              : undefined;
-          return typeof sessionFile === "string" && sessionFile !== session.filePath
-            ? sessionFile
+    }
+    return { sessionId: input.sessionId, title: input.name };
+  }, mutations.withPermits(1));
+
+  const fork: NativeSessionCoordinator["Service"]["fork"] = Effect.fn(
+    "NativeSessionCoordinator.fork",
+  )(function* (input: ProviderNativeSessionForkInput) {
+    const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
+    const launch = buildPiRpcLaunch({
+      launchArgs: instance.launchArgs,
+      environment: instance.environment,
+      mcpSession: undefined,
+      extensionPath: undefined,
+      disableExtensions: true,
+      disableTools: true,
+    });
+    const forkedFile = yield* Effect.scoped(
+      Effect.gen(function* () {
+        const connection = yield* makePiRpcConnection({
+          command: instance.binary,
+          args: [...launch.args, "--fork", session.filePath],
+          cwd: session.summary.cwd,
+          env: launch.env,
+          dialect: instance.dialect,
+        });
+        yield* Stream.fromQueue(connection.events).pipe(
+          Stream.runDrain,
+          Effect.ignore,
+          Effect.forkScoped,
+        );
+        const state = yield* connection.request({ type: "get_state" });
+        const sessionFile =
+          typeof state === "object" && state !== null && "sessionFile" in state
+            ? state.sessionFile
             : undefined;
-        }),
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError(asNativeSessionError("Could not fork the native session.")),
-      );
-      const forked =
-        forkedFile === undefined
-          ? undefined
-          : yield* Effect.tryPromise(() =>
+        return typeof sessionFile === "string" && sessionFile !== session.filePath
+          ? sessionFile
+          : undefined;
+      }),
+    ).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.mapError(asNativeSessionError("Could not fork the native session.")),
+    );
+    const forked =
+      forkedFile === undefined
+        ? undefined
+        : yield* Effect.tryPromise({
+            try: () =>
               readNativeSessionFile(
                 forkedFile,
                 input.providerInstanceId,
                 instance.location.runtime,
               ),
-            ).pipe(Effect.mapError(asNativeSessionError("Could not read the forked session.")));
-      if (forked === undefined) {
-        return yield* new ProviderNativeSessionError({
-          code: "native",
-          message: `${instance.dialect.displayName} did not create a distinct forked session.`,
-        });
-      }
-      const opened = yield* openThread(forked, instance);
-      return { sessionId: forked.summary.sessionId, ...opened };
-    }).pipe(mutations.withPermits(1));
+            catch: asNativeSessionError("Could not read the forked session."),
+          });
+    if (forked === undefined) {
+      return yield* new ProviderNativeSessionError({
+        code: "native",
+        message: `${instance.dialect.displayName} did not create a distinct forked session.`,
+      });
+    }
+    const opened = yield* openThread(forked, instance);
+    return { sessionId: forked.summary.sessionId, ...opened };
+  }, mutations.withPermits(1));
 
-  const stop: NativeSessionCoordinator["Service"]["stop"] = (input) =>
-    Effect.gen(function* () {
-      const { session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      const shell = yield* findThread(session);
-      if (shell === undefined) return {};
-      yield* threadManagement
-        .interruptThread({
-          projectId: shell.projectId,
-          commandId: yield* newCommandId,
-          threadId: shell.id,
-          reason: "Stopped from native sessions",
-        })
-        .pipe(Effect.mapError(asNativeSessionError("Could not stop the session.")));
-      return { threadId: shell.id };
-    });
+  const stop: NativeSessionCoordinator["Service"]["stop"] = Effect.fn(
+    "NativeSessionCoordinator.stop",
+  )(function* (input: ProviderNativeSessionStopInput) {
+    const { session } = yield* findSession(input.providerInstanceId, input.sessionId);
+    const shell = yield* findThread(session);
+    if (shell === undefined) return {};
+    yield* threadManagement
+      .interruptThread({
+        projectId: shell.projectId,
+        commandId: yield* newCommandId,
+        threadId: shell.id,
+        reason: "Stopped from native sessions",
+      })
+      .pipe(Effect.mapError(asNativeSessionError("Could not stop the session.")));
+    return { threadId: shell.id };
+  });
 
-  const archive: NativeSessionCoordinator["Service"]["archive"] = (input) =>
-    Effect.gen(function* () {
-      const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
-      const existing = yield* findThread(session);
-      if (existing?.archivedAt != null) return { threadId: existing.id };
-      if (existing !== undefined && existing.activeRunId !== null) {
-        return yield* new ProviderNativeSessionError({
-          code: "invalid",
-          message: "This native session is working. Stop it before archiving it.",
-        });
-      }
-      const threadId = existing?.id ?? (yield* openThread(session, instance)).threadId;
-      yield* dispatch({ type: "thread.archive", commandId: yield* newCommandId, threadId });
-      return { threadId };
-    }).pipe(mutations.withPermits(1));
+  const archive: NativeSessionCoordinator["Service"]["archive"] = Effect.fn(
+    "NativeSessionCoordinator.archive",
+  )(function* (input: ProviderNativeSessionArchiveInput) {
+    const { instance, session } = yield* findSession(input.providerInstanceId, input.sessionId);
+    const existing = yield* findThread(session);
+    if (existing?.archivedAt != null) return { threadId: existing.id };
+    if (existing !== undefined && existing.activeRunId !== null) {
+      return yield* new ProviderNativeSessionError({
+        code: "invalid",
+        message: "This native session is working. Stop it before archiving it.",
+      });
+    }
+    const threadId = existing?.id ?? (yield* openThread(session, instance)).threadId;
+    yield* dispatch({ type: "thread.archive", commandId: yield* newCommandId, threadId });
+    return { threadId };
+  }, mutations.withPermits(1));
 
   const resolveModelRoleAgentDir = (providerInstanceId: ProviderInstanceId) =>
     resolveInstance(providerInstanceId).pipe(
@@ -626,33 +639,37 @@ const make = Effect.gen(function* () {
           message: "Could not read or write model role settings.",
         });
 
-  const roleResult = (
+  const roleResult = Effect.fn("NativeSessionCoordinator.roleResult")(function* (
     providerInstanceId: ProviderInstanceId,
     run: (agentDir: string) => Promise<ModelRolesSnapshot>,
-  ) =>
-    Effect.gen(function* () {
-      const agentDir = yield* resolveModelRoleAgentDir(providerInstanceId);
-      const snapshot = yield* Effect.tryPromise({
-        try: () => run(agentDir),
-        catch: asModelRoleError,
-      });
-      const recentModels = yield* Effect.promise(() => readRecentModels(agentDir));
-      return {
-        providerInstanceId,
-        configPath: snapshot.configPath,
-        roles: snapshot.roles,
-        recentModels,
-      } satisfies ProviderModelRolesResult;
+  ) {
+    const agentDir = yield* resolveModelRoleAgentDir(providerInstanceId);
+    const snapshot = yield* Effect.tryPromise({
+      try: () => run(agentDir),
+      catch: asModelRoleError,
     });
+    const recentModels = yield* Effect.promise(() => readRecentModels(agentDir));
+    return {
+      providerInstanceId,
+      configPath: snapshot.configPath,
+      roles: snapshot.roles,
+      recentModels,
+    } satisfies ProviderModelRolesResult;
+  });
 
-  const modelRoles: NativeSessionCoordinator["Service"]["modelRoles"] = (input) =>
-    roleResult(input.providerInstanceId, readModelRoles);
+  const modelRoles: NativeSessionCoordinator["Service"]["modelRoles"] = Effect.fn(
+    "NativeSessionCoordinator.modelRoles",
+  )(function* (input: ProviderModelRolesInput) {
+    return yield* roleResult(input.providerInstanceId, readModelRoles);
+  });
 
-  const setModelRole: NativeSessionCoordinator["Service"]["setModelRole"] = (input) =>
-    roleResult(input.providerInstanceId, (agentDir) =>
+  const setModelRole: NativeSessionCoordinator["Service"]["setModelRole"] = Effect.fn(
+    "NativeSessionCoordinator.setModelRole",
+  )(function* (input: ProviderSetModelRoleInput) {
+    return yield* roleResult(input.providerInstanceId, (agentDir) =>
       writeModelRole(agentDir, input.role, input.model, input.thinkingLevel),
     );
-
+  });
   return {
     list,
     open,

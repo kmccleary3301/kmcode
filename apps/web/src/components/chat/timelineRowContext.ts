@@ -102,7 +102,8 @@ export interface TimelineRowSharedState {
   onFileDownload: (attachment: ChatFileAttachment) => void;
   openPullRequest: (event: MouseEvent<HTMLElement>, url: string) => void;
   autoExpandedEntryIds: ReadonlySet<string>;
-  autoExpandedSubagentItemIds: ReadonlySet<string>;
+  /** Subagent details the transcript style opens; null keeps upstream's open-while-active default. */
+  autoExpandedSubagentItemIds: ReadonlySet<string> | null;
   onToggleWorkGroup: (groupId: string, anchorKey: string, expanded: boolean) => void;
   onToggleWorkEntry: (anchorKey: string) => void;
   onCancelWorktreeSetup: (() => void) | null;

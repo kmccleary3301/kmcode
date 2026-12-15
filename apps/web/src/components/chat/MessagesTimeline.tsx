@@ -1574,7 +1574,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     autoExpandedEntryIds: activityDecisions.autoExpandedEntryIds,
-    autoExpandedSubagentItemIds: activityDecisions.autoExpandedSubagentItemIds,
+    autoExpandedSubagentItemIds:
+      autoOpen === "live-excerpts" ? activityDecisions.autoExpandedSubagentItemIds : null,
     workspaceRoot,
     windowsHost,
     skills,

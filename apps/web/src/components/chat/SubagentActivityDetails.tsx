@@ -7,6 +7,8 @@ import { WorkLogDetails } from "./WorkLog";
 
 export function SubagentActivityDetails(props: {
   readonly active: boolean;
+  /** The transcript style's auto-open decision; null opens details that are active when first shown. */
+  readonly autoOpen: boolean | null;
   readonly failed: boolean;
   readonly prompt: string;
   readonly progress: string | null | undefined;
@@ -17,7 +19,9 @@ export function SubagentActivityDetails(props: {
     | undefined;
 }) {
   const detailsId = useId();
-  const [open, setOpen] = useState(props.active);
+  const [openedActive] = useState(props.active);
+  const [userOpen, setUserOpen] = useState<boolean | null>(null);
+  const open = userOpen ?? props.autoOpen ?? openedActive;
   const prompt = props.prompt.trim();
   const progress = props.active ? props.progress?.trim() || null : null;
   const liveContent =
@@ -34,7 +38,7 @@ export function SubagentActivityDetails(props: {
         data-subagent-activity-toggle
         aria-expanded={open}
         aria-controls={detailsId}
-        onClick={() => setOpen((current) => !current)}
+        onClick={() => setUserOpen(!open)}
         className="ms-6 rounded-sm px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
       >
         {open ? <T>Hide activity details</T> : <T>Show activity details</T>}

@@ -15,6 +15,7 @@ it("shows and folds live agent activity details", async () => {
   await using screen = await render(
     <SubagentActivityDetails
       active
+      autoOpen={null}
       failed={false}
       prompt="Inspect the parser"
       progress="Reading parser.ts"
@@ -40,6 +41,7 @@ it("starts folded for settled work while retaining its final result", async () =
   await using screen = await render(
     <SubagentActivityDetails
       active={false}
+      autoOpen={null}
       failed={false}
       prompt="Inspect the parser"
       progress={null}
@@ -53,4 +55,27 @@ it("starts folded for settled work while retaining its final result", async () =
   await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   await expect.element(panel).toHaveAttribute("data-open", "false");
   await expect.element(panel).toHaveAttribute("aria-hidden", "true");
+});
+
+it("follows the transcript style's decision until the user toggles", async () => {
+  await using screen = await render(
+    <SubagentActivityDetails
+      active
+      autoOpen={false}
+      failed={false}
+      prompt="Inspect the parser"
+      progress="Reading parser.ts"
+      result={null}
+      liveContent={null}
+    />,
+  );
+
+  const toggle = screen.getByRole("button");
+  const panel = detailsPanel(screen.container);
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect.element(panel).toHaveAttribute("data-open", "false");
+
+  await toggle.click();
+  await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect.element(panel).toHaveAttribute("data-open", "true");
 });

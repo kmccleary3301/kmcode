@@ -481,6 +481,7 @@ export function SubagentTurnItemLink({
   return (
     <SubagentTimelineLink
       parentRef={parentRef}
+      itemId={item.id}
       subagentId={item.subagentId}
       providerInstanceId={item.providerInstanceId}
       origin={item.origin}
@@ -511,6 +512,8 @@ function SubagentTimelineLink(props: {
         readonly onOpen: () => void;
       }
     | undefined;
+  /** The turn item that started this task; transcript styles auto-open its details by this id. */
+  readonly itemId?: string | undefined;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
   readonly providerInstanceId: ProviderInstanceId;
@@ -561,7 +564,13 @@ function SubagentTimelineLink(props: {
   const panel = threadId !== null || remoteOpener?.mode === "linked";
   const liveStatus = agent?.status ?? props.status;
   const status = props.event ? props.event.status : liveStatus;
-  const requests = use(TimelineRowCtx)?.subagentRequests;
+  const rowContext = use(TimelineRowCtx);
+  const requests = rowContext?.subagentRequests;
+  const autoExpandedSubagentItemIds = rowContext?.autoExpandedSubagentItemIds ?? null;
+  const autoOpen =
+    autoExpandedSubagentItemIds === null || props.itemId === undefined
+      ? null
+      : autoExpandedSubagentItemIds.has(props.itemId);
   const request = !props.event && threadId ? requests?.get(threadId) : undefined;
   const attention = request === "approval" ? gt`Needs approval` : request ? gt`Needs input` : null;
   const statusLabel = props.event?.label ?? attention ?? m(subagentStatusVisual(liveStatus).label);
@@ -644,6 +653,7 @@ function SubagentTimelineLink(props: {
         </Tooltip>
         <SubagentActivityDetails
           active={isActiveSubagentStatus(liveStatus)}
+          autoOpen={autoOpen}
           failed={failed}
           prompt={props.prompt}
           progress={progress}
@@ -745,6 +755,7 @@ function SubagentTimelineLink(props: {
       </Tooltip>
       <SubagentActivityDetails
         active={isActiveSubagentStatus(liveStatus)}
+        autoOpen={autoOpen}
         failed={failed}
         prompt={props.prompt}
         progress={progress}

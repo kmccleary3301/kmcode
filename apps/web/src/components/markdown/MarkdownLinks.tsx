@@ -5,7 +5,11 @@ import {
   squashAtomCommandFailure,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
-import { normalizePinnedThreadLinkTitle, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  normalizePinnedThreadLinkTitle,
+  type ContextMenuItem,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
@@ -54,12 +58,17 @@ import { GitHubIcon } from "../Icons";
 import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
+  threadLinkContextMenuAction,
 } from "../chat/externalLinkContextMenu";
 import {
   reportTranscriptPinFailure,
   TranscriptLinkContext,
   transcriptPinAction,
 } from "../chat/TranscriptLinkScope";
+import {
+  markdownFileContextMenuActions,
+  type MarkdownFileContextMenuAction,
+} from "../chat/MarkdownFileLink.logic";
 import { useChatMarkdownRendererState, type ChatMarkdownComponentState } from "./markdownContext";
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
@@ -583,17 +592,38 @@ export function MarkdownFileLink({
     if (!api) return;
 
     try {
-      const menuItems = [
-        ...(onOpenMedia ? [{ id: "preview-media", label: gt`Preview media` }] : []),
-        ...(onOpen ? [{ id: "open", label: openInEditorMenuLabel }] : []),
-        ...(onOpenInBrowser
-          ? [{ id: "open-in-browser", label: gt`Open in integrated browser` }]
-          : []),
-        ...(onReveal && revealLabel ? [{ id: "reveal", label: revealLabel }] : []),
-        ...(onDownload ? [{ id: "download", label: gt`Download` }] : []),
-        { id: "copy-relative", label: gt`Copy relative path` },
-        { id: "copy-full", label: gt`Copy full path` },
-      ];
+      const menuItems: ContextMenuItem<MarkdownFileContextMenuAction>[] = [];
+      for (const id of markdownFileContextMenuActions({
+        canOpenMedia: onOpenMedia !== undefined,
+        canOpen: onOpen !== undefined,
+        canOpenInBrowser: onOpenInBrowser !== undefined,
+        canReveal: onReveal !== undefined && revealLabel !== undefined && revealLabel.length > 0,
+        canDownload: onDownload !== undefined,
+      })) {
+        switch (id) {
+          case "preview-media":
+            menuItems.push({ id, label: gt`Preview media` });
+            break;
+          case "open":
+            menuItems.push({ id, label: openInEditorMenuLabel });
+            break;
+          case "open-in-browser":
+            menuItems.push({ id, label: gt`Open in integrated browser` });
+            break;
+          case "reveal":
+            if (revealLabel !== undefined) menuItems.push({ id, label: revealLabel });
+            break;
+          case "download":
+            menuItems.push({ id, label: gt`Download` });
+            break;
+          case "copy-relative":
+            menuItems.push({ id, label: gt`Copy relative path` });
+            break;
+          case "copy-full":
+            menuItems.push({ id, label: gt`Copy full path` });
+            break;
+        }
+      }
       const clicked = await api.contextMenu.show(menuItems, position);
 
       if (clicked === "preview-media") {
@@ -914,13 +944,15 @@ export function MarkdownAnchor({
           event.stopPropagation();
           const api = readLocalApi();
           if (!api) return;
-          const threadLinkAction = !canOperateHost
-            ? undefined
-            : linkedThreadPullRequestFor(href) !== null
-              ? "unlink-from-thread"
-              : resolveThreadPullRequest(href) === null
-                ? undefined
-                : "link-to-thread";
+          const linkedThreadPullRequest = canOperateHost ? linkedThreadPullRequestFor(href) : null;
+          const threadLinkAction = threadLinkContextMenuAction({
+            canOperateHost,
+            isLinked: linkedThreadPullRequest !== null,
+            canLink:
+              canOperateHost &&
+              linkedThreadPullRequest === null &&
+              resolveThreadPullRequest(href) !== null,
+          });
           void showExternalLinkContextMenu({
             href,
             canOpenInPreview,

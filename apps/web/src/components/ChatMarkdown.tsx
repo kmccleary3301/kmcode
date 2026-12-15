@@ -122,6 +122,8 @@ import {
 import {
   resolveExternalWebLinkHost,
   showExternalLinkContextMenu,
+  threadLinkContextMenuAction,
+  updateThreadLinkIfAuthorized,
 } from "./chat/externalLinkContextMenu";
 import {
   reportTranscriptPinFailure,
@@ -250,7 +252,7 @@ import {
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
-import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
+import { canUseMarkdownFileHostActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";
 import {
@@ -696,9 +698,12 @@ function useChatMarkdownState(
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
   const remoteOpen = useRemoteOpenResolution(environmentId);
   const downloadFile = useFileDownload(environmentId);
-  const canUseShellActions =
-    canOperateHost &&
-    canUseMarkdownFileShellActions(environmentId, remoteOpen.state.mode, remoteOpen.isResolved);
+  const canUseShellActions = canUseMarkdownFileHostActions(
+    canOperateHost,
+    environmentId,
+    remoteOpen.state.mode,
+    remoteOpen.isResolved,
+  );
   const openMarkdownMedia = (
     source: string,
     resolveFilePath?: () => Promise<string>,
@@ -884,8 +889,10 @@ function useChatMarkdownState(
   };
   const updateThreadPullRequestLink = async (href: string, linked: boolean) => {
     if (threadRef === undefined || (!linked && linkedThreadPullRequestFor(href) === null)) return;
-    if (!readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)) return;
-    await pullRequestLinking.changeLink(threadRef, href, linked);
+    await updateThreadLinkIfAuthorized(
+      () => readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope),
+      () => pullRequestLinking.changeLink(threadRef, href, linked),
+    );
   };
   const openExternalLinkInPreview = (url: string) => {
     if (!threadRef || !canOperatePreview) {
@@ -1707,13 +1714,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
             const api = readLocalApi();
             if (!api) return;
             const source = contextMenuSourceOf(event);
-            const threadLinkAction = !canOperateHost
-              ? undefined
-              : linkedThreadPullRequestFor(href) !== null
-                ? "unlink-from-thread"
-                : resolveThreadPullRequest(href) === null
-                  ? undefined
-                  : "link-to-thread";
+            const linkedThreadPullRequest = canOperateHost
+              ? linkedThreadPullRequestFor(href)
+              : null;
+            const threadLinkAction = threadLinkContextMenuAction({
+              canOperateHost,
+              isLinked: linkedThreadPullRequest !== null,
+              canLink:
+                canOperateHost &&
+                linkedThreadPullRequest === null &&
+                resolveThreadPullRequest(href) !== null,
+            });
             void showExternalLinkContextMenu({
               pinAction,
               pinTitle: normalizePinnedThreadLinkTitle(plainHastText(node)),

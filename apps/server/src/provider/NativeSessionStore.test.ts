@@ -1,6 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off preferSchemaOverJson:off
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary session transcript and symlink fixtures use native Node filesystem APIs outside Effect programs.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Temporary session transcript and symlink fixtures use native Node filesystem APIs outside Effect programs.
 import * as NodePath from "node:path";
 
 import { ProviderInstanceId } from "@t3tools/contracts";

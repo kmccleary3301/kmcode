@@ -1,10 +1,14 @@
-// @effect-diagnostics nodeBuiltinImport:off globalDate:off preferSchemaOverJson:off
 /** Reads Pi and OMP session files from their native JSONL stores. */
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native transcript discovery needs Node file handles, directory entries, symlink checks, and readline at its async file boundary.
 import * as NodeFS from "node:fs";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native transcript discovery needs Node file handles, directory entries, symlink checks, and readline at its async file boundary.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native transcript discovery needs Node file handles, directory entries, symlink checks, and readline at its async file boundary.
 import * as NodePath from "node:path";
 import * as NodeReadline from "node:readline";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isOmpNarration } from "@t3tools/provider-pi/server";
 
@@ -95,8 +99,8 @@ function nonEmpty(value: unknown): string | undefined {
 
 function isoTimestamp(value: unknown): string | undefined {
   if (typeof value !== "string" && typeof value !== "number") return undefined;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  const dateTime = DateTime.make(value);
+  return Option.isNone(dateTime) ? undefined : DateTime.formatIso(dateTime.value);
 }
 
 function argumentValue(args: ReadonlyArray<string>, name: string): string | undefined {

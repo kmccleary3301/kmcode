@@ -105,12 +105,8 @@ function isSupportedMacroBody(body: string): boolean {
 }
 
 /**
- * Extracts KaTeX-compatible macro definitions from a LaTeX `.tex` or `.sty` preamble.
- *
- * Supports `\\newcommand`, `\\renewcommand`, `\\providecommand`, `\\DeclareMathOperator(*)`,
- * and `\\DeclarePairedDelimiter` (including starred auto-sizing forms via `\\@ifstar`).
- * Macros that rely on TeX-only primitives or optional default arguments are skipped,
- * except `\\notiff` with `\\ooalign` which maps cleanly to `\\not\\iff`.
+ * Extracts KaTeX-compatible macros; TeX-only primitives and optional defaults are skipped.
+ * `\notiff` is supported despite using `\ooalign`.
  */
 export function parseLatexMacros(
   source: string,

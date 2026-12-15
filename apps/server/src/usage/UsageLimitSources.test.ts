@@ -34,6 +34,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as UsageLimitSources from "./UsageLimitSources.ts";
+const decodeUsageLimitSourceSnapshot = Schema.decodeSync(UsageLimitSourceSnapshot);
 
 const encodeConfigEvent = Schema.encodeSync(ServerConfigStreamEvent);
 const ompUsageSnapshot: UsageLimitSourceSnapshot = {
@@ -46,9 +47,7 @@ const ompUsageSnapshot: UsageLimitSourceSnapshot = {
 };
 
 it("decodes OMP source snapshots with their provider-instance identity", () => {
-  expect(Schema.decodeUnknownSync(UsageLimitSourceSnapshot)(ompUsageSnapshot)).toEqual(
-    ompUsageSnapshot,
-  );
+  expect(decodeUsageLimitSourceSnapshot(ompUsageSnapshot)).toEqual(ompUsageSnapshot);
 });
 
 it.effect("aggregates configured snapshots with enabled provider-instance usage readers", () =>

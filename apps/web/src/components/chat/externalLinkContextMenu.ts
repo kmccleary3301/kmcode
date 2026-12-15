@@ -7,14 +7,18 @@ type ExternalLinkContextMenuAction =
   | "open-in-preview"
   | "open-external"
   | "copy-link"
+  | "pin-link"
+  | "unpin-link"
   | "link-to-thread"
   | "unlink-from-thread";
 
-type ExternalLinkContextMenuFailureOperation =
+export type ExternalLinkContextMenuFailureOperation =
   | "show-link-context-menu"
   | "open-link-in-preview"
   | "open-link-external"
   | "copy-link"
+  | "pin-link"
+  | "unpin-link"
   | "link-pull-request-to-thread"
   | "unlink-pull-request-from-thread";
 
@@ -22,6 +26,8 @@ const FAILURE_OPERATION_BY_ACTION = {
   "open-in-preview": "open-link-in-preview",
   "open-external": "open-link-external",
   "copy-link": "copy-link",
+  "pin-link": "pin-link",
+  "unpin-link": "unpin-link",
   "link-to-thread": "link-pull-request-to-thread",
   "unlink-from-thread": "unlink-pull-request-from-thread",
 } as const satisfies Record<ExternalLinkContextMenuAction, ExternalLinkContextMenuFailureOperation>;
@@ -35,12 +41,18 @@ const EXTERNAL_LINK_CONTEXT_MENU_ITEMS = [
 function externalLinkContextMenuItems(options: {
   readonly canOpenInPreview: boolean;
   readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+  readonly pinAction?: "pin-link" | "unpin-link" | null | undefined;
 }): readonly ContextMenuItem<ExternalLinkContextMenuAction>[] {
-  const items = (
+  const items: ContextMenuItem<ExternalLinkContextMenuAction>[] = (
     options.canOpenInPreview
       ? EXTERNAL_LINK_CONTEXT_MENU_ITEMS
       : EXTERNAL_LINK_CONTEXT_MENU_ITEMS.filter((item) => item.id !== "open-in-preview")
   ).map((item) => ({ id: item.id, label: m(item.label) }));
+  if (options.pinAction === "pin-link") {
+    items.push({ id: "pin-link", label: m(msg("Pin to thread links")) });
+  } else if (options.pinAction === "unpin-link") {
+    items.push({ id: "unpin-link", label: m(msg("Unpin from thread links")) });
+  }
   if (options.threadLinkAction === undefined) return items;
   return [
     {
@@ -59,13 +71,20 @@ interface ShowExternalLinkContextMenuOptions {
   readonly position: { readonly x: number; readonly y: number };
   readonly canOpenInPreview?: boolean;
   readonly threadLinkAction?: "link-to-thread" | "unlink-from-thread" | undefined;
+  readonly pinAction?: "pin-link" | "unpin-link" | null | undefined;
+  readonly pinTitle?: string | null | undefined;
   readonly showContextMenu: (
     items: readonly ContextMenuItem<ExternalLinkContextMenuAction>[],
     position: { readonly x: number; readonly y: number },
   ) => Promise<ExternalLinkContextMenuAction | null>;
-  readonly openInPreview: (href: string) => Promise<void>;
+  readonly openInPreview?: ((href: string) => Promise<void>) | undefined;
   readonly openExternal: (href: string) => Promise<void>;
   readonly copyLink: (href: string) => Promise<unknown>;
+  readonly updatePinnedLink?: (
+    href: string,
+    pinned: boolean,
+    title?: string | null,
+  ) => Promise<void>;
   readonly updateThreadLink?: (href: string, linked: boolean) => Promise<void>;
   readonly reportFailure: (
     operation: ExternalLinkContextMenuFailureOperation,
@@ -97,17 +116,20 @@ export async function showExternalLinkContextMenu({
   position,
   canOpenInPreview = true,
   threadLinkAction,
+  pinAction,
+  pinTitle,
   showContextMenu,
   openInPreview,
   openExternal,
   copyLink,
+  updatePinnedLink,
   updateThreadLink,
   reportFailure,
 }: ShowExternalLinkContextMenuOptions): Promise<void> {
   let action: ExternalLinkContextMenuAction | null;
   try {
     action = await showContextMenu(
-      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction }),
+      externalLinkContextMenuItems({ canOpenInPreview, threadLinkAction, pinAction }),
       position,
     );
   } catch (cause) {
@@ -117,11 +139,13 @@ export async function showExternalLinkContextMenu({
 
   try {
     if (action === "open-in-preview") {
-      await openInPreview(href);
+      await openInPreview?.(href);
     } else if (action === "open-external") {
       await openExternal(href);
     } else if (action === "copy-link") {
       await copyLink(href);
+    } else if (action === "pin-link" || action === "unpin-link") {
+      await updatePinnedLink?.(href, action === "pin-link", pinTitle);
     } else if (action === "link-to-thread" || action === "unlink-from-thread") {
       await updateThreadLink?.(href, action === "link-to-thread");
     }

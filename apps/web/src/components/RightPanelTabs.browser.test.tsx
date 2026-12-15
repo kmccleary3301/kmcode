@@ -34,12 +34,12 @@ const BROWSER_SURFACE: RightPanelSurface = {
   resourceId: "tab-1",
 };
 const DIFF_SURFACE: RightPanelSurface = { id: "diff", kind: "diff" };
+const noop = () => {};
 
 function panel(
   activeSurface: RightPanelSurface,
   surfaces: RightPanelSurface[] = [BROWSER_SURFACE, DIFF_SURFACE],
 ) {
-  const noop = () => {};
   const props: RightPanelTabsProps = {
     mode: "inline",
     keybindings: [],

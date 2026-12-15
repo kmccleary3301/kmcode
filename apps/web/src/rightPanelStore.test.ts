@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 
@@ -15,6 +15,7 @@ import {
   selectThreadPanelOpen,
   selectThreadRightPanelState,
   useRightPanelStore,
+  type ThreadRightPanelState,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -57,6 +58,23 @@ describe("rightPanelStore", () => {
     expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB)?.id).toBe(
       "file:src/app.ts",
     );
+  });
+  it("selects the active links tab through the pure right-panel selectors", () => {
+    const state = {
+      isOpen: true,
+      activeSurfaceId: "links",
+      surfaces: [
+        { id: "files", kind: "files" },
+        { id: "links", kind: "links" },
+      ],
+    } satisfies ThreadRightPanelState;
+    const byThreadKey = { [scopedThreadKey(refA)]: state };
+
+    expect(selectActiveRightPanel(byThreadKey, refA)).toBe("links");
+    expect(selectActiveRightPanelSurface(byThreadKey, refA)).toEqual({
+      id: "links",
+      kind: "links",
+    });
   });
 
   it("records single and bulk tab closes, newest first", () => {

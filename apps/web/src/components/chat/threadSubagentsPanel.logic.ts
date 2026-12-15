@@ -11,6 +11,9 @@ import { resolveActiveThreadRun } from "@t3tools/client-runtime/state/thread-wor
 import {
   isOrchestrationV2WorkActive,
   type NodeId,
+  type OrchestrationV2GetSubagentTranscriptResult,
+  type OrchestrationV2SubagentTranscriptEntry,
+  type OrchestrationV2ThreadLiveItem,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
@@ -201,4 +204,79 @@ function subagentChildKey(
   if (subagent.childThreadId !== null) return `thread:${subagent.childThreadId}`;
   const remote = subagent.remoteChild;
   return remote === undefined ? null : `remote:${remote.environmentId}:${remote.threadId}`;
+}
+export interface SubagentTranscriptState {
+  readonly entriesById: ReadonlyMap<string, OrchestrationV2SubagentTranscriptEntry>;
+  readonly order: ReadonlyArray<string>;
+}
+
+export function mergeSubagentTranscriptPage(
+  current: SubagentTranscriptState,
+  page: OrchestrationV2GetSubagentTranscriptResult,
+): SubagentTranscriptState {
+  const entriesById = page.reset
+    ? new Map<string, OrchestrationV2SubagentTranscriptEntry>()
+    : new Map(current.entriesById);
+  const order = page.reset ? [] : [...current.order];
+  let changed = page.reset;
+  for (const entry of page.entries) {
+    if (entriesById.has(entry.id)) continue;
+    entriesById.set(entry.id, entry);
+    order.push(entry.id);
+    changed = true;
+  }
+  return changed ? { entriesById, order } : current;
+}
+
+export function selectSubagentTranscriptEntries(
+  state: SubagentTranscriptState,
+): ReadonlyArray<OrchestrationV2SubagentTranscriptEntry> {
+  return state.order.flatMap((id) => {
+    const entry = state.entriesById.get(id);
+    return entry === undefined ? [] : [entry];
+  });
+}
+
+export type SubagentTranscriptDisplay =
+  | { readonly kind: "loading" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "empty" }
+  | {
+      readonly kind: "entries";
+      readonly entries: ReadonlyArray<OrchestrationV2SubagentTranscriptEntry>;
+      readonly partialFailure: boolean;
+    };
+
+export function selectSubagentTranscriptDisplay(
+  entries: ReadonlyArray<OrchestrationV2SubagentTranscriptEntry>,
+  isLoaded: boolean,
+  isFailure: boolean,
+): SubagentTranscriptDisplay {
+  if (entries.length > 0) return { kind: "entries", entries, partialFailure: isFailure };
+  if (isFailure) return { kind: "unavailable" };
+  if (isLoaded) return { kind: "empty" };
+  return { kind: "loading" };
+}
+
+export interface SelectedSubagentLiveState {
+  readonly liveContent: Extract<
+    OrchestrationV2ThreadLiveItem,
+    { readonly kind: "subagent-live" }
+  >["liveContent"];
+  readonly rateLimited: boolean;
+}
+
+export function reduceSubagentLiveState(
+  current: SelectedSubagentLiveState,
+  item: OrchestrationV2ThreadLiveItem,
+  selectedSubagentId: string,
+): SelectedSubagentLiveState {
+  if (item.kind === "subagent-live") {
+    if (item.subagentId !== selectedSubagentId) return current;
+    return { liveContent: item.liveContent, rateLimited: false };
+  }
+  if (item.reason === "rate-limited") {
+    return { liveContent: null, rateLimited: true };
+  }
+  return { liveContent: current.liveContent, rateLimited: false };
 }

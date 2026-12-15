@@ -20,14 +20,16 @@ import {
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
-import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
-import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
-import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
+  apertureEmbedFromToolItem,
   htmlRenderFromToolItem,
   mcpAppFromToolItem,
   sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
+import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
+import type { McpAppReference } from "@t3tools/shared/mcpApp";
+import type { ApertureEmbedReference } from "@t3tools/shared/apertureEmbed";
+import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import {
   contextCompactionLabel,
   workEntryIndicatesToolFailure,
@@ -142,6 +144,14 @@ export type TimelineEntry = (
       readonly itemId: TurnItemId;
       readonly revision: string;
       readonly mcpApp: McpAppReference;
+    }
+  | {
+      readonly id: string;
+      readonly kind: "aperture-embed";
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly sourceThreadId: ThreadId;
+      readonly apertureEmbed: ApertureEmbedReference;
     }
   | {
       readonly id: string;
@@ -308,7 +318,8 @@ const PERSISTENT_RESOURCE_V2_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"
 
 export function timelineEntryIsPersistentResourceCard(entry: TimelineEntry): boolean {
   return (
-    entry.kind === "event" && PERSISTENT_RESOURCE_V2_ITEM_TYPES.has(entry.projectedItem.item.type)
+    entry.kind === "aperture-embed" ||
+    (entry.kind === "event" && PERSISTENT_RESOURCE_V2_ITEM_TYPES.has(entry.projectedItem.item.type))
   );
 }
 
@@ -763,6 +774,24 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         historyOrdinal: item.ordinal,
         runId: item.runId,
         htmlRender,
+        ...attemptMetadata,
+      });
+      continue;
+    }
+
+    const apertureEmbed =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? apertureEmbedFromToolItem(item)
+        : undefined;
+    if (apertureEmbed !== undefined) {
+      entries.push({
+        id: item.id,
+        kind: "aperture-embed",
+        createdAt,
+        historyOrdinal: item.ordinal,
+        runId: item.runId,
+        sourceThreadId: row.sourceThreadId,
+        apertureEmbed,
         ...attemptMetadata,
       });
       continue;

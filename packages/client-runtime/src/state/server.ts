@@ -2541,6 +2541,11 @@ export function createServerEnvironmentAtoms<R, E>(
       },
     }),
     updateSettings,
+    testApertureConnection: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:aperture:test-connection",
+      tag: WS_METHODS.apertureTestConnection,
+      concurrency: { mode: "singleFlight", key: ({ environmentId }) => environmentId },
+    }),
     mutateProviderInstance: updateSettings,
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",

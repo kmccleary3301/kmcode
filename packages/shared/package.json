@@ -672,6 +672,10 @@
       "types": "./src/mcpApp.ts",
       "import": "./src/mcpApp.ts"
     },
+    "./apertureEmbed": {
+      "types": "./src/apertureEmbed.ts",
+      "import": "./src/apertureEmbed.ts"
+    },
     "./atomicWrite": {
       "types": "./src/atomicWrite.ts",
       "import": "./src/atomicWrite.ts"

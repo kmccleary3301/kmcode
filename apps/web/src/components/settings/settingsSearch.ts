@@ -1438,6 +1438,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("address bar duckduckgo google bing brave kagi ecosia custom url")],
   },
   {
+    id: "aperture",
+    title: msg("Aperture"),
+    to: "/settings/browser",
+    scope: "environment",
+    searchTerms: [msg("Aperture API URL web app URL entity project API key test connection")],
+  },
+  {
     id: "pull-request-links-open-in-app",
     title: msg("Open pull requests in T3 Code"),
     to: "/settings/diffs",

@@ -1136,6 +1136,167 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "aperture-status": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Checked Aperture status ${{ count }} time`,
+                other: part`Checked Aperture status ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to check Aperture status ${{ count }} time`,
+                other: part`Tried to check Aperture status ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-query": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Queried Aperture ${{ count }} time`,
+                other: part`Queried Aperture ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to query Aperture ${{ count }} time`,
+                other: part`Tried to query Aperture ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-figure-preview": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Previewed ${{ count }} Aperture figure`,
+                other: part`Previewed ${{ count }} Aperture figures`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to preview ${{ count }} Aperture figure`,
+                other: part`Tried to preview ${{ count }} Aperture figures`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-figure-render": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Rendered ${{ count }} Aperture figure`,
+                other: part`Rendered ${{ count }} Aperture figures`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to render ${{ count }} Aperture figure`,
+                other: part`Tried to render ${{ count }} Aperture figures`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-widget-push": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Published ${{ count }} Aperture widget`,
+                other: part`Published ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to publish ${{ count }} Aperture widget`,
+                other: part`Tried to publish ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-widget-preview": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Previewed ${{ count }} Aperture widget`,
+                other: part`Previewed ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to preview ${{ count }} Aperture widget`,
+                other: part`Tried to preview ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          );
+      break;
+    }
+    case "aperture-widget-render": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Rendered ${{ count }} Aperture widget`,
+                other: part`Rendered ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to render ${{ count }} Aperture widget`,
+                other: part`Tried to render ${{ count }} Aperture widgets`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "send-to-user": {
       const count = selected.length;
       label = done

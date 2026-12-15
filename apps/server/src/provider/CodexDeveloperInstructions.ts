@@ -14,8 +14,13 @@ export const CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES = 4_000;
 export interface T3CodeToolAvailability {
   readonly browser: boolean;
   readonly device: boolean;
+  readonly aperture?: boolean | undefined;
   readonly nativeSubagents?: boolean;
 }
+
+const T3_CODE_APERTURE_TOOL_INSTRUCTIONS = `## Aperture
+
+For experiment charts or run data, call \`aperture_status\`, read \`aperture_guide\` before writing a widget or figure spec, and state only numbers returned by \`aperture_query\`.`;
 
 const normalizeAvailability = (
   availability: boolean | T3CodeToolAvailability,
@@ -27,6 +32,7 @@ const toolInstructions = (tools: T3CodeToolAvailability): string =>
   [
     tools.browser ? T3_CODE_BROWSER_TOOL_INSTRUCTIONS : "",
     tools.device ? T3_CODE_DEVICE_TOOL_INSTRUCTIONS : "",
+    tools.aperture ? T3_CODE_APERTURE_TOOL_INSTRUCTIONS : "",
   ]
     .filter(Boolean)
     .join("\n\n");

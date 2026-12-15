@@ -1,17 +1,4 @@
 /* KM assistant markdown: prose, code panes, tables, math (ported from KM transcript.css and index.css). */
-@utility chat-markdown-katex-output {
-}
-@utility chat-markdown-math-display {
-}
-@utility chat-markdown-math-source {
-}
-@utility chat-markdown-code-source {
-}
-@utility katex-display {
-}
-@utility katex-error {
-}
-
 .chat-markdown .chat-markdown-katex-output {
   display: inline-block;
   max-width: 100%;

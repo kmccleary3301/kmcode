@@ -1372,7 +1372,9 @@ export function resolveThreadStatusPill(input: {
     };
   }
 
-  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return waiting;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) {
+    return { ...waiting, label: msg("Monitoring") };
+  }
 
   const hasPlanReadyPrompt =
     !thread.hasPendingUserInput &&

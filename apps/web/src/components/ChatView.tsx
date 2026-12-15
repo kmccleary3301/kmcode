@@ -430,6 +430,7 @@ import {
   dismissBranchMismatchForSession,
   shouldRenderPreviewMiniPlayer,
   deriveLockedProvider,
+  resolveNativeProviderIdentity,
   resolveFileAttachmentUrl,
   resolveComposerProviderSelection,
   resolveThreadMetadataUpdateForNextTurn,
@@ -1595,11 +1596,16 @@ export default function ChatView(props: ChatViewProps) {
     activeThread?.modelSelection.instanceId ??
     activeProjectDefaultModelSelection?.instanceId ??
     null;
+  const nativeProviderIdentity = resolveNativeProviderIdentity({
+    runtime: activeRuntime,
+    projection: serverProjection,
+  });
   const lockedProvider = deriveLockedProvider({
     thread: activeThread,
     selectedProvider: selectedProviderByThreadId,
     threadProvider,
     providers: providerStatuses,
+    nativeDriver: nativeProviderIdentity?.driver ?? null,
   });
   const modelPickerLockedProvider = supportsProviderSwitchingViaHandoff ? null : lockedProvider;
   const pullRequestsCapabilityKnown = serverConfig !== null;
@@ -1667,11 +1673,15 @@ export default function ChatView(props: ChatViewProps) {
     candidateInstanceIds: [
       selectedProviderByThreadId,
       activeRuntime?.providerInstanceId,
+      nativeProviderIdentity?.instanceId,
       activeThreadModelInstanceId,
       activeProjectDefaultModelSelection?.instanceId,
     ],
     lockedProvider,
-    lockedInstanceId: activeRuntime?.providerInstanceId ?? activeThreadModelInstanceId,
+    lockedInstanceId:
+      activeRuntime?.providerInstanceId ??
+      nativeProviderIdentity?.instanceId ??
+      activeThreadModelInstanceId,
   });
   const selectedProvider = selectedProviderEntry?.driverKind ?? requestedDriverKind;
   const activeProviderInstanceId = selectedProviderEntry?.instanceId ?? null;

@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { ProviderInstanceId, type ModelCapabilities } from "@t3tools/contracts";
+import {
+  ProviderInstanceId,
+  type ModelCapabilities,
+  type ServerProviderModel,
+} from "@t3tools/contracts";
 
 import {
   applyClaudePromptEffortPrefix,
@@ -8,6 +12,7 @@ import {
   createModelSelection,
   getProviderOptionDescriptors,
   readCustomModelEntries,
+  resolveAntigravityEffortSelection,
   modelSelectionsEqual,
   pickModelSelection,
   withImplicitFastModeDefault,
@@ -31,6 +36,105 @@ const codexCaps: ModelCapabilities = createModelCapabilities({
       type: "boolean",
     },
   ],
+});
+
+describe("Antigravity legacy model selections", () => {
+  const models = [
+    {
+      slug: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      isCustom: false,
+      capabilities: createModelCapabilities({
+        optionDescriptors: [
+          {
+            id: "thought_level",
+            label: "Thinking Level",
+            type: "select",
+            currentValue: "high",
+            options: [
+              { id: "high", label: "High" },
+              { id: "medium", label: "Medium" },
+              { id: "extra-low", label: "Extra Low" },
+            ],
+          },
+        ],
+      }),
+    },
+  ] satisfies ReadonlyArray<ServerProviderModel>;
+
+  it("resolves a saved effort-suffixed ID into its family and option", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    });
+  });
+
+  it("folds the extra-low suffix into its model family", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-extra-low",
+        models,
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "extra-low" }],
+    });
+  });
+
+  it("preserves explicit effort options and explicit clearing", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+        options: [{ id: "thought_level", value: "medium" }],
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "medium" }],
+    });
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+        options: [{ id: "reasoning", value: "medium" }],
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "medium" }],
+    });
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon",
+        models,
+        options: [{ id: "thinking_level", value: "medium" }],
+      }),
+    ).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "medium" }],
+    });
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-high",
+        models,
+        options: [],
+        inferEffort: false,
+      }),
+    ).toEqual({ model: "gemini-4-neon", options: [] });
+  });
+
+  it("keeps a legacy model ID when its family no longer advertises that effort", () => {
+    expect(
+      resolveAntigravityEffortSelection({
+        model: "gemini-4-neon-xhigh",
+        models,
+      }),
+    ).toEqual({ model: "gemini-4-neon-xhigh", options: undefined });
+  });
 });
 
 describe("descriptor helpers", () => {

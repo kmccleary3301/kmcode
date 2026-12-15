@@ -56,6 +56,7 @@ import {
   draftModelPickMatchesThread,
   normalizeCustomModelSlug,
   normalizeModelSlug,
+  resolveAntigravityEffortSelection,
 } from "@t3tools/shared/model";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
@@ -1453,9 +1454,28 @@ export function deriveEffectiveComposerModelState(input: {
       : null,
   );
 
+  const modelOptions = draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null;
+  const modelForEffortResolution = draftPick?.model ?? baseModelCandidate ?? selectedModel;
+  const antigravitySelection =
+    input.selectedProvider === "antigravity" &&
+    selectedInstanceId &&
+    typeof modelForEffortResolution === "string"
+      ? resolveAntigravityEffortSelection({
+          model: modelForEffortResolution,
+          models:
+            input.providers.find((provider) => provider.instanceId === selectedInstanceId)
+              ?.models ?? [],
+          options: modelOptions?.[selectedInstanceId],
+        })
+      : null;
+  const resolvedModelOptions =
+    selectedInstanceId && antigravitySelection?.options !== undefined
+      ? { ...modelOptions, [selectedInstanceId]: antigravitySelection.options }
+      : modelOptions;
+
   return {
-    selectedModel,
-    modelOptions: draftOptions || storedOptions ? { ...storedOptions, ...draftOptions } : null,
+    selectedModel: antigravitySelection?.model ?? selectedModel,
+    modelOptions: resolvedModelOptions,
   };
 }
 

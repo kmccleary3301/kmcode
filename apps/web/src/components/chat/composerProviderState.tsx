@@ -12,10 +12,10 @@ import {
   getProviderOptionCurrentValue,
   getProviderOptionDescriptors,
   isClaudeUltrathinkPrompt,
+  resolveAntigravityEffortSelection,
   resolveSelectableModel,
   withImplicitFastModeDefault,
 } from "@t3tools/shared/model";
-
 import type { DraftId } from "../../composerDraftStore";
 import { getProviderModelCapabilities, keepsUnavailableModelOptions } from "../../providerModels";
 import {
@@ -59,6 +59,25 @@ type ComposerTraitsTarget = {
   includePlanAgent?: boolean | undefined;
 };
 
+export function resolveComposerModelSelection(input: {
+  provider: ProviderDriverKind;
+  model: string;
+  models: ReadonlyArray<ServerProviderModel>;
+  modelOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+}): {
+  model: string;
+  options: ReadonlyArray<ProviderOptionSelection> | undefined;
+} {
+  if (input.provider !== "antigravity") {
+    return { model: input.model, options: input.modelOptions ?? undefined };
+  }
+  return resolveAntigravityEffortSelection({
+    model: input.model,
+    models: input.models,
+    options: input.modelOptions,
+  });
+}
+
 export function getComposerPromptInjectionState(prompt: string): ComposerPromptInjectionState {
   return isClaudeUltrathinkPrompt(prompt) ? "ultrathink" : "none";
 }
@@ -86,9 +105,15 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
     promptInjectionState = "none",
     includePlanAgent,
   } = input;
-  if (keepsUnavailableModelOptions(provider, model)) {
-    if (resolveSelectableModel(provider, model, models) === null) {
-      const preservedOptions = modelOptions?.filter(
+  const resolvedSelection = resolveComposerModelSelection({
+    provider,
+    model,
+    models,
+    modelOptions,
+  });
+  if (keepsUnavailableModelOptions(provider, resolvedSelection.model)) {
+    if (resolveSelectableModel(provider, resolvedSelection.model, models) === null) {
+      const preservedOptions = resolvedSelection.options?.filter(
         (option) => includePlanAgent || option.id !== "agent" || option.value !== "plan",
       );
       return {
@@ -101,9 +126,9 @@ export function getComposerProviderState(input: ComposerProviderStateInput): Com
   }
   const { caps, selections } = resolveComposerOptionSelections(
     models,
-    model,
+    resolvedSelection.model,
     provider,
-    modelOptions,
+    resolvedSelection.options,
     includePlanAgent,
   );
   const descriptors = getProviderOptionDescriptors({ caps, selections });
@@ -152,17 +177,23 @@ export function getComposerReasoningStep(input: {
   modelOptions: ReadonlyArray<ProviderOptionSelection>;
 } | null {
   const { prompt, cursor } = input;
+  const resolvedSelection = resolveComposerModelSelection({
+    provider: input.provider,
+    model: input.model,
+    models: input.models,
+    modelOptions: input.modelOptions,
+  });
   const { selections } = resolveComposerOptionSelections(
     input.models,
-    input.model,
+    resolvedSelection.model,
     input.provider,
-    input.modelOptions,
+    resolvedSelection.options,
     input.includePlanAgent,
   );
   const step = getReasoningTraitStep({
     provider: input.provider,
     instanceId: input.instanceId,
-    model: input.model,
+    model: resolvedSelection.model,
     models: input.models,
     modelOptions: selections,
     reportedModelSelection: input.reportedModelSelection,
@@ -186,14 +217,25 @@ export function resolveComposerTraitsInput(
   input: ComposerTraitsTarget,
 ): TraitsSelectionInput | null {
   const { threadRef, draftId, ...rest } = input;
+  const resolvedSelection = resolveComposerModelSelection({
+    provider: input.provider,
+    model: input.model,
+    models: input.models,
+    modelOptions: input.modelOptions,
+  });
   const { selections } = resolveComposerOptionSelections(
     input.models,
-    input.model,
+    resolvedSelection.model,
     input.provider,
-    input.modelOptions,
+    resolvedSelection.options,
     input.includePlanAgent,
   );
   const persistence = threadRef ? { threadRef } : draftId ? { draftId } : null;
   if (!persistence) return null;
-  return { ...rest, ...persistence, modelOptions: selections };
+  return {
+    ...rest,
+    ...persistence,
+    model: resolvedSelection.model,
+    modelOptions: selections,
+  };
 }

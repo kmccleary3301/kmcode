@@ -21,6 +21,7 @@ import {
 import type { ProviderMaintenanceManagedAction } from "@t3tools/provider-core/server/maintenance";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { ANTIGRAVITY_THINKING_OPTION_ID, antigravityEffortVariantOf } from "@t3tools/shared/model";
 import {
   NodeRuntimeUnavailableError,
   nodeRuntimeUnavailableMessage,
@@ -77,9 +78,13 @@ import {
 } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import type { ServerProviderDraft } from "@t3tools/provider-core/server/snapshotProbe";
+import { removeOrphanedAntigravityCheckpoints } from "../acp/AntigravityCheckpointRepair.ts";
 import {
   removeAntigravitySessionFiles,
+  repairAllAntigravityConversationDbs,
+  repairAntigravitySessionDb,
   retireAntigravityRuntimeTempDirs,
+  trackLiveAntigravitySession,
 } from "../acp/AntigravitySessionFiles.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -483,6 +488,10 @@ export const AntigravityDriver: ProviderDriver<
       );
       yield* Effect.forkScoped(removeRetired);
     }
+    yield* repairAllAntigravityConversationDbs({ profileDirectory, instanceId }).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
     const continuationIdentity = defaultProviderContinuationIdentity({
       driverKind: DRIVER,
       instanceId,
@@ -575,8 +584,18 @@ export const AntigravityDriver: ProviderDriver<
           const snapshot = stampIdentity(
             // The manifest default can be a runtime 1.3 ID; it marks the listed model it belongs to.
             ModelCatalog.applyModelCatalog(draft, catalog, {
-              family: (slug) =>
-                listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug),
+              family: (slug) => {
+                const listedModel = draft.models.find((model) => model.slug === slug);
+                const hasNativeThinkingConfig =
+                  listedModel?.capabilities?.optionDescriptors?.some(
+                    (option) => option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+                  ) === true;
+                const variant = hasNativeThinkingConfig ? null : antigravityEffortVariantOf(slug);
+                return (
+                  variant?.family ??
+                  (listed.includes(slug) ? slug : (legacyAntigravityFamily(listed, slug) ?? slug))
+                );
+              },
             }),
           );
           // A discarded failed check keeps the ready draft, so keep the observation that produced
@@ -603,10 +622,18 @@ export const AntigravityDriver: ProviderDriver<
         }),
       );
 
+    const prepareSessionLoad = (sessionId: string) =>
+      removeOrphanedAntigravityCheckpoints(profileDirectory, sessionId).pipe(
+        Effect.andThen(repairAntigravitySessionDb({ profileDirectory, instanceId, sessionId })),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      resumeSessionId?: string,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -655,6 +682,7 @@ export const AntigravityDriver: ProviderDriver<
             : cause,
         ),
       );
+      if (resumeSessionId !== undefined) yield* prepareSessionLoad(resumeSessionId);
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
       const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
@@ -751,7 +779,12 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        runtimeInput.resumeSessionId,
       );
+      yield* Effect.acquireRelease(
+        trackLiveAntigravitySession(instanceId, runtimeInput.resumeSessionId),
+        (release) => release,
+      ).pipe(Effect.asVoid);
       const runtime = yield* makeAntigravityAcpRuntime({
         ...runtimeInput,
         authMethod: auth.authMethod,
@@ -759,6 +792,22 @@ export const AntigravityDriver: ProviderDriver<
         spawn,
         profileMcpNames,
       }).pipe(Effect.provideService(SecureRandom.SecureRandom, random));
+      const runtimeScope = yield* Effect.scope;
+      const loadInPlace =
+        (
+          load: AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"],
+        ): AcpSessionRuntime.AcpSessionRuntime["Service"]["resumeSession"] =>
+        (sessionId, options) =>
+          prepareSessionLoad(sessionId).pipe(
+            Effect.andThen(
+              Effect.acquireRelease(
+                trackLiveAntigravitySession(instanceId, sessionId),
+                (release) => release,
+              ),
+            ),
+            Effect.provideService(Scope.Scope, runtimeScope),
+            Effect.andThen(load(sessionId, options)),
+          );
       const startCompatible = Effect.fn("AntigravityDriver.startCompatible")(function* () {
         // A launcher can select a different runtime based on the thread's environment.
         const observeVersion = executable.version === null && threadEnvironment === undefined;
@@ -780,6 +829,8 @@ export const AntigravityDriver: ProviderDriver<
       });
       return {
         ...runtime,
+        resumeSession: loadInPlace(runtime.resumeSession),
+        loadSession: loadInPlace(runtime.loadSession),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -1166,11 +1217,39 @@ export const AntigravityDriver: ProviderDriver<
     // The alias requests the model the picker shows as the default. The manifest default covers a
     // snapshot that has no default yet.
     const defaultModel = Effect.all([provider.snapshot.getSnapshot, currentCatalog]).pipe(
-      Effect.map(
-        ([snapshot, catalog]) =>
-          snapshot.models.find((model) => model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL))
-            ?.slug ?? catalog?.defaultChatModel,
-      ),
+      Effect.map(([snapshot, catalog]) => {
+        const configuredDefault = catalog?.defaultChatModel;
+        const defaultEntry = snapshot.models.find((model) =>
+          model.aliases?.includes(ANTIGRAVITY_DEFAULT_MODEL),
+        );
+        const configuredDefaultIsNative =
+          configuredDefault !== undefined && provider.hasNativeThinkingConfig(configuredDefault);
+        const configuredVariant =
+          configuredDefault !== undefined && !configuredDefaultIsNative
+            ? antigravityEffortVariantOf(configuredDefault)
+            : null;
+        const effortDescriptor = defaultEntry?.capabilities?.optionDescriptors?.find(
+          (option) => option.type === "select" && option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+        );
+        const defaultEntryIsNative =
+          defaultEntry !== undefined && provider.hasNativeThinkingConfig(defaultEntry.slug);
+        let defaultEffort: string | undefined;
+        if (!defaultEntryIsNative) {
+          if (
+            configuredVariant !== null &&
+            configuredVariant.family === defaultEntry?.slug &&
+            effortDescriptor?.type === "select" &&
+            effortDescriptor.options.some((choice) => choice.id === configuredVariant.effort)
+          ) {
+            defaultEffort = configuredVariant.effort;
+          } else if (effortDescriptor?.type === "select") {
+            defaultEffort = effortDescriptor.currentValue;
+          }
+        }
+        if (defaultEntry === undefined) return configuredDefault;
+        if (defaultEntryIsNative) return defaultEntry.slug;
+        return defaultEffort ? `${defaultEntry.slug}-${defaultEffort}` : defaultEntry.slug;
+      }),
     );
     const orchestrationAdapter = yield* makeAntigravityAdapter({
       instanceId,

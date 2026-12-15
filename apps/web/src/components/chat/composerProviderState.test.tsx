@@ -6,7 +6,11 @@ import {
   type ProviderOptionSelection,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { getComposerProviderState, getComposerReasoningStep } from "./composerProviderState";
+import {
+  getComposerProviderState,
+  getComposerReasoningStep,
+  resolveComposerModelSelection,
+} from "./composerProviderState";
 
 const PROVIDER: ProviderDriverKind = ProviderDriverKind.make("codex");
 const MODEL = "test-model";
@@ -54,6 +58,50 @@ function selections(
 ): ReadonlyArray<ProviderOptionSelection> {
   return entries.map(([id, value]) => ({ id, value }));
 }
+
+describe("Antigravity model selection", () => {
+  const provider = ProviderDriverKind.make("antigravity");
+  const models: ReadonlyArray<ServerProviderModel> = [
+    {
+      slug: "gemini-4-neon",
+      name: "Gemini 4 Neon",
+      isCustom: false,
+      capabilities: {
+        optionDescriptors: [
+          selectDescriptor("thought_level", [
+            { id: "high", label: "High", isDefault: true },
+            { id: "medium", label: "Medium" },
+          ]),
+        ],
+      },
+    },
+  ];
+
+  it("folds a persisted effort-suffixed ID into its family and option", () => {
+    const resolved = resolveComposerModelSelection({
+      provider,
+      model: "gemini-4-neon-high",
+      models,
+      modelOptions: undefined,
+    });
+
+    expect(resolved).toEqual({
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    });
+    expect(
+      getComposerProviderState({
+        provider,
+        model: "gemini-4-neon-high",
+        models,
+        modelOptions: undefined,
+      }),
+    ).toMatchObject({
+      promptEffort: "high",
+      modelOptionsForDispatch: [{ id: "thought_level", value: "high" }],
+    });
+  });
+});
 
 describe("getComposerProviderState", () => {
   it("uses descriptor defaults for display without dispatching them as overrides", () => {

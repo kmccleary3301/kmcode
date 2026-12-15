@@ -131,7 +131,7 @@ import { Empty, EmptyHeader, EmptyTitle, EmptyDescription, EmptyMedia } from "..
 import { Skeleton } from "../ui/skeleton";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
-import { createModelSelection } from "@t3tools/shared/model";
+import { createModelSelection, resolveAntigravityEffortSelection } from "@t3tools/shared/model";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import {
@@ -1702,11 +1702,32 @@ function ScheduledTaskEditorForm({
 
   const firstInstance = instanceEntries[0];
   const draftSelection = draft.modelSelection;
-  const activeSelection =
+  const requestedActiveSelection =
     draftSelection &&
     instanceEntries.some((entry) => entry.instanceId === draftSelection.instanceId && entry.enabled)
       ? draftSelection
       : scheduledTaskDefaultModel(settings, selectedProject ?? null, instanceEntries);
+  const activeSelectionEntry = requestedActiveSelection
+    ? instanceEntries.find((entry) => entry.instanceId === requestedActiveSelection.instanceId)
+    : undefined;
+  const antigravitySelection =
+    activeSelectionEntry?.driverKind === "antigravity" && requestedActiveSelection
+      ? resolveAntigravityEffortSelection({
+          model: requestedActiveSelection.model,
+          models: activeSelectionEntry.models,
+          options: requestedActiveSelection.options,
+        })
+      : null;
+  const activeSelection =
+    requestedActiveSelection && antigravitySelection
+      ? {
+          ...requestedActiveSelection,
+          model: antigravitySelection.model,
+          ...(antigravitySelection.options !== undefined
+            ? { options: antigravitySelection.options }
+            : {}),
+        }
+      : requestedActiveSelection;
   const activeInstanceId =
     activeSelection?.instanceId ?? firstInstance?.instanceId ?? ("" as ProviderInstanceId);
   const activeModel = activeSelection?.model ?? "";
@@ -1715,9 +1736,30 @@ function ScheduledTaskEditorForm({
     draft.threadId ? (draft.threadId as ThreadId) : null,
   );
   // Bound runs use the thread's current model, so the locked picker shows that one.
-  const shownSelection = draft.threadId
+  const requestedShownSelection = draft.threadId
     ? (boundThread?.modelSelection ?? null)
-    : { instanceId: activeInstanceId, model: activeModel };
+    : activeSelection;
+  const shownSelectionEntry = requestedShownSelection
+    ? instanceEntries.find((entry) => entry.instanceId === requestedShownSelection.instanceId)
+    : undefined;
+  const antigravityShownSelection =
+    shownSelectionEntry?.driverKind === "antigravity" && requestedShownSelection
+      ? resolveAntigravityEffortSelection({
+          model: requestedShownSelection.model,
+          models: shownSelectionEntry.models,
+          options: requestedShownSelection.options,
+        })
+      : null;
+  const shownSelection =
+    requestedShownSelection && antigravityShownSelection
+      ? {
+          ...requestedShownSelection,
+          model: antigravityShownSelection.model,
+          ...(antigravityShownSelection.options !== undefined
+            ? { options: antigravityShownSelection.options }
+            : {}),
+        }
+      : requestedShownSelection;
   const shownInstanceId = shownSelection?.instanceId ?? activeInstanceId;
   const shownModel = shownSelection?.model ?? "";
   const activeEntry = instanceEntries.find((entry) => entry.instanceId === activeInstanceId);

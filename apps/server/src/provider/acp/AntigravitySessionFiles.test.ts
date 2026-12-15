@@ -9,8 +9,13 @@ import * as Path from "effect/Path";
 
 import {
   removeAntigravitySessionFiles,
+  repairAllAntigravityConversationDbs,
+  repairAntigravitySessionDb,
   retireAntigravityRuntimeTempDirs,
+  trackLiveAntigravitySession,
 } from "./AntigravitySessionFiles.ts";
+
+import { removeOrphanedAntigravityCheckpoints } from "./AntigravityCheckpointRepair.ts";
 
 const SESSION_ID = "047c62f6-607b-44db-bfbe-f83b67e9e8b1";
 
@@ -185,6 +190,117 @@ it.layer(NodeServices.layer)("retireAntigravityRuntimeTempDirs", (it) => {
 
       yield* removeRetired;
       expect((yield* fs.readDirectory(parent)).toSorted()).toEqual(["other-instance"]);
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("AntigravitySessionFiles repair", (it) => {
+  it.effect("repairs a conversation before resume while a new-session runtime is live", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-resume-repair-",
+      });
+      const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversationsDir, { recursive: true });
+
+      const instanceId = "antigravity-resume-repair-test";
+      const sessionId = "6a1f0c5e-3b0d-4c4e-9a59-2f3c8d7e9b10";
+      const dbPath = path.join(conversationsDir, `${sessionId}.db`);
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(`
+          CREATE TABLE steps (
+            idx INTEGER PRIMARY KEY,
+            step_type INTEGER NOT NULL DEFAULT 0,
+            status INTEGER NOT NULL DEFAULT 0,
+            task_details BLOB,
+            step_payload BLOB,
+            step_format INTEGER NOT NULL DEFAULT 0
+          );
+        `);
+        db.prepare(
+          "INSERT INTO steps (idx, step_type, status, step_payload) VALUES (?, ?, ?, ?)",
+        ).run(7, 21, 2, Buffer.from([0x08, 0x15, 0x20, 0x02]));
+      } finally {
+        db.close();
+      }
+
+      const releaseNewSession = yield* trackLiveAntigravitySession(instanceId, undefined);
+      try {
+        const swept = yield* repairAllAntigravityConversationDbs({ profileDirectory, instanceId });
+        expect(swept).toBe(0);
+        const repaired = yield* repairAntigravitySessionDb({
+          profileDirectory,
+          instanceId,
+          sessionId,
+        });
+        expect(repaired).toBe(1);
+      } finally {
+        yield* releaseNewSession;
+      }
+
+      const repairedDb = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const row = repairedDb
+          .prepare("SELECT status, step_payload FROM steps WHERE idx = ?")
+          .get(7);
+        expect(row?.status).toBe(6);
+        expect(row?.step_payload).toEqual(new Uint8Array([0x08, 0x15, 0x20, 0x06]));
+      } finally {
+        repairedDb.close();
+      }
+    }),
+  );
+});
+
+it.layer(NodeServices.layer)("AntigravityCheckpointRepair", (it) => {
+  it.effect("removes only orphaned checkpoint steps from the selected conversation", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fs.makeTempDirectoryScoped({
+        prefix: "t3-antigravity-checkpoint-repair-",
+      });
+      const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+      yield* fs.makeDirectory(conversationsDir, { recursive: true });
+      const sessionId = "8a4a622a-395e-499e-a4e7-c81e5387ab58";
+      const dbPath = path.join(conversationsDir, `${sessionId}.db`);
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(
+          "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER NOT NULL, status INTEGER NOT NULL, step_payload BLOB)",
+        );
+        const insert = db.prepare("INSERT INTO steps VALUES (?, ?, ?, x'00')");
+        const steps: ReadonlyArray<readonly [number, number, number]> = [
+          [10, 23, 6],
+          [11, 23, 3],
+          [12, 21, 2],
+          [13, 23, 2],
+        ];
+        for (const [idx, stepType, status] of steps) insert.run(idx, stepType, status);
+      } finally {
+        db.close();
+      }
+
+      expect(yield* removeOrphanedAntigravityCheckpoints(profileDirectory, sessionId)).toBe(1);
+      expect(yield* removeOrphanedAntigravityCheckpoints(profileDirectory, sessionId)).toBe(0);
+
+      const repairedDb = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+      try {
+        const rows = repairedDb
+          .prepare("SELECT idx, step_type, status FROM steps ORDER BY idx")
+          .all()
+          .map((row) => [Number(row.idx), Number(row.step_type), Number(row.status)]);
+        expect(rows).toEqual([
+          [10, 23, 6],
+          [11, 23, 3],
+          [12, 21, 2],
+        ]);
+      } finally {
+        repairedDb.close();
+      }
     }),
   );
 });

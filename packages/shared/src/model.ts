@@ -7,6 +7,7 @@ import {
   ProviderInstanceId,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
+  type ServerProviderModel,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -427,6 +428,79 @@ export function normalizeCustomModelSlug(model: string | null | undefined): stri
   }
 
   return model.trim() || null;
+}
+
+export const ANTIGRAVITY_THINKING_OPTION_ID = "thought_level";
+
+const ANTIGRAVITY_EFFORT_LEVELS: Readonly<Record<string, true>> = {
+  "extra-low": true,
+  high: true,
+  low: true,
+  medium: true,
+  xhigh: true,
+};
+
+export function antigravityEffortVariantOf(
+  model: string,
+): { readonly family: string; readonly effort: string } | null {
+  const extraLowSuffix = "-extra-low";
+  if (model.endsWith(extraLowSuffix)) {
+    const family = model.slice(0, -extraLowSuffix.length);
+    return family ? { family, effort: "extra-low" } : null;
+  }
+  const separator = model.lastIndexOf("-");
+  if (separator < 1) return null;
+  const effort = model.slice(separator + 1);
+  if (!Object.hasOwn(ANTIGRAVITY_EFFORT_LEVELS, effort)) return null;
+  return { family: model.slice(0, separator), effort };
+}
+
+export function resolveAntigravityEffortSelection(input: {
+  readonly model: string;
+  readonly models: ReadonlyArray<ServerProviderModel>;
+  readonly options?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+  readonly inferEffort?: boolean;
+}): {
+  readonly model: string;
+  readonly options: ReadonlyArray<ProviderOptionSelection> | undefined;
+} {
+  const variant = antigravityEffortVariantOf(input.model);
+  const family = variant?.family ?? input.model;
+  const descriptor = input.models
+    .find((model) => model.slug === family)
+    ?.capabilities?.optionDescriptors?.find(
+      (option): option is Extract<ProviderOptionDescriptor, { type: "select" }> =>
+        option.type === "select" && option.id === ANTIGRAVITY_THINKING_OPTION_ID,
+    );
+  if (!variant) {
+    const options =
+      input.options?.map((option) =>
+        option.id === "reasoning" || option.id === "thinking_level"
+          ? { ...option, id: ANTIGRAVITY_THINKING_OPTION_ID }
+          : option,
+      ) ?? undefined;
+    return { model: input.model, options };
+  }
+  if (
+    descriptor === undefined ||
+    !descriptor.options.some((choice) => choice.id === variant.effort)
+  ) {
+    return { model: input.model, options: input.options ?? undefined };
+  }
+
+  const options =
+    input.options?.map((option) =>
+      option.id === "reasoning" || option.id === "thinking_level"
+        ? { ...option, id: ANTIGRAVITY_THINKING_OPTION_ID }
+        : option,
+    ) ?? undefined;
+  if (input.inferEffort === false || options?.some((option) => option.id === descriptor.id)) {
+    return { model: family, options };
+  }
+  return {
+    model: family,
+    options: [...(options ?? []), { id: ANTIGRAVITY_THINKING_OPTION_ID, value: variant.effort }],
+  };
 }
 
 export interface CustomModelDefinition {

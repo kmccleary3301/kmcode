@@ -10,7 +10,11 @@ import {
   type ServerProviderSlashCommand,
   type ServerProviderUsageLimits,
 } from "@t3tools/contracts";
-import { createModelCapabilities } from "@t3tools/shared/model";
+import {
+  ANTIGRAVITY_THINKING_OPTION_ID,
+  antigravityEffortVariantOf,
+  createModelCapabilities,
+} from "@t3tools/shared/model";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -83,12 +87,41 @@ type ThinkingConfig = Omit<RawThinkingConfig, "currentValue"> & {
 /** Thinking options each model reported when selected; `null` means it has none. */
 export type AntigravityThinkingLevels = ReadonlyMap<string, ThinkingConfig | null>;
 
+function hasNativeThinkingConfig(
+  modelId: string,
+  currentModelId: string | undefined,
+  currentThinking: ThinkingConfig | null | undefined,
+  thinkingLevels: AntigravityThinkingLevels,
+): boolean {
+  const learned = thinkingLevels.get(modelId);
+  return (
+    (modelId === currentModelId && currentThinking !== undefined && currentThinking !== null) ||
+    (learned !== undefined && learned !== null)
+  );
+}
+
+function effortVariantOf(
+  modelId: string,
+  currentModelId: string | undefined,
+  currentThinking: ThinkingConfig | null | undefined,
+  thinkingLevels: AntigravityThinkingLevels,
+) {
+  return hasNativeThinkingConfig(modelId, currentModelId, currentThinking, thinkingLevels)
+    ? null
+    : antigravityEffortVariantOf(modelId);
+}
+
 function thinkingCapabilities(config: ThinkingConfig | null | undefined) {
   const descriptor = config
     ? acpProviderOptionDescriptors({ configOptions: [config], modeState: undefined })[0]
     : undefined;
   if (descriptor?.type !== "select") return EMPTY_MODEL_CAPABILITIES;
-  return createModelCapabilities({ optionDescriptors: [descriptor] });
+  const thinkingDescriptor = { ...descriptor, id: ANTIGRAVITY_THINKING_OPTION_ID };
+  if (config?.currentValue === undefined) {
+    const { currentValue: _placeholder, ...withoutDefault } = thinkingDescriptor;
+    return createModelCapabilities({ optionDescriptors: [withoutDefault] });
+  }
+  return createModelCapabilities({ optionDescriptors: [thinkingDescriptor] });
 }
 
 function selectOptionValues(config: ThinkingConfig): ReadonlyArray<string> {
@@ -119,6 +152,26 @@ function sessionModelSlug(setup: SessionSetupResult): string | undefined {
   return config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
 }
 
+function antigravityModelFamilyName(name: string, effort: string): string {
+  const trimmed = name.trim();
+  const suffix = trimmed.match(/\s+\(([^()]+)\)$/);
+  const effortSuffix = suffix?.[1]?.trim().toLowerCase().replaceAll(" ", "-");
+  return suffix?.index !== undefined && effortSuffix === effort
+    ? trimmed.slice(0, suffix.index).trim()
+    : trimmed;
+}
+
+function antigravityEffortLabel(name: string, effort: string): string {
+  const suffix = name.trim().match(/\(([^()]+)\)$/);
+  if (suffix?.[1]?.trim().toLowerCase().replaceAll(" ", "-") === effort) {
+    return suffix[1].trim();
+  }
+  if (effort === "xhigh") return "XHigh";
+  if (effort === "extra-low") return "Extra Low";
+  return `${effort.charAt(0).toUpperCase()}${effort.slice(1)}`;
+}
+
+/** Runtime 1.3 encoded thinking levels in the model ID; expose one row per family. */
 export function buildAntigravityModelsFromSession(
   setup: SessionSetupResult,
   thinkingLevels: AntigravityThinkingLevels = new Map(),
@@ -133,6 +186,7 @@ export function buildAntigravityModelsFromSession(
   );
   const currentValue =
     config?.type === "select" ? config.currentValue : setup.models?.currentModelId;
+  const currentThinking = antigravityThinkingConfig(setup.configOptions);
   const entries =
     config?.type === "select"
       ? config.options.flatMap((entry) => ("value" in entry ? [entry] : entry.options))
@@ -143,42 +197,119 @@ export function buildAntigravityModelsFromSession(
           })) ?? [])
         : [];
   const authoritative = options?.authoritative ?? true;
-  const defaultModel =
-    options?.defaultModel !== undefined
-      ? entries.some((entry) => entry.value === options.defaultModel)
-        ? options.defaultModel
-        : currentValue
-      : authoritative
+  const groups: Array<{
+    readonly slug: string;
+    readonly name: string;
+    readonly entries: Array<(typeof entries)[number]>;
+  }> = [];
+  const groupsBySlug = new Map<string, (typeof groups)[number]>();
+  const seenEntries = new Set<string>();
+  for (const entry of entries) {
+    if (!entry.value.trim() || seenEntries.has(entry.value)) continue;
+    seenEntries.add(entry.value);
+    const variant = effortVariantOf(entry.value, currentValue, currentThinking, thinkingLevels);
+    const slug = variant?.family ?? entry.value;
+    let group = groupsBySlug.get(slug);
+    if (!group) {
+      const baseName = entry.name.trim() ? entry.name : entry.value;
+      group = {
+        slug,
+        name: variant ? antigravityModelFamilyName(baseName, variant.effort) : baseName,
+        entries: [],
+      };
+      groupsBySlug.set(slug, group);
+      groups.push(group);
+    }
+    group.entries.push(entry);
+  }
+
+  const requestedDefault = options?.defaultModel;
+  const defaultCandidate =
+    requestedDefault === undefined
+      ? authoritative
         ? currentValue
-        : undefined;
-  const currentThinking = antigravityThinkingConfig(setup.configOptions);
-  const seen = new Set<string>();
-  // The agent can list two IDs under one name; label the later ones so the picker tells them apart.
+        : undefined
+      : entries.some((entry) => entry.value === requestedDefault) ||
+          groupsBySlug.has(requestedDefault)
+        ? requestedDefault
+        : currentValue;
+  const defaultFamily = defaultCandidate
+    ? (effortVariantOf(defaultCandidate, currentValue, currentThinking, thinkingLevels)?.family ??
+      defaultCandidate)
+    : undefined;
+  const defaultEffort = defaultCandidate
+    ? effortVariantOf(defaultCandidate, currentValue, currentThinking, thinkingLevels)?.effort
+    : undefined;
+  const currentModelFamily = currentValue
+    ? (effortVariantOf(currentValue, currentValue, currentThinking, thinkingLevels)?.family ??
+      currentValue)
+    : undefined;
   const names = new Set<string>();
-  return entries.flatMap((entry): ServerProviderModel[] => {
-    if (!entry.value.trim() || seen.has(entry.value)) return [];
-    seen.add(entry.value);
-    const baseName = entry.name.trim() ? entry.name : entry.value;
-    const name = names.has(baseName) ? `${baseName} (${entry.value})` : baseName;
-    names.add(baseName);
+
+  return groups.map((group): ServerProviderModel => {
+    const variants = group.entries.flatMap((entry) => {
+      const variant = effortVariantOf(entry.value, currentValue, currentThinking, thinkingLevels);
+      return variant ? [{ entry, effort: variant.effort }] : [];
+    });
     const observed =
-      authoritative && entry.value === currentValue
+      authoritative && group.slug === currentModelFamily
         ? (currentThinking ?? null)
-        : thinkingLevels.get(entry.value);
-    return [
-      {
-        slug: entry.value,
-        name,
-        isCustom: false,
-        ...(options?.supportsAudioInput ? { supportsAudioInput: true } : {}),
-        ...(entry.value === defaultModel
-          ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
-          : {}),
-        // Levels differ per model. The registry keeps cached levels for a model reported without
-        // any, and a cached default for one learned from a live session.
-        capabilities: thinkingCapabilities(observed),
-      },
+        : thinkingLevels.get(group.slug);
+    const learnedConfigs = [
+      ...(observed ? [observed] : []),
+      ...group.entries.flatMap((entry) => {
+        const learned = thinkingLevels.get(entry.value);
+        return learned ? [learned] : [];
+      }),
     ];
+    const seenEfforts = new Set<string>();
+    const choices: Array<{ id: string; label: string }> = [];
+    for (const learned of learnedConfigs) {
+      for (const option of learned.options) {
+        const options = "value" in option ? [option] : option.options;
+        for (const choice of options) {
+          if (seenEfforts.has(choice.value)) continue;
+          seenEfforts.add(choice.value);
+          choices.push({ id: choice.value, label: choice.name });
+        }
+      }
+    }
+    for (const { entry, effort } of variants) {
+      if (seenEfforts.has(effort)) continue;
+      seenEfforts.add(effort);
+      choices.push({ id: effort, label: antigravityEffortLabel(entry.name, effort) });
+    }
+    const selectedEffort =
+      defaultFamily === group.slug && defaultEffort && seenEfforts.has(defaultEffort)
+        ? defaultEffort
+        : choices[0]?.id;
+    const effortCapabilities =
+      variants.length > 0
+        ? createModelCapabilities({
+            optionDescriptors: [
+              {
+                id: ANTIGRAVITY_THINKING_OPTION_ID,
+                label: "Thinking Level",
+                type: "select",
+                ...(selectedEffort ? { currentValue: selectedEffort } : {}),
+                options: choices,
+              },
+            ],
+          })
+        : undefined;
+    const baseName = group.name.trim() ? group.name : group.slug;
+    const name = names.has(baseName) ? `${baseName} (${group.slug})` : baseName;
+    names.add(baseName);
+    return {
+      slug: group.slug,
+      name,
+      isCustom: false,
+      ...(options?.supportsAudioInput ? { supportsAudioInput: true } : {}),
+      ...(group.slug === defaultFamily
+        ? { isDefault: true, aliases: [ANTIGRAVITY_DEFAULT_MODEL] }
+        : {}),
+      capabilities: effortCapabilities ?? thinkingCapabilities(observed),
+    };
   });
 }
 
@@ -864,6 +995,8 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     } satisfies ManagedServerProvider,
     onSessionStarted,
     onConfigOptionsUpdated,
+    hasNativeThinkingConfig: (modelId: string) =>
+      hasNativeThinkingConfig(modelId, undefined, undefined, thinkingLevels),
     onAvailableCommands,
     // The new sign-in may be another account. Clear and republish its limits so a failed read
     // cannot fall back to them; the session start then reads the new account's limits.

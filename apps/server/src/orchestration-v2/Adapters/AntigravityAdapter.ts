@@ -352,6 +352,7 @@ export function makeAntigravityAcpAdapterFlavor(
         model:
           modelSelection.model === ANTIGRAVITY_DEFAULT_MODEL ? undefined : modelSelection.model,
         defaultModel,
+        options: modelSelection.options,
         mapError: (cause) => cause,
       });
     }),

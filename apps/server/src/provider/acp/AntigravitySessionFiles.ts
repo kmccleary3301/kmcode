@@ -198,3 +198,263 @@ export const retireAntigravityRuntimeTempDirs = Effect.fn("retireAntigravityRunt
   },
   Effect.catch(() => warnRuntimeTempLeftovers.pipe(Effect.as(Effect.void))),
 );
+
+const CORTEX_STEP_STATUS_PENDING = 1;
+const CORTEX_STEP_STATUS_RUNNING = 2;
+const CORTEX_STEP_STATUS_CANCELED = 6;
+const CORTEX_STEP_STATUS_GENERATING = 8;
+const CORTEX_STEP_STATUS_WAITING = 9;
+const CORTEX_STEP_STATUS_QUEUED = 11;
+const ORPHANED_STEP_STATUS_SQL = `${CORTEX_STEP_STATUS_PENDING}, ${CORTEX_STEP_STATUS_RUNNING}, ${CORTEX_STEP_STATUS_GENERATING}, ${CORTEX_STEP_STATUS_WAITING}, ${CORTEX_STEP_STATUS_QUEUED}`;
+const CORTEX_STEP_STATUS_FIELD_NUMBER = 4;
+const CORTEX_STEP_STATUS_TAG_BYTE = (CORTEX_STEP_STATUS_FIELD_NUMBER << 3) | 0;
+const RAW_PROTOBUF_STEP_FORMAT = 0;
+const liveSessionsByInstance = new Map<string, Map<string | undefined, number>>();
+
+export const trackLiveAntigravitySession = (instanceId: string, sessionId: string | undefined) =>
+  Effect.sync(() => {
+    const sessions =
+      liveSessionsByInstance.get(instanceId) ?? new Map<string | undefined, number>();
+    sessions.set(sessionId, (sessions.get(sessionId) ?? 0) + 1);
+    liveSessionsByInstance.set(instanceId, sessions);
+    return Effect.sync(() => {
+      const currentSessions = liveSessionsByInstance.get(instanceId);
+      const count = currentSessions?.get(sessionId);
+      if (currentSessions === undefined || count === undefined) return;
+      if (count > 1) {
+        currentSessions.set(sessionId, count - 1);
+      } else {
+        currentSessions.delete(sessionId);
+      }
+      if (currentSessions.size === 0) liveSessionsByInstance.delete(instanceId);
+    });
+  });
+
+function hasSessionLease(instanceId: string, sessionId: string): boolean {
+  return liveSessionsByInstance.get(instanceId)?.has(sessionId) === true;
+}
+
+function hasNewSessionLease(instanceId: string): boolean {
+  return liveSessionsByInstance.get(instanceId)?.has(undefined) === true;
+}
+
+interface OrphanedStepRow {
+  readonly idx: number;
+  readonly step_format: number;
+  readonly step_payload: Uint8Array | null;
+}
+
+function readOrphanedStepRows(
+  rows: ReadonlyArray<Record<string, unknown>>,
+): ReadonlyArray<OrphanedStepRow> {
+  return rows.flatMap((row) => {
+    const { idx, step_format: stepFormat, step_payload: stepPayload } = row;
+    if (
+      typeof idx !== "number" ||
+      !Number.isSafeInteger(idx) ||
+      typeof stepFormat !== "number" ||
+      !Number.isSafeInteger(stepFormat) ||
+      (stepPayload !== null && !(stepPayload instanceof Uint8Array))
+    ) {
+      return [];
+    }
+    return [{ idx, step_format: stepFormat, step_payload: stepPayload }];
+  });
+}
+
+function readVarint(
+  bytes: Uint8Array,
+  offset: number,
+): { readonly value: number; readonly nextOffset: number } | null {
+  let value = 0n;
+  let position = offset;
+  for (let shift = 0n; shift < 70n; shift += 7n) {
+    const byte = bytes[position++];
+    if (byte === undefined || (shift === 63n && byte > 1)) return null;
+    value |= BigInt(byte & 0x7f) << shift;
+    if ((byte & 0x80) === 0) {
+      if (value > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+      return { value: Number(value), nextOffset: position };
+    }
+  }
+  return null;
+}
+
+export function patchCortexStepPayloadStatus(
+  payload: Uint8Array,
+  nextStatus: number,
+): Uint8Array | null {
+  if (!Number.isInteger(nextStatus) || nextStatus <= 0 || nextStatus >= 128) return null;
+  const replacement = new Uint8Array([CORTEX_STEP_STATUS_TAG_BYTE, nextStatus]);
+  const chunks: Array<Uint8Array> = [];
+  let offset = 0;
+  let replaced = false;
+
+  while (offset < payload.length) {
+    const fieldStart = offset;
+    const tag = readVarint(payload, offset);
+    if (tag === null) return null;
+    offset = tag.nextOffset;
+    const fieldNumber = Math.floor(tag.value / 8);
+    const wireType = tag.value % 8;
+    if (fieldNumber <= 0) return null;
+
+    if (wireType === 0) {
+      const value = readVarint(payload, offset);
+      if (value === null) return null;
+      offset = value.nextOffset;
+      if (fieldNumber === CORTEX_STEP_STATUS_FIELD_NUMBER) {
+        chunks.push(replacement);
+        replaced = true;
+      } else {
+        chunks.push(payload.subarray(fieldStart, offset));
+      }
+    } else if (wireType === 1) {
+      if (payload.length - offset < 8) return null;
+      offset += 8;
+      chunks.push(payload.subarray(fieldStart, offset));
+    } else if (wireType === 2) {
+      const length = readVarint(payload, offset);
+      if (length === null || length.value > payload.length - length.nextOffset) return null;
+      offset = length.nextOffset + length.value;
+      chunks.push(payload.subarray(fieldStart, offset));
+    } else if (wireType === 5) {
+      if (payload.length - offset < 4) return null;
+      offset += 4;
+      chunks.push(payload.subarray(fieldStart, offset));
+    } else {
+      return null;
+    }
+  }
+
+  if (!replaced) chunks.push(replacement);
+  return Buffer.concat(chunks);
+}
+
+function repairAntigravityConversationDbFile(dbPath: string): number {
+  const db = new NodeSqlite.DatabaseSync(dbPath);
+  try {
+    db.exec("PRAGMA busy_timeout = 2000;");
+    const hasStepsTable = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'steps'")
+      .get();
+    if (hasStepsTable === undefined) return 0;
+    const selectOrphans = db.prepare(
+      `SELECT idx, step_format, step_payload FROM steps WHERE status IN (${ORPHANED_STEP_STATUS_SQL})`,
+    );
+    if (readOrphanedStepRows(selectOrphans.all()).length === 0) return 0;
+
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const rows = readOrphanedStepRows(selectOrphans.all());
+      if (rows.length === 0) {
+        db.exec("COMMIT;");
+        return 0;
+      }
+      const updateWithPayload = db.prepare(
+        `UPDATE steps SET status = ?, step_payload = ? WHERE idx = ? AND status IN (${ORPHANED_STEP_STATUS_SQL})`,
+      );
+      const updateStatusOnly = db.prepare(
+        `UPDATE steps SET status = ? WHERE idx = ? AND status IN (${ORPHANED_STEP_STATUS_SQL})`,
+      );
+      let repaired = 0;
+      for (const row of rows) {
+        const patchedPayload =
+          row.step_format === RAW_PROTOBUF_STEP_FORMAT &&
+          row.step_payload instanceof Uint8Array &&
+          row.step_payload.byteLength > 0
+            ? patchCortexStepPayloadStatus(row.step_payload, CORTEX_STEP_STATUS_CANCELED)
+            : null;
+        const result =
+          patchedPayload !== null
+            ? updateWithPayload.run(CORTEX_STEP_STATUS_CANCELED, patchedPayload, row.idx)
+            : updateStatusOnly.run(CORTEX_STEP_STATUS_CANCELED, row.idx);
+        repaired += Number(result.changes);
+      }
+      db.exec("COMMIT;");
+      return repaired;
+    } catch (error) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // Preserve the original SQLite failure if rollback also fails.
+      }
+      throw error;
+    }
+  } finally {
+    db.close();
+  }
+}
+
+class AntigravitySessionDatabaseRepairError extends Schema.TaggedError<AntigravitySessionDatabaseRepairError>()(
+  "AntigravitySessionDatabaseRepairError",
+  { cause: Schema.Defect() },
+) {
+  override get message(): string {
+    return "Could not repair Antigravity conversation database.";
+  }
+}
+
+export const repairAntigravitySessionDb = Effect.fn("repairAntigravitySessionDb")(
+  function* (input: {
+    readonly profileDirectory: string;
+    readonly instanceId: string;
+    readonly sessionId: string | undefined;
+  }) {
+    if (input.sessionId === undefined || !isNativeSessionId(input.sessionId)) return 0;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const dbPath = path.join(
+      input.profileDirectory,
+      "antigravity-acp",
+      "conversations",
+      `${input.sessionId}.db`,
+    );
+    if (!(yield* fs.exists(dbPath))) return 0;
+    if (hasSessionLease(input.instanceId, input.sessionId)) return 0;
+    const repaired = yield* Effect.try({
+      try: () => repairAntigravityConversationDbFile(dbPath),
+      catch: (cause) => new AntigravitySessionDatabaseRepairError({ cause }),
+    });
+    if (repaired > 0) {
+      yield* Effect.logInfo("Repaired orphaned in-flight Antigravity conversation steps.", {
+        sessionId: input.sessionId,
+        repaired,
+      });
+    }
+    return repaired;
+  },
+  Effect.catch((error) =>
+    Effect.logWarning("Could not repair Antigravity session database.", { error }).pipe(
+      Effect.as(0),
+    ),
+  ),
+);
+
+export const repairAllAntigravityConversationDbs = Effect.fn("repairAllAntigravityConversationDbs")(
+  function* (input: { readonly profileDirectory: string; readonly instanceId: string }) {
+    const { profileDirectory, instanceId } = input;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const conversationsDir = path.join(profileDirectory, "antigravity-acp", "conversations");
+    if (!(yield* fs.exists(conversationsDir))) return 0;
+    const entries = yield* fs.readDirectory(conversationsDir);
+    let totalRepaired = 0;
+    for (const entry of entries) {
+      if (!entry.endsWith(".db")) continue;
+      const sessionId = entry.slice(0, -".db".length);
+      if (!isNativeSessionId(sessionId) || hasNewSessionLease(instanceId)) continue;
+      totalRepaired += yield* repairAntigravitySessionDb({
+        profileDirectory,
+        instanceId,
+        sessionId,
+      });
+    }
+    return totalRepaired;
+  },
+  Effect.catch((error) =>
+    Effect.logWarning("Could not sweep Antigravity conversation databases.", { error }).pipe(
+      Effect.as(0),
+    ),
+  ),
+);

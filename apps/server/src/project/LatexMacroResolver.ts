@@ -132,14 +132,11 @@ interface DiscoveredTexFile {
 }
 
 /**
- * Resolves KaTeX-compatible LaTeX macros from the user's local `texmf` packages
- * (such as `math.sty`) and `.tex`/`.sty` preambles in `cwd`.
+ * Extracts KaTeX-compatible macros; TeX-only primitives and optional defaults are skipped.
+ * `\notiff` is supported despite using `\ooalign`.
  */
-export function resolveProjectLatexMacros(
-  cwd?: string,
-  options?: ResolveLatexMacrosOptions,
-): Effect.Effect<Readonly<Record<string, string>>, never, FileSystem.FileSystem | Path.Path> {
-  return Effect.gen(function* () {
+export const resolveProjectLatexMacros = Effect.fn("LatexMacroResolver.resolveProjectLatexMacros")(
+  function* (cwd?: string, options?: ResolveLatexMacrosOptions) {
     const fileSystem = yield* FileSystem.FileSystem;
     const pathService = yield* Path.Path;
 
@@ -155,14 +152,15 @@ export function resolveProjectLatexMacros(
     }
 
     const permissionDeniedPaths = new Set<string>();
-    const recordPermissionDenied = (targetPath: string, operation: string) =>
-      Effect.gen(function* () {
+    const recordPermissionDenied = Effect.fn("LatexMacroResolver.recordPermissionDenied")(
+      function* (targetPath: string, operation: string) {
         if (permissionDeniedPaths.has(targetPath)) return;
         permissionDeniedPaths.add(targetPath);
         yield* Effect.logWarning(
           `LatexMacroResolver: permission denied during ${operation} for "${targetPath}" (macOS TCC / filesystem permissions may be blocking access).`,
         );
-      });
+      },
+    );
 
     const safeRealPath = (targetPath: string) =>
       fileSystem
@@ -201,78 +199,82 @@ export function resolveProjectLatexMacros(
           ),
         );
 
-    const readPreambleHead = (filePath: string) =>
-      Effect.gen(function* () {
-        const info = yield* safeStat(filePath);
-        if (info === null || info.type !== "File" || Number(info.size) > MAX_TEX_FILE_BYTES) {
-          return null;
-        }
-        const content = yield* fileSystem
-          .readFileString(filePath)
-          .pipe(
-            Effect.catch((error) =>
-              isPermissionDeniedError(error)
-                ? recordPermissionDenied(filePath, "readFile").pipe(Effect.as<string | null>(null))
-                : Effect.succeed<string | null>(null),
-            ),
-          );
-        return content === null ? null : content.slice(0, MAX_PREAMBLE_CHARS);
-      });
+    const readPreambleHead = Effect.fn("LatexMacroResolver.readPreambleHead")(function* (
+      filePath: string,
+    ) {
+      const info = yield* safeStat(filePath);
+      if (info === null || info.type !== "File" || Number(info.size) > MAX_TEX_FILE_BYTES) {
+        return null;
+      }
+      const content = yield* fileSystem
+        .readFileString(filePath)
+        .pipe(
+          Effect.catch((error) =>
+            isPermissionDeniedError(error)
+              ? recordPermissionDenied(filePath, "readFile").pipe(Effect.as<string | null>(null))
+              : Effect.succeed<string | null>(null),
+          ),
+        );
+      return content === null ? null : content.slice(0, MAX_PREAMBLE_CHARS);
+    });
 
-    const indexLocalTexmfStyles = (roots: readonly string[]) =>
-      Effect.gen(function* () {
-        const byPackageName = new Map<string, string>();
-        const visitedDirs = new Set<string>();
-        let fileCount = 0;
+    const indexLocalTexmfStyles = Effect.fn("LatexMacroResolver.indexLocalTexmfStyles")(function* (
+      roots: readonly string[],
+    ) {
+      const byPackageName = new Map<string, string>();
+      const visitedDirs = new Set<string>();
+      let fileCount = 0;
 
-        const walk = (dirPath: string, depth: number): Effect.Effect<void> =>
-          Effect.gen(function* () {
-            if (depth > MAX_TEXMF_WALK_DEPTH || fileCount >= MAX_TEXMF_STYLE_FILES) return;
-            const real = yield* safeRealPath(dirPath);
-            if (real === null || visitedDirs.has(real)) return;
-            visitedDirs.add(real);
+      const walk: (dirPath: string, depth: number) => Effect.Effect<void> = Effect.fn(
+        "LatexMacroResolver.indexLocalTexmfStyles.walk",
+      )(function* (dirPath: string, depth: number) {
+        if (depth > MAX_TEXMF_WALK_DEPTH || fileCount >= MAX_TEXMF_STYLE_FILES) return;
+        const real = yield* safeRealPath(dirPath);
+        if (real === null || visitedDirs.has(real)) return;
+        visitedDirs.add(real);
 
-            const entries = [...(yield* safeReadDir(dirPath))].sort();
-            for (const entry of entries) {
-              if (fileCount >= MAX_TEXMF_STYLE_FILES) return;
-              if (entry.startsWith(".")) continue;
-              const fullPath = pathService.join(dirPath, entry);
-              const info = yield* safeStat(fullPath);
-              if (info === null) continue;
-              if (info.type === "Directory") {
-                yield* walk(fullPath, depth + 1);
-              } else if (info.type === "File" && entry.endsWith(".sty")) {
-                fileCount += 1;
-                const pkgName = entry.slice(0, -4);
-                if (!byPackageName.has(pkgName)) {
-                  byPackageName.set(pkgName, fullPath);
-                }
-              }
+        const entries = [...(yield* safeReadDir(dirPath))].sort();
+        for (const entry of entries) {
+          if (fileCount >= MAX_TEXMF_STYLE_FILES) return;
+          if (entry.startsWith(".")) continue;
+          const fullPath = pathService.join(dirPath, entry);
+          const info = yield* safeStat(fullPath);
+          if (info === null) continue;
+          if (info.type === "Directory") {
+            yield* walk(fullPath, depth + 1);
+          } else if (info.type === "File" && entry.endsWith(".sty")) {
+            fileCount += 1;
+            const pkgName = entry.slice(0, -4);
+            if (!byPackageName.has(pkgName)) {
+              byPackageName.set(pkgName, fullPath);
             }
-          });
-
-        for (const root of roots) {
-          const latexDir = pathService.join(root, "tex", "latex");
-          const latexReal = yield* safeRealPath(latexDir);
-          if (latexReal !== null) {
-            yield* walk(latexDir, 0);
-          } else {
-            yield* walk(root, 0);
           }
         }
-
-        return byPackageName;
       });
 
-    const texmfIndex: ReadonlyMap<string, string> = yield* Effect.gen(function* () {
-      if (
-        !options?.bypassCache &&
-        options?.texmfRoots === undefined &&
-        texmfIndexCache !== null &&
-        texmfIndexCache.expiresAt > now()
-      ) {
-        return texmfIndexCache.byPackageName;
+      for (const root of roots) {
+        const latexDir = pathService.join(root, "tex", "latex");
+        const latexReal = yield* safeRealPath(latexDir);
+        if (latexReal !== null) {
+          yield* walk(latexDir, 0);
+        } else {
+          yield* walk(root, 0);
+        }
       }
+
+      return byPackageName;
+    });
+
+    const cachedTexmfIndex = texmfIndexCache;
+    let texmfIndex: ReadonlyMap<string, string>;
+    if (
+      !options?.bypassCache &&
+      options?.texmfRoots === undefined &&
+      cachedTexmfIndex !== null &&
+      cachedTexmfIndex.expiresAt > now()
+    ) {
+      texmfIndex = cachedTexmfIndex.byPackageName;
+    } else {
       const deniedBeforeTexmf = permissionDeniedPaths.size;
       const roots = options?.texmfRoots ?? defaultTexmfRoots(pathService);
       const indexed = yield* indexLocalTexmfStyles(roots);
@@ -282,59 +284,60 @@ export function resolveProjectLatexMacros(
           expiresAt: now() + TEXMF_INDEX_TTL_MS,
         };
       }
-      return indexed;
-    });
+      texmfIndex = indexed;
+    }
 
-    const discoverProjectTexFiles = (rootCwd: string, rootReal: string | null) =>
-      Effect.gen(function* () {
+    const discoverProjectTexFiles = Effect.fn("LatexMacroResolver.discoverProjectTexFiles")(
+      function* (rootCwd: string, rootReal: string | null) {
         const discovered: DiscoveredTexFile[] = [];
         const visitedDirs = new Set<string>();
         if (rootReal === null) return discovered;
 
-        const walk = (dirPath: string, depth: number): Effect.Effect<void> =>
-          Effect.gen(function* () {
-            if (depth > MAX_PROJECT_WALK_DEPTH || discovered.length >= MAX_PROJECT_TEX_FILES) {
-              return;
-            }
-            const real = yield* safeRealPath(dirPath);
-            if (
-              real === null ||
-              !isWithinRoot(pathService, real, rootReal) ||
-              visitedDirs.has(real)
-            ) {
-              return;
-            }
-            visitedDirs.add(real);
+        const walk: (dirPath: string, depth: number) => Effect.Effect<void> = Effect.fn(
+          "LatexMacroResolver.discoverProjectTexFiles.walk",
+        )(function* (dirPath: string, depth: number) {
+          if (depth > MAX_PROJECT_WALK_DEPTH || discovered.length >= MAX_PROJECT_TEX_FILES) {
+            return;
+          }
+          const real = yield* safeRealPath(dirPath);
+          if (
+            real === null ||
+            !isWithinRoot(pathService, real, rootReal) ||
+            visitedDirs.has(real)
+          ) {
+            return;
+          }
+          visitedDirs.add(real);
 
-            const entries = yield* safeReadDir(dirPath);
-            for (const name of entries) {
-              if (discovered.length >= MAX_PROJECT_TEX_FILES) return;
-              if (name.startsWith(".") || IGNORED_DIRS.has(name)) continue;
-              const fullPath = pathService.join(dirPath, name);
-              const realPath = yield* safeRealPath(fullPath);
-              if (realPath === null || !isWithinRoot(pathService, realPath, rootReal)) continue;
-              const info = yield* safeStat(realPath);
-              if (info === null) continue;
-              if (info.type === "Directory") {
-                if (depth < MAX_PROJECT_WALK_DEPTH) {
-                  yield* walk(realPath, depth + 1);
-                }
-                continue;
+          const entries = yield* safeReadDir(dirPath);
+          for (const name of entries) {
+            if (discovered.length >= MAX_PROJECT_TEX_FILES) return;
+            if (name.startsWith(".") || IGNORED_DIRS.has(name)) continue;
+            const fullPath = pathService.join(dirPath, name);
+            const realPath = yield* safeRealPath(fullPath);
+            if (realPath === null || !isWithinRoot(pathService, realPath, rootReal)) continue;
+            const info = yield* safeStat(realPath);
+            if (info === null) continue;
+            if (info.type === "Directory") {
+              if (depth < MAX_PROJECT_WALK_DEPTH) {
+                yield* walk(realPath, depth + 1);
               }
-              if (info.type !== "File") continue;
-              if (name.endsWith(".sty") || name.endsWith(".tex")) {
-                const mtimeMs = Option.match(info.mtime, {
-                  onNone: () => 0,
-                  onSome: (date) => date.getTime(),
-                });
-                discovered.push({
-                  filePath: realPath,
-                  ext: name.endsWith(".sty") ? ".sty" : ".tex",
-                  mtimeMs,
-                });
-              }
+              continue;
             }
-          });
+            if (info.type !== "File") continue;
+            if (name.endsWith(".sty") || name.endsWith(".tex")) {
+              const mtimeMs = Option.match(info.mtime, {
+                onNone: () => 0,
+                onSome: (date) => date.getTime(),
+              });
+              discovered.push({
+                filePath: realPath,
+                ext: name.endsWith(".sty") ? ".sty" : ".tex",
+                mtimeMs,
+              });
+            }
+          }
+        });
 
         yield* walk(rootCwd, 0);
         discovered.sort((left, right) => {
@@ -343,73 +346,72 @@ export function resolveProjectLatexMacros(
           return left.filePath.localeCompare(right.filePath);
         });
         return discovered;
-      });
+      },
+    );
 
     const macros: Record<string, string> = {};
     const loadedRealPaths = new Set<string>();
     const resolvedCwdReal = normalizedCwd ? yield* safeRealPath(normalizedCwd) : null;
 
-    const loadLatexFile = (filePath: string, depth: number): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        if (depth > 4) return;
-        const real = yield* safeRealPath(filePath);
-        if (real === null || loadedRealPaths.has(real)) return;
-        loadedRealPaths.add(real);
+    const loadLatexFile: (filePath: string, depth: number) => Effect.Effect<void> = Effect.fn(
+      "LatexMacroResolver.loadLatexFile",
+    )(function* (filePath: string, depth: number) {
+      if (depth > 4) return;
+      const real = yield* safeRealPath(filePath);
+      if (real === null || loadedRealPaths.has(real)) return;
+      loadedRealPaths.add(real);
 
-        const source = yield* readPreambleHead(real);
-        if (source === null) return;
+      const source = yield* readPreambleHead(real);
+      if (source === null) return;
 
-        const fileDir = pathService.dirname(real);
+      const fileDir = pathService.dirname(real);
 
-        // 1. Recursively load local \\usepackage / \\RequirePackage dependencies first.
-        for (const pkg of extractLatexPackages(source)) {
-          const localCandidates: string[] = [pathService.join(fileDir, `${pkg}.sty`)];
-          if (normalizedCwd) {
-            localCandidates.push(pathService.join(normalizedCwd, `${pkg}.sty`));
+      // 1. Recursively load local \\usepackage / \\RequirePackage dependencies first.
+      for (const pkg of extractLatexPackages(source)) {
+        const localCandidates: string[] = [pathService.join(fileDir, `${pkg}.sty`)];
+        if (normalizedCwd) {
+          localCandidates.push(pathService.join(normalizedCwd, `${pkg}.sty`));
+        }
+        let resolvedPkg: string | null = null;
+        for (const candidate of localCandidates) {
+          const candidateReal = yield* safeRealPath(candidate);
+          if (
+            candidateReal !== null &&
+            (resolvedCwdReal === null || isWithinRoot(pathService, candidateReal, resolvedCwdReal))
+          ) {
+            resolvedPkg = candidateReal;
+            break;
           }
-          let resolvedPkg: string | null = null;
-          for (const candidate of localCandidates) {
-            const candidateReal = yield* safeRealPath(candidate);
+        }
+        if (resolvedPkg === null) {
+          resolvedPkg = texmfIndex.get(pkg) ?? null;
+        }
+        if (resolvedPkg !== null) {
+          yield* loadLatexFile(resolvedPkg, depth + 1);
+        }
+      }
+
+      // 2. Load local \\input / \\include files inside cwd (e.g., \\input{macros}).
+      if (resolvedCwdReal !== null) {
+        for (const rawInput of extractLatexInputs(source)) {
+          const candidates = rawInput.endsWith(".tex") ? [rawInput] : [`${rawInput}.tex`, rawInput];
+          for (const rel of candidates) {
+            const candidatePath = pathService.resolve(fileDir, rel);
+            const candidateReal = yield* safeRealPath(candidatePath);
             if (
               candidateReal !== null &&
-              (resolvedCwdReal === null ||
-                isWithinRoot(pathService, candidateReal, resolvedCwdReal))
+              isWithinRoot(pathService, candidateReal, resolvedCwdReal)
             ) {
-              resolvedPkg = candidateReal;
+              yield* loadLatexFile(candidateReal, depth + 1);
               break;
             }
           }
-          if (resolvedPkg === null) {
-            resolvedPkg = texmfIndex.get(pkg) ?? null;
-          }
-          if (resolvedPkg !== null) {
-            yield* loadLatexFile(resolvedPkg, depth + 1);
-          }
         }
+      }
 
-        // 2. Load local \\input / \\include files inside cwd (e.g., \\input{macros}).
-        if (resolvedCwdReal !== null) {
-          for (const rawInput of extractLatexInputs(source)) {
-            const candidates = rawInput.endsWith(".tex")
-              ? [rawInput]
-              : [`${rawInput}.tex`, rawInput];
-            for (const rel of candidates) {
-              const candidatePath = pathService.resolve(fileDir, rel);
-              const candidateReal = yield* safeRealPath(candidatePath);
-              if (
-                candidateReal !== null &&
-                isWithinRoot(pathService, candidateReal, resolvedCwdReal)
-              ) {
-                yield* loadLatexFile(candidateReal, depth + 1);
-                break;
-              }
-            }
-          }
-        }
-
-        // 3. Merge this file's own preamble macro definitions.
-        mergeMacros(macros, parseLatexMacros(source));
-      });
+      // 3. Merge this file's own preamble macro definitions.
+      mergeMacros(macros, parseLatexMacros(source));
+    });
 
     // Always load the user's local texmf math.sty (if present) as lowest-precedence baseline,
     // so personal shortcuts work even in non-LaTeX workspaces.
@@ -434,5 +436,5 @@ export function resolveProjectLatexMacros(
     }
 
     return macros;
-  });
-}
+  },
+);

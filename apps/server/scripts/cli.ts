@@ -14,6 +14,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DEVELOPMENT_ICON_OVERRIDES } from "../../../scripts/lib/brand-assets.ts";
 import { cliAssets } from "../../../scripts/lib/cli-assets.ts";
 import { findEsmImportsOfExternalPackages } from "../../../scripts/lib/cli-executable-imports.ts";
+import { selectCliRuntimeExternalDependencies } from "../../../scripts/lib/cli-external-packages.ts";
 import {
   resolveCatalogDependencies,
   resolveNpmCompatibleOverrides,
@@ -300,10 +301,13 @@ const publishCmd = Command.make(
                 identity.desktopUpdateRepository ||
                 serverPackageJson.repository.url
               : serverPackageJson.repository.url;
-          const dependencies = resolveCatalogDependencies(
-            { ...serverPackageJson.dependencies },
-            workspaceCatalog,
-            "apps/server",
+          // The bundle inlines everything else, including workspace packages npm can't resolve.
+          const dependencies = selectCliRuntimeExternalDependencies(
+            resolveCatalogDependencies(
+              { ...serverPackageJson.dependencies },
+              workspaceCatalog,
+              "apps/server",
+            ),
           );
           const overrides = resolveNpmCompatibleOverrides(
             workspaceOverrides,

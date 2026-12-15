@@ -775,7 +775,7 @@ function workGroupIsExpanded(
   input: {
     readonly expandedWorkGroupIds?: ReadonlySet<string>;
     readonly collapsedWorkGroupIds?: ReadonlySet<string>;
-    readonly heldOpenEntryIds?: ReadonlySet<string>;
+    readonly autoExpandedEntryIds?: ReadonlySet<string>;
     readonly liveChildEntryIds?: ReadonlySet<string>;
   },
 ): boolean {
@@ -783,7 +783,7 @@ function workGroupIsExpanded(
   if (input.collapsedWorkGroupIds?.has(groupId) === true) return false;
   return entries.some(
     (entry) =>
-      input.heldOpenEntryIds?.has(entry.id) === true ||
+      input.autoExpandedEntryIds?.has(entry.id) === true ||
       input.liveChildEntryIds?.has(entry.id) === true,
   );
 }
@@ -1986,6 +1986,7 @@ export function deriveMessagesTimelineRows(
     expandedAttemptIds?: ReadonlySet<RunAttemptId>;
     expandedWorkGroupIds?: ReadonlySet<string>;
     collapsedWorkGroupIds?: ReadonlySet<string>;
+    autoExpandedEntryIds?: ReadonlySet<string>;
     heldOpenEntryIds?: ReadonlySet<string>;
     liveChildEntryIds?: ReadonlySet<string>;
     isWorking: boolean;

@@ -509,7 +509,7 @@ export function useChatMarkdownState({
   // Re-emit highlighted content as markdown so copying out of the rendered
   // view keeps links, emphasis, lists, and code fences intact.
   const handleCopy = (event: ReactClipboardEvent<HTMLDivElement>) => {
-    const selection = window.getSelection();
+    const selection = event.currentTarget.ownerDocument.getSelection();
     if (!selection || selection.isCollapsed || !event.clipboardData) return;
     const payload = chatMarkdownClipboardPayload(selection);
     if (!payload) return;

@@ -713,10 +713,18 @@ it("copies the Markdown selected in a thread pop-out", async () => {
   const selection = popout.getSelection()!;
   selection.removeAllRanges();
   selection.addRange(range);
-  const clipboardData = new DataTransfer();
-  paragraph.dispatchEvent(new ClipboardEvent("copy", { bubbles: true, clipboardData }));
+  const popoutWindow = popout.defaultView;
+  if (popoutWindow === null) throw new Error("Thread pop-out has no window");
+  const clipboardData = new popoutWindow.DataTransfer();
+  paragraph.dispatchEvent(
+    new popoutWindow.ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData,
+    }),
+  );
 
-  // The handler once read the main window's selection and left the copy to the browser.
+  // The Markdown copy handler must read selection from the pop-out's document.
   expect(clipboardData.getData("text/plain")).toBe(answer);
 });
 

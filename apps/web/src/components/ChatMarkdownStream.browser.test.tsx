@@ -3,10 +3,10 @@ import { EnvironmentId } from "@t3tools/contracts";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { AtomRegistry } from "effect/reactivity";
 import { type ComponentProps, type ReactNode } from "react";
-import { afterAll, describe, expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../test/render";
+import { render, stubGlobal } from "../../test/render";
 
 import ChatMarkdownRenderer from "./ChatMarkdownStream";
 import { canUseMarkdownFileShellActions } from "./markdown/markdownContext";
@@ -15,16 +15,35 @@ import {
   shouldUseMarkdownFileBrowserPrimaryAction,
 } from "./markdown/MarkdownLinks";
 
-const registry = AtomRegistry.make();
-afterAll(() => registry.dispose());
-
 function ChatMarkdown(props: ComponentProps<typeof ChatMarkdownRenderer>) {
-  return (
-    <RegistryContext value={registry}>
-      <ChatMarkdownRenderer {...props} />
-    </RegistryContext>
-  );
+  return <ChatMarkdownRenderer {...props} />;
 }
+
+async function renderChatMarkdown(element: ReactNode) {
+  const registry = AtomRegistry.make();
+  const worker = stubGlobal("Worker", undefined);
+  try {
+    const screen = await render(
+      <RegistryContext.Provider value={registry}>{element}</RegistryContext.Provider>,
+    );
+    return {
+      ...screen,
+      async [Symbol.asyncDispose]() {
+        try {
+          await screen[Symbol.asyncDispose]();
+        } finally {
+          registry.dispose();
+          worker[Symbol.dispose]();
+        }
+      },
+    };
+  } catch (error) {
+    registry.dispose();
+    worker[Symbol.dispose]();
+    throw error;
+  }
+}
+
 async function waitForMarkdown(root: ParentNode, expectedText?: string) {
   await vi.waitFor(() => {
     if (root.querySelector("[data-markdown-error]")) {
@@ -38,7 +57,7 @@ async function waitForMarkdown(root: ParentNode, expectedText?: string) {
 }
 
 async function renderChatMarkdownMarkup(element: ReactNode, expectedText?: string) {
-  await using screen = await render(element);
+  await using screen = await renderChatMarkdown(element);
   await waitForMarkdown(screen.container, expectedText);
   return screen.container.innerHTML;
 }
@@ -314,7 +333,7 @@ describe("ChatMarkdown context references", () => {
   it("renders text and image references through the chip renderer, with readable fallback", async () => {
     const text =
       "See [Terminal output](t3-context://v1/terminal/term-1) and ![Error image](t3-context://v1/image/img-1).";
-    await using screen = await render(
+    await using screen = await renderChatMarkdown(
       <ChatMarkdown
         cwd={undefined}
         text={text}
@@ -343,7 +362,7 @@ describe("ChatMarkdown context references", () => {
 
   it("reads formatted context labels through nested markup instead of the context id", async () => {
     const seen: Array<string> = [];
-    await using screen = await render(
+    await using screen = await renderChatMarkdown(
       <ChatMarkdown
         cwd={undefined}
         text="See [**Bold** `code`](t3-context://v1/terminal/term-1)."
@@ -361,7 +380,7 @@ describe("ChatMarkdown context references", () => {
 describe("ChatMarkdown favicon privacy", () => {
   it("suppresses private link images while preserving public links across updates", async () => {
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
-    await using screen = await render(markdown("https://example.com"));
+    await using screen = await renderChatMarkdown(markdown("https://example.com"));
     await waitForMarkdown(screen.container);
     expect(screen.container.querySelectorAll("img")).toHaveLength(1);
     expect(screen.container.querySelector("img")?.getAttribute("src")).toBe(
@@ -408,7 +427,9 @@ describe("ChatMarkdown bare URLs", () => {
 describe("ChatMarkdown Mermaid controls", () => {
   it("uses KM diagram actions and toggles to source code without native copy", async () => {
     const source = "```mermaid\nflowchart TD\n  A --> B\n```";
-    await using screen = await render(<ChatMarkdown cwd="/tmp/project" text={source} />);
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text={source} />,
+    );
     await waitForMarkdown(screen.container);
     expect(screen.getByRole("button", { name: "Show code" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
@@ -431,7 +452,7 @@ describe("ChatMarkdown Mermaid controls", () => {
 describe("ChatMarkdown fenced Markdown previews", () => {
   it("toggles a closed Markdown fence between source and a rendered preview", async () => {
     const source = "```markdown\n# Previewed heading\n\n**bold text**\n```";
-    await using screen = await render(
+    await using screen = await renderChatMarkdown(
       <ChatMarkdown cwd="/tmp/project" text={source} previewMarkdownFences />,
     );
     await waitForMarkdown(screen.container);
@@ -498,7 +519,9 @@ describe("ChatMarkdown streaming", () => {
       .filter((point) => point > 0 && point < text.length)
       .filter((point, index, points) => points.indexOf(point) === index)
       .sort((left, right) => left - right);
-    await using screen = await render(<ChatMarkdown cwd="/tmp/project" text="" isStreaming />);
+    await using screen = await renderChatMarkdown(
+      <ChatMarkdown cwd="/tmp/project" text="" isStreaming />,
+    );
     for (const end of [...splitPoints, text.length]) {
       await screen.rerender(
         <ChatMarkdown cwd="/tmp/project" text={text.slice(0, end)} isStreaming />,
@@ -593,7 +616,9 @@ describe("ChatMarkdown streaming", () => {
       .sort((left, right) => left - right);
 
     for (const chunkEnds of [[text.length], delimiterSplitPoints]) {
-      await using screen = await render(<ChatMarkdown cwd="/tmp/project" text="" isStreaming />);
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown cwd="/tmp/project" text="" isStreaming />,
+      );
       for (const end of [...chunkEnds, text.length]) {
         await screen.rerender(
           <ChatMarkdown cwd="/tmp/project" text={text.slice(0, end)} isStreaming />,
@@ -615,7 +640,7 @@ describe("ChatMarkdown streaming", () => {
         onRunShellCommand={onRunShellCommand}
       />
     );
-    await using screen = await render(message("```bash\necho hello\n```", true));
+    await using screen = await renderChatMarkdown(message("```bash\necho hello\n```", true));
     await waitForMarkdown(screen.container, "echo hello");
     expect(screen.getByRole("button", { name: "Run in terminal" }).query()).toBeNull();
 
@@ -677,7 +702,7 @@ describe("ChatMarkdown streaming", () => {
   });
 
   it("keeps code controls and wrapping available when streamed code changes", async () => {
-    await using screen = await render(
+    await using screen = await renderChatMarkdown(
       <ChatMarkdown cwd="/tmp/project" text={"```text\ninitial\n```"} isStreaming />,
     );
     await waitForMarkdown(screen.container, "initial");
@@ -715,7 +740,7 @@ describe("ChatMarkdown streaming", () => {
     ].join("\n");
 
     try {
-      await using screen = await render(
+      await using screen = await renderChatMarkdown(
         <ChatMarkdown cwd="/tmp/project" text={text} isStreaming />,
       );
       await waitForMarkdown(screen.container, "Streaming reply");
@@ -769,7 +794,7 @@ describe("ChatMarkdown streaming", () => {
     }) => {
       editedText = setMarkdownTaskChecked(editedText, markerOffset, checked);
     };
-    await using screen = await render(
+    await using screen = await renderChatMarkdown(
       <ChatMarkdown cwd="/tmp/project" text={editedText} onTaskListChange={onTaskListChange} />,
     );
     await waitForMarkdown(screen.container, "Second");
@@ -856,7 +881,7 @@ describe("hasMarkdownFilePrimaryAction", () => {
 describe("ChatMarkdown skill chips", () => {
   it("updates digit-leading skill labels when discovered skills change", async () => {
     const text = "Use $2spec with a $20k budget.";
-    await using screen = await render(<ChatMarkdown cwd="/tmp/project" text={text} />);
+    await using screen = await renderChatMarkdown(<ChatMarkdown cwd="/tmp/project" text={text} />);
     await waitForMarkdown(screen.container);
     const labels = (label: string) =>
       Array.from(screen.container.querySelectorAll("span"), (node) => node.textContent).filter(
@@ -1469,7 +1494,7 @@ describe("ChatMarkdown math and graphics safety", () => {
       />
     );
     assertLink(await renderChatMarkdownDocument(message(text, false)));
-    await using screen = await render(message("Open ", true));
+    await using screen = await renderChatMarkdown(message("Open ", true));
     await waitForMarkdown(screen.container, "Open");
     for (const end of [text.indexOf("]") + 1, text.indexOf("$") + 1, text.length - 1]) {
       await screen.rerender(message(text.slice(0, end), true));
@@ -1542,7 +1567,7 @@ describe("ChatMarkdown math and graphics safety", () => {
     "re-renders custom macros including non-letter macros when mathMacros arrives asynchronously (streaming=%s)",
     async (isStreaming) => {
       const text = "Far set $\\Sfar$ and indicator $\\1_{A}$.";
-      await using screen = await render(
+      await using screen = await renderChatMarkdown(
         <ChatMarkdown cwd="/tmp/project" isStreaming={isStreaming} mathMacros={{}} text={text} />,
       );
       await vi.waitFor(() => {

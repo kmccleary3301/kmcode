@@ -250,12 +250,23 @@ export function DraftHeroHeadline({
 
   return (
     <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
-      <img
-        src="/mascot/kyle-mascot-256.png"
-        alt=""
-        className="mb-4 h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20"
-        draggable={false}
-      />
+      <Tooltip>
+        <TooltipTrigger
+          render={<div data-draft-hero-mascot className="relative group mb-4 cursor-pointer" />}
+        >
+          {/* oxlint-disable-next-line shadcn/no-raw-colors -- KM Code brand halo stays fixed across themes. */}
+          <div className="absolute -inset-1.5 rounded-full bg-gradient-to-r from-cyan-500 via-purple-500 to-pink-500 opacity-60 blur-xs transition duration-500 group-hover:opacity-100 group-hover:blur-sm" />
+          <img
+            src="/mascot/kyle-mascot-256.png"
+            alt={gt`KM Code Mascot`}
+            className="relative h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20 transition-transform duration-300 group-hover:scale-105 group-active:scale-95"
+            draggable={false}
+          />
+        </TooltipTrigger>
+        <TooltipPopup side="top">
+          <T>KM Code: Serious software, classic hacker spirit</T>
+        </TooltipPopup>
+      </Tooltip>
       {hasResolvedProject && !isScratchDraft ? (
         <DraftHeroProjectHeading projectName={resolvedProjectTitle ?? gt`Choose a project`}>
           {projectSelector}

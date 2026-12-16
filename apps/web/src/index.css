@@ -3000,3 +3000,25 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+/* The hero overlay is the available chat height, including on mobile keyboards. */
+@container (max-width: 639px) and (max-height: 540px) {
+  [data-chat-draft-hero="true"] [data-draft-hero-mascot] {
+    display: none;
+  }
+}
+
+@container (max-width: 639px) {
+  [data-chat-draft-hero="true"] [data-draft-hero-layout] {
+    max-height: 100%;
+    overflow: auto;
+    padding-block: 0.5rem;
+  }
+
+  [data-chat-draft-hero="true"] [data-draft-hero-headline] {
+    position: static;
+  }
+
+  [data-chat-draft-hero="true"] [data-draft-hero-headline] > div {
+    padding-bottom: 1rem;
+  }
+}

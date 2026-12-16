@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import { APP_DISPLAY_NAME, APP_STAGE_LABEL } from "../../branding";
-import { resolveSidebarStageBackdropVariant, SidebarStageBackdrop } from "../SidebarStageBackdrop";
+import { resolveSidebarStageBackdropVariant, StageBackdropArt } from "../SidebarStageBackdrop";
 import { StandalonePage } from "../ui/standalone-page";
 
 /** Branded masthead for auth pages that live outside the app shell. */
@@ -18,7 +18,9 @@ export function AuthSurfaceShell({ children }: { readonly children: ReactNode })
             style={{ backgroundImage: "linear-gradient(135deg,#1e61de,#17348e)" }}
           >
             {stageVariant ? (
-              <SidebarStageBackdrop variant={stageVariant} />
+              <div aria-hidden className="absolute inset-0">
+                <StageBackdropArt variant={stageVariant} />
+              </div>
             ) : (
               <div
                 aria-hidden

@@ -91,6 +91,8 @@ import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadR
 import { ThreadLineageWorkflowRow } from "./ThreadLineageWorkflowRow";
 import { reconcileProjectedSubagent } from "./threadSubagentsPanel.logic";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
+import { useChildThreadLiveStep } from "./childThreadSteps";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
@@ -287,10 +289,21 @@ function LineageTooltipContent(props: { readonly title: string; readonly hint: s
 
 function LineageSubagentTooltip({
   childRef,
+  parentRef,
+  subagentId,
   ...props
 }: Omit<ComponentProps<typeof SubagentTooltipContent>, "provider"> & {
   readonly childRef: ScopedThreadRef;
+  readonly parentRef: ScopedThreadRef;
+  readonly subagentId: string;
 }) {
+  const gt = useGT();
+  const active = !isFinishedAgentStatus(props.status);
+  const { liveContent, rateLimited } = useSubagentLiveContent(parentRef, {
+    active,
+    subagentId,
+  });
+  const liveStep = useChildThreadLiveStep(childRef.environmentId, childRef.threadId);
   // Idle children may be omitted from the shell. Read their family only while the card is open.
   const family = useEnvironmentQuery(
     props.origin === "app_owned" && props.childThread === undefined
@@ -305,6 +318,11 @@ function LineageSubagentTooltip({
   const selection = props.origin === "app_owned" ? child?.modelSelection : undefined;
   const providerInstanceId = selection?.instanceId ?? props.providerInstanceId;
   const provider = props.providers?.find((provider) => provider.instanceId === providerInstanceId);
+  const progress = active
+    ? (liveContent?.text ??
+      liveStep ??
+      (rateLimited ? gt`Live view paused (too much data)` : props.progress))
+    : props.progress;
   return (
     <SubagentTooltipContent
       {...props}
@@ -314,6 +332,7 @@ function LineageSubagentTooltip({
       provider={provider}
       driver={provider?.driver ?? props.driver}
       childThread={child}
+      progress={progress}
     />
   );
 }
@@ -978,6 +997,8 @@ export function ThreadRelationshipsPanel(props: {
     const RelationshipPopup = agent ? ThreadHoverCardPopup : TooltipPopup;
     const relationshipTooltip = agent ? (
       <LineageSubagentTooltip
+        parentRef={ref}
+        subagentId={agent.id}
         childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
         model={agent.model}

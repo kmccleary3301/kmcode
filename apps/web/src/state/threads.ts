@@ -4,7 +4,11 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
-import { arrayElementsEqual } from "@t3tools/client-runtime/state/entities";
+import {
+  arrayElementsEqual,
+  parseThreadKey,
+  threadKey,
+} from "@t3tools/client-runtime/state/entities";
 import {
   createEnvironmentThreadDetailAtoms,
   createEnvironmentThreadShellAtoms,
@@ -13,11 +17,18 @@ import {
   type EnvironmentThreadState,
   createOlderSettledThreadAtoms,
   createThreadEnvironmentAtoms,
+  environmentThreadLiveOverlayAtom,
   createThreadFamilyAtoms,
 } from "@t3tools/client-runtime/state/threads";
-import type { EnvironmentId, OrchestrationV2ThreadShell, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  OrchestrationV2ThreadShell,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { appAtomRegistry } from "../rpc/atomRegistry";
 
 import { environmentCatalog } from "../connection/catalog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
@@ -59,6 +70,22 @@ export const childThreadApprovalsAtom = createChildThreadApprovalsAtom({
   pendingRequestsAtom: environmentThreadDetails.pendingRequestsAtom,
 });
 
+const threadLiveOverlayViewAtoms = Atom.family((key: string) => {
+  const { environmentId, threadId } = parseThreadKey(key);
+  const overlayAtom = environmentThreadLiveOverlayAtom(environmentId, threadId);
+  const subscriptionAtom = environmentThreads.liveOverlaySubscriptionAtom(environmentId, threadId);
+  return Atom.make((get) => {
+    get.mount(subscriptionAtom);
+    return get(overlayAtom);
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`web-thread-live-overlay:${key}`));
+});
+
+export function environmentThreadLiveOverlayViewAtom(
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+) {
+  return threadLiveOverlayViewAtoms(threadKey({ environmentId, threadId }));
+}
 const EMPTY_THREAD_STATE_ATOM = Atom.make(AsyncResult.success(EMPTY_ENVIRONMENT_THREAD_STATE)).pipe(
   Atom.withLabel("web-environment-thread:empty"),
 );
@@ -74,6 +101,10 @@ export function useEnvironmentThread(
   );
   const state = AsyncResult.getOrElse(result, () => EMPTY_ENVIRONMENT_THREAD_STATE);
   return state;
+}
+
+export function reviveDeletedThreadDetail(ref: ScopedThreadRef): void {
+  environmentThreads.reviveDeleted(appAtomRegistry, ref.environmentId, ref.threadId);
 }
 
 const isRunning = (status: string) =>

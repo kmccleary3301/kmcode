@@ -1,12 +1,16 @@
 import {
   EnvironmentId,
   EventId,
+  NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   TurnItemId,
+  type OrchestrationV2SubagentLiveContent,
   type OrchestrationV2ThreadHistoryPage,
+  type OrchestrationV2ThreadLiveItem,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadDetailSnapshot,
   type OrchestrationV2ThreadStreamItem,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -33,6 +37,11 @@ import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { createEnvironmentThreadDetailAtoms } from "./threadDetail.ts";
+import {
+  environmentThreadLiveOverlayAtom,
+  selectSubagentLiveContent,
+} from "./threadLiveOverlay.ts";
+import type { ThreadLiveOverlayState } from "./threadLiveOverlay.ts";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { createEnvironmentThreadStateAtoms, type EnvironmentThreadState } from "./threads.ts";
@@ -58,6 +67,11 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
   const subscriptions = yield* Queue.unbounded<{
     readonly afterSequence: number | undefined;
     readonly events: Queue.Queue<OrchestrationV2ThreadStreamItem>;
+    readonly closed: Deferred.Deferred<void>;
+  }>();
+  const liveSubscriptions = yield* Queue.unbounded<{
+    readonly threadId: ThreadId;
+    readonly events: Queue.Queue<OrchestrationV2ThreadLiveItem>;
     readonly closed: Deferred.Deferred<void>;
   }>();
   const olderLoads = yield* Queue.unbounded<{
@@ -91,6 +105,16 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
           if (input.afterSequence === undefined && options?.socketSnapshot !== false) {
             yield* Queue.offer(events, { kind: "snapshot", ...snapshot });
           }
+          return Stream.fromQueue(events);
+        }),
+      ),
+    [ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive]: (input: { readonly threadId: ThreadId }) =>
+      Stream.unwrap(
+        Effect.gen(function* () {
+          const events = yield* Queue.unbounded<OrchestrationV2ThreadLiveItem>();
+          const closed = yield* Deferred.make<void>();
+          yield* Effect.acquireRelease(Effect.void, () => Deferred.succeed(closed, undefined));
+          yield* Queue.offer(liveSubscriptions, { threadId: input.threadId, events, closed });
           return Stream.fromQueue(events);
         }),
       ),
@@ -235,6 +259,7 @@ const makeHarness = Effect.fn("TestThreadAtoms.makeHarness")(function* (options?
     details,
     ref,
     subscriptions,
+    liveSubscriptions,
     olderLoads,
     replaceSession: SubscriptionRef.set(supervisor.session, Option.some({ ...session })),
     entries: environmentRegistry.entries,
@@ -247,6 +272,17 @@ function observeState(
   registry: AtomRegistry.AtomRegistry,
   atom: Atom.Atom<EnvironmentThreadState>,
   predicate: (state: EnvironmentThreadState) => boolean,
+) {
+  return AtomRegistry.toStream(registry, atom).pipe(
+    Stream.filter(predicate),
+    Stream.runHead,
+    Effect.map(Option.getOrThrow),
+  );
+}
+function observeLiveOverlay(
+  registry: AtomRegistry.AtomRegistry,
+  atom: Atom.Atom<ThreadLiveOverlayState>,
+  predicate: (state: ThreadLiveOverlayState) => boolean,
 ) {
   return AtomRegistry.toStream(registry, atom).pipe(
     Stream.filter(predicate),
@@ -267,6 +303,35 @@ describe("createEnvironmentThreadStateAtoms", () => {
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
+
+  it.effect("restarts a thread detail parked on deleted", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      const unmount = h.registry.mount(h.stateAtom);
+      const subscription = yield* Queue.take(h.subscriptions);
+      const occurredAt = THREAD.thread.updatedAt;
+      yield* Queue.offer(subscription.events, {
+        kind: "event",
+        sequence: 8,
+        event: {
+          id: EventId.make("thread-deleted"),
+          type: "thread.deleted",
+          threadId: THREAD_ID,
+          occurredAt,
+          payload: { ...THREAD.thread, updatedAt: occurredAt, deletedAt: occurredAt },
+        },
+      });
+      yield* Queue.offer(subscription.events, { kind: "synchronized" });
+      yield* observeState(h.registry, h.stateAtom, (state) => state.status === "deleted");
+      h.rawAtoms.reviveDeleted(h.registry, TARGET.environmentId, THREAD_ID);
+
+      const restarted = yield* Queue.take(h.subscriptions);
+      expect(restarted.afterSequence).toBeUndefined();
+      unmount();
+      yield* Deferred.await(subscription.closed);
+      yield* Deferred.await(restarted.closed);
+    }),
+  );
 
   it.effect("keeps warm data and resumes a completed cursor without loading another snapshot", () =>
     Effect.gen(function* () {
@@ -411,6 +476,72 @@ describe("createEnvironmentThreadStateAtoms", () => {
       unmount();
       yield* Deferred.await(subscription.closed);
     }),
+  );
+  it.effect(
+    "streams subagent content into the overlay atom, clears it on terminal, and falls back to persisted content",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness();
+        const overlayAtom = environmentThreadLiveOverlayAtom(TARGET.environmentId, THREAD_ID);
+        const unmount = h.registry.mount(
+          h.rawAtoms.liveOverlaySubscriptionAtom(TARGET.environmentId, THREAD_ID),
+        );
+        const subscription = yield* Queue.take(h.liveSubscriptions);
+        const subagentId = NodeId.make("live-agent");
+        const turnItemId = TurnItemId.make("live-turn");
+        const persisted: OrchestrationV2SubagentLiveContent = {
+          kind: "assistant",
+          text: "Persisted preview",
+          truncated: false,
+        };
+        const streamed: OrchestrationV2SubagentLiveContent = {
+          kind: "assistant",
+          text: "New streamed words",
+          truncated: false,
+        };
+
+        expect(subscription.threadId).toBe(THREAD_ID);
+        yield* Queue.offer(subscription.events, {
+          kind: "subagent-live",
+          subagentId,
+          turnItemId,
+          liveContent: streamed,
+        });
+        const updated = yield* observeLiveOverlay(h.registry, overlayAtom, (overlay) =>
+          overlay.subagentContentByTurnItemId.has(turnItemId),
+        );
+        expect(
+          selectSubagentLiveContent(updated, {
+            active: true,
+            subagentId,
+            turnItemId,
+            persisted,
+          }),
+        ).toEqual(streamed);
+
+        yield* Queue.offer(subscription.events, {
+          kind: "subagent-live",
+          subagentId,
+          turnItemId,
+          liveContent: null,
+        });
+        const cleared = yield* observeLiveOverlay(
+          h.registry,
+          overlayAtom,
+          (overlay) => !overlay.subagentContentByTurnItemId.has(turnItemId),
+        );
+        expect(
+          selectSubagentLiveContent(cleared, {
+            active: true,
+            subagentId,
+            turnItemId,
+            persisted,
+          }),
+        ).toEqual(persisted);
+
+        unmount();
+        yield* Deferred.await(subscription.closed);
+      }),
   );
 });
 

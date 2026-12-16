@@ -30,7 +30,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClient } from "effect/http";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { observeServerTime } from "../clock.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
@@ -56,6 +56,11 @@ import {
 } from "./orchestrationV2Projection.ts";
 import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
+import {
+  environmentThreadLiveOverlayAtom,
+  reduceThreadLiveOverlay,
+  resetThreadLiveOverlay,
+} from "./threadLiveOverlay.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
 import {
@@ -1823,10 +1828,68 @@ export function createEnvironmentThreadStateAtoms<R, E>(
       )
       .pipe(Atom.setIdleTTL(0), Atom.withLabel(`environment-thread-state:${key}`));
   });
+  const liveOverlaySubscriptionFamily = Atom.family((key: string) => {
+    const { environmentId, threadId } = parseThreadKey(key);
+    const overlayAtom = environmentThreadLiveOverlayAtom(environmentId, threadId);
+    return runtime
+      .atom(
+        (get) => {
+          const registry = get.registry;
+          const stream = subscribeDynamicWithInput(
+            ORCHESTRATION_V2_WS_METHODS.subscribeThreadLive,
+            () =>
+              Effect.sync(() => {
+                registry.set(overlayAtom, resetThreadLiveOverlay());
+                return { threadId };
+              }),
+            {
+              onDefect: () => Effect.void,
+              onExpectedFailure: () => Effect.void,
+              retryExpectedFailureAfter: "250 millis",
+            },
+          ).pipe(
+            Stream.mapEffect(([, item]) =>
+              Effect.sync(() => {
+                const current = registry.get(overlayAtom) ?? resetThreadLiveOverlay();
+                const next = reduceThreadLiveOverlay(current, item);
+                registry.set(overlayAtom, next);
+                return next;
+              }),
+            ),
+            Stream.ensuring(
+              Effect.sync(() => {
+                registry.set(overlayAtom, resetThreadLiveOverlay());
+              }),
+            ),
+          );
+          return followStreamInEnvironment(environmentId, stream);
+        },
+        { initialValue: resetThreadLiveOverlay() },
+      )
+      .pipe(
+        Atom.setIdleTTL(0),
+        Atom.withLabel(`environment-thread-live-overlay-subscription:${key}`),
+      );
+  });
 
   return {
     stateAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
       family(threadKey({ environmentId, threadId })),
+    reviveDeleted: (
+      registry: AtomRegistry.AtomRegistry,
+      environmentId: EnvironmentIdType,
+      threadId: ThreadIdType,
+    ) => {
+      const key = threadKey({ environmentId, threadId });
+      const current = AsyncResult.value(registry.get(family(key)));
+      if (!Option.exists(current, (state) => state.status === "deleted")) return;
+      const resume = registry.get(resumeFamily(key));
+      resume.snapshot = undefined;
+      resume.owner = undefined;
+      registry.refresh(family(key));
+    },
+    liveOverlaySubscriptionAtom: (environmentId: EnvironmentIdType, threadId: ThreadIdType) =>
+      liveOverlaySubscriptionFamily(threadKey({ environmentId, threadId })),
   };
 }
 
@@ -1847,3 +1910,4 @@ export * from "./olderSettledThreads.ts";
 export * from "./threadShell.ts";
 export * from "./threadState.ts";
 export * from "./threadTagFilter.ts";
+export * from "./threadLiveOverlay.ts";

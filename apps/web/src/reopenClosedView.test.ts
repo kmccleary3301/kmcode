@@ -91,6 +91,37 @@ describe("reopenClosedView", () => {
       expect(openPreview).not.toHaveBeenCalled();
     },
   );
+  it("reopens a closed Ports tab", async () => {
+    const panels = useRightPanelStore.getState();
+    panels.open(threadRef, "ports");
+    panels.closeSurface(threadRef, "ports");
+
+    const entry = useClosedViewStore
+      .getState()
+      .entries.find(
+        (view) =>
+          view.kind === "panel-tab" &&
+          view.threadRef.threadId === threadRef.threadId &&
+          view.surface.kind === "ports",
+      );
+    expect(entry).toMatchObject({
+      kind: "panel-tab",
+      threadRef,
+      surface: { id: "ports", kind: "ports" },
+    });
+    if (!entry) throw new Error("Closing the Ports tab did not save it for reopening");
+
+    const reopened = await reopenClosedView(entry, {
+      openPreview: vi.fn(),
+      workspaceAvailable: true,
+    });
+
+    const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
+    expect(reopened).toBe(true);
+    expect(state.isOpen).toBe(true);
+    expect(state.activeSurfaceId).toBe("ports");
+    expect(state.surfaces).toEqual([{ id: "ports", kind: "ports" }]);
+  });
 
   it("recreates a server browser tab with its saved URL, viewport, profile, zoom and appearance, then selects its new ID", async () => {
     using _runtime = vi.spyOn(previewRuntime, "previewRuntimeFor").mockReturnValue("server");

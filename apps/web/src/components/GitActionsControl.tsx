@@ -52,6 +52,7 @@ import {
   buildMenuItems,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
+  GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS,
   hasUsableGitMenuContent,
   type GitActionProgressPresentation,
   type GitActionIconName,
@@ -69,6 +70,8 @@ import {
   resolveThreadBranchMetadataPatch,
   resolveQuickAction,
   resolveThreadBranchUpdate,
+  isPublishProviderKind,
+  shouldStartPassiveVcsStatusRefresh,
 } from "./GitActionsControl.logic";
 import { WizardPopup, WizardHeader, WizardSteps, WizardPanel, WizardFooter } from "./ui/wizard";
 import { StartTruncatedPath } from "./StartTruncatedPath";
@@ -217,16 +220,40 @@ type RefreshVcsStatus = (target: {
   readonly environmentId: ScopedThreadRef["environmentId"];
   readonly input: { readonly cwd: string; readonly omitResult?: boolean };
 }) => Promise<unknown>;
+const inFlightPassiveVcsRefreshes = new Set<string>();
+const lastPassiveVcsRefreshAtByKey = new Map<string, number>();
 
 function requestVcsStatusRefresh(
   refresh: RefreshVcsStatus,
   environmentId: ScopedThreadRef["environmentId"] | null,
   cwd: string | null,
+  options?: { readonly passive?: boolean },
 ): void {
   if (environmentId === null || cwd === null) {
     return;
   }
-  void refresh({ environmentId, input: { cwd, omitResult: true } });
+  const key = `${environmentId}\0${cwd}`;
+  const now = Date.now();
+  if (options?.passive) {
+    if (
+      !shouldStartPassiveVcsStatusRefresh(
+        key,
+        now,
+        inFlightPassiveVcsRefreshes,
+        lastPassiveVcsRefreshAtByKey,
+      )
+    ) {
+      return;
+    }
+    inFlightPassiveVcsRefreshes.add(key);
+  }
+  lastPassiveVcsRefreshAtByKey.set(key, now);
+  void refresh({ environmentId, input: { cwd, omitResult: true } }).finally(() => {
+    if (options?.passive) {
+      inFlightPassiveVcsRefreshes.delete(key);
+      lastPassiveVcsRefreshAtByKey.set(key, Date.now());
+    }
+  });
 }
 const RUNNING_SOURCE_CONTROL_ACTIONS = ["runStackedAction", "pull", "publishRepository"] as const;
 
@@ -240,10 +267,11 @@ const PUBLISH_PROVIDER_OPTIONS = sourceControlClients.definitions.map((definitio
 }));
 
 function publishProviderOption(provider: SourceControlProviderKind) {
-  return (
-    PUBLISH_PROVIDER_OPTIONS.find((option) => option.value === provider) ??
-    PUBLISH_PROVIDER_OPTIONS[0]!
-  );
+  const option = PUBLISH_PROVIDER_OPTIONS.find((candidate) => candidate.value === provider);
+  if (option !== undefined) return option;
+  const fallback = PUBLISH_PROVIDER_OPTIONS[0];
+  if (fallback === undefined) throw new Error("No publish providers are configured.");
+  return fallback;
 }
 
 function getPublishProviderReadiness(
@@ -548,9 +576,11 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   );
   const publishPathPlaceholder = currentPublishProvider.pathPlaceholder;
   const publishProviderLabel = currentPublishProvider.label;
-  const publishedProvider = publishResult
-    ? publishProviderOption(publishResult.repository.provider)
-    : null;
+  const publishedProvider =
+    publishResult &&
+    isPublishProviderKind(publishResult.repository.provider, PUBLISH_PROVIDER_OPTIONS)
+      ? publishProviderOption(publishResult.repository.provider)
+      : null;
   const publishWizardSteps = [gt`Provider`, gt`Repository`, gt`Summary`] as const;
   const publishWizardStepSummaries = [
     publishedProvider?.label ?? publishProviderLabel,
@@ -1511,7 +1541,7 @@ function CheckoutGitActionsControl({
 
   // A disabled menu cannot refresh on open, and terminal edits or commits publish no status.
   const refreshStatusForEmptyMenu = () =>
-    requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
+    requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd, { passive: true });
 
   const initializeGit = () => {
     void (async () => {

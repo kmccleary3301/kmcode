@@ -62,6 +62,7 @@ import {
   Link2,
   MessagesSquare,
   Plus,
+  Radio,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -184,6 +185,8 @@ export interface RightPanelTabsProps {
   /** Keep separate from the DOM click handler so a MouseEvent cannot become a profile id. */
   onAddBrowserInProfile: (profileId: string) => void;
   onAddTerminal: () => void;
+  onAddPorts?: (() => void) | undefined;
+  portsAvailable?: boolean | undefined;
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddLinks?: () => void;
@@ -229,6 +232,7 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 const SURFACE_DISABLED_REASONS = {
   browser: msg("Browser previews are only available in the T3 Code desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
+  ports: msg("Ports are only available from a thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
   pullRequest: msg("This thread's branch has no pull request yet."),
@@ -256,6 +260,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
 const SURFACE_UNAVAILABLE_HINTS = {
   browser: msg("Only available in the desktop app."),
   terminal: msg("Available when a project is open."),
+  ports: msg("Available from a thread."),
   files: msg("Available when a project is open."),
   diff: msg("Available for Git repositories."),
   pullRequest: msg("No pull request on this branch yet."),
@@ -382,6 +387,7 @@ function RightPanelEmptyState(props: {
   onAddBrowserInProfile: (profileId: string) => void;
   browserProfiles: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   onAddTerminal: () => void;
+  onAddPorts?: (() => void) | undefined;
   onAddDiff: () => void;
   onAddFiles: () => void;
   onAddLinks?: (() => void) | undefined;
@@ -400,6 +406,7 @@ function RightPanelEmptyState(props: {
   pullRequestAvailable: boolean;
   pullRequestsAvailable: boolean;
   deviceAvailable: boolean;
+  portsAvailable?: boolean;
   subagentsAvailable: boolean;
   sideChatAvailable: boolean;
   sideChatDisabledReason: string | null;
@@ -425,6 +432,18 @@ function RightPanelEmptyState(props: {
       disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
       onClick: props.onAddTerminal,
     },
+    ...(props.onAddPorts
+      ? [
+          {
+            label: msg("Ports"),
+            icon: Radio,
+            shortcut: "O",
+            available: props.portsAvailable === true,
+            disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.ports),
+            onClick: props.onAddPorts,
+          },
+        ]
+      : []),
     {
       label: msg("Files"),
       icon: Files,
@@ -692,6 +711,8 @@ function surfaceTitle(
       return resolve(msg("Files"));
     case "links":
       return resolve(msg("Links"));
+    case "ports":
+      return resolve(msg("Ports"));
 
     case "file":
       return surface.relativePath.slice(
@@ -791,6 +812,8 @@ function SurfaceIcon({
       return <Files className="size-3 shrink-0" />;
     case "links":
       return <Link2 className="size-3 shrink-0" />;
+    case "ports":
+      return <Radio className="size-3 shrink-0" />;
 
     case "file":
       return (
@@ -1423,6 +1446,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
       onClick: props.onAddTerminal,
     },
+    ...(props.onAddPorts
+      ? [
+          {
+            label: msg("Ports"),
+            icon: Radio,
+            shortcut: "O",
+            available: props.portsAvailable === true,
+            disabledReason: messages(SURFACE_DISABLED_REASONS.ports),
+            onClick: props.onAddPorts,
+          },
+        ]
+      : []),
     {
       label: msg("Files"),
       icon: Files,
@@ -2047,6 +2082,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddBrowserInProfile={props.onAddBrowserInProfile}
             browserProfiles={browserProfiles}
             onAddTerminal={props.onAddTerminal}
+            onAddPorts={props.onAddPorts}
+            portsAvailable={props.portsAvailable === true}
             onAddDiff={props.onAddDiff}
             onAddFiles={props.onAddFiles}
             onAddLinks={props.onAddLinks}

@@ -44,6 +44,24 @@ describe("closedViewStore", () => {
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([publicId]);
   });
 
+  it("restores closed Ports tabs from history", async () => {
+    const id = useClosedViewStore.getState().remember({
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { id: "ports", kind: "ports" },
+    });
+
+    await useClosedViewStore.persist.rehydrate();
+
+    expect(useClosedViewStore.getState().entries).toMatchObject([
+      {
+        id,
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { id: "ports", kind: "ports" },
+      },
+    ]);
+  });
   it("removes private metadata and malformed entries from history saved by earlier versions", async () => {
     const store = useClosedViewStore.getState();
     const sideChatId = store.remember({

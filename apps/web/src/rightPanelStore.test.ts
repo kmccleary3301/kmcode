@@ -97,6 +97,19 @@ describe("rightPanelStore", () => {
         .entries.map((entry) => (entry.kind === "panel-tab" ? entry.surface.id : null)),
     ).toEqual(["device", "diff", pr.id]);
   });
+  it("records a closed Ports tab", () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "ports");
+    store.closeSurface(refA, "ports");
+
+    expect(useClosedViewStore.getState().entries).toMatchObject([
+      {
+        kind: "panel-tab",
+        threadRef: refA,
+        surface: { id: "ports", kind: "ports" },
+      },
+    ]);
+  });
 
   it("gives each host/device its own tab and preserves renamed tabs", () => {
     const store = useRightPanelStore.getState();

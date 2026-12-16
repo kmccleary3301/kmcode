@@ -25,6 +25,7 @@ const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
   "links",
+  "ports",
   "file",
   "preview",
   "device",
@@ -70,6 +71,7 @@ export type RightPanelSurface =
       folderTrail?: string;
     }
   | { id: "links"; kind: "links" }
+  | { id: "ports"; kind: "ports" }
   | {
       id: `file:${string}` | `attachment:${string}`;
       kind: "file";
@@ -356,6 +358,8 @@ const singletonSurface = (
       return { id: "files", kind };
     case "links":
       return { id: "links", kind };
+    case "ports":
+      return { id: "ports", kind };
     case "pull-requests":
       return { id: "pull-requests", kind };
     case "subagents":
@@ -850,6 +854,7 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       ];
                     }
                     if (surface.kind === "links") return [singletonSurface("links")];
+                    if (surface.kind === "ports") return [singletonSurface("ports")];
                     if (surface.kind !== "terminal") return [surface];
                     if (
                       !("resourceId" in surface) ||

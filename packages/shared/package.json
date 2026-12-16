@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./appearance": {
+      "types": "./src/appearance/index.ts",
+      "import": "./src/appearance/index.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

@@ -30,6 +30,27 @@ export type DiffThemeName = string;
 const syntaxThemeNames = new WeakMap<ThemeSyntax, string>();
 const registeredSyntaxThemes = new Set<string>();
 const loadingSyntaxThemes = new Set<string>();
+let activeAppearanceDiffTheme: string | null = null;
+
+export function setActiveAppearanceDiffTheme(themeName: string | null): void {
+  if (activeAppearanceDiffTheme !== themeName) {
+    activeAppearanceDiffTheme = themeName;
+    notifyThemeSyntaxListeners();
+  }
+  if (
+    themeName === null ||
+    hasResolvedThemes([themeName], "highlights") ||
+    loadingSyntaxThemes.has(themeName)
+  ) {
+    return;
+  }
+  loadingSyntaxThemes.add(themeName);
+  resolveTheme(themeName, "highlights")
+    .then(notifyThemeSyntaxListeners, (cause: unknown) =>
+      console.error(`Could not load the ${themeName} code theme.`, cause),
+    )
+    .finally(() => loadingSyntaxThemes.delete(themeName));
+}
 
 // Highlights caches a palette by name, and a re-imported theme keeps its id, so the name follows
 // the colors.
@@ -41,8 +62,13 @@ function syntaxThemeName(theme: "light" | "dark", syntax: ThemeSyntax): string {
   return name;
 }
 
-// Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
 export function resolveDiffThemeName(theme: "light" | "dark"): DiffThemeName {
+  if (activeAppearanceDiffTheme !== null) {
+    return hasResolvedThemes([activeAppearanceDiffTheme], "highlights")
+      ? activeAppearanceDiffTheme
+      : DIFF_THEME_NAMES[theme];
+  }
+  // Imported syntax colors become a Highlights palette once it resolves; until then code keeps Pierre.
   const syntax = getAppliedThemeSyntax(theme);
   if (!syntax) return DIFF_THEME_NAMES[theme];
   const name = syntaxThemeName(theme, syntax);

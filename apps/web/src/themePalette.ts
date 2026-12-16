@@ -415,7 +415,7 @@ export function storePublishedEnvironmentThemes(definitions: ReadonlyArray<Theme
   }
 }
 
-function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
+export function getEnvironmentThemes(): ReadonlyArray<ThemeDefinition> {
   return appAtomRegistry.get(environmentThemeDefinitionsAtom);
 }
 

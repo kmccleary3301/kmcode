@@ -8,6 +8,7 @@ import {
   THEME_FILE_VERSION,
 } from "./themePalette";
 import {
+  appearanceSyntaxPalette,
   pairVsCodeThemes,
   parseThemeImport,
   parseVsCodeThemeFile,
@@ -151,6 +152,32 @@ describe("VS Code theme import", () => {
       font_weight: 400,
     });
     expect(parseThemeFile(JSON.parse(serializeThemeFile(theme))).syntax).toEqual(theme.syntax);
+  });
+
+  it("maps normalized appearance scopes to Highlights token styles", () => {
+    const syntax = appearanceSyntaxPalette({
+      tokens: [
+        { scopes: ["keyword"], foreground: "var(--keyword-color)", fontStyle: [] },
+        { scopes: ["keyword.control"], foreground: "#ff0000", fontStyle: ["bold"] },
+        { scopes: ["comment"], foreground: "#00ff00", fontStyle: ["italic"] },
+      ],
+    });
+
+    expect(syntax.keyword).toEqual({
+      color: "#ff0000",
+      font_style: "normal",
+      font_weight: 700,
+    });
+    expect(syntax.operator).toEqual({
+      color: "var(--keyword-color)",
+      font_style: "normal",
+      font_weight: 400,
+    });
+    expect(syntax.comment).toEqual({
+      color: "#00ff00",
+      font_style: "italic",
+      font_weight: 400,
+    });
   });
 
   it("pairs light and dark files from one family into dual-mode themes", () => {

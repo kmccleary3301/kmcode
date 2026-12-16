@@ -19,6 +19,7 @@ import {
   type ThemeDefinition,
 } from "./themePalette";
 import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
+import type { AppearanceSyntax } from "@t3tools/shared/appearance";
 
 type VsCodeRgba = { r: number; g: number; b: number; a: number };
 type VsCodeRgb = { r: number; g: number; b: number };
@@ -164,6 +165,33 @@ const SYNTAX_SCOPES: ReadonlyArray<readonly [string, ...string[]]> = [
   ["diff.plus", "markup.inserted"],
   ["diff.minus", "markup.deleted"],
 ];
+
+export function appearanceSyntaxPalette(syntax: AppearanceSyntax): ThemeSyntax {
+  const palette: Record<string, ThemeSyntax[string]> = {};
+  for (const [tokenType, ...scopes] of SYNTAX_SCOPES) {
+    for (const scope of scopes) {
+      let match: AppearanceSyntax["tokens"][number] | undefined;
+      let specificity = 0;
+      for (const token of syntax.tokens) {
+        for (const selector of token.scopes) {
+          if (scope !== selector && !scope.startsWith(`${selector}.`)) continue;
+          const selectorSpecificity = selector.split(".").length;
+          if (selectorSpecificity < specificity) continue;
+          specificity = selectorSpecificity;
+          match = token;
+        }
+      }
+      if (match === undefined) continue;
+      palette[tokenType] = {
+        color: match.foreground,
+        font_style: match.fontStyle.includes("italic") ? "italic" : "normal",
+        font_weight: match.fontStyle.includes("bold") ? 700 : 400,
+      };
+      break;
+    }
+  }
+  return palette;
+}
 
 function parseTokenColors(
   tokenColors: unknown,

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./appearance": {
+      "types": "./src/appearance/index.ts",
+      "default": "./src/appearance/index.ts"
+    },
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",
@@ -844,6 +848,7 @@
     "@t3tools/source-control-core": "workspace:*",
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
+    "css-tree": "3.2.1",
     "effect": "catalog:",
     "emojibase-data": "18.0.0",
     "gt-i18n": "2.0.0-samsara.15",
@@ -853,6 +858,7 @@
   },
   "devDependencies": {
     "@effect/vitest": "catalog:",
+    "@types/css-tree": "2.3.10",
     "@types/mdast": "^4.0.4",
     "@types/three": "0.180.0",
     "remark-gfm": "catalog:",

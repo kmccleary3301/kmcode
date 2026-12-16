@@ -48,7 +48,7 @@ function quoteFontFamilyName(name: string): string {
   return `"${bare.replaceAll('"', "")}"`;
 }
 
-function cssFontFamilies(input: string): string | null {
+export function cssFontFamilies(input: string): string | null {
   const families = input
     .split(",")
     .map(quoteFontFamilyName)
@@ -131,7 +131,7 @@ function clampFontSize(value: number, minimum: number, maximum: number, fallback
   return Math.min(maximum, Math.max(minimum, Math.round(value)));
 }
 
-function clampInterfaceFontSize(value: number): number {
+export function clampInterfaceFontSize(value: number): number {
   return clampFontSize(
     value,
     MIN_INTERFACE_FONT_SIZE,
@@ -140,11 +140,11 @@ function clampInterfaceFontSize(value: number): number {
   );
 }
 
-function clampPromptFontSize(value: number): number {
+export function clampPromptFontSize(value: number): number {
   return clampFontSize(value, MIN_PROMPT_FONT_SIZE, MAX_PROMPT_FONT_SIZE, DEFAULT_PROMPT_FONT_SIZE);
 }
 
-function clampCodeFontSize(value: number): number {
+export function clampCodeFontSize(value: number): number {
   return clampFontSize(value, MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE, DEFAULT_CODE_FONT_SIZE);
 }
 

@@ -8,11 +8,16 @@ import {
   type SupportedLanguages,
 } from "@pierre/diffs";
 import type { ClientSettings } from "@t3tools/contracts/settings";
+import {
+  hashNormalizedAppearanceProfile,
+  type NormalizedAppearanceProfile,
+  type NormalizedAppearanceVariant,
+} from "@t3tools/shared/appearance";
 
 import vscodeHighContrast from "../../../../assets/themes-buffet/vscode-default-high-contrast.tmTheme.json" with { type: "json" };
 
-import { parseVsCodeThemeFile } from "../vscodeThemeImport";
-import { DIFF_THEME_NAMES } from "./diffRendering";
+import { appearanceSyntaxPalette, parseVsCodeThemeFile } from "../vscodeThemeImport";
+import { DIFF_THEME_NAMES, setActiveAppearanceDiffTheme } from "./diffRendering";
 
 const highContrastThemeName = "vscode-default-high-contrast";
 export const VS_CODE_HIGH_CONTRAST: typeof vscodeHighContrast & {
@@ -30,6 +35,9 @@ const highContrastOptions: { theme: string; themeType: "dark" } = {
   themeType: VS_CODE_HIGH_CONTRAST.type,
 };
 const registeredCodeThemeNames = new Set<string>();
+const registeredNormalizedSyntaxThemeNames = new Set<string>();
+let activeNormalizedSyntaxThemeName: string | null = null;
+let activeNormalizedSyntaxThemeKey: string | null = null;
 const syntaxThemeNames = [...Object.values(DIFF_THEME_NAMES), VS_CODE_HIGH_CONTRAST.name];
 
 /**
@@ -72,6 +80,82 @@ export function codeThemeOverride(preference: ClientSettings["codeTheme"]) {
   if (preference !== highContrastThemeName) return undefined;
   registerHighContrastCodeTheme();
   return highContrastOptions;
+}
+
+function syntaxThemeRegistration(name: string, variant: NormalizedAppearanceVariant) {
+  return {
+    name,
+    type: variant.appearance,
+    colors: {
+      "editor.background": variant.diff.background,
+      "editor.foreground": variant.diff.foreground,
+    },
+    tokenColors: variant.syntax.tokens.map((token) => ({
+      scope: [...token.scopes],
+      settings: {
+        foreground: token.foreground,
+        ...(token.background === undefined ? {} : { background: token.background }),
+        ...(token.fontStyle.length === 0 ? {} : { fontStyle: token.fontStyle.join(" ") }),
+      },
+    })),
+  };
+}
+
+export function registerNormalizedSyntaxTheme(
+  profile: NormalizedAppearanceProfile,
+  variant: NormalizedAppearanceVariant,
+): string {
+  const profileHash = hashNormalizedAppearanceProfile(profile);
+  const key = `${profileHash}:${variant.id}`;
+  const hasTokenColors = variant.syntax.tokens.length > 0;
+  const name = hasTokenColors
+    ? `t3-appearance-${profileHash.slice(0, 16)}-${variant.id}`
+    : DIFF_THEME_NAMES[variant.appearance];
+  if (activeNormalizedSyntaxThemeKey === key && activeNormalizedSyntaxThemeName === name) {
+    return name;
+  }
+  if (hasTokenColors && !registeredNormalizedSyntaxThemeNames.has(name)) {
+    registerCustomTheme(name, () => Promise.resolve(syntaxThemeRegistration(name, variant)));
+    registerCustomTheme(
+      name,
+      async () => {
+        const base = await getResolvedOrResolveTheme(
+          DIFF_THEME_NAMES[variant.appearance],
+          "highlights",
+        );
+        if (!base.zed) {
+          throw new Error(`${DIFF_THEME_NAMES[variant.appearance]} has no Highlights palette`);
+        }
+        return {
+          ...base.zed,
+          name,
+          style: {
+            ...base.zed.style,
+            "editor.background": variant.diff.background,
+            "editor.foreground": variant.diff.foreground,
+            syntax: {
+              ...base.zed.style.syntax,
+              ...appearanceSyntaxPalette(variant.syntax),
+            },
+          },
+        };
+      },
+      "zed",
+    );
+    registeredNormalizedSyntaxThemeNames.add(name);
+  }
+  activeNormalizedSyntaxThemeKey = key;
+  activeNormalizedSyntaxThemeName = name;
+  highlighterPromiseCache.clear();
+  setActiveAppearanceDiffTheme(name);
+  return name;
+}
+
+export function clearNormalizedSyntaxTheme(): void {
+  activeNormalizedSyntaxThemeKey = null;
+  activeNormalizedSyntaxThemeName = null;
+  highlighterPromiseCache.clear();
+  setActiveAppearanceDiffTheme(null);
 }
 
 export function getSyntaxHighlighterPromise(language: string): Promise<DiffsHighlighter> {

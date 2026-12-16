@@ -1,3 +1,4 @@
+// oxlint-disable effecttsgo/node-builtin-import -- Sync IPC runs under Effect.runSync; Effect's Node FileSystem is async.
 import * as NodeFS from "node:fs";
 
 import * as Effect from "effect/Effect";
@@ -11,7 +12,6 @@ import { makeSyncIpcMethod } from "../DesktopIpc.ts";
 export const getLegacyAppearanceImport = makeSyncIpcMethod({
   channel: IpcChannels.GET_LEGACY_APPEARANCE_IMPORT_CHANNEL,
   result: Schema.NullOr(Schema.Record(Schema.String, Schema.String)),
-  // Sync IPC runs under Effect.runSync, so this must not suspend: read with node:fs, not FileSystem.
   handler: Effect.fn("desktop.ipc.appearanceImport.get")(function* () {
     const environment = yield* DesktopEnvironment.DesktopEnvironment;
     const appearanceDir = environment.path.join(environment.stateDir, "appearance");

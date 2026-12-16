@@ -81,6 +81,17 @@ export function resolveProductDisplayName(
   return stage === "Local" ? identity.baseName : `${identity.baseName} (${stage})`;
 }
 
+// Upstream text names "T3 Code". Legacy profile folders ("T3 Code (Alpha)") and file markers
+// ("Written by T3 Code") identify data on disk, so they keep the upstream name.
+const UPSTREAM_PRODUCT_NAME = /(?<!(?:Written|Added) by )T3 Code(?! \((?:Alpha|Dev)\))/gu;
+
+/** Replaces upstream's product name in user-facing text with the profile's own name. */
+export function rebrandUpstreamProductText(text: string, profile: ProductProfile): string {
+  return profile === "upstream"
+    ? text
+    : text.replace(UPSTREAM_PRODUCT_NAME, resolveProductIdentity(profile).baseName);
+}
+
 export function resolveProductUpdateRepository(
   profile: ProductProfile,
   environment: ProductEnvironment = {},

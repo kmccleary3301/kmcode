@@ -18,6 +18,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { cliTestFiles } from "../../scripts/lib/cli-test-files";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
+import { productBrandingTransform } from "../../scripts/lib/product-branding";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
@@ -450,6 +451,16 @@ export default defineConfig(({ command, mode }) => {
       tanstackRouter({ autoCodeSplitting: true }),
       // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
       { ...gtCompiler(), apply: "build" },
+      // KM: renames upstream's product in UI text after gtCompiler has hashed the source text.
+      {
+        name: "km:product-branding",
+        apply: "build",
+        enforce: "post",
+        transform: productBrandingTransform({
+          profile: configuredProductProfile,
+          keepMessageSources: false,
+        }),
+      },
       react({ compiler: true }),
       tailwindPlugins(bundledDev),
       warmBundledDevPlugin(),

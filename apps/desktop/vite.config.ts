@@ -1,12 +1,13 @@
 import "vite-plus/test/config";
 import * as NodeOS from "node:os";
 
-import type { DesktopBridge } from "@t3tools/contracts";
+import { type DesktopBridge, parseProductProfile } from "@t3tools/contracts";
 import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
+import { productBrandingTransform } from "../../scripts/lib/product-branding.ts";
 
 const repoEnv = loadRepoEnv();
 const domTests = ["src/preview/PickPreload.test.ts"];
@@ -55,6 +56,16 @@ const pageWorldFunction = (): Rolldown.Plugin => ({
       await bundle.close();
     }
   },
+});
+
+// KM: renames upstream's product in main-process text. `m()` in src/i18n/messages.ts renames
+// message text, which GT hashes at runtime and so must reach it unchanged.
+const productBranding = (): Rolldown.Plugin => ({
+  name: "km:product-branding",
+  transform: productBrandingTransform({
+    profile: parseProductProfile(process.env.T3_PRODUCT_PROFILE),
+    keepMessageSources: true,
+  }),
 });
 
 export default defineConfig({
@@ -112,6 +123,7 @@ export default defineConfig({
       },
       outputOptions: { codeSplitting: false },
       entry: ["src/main.ts"],
+      plugins: [productBranding()],
       clean: true,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),
@@ -134,6 +146,7 @@ export default defineConfig({
         "src/snapShot/RegionSnapShotWorker.ts",
         "src/snapShot/SnapShotAccessibilityWorker.ts",
       ],
+      plugins: [productBranding()],
       clean: false,
       deps: {
         alwaysBundle: (id) => !id.startsWith("node:") && !isMainProcessExternal(id),

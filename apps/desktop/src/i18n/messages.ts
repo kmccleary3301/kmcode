@@ -1,8 +1,17 @@
 import { resolveLocale } from "@t3tools/client-runtime/locales";
+import { parseProductProfile, rebrandUpstreamProductText } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import { initializeGT, setLocale } from "gt-i18n";
+import { initializeGT, m as resolveMessage, setLocale, type Msg } from "gt-i18n";
 
 import * as ElectronApp from "../electron/ElectronApp.ts";
+
+declare const __T3CODE_BUILD_PRODUCT_PROFILE__: string | undefined;
+
+const buildProductProfile = parseProductProfile(
+  typeof __T3CODE_BUILD_PRODUCT_PROFILE__ === "string"
+    ? __T3CODE_BUILD_PRODUCT_PROFILE__
+    : undefined,
+);
 
 /**
  * `m` resolves a `msg()` message in the active UI language at call time. Pass numbers as strings
@@ -10,7 +19,17 @@ import * as ElectronApp from "../electron/ElectronApp.ts";
  * listener after each switch to a different UI language. Import both from here, not from
  * gt-i18n: this module sets GT up, so English renders before a language is applied.
  */
-export { m, onLocaleChange } from "gt-i18n";
+export function m(message: string | Msg, values?: Record<string, unknown>): string;
+export function m<T extends null | undefined>(message: T, values?: Record<string, unknown>): T;
+export function m(
+  message: string | Msg | null | undefined,
+  values?: Record<string, unknown>,
+): string | null | undefined {
+  const text = resolveMessage(message, values);
+  // KM: message source keeps upstream's name so GT's runtime hash still finds its translation.
+  return typeof text === "string" ? rebrandUpstreamProductText(text, buildProductProfile) : text;
+}
+export { onLocaleChange } from "gt-i18n";
 
 const DEFAULT_LOCALE = "en";
 

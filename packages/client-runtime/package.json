@@ -7,6 +7,10 @@
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./welcome-motion": "./src/welcomeMotion.ts",
+    "./activity-details": {
+      "types": "./src/activityDetails.ts",
+      "default": "./src/activityDetails.ts"
+    },
     "./navigation-entries": {
       "types": "./src/navigationEntries.ts",
       "default": "./src/navigationEntries.ts"

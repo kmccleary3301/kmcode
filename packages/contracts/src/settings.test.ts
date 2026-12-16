@@ -10,6 +10,8 @@ import {
 } from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
+  MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
+  MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
   ClaudeSettings,
   DEFAULT_SERVER_SETTINGS,
   DEFAULT_TEXT_FONT_SIZE,
@@ -408,6 +410,27 @@ describe("ClientSettings legacy sidebar", () => {
     expect(decodeClientSettings({}).legacySidebarEnabled).toBe(false);
     expect(decodeClientSettings({ legacySidebarEnabled: true }).legacySidebarEnabled).toBe(true);
   });
+});
+
+describe("ClientSettings sidebar preview count", () => {
+  it("defaults to six and accepts the allowed bounds", () => {
+    expect(decodeClientSettings({}).sidebarThreadPreviewCount).toBe(6);
+    expect(
+      decodeClientSettings({ sidebarThreadPreviewCount: MIN_SIDEBAR_THREAD_PREVIEW_COUNT })
+        .sidebarThreadPreviewCount,
+    ).toBe(MIN_SIDEBAR_THREAD_PREVIEW_COUNT);
+    expect(
+      decodeClientSettings({ sidebarThreadPreviewCount: MAX_SIDEBAR_THREAD_PREVIEW_COUNT })
+        .sidebarThreadPreviewCount,
+    ).toBe(MAX_SIDEBAR_THREAD_PREVIEW_COUNT);
+  });
+
+  it.each([MIN_SIDEBAR_THREAD_PREVIEW_COUNT - 1, MAX_SIDEBAR_THREAD_PREVIEW_COUNT + 1, 2.5])(
+    "rejects a preview count outside the allowed range: %s",
+    (value) => {
+      expect(() => decodeClientSettings({ sidebarThreadPreviewCount: value })).toThrow();
+    },
+  );
 });
 
 describe("client appearance settings", () => {

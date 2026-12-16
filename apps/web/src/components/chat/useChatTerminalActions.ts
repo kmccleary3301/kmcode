@@ -5,6 +5,8 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
+import { nativeTerminalLaunchPlan } from "../../nativeTerminalFallback.ts";
+import type { WorkLogEntry } from "../../session-logic";
 import type { Dispatch } from "react";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { selectThreadTerminalUiState } from "../../terminalUiStateStore";
@@ -322,6 +324,56 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
       }
     }
   };
+  const openNativeTerminalFallback = async (
+    fallback: NonNullable<WorkLogEntry["nativeTerminalFallback"]>,
+  ) => {
+    if (!hasTerminalWriteAccess() || !activeThreadRef || !activeThreadId || !activeProject) {
+      return;
+    }
+    const plan = nativeTerminalLaunchPlan(fallback);
+    const cwd = gitCwd ?? activeProject.workspaceRoot;
+    const worktreePath = activeThread?.worktreePath ?? null;
+
+    storeEnsureTerminal(activeThreadRef, plan.terminalId, { open: true, active: true });
+    setTerminalOpen(true);
+    focusTerminal(activeThreadRef, plan.terminalId);
+    setTerminalUiLaunchContext({ threadId: activeThreadId, cwd, worktreePath });
+    if (runningTerminalIds.includes(plan.terminalId)) return;
+
+    const launched = terminalActions.launchTerminal({
+      terminalId: plan.terminalId,
+      place: (terminalId) =>
+        storeEnsureTerminal(activeThreadRef, terminalId, { open: true, active: true }),
+      location: { cwd, worktreePath },
+    });
+    if (!launched) return;
+    const openResult = await launched.result;
+    if (openResult._tag === "Failure") {
+      if (!isAtomCommandInterrupted(openResult)) {
+        const error = squashAtomCommandFailure(openResult);
+        setThreadError(
+          activeThreadId,
+          thrownErrorMessage(error, m) ??
+            m(
+              msg`Failed to open the native ${{ runtime: fallback.runtime.toUpperCase() }} terminal.`,
+            ),
+        );
+      }
+      return;
+    }
+
+    const writeResult = await terminalActions.writeToTerminal(plan.terminalId, `${plan.command}\r`);
+    if (writeResult?._tag === "Failure" && !isAtomCommandInterrupted(writeResult)) {
+      const error = squashAtomCommandFailure(writeResult);
+      setThreadError(
+        activeThreadId,
+        thrownErrorMessage(error, m) ??
+          m(msg`Failed to start the native ${{ runtime: fallback.runtime.toUpperCase() }} client.`),
+      );
+    }
+  };
+  const openNativeTerminalFallbackStable = useStableCallback(openNativeTerminalFallback);
+
   const runProjectScriptStable = useStableCallback(runProjectScript);
 
   const runShellCommand = (command: string) => {
@@ -472,6 +524,7 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     lastInvokedScriptByProjectId,
     requestClosePanelTerminalStable,
     requestCloseTerminalStable,
+    openNativeTerminalFallbackStable,
     runProjectScriptStable,
     runShellCommandStable,
     setTerminalOpenStable,

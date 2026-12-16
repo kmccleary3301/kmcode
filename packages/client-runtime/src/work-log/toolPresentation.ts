@@ -5,6 +5,7 @@ import type {
   ToolActivityNativeAppReference,
   ToolActivitySource,
   ToolActivitySurface,
+  OrchestrationV2NativeTerminalFallback,
 } from "@t3tools/contracts";
 
 export interface ExtractedToolActivityPresentation {
@@ -136,4 +137,32 @@ export function extractToolActivityPresentation(
     ...(toolSource ? { toolSource } : {}),
     ...(viewedImagePath ? { viewedImagePath } : {}),
   };
+}
+
+const MAX_NATIVE_TERMINAL_FALLBACK_FIELD_LENGTH = 256;
+
+function fallbackText(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const text = value.trim();
+  return text.length > 0 &&
+    text.length <= MAX_NATIVE_TERMINAL_FALLBACK_FIELD_LENGTH &&
+    !/[\u0000-\u001f\u007f]/u.test(text)
+    ? text
+    : undefined;
+}
+
+export function parseNativeTerminalFallback(
+  value: unknown,
+): OrchestrationV2NativeTerminalFallback | undefined {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
+  if (!("runtime" in value) || !("providerInstanceId" in value) || !("feature" in value)) {
+    return undefined;
+  }
+  const { runtime, providerInstanceId, feature } = value;
+  if (runtime !== "pi" && runtime !== "omp") return undefined;
+  const safeProviderInstanceId = fallbackText(providerInstanceId);
+  const safeFeature = fallbackText(feature);
+  return safeProviderInstanceId && safeFeature
+    ? { runtime, providerInstanceId: safeProviderInstanceId, feature: safeFeature }
+    : undefined;
 }

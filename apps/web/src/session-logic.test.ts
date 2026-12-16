@@ -1132,6 +1132,36 @@ describe("native provider presentation in the v2 timeline", () => {
     expect(rows.map((row) => row.kind)).toEqual(["message"]);
   });
 
+  it("preserves native terminal fallback metadata on v2 system notices", () => {
+    const item = {
+      ...base,
+      type: "system_notice" as const,
+      message: "Open the native OMP terminal for this thread to continue.",
+      level: "warning" as const,
+      nativeTerminalFallback: {
+        runtime: "omp",
+        providerInstanceId: "omp-main",
+        feature: "setTitle",
+      },
+    } satisfies OrchestrationV2TurnItem;
+    const [entry] = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [visible(item)],
+      optimisticMessages: [],
+    });
+
+    expect(entry).toMatchObject({
+      kind: "work",
+      entry: {
+        sourceActivityKind: "runtime.warning",
+        nativeTerminalFallback: {
+          runtime: "omp",
+          providerInstanceId: "omp-main",
+          feature: "setTitle",
+        },
+      },
+    });
+  });
+
   it.each([{ exitCode: 2 }])(
     "keeps completed command failures visible without exposing output: %j",
     (result) => {

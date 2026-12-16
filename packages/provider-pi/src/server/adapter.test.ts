@@ -1954,6 +1954,47 @@ describe("PiAdapter", () => {
     }),
   );
 
+  piEach(
+    [
+      { name: "Pi", dialect: undefined, runtime: "pi" },
+      { name: "OMP", dialect: OMP_DIALECT, runtime: "omp" },
+    ] as const,
+    "offers the $name terminal for unsupported extension UI requests",
+    ({ dialect, runtime }) =>
+      Effect.gen(function* () {
+        const { fake, harness, thread } = yield* openPi(dialect === undefined ? {} : { dialect });
+        const turn = yield* beginTurn(thread, fake);
+        const fresh = afterEvents(harness);
+        yield* fake.emit({
+          type: "extension_ui_request",
+          id: "ui-set-title",
+          method: "setTitle",
+          title: "Set terminal title",
+          message: "Set the native terminal title",
+        });
+        const notice = yield* harness.awaitMatchingEvent(
+          (event) =>
+            fresh(event) &&
+            event.type === "turn_item.updated" &&
+            event.turnItem.type === "system_notice",
+        );
+        if (notice.type !== "turn_item.updated" || notice.turnItem.type !== "system_notice") {
+          throw new Error("Expected an unsupported native UI notice");
+        }
+        assert.deepEqual(notice.turnItem.nativeTerminalFallback, {
+          runtime,
+          providerInstanceId: PI_INSTANCE_ID,
+          feature: "setTitle",
+        });
+        assert.include(
+          notice.turnItem.message,
+          `Open the native ${runtime.toUpperCase()} terminal`,
+        );
+        yield* fake.emitAll(pi.agentEnd(), pi.settled());
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      }),
+  );
+
   const emitAsyncWidget = (fake: FakePi, id: string, runs: ReadonlyArray<unknown>) =>
     fake.emit({
       type: "extension_ui_request",

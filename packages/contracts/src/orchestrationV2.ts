@@ -2223,6 +2223,13 @@ const OrchestrationV2FeedbackRequestFields = {
   conversationTrace: Schema.optionalKey(AgentFeedbackTrace),
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
+export const OrchestrationV2NativeTerminalFallback = Schema.Struct({
+  runtime: Schema.Literals(["pi", "omp"]),
+  providerInstanceId: Schema.String,
+  feature: Schema.String,
+});
+export type OrchestrationV2NativeTerminalFallback =
+  typeof OrchestrationV2NativeTerminalFallback.Type;
 
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
@@ -2377,6 +2384,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
+      nativeTerminalFallback: Schema.optional(OrchestrationV2NativeTerminalFallback),
     }),
     Schema.Struct({
       ...base,

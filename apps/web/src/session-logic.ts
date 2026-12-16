@@ -10,6 +10,7 @@ import {
   type OrchestrationV2RunAttempt,
   type OrchestrationV2TurnItem,
   type RunId,
+  OrchestrationV2NativeTerminalFallback,
   type ToolActivitySurface,
   type ToolActivityIcon,
   type ToolActivitySource,
@@ -17,7 +18,10 @@ import {
   type TurnItemId,
   type OrchestrationV2RunStatus,
 } from "@t3tools/contracts";
-import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
+import {
+  extractToolActivityPresentation,
+  parseNativeTerminalFallback,
+} from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import {
@@ -88,6 +92,7 @@ export interface WorkLogEntry {
   readonly toolIcon?: ToolActivityIcon;
   readonly toolSource?: ToolActivitySource;
   readonly sourceActivityKind?: string;
+  readonly nativeTerminalFallback?: OrchestrationV2NativeTerminalFallback;
   readonly taskId?: string;
   readonly agentRole?: string;
   readonly toolData?: unknown;
@@ -524,12 +529,15 @@ function projectedWorkEntry(
         changedFiles: item.files.map((file) => file.path),
         toolData: item,
       };
-    case "system_notice":
+    case "system_notice": {
+      const nativeTerminalFallback = parseNativeTerminalFallback(item.nativeTerminalFallback);
       return {
         ...common,
         label: item.message,
         ...(item.level === "info" ? {} : { sourceActivityKind: "runtime.warning" }),
+        ...(nativeTerminalFallback === undefined ? {} : { nativeTerminalFallback }),
       };
+    }
     case "error": {
       const presentation = providerErrorPresentation(item, resolve);
       return {

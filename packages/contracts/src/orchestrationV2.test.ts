@@ -47,6 +47,38 @@ const decodeOrchestrationV2ProviderCapabilities = Schema.decodeUnknownSync(
   OrchestrationV2ProviderCapabilities,
 );
 
+it("preserves native terminal fallback metadata in system notice codecs", () => {
+  const fallback = {
+    runtime: "omp",
+    providerInstanceId: "omp-main",
+    feature: "setTitle",
+  };
+  const decoded = decodeOrchestrationV2TurnItemJson({
+    id: "native-notice",
+    threadId: "thread-1",
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: DateTime.formatIso(now),
+    completedAt: DateTime.formatIso(now),
+    updatedAt: DateTime.formatIso(now),
+    type: "system_notice",
+    message: "Open the native OMP terminal for this thread to continue.",
+    nativeTerminalFallback: fallback,
+  });
+
+  expect(decoded).toMatchObject({ nativeTerminalFallback: fallback });
+  expect(encodeOrchestrationV2TurnItemJson(decoded)).toMatchObject({
+    nativeTerminalFallback: fallback,
+  });
+});
+
 describe("orchestration V2 contracts", () => {
   it("decodes thread event types from a newer server as skippable items", () => {
     const decodeWireItems = Schema.decodeUnknownSync(

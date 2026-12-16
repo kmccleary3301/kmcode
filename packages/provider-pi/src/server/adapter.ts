@@ -24,6 +24,7 @@ import {
   type OrchestrationV2Subagent,
   type OrchestrationV2SubagentLiveContent,
   type OrchestrationV2TurnItem,
+  type OrchestrationV2NativeTerminalFallback,
   type OrchestrationV2UserInputQuestion,
   type ProviderApprovalDecision,
   type ProviderApprovalOption,
@@ -2435,6 +2436,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         nativeItemId: string,
         message: string,
         level?: "info" | "warning" | "error",
+        nativeTerminalFallback?: OrchestrationV2NativeTerminalFallback,
       ) {
         const emittedAt = yield* DateTime.now;
         // The settled turn's run no longer ingests, so the session persists late notices itself.
@@ -2455,6 +2457,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             type: "system_notice",
             message,
             ...(level === undefined ? {} : { level }),
+            ...(nativeTerminalFallback === undefined ? {} : { nativeTerminalFallback }),
           },
         });
       });
@@ -2519,7 +2522,31 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           method !== "input" &&
           method !== "editor"
         ) {
-          yield* Effect.logDebug("Ignoring pi extension UI update.", { method });
+          const turn = extensionOutputTurn(threadState);
+          if (turn === null) {
+            yield* Effect.logDebug("Ignoring pi extension UI update.", { method });
+            return;
+          }
+          const runtime = dialect.binary;
+          const requestMessage = recordString(event, "message")?.trim();
+          const description =
+            requestMessage !== undefined &&
+            requestMessage.length > 0 &&
+            requestMessage.length <= 512 &&
+            !/[\u0000-\u001f\u007f]/u.test(requestMessage)
+              ? requestMessage
+              : `Native ${runtime.toUpperCase()} UI request "${method}"`;
+          yield* emitSystemNotice(
+            turn,
+            `native-ui-fallback:${turn.providerTurn.id}:${turn.nextItemOrdinal}`,
+            `${description}. Open the native ${runtime.toUpperCase()} terminal for this thread to continue.`,
+            "warning",
+            {
+              runtime,
+              providerInstanceId: options.instanceId,
+              feature: method,
+            },
+          );
           return;
         }
         if (nativeRequestId === undefined) return;

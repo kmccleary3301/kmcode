@@ -6,13 +6,15 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  isOrchestrationV2WorkActive,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type EnvironmentId,
+  type OrchestrationV2TurnItem,
   type ThreadId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { useSyncLayout } from "@legendapp/list/react";
 import { Link } from "@tanstack/react-router";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveViewedImageAsset,
@@ -28,7 +30,15 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import { claudeSkillInvocation } from "@t3tools/shared/toolActivity";
 import { msg, T, useGT, useMessages, Var, select, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentProps,
+  type KeyboardEvent,
+} from "react";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import {
@@ -43,6 +53,12 @@ import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 import { McpSignInCard } from "./McpSignInCard";
+import { NativeNotice } from "./NativeNotice";
+import { NativeTodoPane } from "./NativeTodoPane";
+import { ToolWorkEntryCard } from "./ToolWorkEntryCard";
+import { TranscriptStyleCtx } from "./transcriptStyle";
+import { readNativeTodoPlan, type NativeTodoPlan } from "./todoPlan";
+import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -63,6 +79,7 @@ import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 import { useEnvironmentQuerySelector } from "../../state/query";
+import { environmentThreadDetails } from "../../state/threads";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
 import { cn } from "~/lib/utils";
@@ -350,27 +367,178 @@ type WorkEntryRowProps = {
   displayLabel?: string | undefined;
   groupAnchorKey?: string;
 };
+const NO_LIFECYCLE_ITEMS: ReadonlyArray<OrchestrationV2TurnItem> = [];
+
+type TimelineThreadTurnItemProjection = {
+  readonly projection: {
+    readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
+  };
+};
+
+const selectTimelineThreadTurnItems = (
+  thread: TimelineThreadTurnItemProjection | null | undefined,
+) => thread?.projection.turnItems ?? NO_LIFECYCLE_ITEMS;
+
+function isToolWorkEntry(workEntry: TimelineWorkEntry): boolean {
+  if (workEntry.questionAnswer !== undefined) return false;
+  const itemType = workEntry.itemType ?? workEntry.projectedItem?.item.type;
+  if (itemType !== undefined) {
+    return (
+      itemType === "command_execution" ||
+      itemType === "file_change" ||
+      itemType === "dynamic_tool" ||
+      itemType === "subagent" ||
+      itemType === "web_search" ||
+      itemType === "file_search"
+    );
+  }
+  return workEntry.command !== undefined || workEntry.toolData !== undefined;
+}
+
+function TimelineToolWorkEntryCardRow(props: {
+  readonly workEntry: TimelineWorkEntry;
+  readonly workspaceRoot: string | undefined;
+  readonly groupAnchorKey?: string | undefined;
+  readonly autoExpanded?: boolean | undefined;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const groupView = use(WorkGroupViewCtx);
+  const { workEntry } = props;
+  const item = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
+  const iconName = workEntryIconName(workEntry);
+  const identityIcon = workEntry.toolIcon ?? workEntry.toolSource?.icon;
+  const icon =
+    identityIcon !== undefined ||
+    iconName === "t3-code" ||
+    iconName === "browser" ||
+    iconName === "device" ||
+    iconName === "pull-request" ? (
+      <ToolActivityIconView
+        icon={identityIcon}
+        fallbackName={iconName}
+        className="icon size-3.5 shrink-0"
+        muted
+      />
+    ) : null;
+  const detailSource = workEntry.projectedItem
+    ? {
+        kind: "projected" as const,
+        projectedItem: workEntry.projectedItem,
+        environmentId: ctx.activeThreadEnvironmentId,
+      }
+    : undefined;
+  const groupAnchorKey = props.groupAnchorKey;
+  const onToggleEntry =
+    groupView !== null
+      ? () => groupView.onToggleEntry()
+      : groupAnchorKey === undefined
+        ? undefined
+        : () => ctx.onToggleWorkEntry(groupAnchorKey);
+  const cardProps = {
+    environmentId: ctx.activeThreadEnvironmentId,
+    entry: workEntry,
+    workspaceRoot: props.workspaceRoot,
+    cwd: ctx.markdownCwd ?? props.workspaceRoot,
+    icon,
+    detailSource,
+    disclosureCache: ctx.workGroupViewState.expandedEntries,
+    autoExpanded: props.autoExpanded ?? ctx.autoExpandedEntryIds.has(workEntry.id),
+    onToggleEntry,
+    onImageExpand: (source: string, alt: string) =>
+      ctx.onImageExpand({ images: [{ src: source, name: alt }], index: 0 }),
+  };
+  const readsLifecycle =
+    item !== undefined &&
+    (isT3ThreadWait(item) || (isNativeWaitTool(item) && isOrchestrationV2WorkActive(item.status)));
+  return readsLifecycle ? (
+    <TimelineWaitToolWorkEntryCardRow item={item} cardProps={cardProps} />
+  ) : (
+    <ToolWorkEntryCard {...cardProps} />
+  );
+}
+
+function TimelineWaitToolWorkEntryCardRow(props: {
+  readonly item: OrchestrationV2TurnItem;
+  readonly cardProps: ComponentProps<typeof ToolWorkEntryCard>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const lifecycleItems = useAtomValue(
+    environmentThreadDetails.threadAtom(
+      scopeThreadRef(ctx.activeThreadEnvironmentId, props.item.threadId),
+    ),
+    selectTimelineThreadTurnItems,
+  );
+  return <ToolWorkEntryCard {...props.cardProps} lifecycleItems={lifecycleItems} />;
+}
+
+export function TimelineNativeWorkflowToolRow({
+  row,
+}: {
+  readonly row: Extract<TimelineRow, { kind: "event" }>;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const item = row.projectedItem.item;
+  if (item.type !== "dynamic_tool") return null;
+  const workEntry: TimelineWorkEntry = {
+    id: item.id,
+    createdAt: row.createdAt,
+    label: item.title?.trim() || item.type.replaceAll("_", " "),
+    tone: "tool",
+    itemType: item.type,
+    structuredPayload: item,
+    projectedItem: row.projectedItem,
+  };
+  return (
+    <TimelineToolWorkEntryCardRow
+      workEntry={workEntry}
+      workspaceRoot={ctx.workspaceRoot}
+      autoExpanded={ctx.autoExpandedEntryIds.has(item.id)}
+    />
+  );
+}
+
+function TimelineTodoWorkEntryRow(props: { readonly plan: NativeTodoPlan }) {
+  const ctx = use(TimelineRowCtx);
+  return (
+    <NativeTodoPane plan={props.plan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
+  );
+}
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
+  const ctx = use(TimelineRowCtx);
+  const transcriptStyle = use(TranscriptStyleCtx);
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  if (item?.type !== "notification" || childThreadId === undefined) {
-    return <WorkEntryLogRow {...props} />;
+  if (item?.type === "notification" && childThreadId !== undefined) {
+    return (
+      <SubagentNotificationLink
+        parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
+        childThreadId={childThreadId}
+        taskIds={item.source.kind === "delegated_task" ? item.source.taskIds : undefined}
+        outcome={item.outcome}
+        createdAt={props.workEntry.createdAt}
+        timestampFormat={ctx.timestampFormat}
+        onOpenThread={ctx.onOpenThread}
+        fallback={<WorkEntryLogRow {...props} />}
+      />
+    );
   }
-  const ctx = use(TimelineRowCtx);
-  return (
-    <SubagentNotificationLink
-      parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
-      childThreadId={childThreadId}
-      taskIds={item.source.kind === "delegated_task" ? item.source.taskIds : undefined}
-      outcome={item.outcome}
-      createdAt={props.workEntry.createdAt}
-      timestampFormat={ctx.timestampFormat}
-      onOpenThread={ctx.onOpenThread}
-      fallback={<WorkEntryLogRow {...props} />}
-    />
-  );
+  const todoPlan =
+    item?.type === "todo_list" || item?.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
+  if (transcriptStyle !== "default" && todoPlan !== null) {
+    return <TimelineTodoWorkEntryRow plan={todoPlan} />;
+  }
+  if (transcriptStyle !== "default" && isToolWorkEntry(props.workEntry)) {
+    return (
+      <TimelineToolWorkEntryCardRow
+        workEntry={props.workEntry}
+        workspaceRoot={props.workspaceRoot}
+        groupAnchorKey={props.groupAnchorKey}
+      />
+    );
+  }
+  return <WorkEntryLogRow {...props} />;
 });
 
 export function ViewedImagesTimelineRow({
@@ -408,6 +576,7 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
+  const transcriptStyle = use(TranscriptStyleCtx);
   const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -484,6 +653,29 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
   const notice = workEntry.structuredPayload;
+  if (transcriptStyle !== "default" && notice?.type === "system_notice") {
+    return (
+      <NativeNotice
+        item={notice}
+        timestampFormat={timestampFormat}
+        expanded={expanded}
+        action={
+          notice.mcpSignIn !== undefined && notice.providerThreadId !== null ? (
+            <McpSignInAction
+              environmentId={ctx.activeThreadEnvironmentId}
+              threadId={notice.threadId}
+              providerThreadId={notice.providerThreadId}
+              server={notice.mcpSignIn.server}
+              noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+            />
+          ) : undefined
+        }
+        onExpandedChange={(open) => {
+          if (open !== expanded) toggleExpanded();
+        }}
+      />
+    );
+  }
   // The sign-in that finishes a server an agent added for the user; other notices stay rows.
   if (
     notice?.type === "system_notice" &&

@@ -91,6 +91,12 @@ import {
 } from "@t3tools/shared/toolActivityCopy";
 import { isHostPath } from "@t3tools/shared/path";
 
+import {
+  nativeTodoPlanTasks,
+  readNativeTodoPlan,
+  type NativeTodoPlan,
+  type NativeTodoTask,
+} from "./todoPlan";
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
     return entry.message.role === "assistant" ? (entry.message.runId ?? null) : null;
@@ -542,6 +548,18 @@ export type TimelineLatestRun = Pick<
   ThreadRunSummary,
   "runId" | "status" | "startedAt" | "completedAt" | "turnEnded"
 >;
+export interface TurnRecapFile {
+  readonly path: string;
+  readonly additions: number;
+  readonly deletions: number;
+}
+
+export interface TurnRecap {
+  readonly runId: RunId;
+  readonly todos: ReadonlyArray<NativeTodoTask>;
+  readonly files: ReadonlyArray<TurnRecapFile>;
+  readonly checkpoint: boolean;
+}
 
 const INLINE_AGENT_LIMIT = 3;
 
@@ -706,6 +724,9 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      plan?: OrchestrationV2ProjectedTurnItem;
+      planRunLive?: boolean;
+      turnRecap?: TurnRecap;
     }
   | {
       kind: "assistant-meta";
@@ -1099,6 +1120,18 @@ function timelineEntryIsTodoUpdate(entry: TimelineEntry): boolean {
         : undefined;
   const item = projectedItem?.item;
   return item?.type === "todo_list" || (item?.type === "dynamic_tool" && item.toolName === "todo");
+}
+function timelineEntryPlan(entry: TimelineEntry): OrchestrationV2ProjectedTurnItem | undefined {
+  const projected =
+    entry.kind === "event"
+      ? entry.projectedItem
+      : entry.kind === "work"
+        ? entry.entry.projectedItem
+        : undefined;
+  const item = projected?.item;
+  return item?.type === "todo_list" || (item?.type === "dynamic_tool" && item.toolName === "todo")
+    ? projected
+    : undefined;
 }
 
 function responseBoundaryRunId(entry: TimelineEntry): RunId | null {
@@ -2125,6 +2158,92 @@ export function deriveMessagesTimelineRows(
     input.isWorking &&
     entry.toolLifecycleStatus === "inProgress" &&
     (entry.runId == null ? runlessWorkActive : entry.runId === unsettledRunId);
+  const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
+  for (const summary of input.turnDiffSummaries) {
+    if (summary.assistantMessageId !== null) {
+      turnDiffSummaryByAssistantMessageId.set(summary.assistantMessageId, summary);
+    }
+  }
+  const latestPlanByRun = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  const reportedPlanByRun = new Map<string, NativeTodoPlan>();
+  for (const entry of timelineEntries) {
+    const plan = timelineEntryPlan(entry);
+    if (plan === undefined) continue;
+    const runKey = plan.item.runId ?? entry.id;
+    const inFlight = plan.item.status === "pending" || plan.item.status === "running";
+    if (!inFlight || !latestPlanByRun.has(runKey)) latestPlanByRun.set(runKey, plan);
+    const reported =
+      inFlight || (plan.item.type !== "todo_list" && plan.item.type !== "dynamic_tool")
+        ? null
+        : readNativeTodoPlan(plan.item);
+    if (reported !== null) reportedPlanByRun.set(runKey, reported);
+  }
+  const lastAnswerByRun = new Map<RunId, Extract<TimelineEntry, { kind: "message" }>>();
+  for (const entry of timelineEntries) {
+    if (
+      entry.kind === "message" &&
+      entry.message.role === "assistant" &&
+      entry.message.runId !== null
+    ) {
+      lastAnswerByRun.set(entry.message.runId, entry);
+    }
+  }
+  const turnRecapByEntryId = new Map<string, TurnRecap>();
+  for (const [runId, answer] of lastAnswerByRun) {
+    if (runIdIsActiveResponse(runId) || answer.message.streaming) continue;
+    const checkpointFiles = turnDiffSummaryByAssistantMessageId.get(answer.message.id)?.files ?? [];
+    const files = checkpointFiles.map(({ path, additions, deletions }) => ({
+      path,
+      additions,
+      deletions,
+    }));
+    const checkpoint = files.length > 0;
+    const reported = reportedPlanByRun.get(runId);
+    const todos = reported === undefined ? [] : nativeTodoPlanTasks(reported);
+    if (todos.length > 0 || files.length > 0) {
+      turnRecapByEntryId.set(answer.id, { runId, todos, files, checkpoint });
+    }
+  }
+  const recappedRunIds = new Set([...turnRecapByEntryId.values()].map((recap) => recap.runId));
+  const planByUserMessageEntryId = new Map<string, OrchestrationV2ProjectedTurnItem>();
+  const planRunLiveByUserMessageEntryId = new Map<string, boolean>();
+  for (let index = 0; index < timelineEntries.length; index += 1) {
+    const entry = timelineEntries[index];
+    if (!entry || entry.kind !== "message" || entry.message.role !== "user") continue;
+    let turnRunId: RunId | null = entry.message.runId ?? null;
+    let turnPlan: OrchestrationV2ProjectedTurnItem | undefined;
+    for (let nextIndex = index + 1; nextIndex < timelineEntries.length; nextIndex += 1) {
+      const follower = timelineEntries[nextIndex];
+      if (!follower) continue;
+      if (timelineEntryStartsResponse(follower)) break;
+      if (turnRunId === null) {
+        const followerRunId =
+          follower.kind === "work"
+            ? follower.entry.runId
+            : follower.kind === "event"
+              ? follower.projectedItem.item.runId
+              : follower.kind === "message"
+                ? follower.message.runId
+                : null;
+        if (followerRunId != null) turnRunId = followerRunId;
+      }
+      const followerPlan = timelineEntryPlan(follower);
+      if (followerPlan !== undefined && turnPlan === undefined) {
+        const runKey = followerPlan.item.runId ?? follower.id;
+        turnPlan = latestPlanByRun.get(runKey) ?? followerPlan;
+      }
+    }
+    const resolvedPlan =
+      (turnRunId === null ? undefined : latestPlanByRun.get(turnRunId)) ?? turnPlan;
+    if (resolvedPlan === undefined) continue;
+    const resolvedRunId = resolvedPlan.item.runId ?? turnRunId;
+    if (resolvedRunId !== null && recappedRunIds.has(resolvedRunId)) continue;
+    planByUserMessageEntryId.set(entry.id, resolvedPlan);
+    planRunLiveByUserMessageEntryId.set(
+      entry.id,
+      turnRunId === null ? runlessWorkActive : runIdIsActiveResponse(turnRunId),
+    );
+  }
 
   const activeTurnHeaderIndex = input.isWorking
     ? lastResponseBoundaryIndex(timelineEntries) + 1
@@ -2837,6 +2956,11 @@ export function deriveMessagesTimelineRows(
       (terminalAssistantMessageIds.has(timelineEntry.message.id) ||
         keptReplyMessageIds.has(timelineEntry.message.id)) &&
       !assistantResponseStillInProgress;
+    const userPlan =
+      timelineEntry.message.role === "user"
+        ? planByUserMessageEntryId.get(timelineEntry.id)
+        : undefined;
+    const turnRecap = turnRecapByEntryId.get(timelineEntry.id);
 
     nextRows.push({
       kind: "message",
@@ -2857,6 +2981,13 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
           : undefined,
+      ...(turnRecap === undefined ? {} : { turnRecap }),
+      ...(userPlan === undefined
+        ? {}
+        : {
+            plan: userPlan,
+            planRunLive: planRunLiveByUserMessageEntryId.get(timelineEntry.id) ?? false,
+          }),
     });
   }
 

@@ -8,9 +8,14 @@ import { HandoffRequestCard } from "./HandoffRequestCard";
 import { LinkRequestCard } from "./LinkRequestCard";
 import { SecretRequestCard } from "./SecretRequestCard";
 import { TimelineRowCtx, type TimelineRow } from "./timelineRowContext";
+import { NativeTodoPane } from "./NativeTodoPane";
+import { TimelineNativeWorkflowToolRow } from "./TimelineWorkEntryRow";
+import { TranscriptStyleCtx } from "./transcriptStyle";
+import { readNativeTodoPlan } from "./todoPlan";
 
 export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "event" }> }) {
   const ctx = use(TimelineRowCtx);
+  const transcriptStyle = use(TranscriptStyleCtx);
   const gt = useGT();
   const { item, visibility } = row.projectedItem;
   const retryRunId =
@@ -20,6 +25,16 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     ctx.retryableWorkspacePreparationRunIds.has(item.runId)
       ? item.runId
       : null;
+  const todoPlan =
+    item.type === "todo_list" || item.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
+  if (transcriptStyle !== "default" && todoPlan !== null) {
+    return (
+      <NativeTodoPane plan={todoPlan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
+    );
+  }
+  if (transcriptStyle !== "default" && item.type === "dynamic_tool") {
+    return <TimelineNativeWorkflowToolRow row={row} />;
+  }
   if (item.type === "subagent") {
     const disclosure = row.agentDisclosure;
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;

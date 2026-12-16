@@ -1872,6 +1872,29 @@ export function isIntermediateCheckpointBaseline(
     checkpoint.ordinalWithinScope > 0
   );
 }
+/**
+ * A lost run binding is recoverable when the settled run still points at this baseline.
+ */
+export function isRecoverableCheckpointBaseline(input: {
+  readonly checkpoint: Pick<
+    OrchestrationV2Checkpoint,
+    "id" | "appRunOrdinal" | "ordinalWithinScope" | "runId"
+  >;
+  readonly run: Pick<OrchestrationV2Run, "ordinal" | "checkpointId" | "status"> | undefined;
+  readonly providerTurn: Pick<OrchestrationV2ProviderTurn, "providerThreadId"> | undefined;
+  readonly providerThreadId: ProviderThreadId;
+}): boolean {
+  const { checkpoint, run, providerTurn, providerThreadId } = input;
+  return (
+    isIntermediateCheckpointBaseline(checkpoint) &&
+    run !== undefined &&
+    run.ordinal === checkpoint.ordinalWithinScope &&
+    run.checkpointId === checkpoint.id &&
+    (run.status === "completed" || run.status === "interrupted") &&
+    providerTurn !== undefined &&
+    providerTurn.providerThreadId === providerThreadId
+  );
+}
 
 export function findProviderHandoffAtRewindBoundary(
   providerThread: OrchestrationV2ProviderThread,

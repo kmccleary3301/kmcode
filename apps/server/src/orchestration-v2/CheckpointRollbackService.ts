@@ -3,6 +3,7 @@ import {
   CheckpointScopeId,
   type CommandId,
   isIntermediateCheckpointBaseline,
+  isRecoverableCheckpointBaseline,
   latestProviderTurnForAttempt,
   type OrchestrationV2DomainEvent,
   ProviderThreadId,
@@ -247,22 +248,42 @@ export const layer: Layer.Layer<
       }
 
       const intermediateBaseline = isIntermediateCheckpointBaseline(checkpoint);
+      const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+      const targetRun =
+        intermediateBaseline && !restoreFiles
+          ? (yield* projections.getThreadRecords(input.threadId, ["runs"], {
+              runStatuses: ["completed", "interrupted"],
+            })).runs.find((run) => run.ordinal === targetOrdinal)
+          : undefined;
+      const targetTurn =
+        latestProviderTurnForAttempt(context.providerTurns, targetAttempt?.id) ??
+        context.providerTurns.find((turn) => turn.id === targetAttempt?.providerTurnId);
+      const recoverableIntermediateBaseline =
+        intermediateBaseline &&
+        isRecoverableCheckpointBaseline({
+          checkpoint,
+          run: targetRun,
+          providerTurn: targetTurn,
+          providerThreadId: providerThread.id,
+        });
+      const intermediateBaselineNeedsHandoff =
+        intermediateBaseline && !recoverableIntermediateBaseline;
       const rewindHandoff = context.rewindHandoff;
-      if (intermediateBaseline && (restoreFiles || rewindHandoff?.delivery?.status !== "inline")) {
+      if (
+        intermediateBaseline &&
+        (restoreFiles ||
+          (intermediateBaselineNeedsHandoff && rewindHandoff?.delivery?.status !== "inline"))
+      ) {
         return yield* invalidTarget();
       }
-      const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
       let rollbackTarget: ProviderAdapter.ProviderAdapterRollbackTarget;
-      if (targetOrdinal === 0 || intermediateBaseline) {
+      if (targetOrdinal === 0 || intermediateBaselineNeedsHandoff) {
         rollbackTarget = {
           type: "thread_start",
           checkpointId: checkpoint.id,
           appRunOrdinal: 0,
         };
       } else {
-        const targetTurn =
-          latestProviderTurnForAttempt(context.providerTurns, targetAttempt?.id) ??
-          context.providerTurns.find((turn) => turn.id === targetAttempt?.providerTurnId);
         if (
           targetAttempt === undefined ||
           targetTurn === undefined ||

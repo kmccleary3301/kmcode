@@ -1519,6 +1519,78 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         rollbackThread.mock.calls[1]![0].providerThreadTurns.map((turn) => turn.id),
         [ProviderTurnId.make("non-git-resent-turn")],
       );
+      const recoverable = yield* completeMessage("non-git-recoverable-baseline");
+      const laterRun = yield* completeMessage("non-git-recoverable-later-run");
+      assert.isAbove(laterRun.run.ordinal, recoverable.run.ordinal);
+      const afterCapture = yield* orchestrator.getThreadProjection(threadId);
+      const settledRun = afterCapture.runs.find((run) => run.id === recoverable.run.id);
+      const recoveredCheckpoint = afterCapture.checkpoints.find(
+        (checkpoint) => checkpoint.id === recoverable.checkpoint.id,
+      );
+      assert.isDefined(settledRun);
+      assert.isDefined(recoveredCheckpoint);
+      if (settledRun === undefined || recoveredCheckpoint === undefined) return;
+      const recoveredAt = yield* DateTime.now;
+      yield* eventSink.write({
+        commandId: CommandId.make("non-git-recoverable-baseline-seed"),
+        events: [
+          {
+            id: EventId.make("non-git-recoverable-baseline-binding-run"),
+            type: "run.updated",
+            threadId,
+            runId: settledRun.id,
+            nodeId: recoveredCheckpoint.nodeId,
+            providerInstanceId: settledRun.providerInstanceId,
+            occurredAt: recoveredAt,
+            payload: {
+              ...settledRun,
+              status: "completed",
+              checkpointId: recoveredCheckpoint.id,
+            },
+          },
+          {
+            id: EventId.make("non-git-recoverable-baseline-binding-checkpoint"),
+            type: "checkpoint.captured",
+            threadId,
+            nodeId: recoveredCheckpoint.nodeId,
+            providerInstanceId: settledRun.providerInstanceId,
+            driver,
+            occurredAt: recoveredAt,
+            payload: {
+              ...recoveredCheckpoint,
+              runId: null,
+              appRunOrdinal: null,
+              status: "missing",
+            },
+          },
+        ],
+      });
+      const recoveredCommandId = CommandId.make("non-git-recoverable-baseline-rewind");
+      yield* orchestrator.dispatch({
+        type: "checkpoint.rollback",
+        commandId: recoveredCommandId,
+        threadId,
+        checkpointId: recoveredCheckpoint.id,
+        scopeId: recoveredCheckpoint.scopeId,
+        restoreFiles: false,
+      });
+      yield* worker.drain();
+      const recoveredEffects = yield* outbox.listByCommandId(recoveredCommandId);
+      assert.deepEqual(
+        recoveredEffects.map((effect) => ({ status: effect.status, lastError: effect.lastError })),
+        [{ status: "succeeded", lastError: null }],
+      );
+      assert.equal(rollbackThread.mock.calls.length, 3);
+      const recoveredRollback = rollbackThread.mock.calls.at(-1)?.[0];
+      assert.isDefined(recoveredRollback);
+      if (recoveredRollback === undefined) return;
+      assert.equal(recoveredRollback.target.type, "provider_turn");
+      if (recoveredRollback.target.type === "provider_turn") {
+        assert.equal(
+          recoveredRollback.target.providerTurn.id,
+          ProviderTurnId.make("non-git-recoverable-baseline-turn"),
+        );
+      }
     }).pipe(Effect.provide(Layer.merge(Layer.fresh(layerTest), NodeServices.layer))),
   );
 
@@ -1722,6 +1794,26 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
               ),
               ["provider-thread.rollback"],
             );
+          }
+          if (status === "stale") {
+            const conversationCommandId = CommandId.make("runtime-rollback-stale-conversation");
+            const conversationOnly = yield* orchestrator
+              .dispatch({
+                type: "checkpoint.rollback",
+                commandId: conversationCommandId,
+                threadId,
+                checkpointId,
+                scopeId: scope.id,
+                restoreFiles: false,
+              })
+              .pipe(Effect.flip);
+            assert.instanceOf(conversationOnly, Orchestrator.OrchestratorDispatchError);
+            assert.equal(
+              conversationOnly.cause,
+              `Checkpoint ${checkpointId} is stale and cannot be restored.`,
+            );
+            assert.equal(yield* orchestrator.getThreadEventSequence(threadId), previousSequence);
+            assert.deepEqual(yield* outbox.listByCommandId(conversationCommandId), []);
           }
         }
       }

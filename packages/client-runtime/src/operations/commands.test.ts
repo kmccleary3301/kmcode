@@ -11,6 +11,7 @@ import {
   ProviderInstanceId,
   ProviderDriverKind,
   ProviderSessionId,
+  ProviderThreadId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -236,6 +237,61 @@ describe("V2 environment commands", () => {
           restoreFiles: false,
         },
       ]);
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+  it.effect("rejects stale checkpoints for conversation-only rewind", () =>
+    Effect.gen(function* () {
+      const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
+      const checkpointId = CheckpointId.make("checkpoint-stale-run");
+      const projection: OrchestrationV2ThreadProjection = {
+        ...v2Projection,
+        checkpointScopes: [
+          {
+            id: scopeId,
+            threadId: v2ThreadId,
+            runId: RunId.make("run-root-stale"),
+            nodeId: NodeId.make("node-run-stale"),
+            parentScopeId: null,
+            providerThreadId: ProviderThreadId.make("provider-thread-root-stale"),
+            kind: "root_run",
+            ordinalWithinParent: 0,
+            advancesAppRunCount: true,
+            cwd: "/workspace",
+            createdAt: v2Now,
+          },
+        ],
+        checkpoints: [
+          {
+            id: checkpointId,
+            threadId: v2ThreadId,
+            scopeId,
+            runId: null,
+            nodeId: NodeId.make("node-run-stale"),
+            parentCheckpointId: null,
+            ordinalWithinScope: 1,
+            appRunOrdinal: null,
+            ref: CheckpointRef.make("refs/t3/stale-run"),
+            status: "stale",
+            files: [],
+            capturedAt: v2Now,
+          },
+        ],
+      };
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+      const error = yield* revertThreadCheckpoint({
+        commandId: CommandId.make("rollback-stale-run"),
+        threadId: v2ThreadId,
+        turnCount: 1,
+        restoreFiles: false,
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+      );
+
+      expect(error._tag).toBe("OrchestrationV2CheckpointUnavailableError");
+      expect(commands).toEqual([]);
     }).pipe(Effect.provide(layerTestRandom)),
   );
 

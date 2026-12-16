@@ -72,6 +72,7 @@ import {
   liveQuestionRequestIds,
   orchestratorMcpQuestionBlocksSend,
   isIntermediateCheckpointBaseline,
+  isRecoverableCheckpointBaseline,
   repositoryRewindCheckpoint,
   parseGoalCommand,
   orchestrationV2RunWorkStartedAt,
@@ -16644,6 +16645,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
+      const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
+      const targetProviderTurn =
+        targetRun === undefined ? undefined : providerTurnForRun(projection, targetRun);
+      const recoverableIntermediateBaseline =
+        intermediateBaseline &&
+        isRecoverableCheckpointBaseline({
+          checkpoint: targetCheckpoint,
+          run: targetRun,
+          providerTurn: targetProviderTurn,
+          providerThreadId: providerThread.id,
+        });
       if (intermediateBaseline) {
         if (command.restoreFiles !== false) {
           return yield* new OrchestratorDispatchError({
@@ -16653,19 +16665,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               "The preceding run has no file checkpoint. Rewind the conversation and keep file changes.",
           });
         }
-        const { rewindHandoff } = yield* mapDispatchError(command)(
-          projectionStore.getCheckpointRollbackContext(command.threadId, {
-            providerThreadId: providerThread.id,
-            scopeId: command.scopeId,
-            checkpointId: command.checkpointId,
-          }),
-        );
-        if (rewindHandoff?.delivery?.status !== "inline") {
-          return yield* new OrchestratorDispatchError({
-            commandId: command.commandId,
-            commandType: command.type,
-            cause: "The provider conversation cannot be restored to the start of this handoff.",
-          });
+        if (!recoverableIntermediateBaseline) {
+          const { rewindHandoff } = yield* mapDispatchError(command)(
+            projectionStore.getCheckpointRollbackContext(command.threadId, {
+              providerThreadId: providerThread.id,
+              scopeId: command.scopeId,
+              checkpointId: command.checkpointId,
+            }),
+          );
+          if (rewindHandoff?.delivery?.status !== "inline") {
+            return yield* new OrchestratorDispatchError({
+              commandId: command.commandId,
+              commandType: command.type,
+              cause: "The provider conversation cannot be restored to the start of this handoff.",
+            });
+          }
         }
       }
       const worktreePath = projection.thread.worktreePath;
@@ -16763,10 +16777,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
       }
 
-      if (!intermediateBaseline && targetOrdinal > 0) {
-        const targetRun = projection.runs.find((run) => run.ordinal === targetOrdinal);
-        const targetProviderTurn =
-          targetRun === undefined ? undefined : providerTurnForRun(projection, targetRun);
+      if ((!intermediateBaseline || recoverableIntermediateBaseline) && targetOrdinal > 0) {
         if (
           targetRun === undefined ||
           targetRun.status === "rolled_back" ||

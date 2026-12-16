@@ -10,6 +10,9 @@ import {
 } from "./providerInstance.ts";
 import {
   ClientSettingsSchema,
+  DEFAULT_PORT_AUTO_FORWARD_LIMIT,
+  MAX_PORT_AUTO_FORWARD_LIMIT,
+  MIN_PORT_AUTO_FORWARD_LIMIT,
   MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
   MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
   ClaudeSettings,
@@ -82,6 +85,35 @@ describe("ClientSettings shimmer frame rate", () => {
 
   it.each([0, 25, 29.5])("rejects a rate the picker does not offer: %s", (value) => {
     expect(() => decodeClientSettings({ shimmerFrameRate: value })).toThrow();
+  });
+});
+
+describe("ClientSettings port forwarding", () => {
+  it("defaults exclusions and the auto-forward limit for existing clients", () => {
+    const settings = decodeClientSettings({});
+    expect(settings.portForwardExclusions).toEqual([]);
+    expect(settings.portAutoForwardLimit).toBe(DEFAULT_PORT_AUTO_FORWARD_LIMIT);
+  });
+
+  it.each([MIN_PORT_AUTO_FORWARD_LIMIT - 1, MAX_PORT_AUTO_FORWARD_LIMIT + 1, 2.5])(
+    "rejects an auto-forward limit outside the allowed range: %s",
+    (value) => {
+      expect(() => decodeClientSettings({ portAutoForwardLimit: value })).toThrow();
+    },
+  );
+  it("preserves visible suppression entries and rejects invalid excluded ports", () => {
+    const exclusions = [
+      { environmentId: "env-1", remotePort: 5173, hidden: false },
+      { environmentId: "env-1", remotePort: 3000, hidden: true },
+    ];
+    expect(
+      decodeClientSettings({ portForwardExclusions: exclusions }).portForwardExclusions,
+    ).toEqual(exclusions);
+    expect(() =>
+      decodeClientSettings({
+        portForwardExclusions: [{ environmentId: "", remotePort: 0, hidden: true }],
+      }),
+    ).toThrow();
   });
 });
 

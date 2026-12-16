@@ -22,10 +22,94 @@ import { m } from "../i18n/messages";
 import { environmentAtomList } from "./environmentAtomList";
 import { environmentSession } from "./session";
 
+import {
+  createInitialPortForwardingPolicyState,
+  type PortForwardingPolicyState,
+} from "./portForwardingPolicy";
+
+type EnvironmentPortMap = Map<EnvironmentId, PortForwardingPolicyState>;
+
+const autoForwardingPolicies: EnvironmentPortMap = new Map();
+const discoveredPortsByEnvironment = new Map<EnvironmentId, ReadonlySet<number>>();
+
+export function getPortForwardingPolicyState(environmentId: EnvironmentId) {
+  const current = autoForwardingPolicies.get(environmentId);
+  if (current) return current;
+  const initial = createInitialPortForwardingPolicyState();
+  autoForwardingPolicies.set(environmentId, initial);
+  return initial;
+}
+
+export function setPortForwardingPolicyState(
+  environmentId: EnvironmentId,
+  state: PortForwardingPolicyState,
+): void {
+  autoForwardingPolicies.set(environmentId, state);
+}
+
+export function setDiscoveredPortForwardingPorts(
+  environmentId: EnvironmentId,
+  ports: ReadonlySet<number>,
+): void {
+  discoveredPortsByEnvironment.set(environmentId, ports);
+}
+
+export function setPortForwardingSuppressed(
+  environmentId: EnvironmentId,
+  remotePort: number,
+  suppressed: boolean,
+): void {
+  const current = getPortForwardingPolicyState(environmentId);
+  const suppressedPorts = new Set(current.suppressedPorts);
+  if (suppressed) suppressedPorts.add(remotePort);
+  else suppressedPorts.delete(remotePort);
+  setPortForwardingPolicyState(environmentId, { ...current, suppressedPorts });
+}
+
+export function setPortForwardingFailed(
+  environmentId: EnvironmentId,
+  remotePort: number,
+  failed: boolean,
+): void {
+  const current = getPortForwardingPolicyState(environmentId);
+  const failedPorts = new Set(current.failedPorts);
+  if (failed) failedPorts.add(remotePort);
+  else failedPorts.delete(remotePort);
+  setPortForwardingPolicyState(environmentId, { ...current, failedPorts });
+}
+export function clearPortForwardingFailures(environmentId: EnvironmentId): void {
+  const current = getPortForwardingPolicyState(environmentId);
+  if (current.failedPorts.size === 0) return;
+  setPortForwardingPolicyState(environmentId, {
+    ...current,
+    failedPorts: new Set<number>(),
+  });
+}
+
+export function resetPortForwardingPolicyState(environmentId: EnvironmentId): void {
+  autoForwardingPolicies.delete(environmentId);
+  discoveredPortsByEnvironment.delete(environmentId);
+}
+
+function absorbDiscoveredPortsIntoBaseline(environmentId: EnvironmentId): void {
+  const current = getPortForwardingPolicyState(environmentId);
+  setPortForwardingPolicyState(environmentId, {
+    baselineEstablished: true,
+    baselinePorts: new Set(discoveredPortsByEnvironment.get(environmentId) ?? []),
+    pendingPorts: new Set<number>(),
+    suppressedPorts: current.suppressedPorts,
+    failedPorts: new Set<number>(),
+  });
+}
+
 const EMPTY_FORWARDS: ReadonlyArray<DesktopPortForward> = [];
 
 const previewBridge = () =>
   typeof window === "undefined" ? undefined : window.desktopBridge?.preview;
+/** Whether this runtime can use the desktop's port-forwarding RPCs. */
+export function isPortForwardingAvailable(): boolean {
+  return previewBridge() !== undefined;
+}
 
 /** Ports of other environments the desktop app forwards to this machine; empty elsewhere. */
 const portForwardsAtom = Atom.make(
@@ -163,7 +247,26 @@ export function forwardPort(environmentId: EnvironmentId, remotePort: number) {
 export function stopPortForward(environmentId: EnvironmentId, remotePort: number) {
   return previewBridge()?.stopPortForward(environmentId, remotePort) ?? Promise.resolve();
 }
-
+export async function stopAllPortForwards(environmentId?: EnvironmentId): Promise<void> {
+  const bridge = previewBridge();
+  if (!bridge) return;
+  const forwards = await bridge.listPortForwards();
+  const affectedEnvironments = new Set<EnvironmentId>(
+    environmentId === undefined ? autoForwardingPolicies.keys() : [environmentId],
+  );
+  const forwardsToStop = forwards.filter(
+    (forward) => environmentId === undefined || forward.environmentId === environmentId,
+  );
+  for (const forward of forwardsToStop) affectedEnvironments.add(forward.environmentId);
+  await Promise.all(
+    forwardsToStop.map((forward) =>
+      bridge.stopPortForward(forward.environmentId, forward.remotePort),
+    ),
+  );
+  for (const affectedEnvironment of affectedEnvironments) {
+    absorbDiscoveredPortsIntoBaseline(affectedEnvironment);
+  }
+}
 /** `url` with its host and port moved to the forward's end on this machine. */
 export function forwardedUrl(forward: DesktopPortForward, url?: string): string {
   const local = new URL(url ?? "http://localhost/");

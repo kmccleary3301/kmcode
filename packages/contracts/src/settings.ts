@@ -16,6 +16,7 @@ import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   EnvironmentId,
+  PortSchema,
   ForwardCompatibleNullable,
   CliArgsString,
   ForwardCompatibleOptional,
@@ -472,6 +473,24 @@ export const VoiceTranscriptionDestination = Schema.Union([
 ]);
 export type VoiceTranscriptionDestination = typeof VoiceTranscriptionDestination.Type;
 
+export const MIN_PORT_AUTO_FORWARD_LIMIT = 1;
+export const MAX_PORT_AUTO_FORWARD_LIMIT = 1000;
+export const PortAutoForwardLimit = Schema.Int.check(
+  Schema.isBetween({
+    minimum: MIN_PORT_AUTO_FORWARD_LIMIT,
+    maximum: MAX_PORT_AUTO_FORWARD_LIMIT,
+  }),
+);
+export type PortAutoForwardLimit = typeof PortAutoForwardLimit.Type;
+export const DEFAULT_PORT_AUTO_FORWARD_LIMIT: PortAutoForwardLimit = 100;
+
+export const ClientPortForwardExclusion = Schema.Struct({
+  environmentId: EnvironmentId,
+  remotePort: PortSchema,
+  hidden: Schema.Boolean,
+});
+export type ClientPortForwardExclusion = typeof ClientPortForwardExclusion.Type;
+
 export const ClientSettingsSchema = Schema.Struct({
   notificationMode: NotificationMode.pipe(
     Schema.withDecodingDefault(Effect.succeed("off" as const)),
@@ -720,6 +739,12 @@ export const ClientSettingsSchema = Schema.Struct({
   // Opt-in TeX typesetting in rendered Markdown. Off keeps math parsing and
   // KaTeX out of the render path entirely.
   mathRenderingEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  portForwardExclusions: Schema.Array(ClientPortForwardExclusion).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  portAutoForwardLimit: PortAutoForwardLimit.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_PORT_AUTO_FORWARD_LIMIT)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;

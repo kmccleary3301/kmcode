@@ -15,6 +15,11 @@ const EMPTY_PORTS: ReadonlyArray<DiscoveredLocalServer> = Object.freeze([]);
 interface DiscoveredPortsState {
   readonly servers: ReadonlyArray<DiscoveredLocalServer>;
   readonly configuredUrlProbing: boolean;
+  readonly isLoaded: boolean;
+  readonly isPending: boolean;
+  readonly error: string | null;
+  readonly dataUpdatedAt: number;
+  readonly refresh: () => void;
 }
 
 export function boundConfiguredLocalServerUrls(
@@ -63,6 +68,11 @@ export function useDiscoveredPortsState(
   return {
     servers: query.data?.servers ?? EMPTY_PORTS,
     configuredUrlProbing: query.data?.configuredUrlProbing === true,
+    isLoaded: query.data !== null,
+    isPending: query.isPending,
+    error: query.error,
+    dataUpdatedAt: query.dataUpdatedAt,
+    refresh: query.refresh,
   };
 }
 

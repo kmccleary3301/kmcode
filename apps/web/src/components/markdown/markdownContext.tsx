@@ -115,6 +115,7 @@ import {
 import { useClientSettings } from "../../hooks/useSettings";
 import { mediaMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 
+import type { MarkdownExtensions } from "../../markdown/wordsHast";
 let latestWorkspaceBasenameLookup = 0;
 
 /** Claims the newest basename lookup; the returned check fails once a later open claims one. */
@@ -261,12 +262,21 @@ export interface ChatMarkdownProps {
   headingLevelOffset?: number | undefined;
   /** Optional explicit KaTeX macros map; when omitted, macros are loaded from the environment. */
   mathMacros?: Readonly<Record<string, string>> | undefined;
+  /** Upstream ChatMarkdown compatibility fields used by compact or cached callers. */
+  renderInsights?: boolean | undefined;
+  inline?: boolean | undefined;
+  agentDirectories?: (() => ReadonlyArray<string>) | undefined;
+  streamingId?: string | undefined;
+  workspaceMutationId?: string | null | undefined;
+  extensions?: MarkdownExtensions | undefined;
 }
 
 export interface ChatMarkdownContextReference {
   kind: string;
   contextId: string;
   label: string;
+  leading?: boolean | undefined;
+  trailing?: boolean | undefined;
 }
 
 interface MarkdownActionFailureContext {

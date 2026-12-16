@@ -17,6 +17,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { environmentSession } from "../state/session";
 
 import ChatMarkdownRenderer from "./ChatMarkdownStream";
+import ChatMarkdownCompatibility from "./ChatMarkdown";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import {
   hasMarkdownFilePrimaryAction,
@@ -124,6 +125,16 @@ async function renderChatMarkdownDocument(element: ReactNode, expectedText?: str
     "text/html",
   );
 }
+
+describe("ChatMarkdown compatibility entry point", () => {
+  it("renders through KM StreamMDX", async () => {
+    const html = await renderChatMarkdownMarkup(
+      <ChatMarkdownCompatibility cwd="/tmp/project" text="A **formatted** paragraph." />,
+    );
+
+    expect(html).toContain('data-stream-mdx=""');
+  });
+});
 
 describe("ChatMarkdown bare anchor placeholders", () => {
   it.each(["<A>", "<a>", "<a >", "<a/>", "<A/>", "<a />"])(

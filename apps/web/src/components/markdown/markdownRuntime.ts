@@ -39,6 +39,7 @@ export interface KmMarkdownRenderOptions {
   readonly isStreaming: boolean;
   readonly pullRequestRepositoryUrl: string | null;
   readonly skillNames: readonly string[];
+  readonly mathEnabled?: boolean;
   readonly urlTransform?: UrlTransform;
 }
 
@@ -192,7 +193,7 @@ function snapshotInit(
 ): NonNullable<CompileMarkdownSnapshotDirectOptions["init"]> {
   const initOptions = createKmMarkdownInitOptions(config.features.softBreaks ?? "preserve");
   return {
-    docPlugins: initOptions.docPlugins,
+    docPlugins: config.features,
     themes: config.themes,
     highlightEngine: config.highlightEngine,
     extensionId: config.extensionId,
@@ -282,12 +283,19 @@ export function useKmMarkdownRenderConfig(
   const darkThemeName = useDiffThemeName("dark");
   const markdownThemes = useMarkdownCodeThemes(lightThemeName, darkThemeName);
   const codeTheme = useClientSettings((settings) => settings.codeTheme);
-  const { lineBreaks, parseRawHtml, streamWordFade, isStreaming, skillNames, urlTransform } =
-    options;
+  const {
+    lineBreaks,
+    parseRawHtml,
+    streamWordFade,
+    isStreaming,
+    skillNames,
+    mathEnabled = true,
+    urlTransform,
+  } = options;
   const initOptions = createKmMarkdownInitOptions(lineBreaks ? "hard" : "preserve");
-  const themes: { light: CodeHighlightTheme; dark: CodeHighlightTheme } =
+  const themes: { readonly light: CodeHighlightTheme; readonly dark: CodeHighlightTheme } =
     codeTheme === VS_CODE_HIGH_CONTRAST.name ? highContrastThemes : markdownThemes;
-  const features: StreamingFeatureFlags = initOptions.docPlugins;
+  const features: StreamingFeatureFlags = { ...initOptions.docPlugins, math: mathEnabled };
   // The shared HAST schema stores property names; stream-mdx takes HTML attribute names.
   const attributes = Object.fromEntries(
     Object.entries(CHAT_MARKDOWN_SANITIZE_SCHEMA.attributes ?? {}).map(([tag, definitions]) => [

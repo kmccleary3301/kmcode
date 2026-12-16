@@ -118,3 +118,17 @@
   max-width: 24rem;
   overflow-wrap: break-word;
 }
+
+.chat-markdown[data-markdown-inline] {
+  display: inline;
+  width: auto;
+}
+
+.chat-markdown[data-markdown-inline] > [data-stream-mdx] {
+  display: contents;
+}
+
+.chat-markdown[data-markdown-inline] .markdown-paragraph {
+  display: inline;
+  margin: 0;
+}

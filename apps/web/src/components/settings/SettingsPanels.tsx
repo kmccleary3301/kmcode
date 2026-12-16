@@ -32,6 +32,7 @@ import {
   SidebarProjectSortOrder,
   ScreenReaderAnnouncements,
   ToolCallVisibility,
+  ToolDetail,
 } from "@t3tools/contracts/settings";
 import {
   managedUpdatesDenial,
@@ -1371,6 +1372,30 @@ export function GeneralSettingsPanel() {
       </SettingsSection>
       <FoldedSettingsSection id="legacy-features" title={gt`Legacy features`}>
         <SettingsRow
+          {...setting("legacy-plan-mode")}
+          description={gt`Restore Build/Plan, /plan, /default, and Shift+Tab. Off uses build mode.`}
+          control={
+            <Switch
+              checked={settings.planModeEnabled}
+              onCheckedChange={(checked) => updateSettings({ planModeEnabled: Boolean(checked) })}
+              aria-label={gt`Plan mode (legacy)`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("legacy-context-window-indicator")}
+          description={gt`Show context window usage as a circular indicator in the composer.`}
+          control={
+            <Switch
+              checked={settings.contextWindowMeterEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ contextWindowMeterEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Context window indicator (legacy)`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("legacy-sidebar")}
           description={gt`Restore per-project thread trees instead of the default flat sidebar.`}
           control={
@@ -1430,6 +1455,32 @@ export function ChatSettingsPanel() {
                 updateSettings({ composerRichTextEnabled: Boolean(checked) })
               }
               aria-label={gt`Rich text composer`}
+            />
+          }
+        />
+        <SettingsRow
+          {...setting("composer-collapse")}
+          description={gt`Rest the composer of an existing thread into a single line when you scroll the conversation. Focus the composer or start typing to expand it again.`}
+          resetAction={
+            settings.composerCollapseOnScroll !==
+            DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset composer collapse to default`}
+                onClick={() =>
+                  updateSettings({
+                    composerCollapseOnScroll: DEFAULT_UNIFIED_SETTINGS.composerCollapseOnScroll,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.composerCollapseOnScroll}
+              onCheckedChange={(checked) =>
+                updateSettings({ composerCollapseOnScroll: Boolean(checked) })
+              }
+              aria-label={gt`Collapse composer on scroll`}
             />
           }
         />
@@ -1664,6 +1715,7 @@ export function ChatSettingsPanel() {
 
       <SettingsSection id="activity" title={gt`Activity`}>
         <ToolCallVisibilityRow />
+        <ToolDetailRow />
       </SettingsSection>
 
       <SettingsSection id="screen-reader" title={gt`Screen reader`}>
@@ -1719,6 +1771,54 @@ function ToolCallVisibilityRow() {
             {ToolCallVisibility.literals.map((value) => (
               <SelectItem key={value} value={value}>
                 {messages(TOOL_CALL_VISIBILITY_LABELS[value])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
+const TOOL_DETAIL_LABELS: Record<ToolDetail, string | Msg> = {
+  compact: msg("Compact"),
+  rich: msg("Rich"),
+  minimal: msg("Minimal"),
+};
+
+const isToolDetail = Schema.is(ToolDetail);
+
+function ToolDetailRow() {
+  const messages = useMessages();
+  const setting = useSearchableSetting();
+  const gt = useGT();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  return (
+    <SettingsRow
+      {...setting("tool-detail")}
+      description={gt`Compact hides direct file-read bodies and diff hunk headers; edits remain live. Rich keeps current tool details. Minimal keeps steps collapsed until clicked.`}
+      resetAction={
+        settings.toolDetail !== DEFAULT_UNIFIED_SETTINGS.toolDetail ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset tool detail to default`}
+            onClick={() => updateSettings({ toolDetail: DEFAULT_UNIFIED_SETTINGS.toolDetail })}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={settings.toolDetail}
+          onValueChange={(value) => {
+            if (isToolDetail(value)) updateSettings({ toolDetail: value });
+          }}
+        >
+          <SelectTrigger size="sm" className="w-full sm:w-40" aria-label={gt`Tool detail`}>
+            <SelectValue>{messages(TOOL_DETAIL_LABELS[settings.toolDetail])}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {ToolDetail.literals.map((value) => (
+              <SelectItem key={value} value={value}>
+                {messages(TOOL_DETAIL_LABELS[value])}
               </SelectItem>
             ))}
           </SelectPopup>

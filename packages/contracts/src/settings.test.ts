@@ -464,6 +464,33 @@ describe("ClientSettings sidebar preview count", () => {
     },
   );
 });
+describe("ClientSettings restored KM settings", () => {
+  it("decodes expected defaults and explicit values", () => {
+    expect(decodeClientSettings({})).toMatchObject({
+      composerCollapseOnScroll: true,
+      contextWindowMeterEnabled: false,
+      planModeEnabled: false,
+      toolDetail: "compact",
+    });
+    expect(
+      decodeClientSettings({
+        composerCollapseOnScroll: false,
+        contextWindowMeterEnabled: true,
+        planModeEnabled: true,
+        toolDetail: "minimal",
+      }),
+    ).toMatchObject({
+      composerCollapseOnScroll: false,
+      contextWindowMeterEnabled: true,
+      planModeEnabled: true,
+      toolDetail: "minimal",
+    });
+  });
+
+  it("rejects unsupported tool detail values", () => {
+    expect(() => decodeClientSettings({ toolDetail: "verbose" })).toThrow();
+  });
+});
 
 describe("client appearance settings", () => {
   it("defaults code-theme and text typography preferences and preserves selections", () => {

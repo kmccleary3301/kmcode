@@ -122,11 +122,15 @@ describe("searchSettings", () => {
       }),
     );
   });
-  it("finds restored sidebar, loader, and port-forwarding settings", () => {
+  it("finds restored KM settings and port-forwarding controls", () => {
     const ids = (query: string) => searchSettings(query).map((item) => item.id);
     expect(ids("project thread tree")).toContain("legacy-sidebar");
     expect(ids("spinner globe favicon")).toContain("transcript-loaders");
     expect(ids("forwarding port listener")).toContain("port-auto-forward-limit");
+    expect(ids("build plan composer old")).toContain("legacy-plan-mode");
+    expect(ids("composer meter usage tokens")).toContain("legacy-context-window-indicator");
+    expect(ids("collapse composer scroll")).toContain("composer-collapse");
+    expect(ids("tools steps compact rich minimal")).toContain("tool-detail");
     expect(searchSettings("project thread tree")).toContainEqual(
       expect.objectContaining({
         id: "legacy-sidebar",

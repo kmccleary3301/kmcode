@@ -598,6 +598,20 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("beta folders project tree classic sidebar")],
   },
   {
+    id: "legacy-plan-mode",
+    title: msg("Plan mode (legacy)"),
+    to: "/settings/general",
+    targetId: "legacy-features",
+    searchTerms: [msg("build plan composer Shift+Tab old")],
+  },
+  {
+    id: "legacy-context-window-indicator",
+    title: msg("Context window indicator (legacy)"),
+    to: "/settings/general",
+    targetId: "legacy-features",
+    searchTerms: [msg("composer meter usage tokens circle context window old")],
+  },
+  {
     id: "legacy-sidebar",
     title: msg("Sidebar (legacy)"),
     to: "/settings/general",
@@ -642,6 +656,17 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Open threads at your last message"),
     to: "/settings/chat",
     searchTerms: [msg("scroll position anchor jump bottom end last message reply start reading")],
+  },
+  {
+    id: "tool-detail",
+    title: msg("Tool detail"),
+    to: "/settings/chat",
+    targetId: "activity",
+    searchTerms: [
+      msg(
+        "tools steps compact rich minimal auto open expand cursor omp pane file reads hunk headers edits",
+      ),
+    ],
   },
   {
     id: "tool-call-visibility",
@@ -983,6 +1008,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Rich text composer"),
     to: "/settings/chat",
     searchTerms: [msg("composer rich text tiptap bold italic markdown styled wysiwyg")],
+  },
+  {
+    id: "composer-collapse",
+    title: msg("Collapse composer on scroll"),
+    to: "/settings/chat",
+    targetId: "composer",
+    searchTerms: [msg("composer rest resting scroll wheel conversation timeline shrink minimize")],
   },
   {
     id: "send-shortcut",

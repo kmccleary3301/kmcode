@@ -1,9 +1,10 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
-import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
+import { getDisplayModelName } from "./providerIconUtils";
+import { ompRoleLabel } from "./ompModelRoles";
 import { Button } from "../ui/button";
 import { Badge } from "../ui/badge";
 import { Kbd } from "../ui/kbd";
@@ -11,12 +12,19 @@ import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+
+const MAX_VISIBLE_ROLE_CHIPS = 2;
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
   slug: string;
   name: string;
+  shortName?: string | undefined;
   subProvider?: string | undefined;
+  preferShortName?: boolean;
+  disambiguatingSlug?: string | undefined;
+  roles?: ReadonlyArray<string> | undefined;
   instanceId: ProviderInstanceId;
   driverKind: ProviderDriverKind;
   providerDisplayName: string;
@@ -36,11 +44,21 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
+  const messages = useMessages();
   const model = {
     slug: props.slug,
     name: props.name,
+    shortName: props.shortName,
     subProvider: props.subProvider,
   };
+  const displayName = getDisplayModelName(
+    model,
+    props.preferShortName ? { preferShortName: true } : undefined,
+  );
+  const fullModelName = getDisplayModelName(model);
+  const fullDisplayName = props.disambiguatingSlug
+    ? `${fullModelName} (${props.disambiguatingSlug})`
+    : fullModelName;
 
   const row = (
     <ComboboxItem
@@ -69,18 +87,23 @@ export const ModelListRow = memo(function ModelListRow(props: {
         badgeClassName="right-[-0.125rem] bottom-[-0.125rem] h-3 min-w-3 px-0.5 text-5xs"
       />
       <div className="flex min-w-0 flex-1 items-center gap-2 text-left">
-        <div
-          className="min-w-0 truncate text-sm font-normal leading-snug"
-          // Names the row in full on hover only when it is cut off.
-          onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
-          }}
-        >
-          {getDisplayModelName(model)}
-          {/* The logo is decorative, so name the provider for screen readers. */}
-          <span className="sr-only">, {props.providerDisplayName}</span>
+        <div className="min-w-0 flex-1">
+          <div
+            className="min-w-0 truncate text-sm font-normal leading-snug"
+            onPointerEnter={(event) => {
+              const name = event.currentTarget;
+              name.title = name.scrollWidth > name.clientWidth ? fullDisplayName : "";
+            }}
+          >
+            {displayName}
+          </div>
+          {props.disambiguatingSlug ? (
+            <span className="block min-w-0 truncate font-mono text-3xs leading-tight text-muted-foreground/70">
+              {props.disambiguatingSlug}
+            </span>
+          ) : null}
         </div>
+        <span className="sr-only">, {props.providerDisplayName}</span>
         {props.isSelected ? <CheckIcon className="size-3.5 shrink-0" aria-hidden="true" /> : null}
         {props.subProvider ? (
           <span className="min-w-0 shrink truncate text-xs text-muted-foreground/70">
@@ -103,6 +126,27 @@ export const ModelListRow = memo(function ModelListRow(props: {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {props.roles && props.roles.length > 0 ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={<span className="flex items-center gap-0.5" data-model-picker-role-chips />}
+            >
+              {props.roles.slice(0, MAX_VISIBLE_ROLE_CHIPS).map((role) => (
+                <Badge key={role} size="sm" variant={role === "default" ? "info" : "secondary"}>
+                  {ompRoleLabel(role, messages)}
+                </Badge>
+              ))}
+              {props.roles.length > MAX_VISIBLE_ROLE_CHIPS ? (
+                <span className="text-3xs text-muted-foreground">
+                  +{props.roles.length - MAX_VISIBLE_ROLE_CHIPS}
+                </span>
+              ) : null}
+            </TooltipTrigger>
+            <TooltipPopup side="top" align="center">
+              {gt`OMP roles: ${{ roles: props.roles.map((role) => ompRoleLabel(role, messages)).join(", ") }}`}
+            </TooltipPopup>
+          </Tooltip>
+        ) : null}
         <SharedTooltipTrigger
           render={
             <Button

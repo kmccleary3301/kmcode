@@ -12,10 +12,15 @@ import {
   AnthropicIcon,
   AntigravityIcon,
   ClaudeAI,
+  CursorIcon,
+  GrokIcon,
   Icon,
   OllamaIcon,
+  OmpIcon,
   OpenAI,
+  OpenCodeIcon,
   OpenRouterIcon,
+  PiAgentIcon,
 } from "../Icons";
 
 import { cn } from "~/lib/utils";
@@ -30,7 +35,12 @@ import {
 const PROVIDER_ICON_BY_PROVIDER: Partial<Record<ProviderDriverKind, Icon>> = {
   [ProviderDriverKind.make("codex")]: OpenAI,
   [ProviderDriverKind.make("claudeAgent")]: ClaudeAI,
+  [ProviderDriverKind.make("opencode")]: OpenCodeIcon,
+  [ProviderDriverKind.make("cursor")]: CursorIcon,
+  [ProviderDriverKind.make("grok")]: GrokIcon,
   [ProviderDriverKind.make("antigravity")]: AntigravityIcon,
+  [ProviderDriverKind.make("pi")]: PiAgentIcon,
+  [ProviderDriverKind.make("omp")]: OmpIcon,
   // Text generators, by the service they reach (see textGeneratorBrand).
   [ProviderDriverKind.make("openai")]: OpenAI,
   [ProviderDriverKind.make("anthropic")]: AnthropicIcon,
@@ -46,15 +56,27 @@ const PROVIDER_TEXT_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string
   [ProviderDriverKind.make("anthropic")]: "text-black dark:text-white",
   [ProviderDriverKind.make("openrouter")]: "text-black dark:text-white",
   [ProviderDriverKind.make("ollama")]: "text-black dark:text-white",
+  [ProviderDriverKind.make("opencode")]: "text-[#211E1E] dark:text-[#F1ECEC]",
+  [ProviderDriverKind.make("cursor")]: "text-[#26251E] dark:text-[#EDECEC]",
+  [ProviderDriverKind.make("grok")]: "text-[#0F0F0F] dark:text-[#F5F5F5]",
+  [ProviderDriverKind.make("pi")]: "text-[#0F0F0F] dark:text-[#F5F5F5]",
 };
 
-const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string>> = {
+const BUNDLED_LOGO_COLOR_BY_PROVIDER: Partial<Record<ProviderDriverKind, string | null>> = {
   [ProviderDriverKind.make("claudeAgent")]: "#d97757",
   [ProviderDriverKind.make("antigravity")]: "#5b87bf",
+  [ProviderDriverKind.make("opencode")]: null,
+  [ProviderDriverKind.make("cursor")]: null,
+  [ProviderDriverKind.make("grok")]: null,
+  [ProviderDriverKind.make("pi")]: null,
+  [ProviderDriverKind.make("omp")]: null,
 };
 
 /** The logo's own color, or null for logos that swap between black and white per theme. */
 export function providerLogoColor(driverKind: ProviderDriverKind): string | null {
+  if (PROVIDER_ICON_BY_PROVIDER[driverKind]) {
+    return BUNDLED_LOGO_COLOR_BY_PROVIDER[driverKind] ?? null;
+  }
   const fill = providerClients.get(driverKind)?.icon?.fill;
   if (fill) return fill.light === fill.dark ? fill.light : null;
   return BUNDLED_LOGO_COLOR_BY_PROVIDER[driverKind] ?? null;
@@ -64,6 +86,11 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
   readonly className?: string;
   readonly style?: CSSProperties;
 } {
+  const bundledIcon = PROVIDER_ICON_BY_PROVIDER[driverKind];
+  const bundledClassName = PROVIDER_TEXT_COLOR_BY_PROVIDER[driverKind];
+  if (bundledIcon) {
+    return bundledClassName ? { className: bundledClassName } : {};
+  }
   const icon = providerClients.get(driverKind)?.icon;
   if (icon) {
     return {
@@ -71,8 +98,7 @@ export function providerTextColor(driverKind: ProviderDriverKind): {
       style: { "--icon-light": icon.fill.light, "--icon-dark": icon.fill.dark } as CSSProperties,
     };
   }
-  const className = PROVIDER_TEXT_COLOR_BY_PROVIDER[driverKind];
-  return className ? { className } : {};
+  return bundledClassName ? { className: bundledClassName } : {};
 }
 
 function resolveProviderInstanceAcpRegistryIconUrl(input: {
@@ -161,14 +187,14 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             <OpenAI className="size-2" />
           </span>
         </span>
+      ) : Icon ? (
+        <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : packageIcon ? (
         <ProviderPackageIcon
           icon={packageIcon}
           className={cn("size-5 shrink-0", iconClassName)}
           aria-hidden
         />
-      ) : Icon ? (
-        <Icon className={cn("size-5 shrink-0", iconClassName)} aria-hidden />
       ) : (
         <span
           className={cn(

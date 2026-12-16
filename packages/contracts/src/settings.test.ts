@@ -60,6 +60,16 @@ describe("ClientSettings transcript style", () => {
   });
 });
 
+describe("ClientSettings recent models", () => {
+  it("defaults to an empty list and decodes recorded picks", () => {
+    const recentModels = [
+      { provider: ProviderInstanceId.make("omp"), model: "anthropic/claude-haiku-4-5", usedAt: 1 },
+    ];
+    expect(decodeClientSettings({}).recentModels).toEqual([]);
+    expect(decodeClientSettings({ recentModels }).recentModels).toEqual(recentModels);
+  });
+});
+
 describe("ClientSettings live steps kept open", () => {
   it("defaults to two for existing clients", () => {
     expect(decodeClientSettings({}).liveStepsKeptOpen).toBe(2);

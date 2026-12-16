@@ -38,6 +38,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 import { GitIcon, JujutsuIcon, type Icon } from "../Icons";
 import { IssueTrackerSettings } from "./IssueTrackerSettings";
 import { SourceControlHostSettings } from "./SourceControlHostSettings";
+import { BitbucketCredentialsSettings } from "./BitbucketCredentialsSettings";
 import { SourceControlAccountSettings } from "./SourceControlAccountSettings";
 import { SourceControlAppSignInSettings } from "./SourceControlAppSignInSettings";
 import { SourceControlTokenSettings } from "./SourceControlTokenSettings";
@@ -548,6 +549,17 @@ export function SourceControlSettingsPanel() {
               />
             ) : null}
           </div>
+        </SettingsSearchTarget>
+      );
+    }
+    if (item.kind === "bitbucket") {
+      return (
+        <SettingsSearchTarget id={sourceControlHostSettingsSearchId(item.kind)}>
+          <BitbucketCredentialsSettings
+            key={environmentId}
+            environmentId={environmentId}
+            onSaved={handleScan}
+          />
         </SettingsSearchTarget>
       );
     }

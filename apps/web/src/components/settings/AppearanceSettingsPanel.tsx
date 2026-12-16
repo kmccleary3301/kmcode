@@ -42,6 +42,7 @@ import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
 import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager";
 
 import { LoaderGallery } from "../chat/LoaderGallery";
 // The preview renders a real transcript; load it with the Appearance page only when shown.
@@ -184,6 +185,7 @@ export function AppearanceSettingsPanel() {
             onImportOpenChange={setIsImportThemeOpen}
           />
         </div>
+        <AppearanceCustomizationManager />
       </SettingsSection>
 
       <SettingsSection id="appearance-interface" title={gt`Interface`}>

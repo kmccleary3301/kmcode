@@ -21,6 +21,7 @@ import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import { formatTokens } from "@t3tools/shared/usageFormat";
+import { parseToolDeviceArguments, parseToolDeviceName } from "@t3tools/shared/toolDevice";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -37,6 +38,31 @@ import {
 import { mFallback, msg, plural, part } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
+
+export interface DiffStats {
+  readonly added: number;
+  readonly removed: number;
+}
+
+/** `+n −m` with zero sides omitted; empty when nothing changed. */
+export function formatDiffStats(stats: DiffStats): string {
+  return [stats.added > 0 ? `+${stats.added}` : "", stats.removed > 0 ? `−${stats.removed}` : ""]
+    .filter(Boolean)
+    .join(" ");
+}
+
+/** Line counts of a successful edit; the wire carries counts, not patch bodies. */
+export function turnItemDiffStats(item: OrchestrationV2TurnItem | undefined): DiffStats | null {
+  if (
+    item?.type !== "file_change" ||
+    item.status === "failed" ||
+    parseToolDeviceName(item.fileName) !== undefined
+  ) {
+    return null;
+  }
+  if (item.additions === undefined && item.deletions === undefined) return null;
+  return { added: item.additions ?? 0, removed: item.deletions ?? 0 };
+}
 
 export type WorkLogToolLifecycleStatus = RuntimeItemStatus | "stopped" | "idle";
 
@@ -141,6 +167,323 @@ export type ToolGroupSummaryKind =
 
 export function normalizeCompactToolLabel(value: string): string {
   return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+}
+
+/** Active and settled verb per tool; the tense is the step's status. */
+const TOOL_VERBS: Record<string, readonly [active: string, settled: string]> = {
+  read: ["Reading", "Read"],
+  edit: ["Editing", "Edited"],
+  ast_edit: ["Editing", "Edited"],
+  write: ["Writing", "Wrote"],
+  grep: ["Searching", "Searched"],
+  rg: ["Searching", "Searched"],
+  ast_grep: ["Searching", "Searched"],
+  search: ["Searching", "Searched"],
+  web_search: ["Searching the web for", "Searched the web for"],
+  find: ["Finding", "Found"],
+  glob: ["Finding", "Found"],
+  ls: ["Listing", "Listed"],
+  list: ["Listing", "Listed"],
+  bash: ["Running", "Ran"],
+  shell: ["Running", "Ran"],
+  eval: ["Evaluating", "Evaluated"],
+  todo: ["Updating plan", "Updated plan"],
+  hub: ["Waiting for", "Waited for"],
+  wait: ["Waiting for", "Waited for"],
+  task: ["Delegating", "Delegated"],
+  browser: ["Browsing", "Browsed"],
+  fetch: ["Fetching", "Fetched"],
+};
+
+/** Verb for a tool in the tense its status implies; unknown tools read "Running x" or "Ran x". */
+export function toolVerb(toolName: string, running: boolean, resolve: M = mFallback): string {
+  const name = toolName.trim().toLowerCase();
+  const verbs = Object.hasOwn(TOOL_VERBS, name) ? TOOL_VERBS[name] : undefined;
+  if (verbs !== undefined) return resolve(msg(running ? verbs[0] : verbs[1]));
+  return running
+    ? resolve(msg`Running ${{ name: toolName.trim() }}`)
+    : resolve(msg`Ran ${{ name: toolName.trim() }}`);
+}
+
+export interface ToolVerbObject {
+  readonly verb: string;
+  readonly object: string;
+  /** The object is a file path: render basename bold, folder muted. */
+  readonly objectIsPath: boolean;
+  /** The agent's own description of the step (`i`, `_i`, `description`). */
+  readonly intent: string | undefined;
+  /** A search that settled without results: informative, not a failure. */
+  readonly noMatch: boolean;
+}
+
+interface SearchResultEvidence {
+  readonly output?: unknown;
+  readonly outputOmitted?: boolean | undefined;
+  readonly details?: unknown;
+}
+
+function searchFoundNothing(result: SearchResultEvidence): boolean {
+  const details = asRecord(result.details);
+  if (typeof details?.matchCount === "number") return details.matchCount === 0;
+  if (typeof details?.fileCount === "number") return details.fileCount === 0;
+  if (typeof result.output === "string") {
+    const output = result.output.trim();
+    return (
+      output.length === 0 ||
+      /^(?:no (?:matches|files|results)(?: found)?|0 matches)\b/i.test(output)
+    );
+  }
+  return result.output === undefined && result.outputOmitted !== true;
+}
+
+function localizedCount(count: number, noun: "phase" | "job" | "step", resolve: M): string {
+  switch (noun) {
+    case "phase":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} phase`,
+            other: part`${{ count }} phases`,
+          },
+        )}`,
+      );
+    case "job":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} job`,
+            other: part`${{ count }} jobs`,
+          },
+        )}`,
+      );
+    case "step":
+      return resolve(
+        msg`${plural(
+          { count },
+          {
+            one: part`${{ count }} step`,
+            other: part`${{ count }} steps`,
+          },
+        )}`,
+      );
+  }
+}
+
+export function deriveToolVerbObject(
+  input: {
+    readonly toolName: string;
+    readonly args: unknown;
+    readonly running: boolean;
+    /** The settled result as the client sees it; decides "No matches" for searches. */
+    readonly result?: SearchResultEvidence | undefined;
+    /** A curated name ("Read a T3 thread") that reads better than "Ran mcp__…" for unknown tools. */
+    readonly displayName?: string | undefined;
+  },
+  resolve: M = mFallback,
+): ToolVerbObject {
+  const name = input.toolName.trim().toLowerCase();
+  const args = asRecord(input.args) ?? {};
+  const text = (key: string) => {
+    const value = args[key];
+    return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+  };
+  const intent = text("i") ?? text("_i") ?? text("description");
+  const deviceTool = name === "read" ? parseToolDeviceName(text("path") ?? "") : undefined;
+  if (deviceTool !== undefined) {
+    const displayName = resolveT3McpToolDefinition(deviceTool)?.displayName ?? deviceTool;
+    return {
+      verb: input.running ? resolve(msg("Checking usage for")) : resolve(msg("Checked usage for")),
+      object: displayName,
+      objectIsPath: false,
+      intent: undefined,
+      noMatch: false,
+    };
+  }
+  let object: string;
+  let objectIsPath = false;
+  let noMatch = false;
+  switch (name) {
+    case "read":
+    case "edit":
+    case "ast_edit":
+    case "write": {
+      const path = text("path") ?? text("file_path");
+      object = path ?? resolve(msg("file"));
+      objectIsPath = path !== undefined;
+      break;
+    }
+    case "grep":
+    case "rg":
+    case "ast_grep":
+    case "search":
+    case "find":
+    case "glob": {
+      const pattern = text("pattern") ?? text("query") ?? "";
+      const scope = text("path");
+      object =
+        scope && pattern ? `${pattern} in ${scope}` : pattern || scope || resolve(msg("files"));
+      noMatch = !input.running && input.result !== undefined && searchFoundNothing(input.result);
+      break;
+    }
+    case "ls":
+    case "list":
+      object = text("path") ?? ".";
+      break;
+    case "bash":
+    case "shell":
+      object = text("command")?.split("\n")[0]?.trim() || resolve(msg("command"));
+      break;
+    case "eval": {
+      const language = text("language") ?? text("lang") ?? resolve(msg("code"));
+      const firstLine = text("code")
+        ?.split("\n")
+        .find((line) => line.trim().length > 0)
+        ?.trim();
+      object = firstLine ? `${language} · ${firstLine}` : language;
+      break;
+    }
+    case "todo": {
+      const phases = Array.isArray(args.phases) ? args.phases.length : 0;
+      object =
+        phases > 0
+          ? localizedCount(phases, "phase", resolve)
+          : (text("op") ?? resolve(msg("plan")));
+      break;
+    }
+    case "hub":
+    case "wait": {
+      const ids = Array.isArray(args.ids) ? args.ids.length : 0;
+      object = ids > 0 ? localizedCount(ids, "job", resolve) : resolve(msg("background jobs"));
+      break;
+    }
+    case "task": {
+      const tasks = Array.isArray(args.tasks) ? args.tasks : [];
+      const first = asRecord(tasks.at(0));
+      const label =
+        (typeof first?.name === "string" && first.name) ||
+        (typeof first?.task === "string" && first.task.split("\n")[0]) ||
+        text("task") ||
+        text("agent") ||
+        resolve(msg("task"));
+      object = tasks.length > 1 ? `${label} +${tasks.length - 1}` : label;
+      break;
+    }
+    case "web_search":
+      object = text("query") ?? resolve(msg("the web"));
+      break;
+    default: {
+      const firstValue = Object.entries(args).find(
+        ([key, value]) =>
+          key !== "i" && key !== "_i" && key !== "description" && typeof value === "string",
+      )?.[1];
+      object = typeof firstValue === "string" ? (firstValue.split("\n")[0]?.trim() ?? "") : "";
+    }
+  }
+  const knownTool = Object.hasOwn(TOOL_VERBS, name);
+  return {
+    verb:
+      !knownTool && input.displayName?.trim()
+        ? input.displayName.trim()
+        : toolVerb(input.toolName, input.running, resolve),
+    object,
+    objectIsPath,
+    intent:
+      intent !== undefined && intent.toLowerCase() === object.toLowerCase() ? undefined : intent,
+    noMatch,
+  };
+}
+
+/** `└ a.ts, b.ts, +4`: files by basename, searches by pattern. */
+export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEntry>): string {
+  const seen = new Set<string>();
+  const targets: string[] = [];
+  for (const entry of entries) {
+    const item = entry.structuredPayload;
+    const args = asRecord(item?.type === "dynamic_tool" ? item.input : entry.toolData) ?? {};
+    const path = entry.changedFiles?.[0] ?? (typeof args.path === "string" ? args.path : undefined);
+    const pattern =
+      typeof args.pattern === "string"
+        ? args.pattern
+        : typeof args.query === "string"
+          ? args.query
+          : undefined;
+    const target =
+      toolGroupAction(entry) === "code-search" && pattern
+        ? pattern.trim()
+        : path
+            ?.trim()
+            .replace(/[\\/]+$/, "")
+            .split(/[\\/]/)
+            .pop();
+    if (!target || seen.has(target)) continue;
+    seen.add(target);
+    targets.push(target);
+  }
+  if (targets.length === 0) return "";
+  const shown = targets.slice(0, 3).join(", ");
+  return targets.length > 3 ? `└ ${shown}, +${targets.length - 3}` : `└ ${shown}`;
+}
+
+/**
+ * Which consecutive steps merge into one row: exploration, edits, or other
+ * generic tools ("Used 3 tools"). Commands, eval, web search, and task
+ * delegation always stand alone.
+ */
+export type ToolCoalesceCategory = "explore" | "edit" | "other" | "individual";
+
+const STANDALONE_DYNAMIC_TOOLS = new Set(["eval", "task", "web_search"]);
+
+export function workEntryCoalesceCategory(entry: WorkLogPresentationEntry): ToolCoalesceCategory {
+  if (entry.itemType === "reasoning") return "individual";
+  const action = toolGroupAction(entry);
+  if (action === "read" || action === "code-search") return "explore";
+  if (action === "edit" && entry.itemType === "file_change") return "edit";
+  if (action === "command" || action === "search") return "individual";
+  const payload = entry.structuredPayload;
+  if (
+    payload?.type === "dynamic_tool" &&
+    STANDALONE_DYNAMIC_TOOLS.has((payload.toolName ?? "").trim().toLowerCase())
+  ) {
+    return "individual";
+  }
+  return "other";
+}
+
+/** `Worked for 39s · 14 steps · edited 3 files +120 −8` */
+export function formatTurnFoldSummary(
+  input: {
+    readonly duration: string | null;
+    readonly stepCount: number;
+    readonly filesEdited: number;
+    readonly diffStats: DiffStats;
+  },
+  resolve: M = mFallback,
+): string {
+  const parts = [
+    input.duration
+      ? resolve(msg`Worked for ${{ duration: input.duration }}`)
+      : resolve(msg("Worked")),
+  ];
+  if (input.stepCount > 0) {
+    parts.push(localizedCount(input.stepCount, "step", resolve));
+  }
+  if (input.filesEdited > 0) {
+    const stats = formatDiffStats(input.diffStats);
+    parts.push(
+      resolve(
+        msg`${plural(
+          { count: input.filesEdited },
+          {
+            one: part`edited ${{ count: input.filesEdited }} file`,
+            other: part`edited ${{ count: input.filesEdited }} files`,
+          },
+        )}${stats ? ` ${stats}` : ""}`,
+      ),
+    );
+  }
+  return parts.join(" · ");
 }
 
 function workEntryToolName(
@@ -336,6 +679,157 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     ? (value as Record<string, unknown>)
     : null;
 }
+export type WorkEntryDeviceOperation =
+  | { readonly kind: "call"; readonly toolName: string; readonly input: unknown }
+  | { readonly kind: "lookup"; readonly toolName: string };
+
+/** The call or usage lookup represented by an OMP tool-device turn item. */
+export function workEntryDeviceOperation(
+  item: OrchestrationV2TurnItem | undefined,
+): WorkEntryDeviceOperation | null {
+  if (item?.type === "file_change") {
+    const toolName = parseToolDeviceName(item.fileName);
+    return toolName === undefined
+      ? null
+      : { kind: "call", toolName, input: parseToolDeviceArguments(item.newStr) };
+  }
+  if (item?.type !== "dynamic_tool") return null;
+  const args = asRecord(item.input);
+  const path = typeof args?.path === "string" ? args.path : "";
+  const toolName = parseToolDeviceName(path);
+  if (toolName === undefined) return null;
+  if (item.toolName === "read") return { kind: "lookup", toolName };
+  if (item.toolName === "write") {
+    return {
+      kind: "call",
+      toolName,
+      input: parseToolDeviceArguments(
+        args !== null && typeof args.content === "string" ? args.content : undefined,
+      ),
+    };
+  }
+  return null;
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === "string" && value.trim().length > 0 ? value : null;
+}
+
+function commandResultContent(value: unknown): string | null {
+  const direct = nonEmptyString(value);
+  if (direct) return direct;
+
+  const record = asRecord(value);
+  const content = record?.content;
+  const contentText = nonEmptyString(content);
+  if (contentText) return contentText;
+  const blocks = Array.isArray(value) ? value : Array.isArray(content) ? content : null;
+  if (blocks === null) return null;
+
+  const chunks = blocks.flatMap((entry) => {
+    const text = nonEmptyString(entry) ?? nonEmptyString(asRecord(entry)?.text);
+    return text ? [text] : [];
+  });
+  return chunks.length > 0 ? chunks.join("\n") : null;
+}
+
+/** Returns provider command output before it is formatted for a work-log row. */
+export function extractCommandOutputText(dataValue: unknown): string | null {
+  const data = asRecord(dataValue);
+  const item = asRecord(data?.item);
+  const itemResult = asRecord(item?.result);
+  const rawOutput = asRecord(data?.rawOutput);
+  const outputStreams = [
+    nonEmptyString(rawOutput?.stdout),
+    nonEmptyString(rawOutput?.stderr),
+  ].filter((value): value is string => value !== null);
+  const acpContent = Array.isArray(data?.content)
+    ? data.content
+        .flatMap((entryValue) => {
+          const entry = asRecord(entryValue);
+          const content = asRecord(entry?.content);
+          const text = entry?.type === "content" ? nonEmptyString(content?.text) : null;
+          return text ? [text] : [];
+        })
+        .join("\n")
+    : null;
+  const candidates = [
+    item?.aggregatedOutput,
+    itemResult?.content,
+    data?.rawOutput,
+    rawOutput?.content,
+    outputStreams.length > 0 ? outputStreams.join("\n") : null,
+    rawOutput?.output,
+    acpContent,
+    data?.result,
+  ];
+  for (const candidate of candidates) {
+    const text = commandResultContent(candidate);
+    if (text) return text;
+  }
+  return null;
+}
+
+function textRepeatsCommand(text: string, commands: ReadonlyArray<string | null>): boolean {
+  const truncated = text.endsWith("...")
+    ? text.slice(0, -3)
+    : text.endsWith("\u2026")
+      ? text.slice(0, -1)
+      : null;
+  return commands.some((candidate) => {
+    const command = candidate?.trim();
+    if (!command) return false;
+    if (command === text) return true;
+    return (
+      truncated !== null &&
+      truncated.length > 0 &&
+      command.length > truncated.length &&
+      command.startsWith(truncated)
+    );
+  });
+}
+
+/** Identifies command text echoed as detail, including ingestion-truncated prefixes. */
+export function commandDetailRepeatsCommand(input: {
+  readonly detail: string;
+  readonly command: string | null;
+  readonly rawCommand: string | null;
+  readonly toolName: unknown;
+  readonly data: unknown;
+}): boolean {
+  const toolName = nonEmptyString(input.toolName)?.trim();
+  const detail = input.detail.trim();
+  const commands = [input.command, input.rawCommand];
+  if (toolName) {
+    const prefix = `${toolName}:`;
+    if (detail.toLowerCase().startsWith(prefix.toLowerCase())) {
+      const unprefixed = detail.slice(prefix.length).trim();
+      if (textRepeatsCommand(unprefixed, commands)) return true;
+    }
+  }
+
+  if (!textRepeatsCommand(detail, commands)) return false;
+  const data = asRecord(input.data);
+  const item = asRecord(data?.item);
+  const itemInput = asRecord(item?.input);
+  const itemResult = asRecord(item?.result);
+  const hasStructuredCommand = [
+    item?.command,
+    itemInput?.command,
+    itemResult?.command,
+    data?.command,
+  ].some((value) =>
+    Array.isArray(value)
+      ? value.some((part) => nonEmptyString(part) !== null)
+      : nonEmptyString(value) !== null,
+  );
+  return (
+    !hasStructuredCommand ||
+    item !== null ||
+    data?.toolCallId !== undefined ||
+    nonEmptyString(data?.kind)?.toLowerCase() === "execute"
+  );
+}
 
 function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
   if (entry.tone === "tool" || entry.tone === "thinking" || entry.tone === "error") return true;
@@ -411,6 +905,18 @@ export function workEntryIsFoldableTrailingActivity(entry: WorkLogPresentationEn
   return entry.toolLifecycleStatus !== "inProgress" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
+/** Decides whether the row can show a success marker. */
+export function workEntryIndicatesToolSuccess(entry: WorkLogPresentationEntry): boolean {
+  return (
+    workLogEntryIsToolLike(entry) &&
+    !workEntryIndicatesToolFailure(entry) &&
+    entry.tone !== "thinking" &&
+    entry.toolLifecycleStatus !== "idle" &&
+    entry.toolLifecycleStatus !== "inProgress" &&
+    entry.toolLifecycleStatus !== "stopped"
+  );
+}
+
 const HIDEABLE_TOOL_CALL_ITEM_TYPES: ReadonlySet<WorkLogPresentationEntry["itemType"]> = new Set([
   "command_execution",
   "file_change",
@@ -428,11 +934,19 @@ export function workEntryHiddenByToolCallVisibility(
   return entry.toolLifecycleStatus === "completed" && !workEntryDisplayIndicatesToolFailure(entry);
 }
 
-function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {
+function workLogEntryIsLocalCodeSearchForAction(entry: WorkLogPresentationEntry): boolean {
   return (
     entry.itemType === "file_search" ||
     (entry.itemType === "web_search" &&
       /\bgrep\b/i.test(normalizeCompactToolLabel(entry.toolTitle ?? entry.label)))
+  );
+}
+
+export function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean {
+  const title = normalizeCompactToolLabel(entry.toolTitle ?? entry.label);
+  return (
+    workLogEntryIsLocalCodeSearchForAction(entry) ||
+    (entry.itemType === "dynamic_tool" && /^(?:grep|glob|find[-\s]+files)$/i.test(title))
   );
 }
 
@@ -486,11 +1000,11 @@ function computeToolGroupAction(entry: WorkLogPresentationEntry): ToolGroupActio
     return "command";
   }
   if (classified === "search") {
-    return entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearch(entry)
+    return entry.itemType === "web_search" && !workLogEntryIsLocalCodeSearchForAction(entry)
       ? "search"
       : "code-search";
   }
-  if (workLogEntryIsLocalCodeSearch(entry)) return "code-search";
+  if (workLogEntryIsLocalCodeSearchForAction(entry)) return "code-search";
   if (entry.itemType === "web_search") return "search";
   if ((entry.changedFiles?.length ?? 0) > 0) return "edit";
   return workLogEntryIsToolLike(entry) ? "other" : "update";

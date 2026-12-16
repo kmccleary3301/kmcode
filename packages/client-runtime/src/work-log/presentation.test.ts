@@ -5,14 +5,26 @@ import * as DateTime from "effect/DateTime";
 import { mFallback, type M } from "gt-i18n";
 
 import {
+  commandDetailRepeatsCommand,
+  deriveToolVerbObject,
+  explorationSubline,
+  extractCommandOutputText,
+  formatDiffStats,
+  formatTurnFoldSummary,
   liveThoughtLine,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
+  toolVerb,
+  turnItemDiffStats,
   type WorkLogPresentationEntry,
-  workEntryIndicatesToolFailure,
+  workEntryCoalesceCategory,
+  workEntryDeviceOperation,
   workEntryDisplayIndicatesToolFailure,
+  workEntryIndicatesToolFailure,
+  workEntryIndicatesToolSuccess,
   workEntriesViewedImages,
+  workLogEntryIsLocalCodeSearch,
 } from "./presentation.js";
 
 describe("liveThoughtLine", () => {
@@ -276,6 +288,327 @@ describe("summarizeToolGroup follow-on clauses", () => {
     );
     expect(summarizeToolGroup(entries, resolve).summary).toBe(
       "1 Befehl ausgeführt and code 1-mal durchsucht",
+    );
+  });
+});
+
+function fileChangeItem(
+  fields: Partial<Extract<OrchestrationV2TurnItem, { type: "file_change" }>> = {},
+): Extract<OrchestrationV2TurnItem, { type: "file_change" }> {
+  return {
+    id: TurnItemId.make("file-change"),
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+    type: "file_change",
+    fileName: "src/example.ts",
+    newStr: "updated",
+    ...fields,
+  };
+}
+
+function dynamicToolItem(
+  fields: Partial<Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }>> = {},
+): Extract<OrchestrationV2TurnItem, { type: "dynamic_tool" }> {
+  return {
+    id: TurnItemId.make("dynamic-tool"),
+    threadId: ThreadId.make("thread"),
+    runId: null,
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "completed",
+    title: null,
+    startedAt: null,
+    completedAt: null,
+    updatedAt: DateTime.makeUnsafe("2026-12-01T00:00:00.000Z"),
+    type: "dynamic_tool",
+    toolName: "read",
+    input: { path: "src/example.ts" },
+    output: "contents",
+    ...fields,
+  };
+}
+
+describe("restored work-log presentation helpers", () => {
+  const entry = (
+    id: string,
+    fields: Partial<WorkLogPresentationEntry>,
+  ): WorkLogPresentationEntry => ({
+    id,
+    createdAt: "2026-12-01T00:00:00.000Z",
+    label: "Tool call",
+    tone: "tool",
+    ...fields,
+  });
+
+  it("formats diff stats and excludes failed or device writes", () => {
+    expect(formatDiffStats({ added: 4, removed: 2 })).toBe("+4 −2");
+    expect(formatDiffStats({ added: 0, removed: 0 })).toBe("");
+    expect(turnItemDiffStats(fileChangeItem({ additions: 4, deletions: 2 }))).toEqual({
+      added: 4,
+      removed: 2,
+    });
+    expect(turnItemDiffStats(fileChangeItem({ status: "failed", additions: 4 }))).toBeNull();
+    expect(
+      turnItemDiffStats(
+        fileChangeItem({ fileName: "xd://mcp__t3-code__delegate_task", additions: 4 }),
+      ),
+    ).toBeNull();
+    expect(turnItemDiffStats(undefined)).toBeNull();
+  });
+
+  it("derives a verb and object from tool arguments and settled search evidence", () => {
+    expect(toolVerb("read", true)).toBe("Reading");
+    expect(toolVerb("custom_tool", false)).toBe("Ran custom_tool");
+    expect(
+      deriveToolVerbObject({
+        toolName: "grep",
+        args: { pattern: "staleSnapshotOverride", path: "src/chat", i: "Searching overrides" },
+        running: false,
+        result: { details: { matchCount: 0, fileCount: 0 }, outputOmitted: true },
+      }),
+    ).toMatchObject({
+      verb: "Searched",
+      object: "staleSnapshotOverride in src/chat",
+      intent: "Searching overrides",
+      noMatch: true,
+    });
+    expect(
+      deriveToolVerbObject({
+        toolName: "grep",
+        args: { pattern: "needle" },
+        running: false,
+        result: { outputOmitted: true },
+      }).noMatch,
+    ).toBe(false);
+    expect(
+      deriveToolVerbObject({
+        toolName: "read",
+        args: { path: "a/b.ts" },
+        running: true,
+      }),
+    ).toMatchObject({ verb: "Reading", object: "a/b.ts", objectIsPath: true });
+    expect(
+      deriveToolVerbObject({
+        toolName: "mcp__t3-code__t3_thread_read",
+        args: {},
+        running: false,
+        displayName: "Read a T3 thread",
+      }).verb,
+    ).toBe("Read a T3 thread");
+    expect(
+      deriveToolVerbObject({
+        toolName: "read",
+        args: { path: "xd://mcp__t3-code__delegate_task" },
+        running: false,
+      }),
+    ).toMatchObject({ verb: "Checked usage for", objectIsPath: false });
+  });
+
+  it("summarizes exploration targets by basename and caps the subline", () => {
+    expect(
+      explorationSubline([
+        entry("search", {
+          itemType: "web_search",
+          toolTitle: "Grep",
+          toolData: { pattern: "needle" },
+        }),
+        entry("a", { requestKind: "file-read", changedFiles: ["/repo/src/a.ts"] }),
+        entry("b", { requestKind: "file-read", changedFiles: ["C:\\repo\\src\\b.ts"] }),
+        entry("a-again", { requestKind: "file-read", changedFiles: ["/repo/src/a.ts"] }),
+        entry("c", { requestKind: "file-read", changedFiles: ["/repo/src/c.ts"] }),
+      ]),
+    ).toBe("└ needle, a.ts, b.ts, +1");
+    expect(explorationSubline([])).toBe("");
+  });
+
+  it("coalesces exploration and edits while keeping commands and selected tools individual", () => {
+    expect(workEntryCoalesceCategory(entry("read", { requestKind: "file-read" }))).toBe("explore");
+    expect(
+      workEntryCoalesceCategory(
+        entry("edit", { itemType: "file_change", changedFiles: ["src/a.ts"] }),
+      ),
+    ).toBe("edit");
+    expect(
+      workEntryCoalesceCategory(
+        entry("command", { itemType: "command_execution", command: "pnpm test" }),
+      ),
+    ).toBe("individual");
+    expect(
+      workEntryCoalesceCategory({
+        ...entry("eval", {}),
+        itemType: "dynamic_tool",
+        structuredPayload: dynamicToolItem({ toolName: "eval" }),
+      }),
+    ).toBe("individual");
+    expect(workEntryCoalesceCategory(entry("preview", { itemType: "dynamic_tool" }))).toBe("other");
+  });
+
+  it("formats a folded turn summary with optional duration, counts, and diff stats", () => {
+    expect(
+      formatTurnFoldSummary({
+        duration: "39s",
+        stepCount: 2,
+        filesEdited: 3,
+        diffStats: { added: 120, removed: 8 },
+      }),
+    ).toBe("Worked for 39s · 2 steps · edited 3 files +120 −8");
+    expect(
+      formatTurnFoldSummary({
+        duration: null,
+        stepCount: 0,
+        filesEdited: 0,
+        diffStats: { added: 0, removed: 0 },
+      }),
+    ).toBe("Worked");
+  });
+
+  it("identifies device calls and usage lookups from turn items", () => {
+    const deviceName = "mcp__t3-code__delegate_task";
+    expect(
+      workEntryDeviceOperation(
+        fileChangeItem({
+          fileName: `xd://${deviceName}`,
+          newStr: JSON.stringify({ task: "Run checks" }),
+        }),
+      ),
+    ).toEqual({
+      kind: "call",
+      toolName: deviceName,
+      input: { task: "Run checks" },
+    });
+    expect(
+      workEntryDeviceOperation(
+        dynamicToolItem({ input: { path: `xd://${deviceName}` }, toolName: "read" }),
+      ),
+    ).toEqual({ kind: "lookup", toolName: deviceName });
+    expect(
+      workEntryDeviceOperation(
+        dynamicToolItem({
+          input: { path: `xd://${deviceName}`, content: '{"task":"Run checks"}' },
+          toolName: "write",
+        }),
+      ),
+    ).toEqual({
+      kind: "call",
+      toolName: deviceName,
+      input: { task: "Run checks" },
+    });
+    expect(workEntryDeviceOperation(fileChangeItem())).toBeNull();
+  });
+
+  it("extracts text from provider command output shapes", () => {
+    expect(
+      extractCommandOutputText({
+        result: {
+          content: [
+            { type: "text", text: "first" },
+            { type: "text", text: "second" },
+          ],
+        },
+      }),
+    ).toBe("first\nsecond");
+    expect(extractCommandOutputText({ rawOutput: { content: "projected summary" } })).toBe(
+      "projected summary",
+    );
+    expect(extractCommandOutputText({ rawOutput: { stdout: "out", stderr: "err" } })).toBe(
+      "out\nerr",
+    );
+    expect(extractCommandOutputText({})).toBeNull();
+  });
+
+  it("recognizes command echoes, including prefixed and truncated details", () => {
+    expect(
+      commandDetailRepeatsCommand({
+        detail: "Bash: printf hello",
+        command: "printf hello",
+        rawCommand: null,
+        toolName: "Bash",
+        data: { toolName: "Bash", command: "printf hello" },
+      }),
+    ).toBe(true);
+    expect(
+      commandDetailRepeatsCommand({
+        detail: "warning: printf hello",
+        command: "printf hello",
+        rawCommand: null,
+        toolName: "Bash",
+        data: { toolName: "Bash", command: "printf hello" },
+      }),
+    ).toBe(false);
+    const command = `git add -A && git commit -m "${"x".repeat(200)}"`;
+    expect(
+      commandDetailRepeatsCommand({
+        detail: `Bash: ${command}`.slice(0, 177) + "...",
+        command,
+        rawCommand: null,
+        toolName: "Bash",
+        data: { toolName: "Bash", command },
+      }),
+    ).toBe(true);
+    expect(
+      commandDetailRepeatsCommand({
+        detail: "pnpm test",
+        command: "pnpm test",
+        rawCommand: null,
+        toolName: undefined,
+        data: { toolCallId: "tool-1", command: "pnpm test" },
+      }),
+    ).toBe(true);
+    expect(
+      commandDetailRepeatsCommand({
+        detail: "pnpm test",
+        command: "pnpm test",
+        rawCommand: null,
+        toolName: undefined,
+        data: { command: "pnpm test" },
+      }),
+    ).toBe(false);
+  });
+
+  it("only marks completed successful tool rows as success candidates", () => {
+    expect(workEntryIndicatesToolSuccess(entry("done", { toolLifecycleStatus: "completed" }))).toBe(
+      true,
+    );
+    expect(
+      workEntryIndicatesToolSuccess(entry("running", { toolLifecycleStatus: "inProgress" })),
+    ).toBe(false);
+    expect(
+      workEntryIndicatesToolSuccess(entry("stopped", { toolLifecycleStatus: "stopped" })),
+    ).toBe(false);
+    expect(workEntryIndicatesToolSuccess(entry("thinking", { tone: "thinking" }))).toBe(false);
+    expect(workEntryIndicatesToolSuccess(entry("failed", { toolLifecycleStatus: "failed" }))).toBe(
+      false,
+    );
+  });
+
+  it("classifies native code search names without broadening existing action groups", () => {
+    for (const toolTitle of ["Grep", "Glob", "Find Files", "Find-Files"]) {
+      expect(
+        workLogEntryIsLocalCodeSearch(entry(toolTitle, { itemType: "dynamic_tool", toolTitle })),
+      ).toBe(true);
+    }
+    expect(
+      workLogEntryIsLocalCodeSearch(
+        entry("read-file", { itemType: "dynamic_tool", toolTitle: "Read File" }),
+      ),
+    ).toBe(false);
+    expect(workLogEntryIsLocalCodeSearch(entry("file-search", { itemType: "file_search" }))).toBe(
+      true,
     );
   });
 });

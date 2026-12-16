@@ -133,6 +133,7 @@ import {
   SettingsRow,
   SettingsSection,
 } from "./settingsLayout";
+import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { useSearchableSetting } from "./settingsSearch";
 import { nativeLanguageName, SYSTEM_LANGUAGE } from "@t3tools/client-runtime/locales";
 import { SUPPORTED_LOCALES } from "../../i18n/locales";
@@ -1368,6 +1369,21 @@ export function GeneralSettingsPanel() {
           }
         />
       </SettingsSection>
+      <FoldedSettingsSection id="legacy-features" title={gt`Legacy features`}>
+        <SettingsRow
+          {...setting("legacy-sidebar")}
+          description={gt`Restore per-project thread trees instead of the default flat sidebar.`}
+          control={
+            <Switch
+              checked={settings.legacySidebarEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ legacySidebarEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Sidebar (legacy)`}
+            />
+          }
+        />
+      </FoldedSettingsSection>
     </SettingsPageContainer>
   );
 }

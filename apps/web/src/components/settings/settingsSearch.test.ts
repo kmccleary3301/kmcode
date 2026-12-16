@@ -122,6 +122,19 @@ describe("searchSettings", () => {
       }),
     );
   });
+  it("finds restored sidebar, loader, and port-forwarding settings", () => {
+    const ids = (query: string) => searchSettings(query).map((item) => item.id);
+    expect(ids("project thread tree")).toContain("legacy-sidebar");
+    expect(ids("spinner globe favicon")).toContain("transcript-loaders");
+    expect(ids("forwarding port listener")).toContain("port-auto-forward-limit");
+    expect(searchSettings("project thread tree")).toContainEqual(
+      expect.objectContaining({
+        id: "legacy-sidebar",
+        to: "/settings/general",
+        targetId: "legacy-features",
+      }),
+    );
+  });
 
   it("matches query words across fields and ranks the strongest result first", () => {
     expect(searchSettings("pairing remote", ITEMS).map((item) => item.id)).toEqual([

@@ -12,6 +12,7 @@ import {
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
+  type ThreadListStatus,
   type ThreadListStatusInput,
   waitsOnlyOnUserAction,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -1279,6 +1280,22 @@ export function resolveWorkingStartedAt(
   thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
 ): string | null {
   return resolveThreadWorkingStartedAt(thread);
+}
+/**
+ * The run projection marks a provider turn ended while the run stays open for
+ * finalization; the active run id keeps an older ended turn from resurfacing.
+ */
+export function isSidebarThreadFinishing(
+  thread: Pick<SidebarThreadSummary, "latestRun" | "runtime">,
+  status: ThreadListStatus,
+): boolean {
+  const latestRun = thread.latestRun;
+  return (
+    status === "working" &&
+    latestRun?.turnEnded === true &&
+    latestRun.completedAt === null &&
+    thread.runtime?.activeRunId === latestRun.runId
+  );
 }
 
 export function resolveThreadStatusPill(input: {

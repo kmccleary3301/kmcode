@@ -43,6 +43,7 @@ import { TypographySection } from "./TypographySettings";
 import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 
+import { LoaderGallery } from "../chat/LoaderGallery";
 // The preview renders a real transcript; load it with the Appearance page only when shown.
 const TranscriptStylePicker = lazy(() =>
   import("./TranscriptStylePreview").then((module) => ({
@@ -422,6 +423,12 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <SettingsRow
+          {...searchableSetting("transcript-loaders")}
+          description={gt`Every working indicator the transcript uses, running live.`}
+        >
+          <LoaderGallery />
+        </SettingsRow>
         <SettingsRow
           {...searchableSetting("html-preview-width")}
           description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}

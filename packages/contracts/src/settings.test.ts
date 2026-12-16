@@ -403,6 +403,13 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+describe("ClientSettings legacy sidebar", () => {
+  it("defaults off and preserves explicit opt-in", () => {
+    expect(decodeClientSettings({}).legacySidebarEnabled).toBe(false);
+    expect(decodeClientSettings({ legacySidebarEnabled: true }).legacySidebarEnabled).toBe(true);
+  });
+});
+
 describe("client appearance settings", () => {
   it("defaults code-theme and text typography preferences and preserves selections", () => {
     expect(decodeClientSettings({})).toMatchObject({

@@ -333,6 +333,11 @@ export function useClientSettings<T = ClientSettings>(
     Equal.equals,
   );
 }
+export function useLegacySidebarEnabled(): boolean {
+  const settingsHydrated = useClientSettingsHydrated();
+  const legacySidebarEnabled = useClientSettings((settings) => settings.legacySidebarEnabled);
+  return settingsHydrated && legacySidebarEnabled;
+}
 
 export function mergeEnvironmentSettings(
   serverSettings: ServerSettings,

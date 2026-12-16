@@ -31,6 +31,7 @@ import {
   type SidebarListMarker,
   type SidebarSection,
   resolveSidebarDropVerb,
+  isSidebarThreadFinishing,
   groupSidebarThreadsByProject,
   threadGroupDestinations,
   withoutRemovedCheckout,
@@ -495,6 +496,43 @@ describe("unseen completion with background work", () => {
     ).toBe(expected.receded);
     expect(isSidebarThreadWorking(thread)).toBe(expected.receded);
     expect(resolveThreadStatusPill({ thread })).toMatchObject({ label: expected.pill });
+  });
+});
+describe("Finishing status", () => {
+  const runId = RunId.make("finishing-run");
+  const latestRun = {
+    ...makeLatestRun({ completedAt: null }),
+    runId,
+    status: "running" as const,
+    turnEnded: true,
+  };
+  const runtime = {
+    status: "running" as const,
+    activeRunId: runId,
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerName: "Codex",
+    lastError: null,
+    updatedAt: "2026-03-09T10:00:15.000Z",
+  };
+
+  it("shows finishing while the active run finalizes after its provider turn", () => {
+    expect(isSidebarThreadFinishing({ latestRun, runtime }, "working")).toBe(true);
+  });
+
+  it("does not treat waits, stale turns, or finalized runs as finishing", () => {
+    expect(isSidebarThreadFinishing({ latestRun, runtime }, "waiting")).toBe(false);
+    expect(
+      isSidebarThreadFinishing(
+        { latestRun, runtime: { ...runtime, activeRunId: RunId.make("newer-run") } },
+        "working",
+      ),
+    ).toBe(false);
+    expect(
+      isSidebarThreadFinishing(
+        { latestRun: { ...latestRun, completedAt: "2026-03-09T10:01:00.000Z" }, runtime },
+        "working",
+      ),
+    ).toBe(false);
   });
 });
 

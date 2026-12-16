@@ -419,6 +419,12 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("minimal terminal compact transcript timeline tool rows work log density")],
   },
   {
+    id: "transcript-loaders",
+    title: msg("Loaders"),
+    to: "/settings/appearance",
+    searchTerms: [msg("spinner globe favicon search loading working animation preview")],
+  },
+  {
     id: "live-steps-kept-open",
     title: msg("Live steps kept open"),
     to: "/settings/appearance",
@@ -590,6 +596,13 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Boring sidebar (group by project)"),
     to: "/settings/labs",
     searchTerms: [msg("beta folders project tree classic sidebar")],
+  },
+  {
+    id: "legacy-sidebar",
+    title: msg("Sidebar (legacy)"),
+    to: "/settings/general",
+    targetId: "legacy-features",
+    searchTerms: [msg("project thread tree old flat list")],
   },
   {
     id: "thread-groups",
@@ -1612,6 +1625,12 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/connections",
     searchTerms: [msg("turn off on disable enable local server agents remote only restart")],
     desktopOnly: true,
+  },
+  {
+    id: "port-auto-forward-limit",
+    title: msg("Automatic port forwarding"),
+    to: "/settings/connections",
+    searchTerms: [msg("forwarding port tunnel listener localhost auto forward limit cap")],
   },
   {
     id: "network-access",

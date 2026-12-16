@@ -51,8 +51,6 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
-  CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
@@ -61,7 +59,6 @@ import {
   SquarePenIcon,
   TerminalIcon,
   Undo2Icon,
-  UnplugIcon,
   XIcon,
 } from "lucide-react";
 import {
@@ -101,12 +98,6 @@ import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
   AlarmClockFilledIcon,
-  CircleAlertFilledIcon,
-  CircleCheckFilledIcon,
-  CircleHelpFilledIcon,
-  ShieldAlertFilledIcon,
-  UserAlertFilledIcon,
-  UserFilledIcon,
 } from "../Icons";
 import {
   hasUnseenCompletion,
@@ -120,6 +111,7 @@ import {
   type SidebarDropVerb,
   type SidebarSection,
   resolveThreadLastVisitedAt,
+  isSidebarThreadFinishing,
   resolveWorkingStartedAt,
   useRetainedValue,
   withoutRemovedCheckout,
@@ -165,6 +157,8 @@ import {
   type SidebarRowToken,
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
+import { AsciiLoader } from "../ui/ascii-loader";
+import { ShimmerLayers } from "../ui/shimmer";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
@@ -227,10 +221,32 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "grid justify-items-end [&>*]:col-start-1 [&>*]:row-start-1 [&>:not([data-jump-hint])]:invisible";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+function WorkingDuration(props: {
+  environmentId: EnvironmentId;
+  startedAt: string | null;
+  endedAt?: string | null | undefined;
+  runId?: string | null | undefined;
+}) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
-  if (Number.isNaN(startedMs)) return null;
+  if (!Number.isFinite(startedMs)) return null;
+  if (props.endedAt !== null && props.endedAt !== undefined) {
+    return (
+      <FrozenWorkingDuration key={props.runId} startedMs={startedMs} endedAt={props.endedAt} />
+    );
+  }
   return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
+}
+
+function FrozenWorkingDuration(props: { startedMs: number; endedAt: string }) {
+  const [endedAt] = useState(props.endedAt);
+  const messages = useMessages();
+  const endedMs = Date.parse(endedAt);
+  if (!Number.isFinite(endedMs)) return null;
+  return (
+    <span className="inline-block min-w-[6ch] whitespace-nowrap text-right tabular-nums">
+      {formatWorkingDurationLabel(workingDurationShownMs(endedMs - props.startedMs), messages)}
+    </span>
+  );
 }
 
 // Self-ticking on the shared clock, keeping the snapshot stable until the displayed duration changes.
@@ -241,7 +257,11 @@ function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: 
     );
   const shownMs = useSyncExternalStore(secondTick.subscribe, readShownMs, readShownMs);
   const messages = useMessages();
-  return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
+  return (
+    <span className="inline-block min-w-[6ch] whitespace-nowrap text-right tabular-nums">
+      {formatWorkingDurationLabel(shownMs, messages)}
+    </span>
+  );
 }
 
 function terminalProcessLabel(count: number, resolve: MessageResolver): string {
@@ -692,23 +712,36 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
-const TOP_STATUS_ICONS = {
-  connection: UnplugIcon,
-  working: CircleDashedIcon,
-  waiting: CircleDotDashedIcon,
-  input: CircleHelpFilledIcon,
-  action: UserAlertFilledIcon,
-  request: UserFilledIcon,
-  approval: ShieldAlertFilledIcon,
-  failed: CircleAlertFilledIcon,
-  done: CircleCheckFilledIcon,
-  woke: AlarmClockFilledIcon,
+const TOP_STATUS_GLYPHS = {
+  connection: "…",
+  waiting: "…",
+  input: "?",
+  action: "?",
+  request: "!",
+  approval: "!",
+  failed: "×",
+  done: "✓",
+  woke: "↗",
+  finishing: "·",
 } as const;
 
-export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
-  const Icon = TOP_STATUS_ICONS[props.icon];
-  // Icons center on the line box; Inter's caps sit half a pixel above its middle.
-  return <Icon aria-hidden className={cn("shrink-0 -translate-y-[0.5px]", props.className)} />;
+type TopStatusIconName = keyof typeof TOP_STATUS_GLYPHS | "working";
+
+export function TopStatusIcon(props: { icon: TopStatusIconName; className: string }) {
+  if (props.icon === "working") {
+    return <AsciiLoader tone="info" className={props.className} />;
+  }
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        "inline-flex shrink-0 items-center justify-center font-mono text-xs leading-none",
+        props.className,
+      )}
+    >
+      {TOP_STATUS_GLYPHS[props.icon]}
+    </span>
+  );
 }
 
 /** A thread's status as rows show it: label, icon and color. Null when there is nothing to show. */
@@ -721,6 +754,7 @@ export function resolveThreadStatusPresentation(
     readonly woke: boolean;
     readonly unread: boolean;
     readonly monitoring: boolean;
+    readonly finishing?: boolean | undefined;
   },
 ) {
   return input.status === "preparing" || input.status === "working"
@@ -728,11 +762,13 @@ export function resolveThreadStatusPresentation(
         label:
           input.status === "preparing"
             ? gt`Setting up`
-            : input.goal
-              ? gt({ context: "thread status: working on a goal" })`Goal`
-              : gt({ context: "thread status" })`Working`,
-        icon: "working" as const,
-        className: "text-info-foreground",
+            : input.finishing
+              ? gt({ context: "thread status" })`Finishing`
+              : input.goal
+                ? gt({ context: "thread status: working on a goal" })`Goal`
+                : gt({ context: "thread status" })`Working`,
+        icon: input.finishing ? ("finishing" as const) : ("working" as const),
+        className: input.finishing ? "text-muted-foreground" : "text-info-foreground",
       }
     : input.status === "waiting"
       ? {
@@ -833,6 +869,7 @@ export function resolveSidebarThreadStatus(
           woke: isWoke,
           unread: isUnread,
           monitoring: isMonitoring,
+          finishing: isSidebarThreadFinishing(thread, status),
         });
   return { status, topStatus, isWoke, isUnread };
 }
@@ -843,22 +880,35 @@ export function ThreadTopStatusLabel(props: {
   thread: Pick<SidebarThreadSummary, "environmentId" | "latestRun" | "runtime">;
 }) {
   const { topStatus, status, thread } = props;
+  const isWorking = topStatus.icon === "working";
+  const isFinishing = topStatus.icon === "finishing";
   const durationStart =
     status === "preparing" || status === "working"
       ? resolveWorkingStartedAt(thread)
       : status === "waiting"
         ? (thread.latestRun?.completedAt ?? null)
         : null;
+  // The projection exposes turnEnded but no work-completed timestamp; runtime.updatedAt is the
+  // endpoint available when the Finishing row first appears.
+  const durationEnd = isFinishing ? (thread.runtime?.updatedAt ?? null) : null;
+  const durationRunId = isFinishing ? (thread.latestRun?.runId ?? null) : null;
   return (
-    <span className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}>
+    <span
+      ref={isWorking ? observeVisibleAnimation : undefined}
+      className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
+    >
       <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
-      {/* Not a live region: a collapsed sidebar is inert, so
-          BackgroundThreadAnnouncer and the open thread's
-          timeline speak status changes instead. */}
-      {topStatus.label}
+      <span role="status" className={cn(isWorking && "minimal-text-shimmer")}>
+        <ShimmerLayers active={isWorking}>{topStatus.label}</ShimmerLayers>
+      </span>
       {durationStart !== null ? (
         <span aria-hidden>
-          <WorkingDuration environmentId={thread.environmentId} startedAt={durationStart} />
+          <WorkingDuration
+            environmentId={thread.environmentId}
+            startedAt={durationStart}
+            endedAt={durationEnd}
+            runId={durationRunId}
+          />
         </span>
       ) : null}
     </span>

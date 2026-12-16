@@ -59,6 +59,8 @@ describe("inlineCodeFilePathCandidate", () => {
     ["AGENTS.md", "AGENTS.md"],
     ["package.json", "package.json"],
     ["Cargo.toml", "Cargo.toml"],
+    ["Main.swift", "Main.swift"],
+    ["Component.vue", "Component.vue"],
     ["client.raw", null],
     ["event.systemPrompt", null],
     ["os.path", null],

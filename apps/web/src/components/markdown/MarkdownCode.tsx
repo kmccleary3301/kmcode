@@ -1,5 +1,6 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
-import { CheckIcon, CodeIcon, CopyIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
+import { CodeIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
+import { CHECK_ICON, COPY_ICON } from "./markdownIcons";
 import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import type { InlineNodeViewProps, NodeViewProps } from "@stream-mdx/react";
@@ -8,6 +9,7 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { MorphIcon } from "../MorphIcon";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { MarkdownLinkContext } from "./MarkdownMedia";
@@ -250,11 +252,7 @@ function MarkdownCodeBlock({
           />
         }
       >
-        {copied ? (
-          <CheckIcon aria-hidden className="size-3" />
-        ) : (
-          <CopyIcon aria-hidden className="size-3" />
-        )}
+        <MorphIcon aria-hidden className="size-3" icon={copied ? CHECK_ICON : COPY_ICON} />
       </TooltipTrigger>
       <TooltipPopup side="top">{copyLabel}</TooltipPopup>
     </Tooltip>

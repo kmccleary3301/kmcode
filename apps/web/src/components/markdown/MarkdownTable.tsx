@@ -1,4 +1,4 @@
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { CHECK_ICON, COPY_ICON } from "./markdownIcons";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { NodeViewProps } from "@stream-mdx/react";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../../markdown-clipboard";
 import { namedClipboardTarget, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { renderTablePng } from "./tablePng";
+import { MorphIcon } from "../MorphIcon";
 import { T, useGT } from "gt-react";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
@@ -118,11 +119,7 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
                 />
               }
             >
-              {copied ? (
-                <CheckIcon aria-hidden className="size-3" />
-              ) : (
-                <CopyIcon aria-hidden className="size-3" />
-              )}
+              <MorphIcon aria-hidden className="size-3" icon={copied ? CHECK_ICON : COPY_ICON} />
             </TooltipTrigger>
             <TooltipPopup side="top">{copyLabel}</TooltipPopup>
           </Tooltip>

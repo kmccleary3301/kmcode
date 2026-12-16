@@ -99,3 +99,44 @@ describe("sidebar toggle shortcut", () => {
     }
   });
 });
+describe("Settings route Escape navigation", () => {
+  it("returns home from settings without prior app history", async () => {
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div />
+      </AppSidebarLayout>,
+      { router: "/settings" },
+    );
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
+  });
+});
+describe("Usage route Escape navigation", () => {
+  it.each(["/usage", "/usage/"])("returns home from %s without prior app history", async (path) => {
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div />
+      </AppSidebarLayout>,
+      { router: path },
+    );
+
+    await userEvent.keyboard("{Escape}");
+    await vi.waitFor(() => expect(screen.router?.state.location.pathname).toBe("/"));
+  });
+
+  it("uses browser history when Usage has a previous location", async () => {
+    using back = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div />
+      </AppSidebarLayout>,
+    );
+    const router = screen.router;
+    if (router === undefined) throw new Error("Expected a test router");
+    await router.navigate({ to: "/usage" });
+
+    await userEvent.keyboard("{Escape}");
+    expect(back).toHaveBeenCalledOnce();
+  });
+});

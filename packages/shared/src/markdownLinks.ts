@@ -1,4 +1,4 @@
-import type { mediaKindFromPath } from "./mediaPreview.ts";
+import { mediaMimeTypeFromExtension, type mediaKindFromPath } from "./mediaPreview.ts";
 import {
   isHostPath,
   isNetworkPath,
@@ -83,6 +83,8 @@ const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
 const KNOWN_BARE_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
   c: true,
   cc: true,
+  cfg: true,
+  conf: true,
   cpp: true,
   cs: true,
   css: true,
@@ -91,9 +93,11 @@ const KNOWN_BARE_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
   h: true,
   hpp: true,
   html: true,
+  ini: true,
   java: true,
   js: true,
   json: true,
+  jsonc: true,
   jsx: true,
   md: true,
   mdx: true,
@@ -110,6 +114,7 @@ const KNOWN_BARE_FILE_EXTENSIONS: Readonly<Record<string, true>> = {
   swift: true,
   toml: true,
   ts: true,
+  tsv: true,
   tsx: true,
   txt: true,
   vue: true,
@@ -308,7 +313,8 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   if (
     !hasPosition &&
     !PATH_SEPARATOR_PATTERN.test(candidate) &&
-    !KNOWN_BARE_FILE_EXTENSIONS[bareExtension]
+    !KNOWN_BARE_FILE_EXTENSIONS[bareExtension] &&
+    mediaMimeTypeFromExtension(`.${bareExtension}`) === null
   ) {
     return null;
   }

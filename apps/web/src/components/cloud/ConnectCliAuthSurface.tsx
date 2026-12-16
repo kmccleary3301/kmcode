@@ -8,7 +8,8 @@ import {
   connectCliSignInRedirectUrl,
 } from "../../cloud/connectCliAuth";
 import { isElectron } from "../../env";
-import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+import { AuthSurfaceShell } from "../auth/AuthSurfaceShell";
+import { StandalonePageHeader } from "../ui/standalone-page";
 import { resolveClerkSignInProps } from "../clerk/authRedirect";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
@@ -66,18 +67,18 @@ export function ConnectCliAuthorizeSurface() {
 
   if (!request) {
     return (
-      <StandalonePage>
+      <AuthSurfaceShell>
         <StandalonePageHeader
           context={m(invalidLinkMessage.context)}
           title={m(invalidLinkMessage.title)}
           description={m(invalidLinkMessage.description)}
         />
-      </StandalonePage>
+      </AuthSurfaceShell>
     );
   }
 
   return (
-    <StandalonePage>
+    <AuthSurfaceShell>
       <StandalonePageHeader
         context={gt`Browser authorization`}
         title={gt`Connecting your terminal`}
@@ -100,6 +101,6 @@ export function ConnectCliAuthorizeSurface() {
           </Button>
         </div>
       ) : null}
-    </StandalonePage>
+    </AuthSurfaceShell>
   );
 }

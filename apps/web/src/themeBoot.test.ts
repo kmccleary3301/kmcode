@@ -217,6 +217,10 @@ describe("index.html boot script", () => {
         expect(boot.bootVariables["--boot-background"]).toBe(colors!.canvas);
         expect(boot.bootVariables["--boot-foreground"]).toBe(colors!.text);
         expect(boot.bootVariables["--boot-accent"]).toBe(colors!.accent);
+        expect(boot.bootVariables["--boot-action"]).toBe(colors?.messageAction);
+        expect(boot.bootVariables["--boot-action-foreground"]).toBe(
+          colors?.messageActionForeground,
+        );
         expect(boot.backgroundColor).toBe(colors!.chrome);
         expect(boot.metaContent).toBe(colors!.chrome);
       }

@@ -21,7 +21,7 @@ import { m, type MessageResolver } from "../../i18n/messages";
 export function PairingPendingSurface() {
   const gt = useGT();
   return (
-    <StandalonePage>
+    <StandalonePage tone="pairing" data-t3-surface="route-pairing" data-t3-part="pairing">
       <StandalonePageHeader
         title={gt`Pairing with this environment`}
         description={gt`Validating the pairing link and preparing your session.`}
@@ -89,7 +89,7 @@ export function PairingRouteSurface({
   }, [autoPairToken]);
 
   return (
-    <StandalonePage>
+    <StandalonePage tone="pairing" data-t3-surface="pairing">
       <StandalonePageHeader
         title={gt`Pair with this environment`}
         description={describeAuthGate(auth.bootstrapMethods, messages)}
@@ -220,7 +220,7 @@ export function HostedPairingRouteSurface() {
   };
 
   return (
-    <StandalonePage>
+    <StandalonePage tone="pairing" data-t3-surface="pairing">
       <StandalonePageHeader
         title={
           status === "paired"

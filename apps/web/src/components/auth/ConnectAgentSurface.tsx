@@ -33,7 +33,8 @@ import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
-import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+import { AuthSurfaceShell } from "./AuthSurfaceShell";
+import { StandalonePageHeader } from "../ui/standalone-page";
 
 export const accessConfig: Record<
   AuthMcpClientAccess,
@@ -229,19 +230,19 @@ export function McpConsent({
 
   if (loaded.status === "loading") {
     return (
-      <StandalonePage>
+      <AuthSurfaceShell>
         <ConnectAgentHeading
           title={gt`Checking the sign-in request`}
           description={gt`One moment while this environment verifies the agent's request.`}
         />
         <Spinner className="mt-6" size="lg" tone="muted" />
-      </StandalonePage>
+      </AuthSurfaceShell>
     );
   }
 
   if (loaded.status === "invalid") {
     return (
-      <StandalonePage>
+      <AuthSurfaceShell>
         <ConnectAgentHeading
           title={gt`This sign-in cannot continue`}
           description={loaded.message}
@@ -250,7 +251,7 @@ export function McpConsent({
           <T>Close this page and start the sign-in again from your agent.</T>
         </p>
         {footer}
-      </StandalonePage>
+      </AuthSurfaceShell>
     );
   }
 
@@ -265,7 +266,7 @@ export function McpConsent({
   const approveLevel = codeAccess ?? access;
 
   return (
-    <StandalonePage>
+    <AuthSurfaceShell>
       <ConnectAgentHeading
         title={gt`Connect ${{ app: details.clientName }}`}
         description={
@@ -418,7 +419,7 @@ export function McpConsent({
         </div>
       </form>
       {footer}
-    </StandalonePage>
+    </AuthSurfaceShell>
   );
 }
 

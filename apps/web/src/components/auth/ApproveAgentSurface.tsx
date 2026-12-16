@@ -19,7 +19,8 @@ import { resolveClerkSignInProps } from "../clerk/authRedirect";
 import { retryClerkLoad, useClerkLoadFailed } from "../clerk/clerkLoadFailure";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
+import { AuthSurfaceShell } from "./AuthSurfaceShell";
+import { StandalonePageHeader } from "../ui/standalone-page";
 import {
   type McpApprovalAnswer,
   type McpApprovalTransport,
@@ -141,14 +142,14 @@ export function ApproveAgentSurface() {
 
   if (!isLoaded || (isSignedIn && session === null)) {
     return (
-      <StandalonePage>
+      <AuthSurfaceShell>
         <StandalonePageHeader
           context={gt`Agent sign-in`}
           title={gt`Connecting to T3 Connect`}
           description={gt`One moment while your account loads.`}
         />
         <Spinner className="mt-6" size="lg" tone="muted" />
-      </StandalonePage>
+      </AuthSurfaceShell>
     );
   }
 
@@ -213,9 +214,9 @@ function Message({
 }) {
   const gt = useGT();
   return (
-    <StandalonePage>
+    <AuthSurfaceShell>
       <StandalonePageHeader context={gt`Agent sign-in`} title={title} description={description} />
       {children}
-    </StandalonePage>
+    </AuthSurfaceShell>
   );
 }

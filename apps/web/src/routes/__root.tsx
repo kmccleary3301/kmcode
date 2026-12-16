@@ -279,38 +279,44 @@ function RootRouteErrorView({ error }: ErrorComponentProps) {
     : undefined;
 
   return (
-    <StandalonePage>
-      <StandalonePageHeader title={gt`Something went wrong.`} description={message} />
+    <div className="h-full" data-t3-app data-t3-surface="route-error">
+      <StandalonePage tone="error" data-t3-surface="fatal-error" data-t3-part="recovery">
+        <StandalonePageHeader
+          eyebrow={APP_DISPLAY_NAME}
+          title={gt`Something went wrong.`}
+          description={message}
+        />
 
-      <div className="mt-5 flex flex-wrap gap-2">
-        <Button
-          size="sm"
-          onClick={() =>
-            isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
-          }
-        >
-          <T>Try again</T>
-        </Button>
-        <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
-          <T>Reload app</T>
-        </Button>
-        {restoreBundledFrontend ? (
-          <Button size="sm" variant="outline" onClick={() => void restoreBundledFrontend()}>
-            <T>Use bundled frontend</T>
+        <div className="mt-5 flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            onClick={() =>
+              isChunkLoadError(error) ? window.location.reload() : void router.invalidate()
+            }
+          >
+            <T>Try again</T>
           </Button>
-        ) : null}
-        <CopyErrorButton report={report} />
-      </div>
+          <Button size="sm" variant="outline" onClick={() => window.location.reload()}>
+            <T>Reload app</T>
+          </Button>
+          {restoreBundledFrontend ? (
+            <Button size="sm" variant="outline" onClick={() => void restoreBundledFrontend()}>
+              <T>Use bundled frontend</T>
+            </Button>
+          ) : null}
+          <CopyErrorButton report={report} />
+        </div>
 
-      <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
-        <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
-          <T>Error report</T>
-        </p>
-        <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
-          {report}
-        </pre>
-      </div>
-    </StandalonePage>
+        <div className="mt-5 overflow-hidden rounded-lg border border-border/70 bg-background/55">
+          <p className="px-3 py-1.5 text-xs font-medium text-muted-foreground">
+            <T>Error report</T>
+          </p>
+          <pre className="max-h-64 overflow-auto border-t border-border/70 bg-background/80 px-3 py-2 text-xs whitespace-pre-wrap text-foreground/85">
+            {report}
+          </pre>
+        </div>
+      </StandalonePage>
+    </div>
   );
 }
 

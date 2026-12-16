@@ -1,13 +1,16 @@
 import { type VcsStatusResult } from "@t3tools/contracts";
 import { resolveAutoFeatureBranchName } from "@t3tools/shared/git";
-import { assert, describe, it } from "vite-plus/test";
+import { assert, describe, expect, it } from "vite-plus/test";
 import {
   buildMenuItems,
+  GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
   getMenuActionDisabledReason,
+  isPublishProviderKind,
+  shouldStartPassiveVcsStatusRefresh,
 } from "./GitActionsControl.logic";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
@@ -223,5 +226,51 @@ describe("resolveChangesTotals", () => {
       ),
       { insertions: 7, deletions: 2, baseRef: null, breakdown: null },
     );
+  });
+});
+
+describe("passive VCS status refresh", () => {
+  it("coalesces in-flight refreshes and enforces the cooldown per environment and cwd", () => {
+    const key = "primary\0/repo";
+    const inFlight = new Set<string>();
+    const lastAtByKey = new Map<string, number>();
+    const startedAt = 1_000;
+
+    expect(shouldStartPassiveVcsStatusRefresh(key, startedAt, inFlight, lastAtByKey)).toBe(true);
+    inFlight.add(key);
+    expect(shouldStartPassiveVcsStatusRefresh(key, startedAt + 1, inFlight, lastAtByKey)).toBe(
+      false,
+    );
+    inFlight.delete(key);
+    lastAtByKey.set(key, startedAt);
+
+    expect(
+      shouldStartPassiveVcsStatusRefresh(
+        key,
+        startedAt + GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS - 1,
+        inFlight,
+        lastAtByKey,
+      ),
+    ).toBe(false);
+    expect(
+      shouldStartPassiveVcsStatusRefresh(
+        key,
+        startedAt + GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS,
+        inFlight,
+        lastAtByKey,
+      ),
+    ).toBe(true);
+    expect(
+      shouldStartPassiveVcsStatusRefresh("primary\0/other", startedAt, inFlight, lastAtByKey),
+    ).toBe(true);
+  });
+});
+
+describe("publish provider guard", () => {
+  it("rejects providers that are not offered by the publish dialog", () => {
+    const options = [{ value: "github" }, { value: "gitlab" }] as const;
+
+    expect(isPublishProviderKind("github", options)).toBe(true);
+    expect(isPublishProviderKind("unknown-provider", options)).toBe(false);
   });
 });

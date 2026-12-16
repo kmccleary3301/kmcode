@@ -402,37 +402,38 @@ export function prepareDraftCheckout(
   checkout: Promise<PreparedCheckout>,
   signal?: AbortSignal,
 ): Promise<DraftCheckoutResult> {
-  const { promise: result, resolve, reject } = Promise.withResolvers<DraftCheckoutResult>();
-  const onAbort = () => resolve({ _tag: "Cancelled" });
-  // A local checkout keeps moving the project's own ref, so its draft waits for it even when dismissed.
-  if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
-  checkout
-    .then(
-      (prepared) => {
-        signal?.removeEventListener("abort", onAbort);
-        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
-        if (prepared._tag === "Failure") return resolve(prepared);
-        const { branch, worktreePath, pullRequest } = prepared.value;
-        // A waiting send resumes right after this and must render the checkout first.
-        flushSync(() =>
-          useComposerDraftStore.getState().setDraftThreadContext(draftId, {
-            branch,
-            worktreePath,
-            envMode: worktreePath === null ? "local" : "worktree",
-            workspaceExplicit: true,
-            // The draft carries the pull request until its first send makes it a thread, which links it.
-            checkoutPullRequest: { url: pullRequest.url, branch },
-          }),
-        );
-        resolve(prepared);
-      },
-      (error) => {
-        signal?.removeEventListener("abort", onAbort);
-        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
-        reject(error);
-      },
-    )
-    .catch(reject);
+  const result = new Promise<DraftCheckoutResult>((resolve, reject) => {
+    const onAbort = () => resolve({ _tag: "Cancelled" });
+    // A local checkout keeps moving the project's own ref, so its draft waits for it even when dismissed.
+    if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
+    checkout
+      .then(
+        (prepared) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+          if (prepared._tag === "Failure") return resolve(prepared);
+          const { branch, worktreePath, pullRequest } = prepared.value;
+          // A waiting send resumes right after this and must render the checkout first.
+          flushSync(() =>
+            useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+              branch,
+              worktreePath,
+              envMode: worktreePath === null ? "local" : "worktree",
+              workspaceExplicit: true,
+              // The draft carries the pull request until its first send makes it a thread, which links it.
+              checkoutPullRequest: { url: pullRequest.url, branch },
+            }),
+          );
+          resolve(prepared);
+        },
+        (error) => {
+          signal?.removeEventListener("abort", onAbort);
+          if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+          reject(error);
+        },
+      )
+      .catch(reject);
+  });
   const isCurrent = trackPendingDraftCheckout(
     draftId,
     projectRef,

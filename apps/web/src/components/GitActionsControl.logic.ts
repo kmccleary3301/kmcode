@@ -65,6 +65,26 @@ export function resolveGitActionResultToastTiming(
   };
 }
 
+export const GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS = 5_000;
+
+export function shouldStartPassiveVcsStatusRefresh(
+  key: string,
+  now: number,
+  inFlight: ReadonlySet<string>,
+  lastAtByKey: ReadonlyMap<string, number>,
+): boolean {
+  if (inFlight.has(key)) return false;
+  const lastAt = lastAtByKey.get(key);
+  return lastAt === undefined || now - lastAt >= GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS;
+}
+
+export function isPublishProviderKind(
+  provider: string,
+  options: readonly { readonly value: string }[],
+): boolean {
+  return options.some((option) => option.value === provider);
+}
+
 export function resolveGitActionProgressPresentation(
   input: {
     readonly isRunning: boolean;

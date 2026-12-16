@@ -52,7 +52,6 @@ import {
   buildMenuItems,
   formatGitActionElapsed,
   GIT_ACTION_SUCCESS_VISIBLE_MS,
-  GIT_STATUS_PASSIVE_REFRESH_COOLDOWN_MS,
   hasUsableGitMenuContent,
   type GitActionProgressPresentation,
   type GitActionIconName,

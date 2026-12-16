@@ -80,6 +80,22 @@ export function formatSubagentDisplayTitle(title: string): string {
   return name.replace(/(^|\s)\S/gu, (letter) => letter.toUpperCase()) || displayTitle;
 }
 
+/**
+ * An OMP agent's id is the name it was given (`0-Name` on older builds). Its
+ * reported title can be the agent type ("task") or the task text, so the id names it.
+ */
+export function subagentDisplayName(agent: {
+  readonly driver: string;
+  readonly nativeAgentId?: string | undefined;
+  readonly title?: string | null | undefined;
+}): string | null {
+  const ompName =
+    agent.driver === "omp" ? agent.nativeAgentId?.trim().replace(/^\d+-/u, "") : undefined;
+  if (ompName) return ompName;
+  const title = agent.title?.trim();
+  return title ? formatSubagentDisplayTitle(title) : null;
+}
+
 export function resolveSubagentMetadata(
   input: {
     readonly model: string | null;

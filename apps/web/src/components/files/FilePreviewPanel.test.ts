@@ -10,6 +10,7 @@ import {
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
+import { findThreadFilePathCandidates } from "./threadFilePathResolver";
 
 describe("file comment annotations", () => {
   it("keeps an annotation range attached when Pierre remaps its anchor line", () => {
@@ -61,6 +62,95 @@ describe("resolveFilePreviewPath", () => {
         shouldShowFileExplorer({ relativePath, explorerOpen: false, attachmentOpen: false }),
       ).toBe(true);
     }
+  });
+});
+
+describe("findThreadFilePathCandidates", () => {
+  const turnItem = (position: number, item: unknown) => ({ position, item });
+
+  it("matches normalized path suffixes on segment boundaries", () => {
+    const candidates = findThreadFilePathCandidates(
+      [
+        {
+          position: 0,
+          item: {
+            type: "assistant_message",
+            text: "Not /x/mytools/mutate.py; use /x/./tools/mutate.py.",
+          },
+        },
+      ],
+      "./tools/mutate.py",
+    );
+
+    expect(candidates.mentionedPaths).toEqual(["/x/tools/mutate.py"]);
+  });
+  it("orders mentioned paths by recency and deduplicates them", () => {
+    const candidates = findThreadFilePathCandidates(
+      [
+        turnItem(0, { type: "assistant_message", text: "Old: /old/tools/mutate.py" }),
+        turnItem(1, {
+          type: "command_execution",
+          input: "run",
+          output: "/middle/tools/mutate.py",
+        }),
+        turnItem(2, {
+          type: "subagent",
+          prompt: "Read /latest/tools/mutate.py",
+          result: "Found /latest/tools/mutate.py.",
+        }),
+      ],
+      "tools/mutate.py",
+    );
+
+    expect(candidates.mentionedPaths).toEqual([
+      "/latest/tools/mutate.py",
+      "/middle/tools/mutate.py",
+      "/old/tools/mutate.py",
+    ]);
+  });
+
+  it("finds relative links from explicit and command working directories", () => {
+    const candidates = findThreadFilePathCandidates(
+      [
+        turnItem(0, { type: "dynamic_tool", input: { cwd: "/explicit" } }),
+        turnItem(1, { type: "command_execution", input: "cd /via-cd && run" }),
+        turnItem(2, { type: "command_execution", input: "S=/via-variable ./run" }),
+        turnItem(3, { type: "dynamic_tool", input: { arguments: { cwd: "/nested" } } }),
+      ],
+      "./tools/mutate.py",
+    );
+
+    expect(candidates.workingDirectoryPaths).toEqual([
+      "/nested/tools/mutate.py",
+      "/via-variable/tools/mutate.py",
+      "/via-cd/tools/mutate.py",
+      "/explicit/tools/mutate.py",
+    ]);
+  });
+
+  it("caps candidate reads while keeping the newest paths", () => {
+    const candidates = findThreadFilePathCandidates(
+      Array.from({ length: 6 }, (_, position) =>
+        turnItem(position, {
+          type: "command_execution",
+          input: `cd /working-${position}`,
+          output: `/mentioned-${position}/tools/mutate.py`,
+        }),
+      ),
+      "tools/mutate.py",
+    );
+
+    expect(candidates.mentionedPaths).toEqual([
+      "/mentioned-5/tools/mutate.py",
+      "/mentioned-4/tools/mutate.py",
+      "/mentioned-3/tools/mutate.py",
+    ]);
+    expect(candidates.workingDirectoryPaths).toEqual([
+      "/working-5/tools/mutate.py",
+      "/working-4/tools/mutate.py",
+      "/working-3/tools/mutate.py",
+      "/working-2/tools/mutate.py",
+    ]);
   });
 });
 

@@ -34,7 +34,7 @@ import {
   binaryPreviewKind,
 } from "@t3tools/shared/filePreview";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import {
   normalizeLineBreaks,
   VirtualizedFile,
@@ -54,6 +54,7 @@ import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
 import { useEditableAfterHighlight } from "./useEditableAfterHighlight";
 import { useFilesystemReadAccess } from "~/state/filesystem";
 import {
+  executeAtomQuery,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -91,7 +92,7 @@ import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import type { ChatFileAttachment } from "~/types";
-import { isHostPath } from "@t3tools/shared/path";
+import { isAbsolutePath, isHostPath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
@@ -107,6 +108,8 @@ import { serverEnvironment } from "~/state/server";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useAtomQueryRunner } from "~/state/use-atom-query-runner";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentThreadDetails } from "~/state/threads";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { AttachmentFilePreview } from "./AttachmentFilePreview";
@@ -162,6 +165,7 @@ import {
   shouldShowFileExplorer,
   workspaceAssetResource,
 } from "./filePreviewMode";
+import { findThreadFilePathCandidates } from "./threadFilePathResolver";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { changeFileSaveSession, useFileSaveSession } from "./fileSaveSessions";
 import { revisionedQuery } from "@t3tools/client-runtime/state/revisionedQuery";
@@ -198,6 +202,24 @@ interface FilePreviewPanelProps {
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
 }
+
+interface ThreadFileResolutionIdentity {
+  readonly environmentId: EnvironmentId;
+  readonly threadEnvironmentId: ScopedThreadRef["environmentId"];
+  readonly threadId: ScopedThreadRef["threadId"];
+  readonly cwd: string;
+  readonly requestedPath: string;
+}
+
+type ThreadFileResolution = ThreadFileResolutionIdentity &
+  (
+    | {
+        readonly status: "resolved";
+        readonly absolutePath: string;
+        readonly triedPaths: ReadonlyArray<string>;
+      }
+    | { readonly status: "failed"; readonly triedPaths: ReadonlyArray<string> }
+  );
 
 const MermaidFilePreview = lazy(() =>
   import("./MermaidFilePreview").then((module) => ({ default: module.MermaidFilePreview })),
@@ -1506,8 +1528,27 @@ function FilePreviewPanelContent({
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
     onPendingChange(path, pending);
   });
-  const relativePath =
+  const threadEnvironmentId = threadRef.environmentId;
+  const threadId = threadRef.threadId;
+  const requestedPreviewPath =
     attachment === undefined ? resolveFilePreviewPath(requestedPath, cwd) : requestedPath;
+  const [threadFileResolution, setThreadFileResolution] = useState<ThreadFileResolution | null>(
+    null,
+  );
+  const currentThreadFileResolution =
+    attachment === undefined &&
+    threadFileResolution?.environmentId === environmentId &&
+    threadFileResolution.threadEnvironmentId === threadEnvironmentId &&
+    threadFileResolution.threadId === threadId &&
+    threadFileResolution.cwd === cwd &&
+    threadFileResolution.requestedPath === requestedPreviewPath
+      ? threadFileResolution
+      : null;
+  const resolvedPath =
+    currentThreadFileResolution?.status === "resolved"
+      ? currentThreadFileResolution.absolutePath
+      : null;
+  const relativePath = resolvedPath ?? requestedPreviewPath;
   const draft = typeof composerDraftTarget === "string";
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
   const quoteReadOnlySelection = (filePath: string, selection: ReadOnlySourceQuoteSelection) => {
@@ -1571,6 +1612,93 @@ function FilePreviewPanelContent({
     m,
   );
   const [fileRefreshRevision, setFileRefreshRevision] = useState(0);
+  const shouldResolveFromThread =
+    attachment === undefined &&
+    requestedPreviewPath !== null &&
+    !isAbsolutePath(requestedPreviewPath) &&
+    file.readError !== null &&
+    file.readError.failure !== "path_not_file" &&
+    file.readError.operation !== "realpath-workspace-root";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs cancellable file reads scoped to the preview identity and aborts on change or unmount.
+  useEffect(() => {
+    if (!shouldResolveFromThread || requestedPreviewPath === null) return;
+
+    const controller = new AbortController();
+    const resolutionIdentity = {
+      environmentId,
+      threadEnvironmentId,
+      threadId,
+      cwd,
+      requestedPath: requestedPreviewPath,
+    };
+
+    void (async () => {
+      const turnItems = appAtomRegistry.get(
+        environmentThreadDetails.visibleTurnItemsAtom({
+          environmentId: threadEnvironmentId,
+          threadId,
+        }),
+      );
+      const candidates = findThreadFilePathCandidates(turnItems, requestedPreviewPath);
+      const triedPaths: string[] = [];
+      const seenPaths = new Set<string>();
+      const tryCandidate = async (absolutePath: string): Promise<boolean> => {
+        if (controller.signal.aborted || seenPaths.has(absolutePath)) return false;
+        seenPaths.add(absolutePath);
+        triedPaths.push(absolutePath);
+        const result = await executeAtomQuery(
+          appAtomRegistry,
+          getProjectFileQueryAtom(environmentId, cwd, absolutePath),
+          {
+            reportDefect: false,
+            reportFailure: false,
+            signal: controller.signal,
+          },
+        );
+        return AsyncResult.isSuccess(result);
+      };
+
+      for (const absolutePath of candidates.mentionedPaths) {
+        const found = await tryCandidate(absolutePath);
+        if (controller.signal.aborted) return;
+        if (found) {
+          setThreadFileResolution({
+            ...resolutionIdentity,
+            status: "resolved",
+            absolutePath,
+            triedPaths,
+          });
+          return;
+        }
+      }
+
+      for (const absolutePath of candidates.workingDirectoryPaths) {
+        const found = await tryCandidate(absolutePath);
+        if (controller.signal.aborted) return;
+        if (found) {
+          setThreadFileResolution({
+            ...resolutionIdentity,
+            status: "resolved",
+            absolutePath,
+            triedPaths,
+          });
+          return;
+        }
+      }
+
+      setThreadFileResolution({ ...resolutionIdentity, status: "failed", triedPaths });
+    })();
+
+    return () => controller.abort();
+  }, [
+    cwd,
+    environmentId,
+    requestedPreviewPath,
+    shouldResolveFromThread,
+    threadEnvironmentId,
+    threadId,
+  ]);
+  const isResolvingThreadPath = shouldResolveFromThread && currentThreadFileResolution === null;
   const attemptedPath = file.readError?.resolvedPath ?? file.readError?.operationPath;
   // Folder links fail file reads; retain mutation refresh to detect conversion to files. Host folders own
   // roots; folderTrail keeps descendants.
@@ -2019,6 +2147,14 @@ function FilePreviewPanelContent({
           <T>Read-only connection. Unsaved edits are kept until write access returns.</T>
         </div>
       ) : null}
+      {currentThreadFileResolution?.status === "resolved" ? (
+        <div className="shrink-0 border-b px-3 py-1.5 text-2xs text-muted-foreground">
+          <T>Resolved from thread:</T>{" "}
+          <code className="break-all font-mono text-foreground select-all">
+            {currentThreadFileResolution.absolutePath}
+          </code>
+        </div>
+      ) : null}
       {previewPath &&
       attachment === undefined &&
       !isMedia &&
@@ -2053,7 +2189,12 @@ function FilePreviewPanelContent({
               onFocus={() => queueMicrotask(focusEditorFromContent)}
             />
           ) : null}
-          {isFolder ? null : relativePath && attachment ? (
+          {isResolvingThreadPath ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center gap-2 text-muted-foreground">
+              <Spinner size="lg" />
+              <T>Looking for this file in the thread...</T>
+            </div>
+          ) : isFolder ? null : relativePath && attachment ? (
             <AttachmentFilePreview
               key={`${environmentId}:${attachment.id}`}
               name={attachment.name}
@@ -2177,6 +2318,20 @@ function FilePreviewPanelContent({
                       </code>
                       . Check the link's path or locate the file in Files.
                     </T>
+                  </p>
+                ) : null}
+                {currentThreadFileResolution?.status === "failed" &&
+                currentThreadFileResolution.triedPaths.length > 0 ? (
+                  <p className="text-muted-foreground">
+                    <T>Tried candidates</T>
+                    {currentThreadFileResolution.triedPaths.map((path) => (
+                      <code
+                        key={path}
+                        className="block break-all font-mono text-foreground select-all"
+                      >
+                        {path}
+                      </code>
+                    ))}
                   </p>
                 ) : null}
               </div>

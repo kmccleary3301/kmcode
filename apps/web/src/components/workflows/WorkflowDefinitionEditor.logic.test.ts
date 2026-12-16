@@ -15,6 +15,11 @@ describe("diskChange", () => {
       "stale",
     ],
     [
+      "a dirty draft settles when the file returns to its baseline",
+      { source: "A", baseline: "A", dirty: true, saving: null },
+      "settle",
+    ],
+    [
       "the save's own text is nothing",
       { source: "C", baseline: "A", dirty: true, saving: "C" },
       "ignore",
@@ -28,6 +33,7 @@ describe("isSaveChord", () => {
   const plain = { key: "s", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
   it.each([
     ["Cmd+S on macOS", { ...plain, metaKey: true }, true, true],
+    ["uppercase Cmd+S on macOS", { ...plain, metaKey: true, key: "S" }, true, true],
     ["Ctrl+S elsewhere", { ...plain, ctrlKey: true }, false, true],
     ["Ctrl+S on macOS", { ...plain, ctrlKey: true }, true, false],
     ["Cmd+Shift+S", { ...plain, metaKey: true, shiftKey: true, key: "S" }, true, false],

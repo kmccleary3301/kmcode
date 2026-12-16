@@ -235,6 +235,7 @@ it("keeps a merge and a review on the head the reader was shown until they load 
   };
   shown.detail = at("shown-head");
   await using screen = await render(panel());
+  expect(screen.container.querySelector('[data-t3-surface="review"]')).not.toBeNull();
   await expect.element(screen.getByRole("button", { name: "Squash and merge" })).toBeVisible();
   // A background refresh brings a push the reader has not looked at.
   shown.detail = at("pushed-head");

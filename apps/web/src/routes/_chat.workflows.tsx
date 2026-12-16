@@ -26,8 +26,8 @@ const sliceParam = (value: unknown) => {
   return sliced.trim() ? sliced : undefined;
 };
 
-export const Route = createFileRoute("/_chat/workflows")({
-  validateSearch: (raw: Record<string, unknown>): WorkflowsSearch => ({
+export function validateWorkflowsSearch(raw: Record<string, unknown>): WorkflowsSearch {
+  return {
     // Always set so a number or blank in the URL cannot fall through from the unvalidated search.
     env: sliceParam(raw.env),
     run: sliceParam(raw.run),
@@ -37,6 +37,10 @@ export const Route = createFileRoute("/_chat/workflows")({
     ...(raw.definitions === true || raw.definitions === "true" ? { definitions: true } : {}),
     // Kept whole: a cut name would open, and save over, a different file.
     file: typeof raw.file === "string" && raw.file.trim() ? raw.file : undefined,
-  }),
+  };
+}
+
+export const Route = createFileRoute("/_chat/workflows")({
+  validateSearch: validateWorkflowsSearch,
   component: WorkflowsPage,
 });

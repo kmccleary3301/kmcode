@@ -45,6 +45,7 @@ it("leaves IME keys in a review reply to the composition", async () => {
       onReacted={() => {}}
     />,
   );
+  expect(screen.container.querySelector('[data-t3-part="diff-comment"]')).not.toBeNull();
   const heard: Array<{ key: string; consumed: boolean }> = [];
   using _observer = {
     [Symbol.dispose]: registerCommands(

@@ -1,5 +1,3 @@
-import * as Predicate from "effect/Predicate";
-
 import { mergeLegacyLocalStorage } from "../legacyLocalStorageMerge.ts";
 import {
   CUSTOM_THEMES_STORAGE_KEY,
@@ -69,7 +67,10 @@ export function mergeLegacyAppearanceLocalStorage(
   storage: MergeStorage,
   legacyItems: unknown,
 ): boolean {
-  if (!Predicate.isObject(legacyItems) || Array.isArray(legacyItems)) return false;
+  // preload.ts imports this; sandboxed preloads can only require `electron`, so no effect imports.
+  if (typeof legacyItems !== "object" || legacyItems === null || Array.isArray(legacyItems)) {
+    return false;
+  }
   const items: Record<string, string> = {};
   for (const [key, value] of Object.entries(legacyItems)) {
     if (typeof value !== "string") return false;

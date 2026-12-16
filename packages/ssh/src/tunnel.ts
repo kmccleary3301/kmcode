@@ -115,6 +115,10 @@ export interface RemoteT3RunnerOptions {
   readonly nodeEngineRange?: string | null;
   readonly archiveVersion?: string | null;
   readonly releaseBaseUrl?: string | null;
+  // Fork profiles publish no release archives; run the CLI their installer put on the remote PATH.
+  readonly installedCli?: boolean;
+  /** Command name for `installedCli`; defaults to `t3`. */
+  readonly installedCliCommand?: string | null;
 }
 
 export interface SshEnvironmentManagerOptions {
@@ -164,6 +168,9 @@ function sshRunnerLogFields(runner: RemoteT3RunnerOptions | undefined) {
   }
   if (runner?.archiveVersion?.trim()) {
     return { runner: "archive", archiveVersion: runner.archiveVersion.trim() };
+  }
+  if (runner?.installedCli === true) {
+    return { runner: "installed-cli", command: runner.installedCliCommand?.trim() || "t3" };
   }
   return { runner: "archive" };
 }
@@ -496,7 +503,16 @@ if [ -n "$T3_NODE_SCRIPT_PATH" ]; then
 fi
 T3_ARCHIVE_VERSION=@@T3_ARCHIVE_VERSION@@
 if [ -z "$T3_ARCHIVE_VERSION" ]; then
-  printf 'No t3 release version was provided for the remote runtime.\\n' >&2
+  # Installed-CLI mode: the builder omits a version only when the caller opted into the
+  # CLI already on the remote PATH, often under ~/.local/bin or a version manager.
+  ensure_remote_node_path || true
+  # Installers put the CLI here; ensure_remote_node_path skips it when node is already found.
+  prepend_path_if_dir "$HOME/.local/bin"
+  T3_INSTALLED_CLI=@@T3_INSTALLED_CLI@@
+  if command -v "$T3_INSTALLED_CLI" >/dev/null 2>&1; then
+    exec "$T3_INSTALLED_CLI" "$@"
+  fi
+  printf 'Remote host is missing the %s CLI and no t3 release version was provided for the remote runtime.\\n' "$T3_INSTALLED_CLI" >&2
   exit 1
 fi
 T3_SYSTEM_EXECUTABLE="$(command -v t3 2>/dev/null || true)"
@@ -1251,18 +1267,34 @@ export class SshMissingRunnerError extends Schema.TaggedError<SshMissingRunnerEr
   {},
 ) {
   override get message(): string {
-    return "A remote t3 runner needs an archive version or a node script path.";
+    return "A remote t3 runner needs an archive version, a node script path, or an installed CLI.";
   }
 }
+
+export class SshInvalidInstalledCliCommandError extends Schema.TaggedError<SshInvalidInstalledCliCommandError>()(
+  "SshInvalidInstalledCliCommandError",
+  { command: Schema.String },
+) {
+  override get message(): string {
+    return `'${this.command}' is not a plain command name for the remote t3 CLI.`;
+  }
+}
+
+// A bare executable name looked up on the remote PATH; never a path or shell.
+const INSTALLED_CLI_COMMAND = /^[A-Za-z0-9][A-Za-z0-9._-]*$/u;
 
 export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string {
   const nodeScriptPath = input?.nodeScriptPath?.trim() || "";
   const archiveVersion = input?.archiveVersion?.trim() || "";
-  if (nodeScriptPath === "" && archiveVersion === "") {
+  if (nodeScriptPath === "" && archiveVersion === "" && input?.installedCli !== true) {
     throw new SshMissingRunnerError();
   }
   if (archiveVersion !== "" && !EXACT_ARCHIVE_VERSION.test(archiveVersion)) {
     throw new SshInvalidArchiveVersionError({ archiveVersion });
+  }
+  const installedCliCommand = input?.installedCliCommand?.trim() || "t3";
+  if (!INSTALLED_CLI_COMMAND.test(installedCliCommand)) {
+    throw new SshInvalidInstalledCliCommandError({ command: installedCliCommand });
   }
   const releaseBaseUrl = cliReleaseDownloadBaseUrl("", input?.releaseBaseUrl ?? undefined).replace(
     /\/v$/u,
@@ -1272,6 +1304,7 @@ export function buildRemoteT3RunnerScript(input?: RemoteT3RunnerOptions): string
     applyScriptPlaceholders(REMOTE_RUNNER_SCRIPT, {
       T3_NODE_SCRIPT_PATH: shellSingleQuote(nodeScriptPath),
       T3_ARCHIVE_VERSION: shellSingleQuote(archiveVersion),
+      T3_INSTALLED_CLI: shellSingleQuote(installedCliCommand),
       T3_RELEASE_BASE_URL: shellSingleQuote(releaseBaseUrl),
       // The download error reaches the desktop's error and trace, so it names the mirror
       // without its credentials.
@@ -1298,7 +1331,8 @@ export function buildRemoteLaunchScript(input?: RemoteT3RunnerOptions): string {
     T3_UPDATE_MARKER_FILE: DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
     T3_UPDATE_TTL_MS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS),
     T3_UPDATE_TTL_SECONDS: String(DESKTOP_UPDATE_IN_PROGRESS_TTL_MS / 1000),
-    T3_ARCHIVE_MODE: isNodeScriptRunner(input) ? "0" : "1",
+    // Only the self-contained archive skips Node discovery; installed CLIs are Node scripts.
+    T3_ARCHIVE_MODE: isNodeScriptRunner(input) || !input?.archiveVersion?.trim() ? "0" : "1",
     T3_NODE_ENV_SCRIPT: buildRemoteNodeEnvScript(input),
     T3_RUNNER_SCRIPT: stripTrailingNewlines(buildRemoteT3RunnerScript(input)),
     T3_PICK_PORT_SCRIPT: stripTrailingNewlines(REMOTE_PICK_PORT_SCRIPT),

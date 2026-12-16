@@ -204,6 +204,41 @@ describe("ssh tunnel scripts", () => {
     },
   );
 
+  it("runs a fork's installed CLI from ~/.local/bin instead of downloading a release", () => {
+    assert.throws(
+      () =>
+        SshTunnel.buildRemoteT3RunnerScript({ installedCli: true, installedCliCommand: "a; rm" }),
+      SshTunnel.SshInvalidInstalledCliCommandError,
+    );
+    const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-ssh-runner-"));
+    try {
+      const localBin = NodePath.join(root, "home", ".local", "bin");
+      NodeFS.mkdirSync(localBin, { recursive: true });
+      NodeFS.writeFileSync(
+        NodePath.join(localBin, "t3-pi-omp"),
+        `#!/bin/sh\necho "installed cli $*"\n`,
+        { mode: 0o755 },
+      );
+      const runner = NodePath.join(root, "run-t3.sh");
+      NodeFS.writeFileSync(
+        runner,
+        SshTunnel.buildRemoteT3RunnerScript({
+          installedCli: true,
+          installedCliCommand: "t3-pi-omp",
+        }),
+      );
+      const result = NodeChildProcess.spawnSync("sh", [runner, "serve"], {
+        encoding: "utf8",
+        env: { HOME: NodePath.join(root, "home"), PATH: process.env.PATH ?? "" },
+      });
+      assert.equal(result.stderr, "");
+      assert.equal(result.stdout, "installed cli serve\n");
+      assert.equal(result.status, 0);
+    } finally {
+      NodeFS.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it.effect("accepts launch JSON after remote shell startup noise", () => {
     const target = {
       alias: "devbox",

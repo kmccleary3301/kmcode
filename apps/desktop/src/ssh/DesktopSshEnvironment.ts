@@ -95,6 +95,14 @@ export const resolveDesktopSshCliRunner = (
       nodeEngineRange: serverPackageJson.engines.node,
     };
   }
+  // Only the upstream profile publishes CLI release archives; forks run the CLI on the remote PATH.
+  if (environment.productProfile !== "upstream") {
+    return {
+      installedCli: true,
+      installedCliCommand: environment.cliPackageName,
+      nodeEngineRange: serverPackageJson.engines.node,
+    };
+  }
   const releaseBaseUrl = env[CLI_RELEASE_BASE_URL_ENV]?.trim() || undefined;
   return {
     archiveVersion: environment.appVersion,

@@ -1,16 +1,6 @@
 import { Check, Copy } from "lucide";
 import type { NodeViewProps } from "@stream-mdx/react";
-import {
-  Children,
-  cloneElement,
-  Fragment,
-  isValidElement,
-  useEffect,
-  useRef,
-  useState,
-  type CSSProperties,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
@@ -27,74 +17,21 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { reportMarkdownActionFailure } from "./markdownContext";
 
-type TableChildProps = {
-  readonly children?: ReactNode;
-  readonly align?: string;
-  readonly style?: CSSProperties;
-};
-
-function alignTableRows(
-  children: ReactNode,
-  alignments: ReadonlyArray<"left" | "center" | "right" | null>,
-): ReactNode {
-  return Children.map(children, (child) => {
-    if (!isValidElement<TableChildProps>(child)) return child;
-    if (child.type === "table") return child;
-    if (child.type === "tr") {
-      let column = 0;
-      return cloneElement(child, {
-        children: Children.map(child.props.children, (cell) => {
-          if (
-            !isValidElement<TableChildProps>(cell) ||
-            (cell.type !== "th" && cell.type !== "td")
-          ) {
-            return cell;
-          }
-          const alignment = alignments[column++];
-          return alignment === null || alignment === undefined
-            ? cell
-            : cloneElement(cell, {
-                align: alignment,
-                style: { ...cell.props.style, textAlign: alignment },
-              });
-        }),
-      });
-    }
-    return cloneElement(child, {
-      children: alignTableRows(child.props.children, alignments),
-    });
-  });
-}
-
-function alignMarkdownTable(
-  children: ReactNode,
-  alignments: ReadonlyArray<"left" | "center" | "right" | null>,
-): ReactNode {
-  return Children.map(children, (child) => {
-    if (!isValidElement<TableChildProps>(child)) return child;
-    if (child.type === "table") {
-      return cloneElement(child, {
-        children: alignTableRows(child.props.children, alignments),
-      });
-    }
-    if (child.type === Fragment || typeof child.type === "string") {
-      return cloneElement(child, {
-        children: alignMarkdownTable(child.props.children, alignments),
-      });
-    }
-    return child;
-  });
-}
-
 export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
   return (
-    <MarkdownTable>
-      {metadata.align ? alignMarkdownTable(children, metadata.align) : children}
+    <MarkdownTable {...(metadata.align === undefined ? {} : { alignments: metadata.align })}>
+      {children}
     </MarkdownTable>
   );
 }
 
-function MarkdownTable({ children }: { readonly children: ReactNode }) {
+function MarkdownTable({
+  children,
+  alignments,
+}: {
+  readonly children: ReactNode;
+  readonly alignments?: ReadonlyArray<"left" | "center" | "right" | null>;
+}) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [copied, setCopied] = useState(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -104,6 +41,19 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
     typeof navigator !== "undefined" &&
     typeof ClipboardItem !== "undefined" &&
     typeof navigator.clipboard?.write === "function";
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Synchronizes parsed alignment with rendered table cells for clipboard serialization.
+  useLayoutEffect(() => {
+    const table = containerRef.current?.querySelector("table");
+    if (!table || !alignments) return;
+    for (const row of table.rows) {
+      for (const [column, cell] of [...row.cells].entries()) {
+        const alignment = alignments[column];
+        if (alignment === null || alignment === undefined) continue;
+        cell.align = alignment;
+        cell.style.textAlign = alignment;
+      }
+    }
+  }, [alignments]);
 
   const markCopied = () => {
     clearTimeout(copiedTimerRef.current ?? undefined);

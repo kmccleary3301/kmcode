@@ -13,7 +13,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
-import { T, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "../../session-logic";
@@ -441,36 +441,48 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
       <CompactingLabel createdAt={row.createdAt} />
     ) : status === "waiting" ? (
       timer ? (
-        <T>Waiting for input · Elapsed {timer}</T>
+        <T>
+          Waiting for input · Elapsed <Var>{timer}</Var>
+        </T>
       ) : (
         <T>Waiting for input</T>
       )
     ) : status === "waiting-for-agents" ? (
       timer ? (
-        <T>Waiting for agents · Worked {timer}</T>
+        <T>
+          Waiting for agents · Worked <Var>{timer}</Var>
+        </T>
       ) : (
         <T>Waiting for agents</T>
       )
     ) : status === "finishing" ? (
       timer ? (
-        <T>Finishing · Worked {timer}</T>
+        <T>
+          Finishing · Worked <Var>{timer}</Var>
+        </T>
       ) : (
         <T>Finishing</T>
       )
     ) : status === "retry" ? (
       timer ? (
-        <T>Retrying · Elapsed {timer}</T>
+        <T>
+          Retrying · Elapsed <Var>{timer}</Var>
+        </T>
       ) : (
         <T>Retrying</T>
       )
     ) : status === "disconnected" ? (
       timer ? (
-        <T>Disconnected · Elapsed {timer}</T>
+        <T>
+          Disconnected · Elapsed <Var>{timer}</Var>
+        </T>
       ) : (
         <T>Disconnected</T>
       )
     ) : timer ? (
-      <T>Working for {timer}</T>
+      <T>
+        Working for <Var>{timer}</Var>
+      </T>
     ) : (
       <T>Working...</T>
     );

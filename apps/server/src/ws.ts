@@ -117,6 +117,7 @@ import {
   type ServerDirectEndpoint,
   type ServerLifecycleStreamEvent,
   type ServerProvider,
+  type ServerProviderUpdateState,
   type ServerSettings as ContractServerSettings,
   compactProviderModelCapabilities,
   diffServerSettingsWire,
@@ -227,6 +228,7 @@ import {
   omitProjectionCheckpointFilesForWire,
   projectDomainEventForWire,
   projectThreadProjectionForWire,
+  rebrandServerUserFacingText,
   threadStreamEventItem,
 } from "./orchestration-v2/WireProjection.ts";
 import { dedupeSnapshotBodies } from "@t3tools/shared/orchestrationV2DedupedBodies";
@@ -612,6 +614,75 @@ function workspaceSnapshotOrCatalog(
       skills: provider.skills,
     },
   ];
+}
+
+function rebrandProviderMessage<T extends { readonly message: string | null }>(
+  value: T | undefined,
+): T | undefined {
+  if (value === undefined || value.message === null) return value;
+  const message = rebrandServerUserFacingText(value.message);
+  return message === value.message ? value : { ...value, message };
+}
+
+function rebrandProviderUpdateState(
+  value: ServerProviderUpdateState | undefined,
+): ServerProviderUpdateState | undefined {
+  if (value === undefined) return value;
+  const message = value.message === null ? null : rebrandServerUserFacingText(value.message);
+  const output = value.output === null ? null : rebrandServerUserFacingText(value.output);
+  return message === value.message && output === value.output
+    ? value
+    : { ...value, message, output };
+}
+
+function rebrandProviderStatus(provider: ServerProvider): ServerProvider {
+  const message =
+    provider.message === undefined ? undefined : rebrandServerUserFacingText(provider.message);
+  const unavailableReason =
+    provider.unavailableReason === undefined
+      ? undefined
+      : rebrandServerUserFacingText(provider.unavailableReason);
+  const versionAdvisory = rebrandProviderMessage(provider.versionAdvisory);
+  const compatibilityAdvisory = rebrandProviderMessage(provider.compatibilityAdvisory);
+  const updateState = rebrandProviderUpdateState(provider.updateState);
+  let subProvidersChanged = false;
+  const subProviders = provider.subProviders?.map((subProvider) => {
+    if (subProvider.unavailableReason === undefined) return subProvider;
+    const reason = rebrandServerUserFacingText(subProvider.unavailableReason);
+    if (reason === subProvider.unavailableReason) return subProvider;
+    subProvidersChanged = true;
+    return { ...subProvider, unavailableReason: reason };
+  });
+  const nextSubProviders = subProvidersChanged ? subProviders : provider.subProviders;
+  if (
+    message === provider.message &&
+    unavailableReason === provider.unavailableReason &&
+    versionAdvisory === provider.versionAdvisory &&
+    compatibilityAdvisory === provider.compatibilityAdvisory &&
+    updateState === provider.updateState &&
+    nextSubProviders === provider.subProviders
+  ) {
+    return provider;
+  }
+  return {
+    ...provider,
+    ...(message === undefined ? {} : { message }),
+    ...(unavailableReason === undefined ? {} : { unavailableReason }),
+    ...(versionAdvisory === undefined ? {} : { versionAdvisory }),
+    ...(compatibilityAdvisory === undefined ? {} : { compatibilityAdvisory }),
+    ...(updateState === undefined ? {} : { updateState }),
+    ...(nextSubProviders === undefined ? {} : { subProviders: nextSubProviders }),
+  };
+}
+
+function rebrandServerProviders(providers: ReadonlyArray<ServerProvider>) {
+  let changed = false;
+  const branded = providers.map((provider) => {
+    const next = rebrandProviderStatus(provider);
+    if (next !== provider) changed = true;
+    return next;
+  });
+  return changed ? branded : providers;
 }
 
 // What an on-demand catalog client keeps of the machine catalog: full entries come from the
@@ -2556,13 +2627,15 @@ export const layerWsRpc = (
         const commandProviders = options.usageLimitsCommand
           ? withUsageLimitsCommands(currentProviders, yield* usageLimitSources.current)
           : currentProviders;
-        const providers = options.workspaceSnapshotsOnDemand
-          ? withoutWorkspaceSnapshots(
-              commandProviders,
-              options.catalogsPerCwd,
-              options.catalogDigests,
-            )
-          : commandProviders;
+        const providers = rebrandServerProviders(
+          options.workspaceSnapshotsOnDemand
+            ? withoutWorkspaceSnapshots(
+                commandProviders,
+                options.catalogsPerCwd,
+                options.catalogDigests,
+              )
+            : commandProviders,
+        );
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
@@ -3570,37 +3643,47 @@ export const layerWsRpc = (
             if (input.omitProviders === true && (instanceId === undefined || cwd === undefined)) {
               return { providers: [] };
             }
-            if (input.workspaceSnapshotsOnDemand !== true) return { providers };
+            if (input.workspaceSnapshotsOnDemand !== true) {
+              return { providers: rebrandServerProviders(providers) };
+            }
             const commandProviders =
               input.usageLimitsCommand === true
                 ? withUsageLimitsCommands(providers, yield* usageLimitSources.current)
                 : providers;
             if (instanceId === undefined || cwd === undefined) {
-              return { providers: withoutWorkspaceSnapshots(commandProviders) };
+              return {
+                providers: rebrandServerProviders(withoutWorkspaceSnapshots(commandProviders)),
+              };
             }
             const catalogOnDemand =
               input.providerCatalogsOnDemand === true &&
               (yield* providerInstances.getInstance(instanceId))?.snapshotForCwd !== undefined;
             return {
-              providers: commandProviders
-                .filter((provider) => provider.instanceId === instanceId)
-                .map((provider) => {
-                  const catalog =
-                    catalogOnDemand && input.machineCatalog === true
-                      ? machineCatalogNames(provider)
-                      : undefined;
-                  return {
-                    ...provider,
-                    // Callers read only the cwd snapshot; the config stream carries the rest.
-                    models: [],
-                    slashCommands: catalog?.slashCommands ?? [],
-                    skills: catalog?.skills ?? [],
-                    ...(catalog === undefined
-                      ? {}
-                      : { catalogDigest: machineCatalogDigest(provider) }),
-                    workspaceSnapshots: workspaceSnapshotOrCatalog(provider, cwd, catalogOnDemand),
-                  };
-                }),
+              providers: rebrandServerProviders(
+                commandProviders
+                  .filter((provider) => provider.instanceId === instanceId)
+                  .map((provider) => {
+                    const catalog =
+                      catalogOnDemand && input.machineCatalog === true
+                        ? machineCatalogNames(provider)
+                        : undefined;
+                    return {
+                      ...provider,
+                      // Callers read only the cwd snapshot; the config stream carries the rest.
+                      models: [],
+                      slashCommands: catalog?.slashCommands ?? [],
+                      skills: catalog?.skills ?? [],
+                      ...(catalog === undefined
+                        ? {}
+                        : { catalogDigest: machineCatalogDigest(provider) }),
+                      workspaceSnapshots: workspaceSnapshotOrCatalog(
+                        provider,
+                        cwd,
+                        catalogOnDemand,
+                      ),
+                    };
+                  }),
+              ),
             };
           }),
         [WS_METHODS.serverGetProviderRuntimeModeLimits]: Effect.fnUntraced(function* (input) {
@@ -4675,6 +4758,7 @@ export const layerWsRpc = (
                       )
                     : Effect.succeed(commandProviders),
                 ),
+                Stream.map(rebrandServerProviders),
                 // Compare initial paired values with the snapshot; blindly dropping them loses changes between snapshot and subscription.
                 (updates) => Stream.concat(rpcInitialItems([config.providers]), updates),
                 Stream.changesWith((previous, next) => sameJsonValue(previous, next)),

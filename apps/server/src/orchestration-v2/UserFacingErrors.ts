@@ -1,6 +1,7 @@
 import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import * as SqlError from "effect/sql/SqlError";
+import { rebrandServerUserFacingText } from "./WireProjection.ts";
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
@@ -43,7 +44,7 @@ export function userFacingDatabaseErrorMessage(cause: unknown): string | undefin
   while (Predicate.isObject(value) && !seen.has(value)) {
     seen.add(value);
     const message = databaseErrorMessage(value);
-    if (message !== undefined) return message;
+    if (message !== undefined) return rebrandServerUserFacingText(message);
     value = value.cause;
   }
   return undefined;
@@ -142,5 +143,6 @@ export function userFacingDispatchErrorMessage(cause: unknown): string | undefin
     (message, index, allMessages) =>
       !isGenericErrorMessage(message) && allMessages.indexOf(message) === index,
   );
-  return messages.at(-1);
+  const message = messages.at(-1);
+  return message === undefined ? undefined : rebrandServerUserFacingText(message);
 }

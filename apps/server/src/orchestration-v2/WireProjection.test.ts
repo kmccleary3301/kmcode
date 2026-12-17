@@ -19,7 +19,7 @@ import {
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "@effect/vitest";
+import { describe, expect, it, vi } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
 
@@ -61,6 +61,52 @@ const base = {
 };
 
 describe("orchestration V2 wire projection", () => {
+  it("rebrands server-authored notices for the configured product", () => {
+    vi.stubEnv("T3_PRODUCT_PROFILE", "pi-omp");
+    try {
+      const now = DateTime.makeUnsafe("2026-08-13T00:00:01.000Z");
+      const common = {
+        threadId: ThreadId.make("thread-branding"),
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "completed" as const,
+        title: null,
+        startedAt: null,
+        completedAt: now,
+        updatedAt: now,
+      };
+      const notice = {
+        ...common,
+        id: TurnItemId.make("notice-branding"),
+        type: "system_notice" as const,
+        message: "T3 Code could not continue.",
+      } satisfies OrchestrationV2TurnItem;
+      const notification = {
+        ...common,
+        id: TurnItemId.make("notification-branding"),
+        type: "notification" as const,
+        source: { kind: "system" as const },
+        outcome: "updated" as const,
+        summary: "T3 Code restarted and resumed this turn",
+        detail: "T3 Code resumed the previous work.",
+      } satisfies OrchestrationV2TurnItem;
+
+      expect(projectTurnItemForWire(notice)).toMatchObject({
+        message: "KM Code could not continue.",
+      });
+      expect(projectTurnItemForWire(notification)).toMatchObject({
+        summary: "KM Code restarted and resumed this turn",
+        detail: "KM Code resumed the previous work.",
+      });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("keeps copied handoff transcripts out of activity items and live events", () => {
     const item = {
       ...base,

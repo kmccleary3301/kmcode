@@ -1,4 +1,8 @@
-import { isIntermediateCheckpointBaseline } from "@t3tools/contracts";
+import {
+  isIntermediateCheckpointBaseline,
+  parseProductProfile,
+  rebrandUpstreamProductText,
+} from "@t3tools/contracts";
 import type {
   CheckpointId,
   MessageId,
@@ -7,6 +11,7 @@ import type {
   OrchestrationV2CheckpointFileTotals,
   OrchestrationV2DomainEvent,
   OrchestrationV2ContextHandoff,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2StoredEvent,
   OrchestrationV2Subagent,
@@ -14,6 +19,7 @@ import type {
   OrchestrationV2ThreadStreamItem,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemStatus,
+  OrchestrationV2Notification,
 } from "@t3tools/contracts";
 import {
   dedupeSubagentBodies,
@@ -28,6 +34,74 @@ import {
 } from "@t3tools/shared/toolOutput";
 
 import { graphemePrefix } from "../utils/graphemePrefix.ts";
+
+export function rebrandServerUserFacingText(text: string): string {
+  return rebrandUpstreamProductText(text, parseProductProfile(process.env.T3_PRODUCT_PROFILE));
+}
+
+function rebrandNotification(notification: OrchestrationV2Notification) {
+  const summary = rebrandServerUserFacingText(notification.summary);
+  const detail =
+    notification.detail === undefined
+      ? undefined
+      : rebrandServerUserFacingText(notification.detail);
+  if (summary === notification.summary && detail === notification.detail) return notification;
+  return {
+    ...notification,
+    summary,
+    ...(detail === undefined ? {} : { detail }),
+  };
+}
+
+function rebrandConversationMessage(message: OrchestrationV2ConversationMessage) {
+  const serverAuthored =
+    message.role === "system" ||
+    (message.creationSource === "server" && message.createdBy !== "user");
+  const text = serverAuthored ? rebrandServerUserFacingText(message.text) : message.text;
+  const notification =
+    message.notification === undefined ? undefined : rebrandNotification(message.notification);
+  if (text === message.text && notification === message.notification) return message;
+  return {
+    ...message,
+    text,
+    ...(notification === undefined ? {} : { notification }),
+  };
+}
+
+function rebrandTurnItemText(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  switch (item.type) {
+    case "notification": {
+      const summary = rebrandServerUserFacingText(item.summary);
+      const detail =
+        item.detail === undefined ? undefined : rebrandServerUserFacingText(item.detail);
+      return summary === item.summary && detail === item.detail
+        ? item
+        : { ...item, summary, ...(detail === undefined ? {} : { detail }) };
+    }
+    case "system_notice": {
+      const message = rebrandServerUserFacingText(item.message);
+      return message === item.message ? item : { ...item, message };
+    }
+    case "error": {
+      const message = rebrandServerUserFacingText(item.failure.message);
+      return message === item.failure.message
+        ? item
+        : { ...item, failure: { ...item.failure, message } };
+    }
+    case "run_interrupt_request":
+    case "run_interrupt_result": {
+      const message = rebrandServerUserFacingText(item.message);
+      return message === item.message ? item : { ...item, message };
+    }
+    case "approval_request": {
+      if (item.appName === undefined) return item;
+      const appName = rebrandServerUserFacingText(item.appName);
+      return appName === item.appName ? item : { ...item, appName };
+    }
+    default:
+      return item;
+  }
+}
 
 // A checkpoint over vendored or generated trees can list 15k+ files; the card needs a prefix.
 const MAX_WIRE_CHECKPOINT_FILES = 200;
@@ -518,7 +592,9 @@ export function projectTurnItemForWire(
   options?: WireProjectionOptions,
 ): OrchestrationV2TurnItem {
   const projected = projectTurnItemForWireBase(item);
-  return options?.compactItemBodies === true ? compactTurnItemBodyForWire(projected) : projected;
+  const compacted =
+    options?.compactItemBodies === true ? compactTurnItemBodyForWire(projected) : projected;
+  return rebrandTurnItemText(compacted);
 }
 
 function hasDynamicValue(value: unknown): boolean {
@@ -573,10 +649,13 @@ function boundToolOutput(output: unknown): unknown {
 
 export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
   switch (item.type) {
-    case "notification":
-      return item.source.kind === "command" && item.detail !== undefined
-        ? { ...item, detail: truncateDetail(item.detail, MAX_ON_DEMAND_BYTES) ?? "" }
-        : item;
+    case "notification": {
+      const branded = rebrandTurnItemText(item);
+      if (branded.type !== "notification") return item;
+      return branded.source.kind === "command" && branded.detail !== undefined
+        ? { ...branded, detail: truncateDetail(branded.detail, MAX_ON_DEMAND_BYTES) ?? "" }
+        : branded;
+    }
     case "command_execution":
       return {
         ...item,
@@ -624,6 +703,12 @@ export function projectTurnItemForDetail(item: OrchestrationV2TurnItem): Orchest
       };
     case "handoff":
       return projectTurnItemForWire(item);
+    case "system_notice":
+    case "error":
+    case "run_interrupt_request":
+    case "run_interrupt_result":
+    case "approval_request":
+      return rebrandTurnItemText(item);
     default:
       return item;
   }
@@ -664,6 +749,7 @@ export function projectThreadProjectionForWire(
   };
   return {
     ...projection,
+    messages: projection.messages.map(rebrandConversationMessage),
     checkpoints: projection.checkpoints.map(projectRewindCheckpoint),
     contextHandoffs: projection.contextHandoffs.map(projectContextHandoffForWire),
     ...(options?.compactItemBodies === true
@@ -680,13 +766,15 @@ export function projectThreadProjectionForWire(
 export function projectDomainEventForWire(
   event: OrchestrationV2DomainEvent,
 ): OrchestrationV2DomainEvent {
-  return event.type === "turn-item.updated"
-    ? { ...event, payload: projectTurnItemForWire(event.payload) }
-    : event.type === "context-handoff.updated"
-      ? { ...event, payload: projectContextHandoffForWire(event.payload) }
-      : event.type === "checkpoint.captured"
-        ? { ...event, payload: projectRewindCheckpoint(event.payload) }
-        : event;
+  return event.type === "message.updated"
+    ? { ...event, payload: rebrandConversationMessage(event.payload) }
+    : event.type === "turn-item.updated"
+      ? { ...event, payload: projectTurnItemForWire(event.payload) }
+      : event.type === "context-handoff.updated"
+        ? { ...event, payload: projectContextHandoffForWire(event.payload) }
+        : event.type === "checkpoint.captured"
+          ? { ...event, payload: projectRewindCheckpoint(event.payload) }
+          : event;
 }
 
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection

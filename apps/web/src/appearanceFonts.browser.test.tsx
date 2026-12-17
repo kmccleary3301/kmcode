@@ -16,7 +16,10 @@ it("uses the platform interface font and loads bundled Inter independently for a
   screen.container.style.setProperty("--font-size-composer", "19px");
   const faces = await document.fonts.load('620 19px "Inter"');
   expect(faces.some((face) => face.status === "loaded")).toBe(true);
-  expect(getComputedStyle(ui).fontFamily).toMatch(/^-apple-system, BlinkMacSystemFont/);
+  // macOS Chromium reports BlinkMacSystemFont as "system-ui" in computed styles.
+  expect(getComputedStyle(ui).fontFamily).toMatch(
+    /^-apple-system, (BlinkMacSystemFont|"system-ui"), "Segoe UI"/,
+  );
   expect(getComputedStyle(composer).fontFamily).toBe("Inter");
   expect(getComputedStyle(composer).fontWeight).toBe("620");
   expect(getComputedStyle(composer).fontSize).toBe("19px");

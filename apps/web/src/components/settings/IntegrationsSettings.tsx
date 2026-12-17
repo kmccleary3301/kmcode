@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { DeviceHostUpdates } from "../device/DeviceHostUpdates";
@@ -7,10 +8,12 @@ import {
   useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
+import { pendingScopedWritesAtom } from "./scopedSettings";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
 import { DeviceSourcesSettings } from "./DeviceSourcesSettings";
 import {
+  ApertureConnectionError,
   AuthSettingsWriteScope,
   BrowserImportFailureReason,
   BROWSER_PROFILE_MAX_COUNT,
@@ -1682,6 +1685,8 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
   );
 }
 
+const isApertureConnectionError = Schema.is(ApertureConnectionError);
+
 type ApertureConnectionTestState =
   | { readonly kind: "success"; readonly result: ApertureTestConnectionResult }
   | { readonly kind: "failure"; readonly message: string };
@@ -1703,29 +1708,49 @@ function ApertureIntegrationSettings() {
   });
   const [testing, setTesting] = useState(false);
   const [connectionTest, setConnectionTest] = useState<ApertureConnectionTestState | null>(null);
+  const saving = useAtomValue(pendingScopedWritesAtom, (writes) =>
+    writes.some(
+      (write) =>
+        write.environmentId === environmentId &&
+        write.patch.aperture !== undefined &&
+        write.settledOver === undefined,
+    ),
+  );
+  const testDisabled =
+    environmentId === null ||
+    !canTestConnection ||
+    testing ||
+    saving ||
+    aperture.apiUrl.trim() === "";
+  const editingDisabled = !canWriteSettings || testing;
 
   const updateAperture = (patch: Partial<typeof aperture>) => {
     setConnectionTest(null);
     updateScopedSettings({ aperture: patch });
   };
   const runConnectionTest = async () => {
-    if (environmentId === null || !canTestConnection || testing) return;
+    if (testDisabled) return;
     setTesting(true);
     setConnectionTest(null);
     const result = await testApertureConnection({ environmentId, input: {} });
     setTesting(false);
-    setConnectionTest(
-      result._tag === "Failure"
-        ? { kind: "failure", message: formatEnvironmentQueryError(result.cause) }
-        : { kind: "success", result: result.value },
-    );
+    if (result._tag === "Failure") {
+      const error = squashAtomCommandFailure(result);
+      setConnectionTest({
+        kind: "failure",
+        message: isApertureConnectionError(error)
+          ? gt`Aperture connection failed (${{ code: error.code }}): ${{ message: error.message }}`
+          : formatEnvironmentQueryError(result.cause),
+      });
+      return;
+    }
+    setConnectionTest({ kind: "success", result: result.value });
   };
+  const viewer = connectionTest?.kind === "success" ? connectionTest.result.viewer : null;
   const connectedViewerName =
-    connectionTest?.kind === "success"
-      ? connectionTest.result.viewer.name ||
-        connectionTest.result.viewer.email ||
-        connectionTest.result.viewer.id
-      : "";
+    viewer?.name && viewer.email
+      ? gt`${{ name: viewer.name }} (${{ email: viewer.email }})`
+      : viewer?.name || viewer?.email || viewer?.id;
   const connectionTestStatus =
     connectionTest?.kind === "failure" ? (
       <span role="alert" className="text-destructive">
@@ -1749,6 +1774,7 @@ function ApertureIntegrationSettings() {
   return (
     <SettingsSection
       id={searchableSetting("aperture").id}
+      aria-label={gt`Aperture`}
       title={gt`Aperture`}
       description={gt`Configure the Aperture API available to agents in this environment.`}
     >
@@ -1761,7 +1787,7 @@ function ApertureIntegrationSettings() {
         control={
           <Switch
             checked={aperture.enabled}
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Enable Aperture`}
             onCheckedChange={(checked) => updateAperture({ enabled: Boolean(checked) })}
           />
@@ -1777,7 +1803,7 @@ function ApertureIntegrationSettings() {
           <DraftInput
             size="sm"
             className="w-full sm:w-72"
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Aperture API URL`}
             placeholder="https://"
             autoCapitalize="none"
@@ -1797,7 +1823,7 @@ function ApertureIntegrationSettings() {
           <DraftInput
             size="sm"
             className="w-full sm:w-72"
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Aperture web URL`}
             placeholder="https://"
             autoCapitalize="none"
@@ -1817,7 +1843,7 @@ function ApertureIntegrationSettings() {
           <DraftInput
             size="sm"
             className="w-full sm:w-72"
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Aperture default entity`}
             autoCapitalize="none"
             spellCheck={false}
@@ -1836,7 +1862,7 @@ function ApertureIntegrationSettings() {
           <DraftInput
             size="sm"
             className="w-full sm:w-72"
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Aperture default project`}
             autoCapitalize="none"
             spellCheck={false}
@@ -1855,6 +1881,7 @@ function ApertureIntegrationSettings() {
           aperture.apiKey.length > 0 ? (
             <SettingResetButton
               ariaLabel={gt`Clear Aperture API key`}
+              disabled={editingDisabled}
               onClick={() => updateAperture({ apiKey: "" })}
             />
           ) : null
@@ -1863,11 +1890,14 @@ function ApertureIntegrationSettings() {
           <SecretInput
             size="sm"
             className="w-full sm:w-72"
-            disabled={!canWriteSettings}
+            disabled={editingDisabled}
             aria-label={gt`Aperture API key`}
             value=""
             configured={aperture.apiKey.length > 0}
-            onCommit={(next) => updateAperture({ apiKey: next.trim() })}
+            onCommit={(next) => {
+              const apiKey = next.trim();
+              if (apiKey) updateAperture({ apiKey });
+            }}
           />
         }
       />
@@ -1881,7 +1911,7 @@ function ApertureIntegrationSettings() {
           <Button
             size="sm"
             variant="outline"
-            disabled={environmentId === null || !canTestConnection || testing}
+            disabled={testDisabled}
             onClick={() => void runConnectionTest()}
           >
             {testing ? gt`Testing…` : gt`Test connection`}

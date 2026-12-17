@@ -1087,12 +1087,15 @@ export function MarkdownAnchor({
     source.startsWith("[") && source.includes("](")
       ? source
       : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
-  const chip = fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref);
-  return isMarkdownFileLinkLabel(label, normalizedHref) ? (
-    chip
-  ) : (
+  if (isMarkdownFileLinkLabel(label, normalizedHref)) {
+    return fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref);
+  }
+  if (fileLinkMeta.workspaceLookupPath !== null) {
+    return fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref, children);
+  }
+  return (
     <span data-markdown-copy={copyMarkdown}>
-      {children} {chip}
+      {children} {fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref)}
     </span>
   );
 }

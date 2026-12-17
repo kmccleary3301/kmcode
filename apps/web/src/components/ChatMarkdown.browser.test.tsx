@@ -621,25 +621,26 @@ it("degrades only a broken image paragraph, not the rest of the reply", async ()
   });
 });
 
-it("loads a host image through the page's own route when there is no environment", async () => {
-  setup();
-  const pixel =
-    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-  const hostImageUrl = vi.fn((_path: string) => pixel);
-  await using screen = await renderMarkdown(
-    <HostImageUrlContext value={hostImageUrl}>
-      <ChatMarkdown cwd={undefined} text="![Shot](</work/my shot.png>)" />
-    </HostImageUrlContext>,
-  );
-  await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
-  // Loaded images can be dragged out of the thread into other apps.
-  await expect
-    .poll(() => (screen.getByAltText("Shot").element() as HTMLImageElement).draggable)
-    .toBe(true);
-  expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
-    new Set(["/work/my shot.png"]),
-  );
-});
+it.each(["![Shot](</work/my shot.png>)", '<img alt="Shot" src="/work/my shot.png">'])(
+  "loads a draggable host image through the page's own route without an environment: %s",
+  async (text) => {
+    setup();
+    const pixel =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const hostImageUrl = vi.fn((_path: string) => pixel);
+    await using screen = await renderMarkdown(
+      <HostImageUrlContext value={hostImageUrl}>
+        <ChatMarkdown cwd={undefined} text={text} />
+      </HostImageUrlContext>,
+    );
+    await expect.element(screen.getByAltText("Shot")).toHaveAttribute("src", pixel);
+    // Loaded images can be dragged out of the thread into other apps.
+    await expect.poll(() => screen.container.querySelector("img")?.draggable).toBe(true);
+    expect(new Set(hostImageUrl.mock.calls.map(([path]) => path))).toEqual(
+      new Set(["/work/my shot.png"]),
+    );
+  },
+);
 
 it("treats a thread link on the app's own origin as a thread, not a web page", async () => {
   setup();
@@ -909,13 +910,16 @@ describe("ChatMarkdown workspace file opens", () => {
     threadId: ThreadId.make("thread"),
   };
 
-  it("opens a path from markdown rendered in another checkout under that checkout", async () => {
+  it.each([
+    "[State](packages/state/filesystem.ts)",
+    '<a href="packages/state/filesystem.ts"><strong>State</strong></a>',
+  ])("opens the labelled path under the checkout that rendered it: %s", async (text) => {
     setup();
     const scratchThread = { ...threadRef, threadId: ThreadId.make("scratch-thread") };
     threadWorktrees.set(scratchThread.threadId, "/scratch/thread");
     filesystemMetadata.mockResolvedValue(AsyncResult.success({ entries: [{ kind: "file" }] }));
     using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
-    await using screen = await renderText("[State](packages/state/filesystem.ts)", {
+    await using screen = await renderText(text, {
       cwd: "/repo-a",
       threadRef: scratchThread,
     });
@@ -923,7 +927,7 @@ describe("ChatMarkdown workspace file opens", () => {
     expect([...screen.container.querySelectorAll("a")].map((a) => a.textContent)).toEqual([
       "State",
     ]);
-    await act(async () => screen.container.querySelector("a")!.click());
+    await screen.getByText("State", { exact: true }).click();
 
     await vi.waitFor(() =>
       expect(openFile).toHaveBeenCalledExactlyOnceWith(

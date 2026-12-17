@@ -11,16 +11,6 @@ import { MarkdownMathPresentation } from "./MarkdownMath";
 import { MarkdownImage, MarkdownLinkContext } from "./MarkdownMedia";
 import { Children, createContext, isValidElement, use } from "react";
 import { ModelMentionChip } from "../chat/ModelMentionChip";
-import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
-import { mediaKindFromPath } from "@t3tools/shared/filePreview";
-import {
-  isMarkdownFileLinkLabel,
-  normalizeMarkdownLinkDestination,
-} from "@t3tools/shared/markdownLinks";
-import { isWindowsAbsolutePath } from "@t3tools/shared/path";
-import { normalizeMarkdownLinkHrefKey } from "../../markdown-links";
-import { ChatMarkdownImage, markdownImageCopy } from "../chat/ChatMarkdownMedia";
-import { HostImageUrlContext } from "../chat/hostImageUrl";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import {
   MarkdownArtifactTemplatePresentation,
@@ -55,21 +45,13 @@ function dimensionProperty(
 function MarkdownInlineLinkPresentation({ node, children }: InlineNodeViewProps) {
   const markdownState = useChatMarkdownRendererState();
   if (node.kind !== "link" || node.href === undefined) return children ?? null;
-  const label = inlineNodesToPlainText(node.children);
-  const href = normalizeMarkdownLinkHrefKey(node.href);
-  const file = markdownState.markdownFileLinkMetaByHref.get(href);
-  if (file?.workspaceLookupPath && label && !isMarkdownFileLinkLabel(label, href)) {
-    const range = node.sourceRange;
-    const copy = range ? markdownState.text.slice(range.from, range.to) : `[${label}](${href})`;
-    return markdownState.fileLinkChip(file, copy, href, children);
-  }
   return (
     <MarkdownAnchor
       href={node.href}
       title={node.title}
       markdownState={markdownState}
       sourceRange={node.sourceRange}
-      plainText={label}
+      plainText={inlineNodesToPlainText(node.children)}
     >
       {children}
     </MarkdownAnchor>
@@ -116,29 +98,7 @@ function MarkdownHtmlAnchorPresentation({ properties, children, metadata }: Html
 
 function MarkdownInlineImagePresentation({ node, context }: InlineNodeViewProps) {
   const markdownState = useChatMarkdownRendererState();
-  const hostImageUrl = use(HostImageUrlContext);
-  const insideLink = use(MarkdownLinkContext);
   if (node.kind !== "image") return null;
-  if (hostImageUrl && node.src) {
-    const src = normalizeMarkdownLinkDestination(node.src);
-    const image = classifyMarkdownImageSource(src, markdownState.imageBaseDir ?? markdownState.cwd);
-    if (image._tag === "WorkspaceFile" && mediaKindFromPath(src) === "image") {
-      const hostSrc = hostImageUrl(
-        isWindowsAbsolutePath(image.path) ? image.path.replaceAll("\\", "/") : image.path,
-      );
-      return (
-        <ChatMarkdownImage
-          key={hostSrc}
-          src={hostSrc}
-          alt={node.alt ?? ""}
-          copyMarkdown={markdownImageCopy(node.alt ?? "", src, node.title)}
-          standalone={context?.isStandalone === true}
-          actionsSource={{ kind: "image", name: node.alt || "image", src: hostSrc }}
-          onImageExpand={insideLink ? undefined : markdownState.expandMedia}
-        />
-      );
-    }
-  }
   const imageProps = {
     ...(node.alt === undefined ? {} : { alt: node.alt }),
     ...(node.title === undefined ? {} : { title: node.title }),

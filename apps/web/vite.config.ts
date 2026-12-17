@@ -23,7 +23,11 @@ import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
-import { parseProductProfile, resolveProductUpdateRepository } from "@t3tools/contracts";
+import {
+  parseProductProfile,
+  rebrandUpstreamProductText,
+  resolveProductUpdateRepository,
+} from "@t3tools/contracts";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
@@ -405,7 +409,11 @@ function bootstrapTitlePlugin(): Plugin {
         development,
       });
       const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
-      return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
+      // The boot splash and title live outside src/, so productBrandingTransform never sees them.
+      return rebrandUpstreamProductText(
+        html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`),
+        configuredProductProfile,
+      );
     },
   };
 }

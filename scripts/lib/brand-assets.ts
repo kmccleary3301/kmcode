@@ -1,3 +1,5 @@
+import type { ProductProfile } from "@t3tools/contracts";
+
 export const BRAND_ASSET_PATHS = {
   developmentIconComposerProject: "assets/dev/app-icon.icon",
   developmentIosIconPng: "assets/dev/blueprint-ios-1024.png",
@@ -88,11 +90,38 @@ const WEB_ICON_SOURCE_PATHS_BY_BRAND = {
   },
 } as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
 
+const PI_OMP_PRODUCTION_WEB_ICON_SOURCE_PATHS = {
+  faviconIco: "assets/pi-omp/prod/t3-black-web-favicon.ico",
+  favicon16Png: "assets/pi-omp/prod/t3-black-web-favicon-16x16.png",
+  favicon32Png: "assets/pi-omp/prod/t3-black-web-favicon-32x32.png",
+  appleTouchIconPng: "assets/pi-omp/prod/t3-black-web-apple-touch-180.png",
+  icon192Png: "assets/pi-omp/prod/t3-black-web-icon-192x192.png",
+  icon512Png: "assets/pi-omp/prod/t3-black-web-icon-512x512.png",
+} as const;
+
+// KM Code has no separate development mark; its dev builds use the production icons.
+const PI_OMP_WEB_ICON_SOURCE_PATHS_BY_BRAND = {
+  development: PI_OMP_PRODUCTION_WEB_ICON_SOURCE_PATHS,
+  nightly: {
+    faviconIco: "assets/pi-omp/nightly/nightly-web-favicon.ico",
+    favicon16Png: "assets/pi-omp/nightly/nightly-web-favicon-16x16.png",
+    favicon32Png: "assets/pi-omp/nightly/nightly-web-favicon-32x32.png",
+    appleTouchIconPng: "assets/pi-omp/nightly/nightly-web-apple-touch-180.png",
+    icon192Png: "assets/pi-omp/nightly/nightly-web-icon-192x192.png",
+    icon512Png: "assets/pi-omp/nightly/nightly-web-icon-512x512.png",
+  },
+  production: PI_OMP_PRODUCTION_WEB_ICON_SOURCE_PATHS,
+} as const satisfies Record<WebAssetBrand, Record<keyof typeof WEB_ICON_TARGET_FILENAMES, string>>;
+
 export function resolveWebIconOverrides(
   brand: WebAssetBrand,
   targetDirectory: string,
+  profile: ProductProfile,
 ): ReadonlyArray<IconOverride> {
-  const sourcePaths = WEB_ICON_SOURCE_PATHS_BY_BRAND[brand];
+  const sourcePaths =
+    profile === "pi-omp"
+      ? PI_OMP_WEB_ICON_SOURCE_PATHS_BY_BRAND[brand]
+      : WEB_ICON_SOURCE_PATHS_BY_BRAND[brand];
   return [
     {
       sourceRelativePath: sourcePaths.faviconIco,
@@ -121,9 +150,16 @@ export function resolveWebIconOverrides(
   ];
 }
 
-export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides("development", "dist/client");
+// Upstream's generated blueprint icons: cli.ts applies them only for the upstream profile,
+// and export-brand-icons.ts writes exactly these files.
+export const DEVELOPMENT_ICON_OVERRIDES = resolveWebIconOverrides(
+  "development",
+  "dist/client",
+  "upstream",
+);
 
 export const DEVELOPMENT_PUBLIC_ICON_OVERRIDES = resolveWebIconOverrides(
   "development",
   "apps/web/public",
+  "upstream",
 );

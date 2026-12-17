@@ -7,6 +7,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import { Argument, Command, Flag } from "effect/cli";
+import { parseProductProfile, type ProductProfile } from "@t3tools/contracts";
 import {
   resolveWebAssetBrandForChannel,
   resolveWebIconOverrides,
@@ -23,13 +24,14 @@ const WEB_ASSET_BRANDS = [
 export const applyWebBrandAssets = Effect.fn("applyWebBrandAssets")(function* (
   brand: WebAssetBrand,
   targetDirectory: string,
+  profile: ProductProfile,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const repoRoot = yield* path.fromFileUrl(new URL("..", import.meta.url));
 
   yield* Effect.forEach(
-    resolveWebIconOverrides(brand, path.resolve(repoRoot, targetDirectory)),
+    resolveWebIconOverrides(brand, path.resolve(repoRoot, targetDirectory), profile),
     (override) =>
       fs.copyFile(path.join(repoRoot, override.sourceRelativePath), override.targetRelativePath),
     { concurrency: "unbounded" },
@@ -61,6 +63,7 @@ export const applyWebBrandAssetsCommand = Command.make(
         }),
       ),
       Option.getOrElse(targetDirectory, () => "apps/web/dist"),
+      parseProductProfile(process.env.T3_PRODUCT_PROFILE),
     ),
 ).pipe(Command.withDescription("Copy web brand assets into a built hosted web app."));
 

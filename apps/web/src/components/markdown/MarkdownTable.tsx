@@ -1,4 +1,5 @@
 import { Check, Copy } from "lucide";
+import type { NodeViewProps } from "@stream-mdx/react";
 import {
   Children,
   cloneElement,

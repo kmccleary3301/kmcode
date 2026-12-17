@@ -1810,6 +1810,7 @@ describe("MessagesTimeline attachments", () => {
         },
       ),
     ]);
+    await vi.waitFor(() => expect(screen.buttons(/^Preview annotation,/)).toHaveLength(1));
     await click(screen.button(/^Preview annotation,/));
     if (inAnnotation) {
       await expect.element(page.getByRole("dialog").getByRole("img")).toBeVisible();
@@ -2035,6 +2036,9 @@ describe("MessagesTimeline attachments", () => {
       ],
       { onFileOpen },
     );
+    await vi.waitFor(() =>
+      expect(screen.buttons(/^File attachment, photo\.jfif,/)).toHaveLength(1),
+    );
     await click(screen.button(/^File attachment, photo\.jfif,/));
     expect(onFileOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "photo" }));
   });
@@ -2101,7 +2105,8 @@ describe("MessagesTimeline attachments", () => {
         context: { version: 1, records: [comment] },
       }),
     ]);
-    await click(screen.button(/^File excerpt,/));
+    await vi.waitFor(() => expect(screen.buttons(/^Review comment,/)).toHaveLength(1));
+    await click(screen.button(/^Review comment,/));
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByText("Is this still needed?")).toBeVisible();
     await vi.waitFor(() =>

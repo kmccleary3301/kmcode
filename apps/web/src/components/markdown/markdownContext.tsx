@@ -507,7 +507,12 @@ export function useChatMarkdownState({
     if (parseAssistantCitationHref(href)) return href;
     if (parseComposerContextHref(href)) return href;
     if (parseThreadLinkHref(href)) return href;
-    if (isWindowsDrivePathHref(href) || parseMarkdownSandboxFileLink(href)) return href;
+    if (
+      /^(?:cursor|vscode):\/\/file\//iu.test(href) ||
+      isWindowsDrivePathHref(href) ||
+      parseMarkdownSandboxFileLink(href)
+    )
+      return href;
     const fileHref = rewriteMarkdownFileUriHref(href);
     if (fileHref) return fileHref;
     // Same allowlist as react-markdown's defaultUrlTransform: relative URLs or safe protocols only.

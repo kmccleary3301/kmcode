@@ -77,7 +77,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           aria-label={gt`Toggle main sidebar`}
         />
       </div>
-      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
+      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-visible py-0">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
@@ -176,7 +176,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
     <Link
       aria-label={gt`KM Code home`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-visible rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-full w-fit min-w-0 shrink-0 items-center overflow-visible rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       to="/"
@@ -187,14 +187,17 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 }
 
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
+  const gt = useGT();
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      <img
-        src="/mascot/kyle-head.png"
-        alt=""
-        className="size-[18px] shrink-0 object-contain select-none transition-transform duration-200 hover:scale-110 active:scale-95"
-        draggable={false}
-      />
+    <span className="inline-flex min-w-0 items-center gap-2.5">
+      <span className="relative flex size-10 shrink-0 items-center justify-center overflow-visible">
+        <img
+          src="/mascot/kyle-mascot-256.png"
+          alt={gt`Kyle`}
+          className="size-10 shrink-0 rounded-full border-2 border-white/25 bg-background/50 object-cover shadow-md select-none transition-all duration-200 hover:scale-115 hover:border-white/50 hover:shadow-lg active:scale-95"
+          draggable={false}
+        />
+      </span>
       <span
         className={cn(
           "truncate text-base font-bold tracking-tight leading-none",

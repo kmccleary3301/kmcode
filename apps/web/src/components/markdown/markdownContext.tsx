@@ -74,6 +74,13 @@ import {
   MarkdownFileLink,
   normalizeMarkdownLinkHrefKey,
 } from "./MarkdownLinks";
+import { MarkdownFileLink as LabelledFileLink } from "../chat/MarkdownFileLink";
+import {
+  markdownFileCopyPaths,
+  markdownFileEditorTarget,
+  resolveMarkdownFileHostPath,
+} from "../../markdownFileHostPath";
+import { filesystemEnvironment } from "../../state/filesystem";
 import { useRemoteOpenResolution } from "../../remoteOpen";
 import { canUseMarkdownFileHostActions } from "../chat/MarkdownFileLink.logic";
 import { updateThreadLinkIfAuthorized } from "../chat/externalLinkContextMenu";
@@ -87,6 +94,7 @@ import { assetEnvironment } from "../../state/assets";
 import { useFileDownload } from "../files/useFileDownload";
 import {
   readEnvironmentScope,
+  readPreparedConnection,
   usePreparedConnection,
   useEnvironmentScope,
 } from "../../state/session";
@@ -103,7 +111,7 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { useOpenChangeRequestLink } from "~/lib/openPullRequestLink";
 import { useOpenLink } from "../../browser/useOpenLink";
 import { isPreviewAvailableFor } from "../../browser/previewRuntime";
-import { isAbsolutePath } from "@t3tools/shared/path";
+import { isAbsolutePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import {
   isBrowserPreviewFile,
@@ -137,6 +145,7 @@ export interface ChatMarkdownComponentState {
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
+    linkLabel?: ReactNode,
   ) => ReactNode;
   readonly sourceControlMedia: boolean;
   readonly sourceControlMediaRepository: string | undefined;
@@ -302,6 +311,7 @@ export function useChatMarkdownState({
   text,
   extensions,
   cwd,
+  agentDirectories,
   threadRef,
   pullRequestPanelRef,
   pullRequestRepositoryUrl,
@@ -370,6 +380,10 @@ export function useChatMarkdownState({
     reportFailure: false,
     refresh: true,
   });
+  const getFilesystemMetadata = useAtomQueryRunner(filesystemEnvironment.getMetadata, {
+    reportFailure: false,
+    refresh: true,
+  });
   const searchProjectEntries = useAtomQueryRunner(projectEnvironment.searchEntries, {
     reportFailure: false,
   });
@@ -410,46 +424,50 @@ export function useChatMarkdownState({
   const preparedConnection = usePreparedConnection(environmentId);
   const openMarkdownMedia = (
     source: string,
-    resolvedFilePath?: string,
+    resolvedFilePath?: string | Promise<string>,
     clickedImage?: HTMLImageElement | null,
   ) => {
     const requestId = ++mediaRequestId.current;
-    void resolveMarkdownMediaPreview({
-      source,
-      resolvedFilePath,
-      cwd,
-      threadRef,
-      httpBaseUrl:
-        preparedConnection._tag === "Some" ? preparedConnection.value.httpBaseUrl : undefined,
-      createAssetUrl,
-      onOpenFile: threadRef
-        ? (path) => useRightPanelStore.getState().openFile(threadRef, path)
-        : undefined,
-    }).then(
-      (preview) => {
-        if (preview && mediaRequestId.current === requestId) {
-          const selected = preview.images[preview.index];
-          expandMedia(
-            selected && selected.type !== "video" && markdownRef.current
-              ? markdownImageGallery(clickedImage ?? markdownRef.current, selected)
-              : preview,
+    void Promise.resolve(resolvedFilePath)
+      .then((path) =>
+        resolveMarkdownMediaPreview({
+          source,
+          resolvedFilePath: path,
+          cwd,
+          threadRef,
+          httpBaseUrl:
+            environmentId === null ? undefined : readPreparedConnection(environmentId)?.httpBaseUrl,
+          createAssetUrl,
+          onOpenFile: threadRef
+            ? (filePath) => useRightPanelStore.getState().openFile(threadRef, filePath)
+            : undefined,
+        }),
+      )
+      .then(
+        (preview) => {
+          if (preview && mediaRequestId.current === requestId) {
+            const selected = preview.images[preview.index];
+            expandMedia(
+              selected && selected.type !== "video" && markdownRef.current
+                ? markdownImageGallery(clickedImage ?? markdownRef.current, selected)
+                : preview,
+            );
+          }
+        },
+        (error: unknown) => {
+          if (mediaRequestId.current !== requestId) return;
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Media unavailable`,
+              description:
+                error instanceof Error
+                  ? error.message
+                  : gt`The file could not be loaded. It may have been moved or deleted.`,
+            }),
           );
-        }
-      },
-      (error: unknown) => {
-        if (mediaRequestId.current !== requestId) return;
-        toastManager.add(
-          stackedThreadToast({
-            type: "error",
-            title: gt`Media unavailable`,
-            description:
-              error instanceof Error
-                ? error.message
-                : gt`The file could not be loaded. It may have been moved or deleted.`,
-          }),
-        );
-      },
-    );
+        },
+      );
   };
   const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const projects = useProjects();
@@ -643,9 +661,20 @@ export function useChatMarkdownState({
         kind: "file",
       },
     });
-    return result._tag === "Success"
-      ? pickWorkspaceBasenameMatch(workspaceRelativePath, result.value.entries)
-      : null;
+    const match =
+      result._tag === "Success"
+        ? pickWorkspaceBasenameMatch(workspaceRelativePath, result.value.entries)
+        : null;
+    if (match !== null || !agentDirectories) return match;
+    const roots = agentDirectories().filter((root) => root !== cwd);
+    if (roots.length === 0) return null;
+    // A missed index entry must not let another checkout shadow a local file.
+    const paths = [cwd, ...roots].map((root) =>
+      resolveWorkspaceFilePath(workspaceRelativePath, root),
+    );
+    const metadata = await getFilesystemMetadata({ environmentId, input: { paths } });
+    if (metadata._tag !== "Success" || metadata.value.entries[0] !== null) return null;
+    return paths.find((_, index) => metadata.value.entries[index]?.kind === "file") ?? null;
   };
   // A bare filename resolves to the workspace root, which is rarely where the
   // file is, so ask the index before opening. Absolute host paths open as-is.
@@ -654,7 +683,20 @@ export function useChatMarkdownState({
     // Claimed on every open so a synchronous one supersedes a lookup already
     // in flight.
     const isLatestLookup = claimWorkspaceBasenameLookup();
-    const openAt = (path: string) => useRightPanelStore.getState().openFile(threadRef, path, line);
+    const shell = readThreadShell(threadRef);
+    const panelRoot =
+      shell?.worktreePath ??
+      projects.find(
+        (project) => project.environmentId === environmentId && project.id === shell?.projectId,
+      )?.workspaceRoot;
+    const openAt = (path: string) =>
+      useRightPanelStore
+        .getState()
+        .openFile(
+          threadRef,
+          cwd && panelRoot && cwd !== panelRoot ? resolveWorkspaceFilePath(path, cwd) : path,
+          line,
+        );
     if (!cwd || !needsWorkspaceBasenameLookup(panelPath)) {
       openAt(panelPath);
       return;
@@ -677,7 +719,14 @@ export function useChatMarkdownState({
     fileLinkMeta: MarkdownFileLinkMeta,
     copyMarkdown: string,
     mediaSource?: string,
+    linkLabel?: ReactNode,
   ) => {
+    const resolveHostPath = () =>
+      resolveMarkdownFileHostPath({
+        meta: fileLinkMeta,
+        cwd,
+        findWorkspaceMatch: findWorkspaceBasenameMatch,
+      });
     const parentSuffix = fileLinkParentSuffixByPath.get(
       fileLinkMeta.filePath.replaceAll("\\", "/"),
     );
@@ -704,47 +753,73 @@ export function useChatMarkdownState({
         ? fileLinkMeta.filePath
         : null);
 
+    const linkProps = {
+      href: fileLinkMeta.targetPath,
+      targetPath: fileLinkMeta.targetPath,
+      iconPath: fileLinkMeta.filePath,
+      panelPath,
+      line: fileLinkMeta.line,
+      label: labelParts.join(" · "),
+      copyMarkdown,
+      theme: resolvedTheme,
+      environmentId,
+      threadRef,
+      onOpenInPanel: openFileInPanel,
+      onOpenMedia:
+        threadRef && canPreviewMedia
+          ? () =>
+              openMarkdownMedia(
+                mediaPath,
+                resolveHostPath().then((host) => host.absolutePath),
+              )
+          : undefined,
+      openInEditorMenuLabel: preferredEditorMenuLabel,
+      onReveal:
+        canUseShellActions && revealInFileManagerLabel !== undefined
+          ? () => revealMarkdownFileInFileManager(fileLinkMeta)
+          : undefined,
+      onDownload:
+        downloadFile && cwd && !/[\\/]+$/.test(fileLinkMeta.filePath)
+          ? () => downloadFile(cwd, fileLinkMeta.filePath)
+          : undefined,
+      revealLabel: revealInFileManagerLabel,
+      onOpenInBrowser:
+        threadRef &&
+        canOperatePreview &&
+        isPreviewAvailableFor(threadRef.environmentId) &&
+        isBrowserPreviewFile(fileLinkMeta.filePath)
+          ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
+          : undefined,
+    };
+    if (linkLabel !== undefined) {
+      return (
+        <LabelledFileLink
+          {...linkProps}
+          workspaceRelativePath={fileLinkMeta.workspaceRelativePath}
+          spoken={false}
+          onOpen={
+            canUseShellActions
+              ? async () =>
+                  openInPreferredEditor(
+                    markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
+                  )
+              : undefined
+          }
+          resolveDragPath={async () => (await resolveHostPath()).absolutePath}
+          resolveCopyPaths={async () =>
+            markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
+          }
+        >
+          {linkLabel}
+        </LabelledFileLink>
+      );
+    }
     return (
       <MarkdownFileLink
-        href={fileLinkMeta.targetPath}
-        targetPath={fileLinkMeta.targetPath}
-        iconPath={fileLinkMeta.filePath}
+        {...linkProps}
         displayPath={fileLinkMeta.displayPath}
-        panelPath={panelPath}
-        line={fileLinkMeta.line}
-        label={labelParts.join(" · ")}
-        copyMarkdown={copyMarkdown}
-        theme={resolvedTheme}
-        environmentId={environmentId}
         reportMarkdownActionFailure={reportMarkdownActionFailure}
-        threadRef={threadRef}
-        {...(canUseShellActions ? { onOpen: openInPreferredEditor } : {})}
-        onOpenInPanel={openFileInPanel}
-        onOpenMedia={
-          threadRef && canPreviewMedia
-            ? () => openMarkdownMedia(mediaPath, fileLinkMeta.filePath)
-            : undefined
-        }
-        openInEditorMenuLabel={preferredEditorMenuLabel}
-        onReveal={
-          canUseShellActions && revealInFileManagerLabel !== undefined
-            ? () => revealMarkdownFileInFileManager(fileLinkMeta)
-            : undefined
-        }
-        onDownload={
-          downloadFile && cwd && !/[\\/]+$/.test(fileLinkMeta.filePath)
-            ? () => downloadFile(cwd, fileLinkMeta.filePath)
-            : undefined
-        }
-        revealLabel={revealInFileManagerLabel}
-        onOpenInBrowser={
-          threadRef &&
-          canOperatePreview &&
-          isPreviewAvailableFor(threadRef.environmentId) &&
-          isBrowserPreviewFile(fileLinkMeta.filePath)
-            ? () => openMarkdownFileInPreview(fileLinkMeta.filePath)
-            : undefined
-        }
+        onOpen={canUseShellActions ? openInPreferredEditor : undefined}
       />
     );
   };

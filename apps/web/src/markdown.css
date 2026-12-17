@@ -12,13 +12,6 @@
   overflow-wrap: anywhere;
 }
 
-.chat-markdown .katex-display {
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: hidden;
-  padding-block: 0.25rem;
-}
-
 .chat-markdown .chat-markdown-math-display {
   max-width: 100%;
   overflow-x: auto;
@@ -65,27 +58,6 @@
   font-style: var(--shiki-dark-font-style);
   font-weight: var(--shiki-dark-font-weight);
   text-decoration: var(--shiki-dark-text-decoration);
-}
-
-.chat-markdown .markdown-graphic > .chat-markdown-codeblock {
-  margin: 0;
-  border: 0;
-  border-radius: 0;
-}
-
-.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-block {
-  margin: 0 !important;
-  border: 0 !important;
-  border-radius: 0 !important;
-  background: transparent;
-}
-
-.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-toolbar {
-  display: none !important;
-}
-
-.chat-markdown .chat-markdown-mermaid .stream-mdx-mermaid-diagram {
-  padding: 0 !important;
 }
 
 .chat-markdown .chat-markdown-table-container table {

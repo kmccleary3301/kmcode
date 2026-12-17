@@ -7,6 +7,7 @@ import {
   type CodexArtifactTemplate,
 } from "@t3tools/shared/codexArtifactTemplates";
 import { isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import type { Block, InlineNode, InlineExtension, MathParseOptions } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
 import type { DocumentPlugin } from "@stream-mdx/plugins";
@@ -247,7 +248,7 @@ function parsePullRequestReference(
 ): ParsedPullRequestReference | null {
   const previous = source[start - 1];
   if (source[start] === "#") {
-    if (previous !== undefined && /[A-Za-z0-9_]/u.test(previous)) return null;
+    if (previous !== undefined && /[A-Za-z0-9_&]/u.test(previous)) return null;
     const match = /^#([1-9]\d*)(?![A-Za-z0-9_])/u.exec(source.slice(start));
     return match?.[1] === undefined
       ? null
@@ -263,6 +264,44 @@ function parsePullRequestReference(
   return commit?.[0] === undefined
     ? null
     : { kind: "commit", value: commit[0], end: start + commit[0].length };
+}
+
+function createModelMentionExtension(): InlineExtension {
+  const nodeName = "ModelMention";
+  return {
+    name: "model-mention",
+    lezer: {
+      defineNodes: [nodeName],
+      parseInline: [
+        {
+          name: nodeName,
+          before: "Link",
+          parse(context, next, position) {
+            if (next !== 109 || context.hasOpenLink) return -1;
+            const start = position - context.offset;
+            if (!context.text.startsWith("model:", start)) return -1;
+            const mention = collectComposerModelMentions(context.text).find(
+              (item) => item.start === start,
+            );
+            return mention
+              ? context.addElement(context.elt(nodeName, position, context.offset + mention.end))
+              : -1;
+          },
+        },
+      ],
+    },
+    toInline(element, text) {
+      const raw = text.slice(element.from, element.to);
+      const mention = collectComposerModelMentions(raw)[0];
+      if (!mention) return null;
+      return {
+        kind: "plugin",
+        name: "model-mention",
+        raw,
+        attrs: { instanceId: mention.instanceId, model: mention.model },
+      };
+    },
+  };
 }
 
 function createPullRequestReferenceExtension(): InlineExtension {
@@ -446,6 +485,7 @@ export function createKmMarkdownExtensions(): EngineExtensions {
     inline: [
       createFileCitationExtension(),
       createPullRequestReferenceExtension(),
+      createModelMentionExtension(),
       createSpacedPathLinkExtension(),
     ],
     documentPlugins: [createArtifactTemplatePlugin()],

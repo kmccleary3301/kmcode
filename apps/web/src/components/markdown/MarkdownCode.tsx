@@ -1,8 +1,10 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
-import { CodeIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
+import { CodeIcon, EyeIcon, Maximize2Icon, PlayIcon, WrapTextIcon } from "lucide-react";
 import { Check, Copy } from "lucide";
-import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
+import React, { Suspense, use, useEffect, useRef, useState, type ReactNode } from "react";
+import { SuspenseShikiCodeBlock } from "../chat/MarkdownCodeBlock";
+import { highlighterLanguageOf } from "../chat/MarkdownCodeBlock.logic";
 import { useGT } from "gt-react";
 import type { InlineNodeViewProps, NodeViewProps } from "@stream-mdx/react";
 import { resolveInlineCodeFileLinkMeta } from "../../markdown-links";
@@ -10,6 +12,8 @@ import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
+import { SvgGraphic, standaloneSvgImageUrl } from "../chat/SvgGraphic";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { MorphIcon } from "../MorphIcon";
 import { Button } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
@@ -29,10 +33,19 @@ function extractFenceTitle(meta: string): string | null {
 interface FenceSource {
   readonly info: string;
   readonly isClosed: boolean;
+  readonly rawSvg?: boolean;
   readonly body: string;
 }
 
 function inspectFenceSource(source: string): FenceSource {
+  if (/^\s*<svg(?:\s|>)/iu.test(source)) {
+    return {
+      info: "svg",
+      isClosed: /<\/svg\s*>\s*$/iu.test(source),
+      rawSvg: true,
+      body: source,
+    };
+  }
   const opening = /^(?:[ \t]*>[ \t]?)*[ \t]*(`{3,}|~{3,})([^\r\n]*)/u.exec(source);
   if (!opening?.[1]) return { info: "", isClosed: false, body: source };
   const fence = opening[1];
@@ -372,7 +385,8 @@ function MarkdownFencePreviewCodeBlock({
   children: ReactNode;
 }) {
   const [showPreview, setShowPreview] = useState(false);
-  const toggleLabel = showPreview ? "Show code" : "Preview Markdown";
+  const gt = useGT();
+  const toggleLabel = showPreview ? gt`Show code` : gt`Preview Markdown`;
   return (
     <MarkdownCodeBlock
       code={code}
@@ -430,7 +444,8 @@ function MarkdownFencePreviewCodeBlock({
 }
 
 export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewProps) {
-  const [showMermaidCode, setShowMermaidCode] = useState(false);
+  const [showCode, setShowCode] = useState(false);
+  const diagramRef = useRef<HTMLDivElement>(null);
   const gt = useGT();
   const state = useChatMarkdownRendererState();
   const sourceRange = metadata.sourceRange;
@@ -445,15 +460,22 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
   const fullSource = sourceRange ? state.text.slice(sourceRange.from) : state.text;
   const rangedFence = inspectFenceSource(authoredSource);
   const tailFence = inspectFenceSource(fullSource);
-  const fence = tailFence.info ? tailFence : rangedFence.info ? rangedFence : tailFence;
+  // Raw SVG ends at the block range. The tail can also contain later prose or graphics.
+  const fence =
+    rangedFence.rawSvg || (!tailFence.info && rangedFence.info) ? rangedFence : tailFence;
   const code = fence.info ? fence.body : authoredSource || fullSource;
   const infoLanguage = /^\S+/u.exec(fence.info)?.[0];
   const language = metadata.language ?? infoLanguage ?? "text";
   const fenceTitle = extractFenceTitle(fenceMeta(fence.info));
-  if (state.previewMarkdownFences && fence.isClosed && /^(?:markdown|md)$/iu.test(language)) {
+  if (
+    state.previewMarkdownFences &&
+    !state.isStreaming &&
+    fence.isClosed &&
+    /^(?:markdown|md)$/iu.test(language)
+  ) {
     return (
       <MarkdownFencePreviewCodeBlock
-        code={code}
+        code={code.replace(/\r?\n$/u, "")}
         language={language}
         fenceTitle={fenceTitle}
         theme={state.resolvedTheme}
@@ -467,16 +489,35 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
     );
   }
 
-  if (language.toLowerCase() === "mermaid") {
-    const showDiagram = fence.isClosed && !showMermaidCode;
-    const codeBody = showDiagram ? (
-      <div className="chat-markdown-mermaid" data-markdown-copy={authoredSource}>
-        {children}
+  const svg = fence.rawSvg || language.toLowerCase() === "svg";
+  if (svg || language.toLowerCase() === "mermaid") {
+    const canPreview = fence.isClosed && (!svg || (!state.isStreaming && code.trim().length > 0));
+    const showDiagram = canPreview && !showCode;
+    const toggleLabel = showCode ? (svg ? gt`Show graphic` : gt`Show diagram`) : gt`Show code`;
+    const expand = (src: string) =>
+      state.expandMedia({
+        images: [{ src, name: svg ? gt`SVG graphic` : gt`Mermaid diagram` }],
+        index: 0,
+      });
+    const sourceBody = svg && !fence.rawSvg && canPreview ? children : plainCodeBody(code);
+    const codeBody = !showDiagram ? (
+      sourceBody
+    ) : svg ? (
+      <div data-markdown-copy={authoredSource}>
+        <RenderErrorBoundary resetKeys={[code]} fallback={sourceBody}>
+          <SvgGraphic source={code} onExpand={expand} />
+        </RenderErrorBoundary>
       </div>
     ) : (
-      plainCodeBody(code)
+      <div
+        ref={diagramRef}
+        className="chat-markdown-mermaid"
+        data-markdown-mermaid=""
+        data-markdown-copy={authoredSource}
+      >
+        {children}
+      </div>
     );
-    const toggleLabel = showMermaidCode ? gt`Show diagram` : gt`Show code`;
     return (
       <MarkdownCodeBlock
         code={code}
@@ -488,9 +529,10 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
         isStreaming={state.isStreaming}
         wrappedOverride={wrappedOverride}
         onWrappedChange={onWrappedChange}
-        diagram
+        diagram={!svg || showDiagram}
+        canWrap={!showDiagram}
         leadingActions={
-          fence.isClosed ? (
+          canPreview ? (
             <>
               <Tooltip>
                 <TooltipTrigger
@@ -499,7 +541,7 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
                       type="button"
                       variant="ghost-muted"
                       size="icon-xs"
-                      onClick={() => setShowMermaidCode((value) => !value)}
+                      onClick={() => setShowCode((value) => !value)}
                       aria-label={toggleLabel}
                     />
                   }
@@ -508,6 +550,32 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
                 </TooltipTrigger>
                 <TooltipPopup side="top">{toggleLabel}</TooltipPopup>
               </Tooltip>
+              {!svg && showDiagram ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        onClick={() => {
+                          const diagram = diagramRef.current?.querySelector(
+                            ".stream-mdx-mermaid-diagram svg",
+                          );
+                          if (diagram)
+                            expand(
+                              standaloneSvgImageUrl(new XMLSerializer().serializeToString(diagram)),
+                            );
+                        }}
+                        aria-label={gt`Expand diagram`}
+                      />
+                    }
+                  >
+                    <Maximize2Icon className="size-3" />
+                  </TooltipTrigger>
+                  <TooltipPopup side="top">{gt`Expand diagram`}</TooltipPopup>
+                </Tooltip>
+              ) : null}
             </>
           ) : null
         }
@@ -529,7 +597,20 @@ export function MarkdownCodeBlockPresentation({ children, metadata }: NodeViewPr
       wrappedOverride={wrappedOverride}
       onWrappedChange={onWrappedChange}
     >
-      {children}
+      {highlighterLanguageOf(language) === language ? (
+        children
+      ) : (
+        <RenderErrorBoundary resetKeys={[code, language, state.diffThemeName]} fallback={children}>
+          <Suspense fallback={children}>
+            <SuspenseShikiCodeBlock
+              className={`language-${language}`}
+              code={code}
+              themeName={state.diffThemeName}
+              isStreaming={state.isStreaming}
+            />
+          </Suspense>
+        </RenderErrorBoundary>
+      )}
     </MarkdownCodeBlock>
   );
 }

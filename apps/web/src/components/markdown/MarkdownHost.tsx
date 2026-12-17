@@ -1,6 +1,14 @@
 import { MarkdownBlocksRenderer, StreamingMarkdown } from "@stream-mdx/react";
 import type { Block, UrlTransform } from "@stream-mdx/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { CHAT_MARKDOWN_PRESENTATIONS } from "./presentations";
 import {
   compileKmMarkdownSnapshot,
@@ -15,31 +23,45 @@ import {
 
 export interface MarkdownHostProps extends KmMarkdownRenderOptions {
   readonly text: string;
+  readonly fallback: ReactElement;
   readonly urlTransform?: UrlTransform;
 }
 
-export function MarkdownHost({ text, urlTransform, ...options }: MarkdownHostProps) {
+export function MarkdownHost({ text, urlTransform, fallback, ...options }: MarkdownHostProps) {
   const config = useKmMarkdownRenderConfig({
     ...options,
     ...(urlTransform === undefined ? {} : { urlTransform }),
   });
   const [streamingAtMount] = useState(options.isStreaming);
 
-  if (streamingAtMount) {
-    return <StreamingMarkdownHost text={text} config={config} isStreaming={options.isStreaming} />;
-  }
-  return <SnapshotMarkdownHost text={text} config={config} />;
+  return (
+    <RenderErrorBoundary fallback={fallback} resetKeys={[text]}>
+      {streamingAtMount ? (
+        <StreamingMarkdownHost
+          text={text}
+          config={config}
+          isStreaming={options.isStreaming}
+          fallback={fallback}
+        />
+      ) : (
+        <SnapshotMarkdownHost text={text} config={config} fallback={fallback} />
+      )}
+    </RenderErrorBoundary>
+  );
 }
 
 function StreamingMarkdownHost({
   text,
   config,
   isStreaming,
+  fallback,
 }: {
   readonly text: string;
   readonly config: KmMarkdownRenderConfig;
   readonly isStreaming: boolean;
+  readonly fallback: ReactElement;
 }) {
+  const [failed, setFailed] = useState(false);
   const workerAvailable = typeof window !== "undefined" && typeof Worker !== "undefined";
   const [storedStream, setStoredStream] = useState(() =>
     createKmMarkdownAppendStream(text, !isStreaming),
@@ -67,8 +89,10 @@ function StreamingMarkdownHost({
     wasStreaming.current = isStreaming;
   }, [config, isStreaming, stream, text]);
 
+  if (failed) return fallback;
   return (
     <StreamingMarkdown
+      onError={() => setFailed(true)}
       engine={workerAvailable ? "worker" : "main"}
       {...(workerAvailable
         ? { worker: createKmMarkdownWorker }
@@ -94,49 +118,44 @@ function StreamingMarkdownHost({
 function SnapshotMarkdownHost({
   text,
   config,
+  fallback,
 }: {
   readonly text: string;
   readonly config: KmMarkdownRenderConfig;
+  readonly fallback: ReactElement;
 }) {
   const cacheKey = kmMarkdownSnapshotCacheKey(text, config);
   const cached = kmMarkdownSnapshotCache.get(cacheKey);
-  const [compiled, setCompiled] = useState<{
-    readonly key: string;
-    readonly blocks: Block[];
-  } | null>(null);
-  const [failedKey, setFailedKey] = useState<string | null>(null);
-  // Keep the previous snapshot visible while a changed text compiles; a failure for this key wins.
-  const blocks = failedKey === cacheKey ? undefined : (cached ?? compiled?.blocks);
+  const [compiled, setCompiled] = useState<Block[] | undefined>(cached);
+  const [recoveryKey, setRecoveryKey] = useState<string | null>(null);
+  // Keep the last snapshot visible until its replacement is ready, even after LRU eviction.
+  const blocks = cached ?? compiled;
 
-  // Keeps the worker snapshot request and its result synchronized with the mounted component.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Compiles snapshots asynchronously and ignores results after this request is replaced.
-  useEffect(() => {
-    if (cached !== undefined) return;
+  const requestSnapshot = useEffectEvent((key: string) => {
+    if (cached !== undefined && cached === compiled) return;
     const request = new AbortController();
-    void compileKmMarkdownSnapshot(text, config, request.signal).then(
+    void compileKmMarkdownSnapshot(text, config, request.signal, key).then(
       (snapshot) => {
-        if (!request.signal.aborted) setCompiled({ key: cacheKey, blocks: snapshot });
+        if (request.signal.aborted) return;
+        setCompiled(snapshot);
+        setRecoveryKey(null);
       },
       (error: unknown) => {
         if (request.signal.aborted) return;
-        setFailedKey(cacheKey);
-        console.error("[chat-markdown] snapshot compilation failed", error);
+        setRecoveryKey(key);
+        if (!(error instanceof Error && error.name === "AbortError")) {
+          console.error("[chat-markdown] snapshot compilation failed", error);
+        }
       },
     );
     return () => request.abort();
-  }, [cacheKey, cached, config, text]);
+  });
 
-  if (blocks === undefined) {
-    return (
-      <div
-        className="whitespace-pre-wrap"
-        data-markdown-pending={failedKey === cacheKey ? undefined : ""}
-        data-markdown-error={failedKey === cacheKey ? "" : undefined}
-      >
-        {text}
-      </div>
-    );
-  }
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Hold the worker request until its snapshot key changes or its host unmounts.
+  useEffect(() => requestSnapshot(cacheKey), [cacheKey]);
+
+  if (recoveryKey === cacheKey && cached === undefined) return fallback;
+  if (blocks === undefined) return <div data-markdown-pending="" aria-busy="true" />;
 
   return (
     <MarkdownBlocksRenderer

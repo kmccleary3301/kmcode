@@ -1,15 +1,111 @@
-import { memo, type MouseEvent as ReactMouseEvent } from "react";
+import {
+  Children,
+  isValidElement,
+  memo,
+  type ReactNode,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import type { RootContent } from "hast";
+import type { Components } from "hast-util-to-jsx-runtime";
+import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+import { useRenderedAppearance } from "../hooks/useTheme";
+import { RenderErrorBoundary } from "./RenderErrorBoundary";
+import { createMarkdownRenderer } from "./chat/markdownRenderer";
+import { MarkdownAnchor, nodeToPlainText } from "./markdown/MarkdownLinks";
+import { MarkdownImage } from "./markdown/MarkdownMedia";
 import { cn } from "../lib/utils";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import {
   ChatMarkdownRendererContext,
   useChatMarkdownState,
+  useChatMarkdownRendererState,
   type ChatMarkdownProps,
 } from "./markdown/markdownContext";
 import { MarkdownHost } from "./markdown/MarkdownHost";
 import { wordsHast } from "../markdown/wordsHast";
-import type { MarkdownExtensions } from "../markdown/wordsHast";
+import type { MarkdownExtensions, WordsHastOptions } from "../markdown/wordsHast";
+
+const documentComponents: Partial<Components> = {
+  a: function DocumentLink({ node, children, ...props }) {
+    const state = useChatMarkdownRendererState();
+    if (
+      node?.properties.dataFootnoteRef !== undefined ||
+      node?.properties.dataFootnoteBackref !== undefined
+    ) {
+      return <a {...props}>{children}</a>;
+    }
+    return (
+      <MarkdownAnchor {...props} markdownState={state}>
+        {children}
+      </MarkdownAnchor>
+    );
+  },
+  img: function DocumentImage({ node, alt, title, width, height }) {
+    const state = useChatMarkdownRendererState();
+    const image = chatMarkdownImageSource(node?.properties, useRenderedAppearance());
+    return (
+      <MarkdownImage
+        markdownState={state}
+        src={image?.authoredSrc ?? ""}
+        alt={alt ?? ""}
+        {...(title === undefined ? {} : { title })}
+        {...(width === undefined ? {} : { width })}
+        {...(height === undefined ? {} : { height })}
+        isStandalone={node?.properties.dataStandalone === true}
+      />
+    );
+  },
+  pre: function DocumentCode({ node, children, ...props }) {
+    const code = node?.children[0];
+    const classes = code?.type === "element" ? code.properties.className : undefined;
+    const language = Array.isArray(classes)
+      ? classes.find((name) => typeof name === "string" && name.startsWith("language-"))
+      : undefined;
+    return (
+      <pre {...props} data-language={typeof language === "string" ? language.slice(9) : undefined}>
+        {children}
+      </pre>
+    );
+  },
+};
+
+function PlainBlock({ children }: { children: ReactNode }) {
+  return <div className="whitespace-pre-wrap">{nodeToPlainText(children)}</div>;
+}
+
+// Parse once for document-wide references. A broken presentation can only replace its own block.
+function MarkdownDocument({
+  text,
+  markdown,
+  urlTransform,
+}: {
+  text: string;
+  markdown: WordsHastOptions;
+  urlTransform: (href: string) => string;
+}) {
+  const renderer = createMarkdownRenderer({
+    markdown,
+    components: documentComponents,
+    urlTransform,
+  });
+  const document = renderer.element(renderer.parse(text));
+  const blocks = isValidElement<{ children: ReactNode }>(document)
+    ? document.props.children
+    : document;
+  return (
+    <div data-markdown-document="">
+      {Children.map(blocks, (block) =>
+        isValidElement(block) ? (
+          <RenderErrorBoundary resetKeys={[block]} fallback={<PlainBlock>{block}</PlainBlock>}>
+            {block}
+          </RenderErrorBoundary>
+        ) : (
+          block
+        ),
+      )}
+    </div>
+  );
+}
 
 function previewMathSource(copy: string): string {
   const display = /^\\\[\n?([\s\S]*?)\n?\\\](?:\n\n)?$/u.exec(copy);
@@ -74,6 +170,23 @@ function ChatMarkdown({
   } = useChatMarkdownState({ text, extensions, ...props });
   const skillNames = componentState.skills.map((skill) => skill.name);
   const renderedText = previewMarkdownSource(text, lineBreaks, extensions);
+  const document = (
+    <MarkdownDocument
+      text={text}
+      markdown={{
+        math: !extensions?.userMessage,
+        breaks: lineBreaks,
+        escapeHtml: !parseRawHtml,
+        insights: false,
+        extensions: extensions ?? {},
+      }}
+      urlTransform={markdownUrlTransform}
+    />
+  );
+  // File chunks seed footnote numbering across documents. StreamMDX only renders inline definitions.
+  const hasFootnotes =
+    extensions?.footnotes !== undefined ||
+    (text.includes("[^") && /^\s*\[\^[^\]\n]+\]:/mu.test(text));
 
   return (
     <div
@@ -89,19 +202,24 @@ function ChatMarkdown({
       onClick={selectMarkdownLineOnTripleClick}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        <MarkdownHost
-          text={renderedText}
-          isStreaming={componentState.isStreaming}
-          lineBreaks={lineBreaks}
-          parseRawHtml={
-            extensions?.inert === true || extensions?.preview !== undefined ? false : parseRawHtml
-          }
-          streamWordFade={streamWordFade}
-          pullRequestRepositoryUrl={props.pullRequestRepositoryUrl ?? null}
-          skillNames={skillNames}
-          urlTransform={markdownUrlTransform}
-          mathEnabled={!extensions?.userMessage}
-        />
+        {hasFootnotes ? (
+          document
+        ) : (
+          <MarkdownHost
+            fallback={document}
+            text={renderedText}
+            isStreaming={componentState.isStreaming}
+            lineBreaks={lineBreaks}
+            parseRawHtml={
+              extensions?.inert === true || extensions?.preview !== undefined ? false : parseRawHtml
+            }
+            streamWordFade={streamWordFade}
+            pullRequestRepositoryUrl={props.pullRequestRepositoryUrl ?? null}
+            skillNames={skillNames}
+            urlTransform={markdownUrlTransform}
+            mathEnabled={!extensions?.userMessage}
+          />
+        )}
       </ChatMarkdownRendererContext>
       {localMediaPreview ? (
         <ExpandedImageDialog

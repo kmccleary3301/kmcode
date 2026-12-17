@@ -496,6 +496,53 @@ describe("ChatMarkdown bare URLs", () => {
   });
 });
 
+describe("ChatMarkdown SVG graphics", () => {
+  const svg =
+    '<svg id="model-svg" viewBox="0 0 10 20" onload="alert(1)"><title>Box</title><script>alert(2)</script><foreignObject><div>x</div></foreignObject><rect width="10" height="20"/></svg>';
+
+  it.each([svg, `\`\`\`svg\n${svg}\n\`\`\``])(
+    "isolates a completed graphic and toggles its source: %s",
+    async (source) => {
+      const expand = vi.fn();
+      await using screen = await renderChatMarkdown(
+        <ChatMarkdown
+          cwd={undefined}
+          text={`${source}\n\nAfter the graphic.`}
+          onImageExpand={expand}
+        />,
+      );
+      await waitForMarkdown(screen.container, "After the graphic.");
+      expect(screen.container.querySelector("#model-svg, script")).toBeNull();
+      const image = screen.container.querySelector('img[alt="Box"]');
+      const url = image?.getAttribute("src") ?? "";
+      expect(url).toMatch(/^data:image\/svg\+xml/u);
+      const decoded = decodeURIComponent(url);
+      expect(decoded).toContain('xmlns="http://www.w3.org/2000/svg"');
+      expect(decoded).toContain("<rect");
+      expect(decoded).not.toMatch(/onload|<script|foreignObject|After the graphic/iu);
+      await userEvent.click(screen.getByRole("button", { name: "Expand graphic" }));
+      expect(expand).toHaveBeenCalledWith({
+        images: [{ src: expect.stringMatching(/^data:image\/svg\+xml/u), name: "SVG graphic" }],
+        index: 0,
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Show code" }));
+      expect(screen.container.querySelector("img")).toBeNull();
+      expect(screen.container.querySelector("pre")?.textContent).toContain("model-svg");
+      await userEvent.click(screen.getByRole("button", { name: "Show graphic" }));
+      expect(screen.container.querySelector('img[alt="Box"]')).not.toBeNull();
+    },
+  );
+
+  it("explains an incomplete SVG in a closed fence and keeps the authored source", async () => {
+    const document = await renderChatMarkdownDocument(
+      <ChatMarkdown cwd={undefined} text={"```svg\n<svg><rect\n```"} />,
+    );
+    expect(document.body.textContent).toContain("Unable to render graphic");
+    expect(document.querySelector("pre")?.textContent).toContain("<svg><rect");
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
+
 describe("ChatMarkdown Mermaid controls", () => {
   it("uses KM diagram actions and toggles to source code without native copy", async () => {
     const source = "```mermaid\nflowchart TD\n  A --> B\n```";
@@ -505,7 +552,10 @@ describe("ChatMarkdown Mermaid controls", () => {
     await waitForMarkdown(screen.container);
     expect(screen.getByRole("button", { name: "Show code" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Copy code" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Expand diagram" })).toBeTruthy();
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector(".stream-mdx-mermaid-diagram svg")).not.toBeNull();
+    });
+    expect(screen.getByRole("button", { name: "Expand diagram" }).query()).not.toBeNull();
     expect(screen.getByRole("button", { name: "Copy diagram code" }).query()).toBeNull();
     expect(
       screen.container.querySelector(".chat-markdown-mermaid")?.getAttribute("data-markdown-copy"),

@@ -14,12 +14,18 @@ import {
   type UrlTransform,
 } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
-import type { AnimatedOptions, MathEngine, StreamingFeatureFlags } from "@stream-mdx/react";
+import type {
+  AnimatedOptions,
+  MathEngine,
+  MermaidEngine,
+  StreamingFeatureFlags,
+} from "@stream-mdx/react";
 import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useDiffThemeName } from "../../lib/diffRendering";
 import { useMarkdownCodeThemes } from "../../lib/markdownCodeThemes";
 import { VS_CODE_HIGH_CONTRAST } from "../../lib/syntaxHighlighting";
+import { useThemedMermaidEngine } from "../chat/ThemedMermaidBlock";
 import { chatMarkdownMathEngine } from "./MarkdownMath";
 import KmMarkdownWorker from "./markdownWorker?worker";
 import {
@@ -55,7 +61,7 @@ export interface KmMarkdownRenderConfig {
   readonly syntax?: SyntaxExtensionDescriptor;
   readonly urlTransform: UrlTransform;
   readonly animated: AnimatedOptions | false;
-  readonly engines: { readonly math: MathEngine };
+  readonly engines: { readonly math: MathEngine; readonly mermaid: MermaidEngine };
 }
 
 export function createKmMarkdownWorker(): Worker {
@@ -191,7 +197,6 @@ export const kmMarkdownSnapshotCompiler: MarkdownSnapshotCompiler = {
 function snapshotInit(
   config: KmMarkdownRenderConfig,
 ): NonNullable<CompileMarkdownSnapshotDirectOptions["init"]> {
-  const initOptions = createKmMarkdownInitOptions(config.features.softBreaks ?? "preserve");
   return {
     docPlugins: config.features,
     themes: config.themes,
@@ -199,7 +204,7 @@ function snapshotInit(
     extensionId: config.extensionId,
     ...(config.syntax === undefined ? {} : { syntax: config.syntax }),
     html: config.html,
-    mathOptions: initOptions.mathOptions,
+    mathOptions: config.mathOptions,
     linkDestinations: config.linkDestinations,
   };
 }
@@ -224,31 +229,37 @@ export function compileKmMarkdownSnapshot(
   text: string,
   config: KmMarkdownRenderConfig,
   signal?: AbortSignal,
+  key = kmMarkdownSnapshotCacheKey(text, config),
 ): Promise<Block[]> {
-  const key = kmMarkdownSnapshotCacheKey(text, config);
+  if (signal?.aborted) return Promise.reject(signal.reason);
   const cached = kmMarkdownSnapshotCache.get(key);
   if (cached !== undefined) return Promise.resolve(cached);
 
   let pending = pendingSnapshots.get(key);
   if (pending === undefined) {
-    const entry: { waiters: number } = { waiters: 0 };
-    const blocks = admitSnapshot(() => {
-      if (entry.waiters === 0) {
-        return Promise.reject(new DOMException("Markdown snapshot abandoned.", "AbortError"));
-      }
-      return getSnapshotCompiler().compile({ text, init: snapshotInit(config) });
-    })
-      .then(({ blocks: compiled }) => {
-        kmMarkdownSnapshotCache.set(key, compiled);
-        return compiled;
-      })
-      .finally(() => pendingSnapshots.delete(key));
-    pending = Object.assign(entry, { blocks });
-    pendingSnapshots.set(key, pending);
+    const entry: PendingSnapshot = {
+      waiters: 0,
+      blocks: admitSnapshot(async () => {
+        if (entry.waiters === 0) {
+          // A remount can request this key before the rejection reaches finally.
+          pendingSnapshots.delete(key);
+          throw new DOMException("Markdown snapshot abandoned.", "AbortError");
+        }
+        const { blocks } = await getSnapshotCompiler().compile({
+          text,
+          init: snapshotInit(config),
+        });
+        kmMarkdownSnapshotCache.set(key, blocks);
+        return blocks;
+      }).finally(() => {
+        if (pendingSnapshots.get(key) === entry) pendingSnapshots.delete(key);
+      }),
+    };
+    pending = entry;
+    pendingSnapshots.set(key, entry);
   }
 
   const request = pending;
-  if (signal?.aborted) return request.blocks;
   request.waiters += 1;
   signal?.addEventListener("abort", () => (request.waiters -= 1), { once: true });
   return request.blocks;
@@ -279,6 +290,7 @@ function createSyntaxDescriptor(
 export function useKmMarkdownRenderConfig(
   options: KmMarkdownRenderOptions,
 ): KmMarkdownRenderConfig {
+  const mermaid = useThemedMermaidEngine();
   const lightThemeName = useDiffThemeName("light");
   const darkThemeName = useDiffThemeName("dark");
   const markdownThemes = useMarkdownCodeThemes(lightThemeName, darkThemeName);
@@ -307,7 +319,8 @@ export function useKmMarkdownRenderConfig(
           name === "className"
             ? "class"
             : name === "srcSet"
-              ? "srcset"
+              ? // StreamMDX lowercases attributes before converting kebab case back to HAST.
+                "src-set"
               : /^(?:data|aria)[A-Z]/u.test(name)
                 ? name.replace(/[A-Z]/gu, (letter: string) => `-${letter.toLowerCase()}`)
                 : name,
@@ -361,6 +374,6 @@ export function useKmMarkdownRenderConfig(
     ...(syntax === undefined ? {} : { syntax }),
     urlTransform: urlTransform ?? defaultUrlTransform,
     animated,
-    engines: { math: chatMarkdownMathEngine },
+    engines: { math: chatMarkdownMathEngine, mermaid },
   };
 }

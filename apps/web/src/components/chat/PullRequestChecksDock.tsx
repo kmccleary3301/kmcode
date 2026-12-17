@@ -14,6 +14,7 @@ import { useId, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { useNowSecond } from "~/hooks/useNowSecond";
+import { useChangedSinceMount } from "~/lib/motion";
 import {
   usePullRequestActionRunner,
   usePullRequestDefaultMergeMethodResolver,
@@ -43,6 +44,7 @@ import { Spinner } from "../ui/spinner";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { toastManager } from "../ui/toast";
 import { ComposerBanner } from "./ComposerBanner";
+import { GlyphSwap } from "./GlyphSwap";
 import {
   buildChecksWaterfall,
   checksDockHeadline,
@@ -136,6 +138,27 @@ export function PullRequestChecksDock({
         ]);
   const traceDialogOpen = traceReferenceKey !== null && traceDialogKey === traceReferenceKey;
 
+  const headline = checksDockHeadline(checks);
+  const label =
+    detail === null
+      ? ""
+      : actionPending
+        ? gt`Merging`
+        : detail.state === "merged"
+          ? gt`Merged into ${detail.baseBranch}`
+          : fixing
+            ? failed.length === 1 && failed[0] !== undefined
+              ? gt`Fixing ${{ name: failed[0].name }}`
+              : gt`Fixing ${{ count: failed.length }} checks`
+            : headline.kind === "failing"
+              ? failed.length === 1 && failed[0] !== undefined
+                ? gt`${{ name: failed[0].name }} failed`
+                : gt`${{ count: failed.length }} checks failed`
+              : headline.kind === "pending"
+                ? gt`Checks ${{ settled: headline.settled }}/${{ total: headline.total }}`
+                : summarizePullRequestChecks(checks, messages);
+  const labelChanged = useChangedSinceMount(label);
+
   if (
     detail === null ||
     detail.state === "closed" ||
@@ -157,42 +180,18 @@ export function PullRequestChecksDock({
   const waterfall = buildChecksWaterfall(checks, nowMs);
   const renderedChecks =
     waterfall?.rows ?? checks.map((check) => ({ check, bar: null, durationMs: null }));
-  const headline = checksDockHeadline(checks);
-  const label = actionPending
-    ? gt`Merging`
-    : detail.state === "merged"
-      ? gt`Merged into ${detail.baseBranch}`
-      : fixing
-        ? failed.length === 1 && failed[0] !== undefined
-          ? gt`Fixing ${{ name: failed[0].name }}`
-          : gt`Fixing ${{ count: failed.length }} checks`
-        : headline.kind === "failing"
-          ? failed.length === 1 && failed[0] !== undefined
-            ? gt`${{ name: failed[0].name }} failed`
-            : gt`${{ count: failed.length }} checks failed`
-          : headline.kind === "pending"
-            ? gt`Checks ${{ settled: headline.settled }}/${{ total: headline.total }}`
-            : summarizePullRequestChecks(checks, messages);
-  const statusIcon =
-    actionPending || fixing ? (
-      <Spinner size="xs" />
-    ) : detail.state === "merged" ? (
-      <statePresentation.Icon
-        aria-hidden
-        className={cn("size-3.5", statePresentation.toneClassName)}
-      />
-    ) : checksState === "failing" ? (
-      <PullRequestCheckStatusIcon status="failure" />
-    ) : checksState === "pending" ? (
-      <PullRequestCheckStatusIcon status="pending" />
-    ) : checksState === "passing" ? (
-      <PullRequestCheckStatusIcon status="success" />
-    ) : (
-      <statePresentation.Icon
-        aria-hidden
-        className={cn("size-3.5", statePresentation.toneClassName)}
-      />
-    );
+  const glyph =
+    actionPending || fixing
+      ? "busy"
+      : detail.state === "merged"
+        ? "merged"
+        : checksState === "failing"
+          ? "failure"
+          : checksState === "pending"
+            ? "pending"
+            : checksState === "passing"
+              ? "success"
+              : "idle";
 
   const startFix = async () => {
     setFixRequestedFor(failedKey);
@@ -230,16 +229,45 @@ export function PullRequestChecksDock({
         className="relative z-0"
       >
         <ComposerBanner.Row>
-          <ComposerBanner.Icon className="[&_svg]:size-3.5">{statusIcon}</ComposerBanner.Icon>
+          <ComposerBanner.Icon className="[&_svg]:size-3.5">
+            <GlyphSwap
+              state={glyph}
+              render={(state) =>
+                state === "busy" ? (
+                  <Spinner size="sm" tone="muted" />
+                ) : state === "merged" ? (
+                  <statePresentation.Icon
+                    className={cn("size-3.5", statePresentation.toneClassName)}
+                  />
+                ) : state === "failure" || state === "pending" || state === "success" ? (
+                  <PullRequestCheckStatusIcon status={state} />
+                ) : (
+                  <statePresentation.Icon
+                    className={cn("size-3.5", statePresentation.toneClassName)}
+                  />
+                )
+              }
+            />
+          </ComposerBanner.Icon>
           <ComposerBanner.Content className="gap-2">
             <button
               type="button"
-              className="min-w-0 flex-1 truncate text-start font-medium"
+              className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-start font-medium"
               aria-controls={bodyId}
               aria-expanded={expanded}
               onClick={() => setExpanded((value) => !value)}
             >
-              {label}
+              <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
+                #{detail.number}
+              </span>
+              <span
+                className={cn(
+                  "min-w-0 truncate text-foreground/85",
+                  labelChanged && "motion-swap-text",
+                )}
+              >
+                {label}
+              </span>
             </button>
             {waterfall === null ? null : (
               <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">

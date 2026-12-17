@@ -192,11 +192,20 @@ function DialogAction(props: DialogActionProps) {
   return <Button data-slot="dialog-action" {...props} />;
 }
 
-function DialogHeader({ className, ...props }: React.ComponentProps<"div">) {
+function DialogHeader({
+  className,
+  variant = "default",
+  ...props
+}: React.ComponentProps<"div"> & {
+  variant?: "default" | "compact";
+}) {
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
+        "flex flex-col gap-2",
+        variant === "default" &&
+          "p-6 in-[[data-slot=dialog-popup]:has([data-slot=dialog-panel])]:pb-3 max-sm:pb-4",
+        variant === "compact" && "px-5 py-3",
         className,
       )}
       data-slot="dialog-header"
@@ -226,10 +235,21 @@ function DialogFooter({
   );
 }
 
-function DialogTitle({ className, ...props }: DialogPrimitive.Title.Props) {
+function DialogTitle({
+  className,
+  variant = "default",
+  ...props
+}: DialogPrimitive.Title.Props & {
+  variant?: "default" | "code";
+}) {
   return (
     <DialogPrimitive.Title
-      className={cn("wrap-anywhere font-semibold text-xl leading-snug", className)}
+      className={cn(
+        "wrap-anywhere leading-snug",
+        variant === "default" && "font-semibold text-xl",
+        variant === "code" && "font-mono text-sm font-medium",
+        className,
+      )}
       data-slot="dialog-title"
       {...props}
     />

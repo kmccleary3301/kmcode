@@ -48,7 +48,7 @@ const TIMELINE_COLUMN_STYLE = {
   gridTemplateColumns: "minmax(18rem, 38%) minmax(0, 1fr)",
 };
 const LIVE_SCALE_TRANSITION =
-  "transition-all duration-1000 ease-linear motion-reduce:transition-none";
+  "transition-[left,right,width,opacity] duration-1000 ease-linear motion-reduce:transition-none";
 const TRACE_DIALOG_SIZE_STYLE = {
   height: "min(90vh, 58rem)",
   width: "min(96vw, 112rem)",
@@ -56,7 +56,7 @@ const TRACE_DIALOG_SIZE_STYLE = {
 const TRACE_STATUS_TONE: Record<PullRequestCheckStatus, string> = {
   pending: "bg-sky-500/80",
   "action-required": "bg-amber-500/80",
-  success: "bg-emerald-500/80",
+  success: "bg-orange-500/80",
   failure: "bg-destructive/90",
   cancelled: "bg-destructive/60",
   skipped: "bg-muted-foreground/40",
@@ -320,8 +320,8 @@ export function PullRequestTraceDialog({
         style={TRACE_DIALOG_SIZE_STYLE}
       >
         <div className="shrink-0 border-b border-border">
-          <DialogHeader>
-            <DialogTitle id={titleId}>
+          <DialogHeader variant="compact">
+            <DialogTitle id={titleId} variant="code">
               <T>
                 CI trace · <Var>{workflowName}</Var> · <Var>{spanCount}</Var> spans
               </T>

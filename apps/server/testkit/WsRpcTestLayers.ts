@@ -36,6 +36,7 @@ import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
+import * as HostHealth from "../src/hostHealth/HostHealth.ts";
 import * as IssueService from "../src/issue/IssueService.ts";
 import * as IssueTrackerConnections from "../src/issue/IssueTrackerConnections.ts";
 import * as Keybindings from "../src/keybindings.ts";
@@ -646,6 +647,14 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
     }),
   ),
   Layer.succeed(AnalyticsService.AnalyticsService, makeAnalyticsService()),
+  Layer.succeed(
+    HostHealth.HostHealthService,
+    HostHealth.HostHealthService.of({
+      latest: unusedEffect,
+      changes: unusedStream,
+      subscribe: unusedEffect,
+    }),
+  ),
   Layer.succeed(
     AntigravityInstallation.AntigravityInstallation,
     AntigravityInstallation.AntigravityInstallation.of({

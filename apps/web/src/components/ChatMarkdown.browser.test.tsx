@@ -481,11 +481,18 @@ describe("ChatMarkdown favicon privacy", () => {
     ]);
     for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
       await rerender(markdown(url));
-      expect(container.querySelectorAll("img")).toHaveLength(0);
+      await vi.waitFor(() => expect(container.querySelector(`a[href="${url}"]`)).not.toBeNull());
+      expect([...container.querySelectorAll("img")].map((image) => image.src)).toEqual([]);
     }
     await rerender(markdown("https://example.com"));
+    await vi.waitFor(() =>
+      expect(container.querySelector('a[href^="https://example.com"]')).not.toBeNull(),
+    );
     expect(container.querySelectorAll("img")).toHaveLength(1);
     await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
+    await vi.waitFor(() =>
+      expect(container.querySelector('a[href^="https://github.com/"]')).not.toBeNull(),
+    );
     expect(container.querySelectorAll("img")).toHaveLength(0);
     expect(container.querySelector("a svg")).not.toBeNull();
   });

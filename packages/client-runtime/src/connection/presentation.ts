@@ -1,4 +1,4 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig, ServerHostHealthSnapshot } from "@t3tools/contracts";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mFallback, msg } from "gt-i18n";
@@ -44,6 +44,12 @@ export interface EnvironmentPresentation {
   readonly serverConfig: EnvironmentServerConfig | null;
   /** See `SupervisorConnectionState.refusedRouteIds`. */
   readonly refusedRouteIds: ReadonlyArray<string>;
+}
+
+export interface EnvironmentHostHealthObservation {
+  readonly snapshot: ServerHostHealthSnapshot;
+  readonly receivedAt: number;
+  readonly previousSnapshot: ServerHostHealthSnapshot | null;
 }
 
 function failureError(

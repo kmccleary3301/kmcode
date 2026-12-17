@@ -45,7 +45,10 @@ import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
-import { SNAP_SHOT_EVENT_CHANNEL } from "../ipc/channels.ts";
+import {
+  APPEARANCE_STARTUP_READY_CHANNEL,
+  SNAP_SHOT_EVENT_CHANNEL,
+} from "../ipc/channels.ts";
 import * as DesktopServerExposure from "../backend/DesktopServerExposure.ts";
 import * as DesktopWindow from "./DesktopWindow.ts";
 import {
@@ -503,6 +506,9 @@ describe("DesktopWindow", () => {
             assert.equal(reveal.mock.calls.length, 0);
           }
           fake.windowListeners.get("ready-to-show")?.();
+          yield* Effect.promise(() => Promise.resolve());
+          assert.equal(reveal.mock.calls.length, 0);
+          fake.webContentsListeners.get("ipc-message")?.({}, APPEARANCE_STARTUP_READY_CHANNEL);
           yield* Effect.promise(() => painted.promise);
           assert.equal(reveal.mock.calls.length, 1);
           yield* windows.handleBackendReady(new URL("http://127.0.0.1:3773"));
@@ -985,6 +991,7 @@ describe("DesktopWindow", () => {
       });
       const createCount = yield* Ref.make(0);
       const mainWindow = yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none());
+      const initialReveal = Promise.withResolvers<void>();
       const layer = layerTest({
         window: fakeWindow.window,
         createCount,
@@ -992,6 +999,7 @@ describe("DesktopWindow", () => {
         onReveal: () => {
           foreground = "T3 Code";
           operations.push("reveal");
+          initialReveal.resolve();
         },
       });
 
@@ -999,6 +1007,8 @@ describe("DesktopWindow", () => {
         const desktopWindow = yield* DesktopWindow.DesktopWindow;
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
         fakeWindow.windowListeners.get("ready-to-show")?.();
+        fakeWindow.webContentsListeners.get("ipc-message")?.({}, APPEARANCE_STARTUP_READY_CHANNEL);
+        yield* Effect.promise(() => initialReveal.promise);
         yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
         operations.length = 0;
         foreground = "Discord";

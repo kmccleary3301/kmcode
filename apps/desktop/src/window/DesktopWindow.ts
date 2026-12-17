@@ -31,6 +31,8 @@ import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronTheme from "../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import {
+  APPEARANCE_STARTUP_FAILED_CHANNEL,
+  APPEARANCE_STARTUP_READY_CHANNEL,
   MENU_ACTION_CHANNEL,
   QUIT_SHORTCUT_CHANNEL,
   SNAP_SHOT_EVENT_CHANNEL,
@@ -108,6 +110,11 @@ const RENDERER_RECOVERY_RELOAD_DELAY_MS = 500;
 const RENDERER_RECOVERY_MAX_ATTEMPTS = 3;
 const RENDERER_RECOVERY_WINDOW_MS = 60_000;
 const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -9, -102, -105, -106, -118]);
+const APPEARANCE_STARTUP_TIMEOUT_MS = 30_000;
+const APPEARANCE_RECOVERY_DOCUMENT_TIMEOUT_MS = 2_000;
+const APPEARANCE_RECOVERY_DOCUMENT_URL = `data:text/html;charset=utf-8,${encodeURIComponent(
+  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>KM Code recovery</title><style>html{color-scheme:light dark;background:Canvas;color:CanvasText;font:16px system-ui}body{min-height:100vh;margin:0;display:grid;place-items:center}main{max-width:32rem;padding:2rem}</style></head><body><main role=\"alert\"><h1>KM Code could not start</h1><p>Close and reopen the app to try again. Use appearance safe mode if the problem continues.</p></main></body></html>",
+)}`;
 
 type WindowTitleBarOptions = Pick<
   Electron.BrowserWindowConstructorOptions,
@@ -855,7 +862,11 @@ export const make = Effect.gen(function* () {
       );
       if (spellCheckerLanguages) session.setSpellCheckerLanguages(spellCheckerLanguages);
     }
+    let allowAppearanceRecoveryDocumentNavigation = false;
     window.webContents.on("will-navigate", (event, url) => {
+      if (allowAppearanceRecoveryDocumentNavigation && url === APPEARANCE_RECOVERY_DOCUMENT_URL) {
+        return;
+      }
       if (
         isSameOriginRendererNavigation({
           applicationUrl,
@@ -1056,6 +1067,13 @@ export const make = Effect.gen(function* () {
     let developmentLoadRetryIndex = 0;
     let developmentLoadRetryFiber: Fiber.Fiber<void, never> | undefined;
     let rendererRecoveryTimestamps: number[] = [];
+    let appearanceStartupTimeoutFiber: Fiber.Fiber<void, never> | undefined;
+    let rendererStartupFailure: (() => void) | undefined;
+    let armAppearanceStartupTimeout: (() => void) | undefined;
+    let appearanceStartupReady = false;
+    let rendererStartupRecoveryStarted = false;
+    let nativeReady = false;
+    let initialRevealStarted = false;
     const clearDevelopmentLoadRetry = () => {
       if (developmentLoadRetryFiber === undefined) {
         return;
@@ -1063,6 +1081,12 @@ export const make = Effect.gen(function* () {
       const retryFiber = developmentLoadRetryFiber;
       developmentLoadRetryFiber = undefined;
       runFork(Fiber.interrupt(retryFiber));
+    };
+    const clearAppearanceStartupTimeout = () => {
+      if (appearanceStartupTimeoutFiber === undefined) return;
+      const timeoutFiber = appearanceStartupTimeoutFiber;
+      appearanceStartupTimeoutFiber = undefined;
+      runFork(Fiber.interrupt(timeoutFiber));
     };
     const loadApplication = () => {
       if (window.isDestroyed()) {
@@ -1097,6 +1121,10 @@ export const make = Effect.gen(function* () {
     };
 
     window.webContents.on("did-finish-load", () => {
+      if (window.webContents.getURL() === APPEARANCE_RECOVERY_DOCUMENT_URL) {
+        allowAppearanceRecoveryDocumentNavigation = false;
+        return;
+      }
       if (
         environment.isDevelopment &&
         !isSameOriginRendererNavigation({
@@ -1134,6 +1162,7 @@ export const make = Effect.gen(function* () {
             ...(retryInMs === undefined ? {} : { retryInMs }),
           }),
         );
+        if (retryInMs === undefined) rendererStartupFailure?.();
       },
     );
     window.webContents.on("render-process-gone", (_event, details) => {
@@ -1173,11 +1202,17 @@ export const make = Effect.gen(function* () {
             ...(shouldRecover ? { reloadInMs } : {}),
           });
           if (!shouldRecover) {
+            rendererStartupFailure?.();
             return;
           }
           rendererRecoveryTimestamps.push(now + reloadInMs);
           yield* Effect.sleep(reloadInMs);
           if (!window.isDestroyed()) {
+            if (!initialRevealStarted) {
+              appearanceStartupReady = false;
+              rendererStartupRecoveryStarted = false;
+              armAppearanceStartupTimeout?.();
+            }
             loadApplication();
           }
         }),
@@ -1188,28 +1223,79 @@ export const make = Effect.gen(function* () {
     if (environment.platform === "linux") {
       revealSubscribers.push((fire) => window.webContents.once("did-finish-load", fire));
     }
-    let rendererReady = false;
-    let firstRevealComplete = false;
     const revealWhenReady = Effect.gen(function* () {
       if (
-        !rendererReady ||
-        firstRevealComplete ||
+        !nativeReady ||
+        !appearanceStartupReady ||
+        initialRevealStarted ||
         window.isDestroyed() ||
         (yield* Ref.get(desktopState.quitting))
       )
         return;
-      firstRevealComplete = true;
+      initialRevealStarted = true;
       pendingMainReveals.delete(window);
       window.webContents.setBackgroundThrottling(true);
       if (persistedSettings.mainWindowMaximized) window.maximize();
       yield* electronWindow.reveal(window);
       yield* dismissConnectingSplash;
     });
-    pendingMainReveals.set(window, revealWhenReady);
-    bindFirstRevealTrigger(revealSubscribers, () => {
-      rendererReady = true;
+    const revealIfReady = () => {
       void runPromise(revealWhenReady);
+    };
+    const markNativeReady = () => {
+      nativeReady = true;
+      revealIfReady();
+    };
+    const markAppearanceStartupReady = () => {
+      if (appearanceStartupReady) return;
+      appearanceStartupReady = true;
+      clearAppearanceStartupTimeout();
+      revealIfReady();
+    };
+    rendererStartupFailure = () => {
+      if (rendererStartupRecoveryStarted) return;
+      rendererStartupRecoveryStarted = true;
+      clearDevelopmentLoadRetry();
+      allowAppearanceRecoveryDocumentNavigation = true;
+      runFork(
+        Effect.tryPromise({
+          try: () => window.loadURL(APPEARANCE_RECOVERY_DOCUMENT_URL),
+          catch: () => undefined,
+        }).pipe(
+          Effect.timeout(APPEARANCE_RECOVERY_DOCUMENT_TIMEOUT_MS),
+          Effect.ignore,
+          Effect.ensuring(
+            Effect.sync(() => {
+              markNativeReady();
+              markAppearanceStartupReady();
+            }),
+          ),
+        ),
+      );
+    };
+    armAppearanceStartupTimeout = () => {
+      clearAppearanceStartupTimeout();
+      appearanceStartupTimeoutFiber = runFork(
+        Effect.sleep(APPEARANCE_STARTUP_TIMEOUT_MS).pipe(
+          Effect.andThen(
+            logWindowWarning("appearance startup timed out; revealing builtin recovery", {
+              timeoutMs: APPEARANCE_STARTUP_TIMEOUT_MS,
+            }),
+          ),
+          Effect.andThen(Effect.sync(() => rendererStartupFailure?.())),
+        ),
+      );
+    };
+    pendingMainReveals.set(window, revealWhenReady);
+    armAppearanceStartupTimeout();
+    window.webContents.on("ipc-message", (_event, channel) => {
+      if (channel === APPEARANCE_STARTUP_FAILED_CHANNEL) {
+        rendererStartupFailure?.();
+      } else if (channel === APPEARANCE_STARTUP_READY_CHANNEL && !rendererStartupRecoveryStarted) {
+        markAppearanceStartupReady();
+      }
     });
+    bindFirstRevealTrigger(revealSubscribers, markNativeReady);
 
     // Desktop IPC only answers the main window, so register it before its renderer can call in.
     yield* electronWindow.setMain(window);
@@ -1232,6 +1318,7 @@ export const make = Effect.gen(function* () {
     }
 
     window.on("closed", () => {
+      clearAppearanceStartupTimeout();
       closeThreadPopouts();
       if (!backendHasStarted) mainClosedDuringStartup = true;
       clearDevelopmentLoadRetry();

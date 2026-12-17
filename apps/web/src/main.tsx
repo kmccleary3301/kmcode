@@ -11,6 +11,11 @@ import { startAppServices } from "./appInit";
 import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
+import {
+  applyBuiltinAppearanceForStartup,
+  initializeAppearanceStartup,
+  revealAppearanceStartup,
+} from "./appearanceRuntime";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
@@ -43,6 +48,16 @@ export const startup = Promise.all([
   managedAuthShellModule?.then((module) => module.default) ?? null,
   // Chained so settings have usually hydrated; English resolves without a chunk load.
   initialRouteLoad.then(whenLocaleReady),
+  initializeAppearanceStartup()
+    .then(() => {
+      if (isElectron) window.postMessage("t3code:appearance-startup-ready", "*");
+    })
+    .catch((error: unknown) => {
+      applyBuiltinAppearanceForStartup();
+      revealAppearanceStartup();
+      if (isElectron) window.postMessage("t3code:appearance-startup-failed", "*");
+      console.error("Appearance bootstrap failed unexpectedly.", error);
+    }),
 ])
   .then(([ManagedAuthShell]) => {
     // Route chunk failures resolve router.load() and surface later through the error boundary.

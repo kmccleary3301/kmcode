@@ -35,7 +35,7 @@ import {
   t3ToolResultIndicatesFailure,
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
-import { mFallback, msg, plural, part } from "gt-i18n";
+import { mFallback, msg, plural, part, type Msg } from "gt-i18n";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -170,36 +170,36 @@ export function normalizeCompactToolLabel(value: string): string {
 }
 
 /** Active and settled verb per tool; the tense is the step's status. */
-const TOOL_VERBS: Record<string, readonly [active: string, settled: string]> = {
-  read: ["Reading", "Read"],
-  edit: ["Editing", "Edited"],
-  ast_edit: ["Editing", "Edited"],
-  write: ["Writing", "Wrote"],
-  grep: ["Searching", "Searched"],
-  rg: ["Searching", "Searched"],
-  ast_grep: ["Searching", "Searched"],
-  search: ["Searching", "Searched"],
-  web_search: ["Searching the web for", "Searched the web for"],
-  find: ["Finding", "Found"],
-  glob: ["Finding", "Found"],
-  ls: ["Listing", "Listed"],
-  list: ["Listing", "Listed"],
-  bash: ["Running", "Ran"],
-  shell: ["Running", "Ran"],
-  eval: ["Evaluating", "Evaluated"],
-  todo: ["Updating plan", "Updated plan"],
-  hub: ["Waiting for", "Waited for"],
-  wait: ["Waiting for", "Waited for"],
-  task: ["Delegating", "Delegated"],
-  browser: ["Browsing", "Browsed"],
-  fetch: ["Fetching", "Fetched"],
+const TOOL_VERBS: Record<string, readonly [active: string | Msg, settled: string | Msg]> = {
+  read: [msg("Reading"), msg({ context: "tool verb, past tense" })`Read`],
+  edit: [msg("Editing"), msg("Edited")],
+  ast_edit: [msg("Editing"), msg("Edited")],
+  write: [msg("Writing"), msg("Wrote")],
+  grep: [msg("Searching"), msg("Searched")],
+  rg: [msg("Searching"), msg("Searched")],
+  ast_grep: [msg("Searching"), msg("Searched")],
+  search: [msg("Searching"), msg("Searched")],
+  web_search: [msg("Searching the web for"), msg("Searched the web for")],
+  find: [msg("Finding"), msg("Found")],
+  glob: [msg("Finding"), msg("Found")],
+  ls: [msg("Listing"), msg("Listed")],
+  list: [msg("Listing"), msg("Listed")],
+  bash: [msg("Running"), msg("Ran")],
+  shell: [msg("Running"), msg("Ran")],
+  eval: [msg("Evaluating"), msg("Evaluated")],
+  todo: [msg("Updating plan"), msg("Updated plan")],
+  hub: [msg("Waiting for"), msg("Waited for")],
+  wait: [msg("Waiting for"), msg("Waited for")],
+  task: [msg("Delegating"), msg("Delegated")],
+  browser: [msg("Browsing"), msg("Browsed")],
+  fetch: [msg("Fetching"), msg("Fetched")],
 };
 
 /** Verb for a tool in the tense its status implies; unknown tools read "Running x" or "Ran x". */
 export function toolVerb(toolName: string, running: boolean, resolve: M = mFallback): string {
   const name = toolName.trim().toLowerCase();
   const verbs = Object.hasOwn(TOOL_VERBS, name) ? TOOL_VERBS[name] : undefined;
-  if (verbs !== undefined) return resolve(msg(running ? verbs[0] : verbs[1]));
+  if (verbs !== undefined) return resolve(running ? verbs[0] : verbs[1]);
   return running
     ? resolve(msg`Running ${{ name: toolName.trim() }}`)
     : resolve(msg`Ran ${{ name: toolName.trim() }}`);

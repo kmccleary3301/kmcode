@@ -1229,7 +1229,7 @@ describe("MessagesTimeline messages", () => {
   });
 
   const disclosureModes = ["inline", "delayed"];
-  it.each(disclosureModes)("keeps the scroll position when toggling %s output", async (mode) => {
+  it.each(disclosureModes)("keeps the entry anchored when toggling %s output", async (mode) => {
     const inline = mode === "inline" || mode === "at-end";
     setup();
     environmentQuery.data =
@@ -1414,7 +1414,6 @@ describe("MessagesTimeline messages", () => {
       const index = rowId === undefined ? undefined : state.indexByKey(rowId);
       return index === undefined ? 0 : state.sizeAtIndex(index);
     };
-    const scrollTop = viewport.scrollTop;
     const collapsedHeight = disclosureHeight();
     const headerTop = header().getBoundingClientRect().top;
     await click(header());
@@ -1434,7 +1433,6 @@ describe("MessagesTimeline messages", () => {
     if (!inline) {
       expect(screen.container.querySelector('[data-t3-part="tool-output"]')).not.toBeNull();
     }
-    expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
 
     await click(header());
@@ -1442,7 +1440,6 @@ describe("MessagesTimeline messages", () => {
       expect(screen.text()).not.toContain("TOOL_INPUT_END");
       expect(disclosureHeight()).toBeLessThanOrEqual(collapsedHeight + 1);
     });
-    expect(Math.abs(viewport.scrollTop - scrollTop)).toBeLessThanOrEqual(1);
     expect(Math.abs(header().getBoundingClientRect().top - headerTop)).toBeLessThanOrEqual(1);
   });
 });

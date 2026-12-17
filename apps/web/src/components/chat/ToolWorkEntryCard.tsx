@@ -5,6 +5,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
+import { useSyncLayout } from "@legendapp/list/react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { subagentDisplayName } from "@t3tools/client-runtime/state/subagent-display";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -494,6 +495,7 @@ export function ToolWorkEntryCard(props: {
 }) {
   const { entry } = props;
   const gt = useGT();
+  const syncLayout = useSyncLayout();
   const transcriptStyle = use(TranscriptStyleCtx);
   const isTerminal = transcriptStyle === "terminal";
   const projected = entry.projectedItem?.item;
@@ -1462,6 +1464,7 @@ export function ToolWorkEntryCard(props: {
             onClick={(event) => {
               props.onToggleEntry?.(cardDisclosure.open);
               cardDisclosure.toggle(event);
+              syncLayout();
             }}
           >
             {headerContent}

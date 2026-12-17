@@ -1,5 +1,11 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  MessageId,
+  RunId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { useRouterState } from "@tanstack/react-router";
 import { useRef } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -67,6 +73,45 @@ function ForkButton({ onFinished }: { onFinished: () => void }) {
     </button>
   );
 }
+
+function RevertButton({ onError }: { readonly onError: (error: string | null) => void }) {
+  const routeThreadRef = { environmentId, threadId: sourceThreadId };
+  const routeThreadKey = scopedThreadKey(routeThreadRef);
+  const { onRevertTimelineTurnStable } = useTimelineRewind({
+    environmentId,
+    routeThreadRef,
+    routeThreadKey,
+    currentRouteThreadKeyRef: { current: routeThreadKey },
+    activeThread: makeThreadFixture({ ...routeThreadRef, title: "Source chat" }),
+    serverProjection: null,
+    timelineMessages: [],
+    phase: "ready",
+    isSendBusy: false,
+    isRevertingCheckpoint: true,
+    supportsConversationRollback: true,
+    activeEnvironmentUnavailable: false,
+    activeEnvironmentUnavailableLabel: null,
+    promptRef: { current: "" },
+    composerRef: { current: null },
+    composerDraftTarget: routeThreadRef,
+    setThreadError: (_threadId, error) => onError(error),
+  });
+  return (
+    <button type="button" onClick={() => onRevertTimelineTurnStable(1, MessageId.make("missing"))}>
+      Edit from here
+    </button>
+  );
+}
+
+it("explains when a checkpoint rewind is already in progress", async () => {
+  const error = Promise.withResolvers<string | null>();
+  await using screen = await render(<RevertButton onError={error.resolve} />, {
+    router: sourcePath,
+  });
+  await screen.getByRole("button", { name: "Edit from here" }).click();
+
+  await expect(error.promise).resolves.toBe("A checkpoint rewind is already in progress.");
+});
 
 it("opens the response fork when the user stays in its source chat", async () => {
   const finished = Promise.withResolvers<void>();

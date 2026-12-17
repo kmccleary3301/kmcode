@@ -35,7 +35,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import { rewindToMessage } from "./chatViewSend";
-import { makeThreadErrorSetter } from "../ChatView.logic";
+import { getRevertActionBlockReason, makeThreadErrorSetter } from "../ChatView.logic";
 interface TimelineRewindInput {
   readonly environmentId: EnvironmentId;
   readonly routeThreadRef: ScopedThreadRef;
@@ -99,14 +99,22 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     messageId: MessageId,
     restoreFiles?: boolean,
   ) => {
-    const localApi = readLocalApi();
-    if (
-      !localApi ||
-      !activeThread ||
-      isRevertingCheckpoint ||
-      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
-    )
+    if (!activeThread) return;
+    if (!readLocalApi()) {
+      setThreadError(
+        activeThread.id,
+        m(msg("The chat interface is unavailable. Reopen it to edit here.")),
+      );
       return;
+    }
+    const blockReason = getRevertActionBlockReason({
+      isRevertingCheckpoint,
+      canOperateThread: readEnvironmentScope(environmentId, AuthOrchestrationOperateScope),
+    });
+    if (blockReason !== null) {
+      setThreadError(activeThread.id, blockReason);
+      return;
+    }
     const message = timelineMessages.find((message) => message.id === messageId);
     if (!message || message.role !== "user") return;
 

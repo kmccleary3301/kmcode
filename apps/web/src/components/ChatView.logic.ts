@@ -713,6 +713,25 @@ export function getAntigravitySendBlockReason(
   }
   return null;
 }
+/**
+ * Rewind actions must explain permission and in-flight blockers instead of
+ * silently returning from a user-initiated click.
+ */
+export function getRevertActionBlockReason(
+  input: {
+    readonly isRevertingCheckpoint: boolean;
+    readonly canOperateThread: boolean;
+  },
+  resolve: MessageResolver = m,
+): string | null {
+  if (input.isRevertingCheckpoint) {
+    return resolve(msg("A checkpoint rewind is already in progress."));
+  }
+  if (!input.canOperateThread) {
+    return resolve(msg("This connection does not have permission to edit this thread."));
+  }
+  return null;
+}
 
 export function reconcileMountedTerminalThreadIds(input: {
   currentThreadIds: ReadonlyArray<string>;

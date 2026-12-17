@@ -56,6 +56,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import {
   getAntigravitySendBlockReason,
+  getRevertActionBlockReason,
   resolveComposerProviderSelection,
   peekRememberedThreadTimeline,
   rememberReadyThreadTimeline,
@@ -532,6 +533,26 @@ describe("resolveComposerProviderSelection", () => {
 
     expect(selection.selectedProviderEntry).toBeUndefined();
     expect(selection.unavailableProviderInstanceId).toBe(missingInstanceId);
+  });
+});
+
+describe("getRevertActionBlockReason", () => {
+  it("explains an in-progress checkpoint rewind", () => {
+    expect(
+      getRevertActionBlockReason({
+        isRevertingCheckpoint: true,
+        canOperateThread: true,
+      }),
+    ).toBe("A checkpoint rewind is already in progress.");
+  });
+
+  it("explains when this connection cannot operate on the thread", () => {
+    expect(
+      getRevertActionBlockReason({
+        isRevertingCheckpoint: false,
+        canOperateThread: false,
+      }),
+    ).toBe("This connection does not have permission to edit this thread.");
   });
 });
 

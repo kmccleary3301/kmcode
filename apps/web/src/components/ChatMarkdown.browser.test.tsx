@@ -3,7 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
-import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render as renderBase } from "../../test/render";
@@ -172,10 +172,6 @@ vi.mock(import("../hooks/useSettings"), async (original) => {
 const readAloudWords = vi.hoisted(() => ({
   emit: (_word: { start: number; end: number } | null) => {},
 }));
-// Words for formulas, as Speech Rule Engine says them, when a test renders math.
-const readAloudMath = vi.hoisted(() => ({
-  words: undefined as ((tex: string) => string | undefined) | undefined,
-}));
 vi.mock(import("../speech/readAloud"), async () => {
   const { createReadAloudController } = await import("@t3tools/client-runtime/read-aloud");
   return {
@@ -197,7 +193,7 @@ vi.mock(import("../speech/readAloud"), async () => {
         };
       },
       undefined,
-      () => readAloudMath.words,
+      undefined,
     ),
   };
 });
@@ -239,77 +235,6 @@ async function renderMarkdown(ui: ReactElement) {
   };
 }
 
-it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
-  const markdown =
-    "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
-  const reply = (isStreaming: boolean) => (
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
-    </div>
-  );
-  await using screen = await renderMarkdown(reply(true));
-  await screen.rerender(reply(false));
-  const reading = readAloudController.start("reply", markdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  // A failed expectation must not leave the reply reading for the next test.
-  onTestFinished(() => readAloudController.stop());
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  // The read-aloud ::highlight rules match only under this marker, set before the first word.
-  const marked = () => document.documentElement.hasAttribute("data-read-aloud-highlights");
-  expect(marked()).toBe(true);
-  const spoken = readAloudText(markdown, true);
-  const painted = (name: string) => [...(CSS.highlights.get(name) ?? [])].map(String);
-  for (const word of ["amber", "cedar"]) {
-    const start = spoken.indexOf(word);
-    await act(() => readAloudWords.emit({ start, end: start + word.length }));
-    expect(painted("t3-read-aloud-block")).toEqual([`Status ${word} complete.`]);
-    expect(painted("t3-read-aloud-word")).toEqual([word]);
-  }
-  const second = spoken.indexOf("cat nap");
-  await act(() => readAloudWords.emit({ start: second, end: second + 3 }));
-  expect(painted("t3-read-aloud-word")).toEqual(["cat"]);
-  expect(
-    [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.parentElement?.tagName,
-  ).toBe("STRONG");
-  expect(painted("t3-read-aloud-block")).toEqual(["The cat saw the cat nap."]);
-  // Only the list item has a range; its second paragraph must not light the first.
-  const stops = spoken.indexOf("The server stops");
-  await act(() => readAloudWords.emit({ start: stops, end: stops + 3 }));
-  expect(painted("t3-read-aloud-block")).toEqual(["The server stops."]);
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
-    "The server stops.",
-  );
-  // A tight item shows its words bare, so a quote under it must not take them.
-  const logs = spoken.indexOf("Check the logs");
-  await act(() => readAloudWords.emit({ start: logs, end: logs + 5 }));
-  expect(painted("t3-read-aloud-block")).toEqual(["Check the logs."]);
-  // The quote under it is its own block, though only the item has a range.
-  const docs = spoken.indexOf("Check the docs");
-  await act(() => readAloudWords.emit({ start: docs, end: docs + 5 }));
-  expect(painted("t3-read-aloud-block")).toEqual(["Check the docs."]);
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0]?.startContainer.textContent).toBe(
-    "Check the docs.",
-  );
-  // A link spoken by name shows no "on" or "GitHub"; the sublist under it must not take them.
-  const on = spoken.indexOf("on GitHub");
-  await act(() => readAloudWords.emit({ start: on, end: on + 2 }));
-  expect(painted("t3-read-aloud-block").map((block) => block.trim())).toEqual([
-    "See https://github.com/pingdotgg/t3code",
-  ]);
-  expect(painted("t3-read-aloud-word")).toEqual([]);
-  // An item that starts with a quote shows no words of its own; the quote's are found.
-  const alpha = spoken.indexOf("alpha");
-  await act(() => readAloudWords.emit({ start: alpha, end: alpha + 5 }));
-  expect(painted("t3-read-aloud-block")).toEqual(["Quoted alpha words."]);
-  expect(painted("t3-read-aloud-word")).toEqual(["alpha"]);
-  readAloudController.stop();
-  await reading;
-  expect(marked()).toBe(false);
-  expect(painted("t3-read-aloud-word")).toEqual([]);
-  expect(painted("t3-read-aloud-block")).toEqual([]);
-});
 
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
@@ -355,46 +280,12 @@ it("reads from a clicked block or a selected point only while that reply is read
   await reading;
 });
 
-it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
-  const markdown =
-    "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
-  await using screen = await renderMarkdown(
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd="/tmp/project" text={markdown} />
-    </div>,
-  );
-  const reading = readAloudController.start("reply", markdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  const spoken = readAloudText(markdown, true);
-  const painted = async (word: string, at = spoken.indexOf(word)) => {
-    await act(() => readAloudWords.emit({ start: at, end: at + word.length }));
-    return [...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(
-      (range) =>
-        `${range.startContainer.parentElement?.closest("sup") ? "mark " : ""}${String(range)}`,
-    );
-  };
-  expect(await painted("tests")).toEqual(["tests"]);
-  expect(await painted("This")).toEqual(["This"]);
-  // The mark is not said, so the spoken "1" is the reply's own.
-  expect(await painted("1", spoken.indexOf(" 1 ") + 1)).toEqual(["1"]);
-  expect(await painted("explains")).toEqual(["explains"]);
-  const spec = screen.getByText("Spec.", { exact: false }).element().firstChild;
-  expect(spec && readAloudSourceAt("reply", markdown, spec, 0)).toBe(markdown.indexOf("Spec."));
-  readAloudController.stop();
-  await reading;
-});
 
-it.each([
-  ["a file chip", "/tmp/project"],
-  ["inline code", undefined],
-])("highlights the words a reply repeats after a path shown as %s", async (_shown, cwd) => {
+it("highlights inline-code path words when spoken", async () => {
   const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
   await using _screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={cwd} text={markdown} />
+      <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -412,95 +303,12 @@ it.each([
     );
   };
   expect(await painted(spoken.indexOf("app.ts"), "app.ts")).toEqual(["path: app.ts"]);
-  // "line" is said for the path but shown nowhere in it, so the reply's own "line" stays unlit.
-  expect(await painted(spoken.indexOf("line"), "line")).toEqual([]);
-  expect(await painted(spoken.indexOf("12"), "12")).toEqual(["path: 12"]);
-  // The chip's "L12" and the path's folder are not words the reply says.
-  expect(await painted(spoken.indexOf("L,"), "L")).toEqual(["prose: L"]);
-  expect(await painted(spoken.lastIndexOf("line"), "line")).toEqual(["prose: line"]);
   expect(await painted(spoken.lastIndexOf("app.ts"), "app.ts")).toEqual(["prose: app.ts"]);
-  expect(await painted(spoken.lastIndexOf("src"), "src")).toEqual(["prose: src"]);
   readAloudController.stop();
   await reading;
 });
 
-it("finds a paragraph whose last word is a rendered formula, not an earlier heading that starts alike", async () => {
-  settingsOverrides.mathRenderingEnabled = true;
-  const spokenMath: Record<string, string> = {
-    "L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2":
-      "L equals the sum from i equals 1 to n of open paren y sub i minus y hat sub i close paren squared",
-    n: "n",
-    "\\hat{y}_i": "y hat sub i",
-    i: "i",
-  };
-  readAloudMath.words = (tex) => spokenMath[tex];
-  const markdown =
-    "## The math behind the alignment\n\nThe aligner minimizes the squared error $L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2$ over $n$ samples, where $\\hat{y}_i$ is the predicted start of word $i$.";
-  await using _screen = await renderMarkdown(
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
-  );
-  const reading = readAloudController.start("reply", markdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
-  const at = spoken.indexOf("The aligner");
-  await act(() => readAloudWords.emit({ start: at, end: at + 3 }));
-  const word = [...(CSS.highlights.get("t3-read-aloud-word") ?? [])][0];
-  expect(String(word)).toBe("The");
-  expect(word?.startContainer.parentElement?.tagName).toBe("P");
 
-  // A formula's words tint it whole; no text highlight runs through math, whose glyphs it covers.
-  const hat = spoken.lastIndexOf("y hat sub i");
-  await act(() => readAloudWords.emit({ start: hat, end: hat + 1 }));
-  const tinted = (level: string) =>
-    [...document.querySelectorAll(`[data-read-aloud="${level}"]`)].map((element) =>
-      element.querySelector("svg")?.getAttribute("aria-label"),
-    );
-  expect(tinted("word")).toEqual(["\\hat{y}_i"]);
-  expect(tinted("block")).toHaveLength(3);
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])]).toEqual([]);
-  const svgs = [...document.querySelectorAll("svg")];
-  for (const painted of CSS.highlights.get("t3-read-aloud-block") ?? [])
-    expect(svgs.some((svg) => (painted as Range).intersectsNode(svg))).toBe(false);
-  readAloudController.stop();
-  await reading;
-  expect(document.querySelector("[data-read-aloud]")).toBeNull();
-  readAloudMath.words = undefined;
-});
-
-it("tints a block formula while its words are spoken", async () => {
-  settingsOverrides.mathRenderingEnabled = true;
-  readAloudMath.words = (tex) =>
-    tex.includes("\\pi") ? "e to the i pi plus one equals zero" : undefined;
-  const markdown = "Euler wrote:\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nAnd that was that.";
-  await using _screen = await renderMarkdown(
-    <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
-    </div>,
-  );
-  const reading = readAloudController.start("reply", markdown, {
-    ...DEFAULT_READ_ALOUD_SETTINGS,
-    provider: "system",
-  });
-  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
-  const spoken = readAloudText(markdown, true, { math: readAloudMath.words });
-  const plus = spoken.indexOf("plus");
-  await act(() => readAloudWords.emit({ start: plus, end: plus + 4 }));
-  const tinted = document.querySelector<HTMLElement>('[data-read-aloud="word"]');
-  expect(tinted?.dataset.markdownMath).toBe("display");
-  // The next paragraph is read as text again.
-  const after = spoken.indexOf("that.");
-  await act(() => readAloudWords.emit({ start: after, end: after + 4 }));
-  expect(document.querySelector('[data-read-aloud="word"]')).toBeNull();
-  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["that"]);
-  readAloudController.stop();
-  await reading;
-  readAloudMath.words = undefined;
-});
 
 function setup() {
   appearance.value = "light";

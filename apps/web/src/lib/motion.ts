@@ -137,10 +137,10 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
       parseFloat(style.borderBottomWidth);
     // The observer passes the content's exact border-box height; elsewhere
     // offsetHeight (rounded) stands in, outside any observer callback.
-    const naturalHeight = (contentHeight = content.offsetHeight) => {
+    const naturalHeight = (contentHeight?: number) => {
       if (collapsedRef.current) return 0;
       const max = parseFloat(getComputedStyle(outer).maxHeight);
-      const height = contentHeight + chrome;
+      const height = (contentHeight ?? content.offsetHeight) + chrome;
       return Number.isFinite(max) ? Math.min(height, max) : height;
     };
     const still = () => disabledRef.current || document.hidden || prefersReducedMotion();
@@ -333,7 +333,8 @@ export function usePresentList<T>(
     key: keyOf(item),
     exiting: false,
   }));
-  for (const [key, { item, index }] of exiting) {
+  for (const entry of exiting) {
+    const [key, { item, index }] = entry;
     present.splice(Math.min(index, present.length), 0, { item, key, exiting: true });
   }
   return present;

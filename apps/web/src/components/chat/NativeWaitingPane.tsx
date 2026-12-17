@@ -192,7 +192,9 @@ function NativeWaitJobRow({
   const running = job.status === "running";
   const shimmer = waiting && running && job.label !== null && !isTerminal;
   // `bg_29`, `ReviewW217`: the counter tells jobs apart, so it carries the weight.
-  const [, idPrefix = job.id, idCounter = ""] = /^(.*?)(\d*)$/.exec(job.id) ?? [];
+  const idMatch = /^(.*?)(\d*)$/.exec(job.id);
+  const idPrefix = idMatch?.[1] ?? job.id;
+  const idCounter = idMatch?.[2] ?? "";
   // A T3 thread's id is long and says less than the child's title, so a
   // titled thread shows only that; an untitled one truncates its id instead.
   const threadJob = job.type === "thread";

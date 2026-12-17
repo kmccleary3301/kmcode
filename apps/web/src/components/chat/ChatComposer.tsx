@@ -1458,7 +1458,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const mobileComposerExpandReleaseFrameRef = useRef<number | null>(null);
   const mobileComposerExpandInFlightRef = useRef(false);
   const composerScrollCollapseTimeoutRef = useRef<number | null>(null);
-  const composerScrollCollapseEligibleRef = useRef(false);
   const composerScrollGestureRef = useRef(createComposerScrollGestureState());
   const pendingThreadImportsRef = useRef<Map<string, number>>(new Map());
   const isRevertingCheckpointRef = useRef(isRevertingCheckpoint);
@@ -3322,8 +3321,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     settings.composerCollapseOnScroll &&
     !hasMultilinePrompt &&
     !composerHasExpandedChrome;
-  composerScrollCollapseEligibleRef.current =
-    canScrollCollapseComposer && !isComposerScrollCollapsed;
+  const isComposerScrollCollapseEligible = useEffectEvent(
+    () => canScrollCollapseComposer && !isComposerScrollCollapsed,
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets scroll collapse when it is no longer eligible
   useEffect(() => {
     if (!canScrollCollapseComposer) setIsComposerScrollCollapsed(false);
@@ -3374,12 +3374,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (
         recordComposerScrollGestureEvent(composerScrollGestureRef.current, {
           deltaPx,
-          collapseEligible: targetsTimeline && composerScrollCollapseEligibleRef.current,
+          collapseEligible: targetsTimeline && isComposerScrollCollapseEligible(),
           canScrollInGestureDirection,
           scrollsTowardLogicalEnd: event.deltaY > 0 && props.isTimelineAtLogicalEnd(),
         })
       ) {
-        composerScrollCollapseEligibleRef.current = false;
         setIsComposerScrollCollapsed(true);
       }
     };

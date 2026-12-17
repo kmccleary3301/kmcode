@@ -236,6 +236,15 @@ export function AppearanceCustomizationManager() {
       command.generation ??
       allocateAppearanceGeneration(command.type === "preference" ? command.preference : undefined);
     setError(null);
+    const applied = await runAppearanceCommand(command, generation);
+    finishAppearanceIntent(generation);
+    return applied;
+  };
+  // Never throws: failures land in `error`, so `execute` can always finish the intent.
+  const runAppearanceCommand = async (
+    command: AppearanceCommand,
+    generation: number,
+  ): Promise<boolean> => {
     try {
       if (
         snapshot?.safeMode === true &&
@@ -277,8 +286,6 @@ export function AppearanceCustomizationManager() {
       skipNextRuntimeUpdateRef.current = false;
       setError(cause instanceof Error ? cause.message : String(cause));
       return false;
-    } finally {
-      finishAppearanceIntent(generation);
     }
   };
   const disableAll = async () => {

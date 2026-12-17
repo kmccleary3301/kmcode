@@ -1,6 +1,6 @@
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
-import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
+import { CopyIcon, type LucideIcon } from "lucide-react";
 import { Check, Copy } from "lucide";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";

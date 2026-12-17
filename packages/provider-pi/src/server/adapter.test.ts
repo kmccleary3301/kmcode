@@ -327,6 +327,23 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "settles an OMP terminal agent_end without agent_settled",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      yield* fake.emitAll(pi.assistantEnd("Restart recovery is complete"), {
+        type: "agent_end",
+        messages: [],
+        willRetry: false,
+        isTerminal: true,
+      });
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.equal(harness.assistantText(turn), "Restart recovery is complete");
+    }),
+  );
+
+  piTest(
     "replaces keyed extension statuses while idle without producing conversation items",
     Effect.gen(function* () {
       const { fake, harness } = yield* openPiSession();

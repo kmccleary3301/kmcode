@@ -3443,6 +3443,30 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             yield* emitExtensionError(event);
             return;
           }
+          case "agent_end": {
+            if (
+              driver !== "omp" ||
+              turn === null ||
+              event["willRetry"] === true ||
+              (event["isTerminal"] !== true && event["awaitingAsyncWork"] !== true)
+            ) {
+              return;
+            }
+            if (turn.interrupted) {
+              if (state === null) return;
+              const liveState = yield* request({ type: "get_state" }, 2_000).pipe(
+                Effect.orElseSucceed(() => undefined),
+              );
+              adoptLiveSessionFile(state, liveState);
+              yield* reconcileOmpSubagents(liveState);
+              yield* finalizeTurn(state);
+              return;
+            }
+            turn.settleWhenIdle = true;
+            turn.settleProbeGeneration += 1;
+            yield* scheduleSettleProbe(turn, true);
+            return;
+          }
           case "agent_settled": {
             if (turn?.interrupted === true) {
               if (state === null) return;

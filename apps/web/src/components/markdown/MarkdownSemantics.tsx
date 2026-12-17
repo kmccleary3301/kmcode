@@ -147,13 +147,22 @@ export function orderedListPresentationProps(metadata: NodeViewMetadata): Presen
 }
 
 export function MarkdownListItemPresentation({ children, metadata }: NodeViewProps) {
+  const { text, userMessage } = useChatMarkdownRendererState();
+  const listMarker =
+    userMessage && metadata.sourceRange
+      ? /^[ \t]*(\d{1,9}[.)])(?=[ \t])/.exec(
+          text.slice(metadata.sourceRange.from, metadata.sourceRange.to),
+        )?.[1]
+      : undefined;
   const child = Children.only(children);
   type ListItemCloneProps = HTMLAttributes<HTMLLIElement> & {
     readonly "data-task-marker-offset": number | undefined;
+    readonly "data-counter-text"?: string | undefined;
   };
   const item = isValidElement<ListItemCloneProps>(child)
     ? cloneElement(child, {
         "data-task-marker-offset": metadata.taskMarkerOffset,
+        ...(listMarker === undefined ? {} : { "data-counter-text": listMarker }),
       })
     : child;
   return <MarkdownSkillScopeContext.Provider value>{item}</MarkdownSkillScopeContext.Provider>;

@@ -11,6 +11,7 @@ import {
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath } from "@t3tools/shared/filePreview";
+import { isWindowsAbsolutePath } from "@t3tools/shared/path";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
 import {
   normalizeMarkdownLinkDestination,
@@ -53,7 +54,6 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   "h-auto w-auto object-contain",
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
 );
-
 
 /**
  * `maxHeightRem` folds a height cap into the width bound: `max-height` alone
@@ -635,7 +635,11 @@ export function MarkdownImage({
     );
   }
   if (imageSource._tag === "WorkspaceFile" && kind === "image" && hostImageUrl !== null) {
-    const hostSrc = hostImageUrl(imageSource.path);
+    const hostSrc = hostImageUrl(
+      isWindowsAbsolutePath(imageSource.path)
+        ? imageSource.path.replaceAll("\\", "/")
+        : imageSource.path,
+    );
     return (
       <ChatMarkdownImage
         key={hostSrc}

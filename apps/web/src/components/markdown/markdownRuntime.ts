@@ -306,9 +306,11 @@ export function useKmMarkdownRenderConfig(
         .map((name) =>
           name === "className"
             ? "class"
-            : /^(?:data|aria)[A-Z]/u.test(name)
-              ? name.replace(/[A-Z]/gu, (letter: string) => `-${letter.toLowerCase()}`)
-              : name,
+            : name === "srcSet"
+              ? "srcset"
+              : /^(?:data|aria)[A-Z]/u.test(name)
+                ? name.replace(/[A-Z]/gu, (letter: string) => `-${letter.toLowerCase()}`)
+                : name,
         ),
     ]),
   );
@@ -327,6 +329,7 @@ export function useKmMarkdownRenderConfig(
     ],
     a: [...(attributes.a ?? []), "data-pull-request-autolink"],
     img: [...(attributes.img ?? []), "data-local-src", "data-markdown-title", "data-standalone"],
+    source: [...(attributes.source ?? []), "media", "type"],
   };
   const html: HtmlOptions = {
     mode: parseRawHtml ? "sanitize" : "literal",

@@ -235,7 +235,6 @@ async function renderMarkdown(ui: ReactElement) {
   };
 }
 
-
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
     "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
@@ -280,7 +279,6 @@ it("reads from a clicked block or a selected point only while that reply is read
   await reading;
 });
 
-
 it("highlights inline-code path words when spoken", async () => {
   const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
   await using _screen = await renderMarkdown(
@@ -307,8 +305,6 @@ it("highlights inline-code path words when spoken", async () => {
   readAloudController.stop();
   await reading;
 });
-
-
 
 function setup() {
   appearance.value = "light";
@@ -788,9 +784,11 @@ describe("ChatMarkdown copy", () => {
       "[^my-note]: Other note.",
     ].join("\n");
     await using screen = await renderText(source);
-    const footnotes = screen.container.querySelector("section[data-footnotes]")!;
+    const footnotes = screen.container.querySelector(".footnotes")!;
     await vi.waitFor(() =>
-      expect(footnotes.querySelector("pre:not([aria-hidden])")?.textContent).toContain("sample()"),
+      expect(screen.container.querySelector("pre:not([aria-hidden])")?.textContent).toContain(
+        "sample()",
+      ),
     );
     const range = document.createRange();
     range.selectNodeContents(screen.container);
@@ -882,7 +880,7 @@ describe("ChatMarkdown copy", () => {
       // Chat tables and highlighted code render inside wrappers, not as a bare table or pre.
       await using screen = await renderText(source);
       expect(
-        screen.container.querySelector(".chat-markdown-table-container table, [data-language]"),
+        screen.container.querySelector(".chat-markdown-table-container table, pre"),
       ).not.toBeNull();
       const range = document.createRange();
       range.selectNodeContents(screen.container);
@@ -928,12 +926,10 @@ describe("ChatMarkdown copy", () => {
       </div>,
     );
     const root = screen.container;
-    const ref = 'a[data-footnote-ref][href="#user-content-fn-2"]';
+    const ref = 'sup.footnote-ref > a[href="#fn:2"]';
     await vi.waitFor(() => expect(root.querySelector(ref)?.textContent).toBe("2"));
     const anchor = root.querySelector(ref)!;
-    const note = root.querySelector(
-      'section[data-footnotes] li[id="user-content-user-content-fn-2"]',
-    )!;
+    const note = root.querySelector('section.footnotes li[id="fn:2"]')!;
     expect(copiedMarkdown(anchor.closest("p")!.parentElement!)).toBe("Again[^2].");
 
     const range = document.createRange();

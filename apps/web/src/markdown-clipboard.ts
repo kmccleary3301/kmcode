@@ -22,7 +22,7 @@ const ALERT_ATTRIBUTE = "data-markdown-alert";
 const ALERT_LABEL = "data-markdown-alert-label";
 const LIST_ITEM_CHECKBOX = ':scope > input[type="checkbox"], :scope > p > input[type="checkbox"]';
 const footnoteLabel = (target: string | null | undefined) =>
-  /^#?(?:user-content-)*fn-(.+)$/.exec(target ?? "")?.[1];
+  /^#?(?:user-content-)*fn(?:-|:)(.+)$/.exec(target ?? "")?.[1];
 
 export interface MarkdownClipboardPayload {
   text: string;
@@ -191,7 +191,11 @@ function numberedListItems(list: Element): { item: Element; number: number }[] {
   return [...list.children]
     .filter((child) => child.tagName === "LI")
     .map((item) => {
-      const value = Number.parseInt(item.getAttribute("value") ?? "", 10);
+      const marker = /^(\d+)\.$/.exec(item.getAttribute("data-counter-text") ?? "")?.[1];
+      const value =
+        marker === undefined
+          ? Number.parseInt(item.getAttribute("value") ?? "", 10)
+          : Number(marker);
       if (!Number.isNaN(value)) next = value;
       return { item, number: next++ };
     });
@@ -434,12 +438,19 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
 }
 
 function serializeAnchor(anchor: Element, inTableCell: boolean): string {
-  if (anchor.hasAttribute("data-footnote-backref")) return "";
+  if (anchor.hasAttribute("data-footnote-backref") || anchor.classList.contains("footnote-backref"))
+    return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
   const content = serializeChildren(anchor, inTableCell);
   const href = anchor.getAttribute("href") ?? "";
-  if (anchor.hasAttribute("data-footnote-ref")) return `[^${footnoteLabel(href) ?? content}]`;
+  if (
+    anchor.hasAttribute("data-footnote-ref") ||
+    anchor.classList.contains("footnote-ref") ||
+    anchor.parentElement?.classList.contains("footnote-ref") ||
+    href.startsWith("#fn:")
+  )
+    return `[^${footnoteLabel(href) ?? anchor.getAttribute("data-label") ?? content}]`;
   // A fragment jumps to a heading in the same message, so it stays meaningful when pasted.
   const fragment = href.startsWith("#");
   if (!fragment && !/^(?:https?:\/\/|mailto:)/i.test(href)) return content;
@@ -606,7 +617,7 @@ function serializeNode(node: Node, inTableCell = false): string {
     case "DIV":
     case "SECTION":
     case "ARTICLE": {
-      if (element.hasAttribute("data-footnotes")) {
+      if (element.hasAttribute("data-footnotes") || element.classList.contains("footnotes")) {
         return [...element.querySelectorAll(":scope > ol > li")]
           .map((item, index) => {
             const label = footnoteLabel(item.getAttribute("id")) ?? index + 1;

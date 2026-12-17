@@ -202,6 +202,7 @@ export interface ChatMarkdownComponentState {
       }
     | null
     | undefined;
+  readonly userMessage: boolean;
   readonly skills: ReadonlyArray<ServerProviderSkill>;
   readonly text: string;
   readonly threadRef: ScopedThreadRef | undefined;
@@ -299,6 +300,7 @@ export function reportMarkdownActionFailure(
 }
 export function useChatMarkdownState({
   text,
+  extensions,
   cwd,
   threadRef,
   pullRequestPanelRef,
@@ -786,6 +788,7 @@ export function useChatMarkdownState({
     serverConfig,
     skills,
     text,
+    userMessage: extensions?.userMessage === true,
     threadRef,
     updateThreadPullRequestLink,
   };

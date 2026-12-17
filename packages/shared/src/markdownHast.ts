@@ -235,6 +235,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "dataMarkdownTitle",
       "dataStandalone",
     ],
+    source: [...(defaultSchema.attributes?.source ?? []), "srcSet", "media", "type"],
   },
   protocols: {
     ...defaultSchema.protocols,
@@ -251,6 +252,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
     src: IMAGE_SRC_PROTOCOLS,
     dataDarkSrc: IMAGE_SRC_PROTOCOLS,
     dataLightSrc: IMAGE_SRC_PROTOCOLS,
+    srcSet: IMAGE_SRC_PROTOCOLS,
   },
 } satisfies Schema;
 

@@ -43,7 +43,6 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
 
 // A literal character reference would be decoded once the copy is pasted back.
 const CHARACTER_REFERENCE = /&(?=#?[A-Za-z0-9]+;)/g;
-
 export function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
   const escapedAlt = alt
     .replaceAll("\\", "\\\\")
@@ -84,7 +83,10 @@ export function markdownDestination(src: string): string {
     ? // `\>` inside `<...>` keeps the closer open, so angle brackets become character references.
       referenced.replaceAll("<", "&#60;").replaceAll(">", "&#62;")
     : referenced.replaceAll("\\", "\\\\").replaceAll("<", "\\<").replaceAll(">", "\\>");
-  const destination = escaped.replaceAll("\n", "%0A").replaceAll("\r", "%0D");
+  const destination = escaped
+    .replaceAll(" ", "%20")
+    .replaceAll("\n", "%0A")
+    .replaceAll("\r", "%0D");
   // A drive path ending in `\` would escape the closer; `&#92;` restores the same character.
   const closed =
     windowsPath && destination.endsWith("\\") ? `${destination.slice(0, -1)}&#92;` : destination;

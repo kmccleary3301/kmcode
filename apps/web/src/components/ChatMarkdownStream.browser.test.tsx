@@ -1,5 +1,10 @@
 import { RegistryContext } from "@effect/atom-react";
-import { AuthStandardClientScopes, EnvironmentId, type AuthSessionState } from "@t3tools/contracts";
+import {
+  AuthStandardClientScopes,
+  EnvironmentId,
+  ThreadId,
+  type AuthSessionState,
+} from "@t3tools/contracts";
 import {
   AVAILABLE_CONNECTION_STATE,
   PrimaryConnectionTarget,
@@ -18,6 +23,12 @@ import { environmentSession } from "../state/session";
 
 import ChatMarkdownRenderer from "./ChatMarkdownStream";
 import ChatMarkdownCompatibility from "./ChatMarkdown";
+import {
+  applyReportTheme,
+  expectFlywheelReport,
+  flywheelReport,
+  reportCases,
+} from "./ChatMarkdown.test-fixture";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import {
   hasMarkdownFilePrimaryAction,
@@ -125,6 +136,36 @@ async function renderChatMarkdownDocument(element: ReactNode, expectedText?: str
     "text/html",
   );
 }
+
+it.each(reportCases)(
+  "renders the full flywheel report in $mode mode (streaming=$isStreaming)",
+  async ({ mode, isStreaming }) => {
+    using cleanup = new DisposableStack();
+    await applyReportTheme(mode, cleanup);
+    const report = (text: string, streaming: boolean) => (
+      <ChatMarkdownRenderer
+        cwd="/Users/kylemccleary/projects/rl-env-synth"
+        threadRef={{ environmentId: markdownEnvironmentId, threadId: ThreadId.make("report") }}
+        text={text}
+        isStreaming={streaming}
+        lineBreaks
+      />
+    );
+    const split = flywheelReport.indexOf("$50.90") + 2;
+    await using screen = await renderChatMarkdown(
+      report(isStreaming ? flywheelReport.slice(0, split) : flywheelReport, isStreaming),
+    );
+    if (isStreaming) {
+      await waitForMarkdown(screen.container, "Phase 2 Modal Flywheel Campaign");
+      await screen.rerender(report(flywheelReport, true));
+    }
+    await vi.waitFor(() => expectFlywheelReport(screen.container));
+    if (isStreaming) {
+      await screen.rerender(report(flywheelReport, false));
+      await vi.waitFor(() => expectFlywheelReport(screen.container));
+    }
+  },
+);
 
 describe("ChatMarkdown compatibility entry point", () => {
   it("renders through KM StreamMDX", async () => {

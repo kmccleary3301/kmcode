@@ -1,4 +1,10 @@
-import type { HtmlNodeViewProps, InlineNodeViewProps, NodePresentations } from "@stream-mdx/react";
+import { defaultUrlTransform } from "@stream-mdx/core";
+import type {
+  HtmlNodeViewProps,
+  InlineNodeViewProps,
+  NodePresentations,
+  NodeViewProps,
+} from "@stream-mdx/react";
 import {
   inlineNodesToPlainText,
   MarkdownAnchor,
@@ -9,7 +15,9 @@ import { MarkdownCodeBlockPresentation, MarkdownInlineCodePresentation } from ".
 import { MarkdownDetailsPresentation } from "./MarkdownDetails";
 import { MarkdownMathPresentation } from "./MarkdownMath";
 import { MarkdownImage, MarkdownLinkContext } from "./MarkdownMedia";
-import { Children, createContext, isValidElement, use } from "react";
+import { Children, createContext, isValidElement, use, type ComponentType } from "react";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { createMarkdownRenderer } from "../chat/markdownRenderer";
 import { ModelMentionChip } from "../chat/ModelMentionChip";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import {
@@ -180,19 +188,64 @@ function MarkdownHtmlImagePresentation({ properties, context }: HtmlNodeViewProp
   );
 }
 
+// A failed presentation must not replace the other blocks or invoke the same failing widget again.
+const recoveryRenderer = createMarkdownRenderer({
+  markdown: {
+    math: false,
+    breaks: false,
+    escapeHtml: true,
+    insights: false,
+    extensions: { inert: true },
+  },
+  components: {},
+  urlTransform: (url) => defaultUrlTransform(url) ?? "",
+});
+
+type BlockSource = Pick<NodeViewProps, "metadata" | "actions">;
+
+function RecoveredBlock({ metadata, actions }: BlockSource) {
+  const { text } = useChatMarkdownRendererState();
+  const range = metadata.sourceRange;
+  const source = range ? text.slice(range.from, range.to) : actions.readSource();
+  const block = recoveryRenderer.parse(source, range?.from);
+  return <div data-markdown-recovered-block="">{recoveryRenderer.element(block)}</div>;
+}
+
+function BlockBoundary({ metadata, actions, children }: NodeViewProps) {
+  return (
+    <RenderErrorBoundary
+      resetKeys={[metadata.id, actions]}
+      fallback={<RecoveredBlock metadata={metadata} actions={actions} />}
+    >
+      {children}
+    </RenderErrorBoundary>
+  );
+}
+
+function isolateBlock<Props extends NodeViewProps>(Presentation: ComponentType<Props>) {
+  return function IsolatedBlock(props: Props) {
+    return (
+      <BlockBoundary metadata={props.metadata} actions={props.actions}>
+        <Presentation {...props} />
+      </BlockBoundary>
+    );
+  };
+}
+
 export const CHAT_MARKDOWN_PRESENTATIONS: NodePresentations = {
-  heading: { wrapper: MarkdownHeadingPresentation },
-  paragraph: { wrapper: MarkdownParagraphPresentation },
-  list: { props: orderedListPresentationProps },
+  heading: { wrapper: isolateBlock(MarkdownHeadingPresentation) },
+  paragraph: { wrapper: isolateBlock(MarkdownParagraphPresentation) },
+  list: { props: orderedListPresentationProps, wrapper: BlockBoundary },
+  html: { wrapper: BlockBoundary },
   "list-item": { wrapper: MarkdownListItemPresentation },
   "list-item-ordered": { wrapper: MarkdownListItemPresentation },
   "list-item-unordered": { wrapper: MarkdownListItemPresentation },
   "task-checkbox": { view: MarkdownTaskCheckboxPresentation },
-  blockquote: { wrapper: MarkdownBlockquotePresentation },
-  callout: { wrapper: MarkdownBlockquotePresentation },
-  code: { wrapper: MarkdownCodeBlockPresentation },
-  table: { wrapper: MarkdownTablePresentation },
-  "html:table": { wrapper: MarkdownTablePresentation },
+  blockquote: { wrapper: isolateBlock(MarkdownBlockquotePresentation) },
+  callout: { wrapper: isolateBlock(MarkdownBlockquotePresentation) },
+  code: { wrapper: isolateBlock(MarkdownCodeBlockPresentation) },
+  table: { wrapper: isolateBlock(MarkdownTablePresentation) },
+  "html:table": { wrapper: isolateBlock(MarkdownTablePresentation) },
   "inline:link": { view: MarkdownInlineLinkPresentation },
   "html:a": { view: MarkdownHtmlAnchorPresentation },
   "inline:code": { view: MarkdownInlineCodePresentation },
@@ -206,5 +259,5 @@ export const CHAT_MARKDOWN_PRESENTATIONS: NodePresentations = {
   "extension:skill": { view: MarkdownSkillPresentation },
   "extension:pr-reference": { view: MarkdownPrReferencePresentation },
   "extension:file-citation": { view: MarkdownFileCitationPresentation },
-  "block-extension:artifact-template": { view: MarkdownArtifactTemplatePresentation },
+  "block-extension:artifact-template": { view: isolateBlock(MarkdownArtifactTemplatePresentation) },
 };

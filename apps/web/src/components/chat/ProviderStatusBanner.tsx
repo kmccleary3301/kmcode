@@ -25,7 +25,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 function getIncompatibleVersion(status: ServerProvider) {
   const compatibility = status.compatibilityAdvisory;
-  if (status.status === "error" && status.auth.status === "unauthenticated") return null;
   return compatibility?.status === "broken" ||
     (status.status === "ready" && compatibility?.status === "unsupported")
     ? compatibility
@@ -123,11 +122,7 @@ export function getProviderStatusMessage(
   status: ServerProvider,
   resolve: MessageResolver = m,
 ): string {
-  if (
-    status.auth.status !== "unauthenticated" &&
-    status.compatibilityAdvisory?.status === "broken" &&
-    status.compatibilityAdvisory.message
-  ) {
+  if (status.compatibilityAdvisory?.status === "broken" && status.compatibilityAdvisory.message) {
     return status.compatibilityAdvisory.message;
   }
   if (status.message) return status.message;
@@ -252,7 +247,7 @@ export const ProviderStatusBanner = memo(function ProviderStatusBanner({
       </div>
     );
   }
-  const isUnauthenticated = status.status === "error" && status.auth.status === "unauthenticated";
+  const isUnauthenticated = status.auth.status === "unauthenticated";
   const incompatible = getIncompatibleVersion(status);
   const title = isUnauthenticated
     ? gt`${{ provider: providerName }} is unauthenticated`

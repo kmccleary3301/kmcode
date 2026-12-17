@@ -4,6 +4,7 @@ import {
   dismissProviderStatusBannerForSession,
   getProviderStatusBannerKey,
   getProviderStatusDismissalKey,
+  getProviderStatusMessage,
   isProviderStatusBannerDismissedForSession,
   shouldShowProviderStatusBanner,
   welcomeSetupFor,
@@ -57,6 +58,28 @@ describe("compatibility banners", () => {
         compatibilityAdvisory: { ...provider.compatibilityAdvisory!, status: "graceful" },
       }),
     ).toBeNull();
+  });
+
+  it("keeps broken-version guidance visible for an unauthenticated provider", () => {
+    const advisoryMessage = "This provider version is broken.";
+    const signedOutBroken: ServerProvider = {
+      ...provider,
+      status: "error",
+      auth: { status: "unauthenticated" },
+      compatibilityAdvisory: {
+        status: "broken",
+        message: advisoryMessage,
+        recommendedVersion: "2.0.0",
+        recommendedRange: null,
+      },
+    };
+
+    expect(getProviderStatusBannerKey(signedOutBroken)).toBe(
+      [signedOutBroken.instanceId, "broken", signedOutBroken.version ?? "", advisoryMessage].join(
+        "\u0000",
+      ),
+    );
+    expect(getProviderStatusMessage(signedOutBroken)).toBe(advisoryMessage);
   });
 });
 

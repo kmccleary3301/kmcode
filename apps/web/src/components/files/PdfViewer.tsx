@@ -11,10 +11,17 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { PasswordResponses, TextLayer, type PDFDocumentProxy } from "pdfjs-dist";
+import { PasswordResponses, type PDFDocumentProxy } from "pdfjs-dist";
 import { msg, useGT, plural, part } from "gt-react";
 import { m } from "~/i18n/messages";
-import { ChevronDownIcon, ChevronUpIcon, MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  MinusIcon,
+  PanelLeftIcon,
+  PlusIcon,
+  XIcon,
+} from "lucide-react";
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "~/components/ui/input-group";
 import { cn } from "~/lib/utils";
@@ -34,7 +41,6 @@ import { openPdf } from "./pdfDocument";
 import {
   currentPdfPage,
   pdfFindIncludes,
-  pdfFindMatchRuns,
   pdfPageOffsets,
   pdfPageScrollTop,
   pdfPageText,
@@ -47,6 +53,8 @@ import {
   visiblePdfPages,
 } from "./pdfLayout";
 import "./pdfViewer.css";
+import { PdfNavigationRail } from "./PdfNavigationRail";
+import { PdfPageView } from "./PdfPageView";
 
 const MAX_PAGES = 2000;
 const MAX_FIND_TEXT = 4 * 1024 * 1024;
@@ -56,19 +64,26 @@ type PdfPosition = PdfViewState & { width: number; ratios: readonly number[] };
 // Thread switches unmount the preview; retain only the most recent documents.
 const positions = new Map<string, PdfPosition>();
 
-type PdfLink = { box: readonly [number, number, number, number] } & (
-  | { url: string }
-  | { page: number }
-);
+function isPdfPageReference(
+  value: unknown,
+): value is Parameters<PDFDocumentProxy["getPageIndex"]>[0] {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "num" in value &&
+    typeof value.num === "number" &&
+    "gen" in value &&
+    typeof value.gen === "number"
+  );
+}
 
-// Resolves a link annotation's destination, named or explicit, to a page index.
 async function pdfLinkPage(pdf: PDFDocumentProxy, dest: unknown): Promise<number | null> {
-  const explicit: unknown = typeof dest === "string" ? await pdf.getDestination(dest) : dest;
-  if (!Array.isArray(explicit)) return null;
-  const [ref] = explicit as unknown[];
-  if (Number.isInteger(ref)) return ref as number;
-  if (typeof ref !== "object" || ref === null) return null;
-  return pdf.getPageIndex(ref as Parameters<PDFDocumentProxy["getPageIndex"]>[0]);
+  const destination: unknown = typeof dest === "string" ? await pdf.getDestination(dest) : dest;
+  if (!Array.isArray(destination)) return null;
+  const ref: unknown = destination[0];
+  if (typeof ref === "number" && Number.isInteger(ref)) return ref;
+  if (!isPdfPageReference(ref)) return null;
+  return pdf.getPageIndex(ref);
 }
 
 export type PdfViewState = {
@@ -77,190 +92,6 @@ export type PdfViewState = {
   zoom: number | null;
   left: number;
 };
-
-function PdfPage(props: {
-  document: PDFDocumentProxy;
-  index: number;
-  width: number;
-  query: string;
-  onSize: (index: number, ratio: number) => void;
-  onError: (error: string) => void;
-  onPageLink: (index: number) => void;
-  onOpenLink: ((url: string, event: MouseEvent) => void) | undefined;
-}) {
-  const gt = useGT();
-  const [links, setLinks] = useState<readonly PdfLink[]>([]);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const text = useRef<HTMLDivElement>(null);
-  const painted = useRef<PDFDocumentProxy>(null);
-  const { document: pdf, index, width, onSize, onError } = props;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Render the PDF page canvas and text layer, cancelling tasks and releasing pdf.js page resources on cleanup.
-  useEffect(() => {
-    let cancelled = false;
-    let paint: ReturnType<Awaited<ReturnType<PDFDocumentProxy["getPage"]>>["render"]> | undefined;
-    let layer: TextLayer | undefined;
-    let loadedPage: Awaited<ReturnType<PDFDocumentProxy["getPage"]>> | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    void (async () => {
-      // A drag changes the width every frame. CSS scales the painted page until the width settles.
-      if (painted.current === pdf)
-        await new Promise((resolve) => (timer = setTimeout(resolve, 150)));
-      const page = await pdf.getPage(index + 1);
-      loadedPage = page;
-      if (cancelled || !canvas.current || !text.current) {
-        page.cleanup();
-        return;
-      }
-      const natural = page.getViewport({ scale: 1 });
-      onSize(index, natural.height / natural.width);
-      const viewport = page.getViewport({ scale: width / natural.width });
-      const ratio = Math.min(
-        2,
-        window.devicePixelRatio || 1,
-        Math.sqrt((8 * 1024 * 1024) / (viewport.width * viewport.height)),
-      );
-      // Resizing a canvas blanks it, so the page paints off screen and replaces the old one whole.
-      const buffer = document.createElement("canvas");
-      buffer.width = Math.ceil(viewport.width * ratio);
-      buffer.height = Math.ceil(viewport.height * ratio);
-      paint = page.render({
-        canvas: buffer,
-        viewport,
-        transform: [ratio, 0, 0, ratio, 0, 0],
-        background: "white",
-      });
-      text.current.replaceChildren();
-      text.current.style.setProperty("--total-scale-factor", String(viewport.scale));
-      layer = new TextLayer({
-        container: text.current,
-        viewport,
-        textContentSource: page.streamTextContent(),
-      });
-      const shown = paint.promise.then(() => {
-        if (cancelled || !canvas.current) return;
-        canvas.current.width = buffer.width;
-        canvas.current.height = buffer.height;
-        canvas.current.getContext("2d", { alpha: false })?.drawImage(buffer, 0, 0);
-        buffer.width = 0;
-        painted.current = pdf;
-      });
-      const linked = page.getAnnotations({ intent: "display" }).then(async (annotations) => {
-        const found: PdfLink[] = [];
-        for (const annotation of annotations) {
-          if (annotation.subtype !== "Link") continue;
-          const [x1, y1] = viewport.convertToViewportPoint(annotation.rect[0], annotation.rect[1]);
-          const [x2, y2] = viewport.convertToViewportPoint(annotation.rect[2], annotation.rect[3]);
-          const box = [
-            Math.min(x1, x2) / viewport.width,
-            Math.min(y1, y2) / viewport.height,
-            Math.abs(x2 - x1) / viewport.width,
-            Math.abs(y2 - y1) / viewport.height,
-          ] as const;
-          if (typeof annotation.url === "string" && /^https?:\/\//i.test(annotation.url)) {
-            found.push({ box, url: annotation.url });
-            continue;
-          }
-          const target = await pdfLinkPage(pdf, annotation.dest).catch(() => null);
-          if (target !== null && target >= 0 && target < pdf.numPages)
-            found.push({ box, page: target });
-        }
-        if (!cancelled) setLinks(found);
-      });
-      // A page whose annotations cannot be read still renders, without links.
-      const linkedOrNone = linked.catch(() => undefined);
-      await Promise.all([shown, layer.render(), linkedOrNone]);
-    })().catch((cause: unknown) => {
-      if (!cancelled)
-        onError(thrownErrorMessage(cause, m) ?? m(msg("This PDF page could not render.")));
-    });
-    return () => {
-      cancelled = true;
-      clearTimeout(timer);
-      paint?.cancel();
-      layer?.cancel();
-      // Release operator lists when virtual pages leave the viewport.
-      void Promise.allSettled([paint?.promise]).then(() => loadedPage?.cleanup());
-    };
-  }, [pdf, index, width, onSize, onError]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Highlight pdf.js-owned text nodes and observe asynchronous text layer mutations for the current search query.
-  useEffect(() => {
-    const node = text.current;
-    if (!node) return;
-    if (!props.query.trim()) {
-      for (const hit of node.querySelectorAll(".pdf-find-match"))
-        hit.classList.remove("pdf-find-match");
-      return;
-    }
-    const mark = () => {
-      const elements = Array.from(node.querySelectorAll('span[role="presentation"], br'));
-      const hits = pdfFindMatchRuns(
-        elements.map((element) => (element.tagName === "BR" ? "\n" : (element.textContent ?? ""))),
-        props.query,
-      );
-      elements.forEach((element, index) => element.classList.toggle("pdf-find-match", hits[index]));
-    };
-    mark();
-    const observer = new MutationObserver(mark);
-    observer.observe(node, { childList: true, subtree: true });
-    return () => observer.disconnect();
-  }, [props.query]);
-  return (
-    <>
-      <canvas
-        ref={canvas}
-        aria-label={gt`Page ${{ number: String(index + 1) }}`}
-        className="block h-full w-full"
-      />
-      <div ref={text} data-pdf-text-layer />
-      {links.length ? (
-        <div className="pointer-events-none absolute inset-0">
-          {links.map((link) => {
-            const [left, top, width, height] = link.box;
-            const key = `${link.box.join()}:${"url" in link ? link.url : link.page}`;
-            const style = {
-              left: `${left * 100}%`,
-              top: `${top * 100}%`,
-              width: `${width * 100}%`,
-              height: `${height * 100}%`,
-            };
-            return "url" in link ? (
-              <a
-                key={key}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label={link.url}
-                className="pointer-events-auto absolute"
-                style={style}
-                onClick={(event) => {
-                  if (!props.onOpenLink) return;
-                  event.preventDefault();
-                  props.onOpenLink(link.url, event);
-                }}
-              />
-            ) : (
-              <a
-                key={key}
-                href={`#page=${link.page + 1}`}
-                aria-label={gt`Page ${{ number: String(link.page + 1) }}`}
-                className="pointer-events-auto absolute"
-                style={style}
-                onClick={(event) => {
-                  event.preventDefault();
-                  props.onPageLink(link.page);
-                }}
-                onAuxClick={(event) => {
-                  // Middle-clicking an <a> skips onClick and would open #page=N in a new app tab.
-                  if (event.button === 1) event.preventDefault();
-                }}
-              />
-            );
-          })}
-        </div>
-      ) : null}
-    </>
-  );
-}
 
 export default function PdfViewer(props: {
   src: string;
@@ -281,6 +112,7 @@ export default function PdfViewer(props: {
     () => savedPosition ?? props.initialView ?? { page: 0, offset: 0, zoom: null, left: 0 },
   );
   const [pdf, setPdf] = useState<PDFDocumentProxy | null>(null);
+  const resolvePageLink = (dest: unknown) => (pdf ? pdfLinkPage(pdf, dest) : Promise.resolve(null));
   const [error, setError] = useState<string | null>(null);
   const [downloadTooLarge, setDownloadTooLarge] = useState<PreviewFailure | null>(null);
   const [loadAnyway, setLoadAnyway] = useState(false);
@@ -302,6 +134,7 @@ export default function PdfViewer(props: {
   const [pageWidth, setPageWidth] = useState(612);
   const [viewport, setViewport] = useState({ width: 600, height: 800 });
   const [scrolled, setScrolled] = useState({ top: 0, width: 0, pdf });
+  const [railOpen, setRailOpen] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [matches, setMatches] = useState<number[]>([]);
@@ -707,6 +540,13 @@ export default function PdfViewer(props: {
     >
       {ready ? (
         <div className="flex min-h-10 shrink-0 flex-wrap items-center gap-y-1 border-b border-border/60 px-1 py-1 text-xs">
+          <FileSurfaceAction
+            label={railOpen ? gt`Hide pages and outline` : gt`Show pages and outline`}
+            pressed={railOpen}
+            onPress={() => setRailOpen(!railOpen)}
+          >
+            <PanelLeftIcon className="size-3.5" />
+          </FileSurfaceAction>
           <span className="mr-auto px-1 whitespace-nowrap tabular-nums" aria-live="polite">
             {gt`${plural(
               { count: pdf.numPages },
@@ -760,144 +600,164 @@ export default function PdfViewer(props: {
           {props.actions}
         </div>
       ) : null}
-      <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        {ready && findOpen ? (
-          <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
-            <InputGroup variant="popover" size="lg" role="search" aria-label={gt`Find in PDF`}>
-              <InputGroupInput
-                ref={find}
-                size="sm"
-                type="text"
-                role="searchbox"
-                aria-label={gt`Find in PDF`}
-                placeholder={gt`Find in PDF`}
-                spellCheck={false}
-                autoComplete="off"
-                value={query}
-                onChange={(event) => {
-                  setQuery(event.target.value);
-                  setMatches([]);
-                  setFindError(null);
-                }}
-                onKeyDown={(event) => {
-                  if (
-                    event.key !== "Enter" ||
-                    event.nativeEvent.isComposing ||
-                    event.keyCode === 229
-                  )
-                    return;
-                  event.preventDefault();
-                  event.stopPropagation();
-                  nextMatch();
-                }}
-              />
-              <InputGroupAddon align="inline-end" inset="pill">
-                {query && !findError ? (
-                  <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
-                    {finding
-                      ? gt`Searching…`
-                      : `${matches.length ? match + 1 : 0}/${matches.length}`}
-                  </span>
-                ) : null}
-                {query ? (
+      <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        {ready && pdf && railOpen ? (
+          <PdfNavigationRail
+            pdf={pdf}
+            currentPage={current + 1}
+            onSelectPage={(pageNumber) => showPage(pageNumber - 1)}
+            onNavigateDestination={(dest) => {
+              void resolvePageLink(dest)
+                .then((index) => {
+                  if (index !== null) showPage(index);
+                })
+                .catch(() => undefined);
+            }}
+          />
+        ) : null}
+        <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+          {ready && findOpen ? (
+            <div className="absolute top-2 right-3 z-10 w-[min(18rem,calc(100%-1.5rem))]">
+              <InputGroup variant="popover" size="lg" role="search" aria-label={gt`Find in PDF`}>
+                <InputGroupInput
+                  ref={find}
+                  size="sm"
+                  type="text"
+                  role="searchbox"
+                  aria-label={gt`Find in PDF`}
+                  placeholder={gt`Find in PDF`}
+                  spellCheck={false}
+                  autoComplete="off"
+                  value={query}
+                  onChange={(event) => {
+                    setQuery(event.target.value);
+                    setMatches([]);
+                    setFindError(null);
+                  }}
+                  onKeyDown={(event) => {
+                    if (
+                      event.key !== "Enter" ||
+                      event.nativeEvent.isComposing ||
+                      event.keyCode === 229
+                    )
+                      return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    nextMatch();
+                  }}
+                />
+                <InputGroupAddon align="inline-end" inset="pill">
+                  {query && !findError ? (
+                    <span role="status" className="pr-1 text-xs tabular-nums text-muted-foreground">
+                      {finding
+                        ? gt`Searching…`
+                        : `${matches.length ? match + 1 : 0}/${matches.length}`}
+                    </span>
+                  ) : null}
+                  {query ? (
+                    <Button
+                      size="icon-xs"
+                      variant="ghost"
+                      aria-label={gt`Next matching page`}
+                      disabled={!matches.length}
+                      onClick={nextMatch}
+                    >
+                      <ChevronDownIcon />
+                    </Button>
+                  ) : null}
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label={gt`Next matching page`}
-                    disabled={!matches.length}
-                    onClick={nextMatch}
+                    aria-label={gt`Close find`}
+                    onClick={closeFind}
                   >
-                    <ChevronDownIcon />
+                    <XIcon />
                   </Button>
-                ) : null}
-                <Button
-                  size="icon-xs"
-                  variant="ghost"
-                  aria-label={gt`Close find`}
-                  onClick={closeFind}
+                </InputGroupAddon>
+              </InputGroup>
+              {findError ? (
+                <p
+                  role="status"
+                  className="mt-1 rounded-md bg-popover p-2 text-xs text-destructive"
                 >
-                  <XIcon />
-                </Button>
-              </InputGroupAddon>
-            </InputGroup>
-            {findError ? (
-              <p role="status" className="mt-1 rounded-md bg-popover p-2 text-xs text-destructive">
-                {findError}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
-        <div
-          ref={scroll}
-          role="region"
-          aria-label={props.title}
-          tabIndex={0}
-          aria-keyshortcuts="Space Shift+Space"
-          data-workspace-focus-default
-          className={cn(
-            "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",
-            !ready && "flex flex-col",
-          )}
-          onScroll={(event) => {
-            setScrolled({ top: event.currentTarget.scrollTop, width, pdf });
-            saveView(event.currentTarget);
-          }}
-          onKeyDown={ready ? selectRenderedContentOnSelectAll : undefined}
-        >
-          {error ? (
-            <FileSurfaceFailure
-              message={error}
-              actions={showLoadAnyway ? undefined : props.actions}
-              onRetry={downloadTooLarge ? undefined : retry}
-              downloadSize={{ src, sizeBytes: downloadTooLarge?.sizeBytes }}
-              onLoadAnyway={showLoadAnyway ? loadLargePdf : undefined}
-            />
-          ) : incorrectPassword !== null ? (
-            <FilePasswordPrompt
-              incorrect={incorrectPassword}
-              onSubmit={(password) => {
-                setIncorrectPassword(null);
-                submitPassword.current?.(password);
-              }}
-            />
-          ) : !pdf ? (
-            <FileSurfaceLoading />
-          ) : (
-            <div
-              className="relative"
-              style={{
-                height: `max(${offsets.at(-1) ?? 0}px, calc(100% + ${(offsets.at(-2) ?? 16) - 16}px))`,
-                minWidth: width + 32,
-              }}
-            >
-              {visible.map(({ index, ratio }) => (
-                <div
-                  key={index}
-                  className="absolute bg-white shadow-sm"
-                  style={
-                    {
-                      top: offsets[index],
-                      left: Math.max(16, (viewport.width - width) / 2),
-                      width,
-                      height: width * ratio,
-                      "--total-scale-factor": 1,
-                    } as CSSProperties
-                  }
-                >
-                  <PdfPage
-                    document={pdf}
-                    index={index}
-                    width={width}
-                    query={query}
-                    onSize={onSize}
-                    onError={setError}
-                    onPageLink={showPage}
-                    onOpenLink={props.onOpenLink}
-                  />
-                </div>
-              ))}
+                  {findError}
+                </p>
+              ) : null}
             </div>
-          )}
+          ) : null}
+          <div
+            ref={scroll}
+            role="region"
+            aria-label={props.title}
+            tabIndex={0}
+            aria-keyshortcuts="Space Shift+Space"
+            data-workspace-focus-default
+            className={cn(
+              "relative min-h-0 min-w-0 w-full flex-1 overflow-auto scrollbar-gutter-stable bg-muted/40",
+              !ready && "flex flex-col",
+            )}
+            onScroll={(event) => {
+              setScrolled({ top: event.currentTarget.scrollTop, width, pdf });
+              saveView(event.currentTarget);
+            }}
+            onKeyDown={ready ? selectRenderedContentOnSelectAll : undefined}
+          >
+            {error ? (
+              <FileSurfaceFailure
+                message={error}
+                actions={showLoadAnyway ? undefined : props.actions}
+                onRetry={downloadTooLarge ? undefined : retry}
+                downloadSize={{ src, sizeBytes: downloadTooLarge?.sizeBytes }}
+                onLoadAnyway={showLoadAnyway ? loadLargePdf : undefined}
+              />
+            ) : incorrectPassword !== null ? (
+              <FilePasswordPrompt
+                incorrect={incorrectPassword}
+                onSubmit={(password) => {
+                  setIncorrectPassword(null);
+                  submitPassword.current?.(password);
+                }}
+              />
+            ) : !pdf ? (
+              <FileSurfaceLoading />
+            ) : (
+              <div
+                className="relative"
+                style={{
+                  height: `max(${offsets.at(-1) ?? 0}px, calc(100% + ${(offsets.at(-2) ?? 16) - 16}px))`,
+                  minWidth: width + 32,
+                }}
+              >
+                {visible.map(({ index, ratio }) => (
+                  <div
+                    key={index}
+                    className="absolute bg-white shadow-sm"
+                    style={
+                      {
+                        top: offsets[index],
+                        left: Math.max(16, (viewport.width - width) / 2),
+                        width,
+                        height: width * ratio,
+                        "--total-scale-factor": 1,
+                      } as CSSProperties
+                    }
+                  >
+                    <PdfPageView
+                      document={pdf}
+                      index={index}
+                      width={width}
+                      query={query}
+                      onSize={onSize}
+                      onError={setError}
+                      onPageLink={showPage}
+                      onResolvePageLink={resolvePageLink}
+                      onOpenLink={props.onOpenLink}
+                    />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </div>
       </div>
     </div>

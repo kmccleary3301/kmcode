@@ -690,6 +690,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   }
 
   const preferredToolCallVisibility = useClientSettings((settings) => settings.toolCallVisibility);
+  const savedToolDetail = useClientSettings((settings) => settings.toolDetail);
   const screenReaderAnnouncements = useClientSettings(
     (settings) => settings.screenReaderAnnouncements,
   );
@@ -697,10 +698,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const autoOpen: TimelineAutoOpen =
     transcriptStyle === "default"
       ? "upstream"
-      : transcriptStyle === "terminal"
-        ? "foreground"
-        : transcriptStyle === "minimal"
-          ? "none"
+      : transcriptStyle === "minimal" || savedToolDetail === "minimal"
+        ? "none"
+        : transcriptStyle === "terminal"
+          ? "foreground"
           : "live-excerpts";
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(() => ({

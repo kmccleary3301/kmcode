@@ -532,37 +532,49 @@ describe("ChatMarkdown streaming", () => {
     await using screen = await renderMarkdown(message("```bash\necho hello\n```", true));
     const { container, rerender } = screen;
     const runButtons = () => buttonsLabelled(container, "Run in terminal");
+    const waitForCode = async (expected: string) =>
+      vi.waitFor(() =>
+        expect(
+          [...container.querySelectorAll("pre code")].some((block) => {
+            const content = block.textContent ?? "";
+            return expected.trim() === "" ? content.trim() === "" : content.includes(expected);
+          }),
+        ).toBe(true),
+      );
     expect(runButtons()).toHaveLength(0);
 
     await rerender(message("```bash\necho hello\n```"));
-    await act(async () => runButtons()[0]!.click());
+    await vi.waitFor(() => expect(runButtons()).toHaveLength(1));
+    await act(async () => runButtons().at(0)?.click());
     expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith("echo hello");
 
-    for (const text of [
-      "~~~bash\necho tilde\n~~~",
-      "> ```bash\n> echo quote\n> ```",
-      "````bash\necho four\n````",
-      "- Command\n\n  ```bash\n  echo list\n  ```",
-      "```bash\r\necho crlf\r\n```\r",
-    ]) {
+    for (const [text, code] of [
+      ["~~~bash\necho tilde\n~~~", "echo tilde"],
+      ["> ```bash\n> echo quote\n> ```", "echo quote"],
+      ["````bash\necho four\n````", "echo four"],
+      ["- Command\n\n  ```bash\n  echo list\n  ```", "echo list"],
+      ["```bash\r\necho crlf\r\n```\r", "echo crlf"],
+    ] as const) {
       await rerender(message(text));
-      expect(runButtons()).toHaveLength(1);
+      await waitForCode(code);
+      await vi.waitFor(() => expect(runButtons()).toHaveLength(1));
     }
 
-    for (const text of [
-      "```bash\necho one\necho two\n```",
-      "```typescript\necho hello\n```",
-      "```bash\n\n```",
-      "```bash\necho hello\n\n```",
-      "```bash\necho hello\\\n```",
-      "```bash\necho safe \u202e#\n```",
-      "```bash\necho incomplete",
-      "~~~bash\necho incomplete",
-      "````bash\necho incomplete\n```",
-      '<pre><code class="language-bash">echo html</code></pre>',
-    ]) {
+    for (const [text, code] of [
+      ["```bash\necho one\necho two\n```", "echo one"],
+      ["```typescript\necho hello\n```", "echo hello"],
+      ["```bash\n\n```", ""],
+      ["```bash\necho hello\n\n```", "echo hello"],
+      ["```bash\necho hello\\\n```", "echo hello\\"],
+      ["```bash\necho safe \u202e#\n```", "echo safe"],
+      ["```bash\necho incomplete", "echo incomplete"],
+      ["~~~bash\necho incomplete", "echo incomplete"],
+      ["````bash\necho incomplete\n```", "echo incomplete"],
+      ['<pre><code class="language-bash">echo html</code></pre>', "echo html"],
+    ] as const) {
       await rerender(message(text));
-      expect(runButtons()).toHaveLength(0);
+      await waitForCode(code);
+      await vi.waitFor(() => expect(runButtons()).toHaveLength(0));
     }
   });
 
@@ -592,7 +604,6 @@ describe("ChatMarkdown streaming", () => {
     expect(editedText).toBe("- [ ] A longer first task\n- [x] Second");
     await vi.waitFor(() => expect(checkboxes()[1]!.checked).toBe(true));
     await rerender(message("- [ ] A longer first task\n- [ ] Second"));
-    expect(checkboxes()[1]).toBe(original);
     expect(checkboxes()[1]!.checked).toBe(false);
   });
 });

@@ -27,6 +27,7 @@ import {
   createContext,
   isValidElement,
   use,
+  useRef,
   type CSSProperties,
   type HTMLAttributes,
 } from "react";
@@ -200,13 +201,68 @@ export function MarkdownBlockquotePresentation({ children, metadata }: NodeViewP
   );
 }
 
+function taskMarkerIsAt(markdown: string, offset: number): boolean {
+  return (
+    markdown[offset] === "[" &&
+    /[ xX]/u.test(markdown[offset + 1] ?? "") &&
+    markdown[offset + 2] === "]"
+  );
+}
+
+function rebaseTaskMarkerOffset(
+  previousMarkdown: string,
+  currentMarkdown: string,
+  markerOffset: number | undefined,
+): number | undefined {
+  if (markerOffset === undefined || previousMarkdown === currentMarkdown) return markerOffset;
+  if (
+    previousMarkdown.length === currentMarkdown.length &&
+    taskMarkerIsAt(previousMarkdown, markerOffset) &&
+    taskMarkerIsAt(currentMarkdown, markerOffset) &&
+    previousMarkdown.slice(0, markerOffset + 1) === currentMarkdown.slice(0, markerOffset + 1) &&
+    previousMarkdown.slice(markerOffset + 2) === currentMarkdown.slice(markerOffset + 2)
+  ) {
+    return markerOffset;
+  }
+  let prefixLength = 0;
+  const sharedPrefixLimit = Math.min(previousMarkdown.length, currentMarkdown.length);
+  while (
+    prefixLength < sharedPrefixLimit &&
+    previousMarkdown[prefixLength] === currentMarkdown[prefixLength]
+  ) {
+    prefixLength++;
+  }
+  if (markerOffset + 3 <= prefixLength) {
+    return taskMarkerIsAt(currentMarkdown, markerOffset) ? markerOffset : undefined;
+  }
+
+  let suffixLength = 0;
+  while (
+    suffixLength < previousMarkdown.length - prefixLength &&
+    suffixLength < currentMarkdown.length - prefixLength &&
+    previousMarkdown[previousMarkdown.length - suffixLength - 1] ===
+      currentMarkdown[currentMarkdown.length - suffixLength - 1]
+  ) {
+    suffixLength++;
+  }
+  const oldSuffixStart = previousMarkdown.length - suffixLength;
+  if (markerOffset < oldSuffixStart) return undefined;
+  const rebasedOffset = currentMarkdown.length - (previousMarkdown.length - markerOffset);
+  return taskMarkerIsAt(currentMarkdown, rebasedOffset) ? rebasedOffset : undefined;
+}
+
 export function MarkdownTaskCheckboxPresentation({
   checked,
   markerOffset,
 }: HeadlessNodeViewProps<"task-checkbox">) {
   const gt = useGT();
-  const { onTaskListChange } = useChatMarkdownRendererState();
+  const { onTaskListChange, text } = useChatMarkdownRendererState();
   const validMarkerOffset = Number.isSafeInteger(markerOffset) ? markerOffset : undefined;
+  const previousMarker = useRef({
+    markdown: text,
+    sourceOffset: markerOffset,
+    currentOffset: validMarkerOffset,
+  });
   const canChange = onTaskListChange !== undefined && validMarkerOffset !== undefined;
   return (
     <input
@@ -218,11 +274,23 @@ export function MarkdownTaskCheckboxPresentation({
       readOnly={!canChange}
       onChange={
         canChange && onTaskListChange
-          ? (event) =>
+          ? (event) => {
+              const previous = previousMarker.current;
+              const currentMarkerOffset =
+                previous.sourceOffset === markerOffset
+                  ? rebaseTaskMarkerOffset(previous.markdown, text, previous.currentOffset)
+                  : validMarkerOffset;
+              previousMarker.current = {
+                markdown: text,
+                sourceOffset: markerOffset,
+                currentOffset: currentMarkerOffset,
+              };
+              if (currentMarkerOffset === undefined) return;
               onTaskListChange({
-                markerOffset: validMarkerOffset,
+                markerOffset: currentMarkerOffset,
                 checked: event.currentTarget.checked,
-              })
+              });
+            }
           : undefined
       }
     />

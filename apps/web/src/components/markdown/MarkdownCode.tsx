@@ -200,15 +200,16 @@ function MarkdownCodeBlock({
   const gt = useGT();
   const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
   const copyLabel = copied ? gt`Copied` : gt`Copy code`;
-  const command = code.trim();
+  const commandSource = code.endsWith("\r\n") ? `${code.slice(0, -2)}\n` : code;
+  const command = commandSource.trim();
   const canRun =
     onRunShellCommand !== undefined &&
     !isStreaming &&
     /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/u.test(language) &&
-    code.endsWith("\n") &&
+    commandSource.endsWith("\n") &&
     command.length > 0 &&
     !command.endsWith("\\") &&
-    !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1));
+    !/[\p{Cc}\p{Cf}]/u.test(commandSource.slice(0, -1));
 
   const handleCopy = () => {
     if (typeof navigator === "undefined" || navigator.clipboard == null) return;

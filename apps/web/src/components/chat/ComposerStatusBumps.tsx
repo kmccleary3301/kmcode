@@ -1,7 +1,7 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { CircleDashedIcon, ListTodoIcon, TargetIcon } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useState } from "react";
 
 import { InlineButton } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
@@ -9,24 +9,22 @@ import { AgentElapsed } from "./AgentElapsed";
 import { ComposerWorkingHub } from "./ComposerTasksBadge";
 import { nativeTodoPlanTasks, type NativeTodoPlan, type NativeTodoTask } from "./todoPlan";
 import { CursorTodoRows } from "./CursorTodoPanel";
-import {
-  ThreadNow,
-  type ComposerBackgroundWork,
-  type ThreadNowItem,
-} from "./ThreadNow";
+import { ThreadNow, type ComposerBackgroundWork, type ThreadNowItem } from "./ThreadNow";
 import { usePresence } from "~/lib/motion";
 
 const NO_TASKS: ReadonlyArray<NativeTodoTask> = [];
 
 function ComposerTodoPresence({ plan }: { readonly plan: NativeTodoPlan | null }) {
-  const tasks = useMemo(() => (plan === null ? NO_TASKS : nativeTodoPlanTasks(plan)), [plan]);
+  const tasks = plan === null ? NO_TASKS : nativeTodoPlanTasks(plan);
   const open = tasks.length > 0;
   const presence = usePresence(open);
+  const [previousPlan, setPreviousPlan] = useState(plan);
   const [shownTasks, setShownTasks] = useState(tasks);
 
-  useEffect(() => {
-    if (open) setShownTasks(tasks);
-  }, [open, tasks]);
+  if (plan !== previousPlan) {
+    setPreviousPlan(plan);
+    if (plan !== null) setShownTasks(tasks);
+  }
 
   if (!presence.mounted) return null;
   return <ComposerTodoBump tasks={open ? tasks : shownTasks} shown={presence.shown} />;
@@ -55,6 +53,7 @@ function ComposerTodoBump({
       : gt`${{ completed }} of ${{ total: tasks.length }} to-dos`;
   const currentTaskLabel =
     currentTask === null ? gt`No active task` : gt`Current task: ${{ task: currentTask.content }}`;
+  const ariaLabel = gt`To-dos: ${{ progress: progressLabel }}. ${{ current: currentTaskLabel }}. Show list`;
 
   return (
     <div className="relative flex min-w-0 max-w-[min(100%,20rem)] items-center">
@@ -67,10 +66,10 @@ function ComposerTodoBump({
             <button
               type="button"
               aria-haspopup="dialog"
-              aria-label={gt`To-dos: ${{ progress: progressLabel }}. ${{ current: currentTaskLabel }}. Show list`}
+              aria-label={ariaLabel}
               data-composer-status-bump="todos"
               data-composer-status-bump-visible={shown ? "true" : "false"}
-              className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+              className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
             />
           }
         >
@@ -118,6 +117,7 @@ function ComposerGoalBump({
   const gt = useGT();
   const summary = goal.composerGoal;
   if (!summary) return null;
+  const ariaLabel = gt`Goal status: ${{ title: summary.title }}. ${{ objective: summary.objective }}. Show controls`;
 
   return (
     <Popover>
@@ -129,9 +129,9 @@ function ComposerGoalBump({
           <button
             type="button"
             aria-haspopup="dialog"
-            aria-label={gt`Goal status: ${{ title: summary.title }}. ${{ objective: summary.objective }}. Show controls`}
+            aria-label={ariaLabel}
             data-composer-status-bump="goal"
-            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           />
         }
       >
@@ -184,9 +184,9 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
           <button
             type="button"
             aria-haspopup="dialog"
-            aria-label={`${heading}: ${summary}. Show background work`}
+            aria-label={gt`${{ heading }}: ${{ summary }}. Show background work`}
             data-composer-status-bump="background-work"
-            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2"
+            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           />
         }
       >
@@ -290,4 +290,3 @@ export function ComposerStatusBumps({
     </div>
   );
 }
-

@@ -142,6 +142,11 @@ export function goalNowItem(
   });
   return {
     id: `goal:${input.threadId}`,
+    composerGoal: {
+      title: presentation.title,
+      objective: presentation.objective,
+      usage: presentation.usage,
+    },
     icon: <TargetIcon />,
     title: (
       <Popover>
@@ -294,18 +299,35 @@ function backgroundWorkNowItem(
           task.label
         ),
       activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
+      startedAt: item?.startedAt ? DateTime.formatIso(item.startedAt) : null,
       startedAtMs: item?.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
       updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
     };
   });
   const [only] = rows.length === 1 ? rows : [];
+  const startedAtMs = only?.startedAtMs ?? null;
   const newest = rows
     .filter((row) => row.activity)
     .toSorted((left, right) => right.updatedAtMs - left.updatedAtMs)[0];
   const isCommand = (row: (typeof rows)[number]) => row.task.kind !== "subagent";
-  const startedAtMs = only?.startedAtMs ?? null;
+  const stopAction = input.showStop ? (
+    <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
+      {input.stopping ? <T>Stopping...</T> : <T context="verb, stops background work">Stop</T>}
+    </InlineButton>
+  ) : null;
   return {
     id: `${forUser ? "user-action" : "background-work"}:${input.threadId}`,
+    composerBackgroundWork: {
+      waiting: presentation.waiting,
+      items: rows.map((row) => ({
+        taskId: row.taskId,
+        kind: row.task.kind,
+        label: row.task.label,
+        activity: row.activity,
+        startedAt: row.startedAt,
+      })),
+      stopAction,
+    },
     icon: forUser ? (
       <UserExclamationIcon className="text-info-foreground" />
     ) : rows.every(isCommand) ? (
@@ -364,15 +386,7 @@ function backgroundWorkNowItem(
           onOpenThread={onOpenThread}
           lineLabel={forUser ? undefined : only?.task.label}
         />
-        {input.showStop ? (
-          <InlineButton disabled={input.stopDisabled} onClick={() => void input.onStop()}>
-            {input.stopping ? (
-              <T>Stopping...</T>
-            ) : (
-              <T context="verb, stops background work">Stop</T>
-            )}
-          </InlineButton>
-        ) : null}
+        {stopAction}
       </>
     ),
   };

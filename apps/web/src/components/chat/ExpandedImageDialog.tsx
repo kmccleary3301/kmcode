@@ -4,14 +4,14 @@ import { useGT } from "gt-react";
 import {
   ChevronLeftIcon,
   ChevronRightIcon,
-  ImageIcon,
   MessageSquarePlusIcon,
   PencilIcon,
-  TextIcon,
   XIcon,
 } from "lucide-react";
+import { Image as ImageGlyph, Text as TextGlyph } from "lucide";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
+import { MorphIcon } from "../MorphIcon";
 import { Dialog, DialogPopup, DialogTitle } from "../ui/dialog";
 import type { ExpandedImageItem, ExpandedImagePreview } from "./ExpandedImagePreview";
 import { resolveExternalWebLinkHost } from "./externalLinkContextMenu";
@@ -362,11 +362,11 @@ export const ExpandedImageDialog = memo(function ExpandedImageDialog({
                   }
                   label={contentsLabel}
                 >
-                  {showingAccessibilityDetails ? (
-                    <ImageIcon className="size-3" aria-hidden="true" />
-                  ) : (
-                    <TextIcon className="size-3" aria-hidden="true" />
-                  )}
+                  <MorphIcon
+                    aria-hidden="true"
+                    className="size-3"
+                    icon={showingAccessibilityDetails ? ImageGlyph : TextGlyph}
+                  />
                 </SharedTooltipTrigger>
               ) : item.source ? (
                 <SnapShotContentsButton source={item.source} side="top" />

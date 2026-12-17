@@ -6,13 +6,36 @@ import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
 
-/** A line of thread state for the end of the timeline. */
+/** Compact composer work details; subagents are shown in the working hub instead. */
+export interface ComposerBackgroundWorkItem {
+  readonly taskId: string;
+  readonly kind: "subagent" | "command" | "monitor" | "background_task";
+  readonly label: string;
+  readonly activity: string | null;
+  readonly startedAt: string | null;
+}
+
+export interface ComposerBackgroundWork {
+  readonly waiting: boolean;
+  readonly items: ReadonlyArray<ComposerBackgroundWorkItem>;
+  readonly stopAction: ReactNode;
+}
+
+export interface ComposerGoalSummary {
+  readonly title: string;
+  readonly objective: string;
+  readonly usage: string | null;
+}
+
+/** A line of thread state at the end of the timeline or above the composer. */
 export interface ThreadNowItem {
   readonly id: string;
   readonly icon: ReactNode;
   readonly title: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  readonly composerBackgroundWork?: ComposerBackgroundWork;
+  readonly composerGoal?: ComposerGoalSummary;
 }
 
 /** Matches ThreadStatusLine, so every line at the end of the timeline reads as one family. */
@@ -27,10 +50,12 @@ const lineClassName = cn(
 function ThreadNowLine({
   item,
   announce = false,
+  variant = "timeline",
 }: {
   readonly item: ThreadNowItem;
   /** Announces the line when it appears; only for something that needs the user. */
   readonly announce?: boolean;
+  readonly variant?: "timeline" | "composer";
 }) {
   const textRef = useRef<HTMLSpanElement>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- only layout knows whether the text fits, and new text can overflow without a resize; actions that only repeat the text show when it does not fit
@@ -42,11 +67,17 @@ function ThreadNowLine({
     measure();
     return observeResize(text, measure);
   });
+  const composerBumpKind = item.id.slice(0, item.id.indexOf(":")) || "work";
   return (
     <div
       role={announce ? "alert" : undefined}
-      className={cn(lineClassName, "items-baseline")}
+      className={
+        variant === "composer"
+          ? "inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-xs text-foreground shadow-sm"
+          : cn(lineClassName, "items-baseline")
+      }
       data-thread-now-line="true"
+      data-composer-status-bump={variant === "composer" ? composerBumpKind : undefined}
     >
       <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
         {item.icon}
@@ -100,17 +131,19 @@ export function ThreadNow({
   attention,
   work,
   goal,
+  variant = "timeline",
 }: {
   /** Something that needs you elsewhere, such as a subagent's question. */
   readonly attention: ThreadNowItem | null;
   readonly work: ThreadNowItem | null;
   readonly goal: ThreadNowItem | null;
+  readonly variant?: "timeline" | "composer";
 }): ReactNode {
   return (
     <>
-      {attention ? <ThreadNowLine item={attention} announce /> : null}
-      {work ? <ThreadNowLine item={work} /> : null}
-      {goal ? <ThreadNowLine item={goal} /> : null}
+      {attention ? <ThreadNowLine item={attention} announce variant={variant} /> : null}
+      {work ? <ThreadNowLine item={work} variant={variant} /> : null}
+      {goal ? <ThreadNowLine item={goal} variant={variant} /> : null}
     </>
   );
 }

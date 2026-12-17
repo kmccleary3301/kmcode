@@ -55,9 +55,7 @@ export const CompactComposerControlsMenu = memo(function CompactComposerControls
       <MenuPopup align="start" {...composerFloatingLayerProps}>
         {props.showInteractionModeToggle ? (
           <>
-            <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">
-              {gt`Mode`}
-            </div>
+            <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">{gt`Mode`}</div>
             <MenuRadioGroup
               value={props.interactionMode}
               onValueChange={(value) => {

@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, type MouseEvent as ReactMouseEvent } from "react";
 import type { RootContent } from "hast";
 import { cn } from "../lib/utils";
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
@@ -42,6 +42,17 @@ function previewMarkdownSource(
   });
   return tree.children.map(previewNodeSource).join("");
 }
+function selectMarkdownLineOnTripleClick(event: ReactMouseEvent<HTMLDivElement>) {
+  if (event.detail !== 3 || !(event.target instanceof Element)) return;
+  const paragraph = event.target.closest("p");
+  if (!paragraph || !event.currentTarget.contains(paragraph)) return;
+  const selection = paragraph.ownerDocument.getSelection();
+  if (!selection) return;
+  const range = paragraph.ownerDocument.createRange();
+  range.selectNodeContents(paragraph);
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
 
 function ChatMarkdown({
   text,
@@ -75,6 +86,7 @@ function ChatMarkdown({
       data-markdown-inline={inline ? "" : undefined}
       data-streaming={componentState.isStreaming ? "" : undefined}
       onCopy={handleCopy}
+      onClick={selectMarkdownLineOnTripleClick}
     >
       <ChatMarkdownRendererContext value={componentState}>
         <MarkdownHost

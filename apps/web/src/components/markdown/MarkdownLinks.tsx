@@ -52,10 +52,12 @@ import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ContextChip } from "../ContextChip";
+import { useNativeFileDrag } from "../../useNativeFileDrag";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { AssistantCitationChip } from "../chat/AssistantCitationChip";
 import { MarkdownThreadLink } from "../chat/MarkdownThreadLink";
 import { FileTagChipContent } from "../chat/FileTagChip";
+import { markdownDestination } from "../chat/ChatMarkdownMedia";
 import { preloadPullRequestDetailPanel } from "../chat/rightPanelSurfacePreload";
 import { GitHubIcon } from "../Icons";
 import {
@@ -186,6 +188,7 @@ interface MarkdownFileLinkProps {
   label: string;
   copyMarkdown: string;
   theme: "light" | "dark";
+  environmentId: EnvironmentId | null;
   threadRef?: ScopedThreadRef | undefined;
   onOpen?: ((targetPath: string) => Promise<AtomCommandResult<unknown, unknown>>) | undefined;
   onOpenInPanel: (panelPath: string, line: number | undefined) => void;
@@ -443,6 +446,7 @@ export function MarkdownFileLink({
   label,
   copyMarkdown,
   theme,
+  environmentId,
   threadRef,
   onOpen,
   onOpenInPanel,
@@ -455,6 +459,7 @@ export function MarkdownFileLink({
   reportMarkdownActionFailure,
 }: MarkdownFileLinkProps) {
   const gt = useGT();
+  const nativeDrag = useNativeFileDrag(environmentId, () => iconPath);
   const handleOpenInEditor = () => {
     if (!onOpen) return;
     void (async () => {
@@ -713,6 +718,7 @@ export function MarkdownFileLink({
               kind="mention"
               render={<a href={href} />}
               className={MARKDOWN_FILE_LINK_CLASS_NAME}
+              {...nativeDrag}
               data-markdown-copy={copyMarkdown}
               onClick={(event) => {
                 event.preventDefault();
@@ -742,6 +748,7 @@ export function MarkdownFileLink({
               aria-label={gt`File options for ${{ label }}`}
               aria-haspopup="menu"
               className={cn(MARKDOWN_FILE_LINK_CLASS_NAME, "select-text")}
+              {...nativeDrag}
               data-markdown-copy={copyMarkdown}
               onClick={handleContextMenu}
               onContextMenu={handleContextMenu}
@@ -1081,7 +1088,7 @@ export function MarkdownAnchor({
   const copyMarkdown =
     source.startsWith("[") && source.includes("](")
       ? source
-      : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, "\\$&")}](${normalizedHref})`;
+      : `[${(label || fileLinkMeta.basename).replace(/[\\[\]]/g, (char) => `&#${char.charCodeAt(0)};`)}](${markdownDestination(normalizedHref)})`;
   const chip = fileLinkChip(fileLinkMeta, copyMarkdown, normalizedHref);
   return isMarkdownFileLinkLabel(label, normalizedHref) ? (
     chip

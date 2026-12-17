@@ -194,7 +194,10 @@ export interface ChatMarkdownComponentState {
   readonly serverConfig:
     | {
         readonly environment: {
-          readonly capabilities: { readonly pullRequests?: boolean };
+          readonly capabilities: {
+            readonly pullRequests?: boolean;
+            readonly windowsDrivePaths?: boolean;
+          };
         };
       }
     | null
@@ -710,6 +713,7 @@ export function useChatMarkdownState({
         label={labelParts.join(" · ")}
         copyMarkdown={copyMarkdown}
         theme={resolvedTheme}
+        environmentId={environmentId}
         reportMarkdownActionFailure={reportMarkdownActionFailure}
         threadRef={threadRef}
         {...(canUseShellActions ? { onOpen: openInPreferredEditor } : {})}

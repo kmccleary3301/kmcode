@@ -1,4 +1,5 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
+import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { CodeIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
 import { Check, Copy } from "lucide";
 import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
@@ -64,8 +65,8 @@ function fenceMeta(info: string): string {
 }
 
 export function MarkdownInlineCodePresentation({ node, children }: InlineNodeViewProps) {
-  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } =
-    useChatMarkdownRendererState();
+  const markdownState = useChatMarkdownRendererState();
+  const { cwd, imageBaseDir, inlineCodeFileLinkMetaByText, fileLinkChip } = markdownState;
   const insideLink = use(MarkdownLinkContext);
   if (node.kind !== "code") return children ?? null;
   const codeText = node.text;
@@ -73,7 +74,11 @@ export function MarkdownInlineCodePresentation({ node, children }: InlineNodeVie
     const fileLinkMeta =
       inlineCodeFileLinkMetaByText.get(codeText.trim()) ??
       resolveInlineCodeFileLinkMeta(codeText, cwd, imageBaseDir ?? cwd);
-    if (fileLinkMeta) {
+    if (
+      fileLinkMeta &&
+      (markdownState.serverConfig?.environment.capabilities.windowsDrivePaths !== false ||
+        !isWindowsDrivePath(fileLinkMeta.filePath))
+    ) {
       return fileLinkChip(
         fileLinkMeta,
         `\`${codeText}\``,

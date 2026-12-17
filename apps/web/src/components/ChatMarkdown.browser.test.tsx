@@ -739,7 +739,7 @@ describe("ChatMarkdown inline code selection", () => {
     );
     await vi.waitFor(() =>
       expect(
-        screen.container.querySelector("a.chat-markdown-file-link")?.getAttribute("draggable"),
+        screen.container.querySelector(".chat-markdown-file-link")?.getAttribute("draggable"),
       ).toBe("true"),
     );
     const paragraph = screen.container.querySelector("p")!;

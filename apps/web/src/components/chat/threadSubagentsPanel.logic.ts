@@ -13,7 +13,6 @@ import {
   type NodeId,
   type OrchestrationV2GetSubagentTranscriptResult,
   type OrchestrationV2SubagentTranscriptEntry,
-  type OrchestrationV2ThreadLiveItem,
   type OrchestrationV2Run,
   type OrchestrationV2Subagent,
   type OrchestrationV2ThreadShell,
@@ -256,27 +255,4 @@ export function selectSubagentTranscriptDisplay(
   if (isFailure) return { kind: "unavailable" };
   if (isLoaded) return { kind: "empty" };
   return { kind: "loading" };
-}
-
-export interface SelectedSubagentLiveState {
-  readonly liveContent: Extract<
-    OrchestrationV2ThreadLiveItem,
-    { readonly kind: "subagent-live" }
-  >["liveContent"];
-  readonly rateLimited: boolean;
-}
-
-export function reduceSubagentLiveState(
-  current: SelectedSubagentLiveState,
-  item: OrchestrationV2ThreadLiveItem,
-  selectedSubagentId: string,
-): SelectedSubagentLiveState {
-  if (item.kind === "subagent-live") {
-    if (item.subagentId !== selectedSubagentId) return current;
-    return { liveContent: item.liveContent, rateLimited: false };
-  }
-  if (item.reason === "rate-limited") {
-    return { liveContent: null, rateLimited: true };
-  }
-  return { liveContent: current.liveContent, rateLimited: false };
 }

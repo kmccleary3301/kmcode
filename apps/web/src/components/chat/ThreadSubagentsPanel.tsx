@@ -27,34 +27,46 @@ import { subagentRequest, threadFamilyRead } from "@t3tools/client-runtime/state
 import {
   AuthOrchestrationOperateScope,
   type OrchestrationV2Subagent,
+  type OrchestrationV2SubagentLiveContent,
   type OrchestrationV2SubagentTranscriptEntry,
   type OrchestrationV2ThreadShell,
+  type OrchestrationV2TurnItem,
   type ScopedThreadRef,
   type ServerProvider,
   type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { useNavigate } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import {
   ArrowLeftIcon,
   ArrowUpRightIcon,
   BotIcon,
+  CheckIcon,
   ChevronDownIcon,
+  CircleXIcon,
   FileTextIcon,
   GitBranchIcon,
   GitForkIcon,
   SquareIcon,
 } from "lucide-react";
-import { createContext, Fragment, use, useState, type ReactNode } from "react";
+import { createContext, Fragment, use, useId, useState, type ReactNode } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
+import { AsciiLoader } from "../ui/ascii-loader";
+import { TerminalSpinner } from "../ui/terminal-spinner";
+import { ActivityDisclosurePanel } from "./ActivityDisclosure";
+import { GlyphSwap } from "./GlyphSwap";
+import { RollingText } from "./RollingText";
+import { ToolWorkEntryCard, type ToolWorkEntryCardEntry } from "./ToolWorkEntryCard";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 
 import { RelativeTime } from "~/components/RelativeTime";
 import { useSideThreadTrigger } from "~/hooks/useSideThreadTrigger";
+import { LiveViewPausedNote, useSubagentLiveContent } from "~/hooks/useSubagentLiveContent";
 import { openSideThread } from "~/lib/sideChatPane";
 import { cn } from "~/lib/utils";
 import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -69,6 +81,7 @@ import {
   useQuietThreadShell,
   useReopenedRemoteTasks,
   useServerConfigs,
+  useThreadVisibleTurnItems,
 } from "~/state/entities";
 import { useEnvironment, useEnvironmentProviders } from "~/state/environments";
 import { useLinkedThreadOpener } from "~/state/linkedThreadView";
@@ -94,12 +107,11 @@ import { phaseElapsed } from "./ThreadLineageWorkflowRow";
 import { ThreadRelationshipIcon, threadRelationshipStatusLabel } from "./ThreadRelationshipIcon";
 import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import { TranscriptLinkScope } from "./TranscriptLinkScope";
+import { useChildThreadLiveStep } from "./childThreadSteps";
 import {
   mergeSubagentTranscriptPage,
-  reduceSubagentLiveState,
   selectSubagentTranscriptDisplay,
   selectSubagentTranscriptEntries,
-  type SelectedSubagentLiveState,
   type SubagentTranscriptState,
   resolvePanelSubagentStopTarget,
   toSubagentElapsedInput,
@@ -112,6 +124,15 @@ const HOVER_HIDE_CLASS =
   "transition-opacity group-hover/subagent-row:opacity-0 group-has-[[data-subagent-action]:focus-visible]/subagent-row:opacity-0 pointer-coarse:opacity-0";
 const TRIGGER_CLASS =
   "flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70";
+type SubagentTurnItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+
+function isMinimalTranscriptStyle(style: string): boolean {
+  return style === "minimal" || style === "minimal-plus" || style === "km";
+}
+
+function isTerminalTranscriptStyle(style: string): boolean {
+  return style === "terminal";
+}
 
 interface PanelCtxValue {
   readonly threadRef: ScopedThreadRef;
@@ -129,6 +150,7 @@ interface PanelCtxValue {
     ReadonlyArray<ThreadSubagentOverviewRow>
   >;
   readonly stoppingId: string | null;
+  readonly subagentTurnItemsById: ReadonlyMap<string, SubagentTurnItem>;
   readonly canOperate: boolean;
   readonly canOperateWorkflow: boolean;
   readonly openSideThread: (threadId: ThreadId, intent: SideThreadOpenIntent) => void;
@@ -138,6 +160,13 @@ interface PanelCtxValue {
 }
 
 const PanelCtx = createContext<PanelCtxValue | null>(null);
+function usePanelContext(): PanelCtxValue {
+  const context = use(PanelCtx);
+  if (context === null) {
+    throw new Error("Subagent panel rows must be rendered inside their provider");
+  }
+  return context;
+}
 
 function nonEmptyTitle(value: string | null | undefined): string | null {
   const trimmed = value?.trim();
@@ -241,6 +270,7 @@ function SubagentRowLayout(props: {
   readonly rowId?: string;
   readonly depth: number;
   readonly rail?: boolean;
+  readonly minimal?: boolean;
   readonly avatar: ReactNode;
   readonly title: string;
   readonly titleBadge?: ReactNode;
@@ -257,9 +287,14 @@ function SubagentRowLayout(props: {
   const body = (
     <>
       {props.avatar}
-      <span className="min-w-0 flex-1">
+      <span className={cn("min-w-0 flex-1", props.minimal && "minimal-agent-text")}>
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          <span
+            className={cn(
+              "min-w-0 truncate text-sm font-medium text-foreground",
+              props.minimal && "minimal-agent-title",
+            )}
+          >
             {props.title}
           </span>
           {props.titleBadge}
@@ -268,6 +303,7 @@ function SubagentRowLayout(props: {
               className={cn(
                 "ml-auto flex shrink-0 items-center gap-1 text-2xs tabular-nums",
                 hasActions && HOVER_HIDE_CLASS,
+                props.minimal && "minimal-agent-elapsed",
               )}
             >
               {props.trailing}
@@ -275,7 +311,12 @@ function SubagentRowLayout(props: {
           ) : null}
         </span>
         {props.meta || props.updatedAt ? (
-          <span className="flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground">
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1.5 overflow-hidden text-2xs text-muted-foreground",
+              props.minimal && "minimal-agent-activity",
+            )}
+          >
             {props.meta}
             {props.updatedAt ? (
               <span
@@ -295,7 +336,10 @@ function SubagentRowLayout(props: {
   return (
     <div
       data-subagent-panel-row={props.rowId}
-      className={ROW_CLASS}
+      className={cn(
+        ROW_CLASS,
+        props.minimal && "minimal-agent-line rounded-none bg-transparent px-0 hover:bg-transparent",
+      )}
       style={{ paddingLeft: `${0.5 + clampedDepth * 1.25}rem` }}
     >
       {props.rail ? (
@@ -313,9 +357,18 @@ function SubagentRowLayout(props: {
             delay={300}
             render={
               props.triggerProps ? (
-                <button type="button" {...props.triggerProps} className={TRIGGER_CLASS} />
+                <button
+                  type="button"
+                  {...props.triggerProps}
+                  className={cn(TRIGGER_CLASS, props.minimal && "minimal-agent-main")}
+                />
               ) : (
-                <div className="flex min-w-0 flex-1 items-center gap-2.5 text-left" />
+                <div
+                  className={cn(
+                    "flex min-w-0 flex-1 items-center gap-2.5 text-left",
+                    props.minimal && "minimal-agent-main",
+                  )}
+                />
               )
             }
           >
@@ -324,11 +377,22 @@ function SubagentRowLayout(props: {
           {props.tooltip}
         </Tooltip>
       ) : props.triggerProps ? (
-        <button type="button" {...props.triggerProps} className={TRIGGER_CLASS}>
+        <button
+          type="button"
+          {...props.triggerProps}
+          className={cn(TRIGGER_CLASS, props.minimal && "minimal-agent-main")}
+        >
           {body}
         </button>
       ) : (
-        <div className="flex min-w-0 flex-1 items-center gap-2.5 text-left">{body}</div>
+        <div
+          className={cn(
+            "flex min-w-0 flex-1 items-center gap-2.5 text-left",
+            props.minimal && "minimal-agent-main",
+          )}
+        >
+          {body}
+        </div>
       )}
       {props.endAccessory}
       {props.actions ? (
@@ -349,6 +413,177 @@ function SubagentRowLayout(props: {
     </div>
   );
 }
+function MinimalSubagentsGroup(props: {
+  readonly names: string;
+  readonly active: boolean;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const panelId = useId();
+  const [expanded, setExpanded] = useState(true);
+  const groupLabel = props.active ? gt`Delegating to` : gt`Delegated to`;
+  return (
+    <>
+      <button
+        type="button"
+        aria-label={`${groupLabel} ${props.names}`}
+        aria-expanded={expanded}
+        aria-controls={panelId}
+        onClick={() => setExpanded((value) => !value)}
+        className="minimal-agents-header"
+      >
+        <GlyphSwap
+          state={props.active ? "live" : "settled"}
+          render={(state) => (state === "live" ? <AsciiLoader /> : <BotIcon />)}
+          className="step-glyph minimal-agents-glyph"
+          aria-hidden="true"
+        />
+        <span className="minimal-agents-label" aria-hidden="true">
+          <RollingText text={groupLabel} />
+          <span className="minimal-agents-names">{props.names}</span>
+        </span>
+      </button>
+      <ActivityDisclosurePanel open={expanded} id={panelId} className="min-w-0">
+        <div className="minimal-agents-card">{props.children}</div>
+      </ActivityDisclosurePanel>
+    </>
+  );
+}
+
+function PanelSubagentDetails(props: {
+  readonly style: string;
+  readonly task: string;
+  readonly active: boolean;
+  readonly liveContent: OrchestrationV2SubagentLiveContent | null;
+  readonly rateLimited: boolean;
+  readonly liveStep: string | null;
+  readonly result: string | null;
+  readonly failed: boolean;
+  readonly model: string | null;
+  readonly metadata: string | null;
+  readonly threadId: ThreadId | null;
+  readonly onOpenThread: (threadId: ThreadId) => void;
+}) {
+  const threadId = props.threadId;
+  const gt = useGT();
+  const task = props.task.trim();
+  const result = props.result?.trim() || null;
+  const liveText = props.active ? props.liveContent?.text.trim() || null : null;
+  const liveStep = props.active ? props.liveStep?.trim() || null : null;
+  const metadata = [props.model, props.metadata].filter(Boolean).join(" · ");
+  const isMinimal = isMinimalTranscriptStyle(props.style);
+  const isTerminal = isTerminalTranscriptStyle(props.style);
+
+  if (isMinimal) {
+    return (
+      <div className="minimal-agent-details">
+        <ActivityDisclosurePanel open instant>
+          <div className="minimal-agent-details-content">
+            {task ? (
+              <div data-subagent-task className="subagent-details-task">
+                <ChatMarkdown text={task} cwd={undefined} parseRawHtml={false} />
+              </div>
+            ) : null}
+            {liveText ? (
+              <div data-subagent-live-content="">
+                <ChatMarkdown
+                  text={liveText}
+                  cwd={undefined}
+                  parseRawHtml={false}
+                  isStreaming={props.active}
+                  className="subagent-details-live"
+                />
+              </div>
+            ) : props.active && props.rateLimited ? (
+              <LiveViewPausedNote />
+            ) : null}
+            {liveStep ? (
+              <p data-subagent-live-step className="subagent-details-step">
+                <span aria-hidden="true" className="subagent-details-step-glyph">
+                  <AsciiLoader />
+                </span>
+                <span className="font-mono">{liveStep}</span>
+              </p>
+            ) : null}
+            {result ? (
+              <div data-subagent-result="">
+                <ChatMarkdown
+                  text={result}
+                  cwd={undefined}
+                  parseRawHtml={false}
+                  className={props.failed ? "text-destructive" : "text-muted-foreground"}
+                />
+              </div>
+            ) : null}
+            {metadata || threadId ? (
+              <div className="minimal-agent-details-footer">
+                {metadata ? (
+                  <span data-subagent-metadata className="min-w-0 truncate">
+                    {metadata}
+                  </span>
+                ) : null}
+                {threadId ? (
+                  <button
+                    type="button"
+                    data-subagent-open-thread
+                    aria-label={gt`Open child thread`}
+                    onClick={() => props.onOpenThread(threadId)}
+                    className="minimal-agent-details-thread-link"
+                  >
+                    <T>Open thread →</T>
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        </ActivityDisclosurePanel>
+      </div>
+    );
+  }
+
+  if (isTerminal) {
+    return (
+      <div data-terminal-subagent-step="true" className="mt-1 grid gap-1 font-mono text-xs">
+        {liveStep ? <div className="terminal-subagent-muted">↳ {liveStep}</div> : null}
+        {liveText ? (
+          <div data-subagent-live-content="">
+            <div className="terminal-live-activity-label">{props.liveContent?.kind}</div>
+            <ChatMarkdown
+              text={liveText}
+              cwd={undefined}
+              parseRawHtml={false}
+              isStreaming={props.active}
+            />
+          </div>
+        ) : props.active && props.rateLimited ? (
+          <LiveViewPausedNote />
+        ) : null}
+        {result ? (
+          <div className={props.failed ? "terminal-subagent-failed" : "terminal-subagent-success"}>
+            <ChatMarkdown text={result} cwd={undefined} parseRawHtml={false} />
+          </div>
+        ) : null}
+      </div>
+    );
+  }
+
+  return liveText || liveStep || (props.active && props.rateLimited) ? (
+    <div className="px-9 pb-2 text-xs text-muted-foreground">
+      {liveStep ? <p className="mb-1 font-mono">{liveStep}</p> : null}
+      {liveText ? (
+        <ChatMarkdown
+          text={liveText}
+          cwd={undefined}
+          parseRawHtml={false}
+          isStreaming={props.active}
+          className="subagent-details-live"
+        />
+      ) : props.active && props.rateLimited ? (
+        <LiveViewPausedNote />
+      ) : null}
+    </div>
+  ) : null;
+}
 
 function RemoteSubagentRow(props: {
   readonly row: ThreadSubagentOverviewRow;
@@ -356,7 +591,7 @@ function RemoteSubagentRow(props: {
     readonly remoteChild: NonNullable<OrchestrationV2Subagent["remoteChild"]>;
   };
 }) {
-  const ctx = use(PanelCtx)!;
+  const ctx = usePanelContext();
   const gt = useGT();
   const trigger = useSideThreadTrigger();
   const { row, subagent } = props;
@@ -454,12 +689,24 @@ function SubagentRowItem(props: {
   readonly row: ThreadSubagentOverviewRow;
   readonly depthOverride?: number;
 }) {
-  const ctx = use(PanelCtx)!;
+  const ctx = usePanelContext();
   const gt = useGT();
   const m = useMessages();
   const trigger = useSideThreadTrigger();
   const { row } = props;
   const { subagent, rawSubagent, childShell, childThreadId, workflowGroup, status, active } = row;
+  const transcriptStyle = use(TranscriptStyleCtx);
+  const minimalStyle = isMinimalTranscriptStyle(transcriptStyle);
+  const terminalStyle = isTerminalTranscriptStyle(transcriptStyle);
+  const subagentId = rawSubagent?.id ?? subagent?.id;
+  const turnItem = subagentId === undefined ? undefined : ctx.subagentTurnItemsById.get(subagentId);
+  const { liveContent, rateLimited } = useSubagentLiveContent(ctx.threadRef, {
+    active,
+    subagentId,
+    turnItemId: turnItem?.id,
+    persisted: turnItem?.liveContent,
+  });
+  const liveStep = useChildThreadLiveStep(ctx.threadRef.environmentId, childThreadId);
   const depth = props.depthOverride ?? row.depth;
   const [workflowExpanded, setWorkflowExpanded] = useState(
     workflowGroup !== null && row.subtreeActive,
@@ -636,12 +883,35 @@ function SubagentRowItem(props: {
   const phases = workflowGroup?.phases.filter((phase) => phase.members.length > 0) ?? [];
 
   return (
-    <li className="list-none">
+    <li
+      className={cn("list-none", minimalStyle && "minimal-agent-row")}
+      data-terminal-subagent-row={terminalStyle ? "true" : undefined}
+    >
       <SubagentRowLayout
-        rowId={childThreadId ?? row.key}
+        minimal={minimalStyle}
         depth={depth}
         avatar={
-          providerInstanceId ? (
+          minimalStyle || terminalStyle ? (
+            <span
+              className={cn(
+                minimalStyle ? "minimal-agent-glyph" : "terminal-subagent-muted",
+                failed && "terminal-subagent-failed",
+                !active && !failed && "terminal-subagent-success",
+              )}
+            >
+              {active ? (
+                terminalStyle ? (
+                  <TerminalSpinner />
+                ) : (
+                  <AsciiLoader />
+                )
+              ) : failed ? (
+                <CircleXIcon aria-hidden className="size-3.5" />
+              ) : (
+                <CheckIcon aria-hidden className="size-3.5" />
+              )}
+            </span>
+          ) : providerInstanceId ? (
             <EnvironmentSubagentAvatar
               environmentId={ctx.threadRef.environmentId}
               providerInstanceId={providerInstanceId}
@@ -803,6 +1073,20 @@ function SubagentRowItem(props: {
           ) : null
         }
       />
+      <PanelSubagentDetails
+        style={transcriptStyle}
+        task={rawSubagent?.prompt ?? subagent?.prompt ?? ""}
+        active={active}
+        liveContent={liveContent}
+        rateLimited={rateLimited}
+        liveStep={liveStep}
+        result={rawSubagent?.result ?? subagent?.result ?? null}
+        failed={failed}
+        model={modelLabel}
+        metadata={branchLabel}
+        threadId={childThreadId}
+        onOpenThread={ctx.openInMain}
+      />
 
       {workflowGroup !== null && workflowExpanded && providerInstanceId ? (
         <div className="flex flex-col">
@@ -850,6 +1134,8 @@ export interface ThreadSubagentTranscriptOption {
   readonly title: string;
   readonly status: ThreadSubagentOverviewRow["status"];
   readonly active: boolean;
+  readonly turnItemId?: TurnItemId | null | undefined;
+  readonly persistedLiveContent?: OrchestrationV2SubagentLiveContent | null | undefined;
 }
 
 const subagentTranscriptPages = Atom.family(
@@ -891,38 +1177,23 @@ const subagentTranscriptPages = Atom.family(
       return { entries: selectSubagentTranscriptEntries(transcript), page };
     }).pipe(Atom.withLabel(`subagent-transcript:${input.threadId}:${input.subagentId}`)),
 );
-// threadLive is a shared delta stream; retain the selected child's last frame in the atom.
-const selectedSubagentLiveState = Atom.family(
-  (input: {
-    readonly environmentId: ScopedThreadRef["environmentId"];
-    readonly threadId: ScopedThreadRef["threadId"];
-    readonly subagentId: string;
-  }) => {
-    const liveAtom = orchestrationEnvironment.v2.threadLive({
-      environmentId: input.environmentId,
-      input: { threadId: input.threadId },
-    });
-    return Atom.make((get) => {
-      const initialLive = get.once(liveAtom);
-      const initialState =
-        initialLive._tag === "Success"
-          ? reduceSubagentLiveState(
-              { liveContent: null, rateLimited: false },
-              initialLive.value,
-              input.subagentId,
-            )
-          : { liveContent: null, rateLimited: false };
-      get.subscribe(liveAtom, (currentLive) => {
-        if (currentLive._tag !== "Success") return;
-        const currentState =
-          Option.getOrUndefined(get.self<SelectedSubagentLiveState>()) ?? initialState;
-        get.setSelf(reduceSubagentLiveState(currentState, currentLive.value, input.subagentId));
-      });
-      get.mount(liveAtom);
-      return initialState;
-    }).pipe(Atom.withLabel(`subagent-live:${input.threadId}:${input.subagentId}`));
-  },
-);
+
+function toToolWorkEntryCardEntry(
+  entry: OrchestrationV2SubagentTranscriptEntry,
+  fallbackLabel: string,
+): ToolWorkEntryCardEntry {
+  const toolData = entry.tool?.phase === "call" ? entry.tool.arguments : undefined;
+  return {
+    id: entry.id,
+    createdAt: entry.timestamp,
+    label: entry.toolName ?? fallbackLabel,
+    detail: entry.text,
+    tone: "tool",
+    ...(entry.tool?.callId === undefined ? {} : { toolCallId: entry.tool.callId }),
+    ...(entry.toolName === undefined ? {} : { toolTitle: entry.toolName }),
+    ...(toolData === undefined ? {} : { toolData }),
+  };
+}
 
 function SubagentTranscriptEntry(props: {
   readonly entry: OrchestrationV2SubagentTranscriptEntry;
@@ -937,13 +1208,15 @@ function SubagentTranscriptEntry(props: {
         ? gt`Assistant`
         : entry.kind === "reasoning"
           ? gt`Reasoning`
-          : entry.kind === "tool"
-            ? entry.tool?.phase === "call"
-              ? gt`Tool call`
-              : gt`Tool result`
-            : gt`System`;
+          : gt`System`;
 
-  return (
+  return entry.kind === "tool" ? (
+    <ToolWorkEntryCard
+      entry={toToolWorkEntryCardEntry(entry, gt`Tool`)}
+      environmentId={props.threadRef.environmentId}
+      icon={null}
+    />
+  ) : (
     <article className="min-w-0 rounded-md border border-border/50 bg-card/40 px-2.5 py-2">
       <header
         className={cn(
@@ -952,9 +1225,6 @@ function SubagentTranscriptEntry(props: {
         )}
       >
         <span>{label}</span>
-        {entry.toolName ? (
-          <span className="min-w-0 truncate normal-case">{entry.toolName}</span>
-        ) : null}
         {entry.truncated ? (
           <span className="shrink-0 normal-case">
             <T>· Truncated</T>
@@ -964,13 +1234,12 @@ function SubagentTranscriptEntry(props: {
           <RelativeTime timestamp={entry.timestamp} />
         </span>
       </header>
-      {entry.kind === "assistant" || entry.kind === "user" ? (
-        <ChatMarkdown text={entry.text} cwd={undefined} threadRef={props.threadRef} />
-      ) : (
-        <pre className="whitespace-pre-wrap break-words text-xs leading-relaxed text-foreground/90">
-          {entry.text}
-        </pre>
-      )}
+      <ChatMarkdown
+        text={entry.text}
+        cwd={undefined}
+        threadRef={props.threadRef}
+        parseRawHtml={false}
+      />
     </article>
   );
 }
@@ -991,13 +1260,12 @@ export function SubagentTranscriptView(props: {
       subagentId: props.selected.id,
     }),
   );
-  const liveState = useAtomValue(
-    selectedSubagentLiveState({
-      environmentId: props.threadRef.environmentId,
-      threadId: props.threadRef.threadId,
-      subagentId: props.selected.id,
-    }),
-  );
+  const { liveContent, rateLimited } = useSubagentLiveContent(props.threadRef, {
+    active: props.selected.active,
+    subagentId: props.selected.id,
+    turnItemId: props.selected.turnItemId,
+    persisted: props.selected.persistedLiveContent,
+  });
   const display = selectSubagentTranscriptDisplay(
     transcript.entries,
     transcript.page._tag === "Success",
@@ -1040,26 +1308,32 @@ export function SubagentTranscriptView(props: {
         ) : null}
       </header>
 
-      {props.selected.active && liveState.liveContent ? (
+      {props.selected.active && liveContent ? (
         <section
           className="shrink-0 border-b border-border/60 bg-muted/20 px-3 py-2"
           data-subagent-live-content
         >
           <div className="mb-1 font-mono text-3xs uppercase tracking-wide text-muted-foreground">
-            {liveState.liveContent.kind === "assistant"
+            {liveContent.kind === "assistant"
               ? gt`Live assistant`
-              : liveState.liveContent.kind === "reasoning"
+              : liveContent.kind === "reasoning"
                 ? gt`Live reasoning`
                 : gt`Live tool`}
-            {liveState.liveContent.truncated ? <T> · preview truncated</T> : null}
+            {liveContent.truncated ? <T> · preview truncated</T> : null}
           </div>
-          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground/90">
-            {liveState.liveContent.text}
-          </pre>
+          <div className="max-h-40 overflow-auto text-foreground/90">
+            <ChatMarkdown
+              text={liveContent.text}
+              cwd={undefined}
+              threadRef={props.threadRef}
+              parseRawHtml={false}
+              isStreaming={props.selected.active}
+            />
+          </div>
         </section>
-      ) : props.selected.active && liveState.rateLimited ? (
+      ) : props.selected.active && rateLimited ? (
         <div className="shrink-0 border-b border-border/60 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-          <T>Live transcript updates are paused while the environment is rate limited.</T>
+          <LiveViewPausedNote />
         </div>
       ) : null}
 
@@ -1102,6 +1376,7 @@ export function ThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
 
 function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: ScopedThreadRef }) {
   const gt = useGT();
+  const transcriptStyle = use(TranscriptStyleCtx);
   const m = useMessages();
   const navigate = useNavigate();
   const { environmentId, threadId } = threadRef;
@@ -1112,6 +1387,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   );
   const projection = useQuietThreadProjection(threadRef)?.projection ?? null;
   const currentShell = useQuietThreadShell(threadRef);
+  const visibleTurnItems = useThreadVisibleTurnItems(threadRef);
   const descendantShells = useDescendantSubagentShells(threadRef);
   const providersByEnvironment = useEnvironmentProviders();
   const hiddenKeys = useHiddenThreadKeys();
@@ -1130,6 +1406,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
   const [selectedTranscriptId, setSelectedTranscriptId] = useState<string | null>(null);
 
   const currentThread = projection?.thread ?? currentShell?.source ?? null;
+  const subagentTurnItemsById = new Map<string, SubagentTurnItem>();
+  for (const visibleTurnItem of visibleTurnItems) {
+    const item = visibleTurnItem.item;
+    if (item.type === "subagent") subagentTurnItemsById.set(item.subagentId, item);
+  }
   const overview = deriveThreadSubagentsOverview({
     currentThreadId: threadId,
     projection,
@@ -1151,11 +1432,14 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
         (subagent.prompt.trim().length > 0 ? promptTitle(subagent.prompt) : null) ??
         gt`Subagent`,
     );
+    const turnItem = subagentTurnItemsById.get(subagent.id);
     transcriptOptions.push({
       id: subagent.id,
       title,
       status: row.status,
       active: row.active,
+      turnItemId: turnItem?.id,
+      persistedLiveContent: turnItem?.liveContent,
     });
   }
   const selectedTranscript =
@@ -1242,6 +1526,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           openSurfaceIds: new Set(openSurfaces.map((surface) => surface.id)),
           workflowMemberDescendants: overview.workflowMemberDescendants,
           stoppingId,
+          subagentTurnItemsById,
           canOperate,
           canOperateWorkflow,
           openSideThread: (targetThreadId, intent) => {
@@ -1262,7 +1547,11 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
           openTranscript: (subagentId) => setSelectedTranscriptId(subagentId),
         }}
       >
-        <div data-testid="thread-subagents-panel" className="flex h-full min-h-0 flex-col">
+        <div
+          data-testid="thread-subagents-panel"
+          className="km-transcript flex h-full min-h-0 flex-col"
+          data-transcript-style={transcriptStyle}
+        >
           {selectedTranscript !== null ? (
             <SubagentTranscriptView
               key={selectedTranscript.id}
@@ -1276,11 +1565,24 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
             <>
               <ScrollArea scrollFade className="min-h-0 flex-1">
                 <div className="flex flex-col p-1.5">
-                  <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
-                    {overview.rows.map((row) => (
-                      <SubagentRowItem key={row.key} row={row} />
-                    ))}
-                  </ul>
+                  {isMinimalTranscriptStyle(transcriptStyle) ? (
+                    <MinimalSubagentsGroup
+                      names={transcriptOptions.map((option) => option.title).join(", ")}
+                      active={overview.rows.some((row) => row.active)}
+                    >
+                      <ul aria-label={gt`Subagents`} className="m-0 list-none p-0">
+                        {overview.rows.map((row) => (
+                          <SubagentRowItem key={row.key} row={row} />
+                        ))}
+                      </ul>
+                    </MinimalSubagentsGroup>
+                  ) : (
+                    <ul aria-label={gt`Subagents`} className="m-0 flex list-none flex-col p-0">
+                      {overview.rows.map((row) => (
+                        <SubagentRowItem key={row.key} row={row} />
+                      ))}
+                    </ul>
+                  )}
                   {familyReadState === "failed" ? (
                     <div className="mt-2 flex items-center justify-between gap-2 border-t border-border/60 px-2 pt-2 text-xs text-muted-foreground">
                       <span className="min-w-0 truncate">

@@ -1,15 +1,11 @@
 import {
-  NodeId,
-  TurnItemId,
   type OrchestrationV2GetSubagentTranscriptResult,
   type OrchestrationV2SubagentTranscriptEntry,
-  type OrchestrationV2ThreadLiveItem,
 } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
 import {
   mergeSubagentTranscriptPage,
-  reduceSubagentLiveState,
   selectSubagentTranscriptDisplay,
   selectSubagentTranscriptEntries,
   type SubagentTranscriptState,
@@ -86,33 +82,4 @@ it("selects loading, empty, unavailable, and partial transcript displays", () =>
     entries: [entry],
     partialFailure: true,
   });
-});
-it("retains the selected subagent frame across other children and clears it when rate limited", () => {
-  const empty = { liveContent: null, rateLimited: false };
-  const selectedFrame = {
-    kind: "subagent-live",
-    turnItemId: TurnItemId.make("turn-1"),
-    subagentId: NodeId.make("agent-selected"),
-    liveContent: { kind: "assistant", text: "last output" },
-  } satisfies OrchestrationV2ThreadLiveItem;
-  const otherFrame = {
-    kind: "subagent-live",
-    turnItemId: TurnItemId.make("turn-2"),
-    subagentId: NodeId.make("agent-other"),
-    liveContent: { kind: "tool", text: "other output" },
-  } satisfies OrchestrationV2ThreadLiveItem;
-
-  const selectedState = reduceSubagentLiveState(empty, selectedFrame, "agent-selected");
-  expect(selectedState).toEqual({
-    liveContent: { kind: "assistant", text: "last output" },
-    rateLimited: false,
-  });
-  expect(reduceSubagentLiveState(selectedState, otherFrame, "agent-selected")).toBe(selectedState);
-  expect(
-    reduceSubagentLiveState(
-      selectedState,
-      { kind: "live-mode", mode: "events", reason: "rate-limited" },
-      "agent-selected",
-    ),
-  ).toEqual({ liveContent: null, rateLimited: true });
 });

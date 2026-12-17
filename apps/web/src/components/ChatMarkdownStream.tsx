@@ -7,6 +7,7 @@ import {
 } from "react";
 import type { RootContent } from "hast";
 import type { Components } from "hast-util-to-jsx-runtime";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
 import { useRenderedAppearance } from "../hooks/useTheme";
 import { RenderErrorBoundary } from "./RenderErrorBoundary";
@@ -187,6 +188,11 @@ function ChatMarkdown({
   const hasFootnotes =
     extensions?.footnotes !== undefined ||
     (text.includes("[^") && /^\s*\[\^[^\]\n]+\]:/mu.test(text));
+  // Replacing the document after first paint would unmount open context chip dialogs.
+  const hasContextChips =
+    props.renderContextReference !== undefined &&
+    text.includes("](t3-context:") &&
+    collectComposerContextReferences(text).length > 0;
 
   return (
     <div
@@ -202,7 +208,7 @@ function ChatMarkdown({
       onClick={selectMarkdownLineOnTripleClick}
     >
       <ChatMarkdownRendererContext value={componentState}>
-        {hasFootnotes ? (
+        {hasFootnotes || hasContextChips ? (
           document
         ) : (
           <MarkdownHost

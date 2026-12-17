@@ -155,7 +155,13 @@ function SnapshotMarkdownHost({
   useEffect(() => requestSnapshot(cacheKey), [cacheKey]);
 
   if (recoveryKey === cacheKey && cached === undefined) return fallback;
-  if (blocks === undefined) return <div data-markdown-pending="" aria-busy="true" />;
+  if (blocks === undefined) {
+    return (
+      <div data-markdown-pending="" aria-busy="true">
+        {fallback}
+      </div>
+    );
+  }
 
   return (
     <MarkdownBlocksRenderer

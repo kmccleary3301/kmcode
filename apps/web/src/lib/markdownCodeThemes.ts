@@ -52,20 +52,15 @@ const FALLBACK_CODE_THEMES = {
 
 const resolvedMarkdownCodeThemes = new Map<string, TextmateTheme>();
 const pendingMarkdownCodeThemes = new Map<string, Promise<void>>();
-let markdownCodeThemeRevision = 0;
 const markdownCodeThemeListeners = new Set<() => void>();
 
 function notifyMarkdownCodeThemeListeners(): void {
-  markdownCodeThemeRevision += 1;
   for (const listener of markdownCodeThemeListeners) listener();
 }
 
 function subscribeToMarkdownCodeThemes(listener: () => void): () => void {
   markdownCodeThemeListeners.add(listener);
-  const unsubscribeThemeSyntax = subscribeToThemeSyntax(() => {
-    markdownCodeThemeRevision += 1;
-    listener();
-  });
+  const unsubscribeThemeSyntax = subscribeToThemeSyntax(listener);
   return () => {
     markdownCodeThemeListeners.delete(listener);
     unsubscribeThemeSyntax();
@@ -157,19 +152,19 @@ export async function resolveMarkdownCodeTheme(
   appearance: ThemeAppearance,
   syntax?: ThemeSyntax,
 ): Promise<TextmateTheme> {
-  let baseName: "pierre-light" | "pierre-dark" | null = null;
-  if (name === READABLE_LIGHT_THEME_NAME || name === "pierre-light") {
-    baseName = "pierre-light";
-  } else if (name === "pierre-dark") {
-    baseName = "pierre-dark";
-  } else if (name.startsWith("t3-syntax-") && syntax !== undefined) {
-    baseName = appearance === "light" ? "pierre-light" : "pierre-dark";
+  // Diffs can use one active palette for both modes. StreamMDX validates both slots at INIT.
+  if (name.startsWith("t3-appearance-")) {
+    const active = await getResolvedOrResolveTheme(name, "shiki-js");
+    if (active.textmate?.type === appearance) return active.textmate;
   }
-  if (baseName === null) throw new Error(`Unsupported markdown code theme '${name}'`);
-
+  const baseName = appearance === "light" ? "pierre-light" : "pierre-dark";
   const theme = await getResolvedOrResolveTheme(baseName, "shiki-js");
   if (!theme.textmate) throw new Error(`${baseName} has no TextMate registration`);
-  return convertMarkdownCodeTheme(name, appearance, theme.textmate, syntax);
+  const slotName =
+    name === baseName || (name.startsWith("t3-syntax-") && syntax !== undefined)
+      ? name
+      : DIFF_THEME_NAMES[appearance];
+  return convertMarkdownCodeTheme(slotName, appearance, theme.textmate, syntax);
 }
 
 function markdownThemeCacheKey(
@@ -177,7 +172,12 @@ function markdownThemeCacheKey(
   appearance: ThemeAppearance,
   syntax: ThemeSyntax | undefined,
 ): string | undefined {
-  if (name === READABLE_LIGHT_THEME_NAME || name === "pierre-light" || name === "pierre-dark") {
+  if (
+    name === READABLE_LIGHT_THEME_NAME ||
+    name === "pierre-light" ||
+    name === "pierre-dark" ||
+    name.startsWith("t3-appearance-")
+  ) {
     return `${appearance}:${name}`;
   }
   if (name.startsWith("t3-syntax-") && syntax !== undefined) {
@@ -210,19 +210,24 @@ function getMarkdownCodeTheme(
   return FALLBACK_CODE_THEMES[appearance];
 }
 
+function useMarkdownCodeTheme(name: string, appearance: ThemeAppearance) {
+  return useSyncExternalStore(
+    subscribeToMarkdownCodeThemes,
+    () =>
+      getMarkdownCodeTheme(
+        name || DIFF_THEME_NAMES[appearance],
+        appearance,
+        getAppliedThemeSyntax(appearance),
+      ),
+    () => FALLBACK_CODE_THEMES[appearance],
+  );
+}
+
 export function useMarkdownCodeThemes(
   lightName: string,
   darkName: string,
 ): Readonly<{ light: CodeHighlightTheme; dark: CodeHighlightTheme }> {
-  useSyncExternalStore(
-    subscribeToMarkdownCodeThemes,
-    () => markdownCodeThemeRevision,
-    () => markdownCodeThemeRevision,
-  );
-  const lightSyntax = getAppliedThemeSyntax("light");
-  const darkSyntax = getAppliedThemeSyntax("dark");
-  return {
-    light: getMarkdownCodeTheme(lightName || DIFF_THEME_NAMES.light, "light", lightSyntax),
-    dark: getMarkdownCodeTheme(darkName || DIFF_THEME_NAMES.dark, "dark", darkSyntax),
-  };
+  const light = useMarkdownCodeTheme(lightName, "light");
+  const dark = useMarkdownCodeTheme(darkName, "dark");
+  return { light, dark };
 }

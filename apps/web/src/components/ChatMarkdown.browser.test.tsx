@@ -1,14 +1,23 @@
 import { DEFAULT_READ_ALOUD_SETTINGS, EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { normalizeAppearance } from "@t3tools/shared/appearance";
 import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
-import { createRef, StrictMode, useImperativeHandle, type ReactElement } from "react";
+import { createRef, StrictMode, useImperativeHandle, type ReactElement, type Ref } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { act, render as renderBase } from "../../test/render";
 import "../index.css";
 
+import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
+import { resolveDiffThemeName, setActiveAppearanceDiffTheme } from "../lib/diffRendering";
+import {
+  clearNormalizedSyntaxTheme,
+  registerNormalizedSyntaxTheme,
+  VS_CODE_HIGH_CONTRAST,
+} from "../lib/syntaxHighlighting";
+import { getThemeDefinition } from "../themePalette";
 import { filesystemEnvironment } from "../state/filesystem";
 import { useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -336,22 +345,66 @@ function buttonsLabelled(container: HTMLElement, label: string) {
 
 const USER_MESSAGE = { userMessage: true };
 
+function SnapshotConfig({ ref }: { ref: Ref<KmMarkdownRenderConfig> }) {
+  const config = useKmMarkdownRenderConfig({
+    isStreaming: false,
+    parseRawHtml: true,
+    lineBreaks: false,
+    streamWordFade: false,
+    pullRequestRepositoryUrl: null,
+    skillNames: [],
+  });
+  useImperativeHandle(ref, () => config, [config]);
+  return null;
+}
+
+it.each(["t3-light", "parchment-light", "parchment-dark", "high-contrast"])(
+  "compiles snapshot lists and highlighted code with the resolved %s palette",
+  async (palette) => {
+    setup();
+    using cleanup = new DisposableStack();
+    cleanup.defer(clearNormalizedSyntaxTheme);
+    if (palette === "high-contrast") {
+      const previous = getClientSettings();
+      cleanup.defer(() => __setClientSettingsForTests(previous));
+      __setClientSettingsForTests({ ...previous, codeTheme: VS_CODE_HIGH_CONTRAST.name });
+    } else {
+      const mode = palette === "parchment-dark" ? "dark" : "light";
+      appearance.value = mode;
+      if (palette === "t3-light") {
+        setActiveAppearanceDiffTheme(palette);
+      } else {
+        const result = normalizeAppearance(getThemeDefinition("parchment"));
+        if (result.status !== "success") throw new Error("Could not load Parchment.");
+        const variant = result.profile.variants.find((item) => item.appearance === mode);
+        if (!variant) throw new Error(`Missing Parchment ${mode} variant.`);
+        registerNormalizedSyntaxTheme(result.profile, variant);
+      }
+      await vi.waitFor(() =>
+        expect(resolveDiffThemeName("light")).toBe(resolveDiffThemeName("dark")),
+      );
+    }
+    const configRef = createRef<KmMarkdownRenderConfig>();
+    await using _screen = await renderBase(<SnapshotConfig ref={configRef} />);
+    await vi.waitFor(() => {
+      expect(configRef.current?.themes.light).toMatchObject({ type: "light" });
+      expect(configRef.current?.themes.dark).toMatchObject({ type: "dark" });
+    });
+    const config = configRef.current;
+    if (!config) throw new Error("Snapshot configuration did not mount.");
+    const blocks = await compileKmMarkdownSnapshot(
+      `- Meridians sweep with an even \`sin\` curve (${palette})\n\n\`\`\`ts\nconst angle = 42;\n\`\`\``,
+      config,
+    );
+    expect(blocks.map((block) => block.type)).toContain("list");
+    expect(JSON.stringify(blocks)).toMatch(/"fg":"#[0-9a-f]{6}/i);
+  },
+);
+
 it("admits a live snapshot while the abandoned request for the same text is rejecting", async () => {
   setup();
   const configRef = createRef<KmMarkdownRenderConfig>();
-  function SnapshotConfig() {
-    const config = useKmMarkdownRenderConfig({
-      isStreaming: false,
-      parseRawHtml: true,
-      lineBreaks: false,
-      streamWordFade: false,
-      pullRequestRepositoryUrl: null,
-      skillNames: [],
-    });
-    useImperativeHandle(configRef, () => config, [config]);
-    return null;
-  }
-  await using _screen = await renderBase(<SnapshotConfig />);
+  await using _screen = await renderBase(<SnapshotConfig ref={configRef} />);
   const config = configRef.current;
   if (!config) throw new Error("Snapshot configuration did not mount.");
   const text = flywheelReport;
@@ -375,12 +428,20 @@ it("renders the transcript style preview through the snapshot worker across remo
     "- Meridians sweep with an even `sin` curve",
     "- Back lines fade, so it reads as a sphere",
   ].join("\n");
+  let firstPaint: string | undefined;
   const preview = (row: number, style: string) => (
     <StrictMode>
-      <ChatMarkdown key={row} className={style} cwd={undefined} text={text} />
+      <div
+        ref={(node) => {
+          if (node) firstPaint ??= node.querySelector("ul > li > code")?.textContent ?? "";
+        }}
+      >
+        <ChatMarkdown key={row} className={style} cwd={undefined} text={text} />
+      </div>
     </StrictMode>
   );
   await using screen = await renderBase(preview(0, "km"));
+  expect(firstPaint).toBe("sin");
   for (const row of [0, 1, 2]) {
     await screen.rerender(preview(row, "terminal"));
     await screen.rerender(preview(row, "km"));
@@ -389,7 +450,7 @@ it("renders the transcript style preview through the snapshot worker across remo
     expect(
       screen.container.querySelector("[data-markdown-error], [data-markdown-pending]"),
     ).toBeNull();
-    const items = screen.container.querySelectorAll("ul > li");
+    const items = screen.container.querySelectorAll("[data-stream-mdx] ul > li");
     expect([...items].map((item) => item.textContent)).toEqual([
       "Meridians sweep with an even sin curve",
       "Back lines fade, so it reads as a sphere",
@@ -497,6 +558,31 @@ it.each([false, true])(
     }
   },
 );
+
+it("keeps a context chip opened on first paint open when markdown settles", async () => {
+  setup();
+  const message = (
+    <ChatMarkdown
+      cwd={undefined}
+      text="Review [sidebar](t3-context://v1/preview-annotation/sidebar)."
+      extensions={USER_MESSAGE}
+      renderContextReference={({ label }) => (
+        <details>
+          <summary>{label}</summary>
+          {label}
+        </details>
+      )}
+    />
+  );
+  await using screen = await renderBase(message);
+  const summary = screen.container.querySelector("summary");
+  if (!summary) throw new Error("Context chip missing at first paint.");
+  summary.click();
+  await vi.waitFor(() =>
+    expect(screen.container.querySelector("[data-markdown-pending]")).toBeNull(),
+  );
+  expect(screen.container.querySelector("details")?.open).toBe(true);
+});
 
 it("preserves surrounding blocks when a snapshot worker cannot compile the message", async () => {
   setup();

@@ -36,7 +36,11 @@ import {
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
 
-const highContrastThemes = { light: VS_CODE_HIGH_CONTRAST, dark: VS_CODE_HIGH_CONTRAST };
+// The high-contrast code surface stays black in both modes, but Shiki needs distinct registrations.
+const highContrastThemes = {
+  light: { ...VS_CODE_HIGH_CONTRAST, name: `${VS_CODE_HIGH_CONTRAST.name}-light`, type: "light" },
+  dark: VS_CODE_HIGH_CONTRAST,
+} as const;
 
 export interface KmMarkdownRenderOptions {
   readonly lineBreaks: boolean;

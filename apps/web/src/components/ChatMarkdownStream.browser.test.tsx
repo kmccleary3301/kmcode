@@ -428,20 +428,22 @@ describe("ChatMarkdown context references", () => {
   });
 
   it("reads formatted context labels through nested markup instead of the context id", async () => {
-    const seen: Array<string> = [];
     await using screen = await renderChatMarkdown(
       <ChatMarkdown
         cwd={undefined}
         text="See [**Bold** `code`](t3-context://v1/terminal/term-1)."
-        renderContextReference={({ kind, label }) => {
-          seen.push(`${kind}: ${label}`);
-          return <button>{label}</button>;
-        }}
+        renderContextReference={({ kind, label }) => (
+          <button>
+            {kind}: {label}
+          </button>
+        )}
       />,
     );
     await waitForMarkdown(screen.container);
 
-    expect(seen).toEqual(["terminal: Bold code"]);
+    expect(
+      Array.from(screen.container.querySelectorAll("button"), (button) => button.textContent),
+    ).toEqual(["terminal: Bold code"]);
   });
 });
 describe("ChatMarkdown favicon privacy", () => {

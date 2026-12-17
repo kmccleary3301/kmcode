@@ -388,7 +388,7 @@ export function parseListing(output: string, pathHint: string | null): OmpListin
           ? {
               kind: row[1] === "*" ? "match" : row[3] ? "range" : "context",
               gutter: row[3] ? `${row[2]}-${row[3]}` : (row[2] ?? ""),
-              text: row[4] ?? "",
+              text: (row[4] ?? "").replace(/^ /, ""),
             }
           : { kind: "context", gutter: catRow?.[1] ?? "", text: catRow?.[2] ?? "" },
       );
@@ -426,6 +426,7 @@ export function parseListing(output: string, pathHint: string | null): OmpListin
       gapPending = false;
       continue;
     }
+    if (/^Read file .+, lines \d+(?:-\d+)?$/.test(trimmed)) continue;
     section().notes.push(trimmed);
     otherCount += 1;
   }

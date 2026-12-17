@@ -470,6 +470,7 @@ function TimelineToolWorkEntryCardRow(props: {
     cwd: ctx.markdownCwd ?? props.workspaceRoot,
     icon,
     detailSource,
+    turnItemSource: ctx.turnItemSource,
     disclosureCache: ctx.workGroupViewState.expandedEntries,
     autoExpanded: props.autoExpanded ?? ctx.autoExpandedEntryIds.has(workEntry.id),
     onToggleEntry,

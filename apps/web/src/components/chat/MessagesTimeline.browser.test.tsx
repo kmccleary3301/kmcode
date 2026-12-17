@@ -773,7 +773,7 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(work).toHaveAttribute("aria-expanded", "false");
   });
 
-  it("wraps fetched file reads and highlights more lines as they scroll into view", async () => {
+  it("keeps fetched file reads syntax-highlighted in a scrollable pane", async () => {
     setup();
     const path = "/repo/src/a/long/path/to/worker.ts";
     const firstLine = `    const workerName = "${"background worker ".repeat(6)}";`;
@@ -816,20 +816,31 @@ describe("MessagesTimeline work rows", () => {
     const toggle = screen.button(/^Read .*worker\.ts/);
     await click(toggle);
     const output = await vi.waitFor(() => {
-      const region = screen.container.querySelector<HTMLElement>('[aria-label="File contents"]');
+      const region = screen.container.querySelector<HTMLElement>(
+        '[aria-label="File contents"] [data-bottom-stick-viewport]',
+      );
       expect(region).not.toBeNull();
       return region!;
     });
     const codeLines = Array.from(output.querySelectorAll("code"));
     const [first, second] = codeLines;
     const last = codeLines.at(-1)!;
+    const hasSyntaxHighlight = (line: Element | undefined) =>
+      Array.from(line?.querySelectorAll("span") ?? []).some((span) =>
+        (span.getAttribute("style") ?? "").includes("--shiki-"),
+      );
     expect(first?.textContent).toBe(firstLine);
     expect(first!.getBoundingClientRect().height).toBeGreaterThan(
       second!.getBoundingClientRect().height,
     );
     expect(output.scrollWidth).toBe(output.clientWidth);
     expect(output.scrollHeight).toBeGreaterThan(output.clientHeight);
-    expect(screen.text()).toContain("L2115-2154");
+    const lineNumbers = Array.from(
+      output.querySelectorAll<HTMLElement>(".omp-code-gutter"),
+      (gutter) => gutter.textContent,
+    );
+    expect(lineNumbers[0]).toBe("2115");
+    expect(lineNumbers.at(-1)).toBe("2154");
     expect(screen.text()).not.toContain("Read file ");
 
     await userEvent.hover(page.getByText("worker.ts", { exact: true }));
@@ -841,15 +852,13 @@ describe("MessagesTimeline work rows", () => {
       );
     });
 
-    await vi.waitFor(() => expect(first?.querySelector("span")?.style.color).toBeTruthy());
-    expect(last.querySelector("span")).toBeNull();
+    await vi.waitFor(() => expect(hasSyntaxHighlight(first)).toBe(true));
+    await vi.waitFor(() => expect(hasSyntaxHighlight(last)).toBe(true));
     await act(async () => {
       output.scrollTop = output.scrollHeight;
     });
-    await vi.waitFor(() => expect(last.querySelector("span")?.style.color).toBeTruthy());
-    expect(codeLines[37]?.querySelector("span")?.style.color).toBe(
-      second?.querySelector("span")?.style.color,
-    );
+    expect(hasSyntaxHighlight(last)).toBe(true);
+    expect(hasSyntaxHighlight(codeLines[37])).toBe(true);
     expect(last.textContent).toBe(lines.at(-1));
 
     await click(output);
@@ -2769,11 +2778,11 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     />,
   );
   await expect.element(screen.getByText("The provider stopped this turn.")).toBeVisible();
-  expect(screen.container.querySelector('[data-work-entry-id="cmd-before-error"]')).toBeNull();
+  expect(screen.container.querySelector('[data-timeline-row-id="cmd-before-error"]')).toBeNull();
 
   await click(screen.button(/^Worked/));
   await vi.waitFor(() => {
-    const row = screen.container.querySelector('[data-work-entry-id="cmd-before-error"]');
+    const row = screen.container.querySelector('[data-timeline-row-id="cmd-before-error"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("pwd");
   });
@@ -2839,7 +2848,7 @@ it("renders lone in-progress tools on settled failed turns in WorkGroupSection",
     />,
   );
   await vi.waitFor(() => {
-    const row = screen.container.querySelector('[data-work-entry-id="cmd-trailing-running"]');
+    const row = screen.container.querySelector('[data-timeline-row-id="cmd-trailing-running"]');
     expect(row).not.toBeNull();
     expect(row?.textContent).toContain("git status");
   });

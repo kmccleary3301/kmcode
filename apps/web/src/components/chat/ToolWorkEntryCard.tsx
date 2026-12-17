@@ -37,17 +37,20 @@ import { workEntryDisplayIndicatesToolFailure, type WorkLogEntry } from "../../s
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { namedClipboardTarget, useCopyToClipboard } from "../../hooks/useCopyToClipboard";
-import { useThreadProjection, useThreadShell } from "../../state/entities";
+import { useServerConfigs, useThreadProjection, useThreadShell } from "../../state/entities";
 import { useTurnItemDetail } from "../../state/queries";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ShimmerLayers } from "../ui/shimmer";
 import { OmpToolPane } from "./omp-pane/OmpToolPane";
+import { CommandOutputPanel } from "./CommandOutputPanel";
 import { GlyphSwap } from "./GlyphSwap";
 import { ompPaneModel, type OmpPaneModel } from "./omp-pane/ompPaneModel";
 import { ToolActivityPresenter } from "./ToolActivityPresenter";
+import type { TurnItemSource } from "./timelineRowContext";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { readNativeTodoPlan } from "./todoPlan";
 import { NativeWaitingPane, readNativeWaitState, WaitClockGlyph } from "./NativeWaitingPane";
@@ -478,6 +481,7 @@ export function ToolWorkEntryCard(props: {
   /** An identity mark (integration logo, KM monogram); null for generic tools. */
   readonly icon: ReactNode;
   readonly detailSource?: ToolWorkEntryDetailSource | null | undefined;
+  readonly turnItemSource?: TurnItemSource | undefined;
   readonly onImageExpand?: ((source: string, alt: string) => void) | undefined;
   readonly disclosureCache?: Set<string> | undefined;
   readonly lifecycleItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
@@ -507,6 +511,17 @@ export function ToolWorkEntryCard(props: {
   const targetThreadId = targetThreadIdValue.length > 0 ? ThreadId.make(targetThreadIdValue) : null;
   const projectedSource = props.detailSource?.kind === "projected" ? props.detailSource : null;
   const targetEnvironmentId = projectedSource?.environmentId ?? props.environmentId;
+  const serverConfigs = useServerConfigs();
+  const environmentStreamsCommandOutput =
+    targetEnvironmentId != null &&
+    serverConfigs.get(targetEnvironmentId)?.environment.capabilities.commandOutputStreaming ===
+      true;
+  const streamsCommandOutput =
+    projectedSource !== null &&
+    projectedSource.projectedItem.item.type === "command_execution" &&
+    (props.turnItemSource === undefined
+      ? environmentStreamsCommandOutput
+      : props.turnItemSource.commandOutput !== undefined);
   const parentThreadId =
     projectedSource?.projectedItem.sourceThreadId ?? nativeItem?.threadId ?? null;
   const parentThreadRef =
@@ -633,7 +648,8 @@ export function ToolWorkEntryCard(props: {
   const fetchesInputDetails =
     !compactDirectRead && needsInputDetail && (cardBodyOpen || inputCopyRequested);
   const fetchesOutputDetails =
-    (needsOutputDetail && (cardBodyOpen || outputCopyRequested)) || (needsFileBody && cardBodyOpen);
+    (needsOutputDetail && ((!streamsCommandOutput && cardBodyOpen) || outputCopyRequested)) ||
+    (needsFileBody && cardBodyOpen);
   const queryTarget =
     projectedSource !== null &&
     detailWireItem !== undefined &&
@@ -916,6 +932,7 @@ export function ToolWorkEntryCard(props: {
   const canCopyInput = hasWorkEntryCallContent(entry);
   const canCopyOutput = paneModel.output !== null || needsOutputDetail;
   const outputDetailLoading =
+    !streamsCommandOutput &&
     fetchesOutputDetails &&
     !hasCurrentFetchedItem &&
     lastFetchedItem === undefined &&
@@ -1055,7 +1072,14 @@ export function ToolWorkEntryCard(props: {
     </>
   );
   const outputOverride =
-    paneModel.outputHasImages && resolvedDetailSource ? (
+    streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
+      <CommandOutputPanel
+        environmentId={projectedSource.environmentId}
+        threadId={projectedSource.projectedItem.sourceThreadId}
+        itemId={projectedSource.projectedItem.sourceItemId}
+        source={props.turnItemSource?.commandOutput}
+      />
+    ) : paneModel.outputHasImages && resolvedDetailSource ? (
       <ToolDetailBody
         source={resolvedDetailSource}
         side="result"
@@ -1089,7 +1113,7 @@ export function ToolWorkEntryCard(props: {
       : isBash
         ? 20
         : summaryData.family === "read"
-          ? 12
+          ? undefined
           : paneModel.outputListing !== null
             ? 8
             : 3;
@@ -1138,16 +1162,22 @@ export function ToolWorkEntryCard(props: {
           )}
         >
           {objectIsPath ? (
-            <>
-              {objectSlash >= 0 ? (
-                <span className="min-w-0 flex-1 truncate text-muted-foreground">
-                  {objectPath.slice(0, objectSlash + 1)}
+            <SharedTooltipTrigger
+              render={<span className="flex min-w-0 overflow-hidden" />}
+              label={compactReadPath ?? summaryData.object}
+              variant="path"
+            >
+              <>
+                {objectSlash >= 0 ? (
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                    {objectPath.slice(0, objectSlash + 1)}
+                  </span>
+                ) : null}
+                <span className="min-w-0 truncate font-semibold text-foreground/90">
+                  {objectPath.slice(objectSlash + 1)}
                 </span>
-              ) : null}
-              <span className="min-w-0 truncate font-semibold text-foreground/90">
-                {objectPath.slice(objectSlash + 1)}
-              </span>
-            </>
+              </>
+            </SharedTooltipTrigger>
           ) : (
             <span
               ref={summaryData.isWebSearch ? searchHeaderObjectRef : undefined}

@@ -29,19 +29,29 @@ it("shows the active todo list and exposes the current goal action", async () =>
     icon: <TargetIcon aria-hidden />,
     title: "Active goal",
     description: "Ship the release",
+    composerGoal: {
+      title: "Active goal",
+      objective: "Ship the release",
+      usage: null,
+    },
   };
   let startedGoals = 0;
 
   await using _screen = await render(
-    <ComposerStatusBumps
-      canStartGoal
-      goal={goal}
-      onStartGoal={() => {
-        startedGoals += 1;
-      }}
-      todoPlan={todoPlan}
-      work={work}
-    />,
+    <div className="relative mt-32">
+      <ComposerStatusBumps
+        canStartGoal
+        environmentId={undefined}
+        threadId={null}
+        goal={goal}
+        onStartGoal={() => {
+          startedGoals += 1;
+        }}
+        todoPlan={todoPlan}
+        work={work}
+      />
+      <div aria-hidden className="h-16 rounded-xl border border-border bg-card" />
+    </div>,
   );
 
   await expect.element(page.getByText("Monitoring pull request", { exact: false })).toBeVisible();
@@ -49,9 +59,10 @@ it("shows the active todo list and exposes the current goal action", async () =>
   await page.getByRole("button", { name: /To-dos:/ }).click();
   const todoDialog = page.getByRole("dialog", { name: "Active to-dos" });
   await expect.element(todoDialog.getByText("Run the checks", { exact: true })).toBeVisible();
-  await expect.element(todoDialog.getByText("Waiting for access", { exact: false })).toBeVisible();
+  await expect.element(todoDialog.getByText("Merge the result", { exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: /To-dos:/ }).click();
+  await page.getByRole("button", { name: /Goal status:/ }).click();
   await page.getByRole("button", { name: "New goal" }).click();
   expect(startedGoals).toBe(1);
 });

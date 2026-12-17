@@ -28,10 +28,19 @@ import {
   readResponseSubagents,
   readThreadTurnItems,
   useAssistantMessageText,
+  useProject,
+  useThreadShell,
 } from "../../state/entities";
 import { MessageCopyButton } from "./MessageCopyButton";
 import { AssistantCitationSource } from "./AssistantCitationSource";
-import { resolveAssistantMessageCopyState } from "./MessagesTimeline.logic";
+import {
+  resolveAssistantMessageCopyState,
+  type TurnRecap as TurnRecapModel,
+} from "./MessagesTimeline.logic";
+import { useDiffPanelStore } from "../../diffPanelStore";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { useFileContextMenuHandler } from "~/fileContextMenu";
+import { TurnRecap } from "./TurnRecap";
 import { cn } from "~/lib/utils";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { useV2ItemSupport } from "../../state/v2ItemSupport";
@@ -62,6 +71,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
     streaming: transcriptStyle !== "default" && Boolean(row.message.streaming),
     reducedMotion,
   });
+  const [recapAtMount] = useState(row.turnRecap !== undefined);
   return (
     <>
       <div className="relative min-w-0 px-1 py-0.5">
@@ -125,6 +135,9 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
               />
             )}
           </AssistantCitationSource>
+          {row.turnRecap ? (
+            <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
+          ) : null}
         </div>
         {!row.showAssistantMeta &&
         !row.assistantMetaBelow &&
@@ -147,6 +160,51 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   );
 }
 
+function AssistantTurnRecap({
+  recap,
+  entering,
+}: {
+  readonly recap: TurnRecapModel;
+  readonly entering: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const thread = useThreadShell(ctx.threadRef);
+  const activeProject = useProject(
+    thread?.projectId ? { environmentId: thread.environmentId, projectId: thread.projectId } : null,
+  );
+  const onFileContextMenu = useFileContextMenuHandler(ctx.activeThreadEnvironmentId);
+  return (
+    <TurnRecap
+      recap={recap}
+      entering={entering}
+      disclosureCache={ctx.workGroupViewState.expandedEntries}
+      resolvedTheme={ctx.resolvedTheme}
+      onOpenFile={(path) => {
+        if (!ctx.threadRef) return;
+        if (recap.checkpoint) {
+          useDiffPanelStore.getState().selectTurn(ctx.threadRef, recap.runId, path);
+          useRightPanelStore.getState().open(ctx.threadRef, "diff");
+        } else {
+          useRightPanelStore.getState().openFile(ctx.threadRef, path);
+        }
+      }}
+      onFileContextMenu={(filePath, event) =>
+        onFileContextMenu(
+          {
+            environmentId: ctx.activeThreadEnvironmentId,
+            filePath,
+            workspaceRoot: ctx.workspaceRoot,
+            repositoryRoot:
+              thread?.worktreePath == null
+                ? activeProject?.repositoryIdentity?.rootPath
+                : undefined,
+          },
+          event,
+        )
+      }
+    />
+  );
+}
 /** Text an agent sent with `send_to_user`, shown as its own words. */
 export function SentMessageTimelineRow({
   row,

@@ -64,8 +64,9 @@ import {
   ChevronRightIcon,
   CircleAlertIcon,
   ExternalLinkIcon,
-  XIcon,
   RotateCcwIcon,
+  TerminalIcon,
+  XIcon,
 } from "lucide-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import { Button, InlineButton } from "../ui/button";
@@ -366,6 +367,7 @@ type WorkEntryRowProps = {
   workspaceRoot: string | undefined;
   displayLabel?: string | undefined;
   groupAnchorKey?: string;
+  nativeNoticeRepeat?: Extract<TimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
 };
 const NO_LIFECYCLE_ITEMS: ReadonlyArray<OrchestrationV2TurnItem> = [];
 
@@ -653,23 +655,49 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
   if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
   const notice = workEntry.structuredPayload;
+  const fallback = workEntry.nativeTerminalFallback;
+  const nativeTerminalAction =
+    fallback !== undefined && ctx.onOpenNativeTerminal !== undefined ? (
+      <button
+        type="button"
+        className="inline-flex min-h-7 shrink-0 items-center gap-1 rounded px-1.5 text-xs font-medium text-muted-foreground hover:bg-accent/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={(event) => {
+          event.stopPropagation();
+          ctx.onOpenNativeTerminal?.(fallback);
+        }}
+        onKeyDown={stopRowToggle}
+      >
+        <TerminalIcon aria-hidden className="size-3.5" />
+        <T>Open in terminal</T>
+      </button>
+    ) : null;
+  const signInAction =
+    notice?.type === "system_notice" &&
+    notice.mcpSignIn !== undefined &&
+    notice.providerThreadId !== null ? (
+      <McpSignInAction
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={notice.threadId}
+        providerThreadId={notice.providerThreadId}
+        server={notice.mcpSignIn.server}
+        noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    ) : null;
+  const noticeAction =
+    signInAction !== null || nativeTerminalAction !== null ? (
+      <span className="inline-flex items-center gap-1.5">
+        {signInAction}
+        {nativeTerminalAction}
+      </span>
+    ) : undefined;
   if (transcriptStyle !== "default" && notice?.type === "system_notice") {
     return (
       <NativeNotice
         item={notice}
+        repeat={props.nativeNoticeRepeat}
         timestampFormat={timestampFormat}
         expanded={expanded}
-        action={
-          notice.mcpSignIn !== undefined && notice.providerThreadId !== null ? (
-            <McpSignInAction
-              environmentId={ctx.activeThreadEnvironmentId}
-              threadId={notice.threadId}
-              providerThreadId={notice.providerThreadId}
-              server={notice.mcpSignIn.server}
-              noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
-            />
-          ) : undefined
-        }
+        action={noticeAction}
         onExpandedChange={(open) => {
           if (open !== expanded) toggleExpanded();
         }}
@@ -1003,6 +1031,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       }
       trailing={
         <>
+          {nativeTerminalAction}
           {/* Notices skip the timestamp so hovering never moves Sign in. */}
           {item?.type !== "system_notice" ? (
             <TimelineRowTimestamp

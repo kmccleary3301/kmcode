@@ -105,6 +105,9 @@ import {
   userMessageFileLabel,
 } from "./TimelineUserMessageRow.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { usePresence } from "~/lib/motion";
+import { ActivityDisclosurePanel } from "./ActivityDisclosure";
+import { CursorTodoPanel } from "./CursorTodoPanel";
 
 // Drawn inside the media so dark screenshots keep an edge on the dark background.
 const MEDIA_EDGE_CLASS_NAME =
@@ -359,6 +362,29 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
         <UserTimelineRow row={row} note={note} />
       )}
     </>
+  );
+}
+
+function DockedTodoPlan({
+  plan,
+  live,
+}: {
+  readonly plan: Extract<TimelineRow, { kind: "message" }>["plan"];
+  readonly live: boolean;
+}) {
+  const ctx = use(TimelineRowCtx);
+  const presence = usePresence(plan !== undefined);
+  const [shownPlan, setShownPlan] = useState(plan);
+  if (plan !== undefined && shownPlan !== plan) setShownPlan(plan);
+  if (!presence.mounted || shownPlan === undefined) return null;
+  return (
+    <ActivityDisclosurePanel open={presence.shown} instant={presence.shown}>
+      <CursorTodoPanel
+        plan={shownPlan}
+        live={live}
+        disclosureCache={ctx.workGroupViewState.expandedEntries}
+      />
+    </ActivityDisclosurePanel>
   );
 }
 
@@ -1280,6 +1306,9 @@ function UserTimelineRow({
                 />
               </div>
             )}
+            {!folded || expanded ? (
+              <DockedTodoPlan plan={row.plan} live={row.planRunLive === true} />
+            ) : null}
           </div>
         ) : null}
         {floatActions ? (

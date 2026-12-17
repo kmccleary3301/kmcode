@@ -16,7 +16,7 @@ import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
-import { workEntryDisplayIndicatesToolFailure } from "../../session-logic";
+import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
@@ -67,17 +67,22 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { TranscriptStyleCtx } from "./transcriptStyle";
+import { workEntryPresentation } from "./toolWorkEntryCompactSummary";
+import { ToolIntentTag } from "./ToolIntentTag";
 
 export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
   groupedEntries,
   isExpandedToolGroup,
   displayLabel,
+  nativeNoticeRepeat,
 }: {
   anchorKey: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
+  nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
@@ -110,6 +115,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           workspaceRoot={workspaceRoot}
           displayLabel={displayLabel}
           groupAnchorKey={anchorKey}
+          nativeNoticeRepeat={nativeNoticeRepeat}
         />
       ))}
     </section>
@@ -560,6 +566,7 @@ function LiveActivityRow({
   failed = false,
   active = false,
   shimmer = false,
+  intent,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -569,6 +576,7 @@ function LiveActivityRow({
   failed?: boolean;
   active?: boolean;
   shimmer?: boolean;
+  intent?: string | undefined;
 }) {
   const animated = active && !failed;
   const showShimmer = animated && shimmer;
@@ -582,6 +590,7 @@ function LiveActivityRow({
         iconName={iconName}
         iconNode={iconNode}
         toolIcon={toolIcon}
+        intent={intent}
         failed={failed}
         announceFailure={failed}
         active={animated && !shimmer}
@@ -594,6 +603,7 @@ function LiveActivityRow({
             iconNode={iconNode}
             toolIcon={toolIcon}
             highlighted
+            intent={intent}
           />
         </ActivityShimmerOverlay>
       ) : null}
@@ -610,6 +620,7 @@ function LiveActivityContent({
   announceFailure = false,
   active = false,
   highlighted = false,
+  intent,
 }: {
   label: ReactNode;
   iconName: WorkEntryIconName | undefined;
@@ -619,6 +630,7 @@ function LiveActivityContent({
   announceFailure?: boolean;
   active?: boolean;
   highlighted?: boolean;
+  intent?: string | undefined;
 }) {
   const gt = useGT();
   const showTrailingFailureMark =
@@ -654,16 +666,19 @@ function LiveActivityContent({
         ) : null
       }
       label={
-        <span
-          className={cn(
-            "block truncate",
-            highlighted && "text-foreground",
-            active && "live-tool-shine",
-          )}
-        >
-          <ShimmerLayers active={active} underlay>
-            <span className="block truncate">{label}</span>
-          </ShimmerLayers>
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span
+            className={cn(
+              "min-w-0 truncate",
+              highlighted && "text-foreground",
+              active && "live-tool-shine",
+            )}
+          >
+            <ShimmerLayers active={active} underlay>
+              <span className="block truncate">{label}</span>
+            </ShimmerLayers>
+          </span>
+          {intent === undefined ? null : <ToolIntentTag intent={intent} />}
         </span>
       }
       trailing={
@@ -681,6 +696,7 @@ export function LiveWorkEntryTimelineRow({
   row: Extract<TimelineRow, { kind: "work-live" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const transcriptStyle = use(TranscriptStyleCtx);
   const serverIcon = useMcpServerIcon(row.entry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -691,6 +707,13 @@ export function LiveWorkEntryTimelineRow({
   );
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
+  const intent =
+    transcriptStyle !== "terminal" &&
+    row.entry.questionAnswer === undefined &&
+    workLogEntryIsToolLike(row.entry)
+      ? workEntryPresentation(row.entry).intent
+      : undefined;
+  const visibleIntent = intent !== label ? intent : undefined;
 
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
@@ -775,6 +798,7 @@ export function LiveWorkEntryTimelineRow({
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
+        intent={visibleIntent}
       />
     </button>
   );
@@ -786,6 +810,7 @@ export function WorkGroupToggleTimelineRow({
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
 }) {
   const ctx = use(TimelineRowCtx);
+  const transcriptStyle = use(TranscriptStyleCtx);
   const serverIcon = useMcpServerIcon(row.toolSourceKey);
   return (
     <WorkGroupHeader
@@ -797,6 +822,7 @@ export function WorkGroupToggleTimelineRow({
       createdAt={row.createdAt}
       timestampFormat={ctx.timestampFormat}
       onToggle={() => ctx.onToggleWorkGroup(row.groupId, row.id, row.expanded)}
+      intent={transcriptStyle === "terminal" ? undefined : row.intent}
     />
   );
 }
@@ -805,6 +831,7 @@ function WorkGroupHeader(props: {
   label: string;
   iconName: WorkEntryIconName;
   toolIcon?: ToolActivityIcon | undefined;
+  intent?: string | undefined;
   failed?: boolean | undefined;
   expanded: boolean;
   createdAt: string;
@@ -825,7 +852,12 @@ function WorkGroupHeader(props: {
           muted
         />
       }
-      label={<span className="block truncate">{props.label}</span>}
+      label={
+        <span className="flex min-w-0 items-baseline gap-1.5">
+          <span className="block truncate">{props.label}</span>
+          {props.intent === undefined ? null : <ToolIntentTag intent={props.intent} />}
+        </span>
+      }
       trailing={
         <TimelineRowTimestamp createdAt={props.createdAt} timestampFormat={props.timestampFormat} />
       }

@@ -67,6 +67,7 @@ import {
   type WorktreeSetupSnapshot,
   type OrchestrationV2ProjectedTurnItem,
   type RunAttemptId,
+  type OrchestrationV2TurnItem,
   type RuntimeRequestId,
   RunId,
   type ThreadId,
@@ -97,6 +98,7 @@ import {
   type NativeTodoPlan,
   type NativeTodoTask,
 } from "./todoPlan";
+import { workEntryPresentation } from "./toolWorkEntryCompactSummary";
 export function timelineEntryRunId(entry: TimelineEntry): RunId | null {
   if (entry.kind === "message") {
     return entry.message.role === "assistant" ? (entry.message.runId ?? null) : null;
@@ -561,6 +563,12 @@ export interface TurnRecap {
   readonly checkpoint: boolean;
 }
 
+type NativeNoticeItem = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
+type NativeNoticeRepeat = {
+  readonly count: number;
+  readonly firstUpdatedAt: NativeNoticeItem["updatedAt"];
+  readonly lastUpdatedAt: NativeNoticeItem["updatedAt"];
+};
 const INLINE_AGENT_LIMIT = 3;
 
 type TurnAgents = {
@@ -618,6 +626,7 @@ type MessagesTimelineRowContent =
       groupedEntries: WorkLogEntry[];
       isExpandedToolGroup: boolean;
       displayLabel?: string;
+      nativeNoticeRepeat?: NativeNoticeRepeat;
     }
   | {
       kind: "work-live";
@@ -657,6 +666,7 @@ type MessagesTimelineRowContent =
       expanded: boolean;
       summary: string;
       summaryKind: ToolGroupSummaryKind;
+      intent?: string;
       toolSurface?: WorkLogEntry["toolSurface"];
       toolIcon?: WorkLogEntry["toolIcon"];
       /** The group's tool source, so a client can show an icon the provider didn't send. */
@@ -678,6 +688,15 @@ type MessagesTimelineRowContent =
       createdAt: string;
       runId: RunId;
       label: string;
+      expanded: boolean;
+    }
+  | {
+      kind: "background-runs-fold";
+      id: string;
+      createdAt: string;
+      groupId: string;
+      count: number;
+      previews: ReadonlyArray<{ runId: RunId; text: string }>;
       expanded: boolean;
     }
   | {
@@ -1483,6 +1502,332 @@ function findBuriedReplyIndex(
   }
   return null;
 }
+interface RepeatedNativeNoticeRun extends NativeNoticeRepeat {
+  readonly firstIndex: number;
+  readonly lastIndex: number;
+}
+
+function timelineEntryNativeNotice(entry: TimelineEntry): NativeNoticeItem | null {
+  if (entry.kind !== "work") return null;
+  const item = entry.entry.projectedItem?.item;
+  return item?.type === "system_notice" ? item : null;
+}
+
+function deriveRepeatedNativeNoticeRuns(
+  entries: ReadonlyArray<TimelineEntry>,
+): RepeatedNativeNoticeRun[] {
+  const runs: RepeatedNativeNoticeRun[] = [];
+  let current:
+    | {
+        readonly firstIndex: number;
+        lastIndex: number;
+        count: number;
+        readonly item: NativeNoticeItem;
+        lastUpdatedAt: NativeNoticeItem["updatedAt"];
+      }
+    | undefined;
+
+  const flush = () => {
+    if (current !== undefined && current.count > 1) {
+      runs.push({
+        firstIndex: current.firstIndex,
+        lastIndex: current.lastIndex,
+        count: current.count,
+        firstUpdatedAt: current.item.updatedAt,
+        lastUpdatedAt: current.lastUpdatedAt,
+      });
+    }
+    current = undefined;
+  };
+
+  for (let index = 0; index < entries.length; index += 1) {
+    const item = timelineEntryNativeNotice(entries[index]!);
+    if (
+      item === null ||
+      item.mcpSignIn !== undefined ||
+      item.nativeTerminalFallback !== undefined
+    ) {
+      flush();
+      continue;
+    }
+    if (
+      current !== undefined &&
+      current.item.level === item.level &&
+      current.item.message === item.message
+    ) {
+      current.lastIndex = index;
+      current.lastUpdatedAt = item.updatedAt;
+      current.count += 1;
+      continue;
+    }
+    flush();
+    current = {
+      firstIndex: index,
+      lastIndex: index,
+      count: 1,
+      item,
+      lastUpdatedAt: item.updatedAt,
+    };
+  }
+  flush();
+  return runs;
+}
+
+interface BackgroundRunGroup {
+  readonly runId: RunId;
+  readonly entries: TimelineEntry[];
+  readonly entryIds: Set<string>;
+  readonly createdAt: string;
+  startedByUserPrompt: boolean;
+  hasAutomaticBoundary: boolean;
+  hasStreamingMessage: boolean;
+}
+
+interface BackgroundRunFold {
+  readonly row: Extract<MessagesTimelineRow, { kind: "background-runs-fold" }>;
+  readonly runIds: ReadonlySet<RunId>;
+}
+
+function timelineEntryIsUserAuthoredPrompt(entry: TimelineEntry): boolean {
+  return (
+    entry.kind === "message" &&
+    entry.message.role === "user" &&
+    entry.message.createdBy !== "agent" &&
+    resolveUserMessagePresentation(entry.message).attribution !== "automation"
+  );
+}
+
+function timelineEntryIsAutomaticPrompt(entry: TimelineEntry): boolean {
+  return (
+    entry.kind === "message" &&
+    entry.message.role === "user" &&
+    !timelineEntryIsUserAuthoredPrompt(entry)
+  );
+}
+
+function timelineEntryResponseRunId(entry: TimelineEntry): RunId | null {
+  if (entry.kind === "message" && entry.message.role === "user") {
+    return entry.message.runId ?? null;
+  }
+  return timelineEntryFoldRunId(entry, null);
+}
+
+function deriveBackgroundRunFolds(input: {
+  readonly timelineEntries: ReadonlyArray<TimelineEntry>;
+  readonly terminalAssistantMessageIds: ReadonlySet<string>;
+  readonly activeRunIds: ReadonlySet<RunId>;
+  readonly failedRunIds: ReadonlySet<RunId>;
+  readonly waitingRunId: RunId | null;
+  readonly pendingApprovalRequestIds?: ReadonlySet<RuntimeRequestId>;
+  readonly expandedRunIds?: ReadonlySet<RunId>;
+  readonly expandedWorkGroupIds?: ReadonlySet<string>;
+  readonly collapsedWorkGroupIds?: ReadonlySet<string>;
+  readonly liveSubagentEntryIds: ReadonlySet<string>;
+  readonly liveChildEntryIds?: ReadonlySet<string>;
+  readonly subagentRequests?: ReadonlyMap<ThreadId, "approval" | "user_input">;
+}): {
+  readonly folds: ReadonlyArray<BackgroundRunFold>;
+  readonly runIdByEntryId: ReadonlyMap<string, RunId>;
+} {
+  const groupsByRunId = new Map<RunId, BackgroundRunGroup>();
+  const runIdByEntryId = new Map<string, RunId>();
+  let pendingBoundary: {
+    readonly entry: TimelineEntry;
+    readonly userAuthored: boolean;
+    readonly automatic: boolean;
+  } | null = null;
+
+  const addEntry = (group: BackgroundRunGroup, entry: TimelineEntry) => {
+    if (group.entryIds.has(entry.id)) return;
+    group.entryIds.add(entry.id);
+    group.entries.push(entry);
+    runIdByEntryId.set(entry.id, group.runId);
+    if (entry.kind === "message" && entry.message.streaming) {
+      group.hasStreamingMessage = true;
+    }
+  };
+
+  for (const entry of input.timelineEntries) {
+    const isBoundary = timelineEntryStartsResponse(entry);
+    const isUserAuthored = timelineEntryIsUserAuthoredPrompt(entry);
+    if (isBoundary || isUserAuthored) {
+      pendingBoundary = {
+        entry,
+        userAuthored: isUserAuthored,
+        automatic: timelineEntryIsAutomaticPrompt(entry),
+      };
+    }
+    const runId = timelineEntryResponseRunId(entry);
+    if (runId === null) continue;
+
+    let group = groupsByRunId.get(runId);
+    if (group === undefined) {
+      group = {
+        runId,
+        entries: [],
+        entryIds: new Set(),
+        createdAt: pendingBoundary?.entry.createdAt ?? entry.createdAt,
+        startedByUserPrompt: false,
+        hasAutomaticBoundary: false,
+        hasStreamingMessage: false,
+      };
+      groupsByRunId.set(runId, group);
+    }
+
+    if (pendingBoundary !== null) {
+      group.startedByUserPrompt ||= pendingBoundary.userAuthored;
+      group.hasAutomaticBoundary ||= pendingBoundary.automatic;
+      if (pendingBoundary.entry.id !== entry.id) addEntry(group, pendingBoundary.entry);
+      pendingBoundary = null;
+    }
+    addEntry(group, entry);
+  }
+
+  const protectedRunIds = new Set([...input.activeRunIds, ...input.failedRunIds]);
+  if (input.waitingRunId !== null) protectedRunIds.add(input.waitingRunId);
+  for (const entry of input.timelineEntries) {
+    const runId = timelineEntryResponseRunId(entry);
+    if (runId === null) continue;
+    const item =
+      entry.kind === "work"
+        ? entry.entry.projectedItem?.item
+        : entry.kind === "event"
+          ? entry.projectedItem.item
+          : undefined;
+    const pendingApproval =
+      item?.type === "approval_request" &&
+      input.pendingApprovalRequestIds?.has(item.requestId) === true;
+    const liveChild =
+      item?.type === "subagent" &&
+      item.childThreadId !== null &&
+      input.subagentRequests?.has(item.childThreadId) === true;
+    if (
+      pendingApproval ||
+      liveChild ||
+      input.liveSubagentEntryIds.has(entry.id) ||
+      input.liveChildEntryIds?.has(entry.id) === true ||
+      (entry.kind === "work" && entry.entry.toolLifecycleStatus === "inProgress")
+    ) {
+      protectedRunIds.add(runId);
+    }
+  }
+
+  const foldCandidates: Array<{
+    readonly group: BackgroundRunGroup;
+    readonly representative: Extract<TimelineEntry, { kind: "message" }>;
+  }> = [];
+  const folds: BackgroundRunFold[] = [];
+  const flushCandidates = () => {
+    if (foldCandidates.length < 2) {
+      foldCandidates.length = 0;
+      return;
+    }
+    const collapsedRuns = foldCandidates.slice(0, -1);
+    const first = collapsedRuns[0]?.group;
+    if (first === undefined) {
+      foldCandidates.length = 0;
+      return;
+    }
+    const groupId = `work-group:background-runs:${first.runId}`;
+    const previews = collapsedRuns.map(({ group, representative }) => ({
+      runId: group.runId,
+      text: representative.message.text.trim(),
+    }));
+    const runIds = new Set(collapsedRuns.map(({ group }) => group.runId));
+    folds.push({
+      row: {
+        kind: "background-runs-fold",
+        id: `background-run-fold:${first.runId}`,
+        createdAt: first.createdAt,
+        groupId,
+        count: collapsedRuns.length,
+        previews,
+        expanded: workGroupIsExpanded(groupId, [], input),
+      },
+      runIds,
+    });
+    foldCandidates.length = 0;
+  };
+
+  for (const group of groupsByRunId.values()) {
+    const terminalIndex = group.entries.findLastIndex(
+      (entry) =>
+        entry.kind === "message" &&
+        entry.message.role === "assistant" &&
+        input.terminalAssistantMessageIds.has(entry.message.id),
+    );
+    const terminalEntry = group.entries[terminalIndex];
+    const representativeIndex =
+      terminalIndex < 0 ? null : findBuriedReplyIndex(group.entries, terminalIndex);
+    const representative =
+      representativeIndex === null ? terminalEntry : group.entries[representativeIndex];
+    if (
+      group.startedByUserPrompt ||
+      !group.hasAutomaticBoundary ||
+      protectedRunIds.has(group.runId) ||
+      group.hasStreamingMessage ||
+      input.expandedRunIds?.has(group.runId) === true ||
+      terminalEntry?.kind !== "message" ||
+      representative?.kind !== "message"
+    ) {
+      flushCandidates();
+      continue;
+    }
+    foldCandidates.push({ group, representative });
+  }
+  flushCandidates();
+
+  return { folds, runIdByEntryId };
+}
+
+function timelineRowRunId(
+  row: MessagesTimelineRow,
+  runIdByEntryId: ReadonlyMap<string, RunId>,
+): RunId | null {
+  const entryRunId = runIdByEntryId.get(row.id);
+  if (row.kind === "turn-fold" || row.kind === "attempt-fold") return row.runId;
+  if (row.kind === "message" || row.kind === "assistant-meta") {
+    return row.message.runId ?? entryRunId ?? null;
+  }
+  if (row.kind === "event") {
+    return row.projectedItem.item.runId ?? entryRunId ?? null;
+  }
+  if (row.kind === "work-live") return row.entry.runId ?? entryRunId ?? null;
+  if (row.kind === "work-toggle") return row.runId ?? entryRunId ?? null;
+  if (row.kind === "work") {
+    return row.groupedEntries.find((entry) => entry.runId != null)?.runId ?? entryRunId ?? null;
+  }
+  return entryRunId ?? null;
+}
+
+function attachBackgroundRunFolds(
+  rows: ReadonlyArray<MessagesTimelineRow>,
+  folds: ReadonlyArray<BackgroundRunFold>,
+  runIdByEntryId: ReadonlyMap<string, RunId>,
+): MessagesTimelineRow[] {
+  if (folds.length === 0) return [...rows];
+  const foldByRunId = new Map<RunId, BackgroundRunFold>();
+  for (const fold of folds) {
+    for (const runId of fold.runIds) foldByRunId.set(runId, fold);
+  }
+
+  const result: MessagesTimelineRow[] = [];
+  const renderedFoldIds = new Set<string>();
+  for (const row of rows) {
+    const runId = timelineRowRunId(row, runIdByEntryId);
+    const fold = runId === null ? undefined : foldByRunId.get(runId);
+    if (fold === undefined) {
+      result.push(row);
+      continue;
+    }
+    if (!renderedFoldIds.has(fold.row.id)) {
+      renderedFoldIds.add(fold.row.id);
+      result.push(fold.row);
+    }
+    if (fold.row.expanded) result.push(row);
+  }
+  return result;
+}
 /** Wakes that keep their own response: the one still answering, and a latest run that did not complete. */
 function separateSubagentWakeRunIds(
   latestRun: TimelineLatestRun | null,
@@ -2037,6 +2382,10 @@ export function deriveMessagesTimelineRows(
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
+  const repeatedNativeNoticeByFirstIndex = new Map<number, RepeatedNativeNoticeRun>();
+  for (const run of deriveRepeatedNativeNoticeRuns(timelineEntries)) {
+    repeatedNativeNoticeByFirstIndex.set(run.firstIndex, run);
+  }
   const embeddedResultRunIds = new Set<RunId>();
   for (const entry of timelineEntries) {
     if ((entry.kind === "html-render" || entry.kind === "mcp-app") && entry.runId !== null) {
@@ -2526,10 +2875,16 @@ export function deriveMessagesTimelineRows(
     );
   };
 
+  let skipNativeNoticeThrough = -1;
   for (let index = 0; index < timelineEntries.length; index += 1) {
     const timelineEntry = timelineEntries[index];
     if (!timelineEntry) {
       continue;
+    }
+    if (index <= skipNativeNoticeThrough) continue;
+    const repeatedNativeNotice = repeatedNativeNoticeByFirstIndex.get(index);
+    if (repeatedNativeNotice !== undefined) {
+      skipNativeNoticeThrough = repeatedNativeNotice.lastIndex;
     }
 
     if (input.isWorking && index === activeTurnHeaderIndex) {
@@ -2678,6 +3033,7 @@ export function deriveMessagesTimelineRows(
         timelineEntry.entry.itemType === "system_notice" ||
         timelineEntry.entry.itemType === "notification" ||
         timelineEntry.entry.itemType === "todo_list" ||
+        timelineEntry.entry.nativeTerminalFallback !== undefined ||
         timelineEntry.entry.questionAnswer !== undefined
       ) {
         nextRows.push({
@@ -2686,6 +3042,15 @@ export function deriveMessagesTimelineRows(
           createdAt: timelineEntry.createdAt,
           groupedEntries: [timelineEntry.entry],
           isExpandedToolGroup: false,
+          ...(repeatedNativeNotice === undefined
+            ? {}
+            : {
+                nativeNoticeRepeat: {
+                  count: repeatedNativeNotice.count,
+                  firstUpdatedAt: repeatedNativeNotice.firstUpdatedAt,
+                  lastUpdatedAt: repeatedNativeNotice.lastUpdatedAt,
+                },
+              }),
         });
         continue;
       }
@@ -2707,6 +3072,7 @@ export function deriveMessagesTimelineRows(
             nextEntry.entry.itemType === "system_notice" ||
             nextEntry.entry.itemType === "notification" ||
             nextEntry.entry.itemType === "todo_list" ||
+            nextEntry.entry.nativeTerminalFallback !== undefined ||
             nextEntry.entry.questionAnswer !== undefined ||
             isPendingApproval(nextEntry.entry) ||
             activeWorkEntryIds.has(nextEntry.id) ||
@@ -2795,6 +3161,18 @@ export function deriveMessagesTimelineRows(
           const latestToolEntry = visibleGroupedEntries.findLast(workLogEntryIsToolLike);
           const singleEntry =
             visibleGroupedEntries.length === 1 ? (visibleGroupedEntries[0] ?? null) : null;
+          let groupIntent: string | undefined;
+          for (const entry of visibleGroupedEntries) {
+            const intent = workLogEntryIsToolLike(entry)
+              ? workEntryPresentation(entry).intent
+              : undefined;
+            if (intent === undefined || intent === groupIntent) continue;
+            if (groupIntent !== undefined) {
+              groupIntent = undefined;
+              break;
+            }
+            groupIntent = intent;
+          }
           nextRows.push({
             kind: "work-toggle",
             id: `work-toggle:${timelineEntry.id}`,
@@ -2804,6 +3182,7 @@ export function deriveMessagesTimelineRows(
             groupId,
             hiddenCount: visibleGroupedEntries.length,
             expanded,
+            ...(groupIntent === undefined ? {} : { intent: groupIntent }),
             summary:
               singleEntry !== null && !workLogEntryIsToolLike(singleEntry)
                 ? singleEntry.label
@@ -3105,9 +3484,44 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const result = attachTrailingToolGroupsToAssistant(
+  const rowsWithTrailingGroups = attachTrailingToolGroupsToAssistant(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
+  const backgroundRunFoldState =
+    input.toolCallVisibility === "zen"
+      ? null
+      : deriveBackgroundRunFolds({
+          timelineEntries,
+          terminalAssistantMessageIds,
+          activeRunIds: activeVisualResponseRunIds,
+          failedRunIds,
+          waitingRunId: input.latestRun?.status === "waiting" ? input.latestRun.runId : null,
+          ...(input.pendingApprovalRequestIds === undefined
+            ? {}
+            : { pendingApprovalRequestIds: input.pendingApprovalRequestIds }),
+          ...(input.expandedRunIds === undefined ? {} : { expandedRunIds: input.expandedRunIds }),
+          ...(input.expandedWorkGroupIds === undefined
+            ? {}
+            : { expandedWorkGroupIds: input.expandedWorkGroupIds }),
+          ...(input.collapsedWorkGroupIds === undefined
+            ? {}
+            : { collapsedWorkGroupIds: input.collapsedWorkGroupIds }),
+          liveSubagentEntryIds,
+          ...(input.liveChildEntryIds === undefined
+            ? {}
+            : { liveChildEntryIds: input.liveChildEntryIds }),
+          ...(input.subagentRequests === undefined
+            ? {}
+            : { subagentRequests: input.subagentRequests }),
+        });
+  const result =
+    backgroundRunFoldState === null
+      ? rowsWithTrailingGroups
+      : attachBackgroundRunFolds(
+          rowsWithTrailingGroups,
+          backgroundRunFoldState.folds,
+          backgroundRunFoldState.runIdByEntryId,
+        );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
       return { ...row, continuesWorkLog: true };
@@ -3505,6 +3919,22 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         anchors.every((id, index) => id === nextAnchors[index])
       );
     }
+    case "background-runs-fold": {
+      if (b.kind !== "background-runs-fold") return false;
+      const bf = b;
+      return (
+        a.createdAt === bf.createdAt &&
+        a.groupId === bf.groupId &&
+        a.count === bf.count &&
+        a.expanded === bf.expanded &&
+        a.previews.length === bf.previews.length &&
+        a.previews.every(
+          (preview, index) =>
+            preview.runId === bf.previews[index]?.runId &&
+            preview.text === bf.previews[index]?.text,
+        )
+      );
+    }
 
     case "context-compaction": {
       const bc = b as typeof a;
@@ -3575,7 +4005,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
       return (
         a.isExpandedToolGroup === bw.isExpandedToolGroup &&
         a.displayLabel === bw.displayLabel &&
-        Equal.equals(a.groupedEntries, bw.groupedEntries)
+        Equal.equals(a.groupedEntries, bw.groupedEntries) &&
+        Equal.equals(a.nativeNoticeRepeat, bw.nativeNoticeRepeat)
       );
     }
 
@@ -3600,6 +4031,7 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.hiddenCount === bw.hiddenCount &&
         a.expanded === bw.expanded &&
         a.summary === bw.summary &&
+        a.intent === bw.intent &&
         a.summaryKind === bw.summaryKind &&
         a.toolSurface === bw.toolSurface &&
         Equal.equals(a.toolIcon, bw.toolIcon) &&

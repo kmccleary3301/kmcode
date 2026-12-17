@@ -1,10 +1,6 @@
-import {
-  PanelBottomIcon,
-  PanelRightIcon,
-  SquareMenuIcon,
-  Maximize2Icon,
-  Minimize2Icon,
-} from "lucide-react";
+import { PanelBottomIcon, PanelRightIcon, SquareMenuIcon } from "lucide-react";
+import { Maximize2, Minimize2 } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
@@ -198,7 +194,7 @@ export const RightPanelMaximizeControl = memo(function RightPanelMaximizeControl
           variant="ghost"
           size="sm"
         >
-          {maximized ? <Minimize2Icon className="size-4" /> : <Maximize2Icon className="size-4" />}
+          <MorphIcon className="size-4" icon={maximized ? Minimize2 : Maximize2} />
         </Toggle>
       }
       label={tooltipLabel}

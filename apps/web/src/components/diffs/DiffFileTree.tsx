@@ -1,8 +1,9 @@
 import type { GitStatusEntry } from "@pierre/trees";
 import { FileTree, useFileTree } from "@pierre/trees/react";
 import { T, useGT } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { MorphIcon } from "../MorphIcon";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useTheme } from "~/hooks/useTheme";
@@ -257,11 +258,10 @@ export function DiffFileTree({
             }
             label={allDirectoriesExpanded ? gt`Collapse all folders` : gt`Expand all folders`}
           >
-            {allDirectoriesExpanded ? (
-              <ChevronsDownUpIcon className="size-3.5" />
-            ) : (
-              <ChevronsUpDownIcon className="size-3.5" />
-            )}
+            <MorphIcon
+              className="size-3.5"
+              icon={allDirectoriesExpanded ? ChevronsDownUp : ChevronsUpDown}
+            />
           </SharedTooltipTrigger>
         ) : null}
       </div>

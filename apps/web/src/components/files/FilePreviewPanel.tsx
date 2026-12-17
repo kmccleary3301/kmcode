@@ -1,14 +1,8 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { type FileTabMode, useRightPanelStore } from "~/rightPanelStore";
-import {
-  DownloadIcon,
-  CopyIcon,
-  CheckIcon,
-  Code2Icon,
-  EyeIcon,
-  QuoteIcon,
-  Table2Icon,
-} from "lucide-react";
+import { DownloadIcon, CopyIcon, CheckIcon, QuoteIcon } from "lucide-react";
+import { Code2, Eye, Table2 } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -2089,13 +2083,10 @@ function FilePreviewPanelContent({
                 );
               }}
             >
-              {rendered ? (
-                <Code2Icon className="size-3.5" />
-              ) : renderedMode === "table" ? (
-                <Table2Icon className="size-3.5" />
-              ) : (
-                <EyeIcon className="size-3.5" />
-              )}
+              <MorphIcon
+                className="size-3.5"
+                icon={rendered ? Code2 : renderedMode === "table" ? Table2 : Eye}
+              />
             </FileSurfaceAction>
           ) : null}
           {copyableContents !== null && previewPath !== null ? (

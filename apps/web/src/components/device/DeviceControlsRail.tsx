@@ -15,9 +15,9 @@ import {
   Square,
   Type,
   X,
-  MoonIcon,
-  SunIcon,
 } from "lucide-react";
+import { Moon, Sun } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import { T, useGT, useMessages, msg } from "gt-react";
 import type { ReactNode } from "react";
 import { Button } from "~/components/ui/button";
@@ -145,7 +145,7 @@ export function DeviceControlsRail(props: {
               disabled={controls.disabled || !settings?.appearance}
               onClick={() => void controls.act({ type: "setAppearance", value: nextAppearance })}
             >
-              {settings?.appearance === "dark" ? <SunIcon /> : <MoonIcon />}
+              <MorphIcon icon={settings?.appearance === "dark" ? Sun : Moon} />
             </RailButton>
             <Menu>
               <MenuTrigger

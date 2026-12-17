@@ -1,6 +1,7 @@
 import { DeviceHostUpdates } from "./DeviceHostUpdates";
 import type { DevicePlatform, DeviceServiceState, EnvironmentId } from "@t3tools/contracts";
-import { Check, CircleAlert } from "lucide-react";
+import { Check } from "lucide-react";
+import { Check as CheckNode, CircleAlert as CircleAlertNode } from "lucide";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomMount } from "@effect/atom-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
@@ -16,6 +17,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { cn } from "~/lib/utils";
 import { m, type MessageResolver } from "~/i18n/messages";
+import { MorphIcon } from "../MorphIcon";
 
 const platformName = (platform: DevicePlatform) => (platform === "ios" ? "iOS" : "Android");
 
@@ -434,11 +436,13 @@ function PlatformStatus(props: {
     <div
       className={cn("flex gap-2", !props.compact && "rounded-md border border-border/60 px-3 py-2")}
     >
-      {props.status.ready ? (
-        <Check className="mt-0.5 size-4 shrink-0 text-success" />
-      ) : (
-        <CircleAlert className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      )}
+      <MorphIcon
+        className={cn(
+          "mt-0.5 size-4 shrink-0",
+          props.status.ready ? "text-success" : "text-muted-foreground",
+        )}
+        icon={props.status.ready ? CheckNode : CircleAlertNode}
+      />
       <div className={cn(props.compact && props.status.ready && "flex items-center gap-2")}>
         <p className="font-medium">{props.platform}</p>
         <p className="text-xs text-muted-foreground">

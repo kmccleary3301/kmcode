@@ -1,6 +1,6 @@
 import { inlineCodeFilePathCandidate } from "@t3tools/shared/markdownLinks";
 import { CodeIcon, EyeIcon, PlayIcon, WrapTextIcon } from "lucide-react";
-import { CHECK_ICON, COPY_ICON } from "./markdownIcons";
+import { Check, Copy } from "lucide";
 import React, { use, useEffect, useRef, useState, type ReactNode } from "react";
 import { useGT } from "gt-react";
 import type { InlineNodeViewProps, NodeViewProps } from "@stream-mdx/react";
@@ -252,7 +252,7 @@ function MarkdownCodeBlock({
           />
         }
       >
-        <MorphIcon aria-hidden className="size-3" icon={copied ? CHECK_ICON : COPY_ICON} />
+        <MorphIcon aria-hidden className="size-3" icon={copied ? Check : Copy} />
       </TooltipTrigger>
       <TooltipPopup side="top">{copyLabel}</TooltipPopup>
     </Tooltip>

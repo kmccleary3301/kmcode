@@ -13,8 +13,9 @@ import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
-import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
 import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { ChevronsDownUp, ChevronsUpDown } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
@@ -702,6 +703,7 @@ export default function FileBrowserPanel({
             ) : (
               <ChevronsUpDownIcon className="size-3.5" />
             )}
+            <MorphIcon className="size-3.5" icon={collapsesAll ? ChevronsDownUp : ChevronsUpDown} />
           </SharedTooltipTrigger>
         ) : null}
       </div>

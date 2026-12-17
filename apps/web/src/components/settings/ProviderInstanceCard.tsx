@@ -11,9 +11,9 @@ import {
   PlusIcon,
   Trash2Icon,
   XIcon,
-  LockIcon,
-  LockOpenIcon,
 } from "lucide-react";
+import { Lock, LockOpen } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import * as Arr from "effect/Array";
 import * as Result from "effect/Result";
 import { Fragment, useState, type ReactElement, type ReactNode } from "react";
@@ -595,6 +595,7 @@ export function ProviderEnvironmentSection(props: {
                       ) : (
                         <LockOpenIcon className="size-3" />
                       )}
+                      <MorphIcon className="size-3" icon={variable.sensitive ? Lock : LockOpen} />
                     </Button>
                   }
                   label={variable.sensitive ? gt`Sensitive, stored separately` : gt`Plain text`}

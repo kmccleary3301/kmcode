@@ -1,7 +1,8 @@
 import { formatFilePathForClipboard } from "@t3tools/client-runtime/media-actions";
 import { useGT } from "gt-react";
-import { CheckIcon, CopyIcon } from "lucide-react";
+import { Check, Copy } from "lucide";
 import { useRef } from "react";
+import { MorphIcon } from "./MorphIcon";
 import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
 import { ANCHORED_COPY_TOAST_TIMEOUT_MS, showAnchoredCopyErrorToast } from "./ui/anchoredCopyToast";
 import { Button } from "./ui/button";
@@ -40,7 +41,10 @@ export function DiffFilePathCopyButton({
         </>
       }
     >
-      {isCopied ? <CheckIcon className="size-3 text-success" /> : <CopyIcon className="size-3" />}
+      <MorphIcon
+        className={isCopied ? "size-3 text-success" : "size-3"}
+        icon={isCopied ? Check : Copy}
+      />
     </SharedTooltipTrigger>
   );
 }

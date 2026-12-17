@@ -11,9 +11,9 @@ import {
   GaugeIcon,
   HardDriveIcon,
   MemoryStickIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import type {
   BackgroundBooleanState,
   EnvironmentId,
@@ -504,6 +504,7 @@ function ProcessTreeName({
           ) : (
             <ChevronDownIcon className="size-3.5" />
           )}
+          <MorphIcon className="size-3.5" icon={collapsed ? ChevronRight : ChevronDown} />
         </Button>
       ) : (
         <span className="size-5" aria-hidden />

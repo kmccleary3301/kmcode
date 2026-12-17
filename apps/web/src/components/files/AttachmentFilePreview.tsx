@@ -22,14 +22,11 @@ import {
   Trash2Icon,
   WrapTextIcon,
   XIcon,
-  CheckIcon,
-  Code2Icon,
-  CopyIcon,
-  EyeIcon,
-  Table2Icon,
 } from "lucide-react";
+import { Check, Code2, Copy, Eye, Table2 } from "lucide";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { MorphIcon } from "../MorphIcon";
 import { createPortal } from "react-dom";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -546,13 +543,10 @@ export function AttachmentFilePreview(props: {
           pressed={rendered}
           onPress={() => setRendered((value) => !value)}
         >
-          {rendered ? (
-            <Code2Icon className="size-3.5" />
-          ) : renderedMode === "table" ? (
-            <Table2Icon className="size-3.5" />
-          ) : (
-            <EyeIcon className="size-3.5" />
-          )}
+          <MorphIcon
+            className="size-3.5"
+            icon={rendered ? Code2 : renderedMode === "table" ? Table2 : Eye}
+          />
         </FileSurfaceAction>
       ) : null}
       {failure === null && (visibleContent || streamsText) ? (
@@ -585,7 +579,7 @@ export function AttachmentFilePreview(props: {
               );
           }}
         >
-          {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+          <MorphIcon className="size-3.5" icon={isCopied ? Check : Copy} />
         </FileSurfaceAction>
       ) : null}
       {revealLabel && !embedded ? (

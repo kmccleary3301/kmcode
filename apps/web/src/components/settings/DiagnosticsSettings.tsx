@@ -12,9 +12,9 @@ import {
   CopyIcon,
   FolderOpenIcon,
   InfoIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -277,6 +277,7 @@ function ProcessNameCell({
           ) : (
             <ChevronRightIcon className="size-3.5" />
           )}
+          <MorphIcon className="size-3.5" icon={isExpanded ? ChevronDown : ChevronRight} />
         </Button>
       ) : (
         <span className="size-5 shrink-0" aria-hidden="true" />

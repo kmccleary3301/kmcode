@@ -1,4 +1,4 @@
-import { CHECK_ICON, COPY_ICON } from "./markdownIcons";
+import { Check, Copy } from "lucide";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { NodeViewProps } from "@stream-mdx/react";
 import {
@@ -119,7 +119,7 @@ function MarkdownTable({ children }: { readonly children: ReactNode }) {
                 />
               }
             >
-              <MorphIcon aria-hidden className="size-3" icon={copied ? CHECK_ICON : COPY_ICON} />
+              <MorphIcon aria-hidden className="size-3" icon={copied ? Check : Copy} />
             </TooltipTrigger>
             <TooltipPopup side="top">{copyLabel}</TooltipPopup>
           </Tooltip>

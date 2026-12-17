@@ -17,12 +17,10 @@ import {
   InfoIcon,
   TriangleAlertIcon,
   XIcon,
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronUpIcon,
-  CopyIcon,
 } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Copy } from "lucide";
 
+import { MorphIcon } from "~/components/MorphIcon";
 import { cn } from "~/lib/utils";
 import { Button, buttonVariants } from "~/components/ui/button";
 import { useComposerDraftStore } from "~/composerDraftStore";
@@ -176,6 +174,10 @@ function CopyErrorButton({ text }: { text: string }) {
       label={label}
     >
       {isCopied ? <CheckIcon className="size-3 text-success" /> : <CopyIcon className="size-3" />}
+      <MorphIcon
+        className={cn("size-3", isCopied && "text-success")}
+        icon={isCopied ? Check : Copy}
+      />
     </SharedTooltipTrigger>
   );
 }
@@ -203,11 +205,11 @@ function ToastExpandableSection({
         onClick={() => setOpen((prev) => !prev)}
         type="button"
       >
-        {open ? (
-          <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        ) : (
-          <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        )}
+        <MorphIcon
+          className="size-3.5 shrink-0 opacity-80"
+          icon={open ? ChevronUp : ChevronDown}
+          strokeWidth={2.25}
+        />
         {open ? collapseLabel : expandLabel}
       </button>
       {open ? <div className={toastExpandablePanelClassName}>{children}</div> : null}
@@ -288,19 +290,12 @@ function ToastDescriptionAndExpandable({
             data-slot="toast-description"
           />
         </div>
-        {open ? (
-          <ChevronUpIcon
-            aria-hidden
-            className="size-3.5 h-lh shrink-0 text-muted-foreground opacity-80"
-            strokeWidth={2.25}
-          />
-        ) : (
-          <ChevronDownIcon
-            aria-hidden
-            className="size-3.5 h-lh shrink-0 text-muted-foreground opacity-80"
-            strokeWidth={2.25}
-          />
-        )}
+        <MorphIcon
+          aria-hidden
+          className="size-3.5 h-lh shrink-0 text-muted-foreground opacity-80"
+          icon={open ? ChevronUp : ChevronDown}
+          strokeWidth={2.25}
+        />
       </SharedTooltipTrigger>
       {open ? <div className={toastExpandablePanelClassName}>{expandableContent}</div> : null}
     </>

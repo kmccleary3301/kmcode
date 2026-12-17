@@ -25,10 +25,9 @@ import {
   PilcrowIcon,
   Rows3Icon,
   TextWrapIcon,
-  ChevronRightIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide";
+import { MorphIcon } from "./MorphIcon";
 import * as Schema from "effect/Schema";
 import { memo, type MouseEvent, useContext, useEffect, useRef, useState } from "react";
 import { useCodeViewFileReveal } from "./diffs/useCodeViewFileReveal";
@@ -210,11 +209,10 @@ const DiffFileCollapseToggle = memo(function DiffFileCollapseToggle({
       }
       label={collapsed ? gt`Expand diff` : gt`Collapse diff`}
     >
-      {collapsed ? (
-        <ChevronRightIcon className="size-4 text-muted-foreground/80" />
-      ) : (
-        <ChevronDownIcon className="size-4 text-muted-foreground/80" />
-      )}
+      <MorphIcon
+        className="size-4 text-muted-foreground/80"
+        icon={collapsed ? ChevronRight : ChevronDown}
+      />
     </SharedTooltipTrigger>
   );
 });
@@ -1771,11 +1769,10 @@ export default function DiffPanel({
             }
             label={allDiffFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
           >
-            {allDiffFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
-            ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
-            )}
+            <MorphIcon
+              className="size-3.5"
+              icon={allDiffFilesCollapsed ? ChevronsUpDown : ChevronsDownUp}
+            />
           </SharedTooltipTrigger>
         )}
         <span className={cn("contents", narrowHeaderHidden)}>

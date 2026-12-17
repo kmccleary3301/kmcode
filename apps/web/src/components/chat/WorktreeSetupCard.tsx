@@ -11,9 +11,9 @@ import {
   MinusIcon,
   TerminalIcon,
   XIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import { useState, type ReactNode } from "react";
 
 import { Button } from "~/components/ui/button";
@@ -385,7 +385,7 @@ export function WorktreeSetupCard({
           aria-expanded={detailsOpen}
           onClick={() => setDetailsOpen((open) => !open)}
         >
-          {detailsOpen ? <ChevronDownIcon aria-hidden /> : <ChevronRightIcon aria-hidden />}
+          <MorphIcon aria-hidden icon={detailsOpen ? ChevronDown : ChevronRight} />
           <T>Details</T>
         </Button>
         {showTerminal ? (

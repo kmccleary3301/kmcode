@@ -7,8 +7,9 @@ import {
   XIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  ChevronUpIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide";
+import { MorphIcon } from "../MorphIcon";
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   applyThemeColorPreview,
@@ -1292,7 +1293,7 @@ export function ThemeEditorPanel({
           variant="ghost"
           onClick={() => setIsMinimized(!isMinimized)}
         >
-          {isMinimized ? <ChevronUpIcon /> : <ChevronDownIcon />}
+          <MorphIcon icon={isMinimized ? ChevronUp : ChevronDown} />
         </Button>
         <Button
           aria-label={gt`Close the theme editor`}

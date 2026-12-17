@@ -151,11 +151,6 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "chat.new": (event) => {
         const groups = readProjectGroups();
         const settings = getClientSettings();
-        if (!settings.legacySidebarEnabled && groups.length > 1) {
-          claim(event);
-          openCommandPalette({ open: "new-thread-in" });
-          return;
-        }
         const scopeKeys = resolveSidebarProjectScopeKeys({
           groups,
           keys: useUiStateStore.getState().sidebarProjectScopeKeys,
@@ -173,6 +168,11 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         if (scopedProjectRef) {
           claim(event);
           void handleNewThread(scopedProjectRef);
+          return;
+        }
+        if (!settings.legacySidebarEnabled && groups.length > 1) {
+          claim(event);
+          openCommandPalette({ open: "new-thread-in" });
           return;
         }
         startNewLocal(event);

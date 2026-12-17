@@ -6,7 +6,7 @@ import { threadSyncLabel, type ThreadSyncPhase } from "../../threadSync";
 import { cn } from "~/lib/utils";
 import { useMessages } from "gt-react";
 
-/** Compact composer work details; subagents are shown in the working hub instead. */
+/** Pending work can outlive a turn, including a subagent still running in the background. */
 export interface ComposerBackgroundWorkItem {
   readonly taskId: string;
   readonly kind: "subagent" | "command" | "monitor" | "background_task";
@@ -67,17 +67,15 @@ function ThreadNowLine({
     measure();
     return observeResize(text, measure);
   });
-  const composerBumpKind = item.id.slice(0, item.id.indexOf(":")) || "work";
+  const separator = item.id.indexOf(":");
   return (
     <div
       role={announce ? "alert" : undefined}
-      className={
-        variant === "composer"
-          ? "inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-xs text-foreground shadow-sm"
-          : cn(lineClassName, "items-baseline")
-      }
+      className={variant === "timeline" ? cn(lineClassName, "items-baseline") : undefined}
       data-thread-now-line="true"
-      data-composer-status-bump={variant === "composer" ? composerBumpKind : undefined}
+      data-composer-status-bump={
+        variant === "composer" ? (separator < 0 ? item.id : item.id.slice(0, separator)) : undefined
+      }
     >
       <span aria-hidden className="flex size-3.5 shrink-0 self-center items-center justify-center">
         {item.icon}

@@ -1,8 +1,10 @@
+import { secondTick } from "@t3tools/client-runtime/clock";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type {
   EnvironmentId,
   PullRequestCheckStatus,
+  PullRequestDetail,
   PullRequestRef,
   PullRequestState,
   ScopedThreadRef,
@@ -10,10 +12,9 @@ import type {
 import { formatDuration } from "@t3tools/shared/orchestrationTiming";
 import { ChevronDownIcon, ExpandIcon } from "lucide-react";
 import { T, useGT, useMessages } from "gt-react";
-import { useId, useState } from "react";
+import { useId, useState, useSyncExternalStore } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
-import { useNowSecond } from "~/hooks/useNowSecond";
 import { useChangedSinceMount } from "~/lib/motion";
 import {
   usePullRequestActionRunner,
@@ -51,6 +52,7 @@ import {
   failedChecksOf,
 } from "./pullRequestChecksDock.logic";
 
+const never = () => () => {};
 const SCALE_TRANSITION =
   "transition-[left,width] duration-1000 ease-linear motion-reduce:transition-none";
 const BAR_TONE: Record<PullRequestCheckStatus, string> = {
@@ -80,10 +82,6 @@ export function PullRequestChecksDock({
   fallbackState: PullRequestState | undefined;
   onFix: (prompt: string) => Promise<unknown>;
 }) {
-  const gt = useGT();
-  const messages = useMessages();
-  const bodyId = useId();
-  const openLink = useOpenLink(threadRef);
   const {
     reference: resolvedReference,
     detail,
@@ -95,18 +93,53 @@ export function PullRequestChecksDock({
     number,
     fallbackState,
   });
-  const terminology = sourceControlClients.get(
-    detail?.provider ?? project?.repositoryIdentity?.provider,
-  ).changeRequest;
+  if (
+    resolvedReference === null ||
+    detail === null ||
+    detail.state === "closed" ||
+    (detail.state === "open" && detail.checks.length === 0)
+  )
+    return null;
+
+  return (
+    <PullRequestChecksDockContent
+      threadRef={threadRef}
+      reference={resolvedReference}
+      detail={detail}
+      refresh={refresh}
+      onFix={onFix}
+    />
+  );
+}
+
+export function PullRequestChecksDockContent({
+  threadRef,
+  reference: resolvedReference,
+  detail,
+  refresh,
+  onFix,
+}: {
+  threadRef: ScopedThreadRef;
+  reference: PullRequestRef;
+  detail: PullRequestDetail;
+  refresh: () => void;
+  onFix: (prompt: string) => Promise<unknown>;
+}) {
+  const { environmentId } = threadRef;
+  const gt = useGT();
+  const messages = useMessages();
+  const bodyId = useId();
+  const openLink = useOpenLink(threadRef);
+  const terminology = sourceControlClients.get(detail.provider).changeRequest;
   const lastSelectedMergeMethod = useUiStateStore((state) => state.pullRequestMergeMethod);
   const resolveProjectDefaultMergeMethod = usePullRequestDefaultMergeMethodResolver(
     environmentId,
-    project?.id ?? null,
+    resolvedReference.projectId,
   );
   const { actionPending, perform } = usePullRequestActionRunner({
     environmentId,
     reference: resolvedReference,
-    headSha: detail?.headSha,
+    headSha: detail.headSha,
     terminology,
     onSuccess: refresh,
     onFailure: refresh,
@@ -116,8 +149,7 @@ export function PullRequestChecksDock({
   const [confirmingMerge, setConfirmingMerge] = useState(false);
   const [fixRequestedFor, setFixRequestedFor] = useState<string | null>(null);
   const [traceDialogKey, setTraceDialogKey] = useState<string | null>(null);
-  const nowMs = useNowSecond();
-  const checks = detail?.checks ?? [];
+  const { checks } = detail;
   const failed = failedChecksOf(checks);
   const failedKey = failed
     .map((check) => `${check.name}\u0000${check.completedAt ?? ""}`)
@@ -126,46 +158,37 @@ export function PullRequestChecksDock({
   const checksState = pullRequestChecksState(checks);
   const rowAction = resolveThreadPanelPullRequestAction(detail);
   const live = expanded && checks.some((check) => check.status === "pending");
-  const traceReferenceKey =
-    resolvedReference === null
-      ? null
-      : JSON.stringify([
-          environmentId,
-          resolvedReference.projectId,
-          resolvedReference.host ?? "",
-          resolvedReference.repository,
-          resolvedReference.number,
-        ]);
-  const traceDialogOpen = traceReferenceKey !== null && traceDialogKey === traceReferenceKey;
+  const nowMs = useSyncExternalStore(
+    live ? secondTick.subscribe : never,
+    secondTick.getSnapshot,
+    secondTick.getSnapshot,
+  );
+  const traceReferenceKey = JSON.stringify([
+    environmentId,
+    resolvedReference.projectId,
+    resolvedReference.host ?? "",
+    resolvedReference.repository,
+    resolvedReference.number,
+  ]);
+  const traceDialogOpen = traceDialogKey === traceReferenceKey;
 
   const headline = checksDockHeadline(checks);
-  const label =
-    detail === null
-      ? ""
-      : actionPending
-        ? gt`Merging`
-        : detail.state === "merged"
-          ? gt`Merged into ${detail.baseBranch}`
-          : fixing
-            ? failed.length === 1 && failed[0] !== undefined
-              ? gt`Fixing ${{ name: failed[0].name }}`
-              : gt`Fixing ${{ count: failed.length }} checks`
-            : headline.kind === "failing"
-              ? failed.length === 1 && failed[0] !== undefined
-                ? gt`${{ name: failed[0].name }} failed`
-                : gt`${{ count: failed.length }} checks failed`
-              : headline.kind === "pending"
-                ? gt`Checks ${{ settled: headline.settled }}/${{ total: headline.total }}`
-                : summarizePullRequestChecks(checks, messages);
+  const label = actionPending
+    ? gt`Merging`
+    : detail.state === "merged"
+      ? gt`Merged into ${detail.baseBranch}`
+      : fixing
+        ? failed.length === 1 && failed[0] !== undefined
+          ? gt`Fixing ${{ name: failed[0].name }}`
+          : gt`Fixing ${{ count: failed.length }} checks`
+        : headline.kind === "failing"
+          ? failed.length === 1 && failed[0] !== undefined
+            ? gt`${{ name: failed[0].name }} failed`
+            : gt`${{ count: failed.length }} checks failed`
+          : headline.kind === "pending"
+            ? gt`Checks ${{ settled: headline.settled }}/${{ total: headline.total }}`
+            : summarizePullRequestChecks(checks, messages);
   const labelChanged = useChangedSinceMount(label);
-
-  if (
-    detail === null ||
-    detail.state === "closed" ||
-    (detail.state === "open" && checks.length === 0)
-  ) {
-    return null;
-  }
 
   const statePresentation = resolvePullRequestState(
     { state: detail.state, isDraft: detail.isDraft },
@@ -226,7 +249,7 @@ export function PullRequestChecksDock({
       <ComposerBanner.Root
         role="region"
         aria-label={gt`Pull request #${detail.number} checks`}
-        className="relative z-0"
+        className="relative z-0 [--motion-duration:250ms] [--ease-disclosure:cubic-bezier(0.23,1,0.32,1)]"
       >
         <ComposerBanner.Row>
           <ComposerBanner.Icon className="[&_svg]:size-3.5">
@@ -249,18 +272,18 @@ export function PullRequestChecksDock({
               }
             />
           </ComposerBanner.Icon>
-          <ComposerBanner.Content className="gap-2">
+          <ComposerBanner.Content>
             <button
               type="button"
-              className="inline-flex min-w-0 flex-1 items-center gap-1.5 text-start font-medium"
+              onPointerDown={(event) => event.preventDefault()}
+              className="flex min-w-0 flex-1 items-center gap-1.5 rounded-sm text-start focus-visible:outline-2 focus-visible:outline-ring"
               aria-controls={bodyId}
               aria-expanded={expanded}
               onClick={() => setExpanded((value) => !value)}
             >
-              <span className="shrink-0 font-mono text-muted-foreground tabular-nums">
-                #{detail.number}
-              </span>
+              <span className="shrink-0 text-muted-foreground tabular-nums">#{detail.number}</span>
               <span
+                key={label}
                 className={cn(
                   "min-w-0 truncate text-foreground/85",
                   labelChanged && "motion-swap-text",
@@ -269,13 +292,13 @@ export function PullRequestChecksDock({
                 {label}
               </span>
             </button>
-            {waterfall === null ? null : (
-              <span className="shrink-0 font-mono text-3xs text-muted-foreground tabular-nums">
-                {formatDuration(waterfall.spanMs)}
-              </span>
-            )}
           </ComposerBanner.Content>
           <ComposerBanner.Actions>
+            {expanded && waterfall !== null ? (
+              <span className="text-muted-foreground tabular-nums">
+                {formatDuration(waterfall.spanMs)}
+              </span>
+            ) : null}
             <SharedTooltipTrigger
               label={gt`Open CI trace`}
               render={
@@ -283,11 +306,8 @@ export function PullRequestChecksDock({
                   size="icon-xs"
                   variant="ghost"
                   aria-label={gt`Open CI trace`}
-                  disabled={traceReferenceKey === null}
                   onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => {
-                    if (traceReferenceKey !== null) setTraceDialogKey(traceReferenceKey);
-                  }}
+                  onClick={() => setTraceDialogKey(traceReferenceKey)}
                 />
               }
             >
@@ -296,7 +316,7 @@ export function PullRequestChecksDock({
             {rowAction === "fix" && !fixing ? (
               <Button
                 size="xs-pill"
-                variant="outline"
+                variant="destructive-outline"
                 disabled={actionPending}
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => void startFix()}
@@ -324,10 +344,7 @@ export function PullRequestChecksDock({
             >
               <ChevronDownIcon
                 aria-hidden
-                className={cn(
-                  "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
-                  !expanded && "rotate-180",
-                )}
+                className={cn("motion-chevron size-3.5", !expanded && "rotate-180")}
               />
             </Button>
           </ComposerBanner.Actions>
@@ -336,14 +353,14 @@ export function PullRequestChecksDock({
           id={bodyId}
           inert={!expanded}
           className={cn(
-            "grid transition-[grid-template-rows] duration-(--motion-duration) ease-in-out",
+            "grid transition-[grid-template-rows] duration-(--motion-duration) ease-(--ease-disclosure)",
             expanded ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
           )}
         >
           <div className="min-h-0 overflow-hidden">
             <div
               className={cn(
-                "transition-opacity duration-(--motion-duration) ease-in-out",
+                "transition-opacity duration-(--motion-duration) ease-(--ease-disclosure)",
                 expanded ? "opacity-100 delay-80" : "opacity-0",
               )}
             >

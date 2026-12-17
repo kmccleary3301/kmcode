@@ -249,7 +249,7 @@ export function DraftHeroHeadline({
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col items-center">
+    <div className="mx-auto flex w-full max-w-5xl flex-col items-center select-none">
       <Tooltip>
         <TooltipTrigger
           render={<div data-draft-hero-mascot className="relative group mb-4 cursor-pointer" />}

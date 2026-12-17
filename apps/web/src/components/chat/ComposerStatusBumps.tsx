@@ -1,9 +1,13 @@
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT } from "gt-react";
-import { CircleDashedIcon, ListTodoIcon, TargetIcon } from "lucide-react";
-import { useState } from "react";
+import { T, useGT } from "gt-react";
+import { ListTodoIcon, TargetIcon, TriangleAlertIcon } from "lucide-react";
+import { type ReactNode, useState } from "react";
 
-import { InlineButton } from "../ui/button";
+import { Button } from "../ui/button";
+import { ScrollArea } from "../ui/scroll-area";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ComposerBanner } from "./ComposerBanner";
+import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AgentElapsed } from "./AgentElapsed";
 import { ComposerWorkingHub } from "./ComposerTasksBadge";
@@ -14,6 +18,54 @@ import { usePresence } from "~/lib/motion";
 
 const NO_TASKS: ReadonlyArray<NativeTodoTask> = [];
 
+export interface ComposerForceStopStatus {
+  readonly stopping: boolean;
+  readonly onForceStop: () => void;
+}
+
+export function ComposerStatusDock({ bumps, children }: { bumps: ReactNode; children: ReactNode }) {
+  return (
+    <>
+      <div className="cursor-composer-status-bumps" data-composer-status-bumps="true">
+        <ScrollArea radius="none" hideScrollbars scrollFade observeContent focusRing={false}>
+          <div className="flex w-max min-w-full items-end gap-1">{bumps}</div>
+        </ScrollArea>
+      </div>
+      <ComposerBanner.Dock>{children}</ComposerBanner.Dock>
+    </>
+  );
+}
+
+function ComposerForceStopBump({ status }: { readonly status: ComposerForceStopStatus }) {
+  const gt = useGT();
+  return (
+    <SharedTooltipTrigger
+      label={gt`Stop was requested, but this background run did not stop.`}
+      render={
+        <button
+          type="button"
+          aria-label={gt`Force stop unresponsive background run`}
+          data-composer-status-bump="force-stop"
+          className="border-warning/30! bg-warning-surface! text-warning-foreground! hover:bg-warning/12! disabled:cursor-wait!"
+          disabled={status.stopping}
+          onClick={status.onForceStop}
+        />
+      }
+    >
+      <TriangleAlertIcon aria-hidden className="size-3 shrink-0 text-warning" />
+      <span className="min-w-0 truncate">
+        <T>Stop unresponsive</T>
+      </span>
+      <span aria-hidden className="shrink-0 text-muted-foreground">
+        ·
+      </span>
+      <span className="shrink-0 font-medium">
+        {status.stopping ? <T>Force stopping...</T> : <T>Force stop</T>}
+      </span>
+    </SharedTooltipTrigger>
+  );
+}
+
 function ComposerTodoPresence({ plan }: { readonly plan: NativeTodoPlan | null }) {
   const tasks = plan === null ? NO_TASKS : nativeTodoPlanTasks(plan);
   const open = tasks.length > 0;
@@ -23,7 +75,7 @@ function ComposerTodoPresence({ plan }: { readonly plan: NativeTodoPlan | null }
 
   if (plan !== previousPlan) {
     setPreviousPlan(plan);
-    if (plan !== null) setShownTasks(tasks);
+    if (open) setShownTasks(tasks);
   }
 
   if (!presence.mounted) return null;
@@ -56,52 +108,52 @@ function ComposerTodoBump({
   const ariaLabel = gt`To-dos: ${{ progress: progressLabel }}. ${{ current: currentTaskLabel }}. Show list`;
 
   return (
-    <div className="relative flex min-w-0 max-w-[min(100%,20rem)] items-center">
-      <Popover>
-        <PopoverTrigger
-          openOnHover
-          delay={120}
-          closeDelay={180}
-          render={
-            <button
-              type="button"
-              aria-haspopup="dialog"
-              aria-label={ariaLabel}
-              data-composer-status-bump="todos"
-              data-composer-status-bump-visible={shown ? "true" : "false"}
-              className="inline-flex min-w-0 max-w-full items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
-            />
-          }
-        >
-          <ListTodoIcon aria-hidden className="size-3.5" />
-          <span className="shrink-0">{progressLabel}</span>
-          {currentTask === null ? null : (
-            <span className="min-w-0 truncate text-muted-foreground" data-composer-todo-current>
-              {currentTask.content}
-            </span>
-          )}
-        </PopoverTrigger>
-        <PopoverPopup
-          aria-label={gt`Active to-dos`}
-          data-composer-status-popup="todos"
-          align="start"
-          side="top"
-          width="md"
-          padding="none"
-        >
-          <div className="cursor-composer-status-panel" data-composer-todo-details>
-            <h3 className="cursor-composer-status-heading">{gt`To-dos`}</h3>
-            <CursorTodoRows
-              ariaLabel={gt`Active to-dos`}
-              live
-              mountedTaskCount={mountedTaskCount}
-              tasks={tasks}
-              terminalStyle={false}
-            />
-          </div>
-        </PopoverPopup>
-      </Popover>
-    </div>
+    <Popover>
+      <PopoverTrigger
+        openOnHover
+        delay={120}
+        closeDelay={180}
+        render={
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-label={ariaLabel}
+            data-composer-status-bump="todos"
+            data-composer-status-bump-visible={shown ? "true" : "false"}
+          />
+        }
+      >
+        <ListTodoIcon aria-hidden className="size-3.5 shrink-0" />
+        <span className="shrink-0">{progressLabel}</span>
+        {currentTask === null ? null : (
+          <span className="min-w-0 truncate text-muted-foreground" data-composer-todo-current>
+            {currentTask.content}
+          </span>
+        )}
+      </PopoverTrigger>
+      <PopoverPopup
+        aria-label={gt`Active to-dos`}
+        data-composer-status-popup="todos"
+        data-t3-part="popover"
+        align="start"
+        side="top"
+        width="md"
+        padding="none"
+      >
+        <div className="cursor-composer-status-panel" data-composer-todo-details>
+          <h3 className="cursor-composer-status-heading">
+            <T>To-dos</T>
+          </h3>
+          <CursorTodoRows
+            ariaLabel={gt`Active to-dos`}
+            live
+            mountedTaskCount={mountedTaskCount}
+            tasks={tasks}
+            terminalStyle={false}
+          />
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }
 
@@ -131,7 +183,6 @@ function ComposerGoalBump({
             aria-haspopup="dialog"
             aria-label={ariaLabel}
             data-composer-status-bump="goal"
-            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           />
         }
       >
@@ -141,6 +192,7 @@ function ComposerGoalBump({
       <PopoverPopup
         aria-label={gt`Goal details and controls`}
         data-composer-status-popup="goal"
+        data-t3-part="popover"
         align="start"
         side="top"
         width="md"
@@ -156,9 +208,9 @@ function ComposerGoalBump({
           )}
           <div className="cursor-composer-status-actions">
             {goal.actions}
-            <InlineButton disabled={!canStartGoal} onClick={onStartGoal}>
-              {gt`New goal`}
-            </InlineButton>
+            <Button size="xs" variant="ghost" disabled={!canStartGoal} onClick={onStartGoal}>
+              <T>New goal</T>
+            </Button>
           </div>
         </div>
       </PopoverPopup>
@@ -168,7 +220,22 @@ function ComposerGoalBump({
 
 function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroundWork }) {
   const gt = useGT();
-  const items = work.items.filter((item) => item.kind !== "subagent");
+  const { items } = work;
+  const kindLabels = {
+    subagent: gt`Subagent`,
+    command: gt`Command`,
+    monitor: gt`Monitor`,
+    background_task: gt`Background job`,
+  };
+  let oldestStartedAt: string | null = null;
+  for (const { startedAt } of items) {
+    if (
+      startedAt &&
+      (oldestStartedAt === null || Date.parse(startedAt) < Date.parse(oldestStartedAt))
+    ) {
+      oldestStartedAt = startedAt;
+    }
+  }
   if (items.length === 0) return null;
   const only = items.length === 1 ? items[0] : undefined;
   const heading = work.waiting ? gt`Monitoring` : gt`Running`;
@@ -186,47 +253,59 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
             aria-haspopup="dialog"
             aria-label={gt`${{ heading }}: ${{ summary }}. Show background work`}
             data-composer-status-bump="background-work"
-            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-b-0 border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
           />
         }
       >
-        <CircleDashedIcon aria-hidden className="size-3.5 shrink-0" />
+        <span
+          aria-hidden
+          className={cn(
+            "size-1.5 shrink-0 rounded-full bg-foreground",
+            work.waiting && "animate-status-pulse",
+          )}
+        />
         <span className="shrink-0">{heading}</span>
         <span className="min-w-0 truncate text-muted-foreground">{summary}</span>
+        {oldestStartedAt ? (
+          <span className="shrink-0 text-muted-foreground tabular-nums">
+            <AgentElapsed
+              agent={{ status: "running", startedAt: oldestStartedAt, completedAt: null }}
+              compact
+            />
+          </span>
+        ) : null}
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Background work`}
         data-composer-status-popup="background-work"
+        data-t3-part="popover"
         align="start"
         side="top"
         width="md"
         padding="none"
       >
-        <div className="cursor-composer-status-panel">
+        <div className="cursor-composer-status-panel" data-composer-background-work-details>
           <h3 className="cursor-composer-status-heading">{heading}</h3>
-          <ul className="grid gap-2">
+          <ul aria-label={gt`Background tasks`} className="flex flex-col gap-2.5">
             {items.map((item) => (
-              <li key={item.taskId} className="flex min-w-0 items-start gap-2">
-                <span className="min-w-0 flex-1">
-                  <span className="block line-clamp-2 whitespace-pre-wrap wrap-anywhere">
+              <li key={item.taskId} className="flex min-w-0 flex-col gap-0.5">
+                <div className="flex min-w-0 items-baseline gap-2">
+                  <span className="cursor-composer-status-copy line-clamp-2 min-w-0 flex-1">
                     {item.label}
                   </span>
-                  {item.activity ? (
-                    <span className="block line-clamp-2 text-xs text-muted-foreground">
-                      {item.activity}
+                  {item.startedAt ? (
+                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                      <AgentElapsed
+                        agent={{ status: "running", startedAt: item.startedAt, completedAt: null }}
+                      />
                     </span>
                   ) : null}
-                </span>
-                {item.startedAt ? (
-                  <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                    <AgentElapsed
-                      agent={{
-                        status: work.waiting ? "waiting" : "running",
-                        startedAt: item.startedAt,
-                        completedAt: null,
-                      }}
-                      compact
-                    />
+                </div>
+                {item.label === kindLabels[item.kind] ? null : (
+                  <span className="text-xs text-muted-foreground">{kindLabels[item.kind]}</span>
+                )}
+                {item.activity ? (
+                  <span className="line-clamp-2 text-xs whitespace-pre-wrap wrap-anywhere text-muted-foreground">
+                    {item.activity}
                   </span>
                 ) : null}
               </li>
@@ -244,6 +323,7 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
 export function ComposerStatusBumps({
   canStartGoal,
   environmentId,
+  forceStopBump,
   goal,
   onStartGoal,
   threadId,
@@ -252,6 +332,7 @@ export function ComposerStatusBumps({
 }: {
   readonly canStartGoal: boolean;
   readonly environmentId: EnvironmentId | undefined;
+  readonly forceStopBump: ComposerForceStopStatus | null;
   readonly goal: ThreadNowItem | null;
   readonly onStartGoal: () => void;
   readonly threadId: ThreadId | null;
@@ -259,25 +340,15 @@ export function ComposerStatusBumps({
   readonly work: ThreadNowItem | null;
 }) {
   const backgroundWork = work?.composerBackgroundWork ?? null;
-  const hasBackgroundTasks =
-    backgroundWork?.items.some((item) => item.kind !== "subagent") ?? false;
   const otherWork = backgroundWork === null ? work : null;
   const composerGoal = goal?.composerGoal === undefined ? null : goal;
   const timelineGoal = composerGoal === null ? goal : null;
-  if (
-    todoPlan === null &&
-    goal === null &&
-    otherWork === null &&
-    !hasBackgroundTasks &&
-    (environmentId === undefined || threadId === null)
-  ) {
-    return null;
-  }
 
   return (
-    <div className="cursor-composer-status-bumps" data-composer-status-bumps="true">
+    <>
       <ComposerTodoPresence plan={todoPlan} />
       <ComposerWorkingHub environmentId={environmentId} threadId={threadId} />
+      {forceStopBump === null ? null : <ComposerForceStopBump status={forceStopBump} />}
       {backgroundWork === null ? null : <ComposerBackgroundWorkBump work={backgroundWork} />}
       {composerGoal === null ? null : (
         <ComposerGoalBump
@@ -287,6 +358,6 @@ export function ComposerStatusBumps({
         />
       )}
       <ThreadNow attention={null} work={otherWork} goal={timelineGoal} variant="composer" />
-    </div>
+    </>
   );
 }

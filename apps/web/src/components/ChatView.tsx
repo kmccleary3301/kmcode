@@ -41,6 +41,7 @@ import {
 } from "./chat/optimisticUserMessages";
 import { useTimelineRewind } from "./chat/useTimelineRewind";
 import { useThreadLifecycle } from "./chat/useThreadLifecycle";
+import { useForceStopThread } from "./chat/useForceStopThread";
 import { useRightPanelActions } from "./chat/useRightPanelActions";
 import { type TerminalLaunchContext, useChatTerminalActions } from "./chat/useChatTerminalActions";
 import { useComposerSend } from "./chat/useComposerSend";
@@ -129,6 +130,7 @@ import {
   deriveThreadActivityRun,
   deriveLatestThreadRun,
   presentProviderStarting,
+  type RunStopPresentation,
   pendingProviderStartup,
   deriveThreadStructureRuntime,
   limitRecoveryOwnsSnooze,
@@ -163,6 +165,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import {
   type CSSProperties,
   type MouseEvent as ReactMouseEvent,
@@ -500,6 +503,7 @@ const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
 const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const EMPTY_TURN_ITEMS: ThreadStructure["turnItems"] = [];
 const EMPTY_RUNS: ThreadStructure["runs"] = [];
+const NO_BACKGROUND_STOP = Atom.make<RunStopPresentation | null>(null);
 const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [];
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
@@ -3517,7 +3521,7 @@ export default function ChatView(props: ChatViewProps) {
         : serverConfig === null
           ? gt`Side chats are not ready yet. Try again in a moment.`
           : serverConfig.environment.capabilities.sideChats !== true
-            ? gt`Update this environment's T3 Code server to use side chats.`
+            ? gt`Update this environment's KM Code server to use side chats.`
             : poppedOut
               ? gt`Return to the main window to start a side chat.`
               : sideChatsOffered && !isServerThread
@@ -3895,10 +3899,27 @@ export default function ChatView(props: ChatViewProps) {
 
   const shownThreadSyncPhase = activeEnvironmentUnavailable ? null : delayedThreadSyncPhase;
   const isKmCodeProduct = APP_BASE_NAME === "KM Code";
+  const forceStop = useForceStopThread(environmentId);
+  const runStop = useAtomValue(
+    isKmCodeProduct && routeThreadDetailRef && pendingBackgroundTasks.length > 0
+      ? environmentThreadDetails.runStopAtom(routeThreadDetailRef)
+      : NO_BACKGROUND_STOP,
+  );
+  const forceStopBump =
+    activeThread &&
+    forceStop.canForceStop &&
+    runStop?.background &&
+    runStop.state === "unresponsive"
+      ? {
+          stopping: forceStop.stoppingThreadId === activeThread.id,
+          onForceStop: () => void forceStop.forceStopThread(activeThread.id, runStop.runId),
+        }
+      : null;
+  const timelineAttentionNow = forceStopBump === null ? attentionNow : childInputNow;
   const timelineWorkNow = isKmCodeProduct ? null : workNow;
   const timelineGoalNow = isKmCodeProduct ? null : goalNow;
   const hasThreadNow =
-    attentionNow !== null || timelineWorkNow !== null || timelineGoalNow !== null;
+    timelineAttentionNow !== null || timelineWorkNow !== null || timelineGoalNow !== null;
   const queuedRunCount = serverProjection ? getUserQueuedThreadRuns(serverProjection).length : 0;
   // The queue control is mounted for every server thread but joins the footer only while it shows
   // something, by its own rule: an optimistic message stops counting once the server has it.
@@ -3946,7 +3967,7 @@ export default function ChatView(props: ChatViewProps) {
         )}
         <ThreadNow
           key={routeThreadKey}
-          attention={attentionNow}
+          attention={timelineAttentionNow}
           work={timelineWorkNow}
           goal={timelineGoalNow}
         />
@@ -4504,6 +4525,7 @@ export default function ChatView(props: ChatViewProps) {
                                 activeTodoPlan={activeComposerTodoPlan}
                                 activeContextWindow={activeContextWindow}
                                 workNow={workNow}
+                                forceStopBump={forceStopBump}
                                 goalNow={goalNow}
                                 readPromptHistory={readPromptHistoryStable}
                                 forceExpandedOnMobile={

@@ -1,5 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { subagentDisplayName } from "@t3tools/client-runtime/state/subagent-display";
 import {
   isOrchestrationV2WorkActive,
   orchestrationV2SubagentDisplayStatus,
@@ -10,7 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { useAtomValue } from "@effect/atom-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   CircleDashedIcon,
@@ -21,6 +21,9 @@ import {
 import { useState } from "react";
 
 import { AsciiLoader } from "~/components/ui/ascii-loader";
+import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
+import { usePresence } from "~/lib/motion";
+import { useChildThreadLiveStep } from "./childThreadSteps";
 import { useThreadVisibleTurnItems } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
@@ -62,9 +65,14 @@ function canStopAppOwnedSubagent(
   return agent.origin === "app_owned" && agent.childThreadId !== null;
 }
 
-function subagentName(agent: OrchestrationV2Subagent): string {
-  const title = agent.title?.trim();
-  return title ? formatSubagentDisplayTitle(title) : agent.model || "subagent";
+function subagentName(agent: OrchestrationV2Subagent) {
+  return (
+    subagentDisplayName({
+      driver: agent.driver,
+      nativeAgentId: agent.nativeTaskRef?.nativeId ?? undefined,
+      title: agent.title,
+    }) || agent.model
+  );
 }
 
 function compactActivity(value: string | undefined): string | null {
@@ -101,7 +109,7 @@ function ComposerWorkingHubPanel({
   readonly threadId: ThreadId;
 }) {
   const gt = useGT();
-  const [openWorkKey, setOpenWorkKey] = useState<string | null>(null);
+  const [isOpen, setIsOpen] = useState(false);
   const [isStoppingAll, setIsStoppingAll] = useState(false);
   const [stoppingAgentId, setStoppingAgentId] = useState<string | null>(null);
   const interruptTurn = useAtomCommand(threadEnvironment.interruptTurn);
@@ -117,7 +125,18 @@ function ComposerWorkingHubPanel({
   const liveEntries = subagents.filter((agent) =>
     isOrchestrationV2WorkActive(orchestrationV2SubagentDisplayStatus(agent)),
   );
-  const turnItems = useThreadVisibleTurnItems(threadRef);
+  const active = liveEntries.length > 0;
+  const hub = usePresence(active);
+  const [previousAgents, setPreviousAgents] = useState(subagents);
+  const [lastLiveEntries, setLastLiveEntries] = useState(liveEntries);
+  if (subagents !== previousAgents) {
+    setPreviousAgents(subagents);
+    if (active) setLastLiveEntries(liveEntries);
+  }
+  if (!active && isOpen) setIsOpen(false);
+  const turnItems = useThreadVisibleTurnItems(isOpen ? threadRef : null);
+  if (!hub.mounted) return null;
+  const entries = active ? liveEntries : lastLiveEntries;
   const liveContentBySubagent = new Map<
     OrchestrationV2Subagent["id"],
     OrchestrationV2SubagentLiveContent
@@ -127,19 +146,19 @@ function ComposerWorkingHubPanel({
       liveContentBySubagent.set(item.subagentId, item.liveContent);
     }
   }
-  const first = liveEntries[0];
+  const first = entries[0];
   const workingSummary =
-    liveEntries.length === 1 && first
-      ? gt`Waiting on ${{ name: subagentName(first) }}`
-      : gt`Waiting on ${{ count: liveEntries.length }} subagents`;
+    entries.length === 1 && first
+      ? gt`Waiting on ${{ name: subagentName(first) || gt`Subagent` }}`
+      : gt`Waiting on ${{ count: entries.length }} agents`;
+  let oldest = first?.startedAt;
+  for (const { startedAt } of entries) {
+    if (startedAt && (!oldest || DateTime.isLessThan(startedAt, oldest))) oldest = startedAt;
+  }
   const hasStoppableWork = liveEntries.some(
     (agent) =>
       canStopAppOwnedSubagent(agent) || (canOperateWorkflow && canStopNativeWorkflow(agent)),
   );
-  const workKey = liveEntries
-    .map((agent) => `${agent.id}:${agent.startedAt ? DateTime.formatIso(agent.startedAt) : ""}`)
-    .join("|");
-  const isOpen = liveEntries.length > 0 && openWorkKey === workKey;
 
   const stopAgent = (agent: OrchestrationV2Subagent) => {
     if (stoppingAgentId !== null || isStoppingAll) return;
@@ -208,10 +227,9 @@ function ComposerWorkingHubPanel({
     );
   };
 
-  if (liveEntries.length === 0) return null;
   const stopLabel = liveEntries.length === 1 ? gt`Stop` : gt`Stop all`;
   return (
-    <Popover open={isOpen} onOpenChange={(open) => setOpenWorkKey(open ? workKey : null)}>
+    <Popover open={isOpen} onOpenChange={setIsOpen}>
       <PopoverTrigger
         openOnHover
         delay={120}
@@ -223,32 +241,51 @@ function ComposerWorkingHubPanel({
             aria-haspopup="dialog"
             aria-label={gt`${{ summary: workingSummary }}. Show working details`}
             data-composer-status-bump="working"
-            className="inline-flex min-w-0 max-w-[min(100%,20rem)] items-center gap-1.5 overflow-hidden rounded-t-md border border-border bg-card/80 px-2 py-1 text-left text-xs text-foreground shadow-sm transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            data-composer-status-bump-visible={hub.shown}
           />
         }
       >
-        <AsciiLoader />
+        <span aria-hidden className="flex shrink-0">
+          <AsciiLoader />
+        </span>
         <span className="min-w-0 truncate" data-composer-working-label="true">
           {workingSummary}
         </span>
+        {oldest ? (
+          <span
+            data-composer-hub-elapsed="true"
+            className="shrink-0 text-muted-foreground tabular-nums"
+          >
+            <AgentElapsed
+              agent={{
+                status: "running",
+                startedAt: DateTime.formatIso(oldest),
+                completedAt: null,
+              }}
+              compact
+            />
+          </span>
+        ) : null}
       </PopoverTrigger>
       <PopoverPopup
         aria-label={gt`Active subagents`}
         data-composer-status-popup="working"
+        data-t3-part="popover"
         align="start"
         side="top"
         width="lg"
         padding="none"
       >
         <div
-          className="cursor-composer-hub-panel text-sm"
+          className="cursor-composer-hub-panel"
           role="region"
           aria-label={gt`Active subagents`}
           data-composer-hub-panel="true"
         >
           <div className="cursor-composer-hub-header text-xs text-muted-foreground">
             <span>
-              {gt`Working`} · {liveEntries.length} {gt`subagents`}
+              <T>Working</T> ·{" "}
+              {entries.length === 1 ? <T>1 agent</T> : gt`${{ count: entries.length }} agents`}
             </span>
             {hasStoppableWork ? (
               <button
@@ -263,9 +300,10 @@ function ComposerWorkingHubPanel({
             ) : null}
           </div>
           <ul className="flex flex-col gap-1">
-            {liveEntries.map((agent) => (
+            {entries.map((agent) => (
               <ComposerWorkingHubRow
                 key={agent.id}
+                environmentId={environmentId}
                 agent={agent}
                 liveContent={liveContentBySubagent.get(agent.id) ?? null}
                 stopping={stoppingAgentId === agent.id || isStoppingAll}
@@ -284,12 +322,14 @@ function ComposerWorkingHubPanel({
 }
 
 function ComposerWorkingHubRow({
+  environmentId,
   agent,
-  liveContent,
+  liveContent: persisted,
   stopping,
   canStop,
   onStop,
 }: {
+  readonly environmentId: EnvironmentId;
   readonly agent: OrchestrationV2Subagent;
   readonly liveContent: OrchestrationV2SubagentLiveContent | null;
   readonly stopping: boolean;
@@ -299,12 +339,21 @@ function ComposerWorkingHubRow({
   const gt = useGT();
   const m = useMessages();
   const status = orchestrationV2SubagentDisplayStatus(agent);
-  const name = subagentName(agent);
+  const name = subagentName(agent) || gt`Subagent`;
+  const { liveContent, rateLimited } = useSubagentLiveContent(
+    scopeThreadRef(environmentId, agent.threadId),
+    {
+      active: isOrchestrationV2WorkActive(status),
+      subagentId: agent.id,
+      persisted,
+    },
+  );
+  const liveStep = useChildThreadLiveStep(environmentId, agent.childThreadId);
   const activity = compactActivity(
-    agent.progress ?? (liveContent?.kind === "assistant" ? liveContent.text : undefined),
+    liveStep ?? (liveContent?.kind === "assistant" ? liveContent.text : agent.progress),
   );
   return (
-    <li className="cursor-composer-hub-row border-t border-border/60 first:border-t-0">
+    <li className="cursor-composer-hub-row">
       <span className="flex size-3.5 shrink-0 items-center justify-center" aria-hidden="true">
         {isOrchestrationV2WorkActive(status) ? (
           <AsciiLoader />
@@ -328,10 +377,17 @@ function ComposerWorkingHubRow({
         className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
         data-composer-hub-activity="true"
       >
-        <RollingText text={activity ?? statusLabel(status, m)} />
+        {rateLimited ? (
+          <LiveViewPausedNote />
+        ) : (
+          <RollingText text={activity ?? statusLabel(status, m)} />
+        )}
       </span>
       {agent.startedAt ? (
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+          <span aria-hidden className="me-1.5 text-muted-foreground/60">
+            ·
+          </span>
           <AgentElapsed
             agent={{
               status,

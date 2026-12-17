@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import { RegistryContext } from "@effect/atom-react";
 import { T, useGT, plural, part } from "gt-react";
+import { ChevronDownIcon } from "lucide-react";
 import {
   createContext,
   memo,
@@ -379,6 +380,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               .join(", ")}
             size={size}
             data-chat-provider-model-picker="true"
+            data-t3-part="model-selector"
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {
               if (!isMenuOpen || !docked) return;
@@ -468,6 +470,16 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               <T context="badge on a model that cannot be selected">Unavailable</T>
             </Badge>
           ) : null}
+        </span>
+        <span aria-hidden="true" className="flex items-center">
+          <ChevronDownIcon
+            data-composer-control-chevron
+            strokeWidth={2.25}
+            className={cn(
+              "shrink-0",
+              size === "xs" ? "size-3 text-current opacity-50" : "size-3.5 text-icon-muted",
+            )}
+          />
         </span>
       </PopoverTrigger>
       <PopoverPopup

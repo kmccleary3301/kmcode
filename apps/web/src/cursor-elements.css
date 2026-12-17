@@ -448,42 +448,31 @@
   color: inherit;
 }
 
-/* To-do and goal status bumps are tabs on the composer's top edge, outside
-   its shell: absolutely placed so showing one never grows the composer, and
-   portal popovers keep their details out of the layout too. */
+/* Without a banner the tabs sit outside the composer's rounded shell. ScrollArea
+   owns the viewport, hidden scrollbar and overflow-driven edge masks. */
 .cursor-composer-status-bumps {
+  container-type: inline-size;
   position: absolute;
+  inset-inline: 1.25rem;
   bottom: 100%;
-  left: 1.25rem;
-  right: 1.25rem;
-  z-index: 1;
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: flex-end;
-  gap: 0.25rem;
-  pointer-events: none;
-  transition:
-    left var(--motion-duration) var(--ease-disclosure),
-    right var(--motion-duration) var(--ease-disclosure);
+  z-index: 10;
 }
-/* An attached drawer (working hub, banners) sits between the tabs and the
-   composer, inset by the form gutter plus the drawer inset. Seat the tabs on
-   the drawer's straight top edge, clear of its rounded corners, so the drawer
-   never cuts under them. */
-.cursor-composer-status-bumps:has(
-  ~ [data-slot="composer-banner-attachment"] [data-composer-banner-surface="attached"]
-) {
-  --cursor-composer-drawer-tab-inset: calc(
-    min(var(--t3-content-gutter, 24px), 1rem) + var(--chat-composer-drawer-inset) + 1rem
-  );
-  left: var(--cursor-composer-drawer-tab-inset);
-  right: var(--cursor-composer-drawer-tab-inset);
-}
-.cursor-composer-status-bumps > * {
-  pointer-events: auto;
-}
-.cursor-composer-status-bumps:empty {
+.cursor-composer-status-bumps:not(:has([data-composer-status-bump])) {
   display: none;
+}
+/* An attached dock can grow, collapse or stack several banners. Reserve a row
+   above the whole dock, inset past its rounded corners, regardless of height. */
+.cursor-composer-status-bumps:has(
+  + [data-slot="composer-banner-attachment"] [data-composer-banner-surface="attached"]
+) {
+  position: relative;
+  inset: auto;
+  margin-inline: calc(var(--chat-composer-drawer-inset) + 1rem);
+}
+.cursor-composer-status-bumps [data-composer-status-bump] {
+  /* A percentage cap counts untruncated labels toward the row's max-content width. */
+  max-width: min(100cqi, 20rem);
+  flex-shrink: 0;
 }
 [data-composer-status-bump] {
   display: inline-flex;
@@ -523,7 +512,7 @@
 }
 [data-composer-status-bump]:focus-visible {
   outline: 2px solid var(--ring);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 @media (hover: hover) and (pointer: fine) {
   [data-composer-status-bump]:hover {

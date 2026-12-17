@@ -160,7 +160,11 @@ import { ReadAloudBar } from "./ReadAloudBar";
 import { composerMainSurfaceClassName } from "./ComposerSurface";
 import { CollapsedComposerPromptPreview } from "./CollapsedComposerPromptPreview";
 import { ComposerBannerStack, type ComposerBannerStackItem } from "./ComposerBannerStack";
-import { ComposerStatusBumps } from "./ComposerStatusBumps";
+import {
+  ComposerStatusBumps,
+  ComposerStatusDock,
+  type ComposerForceStopStatus,
+} from "./ComposerStatusBumps";
 import type { NativeTodoPlan } from "./todoPlan";
 import type { ThreadNowItem } from "./ThreadNow";
 import {
@@ -545,6 +549,7 @@ export interface ChatComposerProps {
   activeGoal: Pick<OrchestrationV2ProviderGoal, "objective" | "status"> | null;
   activeTodoPlan: NativeTodoPlan | null;
   workNow: ThreadNowItem | null;
+  forceStopBump: ComposerForceStopStatus | null;
   goalNow: ThreadNowItem | null;
   readPromptHistory: () => ComposerPromptHistory;
   forceExpandedOnMobile: boolean;
@@ -4815,7 +4820,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
-      <ComposerBanner.Dock>
+      <ComposerStatusDock
+        bumps={
+          <ComposerStatusBumps
+            key={`composer-status:${environmentId}:${activeThreadId ?? ""}`}
+            canStartGoal={canOperateThread}
+            environmentId={props.environmentId}
+            forceStopBump={props.forceStopBump}
+            goal={props.goalNow}
+            onStartGoal={() => {
+              composerRef.current?.insertTextAtEnd("/goal ", { ensureLeadingBoundary: true });
+              scheduleComposerFocus();
+            }}
+            threadId={activeThreadId}
+            todoPlan={props.activeTodoPlan}
+            work={props.workNow}
+          />
+        }
+      >
         <ComposerBanner.Column>
           <ComposerBannerStack items={shelfItems} />
           {props.pullRequestChecksDock}
@@ -4883,7 +4905,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           pulseKey={stashPulseKey}
           onToggleMenu={toggleStashMenuStable}
         />
-      </ComposerBanner.Dock>
+      </ComposerStatusDock>
       {showComposerAttachAction ? (
         <ComposerAttachInput
           ref={composerAttachInputRef}
@@ -4891,19 +4913,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
-        <ComposerStatusBumps
-          key={`composer-status:${activeThreadId ?? ""}`}
-          canStartGoal={canOperateThread}
-          environmentId={props.environmentId}
-          goal={props.goalNow}
-          onStartGoal={() => {
-            composerRef.current?.insertTextAtEnd("/goal ", { ensureLeadingBoundary: true });
-            scheduleComposerFocus();
-          }}
-          threadId={activeThreadId}
-          todoPlan={props.activeTodoPlan}
-          work={props.workNow}
-        />
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}

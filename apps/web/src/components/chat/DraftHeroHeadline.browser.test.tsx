@@ -1,3 +1,4 @@
+import "~/index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { ProjectId, WS_METHODS } from "@t3tools/contracts";
@@ -63,6 +64,20 @@ it("starting without a project moves focus to the newly mounted No project trigg
 
   const startScratchButton = page.getByRole("button", { name: "or start without a project" });
   await expect.element(startScratchButton).toBeVisible();
+  const mascot = page.getByRole("img", { name: "KM Code Mascot" }).element();
+  const overlay = mascot.closest<HTMLElement>("[data-chat-draft-hero]");
+  if (!overlay) throw new Error("Missing draft hero");
+  overlay.style.width = "639px";
+  overlay.style.height = "540px";
+  expect(mascot.getBoundingClientRect().width).toBe(0);
+  overlay.style.height = "541px";
+  expect(mascot.getBoundingClientRect().width).toBe(80);
+  expect(mascot.getBoundingClientRect().height).toBe(80);
+  overlay.style.height = "540px";
+  overlay.style.width = "640px";
+  expect(mascot.getBoundingClientRect().width).toBe(80);
+  overlay.style.removeProperty("width");
+  overlay.style.removeProperty("height");
   startScratchButton.element().focus();
   await userEvent.keyboard("{Enter}");
 

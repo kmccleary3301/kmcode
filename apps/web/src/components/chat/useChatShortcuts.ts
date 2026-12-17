@@ -16,6 +16,7 @@ import {
 import { getTerminalFocusOwner, type TerminalFocusOwner } from "../../lib/terminalFocus";
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import { isRightPanelShortcutBlockedByContextMenu } from "../../shortcuts/rightPanelShortcuts";
+import { blockConfirmationShortcut } from "../../shortcuts/dispatcher";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { isInsideComposerFloatingLayer } from "./composerEventScope";
 import {
@@ -185,6 +186,20 @@ export function useChatShortcuts(input: ChatShortcutsInput) {
       }
       return cachedShortcutContext;
     };
+
+    if (
+      isElementOfAnyWindow(event.target) &&
+      event.target.closest('[role="alertdialog"]') !== null
+    ) {
+      const confirmationCommand = resolveChatShortcutCommand(
+        event,
+        keybindings,
+        input.scriptKeybindings,
+        { readContext: getShortcutContext },
+      );
+      if (confirmationCommand !== null) blockConfirmationShortcut(event);
+      return;
+    }
 
     if (!inSideChatPane && shouldTypeToFocusComposer(event)) {
       const shortcutContext = getShortcutContext();

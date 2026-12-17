@@ -204,6 +204,25 @@ it("reads no context for a key bound only to commands it does not run", async ()
   expect(contextReads).toEqual([]);
 });
 
+it("does not dispatch chat shortcuts from inside a confirmation dialog", async () => {
+  const finds: string[] = [];
+  const contextReads: string[] = [];
+  await using _screen = await render(
+    <>
+      <Chat composerKeys={[]} finds={finds} contextReads={contextReads} />
+      <div role="alertdialog">
+        <button ref={focusOnMount}>Confirm</button>
+      </div>
+    </>,
+    options,
+  );
+
+  await userEvent.keyboard("{Control>}f{/Control}");
+
+  expect(finds).toEqual([]);
+  expect(contextReads).toEqual([]);
+});
+
 const sideChatKeybindings: ResolvedKeybindingsConfig = [
   ...stopBindings,
   ctrl("m", "modelPicker.toggle", true),

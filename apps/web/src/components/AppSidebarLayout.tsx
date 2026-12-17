@@ -70,7 +70,11 @@ import {
   useSidebarVisibility,
 } from "./ui/sidebar";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
+import {
+  blockConfirmationShortcut,
+  registerCommands,
+  registerMenuAction,
+} from "../shortcuts/dispatcher";
 import { resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -391,6 +395,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         })
       )
         return;
+      if (blockConfirmationShortcut(event)) return;
 
       event.preventDefault();
       event.stopPropagation();

@@ -46,6 +46,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Switch } from "../ui/switch";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -655,6 +656,8 @@ function McpGatewayServerRow({
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
   const [signingOut, setSigningOut] = useState(false);
+  const updateSettings = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
+  const [savingEnabled, setSavingEnabled] = useState(false);
   const input = { server: server.name };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
@@ -732,9 +735,34 @@ function McpGatewayServerRow({
       </Button>
     ) : null;
 
+  const setEnabled = async (enabled: boolean) => {
+    if (!config || !canEdit || lockedReason !== undefined || savingEnabled) return;
+    setSavingEnabled(true);
+    const result = await updateSettings({
+      environmentId,
+      input: { patch: { mcpServers: { [server.name]: { ...config, enabled } } } },
+    });
+    setSavingEnabled(false);
+    if (result._tag === "Failure")
+      toastManager.add({
+        type: "error",
+        title: gt`Couldn't update ${{ server: server.name }}`,
+        description: formatEnvironmentQueryError(result.cause, m),
+      });
+  };
   const actions = !canManage ? null : (
     <div className="flex items-center justify-end gap-1.5">
       {signInControl}
+      {config === undefined ? null : (
+        <EditControl lockedReason={lockedReason} disabledReason={editDisabledReason}>
+          <Switch
+            checked={config.enabled}
+            disabled={!canEdit || savingEnabled}
+            aria-label={gt`Enable ${{ server: server.name }}`}
+            onCheckedChange={(enabled) => void setEnabled(Boolean(enabled))}
+          />
+        </EditControl>
+      )}
       {config === undefined ? (
         <span aria-hidden className="inline-block size-8 shrink-0 sm:size-7" />
       ) : (

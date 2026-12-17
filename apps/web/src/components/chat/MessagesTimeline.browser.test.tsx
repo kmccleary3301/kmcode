@@ -296,7 +296,7 @@ it("stamps a preview transcript style on the timeline root", async () => {
   });
   expect(
     screen.container
-      .querySelector("[data-assistant-citation-viewport]")
+      .querySelector("[data-transcript-style]")
       ?.getAttribute("data-transcript-style"),
   ).toBe("terminal");
 });
@@ -887,7 +887,9 @@ describe("MessagesTimeline work rows", () => {
     await click(toggle);
     const details = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
     await vi.waitFor(() => {
-      expect(details?.textContent).toBe(`File not found: ${path}`);
+      expect(details?.querySelector("pre[data-error]")?.textContent).toBe(
+        `File not found: ${path}`,
+      );
     });
   });
 
@@ -944,7 +946,7 @@ describe("MessagesTimeline work rows", () => {
       for (const line of lines) {
         expect(line.getBoundingClientRect().height).toBeGreaterThan(0);
       }
-      expect(region?.querySelector('[aria-hidden="true"]')).toBeNull();
+      expect(region?.querySelector(".omp-code-gutter")).toBeNull();
       expect(details?.textContent).not.toMatch(/L\d+-\d+/);
     },
   );
@@ -1365,7 +1367,7 @@ describe("MessagesTimeline messages", () => {
           '[data-timeline-row-kind="work-toggle"] button',
         )!;
       const rows = screen.container.querySelectorAll<HTMLElement>(
-        '[data-timeline-row-kind="work"] [role="button"]',
+        '[data-timeline-row-kind="work"] button.tool-header-disclosure',
       );
       if (!rows[0]) throw new Error(screen.text());
       return rows[0];
@@ -2099,7 +2101,7 @@ describe("MessagesTimeline attachments", () => {
         context: { version: 1, records: [comment] },
       }),
     ]);
-    await click(screen.button(/^Review comment,/));
+    await click(screen.button(/^File excerpt,/));
     const dialog = page.getByRole("dialog");
     await expect.element(dialog.getByText("Is this still needed?")).toBeVisible();
     await vi.waitFor(() =>

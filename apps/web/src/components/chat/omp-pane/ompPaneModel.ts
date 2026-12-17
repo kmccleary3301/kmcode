@@ -653,8 +653,14 @@ export function ompPaneModel(
       const toolName = (item.toolName ?? "").toLowerCase();
       const args = record(item.input);
       const pathHint = text(args?.path) ?? text(args?.file_path);
-      const blocks = Array.isArray(item.output) ? item.output : record(item.output)?.content;
-      const output = toolOutputText(item.output);
+      const outputRecord = record(item.output);
+      const blocks = Array.isArray(item.output) ? item.output : outputRecord?.content;
+      const fileContent = record(outputRecord?.FileContent);
+      const directReadOutput = text(outputRecord?.content) ?? text(fileContent?.raw_output);
+      const output =
+        directReadOutput === null
+          ? toolOutputText(item.output)
+          : directReadOutput.replace(ANSI_PATTERN, "");
       const listing =
         output !== null && !failed && LISTING_TOOLS.has(toolName)
           ? parseListing(output, pathHint)

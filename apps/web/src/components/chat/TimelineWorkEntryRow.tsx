@@ -119,7 +119,7 @@ export function useThreadReadTarget(
   entry: TimelineWorkEntry,
   sourceEnvironmentId: EnvironmentId,
   canNavigate: boolean,
-) {
+): ThreadReadTarget | null {
   const target = threadReadTarget(entry.structuredPayload, sourceEnvironmentId);
   const ref = target?.ref ?? null;
   const remote = ref !== null && ref.environmentId !== sourceEnvironmentId;
@@ -160,6 +160,18 @@ export function useThreadReadTarget(
 
 const THREAD_READ_STATUSES = ["inProgress", "completed", "failed", "declined", "stopped"] as const;
 type ThreadReadStatus = (typeof THREAD_READ_STATUSES)[number];
+type ThreadReadTarget = {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly sourceEnvironmentId: EnvironmentId;
+  readonly title: string;
+  readonly useLinkedRoute: boolean;
+  readonly checkLinkedRoute: boolean;
+};
+type ThreadReadLabelData = ThreadReadTarget & {
+  readonly status: ThreadReadStatus;
+  readonly text: string;
+};
 
 // The label arrives resolved (or still English), so its status is found by resolving each one.
 function threadReadStatus(
@@ -186,9 +198,9 @@ function threadReadStatus(
 export function threadReadLabel(
   label: string,
   entry: TimelineWorkEntry,
-  target: ReturnType<typeof useThreadReadTarget>,
+  target: ThreadReadTarget | null,
   resolve: MessageResolver,
-) {
+): ThreadReadLabelData | null {
   const status = target && threadReadStatus(label, entry, resolve);
   if (!target || !status) return null;
   return {
@@ -213,9 +225,11 @@ export function threadReadLabel(
 export function ThreadReadLabel({
   label,
   linked,
+  titleOnly = false,
 }: {
-  label: NonNullable<ReturnType<typeof threadReadLabel>>;
+  label: ThreadReadLabelData;
   linked: boolean;
+  titleOnly?: boolean;
 }) {
   const links = useLinkedEnvironments(
     linked && label.checkLinkedRoute ? label.sourceEnvironmentId : null,
@@ -247,6 +261,7 @@ export function ThreadReadLabel({
       params={{ environmentId: label.environmentId, threadId: label.threadId }}
     />
   );
+  if (titleOnly) return <span className="flex min-w-0">{title}</span>;
   return (
     <span className="flex min-w-0">
       {label.status === "completed" ? (
@@ -406,6 +421,18 @@ function TimelineToolWorkEntryCardRow(props: {
   const ctx = use(TimelineRowCtx);
   const groupView = use(WorkGroupViewCtx);
   const { workEntry } = props;
+  const messages = useMessages();
+  const threadTarget = useThreadReadTarget(
+    workEntry,
+    ctx.activeThreadEnvironmentId,
+    ctx.threadRef !== null,
+  );
+  const threadLabel = threadReadLabel(
+    workEntryDisplayLabel(workEntry, props.workspaceRoot, messages),
+    workEntry,
+    threadTarget,
+    messages,
+  );
   const item = workEntry.projectedItem?.item ?? workEntry.structuredPayload;
   const iconName = workEntryIconName(workEntry);
   const identityIcon = workEntry.toolIcon ?? workEntry.toolSource?.icon;
@@ -448,6 +475,10 @@ function TimelineToolWorkEntryCardRow(props: {
     onToggleEntry,
     onImageExpand: (source: string, alt: string) =>
       ctx.onImageExpand({ images: [{ src: source, name: alt }], index: 0 }),
+    threadReadTitle:
+      threadLabel === null || ctx.threadRef === null ? undefined : (
+        <ThreadReadLabel label={threadLabel} linked titleOnly />
+      ),
   };
   const readsLifecycle =
     item !== undefined &&

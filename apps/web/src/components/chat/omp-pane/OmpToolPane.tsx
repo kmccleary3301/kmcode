@@ -86,7 +86,14 @@ export function OmpToolPane(props: {
         </section>
       ) : null}
       {showOutput ? (
-        <section className="omp-pane-output" aria-label={gt`Output`}>
+        <section
+          className="omp-pane-output"
+          aria-label={
+            model.outputLanguage === null && model.outputListing === null
+              ? gt`Output`
+              : gt`File contents`
+          }
+        >
           {model.input !== null ? (
             <div className="omp-pane-divider">
               <span>

@@ -64,6 +64,7 @@ import { TranscriptStyleCtx } from "./transcriptStyle";
 import { RollingText } from "./RollingText";
 import { ToolIntentTag } from "./ToolIntentTag";
 import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
+import { fileReadNotFoundText } from "./V2ItemInspector.logic";
 
 type ActivityDetailCacheKey = "all" | "input" | "result";
 const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
@@ -482,6 +483,7 @@ export function ToolWorkEntryCard(props: {
   readonly lifecycleItems?: ReadonlyArray<OrchestrationV2TurnItem> | undefined;
   readonly autoExpanded?: boolean | undefined;
   readonly onToggleEntry?: ((collapsed: boolean) => void) | undefined;
+  readonly threadReadTitle?: ReactNode;
   /** Defined when the step just joined an open group (it may arrive already
    * settled): it rolls in after this delay. */
   readonly enterDelayMs?: number | undefined;
@@ -631,9 +633,7 @@ export function ToolWorkEntryCard(props: {
   const fetchesInputDetails =
     !compactDirectRead && needsInputDetail && (cardBodyOpen || inputCopyRequested);
   const fetchesOutputDetails =
-    !compactDirectRead &&
-    ((needsOutputDetail && (cardBodyOpen || outputCopyRequested)) ||
-      (needsFileBody && cardBodyOpen));
+    (needsOutputDetail && (cardBodyOpen || outputCopyRequested)) || (needsFileBody && cardBodyOpen);
   const queryTarget =
     projectedSource !== null &&
     detailWireItem !== undefined &&
@@ -901,11 +901,18 @@ export function ToolWorkEntryCard(props: {
           outputIsError: false,
           outputHasImages: false,
         };
-  // A failure with no output still has its diagnostic.
-  const paneModel =
+  const basePaneWithFailure =
     basePaneModel.output === null && failed && entry.detail?.trim()
       ? { ...basePaneModel, output: entry.detail, outputIsError: true }
       : basePaneModel;
+  const missingFileOutput =
+    paneItem === undefined
+      ? null
+      : fileReadNotFoundText(paneItem, basePaneWithFailure.output, props.cwd);
+  const paneModel =
+    missingFileOutput === null
+      ? basePaneWithFailure
+      : { ...basePaneWithFailure, output: missingFileOutput, outputIsError: true };
   const canCopyInput = hasWorkEntryCallContent(entry);
   const canCopyOutput = paneModel.output !== null || needsOutputDetail;
   const outputDetailLoading =
@@ -1163,6 +1170,7 @@ export function ToolWorkEntryCard(props: {
       ) : null}
     </>
   );
+  const headerObjectView = props.threadReadTitle === undefined ? objectView : null;
   // KM and Minimal shine the whole live line (verb and object); Terminal's
   // legend shines the verb alone.
   const lineShine = !isTerminal && summaryData.isRunning;
@@ -1224,35 +1232,6 @@ export function ToolWorkEntryCard(props: {
       aria-hidden="true"
     />
   );
-  if (compactDirectRead) {
-    return (
-      <div
-        className={cn(
-          "tool-header-left tool-compact-line flex min-w-0 items-center gap-2",
-          enteredLive && readForm.reformedFrom === null && "motion-enter",
-        )}
-        style={enterStyle}
-      >
-        {statusGlyph}
-        <div className="tool-heading min-w-0 flex-1">
-          <div
-            ref={summaryData.isRunning ? observeVisibleAnimation : undefined}
-            className={cn(
-              "flex min-w-0 items-baseline gap-1.5 text-sm",
-              lineShine && "live-tool-shine",
-            )}
-          >
-            <ShimmerLayers active={lineShine} underlay>
-              <span className="flex min-w-0 items-baseline gap-1.5">
-                {verbView}
-                {objectView}
-              </span>
-            </ShimmerLayers>
-          </div>
-        </div>
-      </div>
-    );
-  }
   // An outcome reads as part of the line it describes: same size and baseline
   // as the object, after a quiet separator, never a separate column.
   const outcome =
@@ -1309,7 +1288,7 @@ export function ToolWorkEntryCard(props: {
             <ShimmerLayers active={lineShine} underlay>
               <span className="flex min-w-0 items-baseline gap-1.5">
                 {verbView}
-                {objectView}
+                {headerObjectView}
                 {rowMeta}
                 {/* Last, so Minimal can hold it against the line's right edge. */}
                 {minimalLook ? <ToolIntentTag intent={summaryData.intent} /> : null}
@@ -1444,9 +1423,11 @@ export function ToolWorkEntryCard(props: {
             aria-controls={cardBodyId}
             data-instant={cardDisclosure.instant || undefined}
             aria-label={
-              summaryData.intent
-                ? `${summaryData.toolName}: ${summaryData.intent}`
-                : `${summaryData.toolName} details`
+              summaryData.family === "read"
+                ? gt`Read ${{ path: objectText || summaryData.toolName }}`
+                : summaryData.intent
+                  ? `${summaryData.toolName}: ${summaryData.intent}`
+                  : `${summaryData.toolName} details`
             }
             onClick={(event) => {
               props.onToggleEntry?.(cardDisclosure.open);
@@ -1455,6 +1436,11 @@ export function ToolWorkEntryCard(props: {
           >
             {headerContent}
           </button>
+          {props.threadReadTitle === undefined ? null : (
+            <span className="flex min-w-0 max-w-[45%] items-center text-sm">
+              {props.threadReadTitle}
+            </span>
+          )}
         </div>
       )}
       {summaryData.isRunning && visibleLiveLines.length > 0 && !cardBodyOpen ? (

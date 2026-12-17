@@ -2012,6 +2012,35 @@ describe("PiAdapter", () => {
       }),
   );
 
+  piTest(
+    "ignores OMP setWidget requests without blocking the turn",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi({ dialect: OMP_DIALECT });
+      const turn = yield* beginTurn(thread, fake);
+      const fresh = afterEvents(harness);
+      yield* fake.emit({
+        type: "extension_ui_request",
+        id: "ui-set-widget-status",
+        method: "setWidget",
+        widgetKey: "status",
+        widgetLines: ["working"],
+      });
+      yield* fake.emitAll(pi.agentEnd(), pi.settled());
+      assert.equal((yield* turn.awaitTerminal()).status, "completed");
+      assert.isFalse(
+        harness
+          .events()
+          .some(
+            (event) =>
+              fresh(event) &&
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "system_notice" &&
+              event.turnItem.nativeTerminalFallback !== undefined,
+          ),
+      );
+    }),
+  );
+
   const emitAsyncWidget = (fake: FakePi, id: string, runs: ReadonlyArray<unknown>) =>
     fake.emit({
       type: "extension_ui_request",

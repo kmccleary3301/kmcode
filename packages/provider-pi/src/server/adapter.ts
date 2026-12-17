@@ -2516,6 +2516,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
           yield* updateAsyncSubagents(event);
           return;
         }
+        if (method === "setWidget") return;
         if (
           method !== "select" &&
           method !== "confirm" &&

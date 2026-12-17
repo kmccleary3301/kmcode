@@ -27,6 +27,8 @@ import {
   type MouseEvent,
   type PointerEvent,
   type Ref,
+  lazy,
+  Suspense,
   useEffect,
   useEffectEvent,
   useImperativeHandle,
@@ -49,6 +51,9 @@ import { m } from "~/i18n/messages";
 import { cn } from "~/lib/utils";
 import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { observeResize } from "~/lib/observeResize";
+import { FileSurfaceLoading } from "~/components/files/fileSurfaceChrome";
+
+const PdfViewer = lazy(() => import("~/components/files/PdfViewer"));
 
 export interface ServerBrowserHandle {
   readonly navigate: (url: string) => void;
@@ -1016,12 +1021,9 @@ export function ServerBrowserSurface(props: {
       ) : null}
       <div className="relative min-h-0 flex-1">
         {pdfUrl ? (
-          <embed
-            src={pdfUrl}
-            type="application/pdf"
-            title={gt`PDF document`}
-            className="absolute inset-0 z-10 size-full border-0"
-          />
+          <Suspense fallback={<FileSurfaceLoading />}>
+            <PdfViewer src={pdfUrl} title={gt`PDF document`} />
+          </Suspense>
         ) : null}
         <canvas
           ref={canvasRef}

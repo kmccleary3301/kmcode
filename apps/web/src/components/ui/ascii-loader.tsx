@@ -1,7 +1,5 @@
 import { cn } from "~/lib/utils";
 
-/** Braille spinner frames, stacked one per line and stepped through in CSS. */
-const BRAILLE_FRAMES = "⠋\n⠙\n⠹\n⠸\n⠼\n⠴\n⠦\n⠧\n⠇\n⠏";
 
 /**
  * Cursor-style pixel loader. A pure-CSS sprite (cursor-elements.css): no
@@ -20,8 +18,6 @@ export function AsciiLoader({
       aria-hidden="true"
       data-ascii-loader
       className={cn(tone === "info" ? "text-info-foreground" : "text-muted-foreground", className)}
-    >
-      <span>{BRAILLE_FRAMES}</span>
-    </span>
+    />
   );
 }

@@ -3,7 +3,7 @@
  * (≤6px radius), 1px borders, sans labels; theme tokens are full colors, so
  * tints go through color-mix. */
 
-/* AsciiLoader: ten braille frames stacked 1em apart, stepped by transform. */
+/* AsciiLoader: ten braille frames stacked 1em apart, stepped by CSS. */
 [data-ascii-loader] {
   display: inline-block;
   flex-shrink: 0;
@@ -14,7 +14,8 @@
   vertical-align: -0.12em;
   user-select: none;
 }
-[data-ascii-loader] > span {
+[data-ascii-loader]::before {
+  content: "⠋\A⠙\A⠹\A⠸\A⠼\A⠴\A⠦\A⠧\A⠇\A⠏";
   display: block;
   white-space: pre;
   animation: ascii-loader 800ms steps(10) infinite;
@@ -631,7 +632,7 @@
     transition: opacity var(--motion-duration) ease-out !important;
     transform: none !important;
   }
-  [data-ascii-loader] > span,
+  [data-ascii-loader]::before,
   [data-terminal-spinner] > span,
   [data-thinking-pulse] > span {
     animation: none;

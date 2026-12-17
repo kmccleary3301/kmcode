@@ -35,6 +35,7 @@ import { MediaActions, type MediaActionSource } from "../media/MediaActions";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { resolveProtocolRelativeMediaUrl } from "../media/mediaContent";
 import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
+import { markdownImageCopy } from "../chat/ChatMarkdownMedia";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { cn } from "../../lib/utils";
 import type { ChatMarkdownComponentState } from "./markdownContext";
@@ -53,12 +54,6 @@ const CHAT_MARKDOWN_IMAGE_SIZE_CLASS_NAME = cn(
   CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME,
 );
 
-function markdownImageCopy(alt: string, src: string, title: string | undefined): string {
-  const escapedAlt = alt.replaceAll("\\", "\\\\").replaceAll("[", "\\[").replaceAll("]", "\\]");
-  const titleSuffix =
-    title === undefined ? "" : ` "${title.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
-  return `![${escapedAlt}](${src}${titleSuffix})`;
-}
 
 /**
  * `maxHeightRem` folds a height cap into the width bound: `max-height` alone

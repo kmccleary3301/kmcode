@@ -10,6 +10,7 @@ function Shell({
   return (
     <div
       data-slot="composer-shell"
+      data-t3-part="composer"
       data-context-row={contextRow || undefined}
       className={cn(
         "@container/composer-surface group/composer-surface relative isolate mx-auto w-full max-w-(--chat-content-max-width)",

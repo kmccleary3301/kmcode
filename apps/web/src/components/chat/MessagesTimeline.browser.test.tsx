@@ -368,6 +368,39 @@ it("shows native IRC attribution, background job details and a quiet warning", a
   ).toBeLessThanOrEqual(32);
 });
 
+it.each([
+  ["running", '└ Reading {"path":"parser.ts"}'],
+  ["completed", "237ms"],
+] as const)("shows a native subagent's %s activity", async (status, expected) => {
+  const task: Entry = {
+    id: "native-task",
+    kind: "event",
+    createdAt: CREATED_AT,
+    projectedItem: v2Item("subagent", {
+      id: "native-task",
+      subagentId: "native-task",
+      title: "Inspect parser",
+      driver: "pi",
+      providerInstanceId: "pi",
+      origin: "provider_native",
+      status,
+      childThreadId: null,
+      prompt: "Check parser bounds",
+      result: null,
+      liveContent: { kind: "tool", text: 'read {"path":"parser.ts"}' },
+      startedAt: DateTime.makeUnsafe(CREATED_AT),
+      completedAt:
+        status === "completed" ? DateTime.makeUnsafe(Date.parse(CREATED_AT) + 237) : null,
+      updatedAt: DateTime.makeUnsafe(CREATED_AT),
+    }),
+  };
+  await using screen = await renderTimeline([task], {
+    transcriptStyle: "terminal",
+    isWorking: status === "running",
+  });
+  await expect.element(screen.getByText(expected, { exact: true })).toBeVisible();
+});
+
 it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
   "renders live task progress and discloses the inline transcript in %s",
   async (transcriptStyle) => {

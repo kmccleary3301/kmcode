@@ -4812,6 +4812,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }}
       className="mx-auto w-full min-w-0 max-w-(--chat-content-max-width)"
       data-chat-composer-form="true"
+      data-t3-surface="composer"
       {...threadContextDropTargetProps()}
     >
       {dictationPill === null ? null : dictationPillHost ? (
@@ -4922,6 +4923,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           <div
             ref={composerSurfaceRef}
             data-chat-composer-surface="true"
+            data-t3-surface="composer-body"
             data-chat-composer-mobile-collapsed={isComposerCollapsedMobile ? "true" : "false"}
             className={cn(
               "rounded-2xl transition-[background-color] duration-200",
@@ -5108,6 +5110,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               ) : null}
 
               <div
+                data-t3-part="prompt-editor"
                 className={cn(
                   "relative transition-opacity duration-150",
                   composerSendHeld && "opacity-65",
@@ -5275,6 +5278,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             !speechInput.setup.open ? null : (
               <div
                 data-chat-composer-footer="true"
+                data-t3-surface="toolbar"
                 className={cn(
                   "flex min-w-0 flex-nowrap items-center overflow-visible px-2 pb-2",
                   pendingUserInputs.length > 0 && "pt-2",

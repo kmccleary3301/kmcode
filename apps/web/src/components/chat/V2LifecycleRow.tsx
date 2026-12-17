@@ -2,6 +2,8 @@ import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
+import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
+import { formatNativeDuration } from "./subagentHookFormat";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
@@ -453,6 +455,7 @@ export function SubagentLiveContentPreview({
   return (
     <span
       data-subagent-live-content=""
+      data-t3-part="agent-live-content"
       className="min-w-0 flex-1 truncate text-xs font-normal text-muted-foreground"
     >
       {content.text}
@@ -584,12 +587,18 @@ function SubagentTimelineLink(props: {
     startedAt: isoOrNull(agent?.startedAt ?? props.startedAt),
     completedAt: isoOrNull(agent?.completedAt ?? props.completedAt),
   };
+  const nativeMs =
+    props.origin === "provider_native" && !isActiveSubagentStatus(liveStatus)
+      ? deriveSubagentElapsedMs(timing, 0)
+      : null;
+  const nativeDuration = nativeMs === null ? null : formatNativeDuration(nativeMs, m);
+  const elapsed = nativeDuration ?? <AgentElapsed agent={timing} />;
   const tooltip = (
     <SubagentTimelineTooltip
       {...props}
       threadId={threadId}
       remote={remote}
-      elapsed={agent ? <AgentElapsed agent={timing} /> : null}
+      elapsed={agent ? elapsed : null}
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
@@ -607,6 +616,7 @@ function SubagentTimelineLink(props: {
             render={
               <ThreadDetailsControl
                 part="backgroundAgent"
+                data-t3-part="subagent-row"
                 data-v2-item-type="subagent"
                 aria-label={open && !action ? `${gt`Open subagent`}: ${props.title}` : undefined}
                 aria-description={statusLabel}
@@ -644,7 +654,7 @@ function SubagentTimelineLink(props: {
             </span>
             {timing.startedAt ? (
               <span className="min-w-9 shrink-0 text-end text-xs font-normal text-muted-foreground tabular-nums">
-                <AgentElapsed agent={timing} compact />
+                {nativeDuration ?? <AgentElapsed agent={timing} compact />}
               </span>
             ) : null}
           </TooltipTrigger>
@@ -680,7 +690,7 @@ function SubagentTimelineLink(props: {
         result={result}
         liveContent={props.liveContent}
         autoOpen={autoOpen}
-        elapsed={<AgentElapsed agent={timing} />}
+        elapsed={elapsed}
         model={agent?.executedModel ?? agent?.model ?? null}
         provider={
           props.origin === "app_owned" ? (
@@ -701,6 +711,7 @@ function SubagentTimelineLink(props: {
   }
   const row = {
     "data-v2-item-type": "subagent",
+    "data-t3-part": "subagent-row",
     "aria-description": statusLabel,
     icon: (
       <EnvironmentSubagentAvatar
@@ -754,7 +765,7 @@ function SubagentTimelineLink(props: {
           </>
         ) : (
           <>
-            <AgentElapsed agent={timing} />
+            {elapsed}
             {failed ? (
               <XIcon aria-hidden className="size-3.5 text-destructive" />
             ) : liveStatus === "completed" ? (

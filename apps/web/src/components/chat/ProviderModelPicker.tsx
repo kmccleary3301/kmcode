@@ -380,6 +380,7 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
               .join(", ")}
             size={size}
             data-chat-provider-model-picker="true"
+            data-t3-surface="model-selector"
             data-t3-part="model-selector"
             data-composer-shortcut={props.triggerShortcuts}
             onClick={(event) => {

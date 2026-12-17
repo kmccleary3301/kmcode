@@ -51,6 +51,7 @@ function Surface({
   return (
     <div
       data-composer-banner-surface={detached ? "detached" : "attached"}
+      data-t3-surface="composer-banner"
       data-variant={variant}
       className={cn(
         surfaceColors,
@@ -144,6 +145,7 @@ function Root({
         className,
       )}
       data-slot="composer-banner"
+      data-t3-part="composer-banner"
       data-composer-banner-width={width}
       variant={variant}
       {...props}

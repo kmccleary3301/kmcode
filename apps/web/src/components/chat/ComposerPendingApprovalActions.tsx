@@ -67,6 +67,8 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const buttonProps = {
           disabled: disabled || isResponding || !canRespond,
           "aria-description": option.warning,
+          "data-t3-surface": "permission-control",
+          "data-t3-part": "permission-control",
           onClick: () => {
             if (!disabled && !isResponding && canRespond) {
               void onRespondToApproval(requestId, option.decision);
@@ -100,7 +102,13 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
+              <Button
+                size="icon-sm"
+                variant="outline"
+                aria-label={gt`More approval options`}
+                data-t3-surface="permission-control"
+                data-t3-part="permission-control"
+              />
             }
           >
             <EllipsisIcon />

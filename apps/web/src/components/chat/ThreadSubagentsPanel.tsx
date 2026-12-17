@@ -109,6 +109,11 @@ import { EnvironmentSubagentAvatar } from "./V2LifecycleRow";
 import { TranscriptLinkScope } from "./TranscriptLinkScope";
 import { useChildThreadLiveStep } from "./childThreadSteps";
 import {
+  formatLiveHookLine,
+  formatNativeDuration,
+  formatSubagentLiveText,
+} from "./subagentHookFormat";
+import {
   mergeSubagentTranscriptPage,
   selectSubagentTranscriptDisplay,
   selectSubagentTranscriptEntries,
@@ -232,6 +237,7 @@ function SubagentRowTrailing(props: {
   readonly active: boolean;
   readonly attention?: string | null;
   readonly timing: ReturnType<typeof toSubagentElapsedInput>;
+  readonly nativeDuration?: string | null;
 }) {
   const m = useMessages();
   const failed = props.status === "failed";
@@ -258,7 +264,7 @@ function SubagentRowTrailing(props: {
         <>
           {props.active || failed || props.attention ? <span aria-hidden>·</span> : null}
           <span className="text-muted-foreground">
-            <AgentElapsed agent={props.timing} compact />
+            {props.nativeDuration ?? <AgentElapsed agent={props.timing} compact />}
           </span>
         </>
       ) : null}
@@ -336,6 +342,7 @@ function SubagentRowLayout(props: {
   return (
     <div
       data-subagent-panel-row={props.rowId}
+      data-t3-part="subagent-row"
       className={cn(
         ROW_CLASS,
         props.minimal && "minimal-agent-line rounded-none bg-transparent px-0 hover:bg-transparent",
@@ -468,8 +475,19 @@ function PanelSubagentDetails(props: {
   const gt = useGT();
   const task = props.task.trim();
   const result = props.result?.trim() || null;
-  const liveText = props.active ? props.liveContent?.text.trim() || null : null;
-  const liveStep = props.active ? props.liveStep?.trim() || null : null;
+  const m = useMessages();
+  const liveText =
+    props.active && props.liveContent ? formatSubagentLiveText(props.liveContent, m).trim() : null;
+  const step = props.active ? props.liveStep?.trim() : null;
+  const separator = step?.indexOf(" ") ?? -1;
+  const liveStep = step
+    ? formatLiveHookLine(
+        separator < 0
+          ? { name: step }
+          : { name: step.slice(0, separator), argsPreview: step.slice(separator + 1) },
+        m,
+      )
+    : null;
   const metadata = [props.model, props.metadata].filter(Boolean).join(" · ");
   const isMinimal = isMinimalTranscriptStyle(props.style);
   const isTerminal = isTerminalTranscriptStyle(props.style);
@@ -485,7 +503,7 @@ function PanelSubagentDetails(props: {
               </div>
             ) : null}
             {liveText ? (
-              <div data-subagent-live-content="">
+              <div data-subagent-live-content="" data-t3-part="agent-live-content">
                 <ChatMarkdown
                   text={liveText}
                   cwd={undefined}
@@ -544,9 +562,9 @@ function PanelSubagentDetails(props: {
   if (isTerminal) {
     return (
       <div data-terminal-subagent-step="true" className="mt-1 grid gap-1 font-mono text-xs">
-        {liveStep ? <div className="terminal-subagent-muted">↳ {liveStep}</div> : null}
+        {liveStep ? <div className="terminal-subagent-muted">{liveStep}</div> : null}
         {liveText ? (
-          <div data-subagent-live-content="">
+          <div data-subagent-live-content="" data-t3-part="agent-live-content">
             <div className="terminal-live-activity-label">{props.liveContent?.kind}</div>
             <ChatMarkdown
               text={liveText}
@@ -571,13 +589,15 @@ function PanelSubagentDetails(props: {
     <div className="px-9 pb-2 text-xs text-muted-foreground">
       {liveStep ? <p className="mb-1 font-mono">{liveStep}</p> : null}
       {liveText ? (
-        <ChatMarkdown
-          text={liveText}
-          cwd={undefined}
-          parseRawHtml={false}
-          isStreaming={props.active}
-          className="subagent-details-live"
-        />
+        <div data-t3-part="agent-live-content">
+          <ChatMarkdown
+            text={liveText}
+            cwd={undefined}
+            parseRawHtml={false}
+            isStreaming={props.active}
+            className="subagent-details-live"
+          />
+        </div>
       ) : props.active && props.rateLimited ? (
         <LiveViewPausedNote />
       ) : null}
@@ -765,7 +785,11 @@ function SubagentRowItem(props: {
         : null),
   );
   const timing = toSubagentElapsedInput(row);
-  const hasElapsed = deriveSubagentElapsedMs(timing, 0) !== null;
+  const elapsedMs = deriveSubagentElapsedMs(timing, 0);
+  const nativeDuration =
+    !active && elapsedMs !== null && (rawSubagent ?? subagent)?.origin === "provider_native"
+      ? formatNativeDuration(elapsedMs, m)
+      : null;
   // A parked agent is idle but alive; only its label and hover read as waiting.
   const shownStatus = status === "idle" && rawSubagent?.parked === true ? "waiting" : status;
   const stopTarget = resolvePanelSubagentStopTarget({
@@ -947,6 +971,7 @@ function SubagentRowItem(props: {
             active={active}
             attention={attention}
             timing={timing}
+            nativeDuration={nativeDuration}
           />
         }
         meta={
@@ -986,7 +1011,9 @@ function SubagentRowItem(props: {
                 provider={provider}
                 providers={ctx.providers}
                 driver={driver}
-                elapsed={hasElapsed ? <AgentElapsed agent={timing} /> : null}
+                elapsed={
+                  elapsedMs === null ? null : (nativeDuration ?? <AgentElapsed agent={timing} />)
+                }
                 status={shownStatus}
                 result={subagent.result}
                 progress={subagent.progress}
@@ -1278,6 +1305,7 @@ export function SubagentTranscriptView(props: {
       threadRef={props.threadRef}
       className="flex h-full min-h-0 flex-col"
       data-testid="thread-subagent-transcript"
+      data-t3-surface="subagent-transcript"
     >
       <header className="flex min-w-0 items-center gap-2 border-b border-border/60 px-2 py-1.5">
         <Button
@@ -1312,6 +1340,7 @@ export function SubagentTranscriptView(props: {
         <section
           className="shrink-0 border-b border-border/60 bg-muted/20 px-3 py-2"
           data-subagent-live-content
+          data-t3-part="agent-live-content"
         >
           <div className="mb-1 font-mono text-3xs uppercase tracking-wide text-muted-foreground">
             {liveContent.kind === "assistant"
@@ -1323,7 +1352,7 @@ export function SubagentTranscriptView(props: {
           </div>
           <div className="max-h-40 overflow-auto text-foreground/90">
             <ChatMarkdown
-              text={liveContent.text}
+              text={formatSubagentLiveText(liveContent, m)}
               cwd={undefined}
               threadRef={props.threadRef}
               parseRawHtml={false}
@@ -1549,6 +1578,7 @@ function EnabledThreadSubagentsPanel({ threadRef }: { readonly threadRef: Scoped
       >
         <div
           data-testid="thread-subagents-panel"
+          data-t3-surface="tool-output"
           className="km-transcript flex h-full min-h-0 flex-col"
           data-transcript-style={transcriptStyle}
         >

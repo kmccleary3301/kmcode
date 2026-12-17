@@ -1998,6 +1998,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
           // An HTML preview can run wider than this lane, which stays the chat column's width.
           className={cn("chat-content-lane", item.kind !== "html-render" && "overflow-x-clip")}
           data-timeline-root="true"
+          data-t3-surface="timeline"
         >
           <AudioPreviewUnmountContext value={onAudioUnmount}>
             <TimelineRowContent row={item} />
@@ -2024,7 +2025,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
       {unmatchedPendingApprovals.length > 0 ? (
         <TimelineRowCtx value={sharedState}>
           <div className="messages-timeline-row-frame">
-            <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
+            <div
+              className="chat-content-lane overflow-x-clip"
+              data-timeline-root="true"
+              data-t3-surface="timeline"
+            >
               <WorkLogBlock>
                 {unmatchedPendingApprovals.map((approval) => (
                   <div key={approval.requestId} data-t3-part="timeline-approval">
@@ -2051,6 +2056,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <div
           className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
           data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+          data-t3-surface="timeline-status"
           style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
           {footerStatus === null ? null : (
@@ -2093,6 +2099,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
                 ref={attachTimelineViewportElement}
                 className="relative h-full min-h-0"
                 data-assistant-citation-viewport="true"
+                data-t3-surface="timeline"
                 data-timeline-loading={loading ? "true" : undefined}
                 // Scopes the find ::highlight rules in index.css to a timeline that is searching.
                 data-thread-find-highlights={findActive ? "" : undefined}

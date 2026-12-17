@@ -203,6 +203,7 @@ export function ComposerAttachmentMediaRow({
   const nonPersistedImageIdSet = new Set(nonPersistedImageIds);
   return (
     <div
+      data-t3-surface="attachments"
       className={cn(
         "mb-3 flex max-w-full gap-2",
         pendingSnapShotIds.length > 0 ||
@@ -486,7 +487,7 @@ export function ComposerAttachmentFileList({
   const locale = useFormattingLocale();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   return (
-    <div className="mb-3 flex flex-col gap-1">
+    <div className="mb-3 flex flex-col gap-1" data-t3-surface="attachments">
       {files.map((file) => {
         const fileCanUpload =
           supportsAttachmentUploads &&
@@ -634,7 +635,11 @@ export function ComposerRestingImagePreviews({
   const counts = getRestingComposerImagePreviewCounts(images.length);
   const visibleImages = images.slice(0, counts.visibleCount);
   return (
-    <div data-chat-composer-resting-images="true" className="flex shrink-0 items-center gap-1 ps-1">
+    <div
+      data-chat-composer-resting-images="true"
+      data-t3-surface="attachments"
+      className="flex shrink-0 items-center gap-1 ps-1"
+    >
       {visibleImages.map((image) => (
         <button
           key={image.id}

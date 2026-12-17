@@ -160,6 +160,7 @@ export function SubagentTaskRow(props: {
   return (
     <article
       data-subagent-id={props.subagentId}
+      data-t3-part="subagent-row"
       data-v2-item-type="subagent"
       data-settled={active ? undefined : ""}
       data-failed={failed ? "" : undefined}
@@ -293,7 +294,10 @@ export function SubagentTaskRow(props: {
         )}
         data-subagent-activity-details
       >
-        <div className="minimal-agent-details-content min-w-0">
+        <div
+          className="minimal-agent-details-content min-w-0"
+          data-t3-surface="subagent-transcript"
+        >
           <SubagentTranscript
             active={active}
             terminal={terminal}

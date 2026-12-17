@@ -1,8 +1,9 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useId, useState } from "react";
 
 import ChatMarkdown from "../ChatMarkdown";
+import { formatSubagentLiveText } from "./subagentHookFormat";
 import { WorkLogDetails } from "./WorkLog";
 
 type SubagentTranscriptProps = {
@@ -20,9 +21,11 @@ type SubagentTranscriptProps = {
 export function SubagentTranscript(
   props: SubagentTranscriptProps & { readonly terminal?: boolean },
 ) {
+  const m = useMessages();
   const prompt = props.prompt.trim();
   const progress = props.active ? props.progress?.trim() : null;
   const live = props.active ? props.liveContent : null;
+  const liveText = live ? formatSubagentLiveText(live, m) : null;
   const result = !props.active ? props.result?.trim() : null;
   return (
     <>
@@ -49,6 +52,7 @@ export function SubagentTranscript(
         <section
           className="subagent-details-live"
           data-subagent-live-content={live.kind}
+          data-t3-part="agent-live-content"
           data-subagent-live-activity
         >
           {live.kind === "tool" ? (
@@ -56,11 +60,14 @@ export function SubagentTranscript(
               className="subagent-details-step"
               data-terminal-subagent-step={props.terminal || undefined}
               data-native-current-tool
+              data-t3-surface="tool-output"
             >
-              <span className="subagent-details-step-glyph" aria-hidden>
-                ›
-              </span>
-              <code className="font-mono whitespace-pre-wrap wrap-anywhere">{live.text}</code>
+              {liveText === live.text ? (
+                <span className="subagent-details-step-glyph" aria-hidden>
+                  ›
+                </span>
+              ) : null}
+              <code className="font-mono whitespace-pre-wrap wrap-anywhere">{liveText}</code>
             </div>
           ) : (
             <ChatMarkdown
@@ -122,6 +129,7 @@ export function SubagentActivityDetails(
         data-activity-disclosure=""
         data-open={open ? "true" : "false"}
         data-subagent-activity-details
+        data-t3-surface="subagent-transcript"
         aria-hidden={!open}
         inert={!open}
       >

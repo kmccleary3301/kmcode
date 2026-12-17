@@ -490,6 +490,7 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   return (
     <div
       className="border-b border-border/60 pb-2 pt-1"
+      data-t3-surface="timeline-status"
       data-t3-part="timeline-status"
       data-terminal-working={terminal || undefined}
       data-terminal-working-status={terminal ? status : undefined}

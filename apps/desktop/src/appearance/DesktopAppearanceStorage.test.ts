@@ -1,6 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Tests use host filesystem fixtures to exercise real persistence.
 import * as NodeFSP from "node:fs/promises";
-// oxlint-disable-next-line effecttsgo/node-builtin-import -- Tests use the host temporary directory for isolated storage.
 import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Tests use platform paths for filesystem fixtures.
 import * as NodePath from "node:path";

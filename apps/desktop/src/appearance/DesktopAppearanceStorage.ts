@@ -102,8 +102,7 @@ const DesktopAppearanceStorageErrorCodeSchema = Schema.Literals([
   "cancelled",
   "operation-failed",
 ]);
-export type DesktopAppearanceStorageErrorCode =
-  typeof DesktopAppearanceStorageErrorCodeSchema.Type;
+export type DesktopAppearanceStorageErrorCode = typeof DesktopAppearanceStorageErrorCodeSchema.Type;
 
 export class DesktopAppearanceStorageError extends Schema.TaggedError<DesktopAppearanceStorageError>()(
   "DesktopAppearanceStorageError",
@@ -113,8 +112,12 @@ export class DesktopAppearanceStorageError extends Schema.TaggedError<DesktopApp
     path: Schema.String,
   },
 ) {
-  constructor(code: DesktopAppearanceStorageErrorCode, message: string, path: string) {
-    super({ code, detail: message, path });
+  static new(
+    code: DesktopAppearanceStorageErrorCode,
+    message: string,
+    path: string,
+  ): DesktopAppearanceStorageError {
+    return new DesktopAppearanceStorageError({ code, detail: message, path });
   }
 
   override get message(): string {
@@ -337,7 +340,7 @@ const storageTailsByRoot = new Map<string, Promise<void>>();
 
 function checkAbort(signal?: AbortSignal): void {
   if (signal?.aborted === true) {
-    throw new DesktopAppearanceStorageError(
+    throw DesktopAppearanceStorageError.new(
       "cancelled",
       "Appearance storage operation cancelled.",
       "",
@@ -447,7 +450,7 @@ function readBoundedZipEntry(
   checkAbort(signal);
   const expectedBytes = entry._data?.uncompressedSize;
   const sizeError = () =>
-    new DesktopAppearanceStorageError(
+    DesktopAppearanceStorageError.new(
       "unsafe-package",
       "Package archive expands beyond its declared or safe size bound.",
       source,
@@ -474,7 +477,7 @@ function readBoundedZipEntry(
       stream.pause();
       cleanup();
       reject(
-        new DesktopAppearanceStorageError(
+        DesktopAppearanceStorageError.new(
           "cancelled",
           "Appearance storage operation cancelled.",
           source,
@@ -500,7 +503,7 @@ function readBoundedZipEntry(
         settled = true;
         cleanup();
         reject(
-          new DesktopAppearanceStorageError(
+          DesktopAppearanceStorageError.new(
             "unsafe-package",
             `Package archive could not be safely decompressed: ${errorMessage(cause)}`,
             source,
@@ -577,7 +580,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         const entry = await FileSystem.lstat(path);
         foundPersistedState = true;
         if (!entry.isFile()) {
-          throw new DesktopAppearanceStorageError(
+          throw DesktopAppearanceStorageError.new(
             "invalid-state",
             "Appearance boot state must be a regular file.",
             path,
@@ -591,7 +594,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       if (loaded !== null) return loaded.state.safeMode;
     }
     if (foundPersistedState) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-state",
         "No valid appearance recovery state is readable.",
         this.statePath,
@@ -647,7 +650,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     checkAbort(signal);
     const current = currentState ?? (await this.loadUnlocked(signal));
     if (current.revision !== expectedRevision) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "revision-conflict",
         `Appearance revision ${expectedRevision} is stale; current revision is ${current.revision}.`,
         this.statePath,
@@ -659,21 +662,21 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       !isExplicitRecoveryReset(state) &&
       !isNarrowSafeRecoveryMutation(current, state)
     ) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-state",
         "Appearance mutation is disabled while safe mode is active.",
         this.statePath,
       );
     }
     if (state.revision <= expectedRevision || decodeAppearancePersistedState(state) === null) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-state",
         "Appearance state must decode and advance the revision.",
         this.statePath,
       );
     }
     if (!stateWithinAggregateBounds(state)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-state",
         "Appearance state exceeds aggregate count, order, diagnostic, or size bounds.",
         this.statePath,
@@ -681,7 +684,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     }
     for (const snippet of state.snippets) {
       if (bytesFor(snippet.css).byteLength > MAX_CSS_BYTES) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "invalid-state",
           `Snippet ${snippet.id} exceeds 1 MiB.`,
           snippet.id,
@@ -690,7 +693,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       try {
         validateAppearanceSnippetCss(snippet.css);
       } catch (error) {
-        throw new DesktopAppearanceStorageError("invalid-state", errorMessage(error), snippet.id);
+        throw DesktopAppearanceStorageError.new("invalid-state", errorMessage(error), snippet.id);
       }
     }
     await this.persistPackageTransaction(current, state, signal);
@@ -709,7 +712,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
 
   async read(id: string, signal?: AbortSignal): Promise<AppearanceStoredPackage | null> {
     if (!isSafeId(id))
-      throw new DesktopAppearanceStorageError("unsafe-path", "Invalid package id.", id);
+      throw DesktopAppearanceStorageError.new("unsafe-path", "Invalid package id.", id);
     const state = await this.load(signal);
     return state.packages[id] ?? null;
   }
@@ -725,10 +728,10 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         : await this.packageFromInput(input);
     const id = packageId(value);
     if (!isSafeId(id))
-      throw new DesktopAppearanceStorageError("unsafe-package", "Invalid package id.", id);
+      throw DesktopAppearanceStorageError.new("unsafe-package", "Invalid package id.", id);
     const current = await this.load(signal);
     if (current.safeMode) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Appearance package installation is disabled while safe mode is active.",
         id,
@@ -766,7 +769,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       typeof destinationPathOrSignal === "string" ? signal : destinationPathOrSignal;
     const value = await this.read(id, operationSignal);
     if (value === null)
-      throw new DesktopAppearanceStorageError("not-found", "Appearance package not found.", id);
+      throw DesktopAppearanceStorageError.new("not-found", "Appearance package not found.", id);
     if (destinationPath === undefined) return value;
     const destination = Path.resolve(destinationPath);
     await this.writeExportAtomic(
@@ -834,7 +837,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
   async setSafeMode(enabled: boolean, signal?: AbortSignal): Promise<AppearancePersistedState> {
     const current = await this.load(signal);
     if (!enabled) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-state",
         "Reset appearance to leave safe mode.",
         this.statePath,
@@ -946,7 +949,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       const current = await this.loadUnlocked(signal);
       const recovery = await this.readStateFile(this.quarantineStatePath, false);
       if (recovery === null) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "invalid-state",
           "No desktop appearance recovery state is available.",
           this.quarantineStatePath,
@@ -997,7 +1000,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const candidate = Path.resolve(this.root, ...parts);
     const prefix = this.root.endsWith(Path.sep) ? this.root : `${this.root}${Path.sep}`;
     if (candidate !== this.root && !candidate.startsWith(prefix)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Path escapes the appearance storage root.",
         candidate,
@@ -1023,7 +1026,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
 
   private packagePath(id: string): string {
     if (!isSafeId(id))
-      throw new DesktopAppearanceStorageError("unsafe-path", "Invalid package id.", id);
+      throw DesktopAppearanceStorageError.new("unsafe-path", "Invalid package id.", id);
     return this.contained("appearance", "packages", id);
   }
 
@@ -1043,10 +1046,10 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
   private async ensureRoot(): Promise<void> {
     await FileSystem.mkdir(this.root, { recursive: true, mode: 0o700 });
     const stat = await FileSystem.lstat(this.root).catch((error: unknown) => {
-      throw new DesktopAppearanceStorageError("invalid-root", errorMessage(error), this.root);
+      throw DesktopAppearanceStorageError.new("invalid-root", errorMessage(error), this.root);
     });
     if (!stat.isDirectory() || stat.isSymbolicLink()) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "invalid-root",
         "User-data root must be a real directory.",
         this.root,
@@ -1059,7 +1062,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const candidate = Path.resolve(path);
     const prefix = this.root.endsWith(Path.sep) ? this.root : `${this.root}${Path.sep}`;
     if (candidate !== this.root && !candidate.startsWith(prefix)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Path escapes the appearance storage root.",
         candidate,
@@ -1072,7 +1075,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       current = Path.join(current, component);
       const stat = await FileSystem.lstat(current);
       if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1)) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-path",
           "Links are not allowed in appearance storage.",
           current,
@@ -1081,14 +1084,14 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     }
     const finalStat = await FileSystem.lstat(candidate);
     if (allowDirectory && !finalStat.isDirectory()) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Expected an appearance directory.",
         candidate,
       );
     }
     if (!allowDirectory && !finalStat.isFile()) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Expected an appearance file.",
         candidate,
@@ -1107,7 +1110,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         before.size > maxBytes ||
         (realBefore !== realRoot && !realBefore.startsWith(rootPrefix))
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-path",
           "Appearance file exceeds its bound or resolves outside storage.",
           path,
@@ -1123,7 +1126,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
           opened.ino !== before.ino ||
           opened.size > maxBytes
         ) {
-          throw new DesktopAppearanceStorageError(
+          throw DesktopAppearanceStorageError.new(
             "unsafe-path",
             "Appearance file changed during discovery.",
             path,
@@ -1138,7 +1141,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
           realAfter !== realBefore ||
           bytes.byteLength !== opened.size
         ) {
-          throw new DesktopAppearanceStorageError(
+          throw DesktopAppearanceStorageError.new(
             "unsafe-path",
             "Appearance file changed during discovery.",
             path,
@@ -1189,7 +1192,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const parent = Path.dirname(path);
     const parentStat = await FileSystem.lstat(parent);
     if (!parentStat.isDirectory() || parentStat.isSymbolicLink()) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Export destination must have a real parent directory.",
         parent,
@@ -1331,7 +1334,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         throw error;
       }
     } catch (error) {
-      throw new DesktopAppearanceStorageError("write-failed", errorMessage(error), this.statePath);
+      throw DesktopAppearanceStorageError.new("write-failed", errorMessage(error), this.statePath);
     }
   }
 
@@ -1644,7 +1647,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       const candidate = Path.resolve(path);
       const prefix = this.root.endsWith(Path.sep) ? this.root : `${this.root}${Path.sep}`;
       if (candidate !== this.root && !candidate.startsWith(prefix))
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-path",
           "Path escapes the appearance storage root.",
           candidate,
@@ -1753,7 +1756,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
 
   private containedRelative(base: string, relativePath: string): string {
     if (Path.isAbsolute(relativePath))
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Absolute package paths are not allowed.",
         relativePath,
@@ -1763,12 +1766,12 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       segments.length > MAX_PATH_DEPTH ||
       segments.some((segment) => segment === "" || segment === "." || segment === "..")
     ) {
-      throw new DesktopAppearanceStorageError("unsafe-path", "Unsafe package path.", relativePath);
+      throw DesktopAppearanceStorageError.new("unsafe-path", "Unsafe package path.", relativePath);
     }
     const candidate = Path.resolve(base, ...segments);
     const prefix = base.endsWith(Path.sep) ? base : `${base}${Path.sep}`;
     if (!candidate.startsWith(prefix))
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-path",
         "Package path escapes its root.",
         relativePath,
@@ -1818,13 +1821,13 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         data.byteLength !== asset.sizeBytes ||
         sha256Bytes(data) !== asset.sha256
       )
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Asset checksum does not match its bytes.",
           asset.path,
         );
       if (data.byteLength > MAX_PACKAGE_BYTES)
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Asset exceeds package bounds.",
           asset.path,
@@ -1890,7 +1893,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       const child = Path.join(path, entry.name);
       const stat = await FileSystem.lstat(child);
       if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1))
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-path",
           "Links are not allowed in packages.",
           child,
@@ -1900,7 +1903,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       } else if (entry.isFile()) {
         await FileSystem.chmod(child, 0o600);
       } else {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-path",
           "Special files are not allowed in packages.",
           child,
@@ -1914,7 +1917,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     try {
       manifest = decodeManifest(JSON.stringify(input.input));
     } catch (cause) {
-      throw new DesktopAppearanceStorageError("unsafe-package", errorMessage(cause), "manifest");
+      throw DesktopAppearanceStorageError.new("unsafe-package", errorMessage(cause), "manifest");
     }
     const normalized = normalizeAppearance(input.input, {
       ...(input.sourceId === undefined ? {} : { sourceId: input.sourceId }),
@@ -1923,7 +1926,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       ...(this.appVersion === undefined ? {} : { appVersion: this.appVersion }),
     });
     if (normalized.status === "failure")
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         normalized.diagnostic.message,
         "manifest",
@@ -1946,27 +1949,27 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
   private validatePackageData(value: AppearanceStoredPackage): void {
     const { manifest, profile, sharedCss, desktopCss, assets } = value;
     if (value.manifestHash !== appearanceSha256(manifest)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Manifest hash does not match the submitted manifest.",
         manifest.metadata.id,
       );
     }
     if (!storedProfileMatchesManifest(manifest, profile)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Manifest and normalized profile content differ.",
         "manifest",
       );
     }
     if (manifest.metadata.id !== profile.metadata.id)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Manifest and normalized profile ids differ.",
         "manifest",
       );
     if (bytesFor(JSON.stringify(manifest)).byteLength > MAX_MANIFEST_BYTES)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Manifest exceeds size bound.",
         "manifest.json",
@@ -1982,7 +1985,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       if (path === undefined) continue;
       const folded = path.toLowerCase();
       if (claimedPaths.has(folded)) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package file paths must be distinct under case-insensitive filesystems.",
           path,
@@ -1991,7 +1994,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       claimedPaths.add(folded);
     }
     if ((sharedCss === undefined) !== (styles?.web === undefined)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Shared CSS checksum or declaration mismatch.",
         styles?.web?.path ?? "shared.css",
@@ -2004,14 +2007,14 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         sha256Bytes(bytesFor(sharedCss)) !== styles.web.sha256 ||
         bytesFor(sharedCss).byteLength !== styles.web.sizeBytes
       )
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Shared CSS checksum or declaration mismatch.",
           styles?.web?.path ?? "shared.css",
         );
     }
     if ((desktopCss === undefined) !== (styles?.desktop === undefined)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Desktop CSS checksum or declaration mismatch.",
         styles?.desktop?.path ?? "desktop.css",
@@ -2024,7 +2027,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         sha256Bytes(bytesFor(desktopCss)) !== styles.desktop.sha256 ||
         bytesFor(desktopCss).byteLength !== styles.desktop.sizeBytes
       )
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Desktop CSS checksum or declaration mismatch.",
           styles?.desktop?.path ?? "desktop.css",
@@ -2048,19 +2051,19 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
                 )
                 .join(" | ") + " Fix the reported CSS and retry the package import."
             : errorMessage(error);
-        throw new DesktopAppearanceStorageError("unsafe-package", message, path);
+        throw DesktopAppearanceStorageError.new("unsafe-package", message, path);
       }
     }
     const packageFileCount =
       3 + (sharedCss === undefined ? 0 : 1) + (desktopCss === undefined ? 0 : 1) + assets.length;
     if (packageFileCount > MAX_PACKAGE_FILES)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package has too many files.",
         manifest.metadata.id,
       );
     if (assets.length > 256)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package has too many assets.",
         "assets",
@@ -2075,7 +2078,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       bytesFor(desktopCss ?? "").byteLength;
     for (const asset of assets) {
       if (ids.has(asset.id))
-        throw new DesktopAppearanceStorageError("unsafe-package", "Duplicate asset id.", asset.id);
+        throw DesktopAppearanceStorageError.new("unsafe-package", "Duplicate asset id.", asset.id);
       ids.add(asset.id);
       const declaration = declarations.get(asset.id);
       const bytes = decodeBase64(asset.dataBase64);
@@ -2089,7 +2092,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         sha256Bytes(bytes) !== asset.sha256 ||
         !matchesAppearanceAssetSignature(asset.mimeType, bytes)
       )
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Asset declaration does not match bytes.",
           asset.path,
@@ -2097,13 +2100,13 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       total += bytes.byteLength;
     }
     if (ids.size !== declarations.size)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Every declared asset must have matching bytes.",
         "assets",
       );
     if (total > MAX_PACKAGE_BYTES)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package exceeds aggregate size bound.",
         manifest.metadata.id,
@@ -2117,7 +2120,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const sourcePath = Path.resolve(source);
     const sourceStat = await FileSystem.lstat(sourcePath);
     if (sourceStat.isSymbolicLink() || (sourceStat.isFile() && sourceStat.nlink !== 1)) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package source must not be a link.",
         sourcePath,
@@ -2129,7 +2132,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         ? await this.scanArchive(sourcePath, sourceStat.size, signal)
         : null;
     if (files === null) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package source must be a directory or ZIP archive.",
         sourcePath,
@@ -2147,7 +2150,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     if (exportFile !== undefined && exported.length === 1 && files.length === 1) {
       const document = decodePackageDocument(new TextDecoder().decode(exportFile.bytes));
       if (appearanceSha256(document.package) !== document.sha256) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Exported package checksum does not match.",
           exportFile.relativePath,
@@ -2169,7 +2172,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     }
     const manifestFile = files.find((file) => file.relativePath === "manifest.json");
     if (manifestFile === undefined || manifestFile.bytes.byteLength > MAX_MANIFEST_BYTES)
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package manifest is missing or too large.",
         sourcePath,
@@ -2193,7 +2196,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     for (const asset of manifest.assets) declaredPaths.add(asset.path);
     for (const file of files) {
       if (!declaredPaths.has(file.relativePath)) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Undeclared package file.",
           file.relativePath,
@@ -2207,7 +2210,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         file.bytes.byteLength !== declaration.sizeBytes ||
         sha256Bytes(file.bytes) !== declaration.sha256
       )
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Asset checksum or size mismatch.",
           declaration.path,
@@ -2249,7 +2252,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       file.bytes.byteLength !== size ||
       sha256Bytes(file.bytes) !== hash
     )
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Stylesheet checksum or size mismatch.",
         path,
@@ -2263,7 +2266,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     signal?: AbortSignal,
   ): Promise<ReadonlyArray<PackageFile>> {
     if (!/\.(?:zip|t3appearance)$/iu.test(source) || compressedSize > MAX_PACKAGE_BYTES) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package archive must be a bounded .zip or .t3appearance file.",
         source,
@@ -2283,7 +2286,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         opened.ino !== before.ino ||
         opened.size !== compressedSize
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive changed during discovery.",
           source,
@@ -2298,7 +2301,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         realAfter !== realBefore ||
         bytes.byteLength !== opened.size
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive changed during discovery.",
           source,
@@ -2320,7 +2323,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       endOffset -= 1;
     }
     if (endOffset < minimumOffset) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package archive has no valid ZIP directory.",
         source,
@@ -2330,7 +2333,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const directoryOffset = view.getUint32(endOffset + 16, true);
     const directoryEnd = directoryOffset + directorySize;
     if (directoryEnd !== endOffset || directoryEnd > bytes.byteLength) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package archive has an invalid ZIP directory.",
         source,
@@ -2341,7 +2344,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     let offset = directoryOffset;
     while (offset < directoryEnd) {
       if (offset + 46 > directoryEnd || view.getUint32(offset, true) !== 0x02014b50) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive has an invalid ZIP entry.",
           source,
@@ -2358,7 +2361,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         uncompressed === 0xffffffff ||
         (uncompressed > 0 && (compressed === 0 || uncompressed / compressed > 100))
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive entry exceeds safety bounds.",
           source,
@@ -2366,7 +2369,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
       }
       totalUncompressed += uncompressed;
       if (totalUncompressed > MAX_PACKAGE_BYTES) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive expands beyond the safe size bound.",
           source,
@@ -2379,7 +2382,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         view.getUint16(offset + 32, true);
     }
     if (offset !== directoryEnd) {
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package archive has an invalid ZIP directory.",
         source,
@@ -2392,7 +2395,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     for (const rawEntry of Object.values(archive.files)) {
       checkAbort(signal);
       if (!isInspectableZipEntry(rawEntry)) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive contains an invalid entry.",
           source,
@@ -2417,7 +2420,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
             (permissions & 0o111) !== 0)) ||
         paths.has(path.toLowerCase())
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package archive contains an unsafe or duplicate path.",
           path,
@@ -2456,10 +2459,10 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     },
   ): Promise<ReadonlyArray<PackageFile>> {
     const rootStat = await FileSystem.lstat(source).catch((error: unknown) => {
-      throw new DesktopAppearanceStorageError("unsafe-package", errorMessage(error), source);
+      throw DesktopAppearanceStorageError.new("unsafe-package", errorMessage(error), source);
     });
     if (!rootStat.isDirectory() || rootStat.isSymbolicLink())
-      throw new DesktopAppearanceStorageError(
+      throw DesktopAppearanceStorageError.new(
         "unsafe-package",
         "Package source must be a real directory.",
         source,
@@ -2472,7 +2475,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
     const visit = async (directory: string, depth: number): Promise<void> => {
       checkAbort(signal);
       if (depth > MAX_PATH_DEPTH)
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package path is too deep.",
           directory,
@@ -2484,7 +2487,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         directoryBefore.isSymbolicLink() ||
         !containsRealPath(directoryRealBefore)
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package directory changed during discovery.",
           directory,
@@ -2499,7 +2502,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         directoryRealAfter !== directoryRealBefore ||
         !containsRealPath(directoryRealAfter)
       ) {
-        throw new DesktopAppearanceStorageError(
+        throw DesktopAppearanceStorageError.new(
           "unsafe-package",
           "Package directory changed during discovery.",
           directory,
@@ -2509,7 +2512,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
         const child = Path.join(directory, entry.name);
         const stat = await FileSystem.lstat(child);
         if (stat.isSymbolicLink() || (stat.isFile() && stat.nlink > 1))
-          throw new DesktopAppearanceStorageError(
+          throw DesktopAppearanceStorageError.new(
             "unsafe-package",
             "Package links are not allowed.",
             child,
@@ -2518,13 +2521,13 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
           await visit(child, depth + 1);
         } else if (stat.isFile()) {
           if ((stat.mode & 0o111) !== 0)
-            throw new DesktopAppearanceStorageError(
+            throw DesktopAppearanceStorageError.new(
               "unsafe-package",
               "Executable package files are not allowed.",
               child,
             );
           if (files.length >= limits.maxFiles || totalBytes + stat.size > limits.maxBytes)
-            throw new DesktopAppearanceStorageError(
+            throw DesktopAppearanceStorageError.new(
               "unsafe-package",
               "Package exceeds file or size bounds.",
               child,
@@ -2536,13 +2539,13 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
               .split("/")
               .some((segment) => segment === ".." || segment === "." || segment === "")
           )
-            throw new DesktopAppearanceStorageError(
+            throw DesktopAppearanceStorageError.new(
               "unsafe-package",
               "Unsafe package path.",
               relativePath,
             );
           if (/\.(?:html?|(?:m|c)?js)$/iu.test(relativePath))
-            throw new DesktopAppearanceStorageError(
+            throw DesktopAppearanceStorageError.new(
               "unsafe-package",
               "HTML and JavaScript package files are not allowed.",
               relativePath,
@@ -2559,7 +2562,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
               opened.dev !== stat.dev ||
               opened.ino !== stat.ino
             ) {
-              throw new DesktopAppearanceStorageError(
+              throw DesktopAppearanceStorageError.new(
                 "unsafe-package",
                 "Package file changed during discovery.",
                 child,
@@ -2574,7 +2577,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
               !containsRealPath(real) ||
               bytes.byteLength !== opened.size
             ) {
-              throw new DesktopAppearanceStorageError(
+              throw DesktopAppearanceStorageError.new(
                 "unsafe-package",
                 "Package file changed during discovery.",
                 child,
@@ -2586,7 +2589,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
             await handle.close();
           }
         } else {
-          throw new DesktopAppearanceStorageError(
+          throw DesktopAppearanceStorageError.new(
             "unsafe-package",
             "Special package files are not allowed.",
             child,
@@ -2624,7 +2627,6 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
 
   private scheduleWatchRead(externalEvent = true): void {
     if (externalEvent) this.watchGeneration += 1;
-    // oxlint-disable-next-line effecttsgo/global-timers -- Clear the pending native filesystem debounce timer.
     if (this.watchTimer !== null) clearTimeout(this.watchTimer);
     // oxlint-disable-next-line effecttsgo/global-timers -- Debounce native filesystem watcher notifications.
     this.watchTimer = setTimeout(() => {
@@ -2771,9 +2773,7 @@ export class DesktopAppearanceStorage implements AppearanceStorageAdapter {
   }
 
   private closeWatchers(): void {
-    // oxlint-disable-next-line effecttsgo/global-timers -- Stop the pending native filesystem debounce timer.
     if (this.watchTimer !== null) clearTimeout(this.watchTimer);
-    // oxlint-disable-next-line effecttsgo/global-timers -- Stop the pending native watcher retry timer.
     if (this.watchRetryTimer !== null) clearTimeout(this.watchRetryTimer);
     this.watchTimer = null;
     this.watchRetryTimer = null;

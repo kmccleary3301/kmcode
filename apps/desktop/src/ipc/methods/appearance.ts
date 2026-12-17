@@ -36,6 +36,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 
 const storageByRoot = new Map<string, DesktopAppearanceStorage>();
 const watchStopsByRoot = new Map<string, () => void>();
+const isStorageError = Schema.is(DesktopAppearanceStorageError);
 
 function storageFor(
   root: string,
@@ -121,7 +122,7 @@ function decodeStateJson(
     parsed = JSON.parse(stateJson);
   } catch {
     return Effect.fail(
-      new DesktopAppearanceStorageError(
+      DesktopAppearanceStorageError.new(
         "invalid-state",
         "Appearance state JSON is malformed.",
         "state.json",
@@ -131,7 +132,7 @@ function decodeStateJson(
   const state = decodeAppearancePersistedState(parsed);
   if (state === null) {
     return Effect.fail(
-      new DesktopAppearanceStorageError(
+      DesktopAppearanceStorageError.new(
         "invalid-state",
         "Appearance state does not match the persisted schema.",
         "state.json",
@@ -146,16 +147,14 @@ function decodeCommittedState(
   checksum: string,
 ): Effect.Effect<AppearancePersistedState, DesktopAppearanceStorageError> {
   return decodeStateJson(stateJson).pipe(
-    Effect.flatMap((state) =>
-      appearanceSha256(state) === checksum
-        ? Effect.succeed(state)
-        : Effect.fail(
-            new DesktopAppearanceStorageError(
-              "invalid-state",
-              "Appearance state checksum does not match the decoded state.",
-              "state.json",
-            ),
-          ),
+    Effect.filterOrFail(
+      (state) => appearanceSha256(state) === checksum,
+      () =>
+        DesktopAppearanceStorageError.new(
+          "invalid-state",
+          "Appearance state checksum does not match the decoded state.",
+          "state.json",
+        ),
     ),
   );
 }
@@ -186,9 +185,9 @@ function storeEffect<A>(
   return Effect.tryPromise({
     try: operation,
     catch: (cause) =>
-      cause instanceof DesktopAppearanceStorageError
+      isStorageError(cause)
         ? cause
-        : new DesktopAppearanceStorageError(
+        : DesktopAppearanceStorageError.new(
             "operation-failed",
             cause instanceof Error ? cause.message : "Appearance storage operation failed.",
             "",
@@ -242,12 +241,10 @@ export const commitAppearanceState = DesktopIpc.makeIpcMethod({
       !isExplicitRecoveryReset(current, state) &&
       !isNarrowSafeRecoveryMutation(current, state)
     ) {
-      yield* Effect.fail(
-        new DesktopAppearanceStorageError(
-          "invalid-state",
-          "Appearance mutation is disabled while safe mode is active.",
-          "state.json",
-        ),
+      return yield* DesktopAppearanceStorageError.new(
+        "invalid-state",
+        "Appearance mutation is disabled while safe mode is active.",
+        "state.json",
       );
     }
     yield* storeEffect(() => storage.commit(expectedRevision, state));
@@ -287,12 +284,10 @@ export const installAppearancePackage = DesktopIpc.makeIpcMethod({
     const { storage } = yield* services();
     const current = yield* storeEffect(() => storage.load());
     if (current.safeMode) {
-      yield* Effect.fail(
-        new DesktopAppearanceStorageError(
-          "invalid-state",
-          "Appearance package installation is disabled while safe mode is active.",
-          "state.json",
-        ),
+      return yield* DesktopAppearanceStorageError.new(
+        "invalid-state",
+        "Appearance package installation is disabled while safe mode is active.",
+        "state.json",
       );
     }
     const dialog = yield* ElectronDialog.ElectronDialog;

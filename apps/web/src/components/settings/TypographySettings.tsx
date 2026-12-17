@@ -14,7 +14,7 @@ import {
   MIN_TEXT_FONT_SIZE,
 } from "@t3tools/contracts/settings";
 import * as Schema from "effect/Schema";
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { isMacPlatform } from "../../lib/utils";
@@ -29,7 +29,6 @@ import {
   resolveTerminalFontSizePreference,
   TYPOGRAPHY_ADVANCED_STORAGE_KEY,
 } from "../../appearanceFonts";
-import { AdvancedSettings } from "./AdvancedSettings";
 import {
   CodeFontPreview,
   PromptFontPreview,
@@ -42,14 +41,11 @@ import { Switch } from "../ui/switch";
 import {
   SettingResetButton,
   SettingsRow,
+  SettingsSearchTarget,
   SettingsSection,
   useSettingsSearchTargetId,
 } from "./settingsLayout";
-import {
-  isAdvancedTypographyTarget,
-  revealSettingsSearchTarget,
-  useSearchableSetting,
-} from "./settingsSearch";
+import { isAdvancedTypographyTarget, useSearchableSetting } from "./settingsSearch";
 
 let fontDefaultFamilies: { readonly sans: string | null; readonly code: string | null } | undefined;
 type FontSizeSliderStyle = CSSProperties & {
@@ -310,7 +306,7 @@ function WordWrapRow() {
   return (
     <SettingsRow
       {...searchableSetting("word-wrap")}
-      description={gt`Wrap long lines in code blocks, diffs, and file previews by default.`}
+      description={gt`Wrap long lines in code blocks, tables, diffs, and file previews by default.`}
       resetAction={
         settings.wordWrap !== DEFAULT_UNIFIED_SETTINGS.wordWrap ? (
           <SettingResetButton
@@ -323,7 +319,7 @@ function WordWrapRow() {
         <Switch
           checked={settings.wordWrap}
           onCheckedChange={(checked) => updateSettings({ wordWrap: Boolean(checked) })}
-          aria-label={gt`Wrap code, diffs, and file previews by default`}
+          aria-label={gt`Wrap code, tables, diffs, and file previews by default`}
         />
       }
     />
@@ -338,31 +334,8 @@ function FontSettingsGroup() {
       <PromptFontRow />
       <CodeFontRow />
       <TerminalFontRow />
+      <FontSmoothingRow />
     </>
-  );
-}
-
-function SeparateFontsRow({
-  checked,
-  onCheckedChange,
-}: {
-  readonly checked: boolean;
-  readonly onCheckedChange: (checked: boolean) => void;
-}) {
-  const gt = useGT();
-  const searchableSetting = useSearchableSetting();
-  return (
-    <SettingsRow
-      {...searchableSetting("separate-fonts")}
-      description={gt`Set the prompt, code, and terminal fonts separately instead of one monospace font.`}
-      control={
-        <Switch
-          checked={checked}
-          onCheckedChange={(next) => onCheckedChange(Boolean(next))}
-          aria-label={gt`Separate fonts`}
-        />
-      }
-    />
   );
 }
 
@@ -407,26 +380,35 @@ export function TypographySection() {
     false,
     Schema.Boolean,
   );
-  // A deep link or history step must persist the flag too: the terminal reads it, so advanced
-  // rows without it would make terminal font edits do nothing. The rows follow the target
-  // directly so its row mounts in the first commit; the target clears once handled.
   const searchTargetId = useSettingsSearchTargetId();
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- writes the advanced typography flag to localStorage when a search target needs it
+  const advancedTarget =
+    searchTargetId !== null &&
+    (isAdvancedTypographyTarget(searchTargetId) ||
+      (searchTargetId === "font-smoothing" && isMacPlatform(navigator.platform)));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persist the flag for terminal rendering after the search target clears
   useEffect(() => {
-    if (searchTargetId !== null) revealSettingsSearchTarget(searchTargetId);
-  }, [searchTargetId]);
-  const showAdvanced =
-    advanced || (searchTargetId !== null && isAdvancedTypographyTarget(searchTargetId));
+    if (advancedTarget) setAdvanced(true);
+  }, [advancedTarget, setAdvanced]);
+  const showAdvanced = advanced || advancedTarget;
   return (
-    <SettingsSection id="typography" title={gt`Typography`}>
+    <SettingsSection
+      id="typography"
+      title={gt`Typography`}
+      headerAction={
+        <SettingsSearchTarget id={searchableSetting("separate-fonts").id}>
+          <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-muted-foreground">
+            <T>Advanced</T>
+            <Switch
+              checked={showAdvanced}
+              onCheckedChange={(checked) => setAdvanced(Boolean(checked))}
+              aria-label={gt`Show advanced typography settings`}
+            />
+          </label>
+        </SettingsSearchTarget>
+      }
+    >
       {showAdvanced ? <FontSettingsGroup /> : <SimpleFontRows />}
       <WordWrapRow />
-      <AdvancedSettings
-        targetIds={[searchableSetting("separate-fonts").id, searchableSetting("font-smoothing").id]}
-      >
-        <SeparateFontsRow checked={showAdvanced} onCheckedChange={setAdvanced} />
-        <FontSmoothingRow />
-      </AdvancedSettings>
     </SettingsSection>
   );
 }
@@ -618,7 +600,8 @@ function FontFamilySettingsRow({
       <input
         aria-label={gt`${size.label} slider`}
         aria-valuetext={gt`${size.value} pixels`}
-        className="settings-slider col-span-2 min-w-0 w-full"
+        className="settings-slider col-span-2 w-full min-w-0 pointer-coarse:min-h-11"
+        data-t3-part="slider"
         max={size.max}
         min={size.min}
         onChange={(event) => size.onChange(Number(event.currentTarget.value))}

@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { lazy, Suspense, useState } from "react";
-import { msg, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { InfoIcon } from "lucide-react";
 import {
   DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
   DEFAULT_UNIFIED_SETTINGS,
@@ -28,7 +29,9 @@ import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { Button } from "../ui/button";
 import { Switch } from "../ui/switch";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ThemeLibrary } from "./ThemeSettings";
 import {
   SettingResetButton,
@@ -44,7 +47,10 @@ import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
 import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
 import { AppearanceCustomizationManager } from "./AppearanceCustomizationManager";
 
+import { DiffColorsSettingsRow } from "./SettingsPanels";
 import { LoaderGallery } from "../chat/LoaderGallery";
+import { TRANSCRIPT_STYLE_OPTIONS } from "../chat/transcriptStyle";
+
 // The preview renders a real transcript; load it with the Appearance page only when shown.
 const TranscriptStylePicker = lazy(() =>
   import("./TranscriptStylePreview").then((module) => ({
@@ -87,6 +93,11 @@ function environmentIdentificationOptions(
     ["dev-artwork", msg("Dev artwork")],
   ];
 }
+
+type SliderStyle = CSSProperties & {
+  "--settings-slider-progress": string;
+  "--settings-slider-fill-offset": string;
+};
 
 const CHAT_WIDTH_LABELS: Record<ChatWidth, string | Msg> = {
   comfortable: msg("Comfortable"),
@@ -148,24 +159,24 @@ export function AppearanceSettingsPanel() {
       : gt`Show Dev or Nightly artwork in the sidebar header.`;
   const glassOpacityRatio =
     (settings.glassOpacity - MIN_GLASS_OPACITY) / (MAX_GLASS_OPACITY - MIN_GLASS_OPACITY);
-  const glassOpacitySliderStyle = {
+  const glassOpacitySliderStyle: SliderStyle = {
     "--settings-slider-progress": `${glassOpacityRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - glassOpacityRatio}rem`,
-  } as CSSProperties;
+  };
   const appearanceContrastRatio =
     (settings.appearanceContrast - MIN_APPEARANCE_CONTRAST) /
     (MAX_APPEARANCE_CONTRAST - MIN_APPEARANCE_CONTRAST);
-  const appearanceContrastSliderStyle = {
+  const appearanceContrastSliderStyle: SliderStyle = {
     "--settings-slider-progress": `${appearanceContrastRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - appearanceContrastRatio}rem`,
-  } as CSSProperties;
+  };
   const panelAnimationDurationRatio =
     (settings.panelAnimationDurationMs - MIN_PANEL_ANIMATION_DURATION_MS) /
     (MAX_PANEL_ANIMATION_DURATION_MS - MIN_PANEL_ANIMATION_DURATION_MS);
-  const panelAnimationDurationSliderStyle = {
+  const panelAnimationDurationSliderStyle: SliderStyle = {
     "--settings-slider-progress": `${panelAnimationDurationRatio * 100}%`,
     "--settings-slider-fill-offset": `${0.5 - panelAnimationDurationRatio}rem`,
-  } as CSSProperties;
+  };
 
   return (
     <SettingsPageContainer>
@@ -216,6 +227,7 @@ export function AppearanceSettingsPanel() {
                 aria-label={gt`Contrast`}
                 className="settings-slider min-w-0 flex-1"
                 id="appearance-contrast"
+                data-t3-part="slider"
                 max={MAX_APPEARANCE_CONTRAST}
                 min={MIN_APPEARANCE_CONTRAST}
                 onChange={(event) => {
@@ -236,40 +248,6 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
-
-        <SettingsRow
-          {...searchableSetting("code-theme")}
-          description={gt`Choose code colors separately from the interface theme.`}
-          resetAction={
-            settings.codeTheme !== DEFAULT_UNIFIED_SETTINGS.codeTheme ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset code theme to default`}
-                onClick={() => updateSettings({ codeTheme: DEFAULT_UNIFIED_SETTINGS.codeTheme })}
-              />
-            ) : null
-          }
-          control={
-            <Select
-              value={settings.codeTheme}
-              onValueChange={(value) => {
-                if (value === "app" || value === "vscode-default-high-contrast") {
-                  updateSettings({ codeTheme: value });
-                }
-              }}
-            >
-              <SelectTrigger size="sm" aria-label={gt`Code theme`}>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectPopup>
-                <SelectItem value="app">{gt`Follow app theme`}</SelectItem>
-                <SelectItem value="vscode-default-high-contrast">
-                  {gt`VS Code Default High Contrast`}
-                </SelectItem>
-              </SelectPopup>
-            </Select>
-          }
-        />
-
         <SettingsRow
           {...searchableSetting("setting-glass-opacity")}
           description={gt`Higher values make menus, dialogs, and the composer more solid.`}
@@ -295,6 +273,7 @@ export function AppearanceSettingsPanel() {
                 aria-label={gt`Glass opacity`}
                 className="settings-slider min-w-0 flex-1"
                 id="glass-opacity"
+                data-t3-part="slider"
                 max={MAX_GLASS_OPACITY}
                 min={MIN_GLASS_OPACITY}
                 onChange={(event) => {
@@ -315,7 +294,112 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
-
+        <SettingsRow
+          {...searchableSetting("environment-identification")}
+          description={environmentIdentificationDescription}
+          resetAction={
+            settings.environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset environment identification to default`}
+                onClick={() =>
+                  updateSettings({
+                    environmentIdentificationMode: DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.environmentIdentificationMode}
+              onValueChange={(value) => {
+                const option = environmentIdentificationOptionList.find(
+                  ([optionValue]) => optionValue === value,
+                );
+                if (option) updateSettings({ environmentIdentificationMode: option[0] });
+              }}
+            >
+              <SelectTrigger
+                size="sm"
+                className="w-full sm:w-40"
+                aria-label={gt`Environment identification`}
+              >
+                <SelectValue>{environmentIdentificationLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                {environmentIdentificationOptionList.map(([value, label]) => (
+                  <SelectItem hideIndicator key={value} value={value}>
+                    {m(label)}
+                  </SelectItem>
+                ))}
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <SettingsRow
+          {...searchableSetting("code-theme")}
+          description={gt`Choose syntax and editor colors for files, diffs, and code blocks without changing the app theme.`}
+          resetAction={
+            settings.codeTheme !== DEFAULT_UNIFIED_SETTINGS.codeTheme ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset code theme to default`}
+                onClick={() => updateSettings({ codeTheme: DEFAULT_UNIFIED_SETTINGS.codeTheme })}
+              />
+            ) : null
+          }
+          control={
+            <Select
+              value={settings.codeTheme}
+              onValueChange={(value) => {
+                if (value === "app" || value === "vscode-default-high-contrast") {
+                  updateSettings({ codeTheme: value });
+                }
+              }}
+            >
+              <SelectTrigger size="sm" className="w-full sm:w-auto" aria-label={gt`Code theme`}>
+                <SelectValue>
+                  {settings.codeTheme === "app"
+                    ? gt`Follow app theme`
+                    : gt`VS Code Default High Contrast`}
+                </SelectValue>
+              </SelectTrigger>
+              <SelectPopup align="end" alignItemWithTrigger={false}>
+                <SelectItem value="app">{gt`Follow app theme`}</SelectItem>
+                <SelectItem value="vscode-default-high-contrast">
+                  {gt`VS Code Default High Contrast`}
+                </SelectItem>
+              </SelectPopup>
+            </Select>
+          }
+        />
+        <DiffColorsSettingsRow />
+        <SettingsRow
+          {...searchableSetting("composer-context")}
+          description={gt`Keep branch and worktree controls below the composer after a thread starts.`}
+          resetAction={
+            settings.persistComposerContextStrip !==
+            DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset composer context to default`}
+                onClick={() =>
+                  updateSettings({
+                    persistComposerContextStrip:
+                      DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.persistComposerContextStrip}
+              onCheckedChange={(checked) =>
+                updateSettings({ persistComposerContextStrip: Boolean(checked) })
+              }
+              aria-label={gt`Keep composer context visible in active threads`}
+            />
+          }
+        />
         <SettingsRow
           {...searchableSetting("chat-width")}
           description={gt`Set how wide messages and the composer can grow on large screens.`}
@@ -348,9 +432,10 @@ export function AppearanceSettingsPanel() {
             </div>
           }
         />
+        <SidebarRowLayoutRow />
         <SettingsRow
           {...searchableSetting("transcript-style")}
-          description={gt`Choose how tool work, commands and agent activity appear in the chat transcript.`}
+          description={m(TRANSCRIPT_STYLE_OPTIONS[settings.transcriptStyle].description)}
           resetAction={
             settings.transcriptStyle !== DEFAULT_UNIFIED_SETTINGS.transcriptStyle ? (
               <SettingResetButton
@@ -417,7 +502,83 @@ export function AppearanceSettingsPanel() {
                     (_, index) => MIN_LIVE_STEPS_KEPT_OPEN + index,
                   ).map((count) => (
                     <SelectItem key={count} value={String(count)}>
-                      {count === 0 ? gt`Running only` : gt`Latest ${{ count }}`}
+                      {count === 0
+                        ? gt`Running only`
+                        : count === DEFAULT_UNIFIED_SETTINGS.liveStepsKeptOpen
+                          ? gt`Latest ${{ count }} (default)`
+                          : gt`Latest ${{ count }}`}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          }
+        />
+        <SettingsRow
+          id={searchableSetting("shimmer-frame-rate").id}
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              {searchableSetting("shimmer-frame-rate").title}
+              <Tooltip>
+                <TooltipTrigger
+                  delay={200}
+                  render={
+                    <Button
+                      size="icon-micro"
+                      variant="ghost-muted"
+                      aria-label={gt`Why shimmer has a frame rate`}
+                    >
+                      <InfoIcon className="size-3.5" />
+                    </Button>
+                  }
+                />
+                <TooltipPopup side="top">
+                  <T>
+                    Each shimmer frame is a GPU redraw, and a busy view can have several labels
+                    shimmering at once. A lower rate uses less GPU and CPU; a higher one looks
+                    smoother. Only labels on screen in a visible window shimmer.
+                  </T>
+                </TooltipPopup>
+              </Tooltip>
+            </span>
+          }
+          description={gt`How many times a second live labels redraw their shimmer.`}
+          resetAction={
+            settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset shimmer frame rate to default`}
+                onClick={() =>
+                  updateSettings({
+                    shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <div className="w-full sm:w-40">
+              <Select
+                value={String(settings.shimmerFrameRate)}
+                onValueChange={(value) => {
+                  const shimmerFrameRate = SHIMMER_FRAME_RATES.find(
+                    (rate) => String(rate) === value,
+                  );
+                  if (shimmerFrameRate !== undefined) updateSettings({ shimmerFrameRate });
+                }}
+              >
+                <SelectTrigger
+                  size="sm"
+                  className="w-full min-w-0"
+                  aria-label={gt`Shimmer frame rate`}
+                >
+                  <SelectValue>{gt`${settings.shimmerFrameRate} fps`}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {SHIMMER_FRAME_RATES.map((rate) => (
+                    <SelectItem key={rate} value={String(rate)}>
+                      {rate === DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
+                        ? gt`${rate} fps (default)`
+                        : gt`${rate} fps`}
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -431,176 +592,23 @@ export function AppearanceSettingsPanel() {
         >
           <LoaderGallery />
         </SettingsRow>
-        <SettingsRow
-          {...searchableSetting("html-preview-width")}
-          description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}
-          resetAction={
-            settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset HTML preview width to default`}
-                onClick={() =>
-                  updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
-                }
-              />
-            ) : null
-          }
-          control={
-            <div className="w-full sm:w-40">
-              <Select
-                value={settings.htmlPreviewWidth}
-                onValueChange={(value) => {
-                  if (value === "chat" || value === "wide" || value === "full")
-                    updateSettings({ htmlPreviewWidth: value });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full min-w-0"
-                  aria-label={gt`HTML preview width`}
-                >
-                  <SelectValue>
-                    {m(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="chat">{gt`Match chat (default)`}</SelectItem>
-                  <SelectItem value="wide">{m(HTML_PREVIEW_WIDTH_LABELS.wide)}</SelectItem>
-                  <SelectItem value="full">{m(HTML_PREVIEW_WIDTH_LABELS.full)}</SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-          }
-        />
-        <ThreadDetailsItemsRow />
-        <SidebarRowLayoutRow />
-        <SettingsRow
-          {...searchableSetting("effort-display")}
-          description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}
-          resetAction={
-            settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset effort display to default`}
-                onClick={() =>
-                  updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
-                }
-              />
-            ) : null
-          }
-          control={
-            <div className="w-full sm:w-40">
-              <Select
-                value={settings.effortDisplay}
-                onValueChange={(value) => {
-                  if (value === "bars" || value === "label")
-                    updateSettings({ effortDisplay: value });
-                }}
-              >
-                <SelectTrigger size="sm" className="w-full min-w-0" aria-label={gt`Effort display`}>
-                  <SelectValue>{m(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  <SelectItem value="label">{gt`Word (default)`}</SelectItem>
-                  <SelectItem value="bars">{m(EFFORT_DISPLAY_LABELS.bars)}</SelectItem>
-                </SelectPopup>
-              </Select>
-            </div>
-          }
-        />
-        <SettingsRow
-          {...searchableSetting("math-rendering")}
-          description={gt`Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.`}
-          resetAction={
-            settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled ? (
-              <SettingResetButton
-                ariaLabel={gt`Reset math rendering to default`}
-                onClick={() =>
-                  updateSettings({
-                    mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
-                  })
-                }
-              />
-            ) : null
-          }
-          control={
-            <Switch
-              checked={settings.mathRenderingEnabled}
-              onCheckedChange={(checked) =>
-                updateSettings({ mathRenderingEnabled: Boolean(checked) })
-              }
-              aria-label={gt`Render math`}
-            />
-          }
-        />
         <AdvancedSettings
           targetIds={[
-            searchableSetting("panel-animations").id,
-            searchableSetting("shimmer-frame-rate").id,
-            searchableSetting("environment-identification").id,
-            searchableSetting("composer-context").id,
+            searchableSetting("html-preview-width").id,
+            searchableSetting("thread-details-items").id,
+            searchableSetting("effort-display").id,
+            searchableSetting("math-rendering").id,
           ]}
         >
           <SettingsRow
-            {...searchableSetting("panel-animations")}
-            description={gt`Set how fast panels open and close.`}
-            control={
-              <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
-                <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
-                <div className="flex w-full items-center gap-3">
-                  <output
-                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
-                    htmlFor="panel-animation-duration"
-                  >
-                    {settings.panelAnimationDurationMs} ms
-                  </output>
-                  <input
-                    aria-label={gt`Panel animation duration`}
-                    className="settings-slider min-w-0 flex-1"
-                    id="panel-animation-duration"
-                    max={MAX_PANEL_ANIMATION_DURATION_MS}
-                    min={MIN_PANEL_ANIMATION_DURATION_MS}
-                    onChange={(event) => {
-                      const panelAnimationDurationMs = Number(event.currentTarget.value);
-                      if (
-                        Number.isInteger(panelAnimationDurationMs) &&
-                        panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
-                        panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
-                      ) {
-                        updateSettings({ panelAnimationDurationMs });
-                      }
-                    }}
-                    step={25}
-                    style={panelAnimationDurationSliderStyle}
-                    type="range"
-                    value={settings.panelAnimationDurationMs}
-                  />
-                </div>
-              </div>
-            }
+            {...searchableSetting("html-preview-width")}
+            description={gt`Let HTML previews in a chat grow wider than its messages, which stay centered.`}
             resetAction={
-              settings.panelAnimationDurationMs !==
-              DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
+              settings.htmlPreviewWidth !== DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset panel animations to default`}
+                  ariaLabel={gt`Reset HTML preview width to default`}
                   onClick={() =>
-                    updateSettings({
-                      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
-                    })
-                  }
-                />
-              ) : null
-            }
-          />
-          <SettingsRow
-            {...searchableSetting("shimmer-frame-rate")}
-            description={gt`How many times a second live labels draw their shimmer. Lower rates use less GPU and CPU; higher rates look smoother. Only labels on screen in a visible window shimmer.`}
-            resetAction={
-              settings.shimmerFrameRate !== DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset shimmer frame rate to default`}
-                  onClick={() =>
-                    updateSettings({
-                      shimmerFrameRate: DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate,
-                    })
+                    updateSettings({ htmlPreviewWidth: DEFAULT_UNIFIED_SETTINGS.htmlPreviewWidth })
                   }
                 />
               ) : null
@@ -608,88 +616,78 @@ export function AppearanceSettingsPanel() {
             control={
               <div className="w-full sm:w-40">
                 <Select
-                  value={String(settings.shimmerFrameRate)}
+                  value={settings.htmlPreviewWidth}
                   onValueChange={(value) => {
-                    const shimmerFrameRate = SHIMMER_FRAME_RATES.find(
-                      (rate) => String(rate) === value,
-                    );
-                    if (shimmerFrameRate !== undefined) updateSettings({ shimmerFrameRate });
+                    if (value === "chat" || value === "wide" || value === "full")
+                      updateSettings({ htmlPreviewWidth: value });
                   }}
                 >
                   <SelectTrigger
                     size="sm"
                     className="w-full min-w-0"
-                    aria-label={gt`Shimmer frame rate`}
+                    aria-label={gt`HTML preview width`}
                   >
-                    <SelectValue>{gt`${settings.shimmerFrameRate} fps`}</SelectValue>
+                    <SelectValue>
+                      {m(HTML_PREVIEW_WIDTH_LABELS[settings.htmlPreviewWidth])}
+                    </SelectValue>
                   </SelectTrigger>
                   <SelectPopup align="end" alignItemWithTrigger={false}>
-                    {SHIMMER_FRAME_RATES.map((rate) => (
-                      <SelectItem key={rate} value={String(rate)}>
-                        {rate === DEFAULT_UNIFIED_SETTINGS.shimmerFrameRate
-                          ? gt`${rate} fps (default)`
-                          : gt`${rate} fps`}
-                      </SelectItem>
-                    ))}
+                    <SelectItem value="chat">{gt`Match chat (default)`}</SelectItem>
+                    <SelectItem value="wide">{m(HTML_PREVIEW_WIDTH_LABELS.wide)}</SelectItem>
+                    <SelectItem value="full">{m(HTML_PREVIEW_WIDTH_LABELS.full)}</SelectItem>
+                  </SelectPopup>
+                </Select>
+              </div>
+            }
+          />
+          <ThreadDetailsItemsRow />
+          <SettingsRow
+            {...searchableSetting("effort-display")}
+            description={gt`Show reasoning effort in the composer as its name, such as High, or as bars.`}
+            resetAction={
+              settings.effortDisplay !== DEFAULT_UNIFIED_SETTINGS.effortDisplay ? (
+                <SettingResetButton
+                  ariaLabel={gt`Reset effort display to default`}
+                  onClick={() =>
+                    updateSettings({ effortDisplay: DEFAULT_UNIFIED_SETTINGS.effortDisplay })
+                  }
+                />
+              ) : null
+            }
+            control={
+              <div className="w-full sm:w-40">
+                <Select
+                  value={settings.effortDisplay}
+                  onValueChange={(value) => {
+                    if (value === "bars" || value === "label")
+                      updateSettings({ effortDisplay: value });
+                  }}
+                >
+                  <SelectTrigger
+                    size="sm"
+                    className="w-full min-w-0"
+                    aria-label={gt`Effort display`}
+                  >
+                    <SelectValue>{m(EFFORT_DISPLAY_LABELS[settings.effortDisplay])}</SelectValue>
+                  </SelectTrigger>
+                  <SelectPopup align="end" alignItemWithTrigger={false}>
+                    <SelectItem value="label">{gt`Word (default)`}</SelectItem>
+                    <SelectItem value="bars">{m(EFFORT_DISPLAY_LABELS.bars)}</SelectItem>
                   </SelectPopup>
                 </Select>
               </div>
             }
           />
           <SettingsRow
-            {...searchableSetting("environment-identification")}
-            description={environmentIdentificationDescription}
+            {...searchableSetting("math-rendering")}
+            description={gt`Typeset LaTeX math, such as $x^2$ or \\[x^2\\], in messages and Markdown previews. The composer keeps TeX source editable.`}
             resetAction={
-              settings.environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
+              settings.mathRenderingEnabled !== DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled ? (
                 <SettingResetButton
-                  ariaLabel={gt`Reset environment identification to default`}
+                  ariaLabel={gt`Reset math rendering to default`}
                   onClick={() =>
                     updateSettings({
-                      environmentIdentificationMode: DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
-                    })
-                  }
-                />
-              ) : null
-            }
-            control={
-              <Select
-                value={settings.environmentIdentificationMode}
-                onValueChange={(value) => {
-                  const option = environmentIdentificationOptionList.find(
-                    ([optionValue]) => optionValue === value,
-                  );
-                  if (option) updateSettings({ environmentIdentificationMode: option[0] });
-                }}
-              >
-                <SelectTrigger
-                  size="sm"
-                  className="w-full sm:w-40"
-                  aria-label={gt`Environment identification`}
-                >
-                  <SelectValue>{environmentIdentificationLabel}</SelectValue>
-                </SelectTrigger>
-                <SelectPopup align="end" alignItemWithTrigger={false}>
-                  {environmentIdentificationOptionList.map(([value, label]) => (
-                    <SelectItem hideIndicator key={value} value={value}>
-                      {m(label)}
-                    </SelectItem>
-                  ))}
-                </SelectPopup>
-              </Select>
-            }
-          />
-          <SettingsRow
-            {...searchableSetting("composer-context")}
-            description={gt`Keep branch and worktree controls below the composer after a thread starts.`}
-            resetAction={
-              settings.persistComposerContextStrip !==
-              DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip ? (
-                <SettingResetButton
-                  ariaLabel={gt`Reset composer context to default`}
-                  onClick={() =>
-                    updateSettings({
-                      persistComposerContextStrip:
-                        DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
+                      mathRenderingEnabled: DEFAULT_UNIFIED_SETTINGS.mathRenderingEnabled,
                     })
                   }
                 />
@@ -697,15 +695,69 @@ export function AppearanceSettingsPanel() {
             }
             control={
               <Switch
-                checked={settings.persistComposerContextStrip}
+                checked={settings.mathRenderingEnabled}
                 onCheckedChange={(checked) =>
-                  updateSettings({ persistComposerContextStrip: Boolean(checked) })
+                  updateSettings({ mathRenderingEnabled: Boolean(checked) })
                 }
-                aria-label={gt`Keep composer context visible in active threads`}
+                aria-label={gt`Render math`}
               />
             }
           />
         </AdvancedSettings>
+      </SettingsSection>
+
+      <SettingsSection id="motion" title={gt`Motion`}>
+        <SettingsRow
+          {...searchableSetting("panel-animations")}
+          description={gt`Set how fast panels open and close.`}
+          control={
+            <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
+              <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
+              <div className="flex w-full items-center gap-3">
+                <output
+                  className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
+                  htmlFor="panel-animation-duration"
+                >
+                  {settings.panelAnimationDurationMs} ms
+                </output>
+                <input
+                  aria-label={gt`Panel animation duration`}
+                  className="settings-slider min-w-0 flex-1"
+                  id="panel-animation-duration"
+                  max={MAX_PANEL_ANIMATION_DURATION_MS}
+                  min={MIN_PANEL_ANIMATION_DURATION_MS}
+                  onChange={(event) => {
+                    const panelAnimationDurationMs = Number(event.currentTarget.value);
+                    if (
+                      Number.isInteger(panelAnimationDurationMs) &&
+                      panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
+                      panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
+                    ) {
+                      updateSettings({ panelAnimationDurationMs });
+                    }
+                  }}
+                  step={25}
+                  style={panelAnimationDurationSliderStyle}
+                  type="range"
+                  value={settings.panelAnimationDurationMs}
+                />
+              </div>
+            </div>
+          }
+          resetAction={
+            settings.panelAnimationDurationMs !==
+            DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset panel animations to default`}
+                onClick={() =>
+                  updateSettings({
+                    panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
+                  })
+                }
+              />
+            ) : null
+          }
+        />
       </SettingsSection>
 
       <TypographySection />

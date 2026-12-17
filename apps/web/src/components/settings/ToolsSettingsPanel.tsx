@@ -84,11 +84,13 @@ const SUBGRID_ROW =
 export function ToolsSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
-  if (environment === null) {
+  if (environment?.connection.phase !== "connected") {
     return (
       <SettingsPageContainer>
         <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
-          {null}
+          <p className="px-4 py-3 text-sm text-muted-foreground">
+            <T>Choose a connected environment to configure its MCP servers.</T>
+          </p>
         </SettingsSection>
       </SettingsPageContainer>
     );
@@ -561,7 +563,7 @@ function RemoveMcpServer({
         variant={compact ? "ghost" : "outline"}
         size={compact ? "icon-sm" : "sm"}
         disabled={disabled}
-        aria-label={gt`Remove ${{ server: name }} from T3 Code`}
+        aria-label={gt`Remove ${{ server: name }} from KM Code`}
         onClick={() => setRemoving("confirm")}
       >
         <Trash2Icon aria-hidden />
@@ -582,13 +584,13 @@ function RemoveMcpServer({
               ) : null}
               {source === "agent" ? (
                 <T>
-                  Agents in T3 Code will stop loading this server. The original config stays in
+                  Agents in KM Code will stop loading this server. The original config stays in
                   place. You can turn it back on under Found in your agents.
                 </T>
               ) : source.transport.type === "http" ? (
-                <T>T3 Code signs out unless another configuration uses this sign-in.</T>
+                <T>KM Code signs out unless another configuration uses this sign-in.</T>
               ) : (
-                <T>Agents stop getting it from T3 Code.</T>
+                <T>Agents stop getting it from KM Code.</T>
               )}
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -894,17 +896,17 @@ function mcpServerNoteCopy(
     case "signed-in-turned-off":
       return {
         label: gt({ context: "MCP server status" })`Turned off`,
-        detail: gt`Turned off in settings. T3 Code still holds its sign-in.`,
+        detail: gt`Turned off in settings. KM Code still holds its sign-in.`,
       };
     case "signed-in-local":
       return {
         label: gt({ context: "MCP server runs locally as a command" })`Local`,
-        detail: gt`Runs on this machine. T3 Code still holds its sign-in.`,
+        detail: gt`Runs on this machine. KM Code still holds its sign-in.`,
       };
     case "signed-in-insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.`,
+        detail: gt`Plain HTTP to another machine; KM Code won't send it a sign-in. KM Code still holds its sign-in.`,
       };
     case "unreachable":
       return {
@@ -929,7 +931,7 @@ function mcpServerNoteCopy(
     case "insecure":
       return {
         label: gt({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
-        detail: gt`Plain HTTP to another machine; T3 Code won't send it a sign-in.`,
+        detail: gt`Plain HTTP to another machine; KM Code won't send it a sign-in.`,
       };
     case "turned-off":
       return {
@@ -1034,7 +1036,7 @@ function AgentMcpServerRows({
       <Button
         size="sm"
         variant="outline"
-        aria-label={gt`Turn ${{ server: name }} back on for agents in T3 Code`}
+        aria-label={gt`Turn ${{ server: name }} back on for agents in KM Code`}
         disabled={!canSwitch}
         onClick={() => {
           if (perServerUpdates) {
@@ -1063,7 +1065,7 @@ function AgentMcpServerRows({
       title={gt`Found in your agents`}
       description={
         <T>
-          Servers from your agents' own configs. Adding one copies it to T3 Code without changing
+          Servers from your agents' own configs. Adding one copies it to KM Code without changing
           their files.
         </T>
       }
@@ -1243,10 +1245,10 @@ function AgentMcpServerRows({
                     render={
                       <span className="inline-flex cursor-default items-center gap-1 text-xs leading-5 text-muted-foreground" />
                     }
-                    label={gt`Already in T3 Code.`}
+                    label={gt`Already in KM Code.`}
                   >
                     <CheckIcon aria-hidden className="size-3.5 shrink-0" />
-                    <T context="agent MCP server already added to T3 Code">Added</T>
+                    <T context="agent MCP server already added to KM Code">Added</T>
                   </SharedTooltipTrigger>
                 ) : unsupported ? (
                   <SharedTooltipTrigger
@@ -1256,7 +1258,7 @@ function AgentMcpServerRows({
                         className="inline-flex cursor-default items-center gap-1.5 rounded-xs text-xs leading-5 text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       />
                     }
-                    label={gt`Uses SSE, which T3 Code doesn't support.`}
+                    label={gt`Uses SSE, which KM Code doesn't support.`}
                   >
                     <span aria-hidden className="size-2 shrink-0 rounded-full bg-warning" />
                     <T context="agent MCP server uses unsupported transport">Unsupported</T>
@@ -1266,11 +1268,11 @@ function AgentMcpServerRows({
                     <Button
                       size="sm"
                       variant="outline"
-                      aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+                      aria-label={gt`Add ${{ server: server.name }} to KM Code`}
                       disabled={!canAdd}
                       onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
                     >
-                      <T context="verb, adds an agent's MCP server to T3 Code">Add</T>
+                      <T context="verb, adds an agent's MCP server to KM Code">Add</T>
                     </Button>
                   </EditControl>
                 )}

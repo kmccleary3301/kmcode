@@ -11,12 +11,13 @@ import type { TranscriptStyle } from "@t3tools/contracts/settings";
 import type { LegendListRef } from "@legendapp/list/react";
 import * as DateTime from "effect/DateTime";
 import { useRef } from "react";
-import { useGT, T } from "gt-react";
+import { useGT, useMessages } from "gt-react";
 
 import { useTheme } from "../../hooks/useTheme";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "../../session-logic";
 import { MessagesTimeline } from "../chat/MessagesTimeline";
 import { readTimelinePosition, rememberTimelinePosition } from "../chat/timelineScrollAnchoring";
+import { TRANSCRIPT_STYLE_OPTIONS } from "../chat/transcriptStyle";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
 
 const PREVIEW_THREAD_ID = ThreadId.make("transcript-style-preview");
@@ -70,14 +71,23 @@ const PREVIEW_ITEMS: ReadonlyArray<OrchestrationV2TurnItem> = [
     type: "dynamic_tool",
     toolName: "read",
     input: { path: "apps/web/src/components/ui/spinning-globe.tsx" },
-    output: 'export function SpinningGlobe() {\n  return <svg viewBox="0 0 24 24" />;\n}',
+    output:
+      'export function SpinningGlobe({ className }) {\n  return <svg viewBox="0 0 24 24" />;\n}',
   },
   {
-    ...previewItemBase("preview-search", 7),
+    ...previewItemBase("preview-read-motion", 6),
     type: "dynamic_tool",
-    toolName: "web_search",
-    input: { query: "SVG globe loading animation" },
-    output: "MDN Web Docs · SVG animation · developer.mozilla.org",
+    toolName: "read",
+    input: { path: "apps/web/src/motion.css" },
+    output:
+      ".spinning-globe-meridian {\n  animation: spinning-globe-meridian 2.4s linear infinite;\n}",
+  },
+  {
+    ...previewItemBase("preview-grep", 7),
+    type: "dynamic_tool",
+    toolName: "grep",
+    input: { pattern: "SpinningGlobe", path: "apps/web/src" },
+    output: "components/chat/ToolWorkEntryCard.tsx\ncomponents/chat/MessagesTimeline.tsx",
   },
   {
     ...previewItemBase("preview-command", 9),
@@ -156,6 +166,7 @@ if (readTimelinePosition(PREVIEW_THREAD_KEY) === undefined) {
 }
 
 const noop = () => {};
+const PREVIEW_STYLES = ["minimal", "minimal-plus", "km", "terminal"] as const;
 
 /** Selects a transcript style and previews it through the real timeline rows. */
 export function TranscriptStylePicker(props: {
@@ -163,6 +174,7 @@ export function TranscriptStylePicker(props: {
   readonly onChange: (value: TranscriptStyle) => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { resolvedTheme } = useTheme();
   const listRef = useRef<LegendListRef | null>(null);
   return (
@@ -172,29 +184,15 @@ export function TranscriptStylePicker(props: {
         variant="segmented"
         value={[props.value]}
         onValueChange={(next) => {
-          const value = next[0];
-          if (
-            value === "km" ||
-            value === "terminal" ||
-            value === "minimal" ||
-            value === "minimal-plus"
-          ) {
-            props.onChange(value);
-          }
+          const value = PREVIEW_STYLES.find((style) => style === next[0]);
+          if (value !== undefined) props.onChange(value);
         }}
       >
-        <Toggle value="minimal">
-          <T>Minimal</T>
-        </Toggle>
-        <Toggle value="minimal-plus">
-          <T>Minimal+</T>
-        </Toggle>
-        <Toggle value="km">
-          <T>KM</T>
-        </Toggle>
-        <Toggle value="terminal">
-          <T>Terminal</T>
-        </Toggle>
+        {PREVIEW_STYLES.map((style) => (
+          <Toggle key={style} value={style}>
+            {m(TRANSCRIPT_STYLE_OPTIONS[style].label)}
+          </Toggle>
+        ))}
       </ToggleGroup>
       <div
         className="h-120 overflow-hidden rounded-md border border-border bg-background"

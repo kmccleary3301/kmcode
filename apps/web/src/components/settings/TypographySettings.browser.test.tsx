@@ -76,6 +76,39 @@ async function dispatchEscape(input: { element(): Element }) {
 }
 
 describe("TypographySection", () => {
+  it("reveals separate prompt, code and terminal controls and restores the shared font", async () => {
+    using _storage = setup(null);
+    await using screen = await render(<TypographySection />);
+    const advanced = screen.getByRole("switch", { name: "Show advanced typography settings" });
+    const shared = screen.getByRole("textbox", { name: "Monospace font family" });
+    await expect.element(shared).toBeVisible();
+    await advanced.click();
+    await expect.element(shared).not.toBeInTheDocument();
+    for (const name of ["Prompt", "Code", "Terminal"]) {
+      await expect
+        .element(screen.getByRole("textbox", { name: `${name} font family` }))
+        .toBeVisible();
+    }
+    await advanced.click();
+    await expect.element(shared).toBeVisible();
+    await expect
+      .element(screen.getByRole("textbox", { name: "Terminal font family" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("keeps the separate terminal font active after a search jump", async () => {
+    using _storage = setup("terminal-font");
+    await using screen = await render(<TypographySection />);
+    state.searchTargetId = null;
+    await screen.rerender(<TypographySection />);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Terminal font family" }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("switch", { name: "Show advanced typography settings" }))
+      .toBeChecked();
+  });
+
   it("trims whitespace from font family input before saving", async () => {
     using _storage = setup(null);
     await using screen = await render(<TypographySection />);

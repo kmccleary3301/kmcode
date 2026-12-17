@@ -185,7 +185,13 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (isShellLessPage(pathname)) return <Outlet />;
+  if (isShellLessPage(pathname)) {
+    return (
+      <div className="h-full" data-t3-app data-t3-surface="route-connect">
+        <Outlet />
+      </div>
+    );
+  }
 
   // Handle links before onboarding redirects lose them.
   if (hostedPromptLinkLanding !== null) {
@@ -193,7 +199,11 @@ function RootRouteBranch() {
   }
 
   if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
-    return <Outlet />;
+    return (
+      <div className="h-full" data-t3-app data-t3-surface="route-auth">
+        <Outlet />
+      </div>
+    );
   }
 
   // Settings can reopen /welcome mid-session, so it mounts everything the app does except the
@@ -239,7 +249,7 @@ function RootRouteBranch() {
   );
 
   return (
-    <>
+    <div className="h-full" data-t3-app data-t3-surface="app-shell">
       <ChatGptWelcomeCoordinator />
       {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
           an activation in flight, such as the one that opens a project from Welcome. */}
@@ -266,7 +276,7 @@ function RootRouteBranch() {
       )}
       {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
       <ThemeEditorHost />
-    </>
+    </div>
   );
 }
 

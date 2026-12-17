@@ -439,7 +439,7 @@ function InstanceSessionManagement(
   };
 
   return (
-    <div className="grid gap-3">
+    <div className="grid gap-3" data-t3-surface="native-session">
       <SettingsRow
         title={gt`Native sessions`}
         description={gt`Resume agent-owned conversations as T3 threads.`}
@@ -511,6 +511,7 @@ function InstanceSessionManagement(
                 {sessions.map((session) => (
                   <div
                     key={session.sessionId}
+                    data-t3-part="native-session"
                     className="flex min-w-0 items-center justify-between gap-3 py-2"
                   >
                     <div className="min-w-0">
@@ -720,6 +721,7 @@ function InstanceSessionManagement(
                         </SelectPopup>
                       </Select>
                       <Input
+                        data-t3-part="field"
                         size="sm"
                         type="url"
                         aria-label={gt`${{ provider: provider.providerId }} base URL`}

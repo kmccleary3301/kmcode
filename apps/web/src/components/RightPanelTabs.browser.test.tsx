@@ -118,8 +118,10 @@ describe("right panel thumb buttons", () => {
     const actions: string[] = [];
     using _subscription = { [Symbol.dispose]: subscribePreviewAction((a) => actions.push(a)) };
     await using screen = await render(panel(BROWSER_SURFACE));
-    const tabStrip = screen.container.querySelector("[data-right-panel-tabbar]")!;
+    const tabStrip = screen.container.querySelector('[data-t3-surface="tabs"]')!;
     const content = screen.getByTestId("surface-content").element();
+    expect(tabStrip.querySelector('[data-t3-part="tab"][data-active-tab="true"]')).not.toBeNull();
+    expect(content.closest('[data-t3-surface="split-pane"]')).not.toBeNull();
 
     expect(releaseThumbButton(tabStrip, 3)).toEqual(STAYS_PUT);
     expect(releaseThumbButton(content, 4)).toEqual(STAYS_PUT);

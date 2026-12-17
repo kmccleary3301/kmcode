@@ -130,6 +130,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             aria-label={gt`Run on`}
             data-composer-shortcut="composer.host"
             data-composer-context-control
+            data-t3-surface="environment"
+            data-t3-part="environment"
           />
         }
         label={

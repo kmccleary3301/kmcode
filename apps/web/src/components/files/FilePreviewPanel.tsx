@@ -1318,7 +1318,7 @@ function EditableFileSurface({
 
   return (
     <EditProvider createEditor={createFileEditor}>
-      <div ref={setSurfaceElement} className="flex min-h-0 flex-1">
+      <div ref={setSurfaceElement} className="flex min-h-0 flex-1" data-t3-surface="code-block">
         <Virtualizer
           className="file-preview-virtualizer min-h-0 flex-1 overflow-auto"
           config={{
@@ -2021,9 +2021,16 @@ function FilePreviewPanelContent({
 
   const showsHeader = breadcrumbPath !== null && breadcrumbTrail !== null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
+    <div
+      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background"
+      data-t3-surface="files"
+    >
       {showsHeader ? (
-        <div className={FILE_SURFACE_SUBHEADER_CLASS} data-surface-subheader>
+        <div
+          className={FILE_SURFACE_SUBHEADER_CLASS}
+          data-surface-subheader
+          data-t3-surface="file-preview"
+        >
           <ScrollArea
             radius="none"
             ref={breadcrumbRef}
@@ -2165,6 +2172,7 @@ function FilePreviewPanelContent({
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
           className={cn("min-w-0 flex-1 flex-col overflow-hidden", previewPath ? "flex" : "hidden")}
+          data-t3-surface="file-preview"
         >
           {mayOpenEditor ? (
             // Panel focus lands here and passes to the editor once it attaches. sr-only keeps the

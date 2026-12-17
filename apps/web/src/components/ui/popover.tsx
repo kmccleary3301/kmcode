@@ -99,6 +99,7 @@ function PopoverPopup({
             : "z-[130]",
         )}
         data-slot="popover-positioner"
+        data-t3-surface="popover"
         render={renderClosingPositioner}
         side={side}
         sideOffset={sideOffset}
@@ -122,6 +123,7 @@ function PopoverPopup({
             className,
           )}
           data-slot="popover-popup"
+          data-t3-part="popover"
           {...props}
         >
           <Viewport

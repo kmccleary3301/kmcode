@@ -427,6 +427,7 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
         mobileSidebarSheetMounted && "hidden",
       )}
       data-sidebar-control=""
+      data-t3-part="toolbar"
     >
       {showSidebar ? (
         <SharedTooltipTrigger
@@ -512,6 +513,7 @@ export function AppSidebarLayout({
       <SidebarProvider
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
+        data-t3-surface="app-shell"
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
       >
@@ -522,6 +524,7 @@ export function AppSidebarLayout({
               side="left"
               collapsible="offcanvas"
               data-app-sidebar=""
+              data-t3-surface="sidebar"
               {...sidebarArea}
               role="navigation"
               aria-label={gt`Threads`}
@@ -542,7 +545,7 @@ export function AppSidebarLayout({
               ) : (
                 <ThreadSidebar routeReveal={sidebarRouteReveal} />
               )}
-              <SidebarRail onDoubleClick={resetSidebarWidth} />
+              <SidebarRail onDoubleClick={resetSidebarWidth} data-t3-part="resize-handle" />
             </Sidebar>
           </>
         ) : null}

@@ -1319,6 +1319,7 @@ function RightPanelTab(
     <div
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
+      data-t3-part="tab"
       onClick={(event) => {
         if (event.target === event.currentTarget) onActivate(surface, event.shiftKey);
       }}
@@ -1837,6 +1838,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           props.mode === "inline" && props.maximized && COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
         )}
         data-right-panel-tabbar
+        data-t3-surface="tabs"
       >
         <div ref={attachTabStrip} className="flex h-full min-w-0 flex-1 items-center gap-1">
           <ScrollArea
@@ -1848,6 +1850,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
               ownsDesktopTitleBar && tabScrollState.hasOverflow ? "" : undefined
             }
             data-right-panel-tab-list
+            data-t3-part="tab"
             onKeyDown={(event) => {
               if (!hasSelection || event.key !== "Escape" || event.defaultPrevented) return;
               event.preventDefault();
@@ -2070,7 +2073,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           />
         ) : null}
       </div>
-      <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
+      <div
+        className="flex min-h-0 flex-1 flex-col"
+        data-right-panel-surface-content
+        data-t3-surface="split-pane"
+      >
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
             open={props.open ?? true}

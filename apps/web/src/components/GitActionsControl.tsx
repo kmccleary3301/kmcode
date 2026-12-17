@@ -656,7 +656,7 @@ function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
 
   return (
     <Dialog open={props.open} onOpenChange={handleOpenChange}>
-      <WizardPopup>
+      <WizardPopup data-t3-surface="source-control">
         <WizardHeader
           title={gt`Publish repository`}
           description={gt`Pick where to host it, then point us at a repo to push to.`}

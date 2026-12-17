@@ -133,6 +133,7 @@ function TooltipPositioner({
         left: COLLISION_PADDING,
       }}
       data-slot="tooltip-positioner"
+      data-t3-surface="tooltip"
       {...props}
     />
   );
@@ -196,6 +197,7 @@ function TooltipPopup({
             className,
           )}
           data-slot="tooltip-popup"
+          data-t3-part="tooltip"
           {...props}
         >
           <div className="min-w-0 px-2 py-1" data-slot="tooltip-viewport">

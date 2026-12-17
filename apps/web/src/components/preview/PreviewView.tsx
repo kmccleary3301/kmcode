@@ -269,6 +269,10 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  const pdfUrl =
+    isServerTab && navStatus._tag === "Success"
+      ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
+      : null;
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
@@ -996,6 +1000,7 @@ export function PreviewView({
       className="flex min-h-0 flex-1 flex-col bg-background"
       data-thread-key={scopedThreadKey(threadRef)}
       data-preview-view
+      data-t3-surface="preview"
     >
       {pickActive && runtimeTabId && annotationVoice ? (
         <PreviewAnnotationSpeech
@@ -1078,7 +1083,11 @@ export function PreviewView({
         }
       />
 
-      <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={serverBodyRef}
+        className="relative min-h-0 flex-1 overflow-hidden"
+        data-t3-surface="preview-viewport"
+      >
         {runtimeTabId && snapshot && isServerTab ? (
           <>
             {viewport._tag !== "fill" && !showEmptyState && !isUnreachable ? (
@@ -1099,6 +1108,7 @@ export function PreviewView({
             ) : null}
             <div
               ref={serverSurfaceBoxRef}
+              data-t3-surface={pdfUrl ? "preview-pdf" : undefined}
               className={cn(
                 "absolute inset-x-0 bottom-0",
                 (showEmptyState || isUnreachable) && "invisible",
@@ -1111,11 +1121,7 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={pdfUrl}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
@@ -1161,7 +1167,7 @@ export function PreviewView({
         ) : null}
         {desktopSlotShown ? null : pageOverlays}
         {navStatus._tag === "LoadFailed" && navStatus.download ? (
-          <div className="absolute inset-0 z-10 bg-background">
+          <div className="absolute inset-0 z-10 bg-background" data-t3-surface="preview-error">
             <ServerTabFileNotShown
               threadRef={threadRef}
               tabId={snapshot?.tabId ?? ""}
@@ -1170,7 +1176,7 @@ export function PreviewView({
             />
           </div>
         ) : navStatus._tag === "LoadFailed" ? (
-          <div className="absolute inset-0 z-10 bg-background">
+          <div className="absolute inset-0 z-10 bg-background" data-t3-surface="preview-error">
             <PreviewUnreachable
               url={navStatus.url}
               code={navStatus.code}

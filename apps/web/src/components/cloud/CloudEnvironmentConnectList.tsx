@@ -281,7 +281,7 @@ export function CloudEnvironmentConnectRows({
       : thrownErrorMessage(Option.getOrNull(environmentsState.error), m);
     if (discoveryProblem !== null && !environmentsState.refreshing) {
       return (
-        <div className={ITEM_ROW_CLASSNAME}>
+        <div className={ITEM_ROW_CLASSNAME} data-t3-surface="offline">
           <p className="text-sm font-medium text-destructive">
             <T>Could not load T3 Connect environments</T>
           </p>

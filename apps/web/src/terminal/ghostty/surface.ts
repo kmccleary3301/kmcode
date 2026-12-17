@@ -4,6 +4,7 @@ import {
   findThreadSearchOccurrences,
 } from "@t3tools/shared/threadSearch";
 import { isMacPlatform, isWindowsPlatform } from "../../lib/utils";
+import { WEB_RENDERER_OWNERSHIP } from "../../lib/webRendererOwnership";
 import { SELECTION_MULTI_CLICK_INTERVAL_MS } from "../../lib/selectionActions";
 import {
   collectWrappedTerminalLinkLine,
@@ -748,6 +749,7 @@ export class GhosttyTerminalSurface {
     canvas.className = "block size-full cursor-text";
     canvas.style.touchAction = "pan-x pinch-zoom";
     canvas.setAttribute("aria-hidden", "true");
+    canvas.setAttribute("data-renderer-owner", WEB_RENDERER_OWNERSHIP.ghosttyCanvas);
 
     const input = document.createElement("textarea");
     input.className = "t3-ghostty-input";

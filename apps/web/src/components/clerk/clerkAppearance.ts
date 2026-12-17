@@ -1,4 +1,7 @@
 import type { ClerkProviderProps } from "@clerk/react";
+import { WEB_RENDERER_OWNERSHIP } from "../../lib/webRendererOwnership";
+
+export const CLERK_PORTAL_RENDERER_OWNER = WEB_RENDERER_OWNERSHIP.clerkPortal;
 
 // Scoped to auth flows: UserProfile reuses formButtonPrimary for destructive confirmations.
 const authFlowElements = {

@@ -478,7 +478,9 @@ it("refocuses and selects the find query when the find shortcut is pressed insid
   await act(async () => {
     fixture.surfaceOptions.at(-1)!.beforeKey(findShortcut());
   });
-  const input = document.querySelector<HTMLInputElement>('input[aria-label="Find in terminal"]')!;
+  const input = document.querySelector<HTMLInputElement>(
+    '[data-t3-surface="terminal"] [data-t3-surface="terminal-status"] input[aria-label="Find in terminal"]',
+  )!;
   await userEvent.type(input, "needle");
   const next = document.querySelector<HTMLButtonElement>('button[aria-label="Next match"]')!;
   next.focus();

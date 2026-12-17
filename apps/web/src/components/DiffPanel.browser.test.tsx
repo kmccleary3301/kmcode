@@ -492,9 +492,17 @@ it("says a turn diff cut off at the server's size limit is incomplete", async ()
     </RegistryContext.Provider>,
   );
   await expect.element(screen.getByText("first.txt", { exact: true }).first()).toBeVisible();
-  await expect
-    .element(screen.getByText("This preview exceeds the size limit. Changes shown are incomplete."))
-    .toBeVisible();
+  const notice = screen.getByText(
+    "This preview exceeds the size limit. Changes shown are incomplete.",
+  );
+  await expect.element(notice).toBeVisible();
+  expect(
+    notice
+      .element()
+      .closest(
+        '[data-t3-surface="diff"] [data-t3-surface="diff-hunk"][data-t3-part="diff-gutter"]',
+      ),
+  ).not.toBeNull();
 });
 
 it("opens a tool call diff expanded and uses the path its agent recorded", async () => {

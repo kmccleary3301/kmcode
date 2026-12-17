@@ -60,6 +60,7 @@ function MenuPopup({
         collisionAvoidance={collisionAvoidance}
         className="z-[130] data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0"
         data-slot="menu-positioner"
+        data-t3-surface="menu"
         render={renderClosingPositioner}
         side={side}
         sideOffset={sideOffset}
@@ -75,6 +76,7 @@ function MenuPopup({
             className,
           )}
           data-slot="menu-popup"
+          data-t3-part="menu"
           {...props}
         >
           <div className="max-h-(--available-height) w-full overflow-y-auto p-1">{children}</div>

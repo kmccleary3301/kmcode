@@ -1412,6 +1412,7 @@ function TerminalSessionViewport({
     >
       <div
         ref={attachContainer}
+        data-t3-part="terminal"
         tabIndex={-1}
         className="relative h-full w-full overflow-hidden bg-(--terminal-background)"
       />
@@ -1670,6 +1671,7 @@ function TerminalSidebarGroup({
                   ? "bg-accent text-foreground forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
                   : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
               )}
+              data-t3-part="tab"
             >
               {canOperateTerminal ? (
                 <PanelTabCloseButton
@@ -2021,6 +2023,7 @@ export default function ThreadTerminalDrawer({
     <div
       className="absolute inset-x-0 top-0 z-20 h-1.5 cursor-row-resize touch-none any-pointer-coarse:h-4"
       onPointerDown={handleResizePointerDown}
+      data-t3-part="terminal-resize"
       onPointerMove={handleResizePointerMove}
       onPointerUp={handleResizePointerEnd}
       onPointerCancel={handleResizePointerEnd}
@@ -2034,6 +2037,7 @@ export default function ThreadTerminalDrawer({
       {...(!isPanel && visible ? terminalArea : {})}
       data-thread-terminal-drawer
       data-terminal-owner={isPanel ? "right-panel" : "drawer"}
+      data-t3-surface="terminal"
       className={cn(
         "relative flex min-w-0 flex-col overflow-hidden bg-background",
         isPanel ? "h-full flex-1" : "z-45 shrink-0 border-t border-border/80",
@@ -2171,6 +2175,7 @@ export default function ThreadTerminalDrawer({
                   "flex h-full min-h-0 bg-(--terminal-background)",
                   hasTerminalSidebar && "gap-1.5",
                 )}
+                data-t3-surface="terminal-status"
               >
                 <div className="min-w-0 flex-1">
                   <TerminalSplitPanes
@@ -2191,7 +2196,10 @@ export default function ThreadTerminalDrawer({
                 </div>
 
                 {hasTerminalSidebar && (
-                  <aside className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10">
+                  <aside
+                    className="flex w-36 min-w-36 flex-col border border-border/70 bg-muted/10"
+                    data-t3-surface="terminal-tabs"
+                  >
                     <div className="flex h-[22px] items-stretch justify-end border-b border-border/70">
                       {/* Sits above the taller touch resize handle so its buttons keep their taps. */}
                       <div className="inline-flex h-full items-stretch any-pointer-coarse:relative any-pointer-coarse:z-30">
@@ -2238,7 +2246,10 @@ export default function ThreadTerminalDrawer({
                       </div>
                     </div>
 
-                    <div className="min-h-0 flex-1 overflow-y-auto px-1 py-1">
+                    <div
+                      className="min-h-0 flex-1 overflow-y-auto px-1 py-1"
+                      data-t3-surface="terminal-context"
+                    >
                       {resolvedTerminalGroups.map((terminalGroup) => (
                         <TerminalSidebarGroup
                           key={terminalGroup.id}

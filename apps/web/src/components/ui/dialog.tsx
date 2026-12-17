@@ -91,6 +91,8 @@ function DialogBackdrop({
         className,
       )}
       data-slot="dialog-backdrop"
+      data-t3-surface="overlay"
+      data-t3-part="dialog"
       {...props}
     />
   );
@@ -105,6 +107,8 @@ function DialogViewport({ className, ...props }: DialogPrimitive.Viewport.Props)
         className,
       )}
       data-slot="dialog-viewport"
+      data-t3-surface="portal"
+      data-t3-part="dialog"
       {...props}
     />
   );
@@ -140,6 +144,8 @@ function DialogPopup({
           className,
         )}
         data-slot="dialog-popup"
+        data-t3-surface="dialog"
+        data-t3-part="dialog"
         initialFocus={initialFocus}
         render={renderRetainedPopup}
         {...props}

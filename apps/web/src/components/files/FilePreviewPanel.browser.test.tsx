@@ -830,17 +830,13 @@ describe("rendered Markdown select all", () => {
   it("copies the whole chunked file with its own line endings", async () => {
     using _settings = setup();
     const contents = `first\r\r# ${"x\r\r# ".repeat(2_000)}end`;
-    await using _screen = await render(
+    await using screen = await render(
       <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
         {markdownPreview(false, contents, "cr.md")}
       </div>,
     );
-    const firstChunk = await vi.waitFor(() => {
-      const first = document.querySelector("h1");
-      expect(first).not.toBeNull();
-      return first!;
-    });
-    await userEvent.click(firstChunk);
+    await vi.waitFor(() => expect(document.querySelector("h1")).not.toBeNull());
+    await userEvent.click(screen.getByRole("heading", { name: "x" }).first());
     await userEvent.keyboard(
       isMacPlatform(navigator.platform) ? "{Meta>}a{/Meta}" : "{Control>}a{/Control}",
     );

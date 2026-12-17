@@ -12,7 +12,10 @@ import { sourceControlClients } from "@t3tools/client-runtime/source-control-cli
 import { mediaFileReference, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { mediaKindFromPath } from "@t3tools/shared/filePreview";
 import { parseComposerContextHref } from "@t3tools/shared/composerContextReferences";
-import { normalizeMarkdownLinkDestination } from "@t3tools/shared/markdownLinks";
+import {
+  normalizeMarkdownLinkDestination,
+  shouldRenderMarkdownImageAsFileLink,
+} from "@t3tools/shared/markdownLinks";
 import { useGT } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
 import React, {
@@ -35,6 +38,8 @@ import { resolveExternalWebLinkHost } from "../chat/externalLinkContextMenu";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { cn } from "../../lib/utils";
 import type { ChatMarkdownComponentState } from "./markdownContext";
+import { resolveMarkdownFileLinkMeta } from "../../markdown-links";
+import { HostImageUrlContext } from "../chat/hostImageUrl";
 
 const CHAT_MARKDOWN_MEDIA_MAX_WIDTH_CLASS_NAME = "max-w-[min(100%,30rem)]";
 const CHAT_MARKDOWN_MEDIA_BOUNDS_CLASS_NAME = cn(
@@ -490,8 +495,11 @@ export function MarkdownImage({
     imageBaseDir,
     threadRef,
     renderContextReference,
+    fileLinkChip,
   } = markdownState;
-  const imageExpand = use(MarkdownLinkContext) ? undefined : expandMedia;
+  const insideLink = use(MarkdownLinkContext);
+  const hostImageUrl = use(HostImageUrlContext);
+  const imageExpand = insideLink ? undefined : expandMedia;
   const gt = useGT();
   const contextReference = typeof src === "string" ? parseComposerContextHref(src) : null;
   if (contextReference) {
@@ -514,6 +522,16 @@ export function MarkdownImage({
   const authoredSizeStyle = authoredImageSizeStyle(width, height);
   const imageSource = classifyMarkdownImageSource(classifiedSrc, imageBaseDir ?? cwd);
   const mediaKind = mediaKindFromPath(classifiedSrc);
+  if (shouldRenderMarkdownImageAsFileLink(imageSource, mediaKind)) {
+    const fileLinkMeta = resolveMarkdownFileLinkMeta(srcString, cwd, imageBaseDir ?? cwd);
+    if (fileLinkMeta) {
+      return insideLink ? (
+        <span data-markdown-copy={copyMarkdown}>{altText || fileLinkMeta.basename}</span>
+      ) : (
+        fileLinkChip(fileLinkMeta, copyMarkdown, srcString)
+      );
+    }
+  }
   if (mediaKind === "audio") {
     const filePath = imageSource._tag === "WorkspaceFile" ? imageSource.path : null;
     const name =
@@ -617,6 +635,23 @@ export function MarkdownImage({
         imageProps={imageProps}
         actionsSource={actionsSource}
         originalUrl={originalUrl}
+        onImageExpand={imageExpand}
+      />
+    );
+  }
+  if (imageSource._tag === "WorkspaceFile" && kind === "image" && hostImageUrl !== null) {
+    const hostSrc = hostImageUrl(imageSource.path);
+    return (
+      <ChatMarkdownImage
+        key={hostSrc}
+        src={hostSrc}
+        alt={altText}
+        copyMarkdown={copyMarkdown}
+        standalone={standalone}
+        className={className}
+        style={authoredSizeStyle}
+        imageProps={imageProps}
+        actionsSource={{ kind, name: altText || kind, src: hostSrc }}
         onImageExpand={imageExpand}
       />
     );

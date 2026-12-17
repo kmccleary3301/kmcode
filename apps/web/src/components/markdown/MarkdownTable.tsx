@@ -1,6 +1,15 @@
 import { Check, Copy } from "lucide";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { NodeViewProps } from "@stream-mdx/react";
+import {
+  Children,
+  cloneElement,
+  Fragment,
+  isValidElement,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type ReactNode,
+} from "react";
 import {
   serializeTableElementForChat,
   serializeTableElementToCsv,
@@ -17,8 +26,71 @@ import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { reportMarkdownActionFailure } from "./markdownContext";
 
-export function MarkdownTablePresentation({ children }: NodeViewProps) {
-  return <MarkdownTable>{children}</MarkdownTable>;
+type TableChildProps = {
+  readonly children?: ReactNode;
+  readonly align?: string;
+  readonly style?: CSSProperties;
+};
+
+function alignTableRows(
+  children: ReactNode,
+  alignments: ReadonlyArray<"left" | "center" | "right" | null>,
+): ReactNode {
+  return Children.map(children, (child) => {
+    if (!isValidElement<TableChildProps>(child)) return child;
+    if (child.type === "table") return child;
+    if (child.type === "tr") {
+      let column = 0;
+      return cloneElement(child, {
+        children: Children.map(child.props.children, (cell) => {
+          if (
+            !isValidElement<TableChildProps>(cell) ||
+            (cell.type !== "th" && cell.type !== "td")
+          ) {
+            return cell;
+          }
+          const alignment = alignments[column++];
+          return alignment === null || alignment === undefined
+            ? cell
+            : cloneElement(cell, {
+                align: alignment,
+                style: { ...cell.props.style, textAlign: alignment },
+              });
+        }),
+      });
+    }
+    return cloneElement(child, {
+      children: alignTableRows(child.props.children, alignments),
+    });
+  });
+}
+
+function alignMarkdownTable(
+  children: ReactNode,
+  alignments: ReadonlyArray<"left" | "center" | "right" | null>,
+): ReactNode {
+  return Children.map(children, (child) => {
+    if (!isValidElement<TableChildProps>(child)) return child;
+    if (child.type === "table") {
+      return cloneElement(child, {
+        children: alignTableRows(child.props.children, alignments),
+      });
+    }
+    if (child.type === Fragment || typeof child.type === "string") {
+      return cloneElement(child, {
+        children: alignMarkdownTable(child.props.children, alignments),
+      });
+    }
+    return child;
+  });
+}
+
+export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
+  return (
+    <MarkdownTable>
+      {metadata.align ? alignMarkdownTable(children, metadata.align) : children}
+    </MarkdownTable>
+  );
 }
 
 function MarkdownTable({ children }: { readonly children: ReactNode }) {

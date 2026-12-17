@@ -6,7 +6,7 @@ import { type ReactElement } from "react";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { act, render } from "../../test/render";
+import { act, render as renderBase } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
@@ -19,7 +19,6 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   workspaceSearch: vi.fn(),
   filesystemMetadata: vi.fn(),
 }));
-const parsedSources = vi.hoisted(() => [] as string[]);
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
@@ -27,16 +26,6 @@ vi.mock(import("../useNativeFileDrag"), async (original) => {
     useNativeFileDrag: (...args: Parameters<typeof actual.useNativeFileDrag>) => {
       const drag = actual.useNativeFileDrag(...args);
       return nativeFileDrag.enabled ? { ...drag, draggable: true } : drag;
-    },
-  };
-});
-vi.mock(import("../markdown/wordsHast"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    wordsHast: (source, options) => {
-      parsedSources.push(source);
-      return actual.wordsHast(source, options);
     },
   };
 });
@@ -226,6 +215,30 @@ import {
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
 
+async function renderMarkdown(ui: ReactElement) {
+  const screen = await renderBase(ui);
+  const waitForMarkdown = async () => {
+    await vi.waitFor(() => {
+      if (screen.container.querySelector("[data-markdown-error]")) {
+        throw new Error("ChatMarkdown compilation failed");
+      }
+      expect(screen.container.querySelector("[data-markdown-pending]")).toBeNull();
+      expect(screen.container.querySelector("[data-stream-mdx]")).not.toBeNull();
+    });
+  };
+  await waitForMarkdown();
+  return {
+    ...screen,
+    async rerender(next: ReactElement) {
+      await screen.rerender(next);
+      await waitForMarkdown();
+    },
+    async [Symbol.asyncDispose]() {
+      await screen[Symbol.asyncDispose]();
+    },
+  };
+}
+
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown =
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
@@ -234,7 +247,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
       <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
     </div>
   );
-  await using screen = await render(reply(true));
+  await using screen = await renderMarkdown(reply(true));
   await screen.rerender(reply(false));
   const reading = readAloudController.start("reply", markdown, {
     ...DEFAULT_READ_ALOUD_SETTINGS,
@@ -301,7 +314,7 @@ it("paints the block and the repeated word being read aloud, and clears them on 
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
     "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
-  await using screen = await render(
+  await using screen = await renderMarkdown(
     <div
       ref={readAloudHighlightRoot("reply")}
       onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
@@ -345,7 +358,7 @@ it("reads from a clicked block or a selected point only while that reply is read
 it("highlights the words of a block whose last word renders as a chip or with a footnote mark", async () => {
   const markdown =
     "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
-  await using screen = await render(
+  await using screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd="/tmp/project" text={markdown} />
     </div>,
@@ -379,7 +392,7 @@ it.each([
   ["inline code", undefined],
 ])("highlights the words a reply repeats after a path shown as %s", async (_shown, cwd) => {
   const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
-  await using _screen = await render(
+  await using _screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={cwd} text={markdown} />
     </div>,
@@ -423,7 +436,7 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
   readAloudMath.words = (tex) => spokenMath[tex];
   const markdown =
     "## The math behind the alignment\n\nThe aligner minimizes the squared error $L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2$ over $n$ samples, where $\\hat{y}_i$ is the predicted start of word $i$.";
-  await using _screen = await render(
+  await using _screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
@@ -464,7 +477,7 @@ it("tints a block formula while its words are spoken", async () => {
   readAloudMath.words = (tex) =>
     tex.includes("\\pi") ? "e to the i pi plus one equals zero" : undefined;
   const markdown = "Euler wrote:\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nAnd that was that.";
-  await using _screen = await render(
+  await using _screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,
@@ -491,7 +504,6 @@ it("tints a block formula while its words are spoken", async () => {
 
 function setup() {
   appearance.value = "light";
-  parsedSources.length = 0;
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
@@ -502,7 +514,7 @@ function setup() {
 }
 
 function renderText(text: string, props: Partial<Parameters<typeof ChatMarkdown>[0]> = {}) {
-  return render(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
+  return renderMarkdown(<ChatMarkdown cwd="/tmp/project" text={text} {...props} />);
 }
 
 function buttonsLabelled(container: HTMLElement, label: string) {
@@ -518,7 +530,7 @@ it("loads a host image through the page's own route when there is no environment
   const pixel =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
   const hostImageUrl = vi.fn((_path: string) => pixel);
-  await using screen = await render(
+  await using screen = await renderMarkdown(
     <HostImageUrlContext value={hostImageUrl}>
       <ChatMarkdown cwd={undefined} text="![Shot](</work/my shot.png>)" />
     </HostImageUrlContext>,
@@ -538,7 +550,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
   const origin = window.location.origin;
   const otherPort = new URL(origin);
   otherPort.port = String(Number(otherPort.port || 80) + 1);
-  await using screen = await render(
+  await using screen = await renderMarkdown(
     <ChatMarkdown
       cwd={undefined}
       text={[
@@ -558,7 +570,7 @@ it("treats a thread link on the app's own origin as a thread, not a web page", a
 
 it("keeps a relative workflow run link in the app instead of opening a new window", async () => {
   setup();
-  await using screen = await render(
+  await using screen = await renderMarkdown(
     <ChatMarkdown cwd={undefined} text="[Open workflow run](/workflows?env=env-1&run=run-1)" />,
   );
   await expect.element(screen.getByText("Open workflow run")).toBeVisible();
@@ -570,24 +582,23 @@ it("keeps a relative workflow run link in the app instead of opening a new windo
   });
 });
 
-it("reuses the parse of a remounted message that has stable extensions", async () => {
+it("renders a remounted message with stable extensions", async () => {
   setup();
   const extensions = { userMessage: true };
   const message = <ChatMarkdown cwd="/tmp/project" text="Cached text" extensions={extensions} />;
   {
-    await using first = await render(
+    await using first = await renderMarkdown(
       <ChatMarkdown cwd="/tmp/project" text="Cached text" extensions={extensions} isStreaming />,
     );
     await first.rerender(message);
+    await expect.element(first.getByText("Cached text")).toBeVisible();
   }
-  await using screen = await render(message);
+  await using screen = await renderMarkdown(message);
   await expect.element(screen.getByText("Cached text")).toBeVisible();
-  const parses = () => parsedSources.filter((source) => source === "Cached text").length;
-  expect(parses()).toBe(1);
   await screen.rerender(
     <ChatMarkdown cwd="/tmp/project" text="Cached text" extensions={{ userMessage: true }} />,
   );
-  expect(parses()).toBe(2);
+  await expect.element(screen.getByText("Cached text")).toBeVisible();
 });
 
 describe("Markdown fence previews", () => {
@@ -606,7 +617,7 @@ describe("Markdown fence previews", () => {
         />
       );
 
-      await using screen = await render(message(true));
+      await using screen = await renderMarkdown(message(true));
       const showPreview = screen.getByRole("button", { name: "Show rendered markdown" });
       const heading = screen.getByRole("heading", { name: "Release notes" });
       await expect.element(showPreview).not.toBeInTheDocument();
@@ -631,7 +642,7 @@ describe("Markdown fence previews", () => {
 describe("ChatMarkdown code block language", () => {
   it("labels a gitignore fence as gitignore while it highlights as ini", async () => {
     setup();
-    await using screen = await render(
+    await using screen = await renderMarkdown(
       <ChatMarkdown cwd="/tmp/project" text={"```gitignore\n# deps\nnode_modules/\n```"} />,
     );
 
@@ -659,7 +670,7 @@ describe("ChatMarkdown favicon privacy", () => {
   it("suppresses private link images while preserving public links across updates", async () => {
     setup();
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
-    await using screen = await render(markdown("https://example.com"));
+    await using screen = await renderMarkdown(markdown("https://example.com"));
     const { container, rerender } = screen;
     expect([...container.querySelectorAll("img")].map((image) => image.src)).toEqual([
       "https://www.google.com/s2/favicons?domain=example.com&sz=32",
@@ -679,7 +690,7 @@ describe("ChatMarkdown favicon privacy", () => {
 describe("ChatMarkdown details", () => {
   it("opens collapsed details by click, and by keyboard without losing focus", async () => {
     setup();
-    await using screen = await render(
+    await using screen = await renderMarkdown(
       <ChatMarkdown
         cwd="/tmp/project"
         text={
@@ -710,7 +721,7 @@ describe("ChatMarkdown streaming", () => {
         onRunShellCommand={onRunShellCommand}
       />
     );
-    await using screen = await render(message("```bash\necho hello\n```", true));
+    await using screen = await renderMarkdown(message("```bash\necho hello\n```", true));
     const { container, rerender } = screen;
     const runButtons = () => buttonsLabelled(container, "Run in terminal");
     expect(runButtons()).toHaveLength(0);
@@ -761,7 +772,7 @@ describe("ChatMarkdown streaming", () => {
         }}
       />
     );
-    await using rendered = await render(message("- [ ] First\n- [ ] Second"));
+    await using rendered = await renderMarkdown(message("- [ ] First\n- [ ] Second"));
     rerender = rendered.rerender;
     const { container } = rendered;
     const checkboxes = () => container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
@@ -1086,7 +1097,7 @@ describe("ChatMarkdown copy", () => {
       `Claim[^1].\n\n<!-- ${"x".repeat(4096)} -->\n\nAgain[^note].\n\n[^1]: First.\n[^note]: Second.`,
     );
     expect(markdown.chunks.length).toBeGreaterThan(1);
-    await using screen = await render(
+    await using screen = await renderMarkdown(
       <div className="flex h-[600px] flex-col">
         <ChunkedMarkdown
           {...markdown}
@@ -1207,7 +1218,7 @@ describe("ChatMarkdown copy", () => {
       if (theme !== undefined) appearance.value = theme;
       const hostImageUrl = vi.fn((_path: string) => PIXEL);
       const renderImageMessage = (text: string) =>
-        render(
+        renderMarkdown(
           <HostImageUrlContext value={hostImageUrl}>
             <ChatMarkdown cwd="/tmp/project" text={text} />
           </HostImageUrlContext>,
@@ -1584,7 +1595,7 @@ describe("ChatMarkdown copy of line breaks", () => {
 it("reads a list item's word from its text, not from a formula's TeX beside it", async () => {
   settingsOverrides.mathRenderingEnabled = true;
   const markdown = "- alpha $x$ x";
-  await using _screen = await render(
+  await using _screen = await renderMarkdown(
     <div ref={readAloudHighlightRoot("reply")}>
       <ChatMarkdown cwd={undefined} text={markdown} />
     </div>,

@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { GlobeIcon } from "lucide-react";
 import { extractInlineCodeSpans, isMarkdownFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -8,6 +9,7 @@ import {
 import {
   normalizePinnedThreadLinkTitle,
   type ContextMenuItem,
+  type EnvironmentId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { parseAssistantCitationHref } from "@t3tools/shared/assistantCitations";
@@ -15,6 +17,7 @@ import { parseComposerContextHref } from "@t3tools/shared/composerContextReferen
 import { faviconUrlForOrigin } from "@t3tools/shared/favicon";
 import { mediaKindFromPath } from "@t3tools/shared/filePreview";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
+import { parseWorkflowRunHref } from "@t3tools/shared/workflowRunLinks";
 import {
   Children,
   isValidElement,
@@ -73,6 +76,19 @@ import { useChatMarkdownRendererState, type ChatMarkdownComponentState } from ".
 import { MarkdownLinkContext } from "./MarkdownMedia";
 import { PullRequestLinkPreview } from "../pullRequest/PullRequestLinkPreview";
 import { useGT } from "gt-react";
+import { configuredHostedAppUrl } from "../../hostedPairing";
+import { readPreparedConnection } from "../../state/session";
+
+function parseChatThreadLinkHref(href: string, environmentId: EnvironmentId | null) {
+  const appOrigins = [
+    ...(typeof window === "undefined" ? [] : [window.location.origin]),
+    configuredHostedAppUrl(),
+    ...(environmentId === null
+      ? []
+      : [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""]),
+  ];
+  return parseThreadLinkHref(href, appOrigins);
+}
 
 export function hasMarkdownFilePrimaryAction(input: {
   canOpenInEditor: boolean;
@@ -793,9 +809,10 @@ export function MarkdownAnchor({
   const citation = href ? parseAssistantCitationHref(href) : null;
   if (citation) return <AssistantCitationChip citation={citation} />;
   // A thread link opens the thread here, never a browser.
-  const threadLink = href ? parseThreadLinkHref(href) : null;
+  const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
   if (threadLink) {
-    const label = plainText && parseThreadLinkHref(plainText) === null ? plainText : null;
+    const label =
+      plainText && parseChatThreadLinkHref(plainText, environmentId) === null ? plainText : null;
     return environmentId ? (
       <MarkdownThreadLink
         environmentId={environmentId}
@@ -814,6 +831,19 @@ export function MarkdownAnchor({
       renderContextReference({ ...contextReference, label })
     ) : (
       <span>{label}</span>
+    );
+  }
+  const workflowRun = href ? parseWorkflowRunHref(href) : null;
+  if (workflowRun) {
+    return (
+      <Link
+        to="/workflows"
+        search={{ env: workflowRun.environmentId, run: workflowRun.runId }}
+        className={className}
+        data-markdown-image-link={!plainText.trim() || undefined}
+      >
+        {linkChildren}
+      </Link>
     );
   }
   const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";

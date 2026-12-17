@@ -13,9 +13,8 @@ import {
   MessageSquareIcon,
   MessageSquarePlusIcon,
   Trash2Icon,
-  CircleCheckIcon,
-  CircleIcon,
 } from "lucide-react";
+import { Circle, CircleCheck } from "lucide";
 import { msg, T, useGT, plural, part } from "gt-react";
 import { type ReactNode, useRef, useState, useSyncExternalStore } from "react";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -31,6 +30,7 @@ import {
 } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
+import { MorphIcon } from "../MorphIcon";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
 import { isCommentSubmitShortcut } from "../diffs/commentSubmitShortcut";
@@ -380,11 +380,10 @@ export function ReviewThreadCard({
       onPointerDown={(event) => event.stopPropagation()}
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        {thread.isResolved ? (
-          <CircleCheckIcon className="size-3.5 text-success-foreground" />
-        ) : (
-          <CircleIcon className="size-3.5" />
-        )}
+        <MorphIcon
+          className={cn("size-3.5", thread.isResolved && "text-success-foreground")}
+          icon={thread.isResolved ? CircleCheck : Circle}
+        />
         <button
           type="button"
           className="hover:text-foreground"

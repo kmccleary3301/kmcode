@@ -11,13 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { type ScopedThreadRef, type ThreadId } from "@t3tools/contracts";
-import {
-  CircleAlertIcon,
-  CircleCheckIcon,
-  InfoIcon,
-  TriangleAlertIcon,
-  XIcon,
-} from "lucide-react";
+import { CircleAlertIcon, CircleCheckIcon, InfoIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { Check, ChevronDown, ChevronUp, Copy } from "lucide";
 
 import { MorphIcon } from "~/components/MorphIcon";
@@ -173,7 +167,6 @@ function CopyErrorButton({ text }: { text: string }) {
       }
       label={label}
     >
-      {isCopied ? <CheckIcon className="size-3 text-success" /> : <CopyIcon className="size-3" />}
       <MorphIcon
         className={cn("size-3", isCopied && "text-success")}
         icon={isCopied ? Check : Copy}

@@ -1,7 +1,10 @@
 import { useGT } from "gt-react";
 import { memo, useRef } from "react";
 import { CheckIcon, CopyIcon, type LucideIcon } from "lucide-react";
+import { Check, Copy } from "lucide";
 import { Button } from "../ui/button";
+import { cn } from "~/lib/utils";
+import { MorphIcon } from "~/components/MorphIcon";
 import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   ANCHORED_COPY_TOAST_TIMEOUT_MS,
@@ -55,7 +58,14 @@ export const MessageCopyButton = memo(function MessageCopyButton({
         </>
       }
     >
-      {isCopied ? <CheckIcon className="size-3 text-primary" /> : <Icon className="size-3" />}
+      {Icon === CopyIcon ? (
+        <MorphIcon
+          className={cn("size-3", isCopied && "text-primary")}
+          icon={isCopied ? Check : Copy}
+        />
+      ) : (
+        <Icon className="size-3" />
+      )}
     </SharedTooltipTrigger>
   );
 });

@@ -698,11 +698,6 @@ export default function FileBrowserPanel({
             }
             label={collapsesAll ? gt`Collapse all folders` : gt`Expand all folders`}
           >
-            {collapsesAll ? (
-              <ChevronsDownUpIcon className="size-3.5" />
-            ) : (
-              <ChevronsUpDownIcon className="size-3.5" />
-            )}
             <MorphIcon className="size-3.5" icon={collapsesAll ? ChevronsDownUp : ChevronsUpDown} />
           </SharedTooltipTrigger>
         ) : null}

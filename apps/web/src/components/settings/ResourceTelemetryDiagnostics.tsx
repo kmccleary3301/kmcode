@@ -499,11 +499,6 @@ function ProcessTreeName({
           onClick={() => onToggle(process)}
           aria-label={collapsed ? gt`Expand ${{ name }}` : gt`Collapse ${{ name }}`}
         >
-          {collapsed ? (
-            <ChevronRightIcon className="size-3.5" />
-          ) : (
-            <ChevronDownIcon className="size-3.5" />
-          )}
           <MorphIcon className="size-3.5" icon={collapsed ? ChevronRight : ChevronDown} />
         </Button>
       ) : (

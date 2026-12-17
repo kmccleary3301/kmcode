@@ -64,10 +64,9 @@ import {
   Plus,
   Radio,
   TerminalSquare,
-  Volume2Icon,
-  VolumeOffIcon,
   WorkflowIcon,
 } from "lucide-react";
+import { Volume2, VolumeOff } from "lucide";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -98,6 +97,7 @@ import {
 import { readLocalApi } from "~/localApi";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { Button } from "~/components/ui/button";
+import { MorphIcon } from "~/components/MorphIcon";
 import { AndroidIcon, AppleIcon } from "~/components/Icons";
 import { Kbd } from "~/components/ui/kbd";
 import {
@@ -1233,11 +1233,7 @@ function RightPanelTab(
                   .catch(() => undefined);
               }}
             >
-              {audio === "muted" ? (
-                <VolumeOffIcon className="size-3" />
-              ) : (
-                <Volume2Icon className="size-3" />
-              )}
+              <MorphIcon className="size-3" icon={audio === "muted" ? VolumeOff : Volume2} />
             </button>
           }
           label={audio === "muted" ? gt`Unmute tab` : gt`Mute tab`}

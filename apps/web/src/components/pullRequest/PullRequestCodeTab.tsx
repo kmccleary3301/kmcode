@@ -48,9 +48,8 @@ import {
   Settings2Icon,
   TextWrapIcon,
   TriangleAlertIcon,
-  ChevronsDownUpIcon,
-  ChevronsUpDownIcon,
 } from "lucide-react";
+import { ChevronDown, ChevronRight, ChevronsDownUp, ChevronsUpDown } from "lucide";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
@@ -127,6 +126,7 @@ import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { diffFileTreeEntries } from "../diffs/diffFileTree.logic";
 import { StyledDiffCodeView } from "../diffs/StyledDiffCodeView";
 import { Button, InlineButton } from "../ui/button";
+import { MorphIcon } from "../MorphIcon";
 import { Checkbox } from "../ui/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import {
@@ -1249,11 +1249,7 @@ function PullRequestCodeTab({
           toggleFile(item.id);
         }}
       >
-        {collapsed ? (
-          <ChevronRightIcon className="size-4" />
-        ) : (
-          <ChevronDownIcon className="size-4" />
-        )}
+        <MorphIcon className="size-4" icon={collapsed ? ChevronRight : ChevronDown} />
       </Button>
     );
   };
@@ -1860,11 +1856,10 @@ function PullRequestCodeTab({
             }
             label={allFilesCollapsed ? gt`Expand all files` : gt`Collapse all files`}
           >
-            {allFilesCollapsed ? (
-              <ChevronsUpDownIcon className="size-3.5" />
-            ) : (
-              <ChevronsDownUpIcon className="size-3.5" />
-            )}
+            <MorphIcon
+              className="size-3.5"
+              icon={allFilesCollapsed ? ChevronsUpDown : ChevronsDownUp}
+            />
           </SharedTooltipTrigger>
         ) : null}
         {testFileCount > 0 ? (

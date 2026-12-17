@@ -590,11 +590,6 @@ export function ProviderEnvironmentSection(props: {
                       aria-pressed={variable.sensitive}
                       aria-label={gt`Mark environment variable ${{ name: variable.name || index + 1 }} as sensitive`}
                     >
-                      {variable.sensitive ? (
-                        <LockIcon className="size-3" />
-                      ) : (
-                        <LockOpenIcon className="size-3" />
-                      )}
                       <MorphIcon className="size-3" icon={variable.sensitive ? Lock : LockOpen} />
                     </Button>
                   }

@@ -1427,7 +1427,7 @@ describe("ChatMarkdown Windows file links", () => {
         <ChatMarkdown
           cwd="C:/Users/shawn/project"
           environmentId={environmentId}
-          text="[unsafe](javascript:alert(1)) and [unknown](d:alert(1)) and [handler](vscode://file/x)"
+          text="[unsafe](javascript:alert(1)) and [unknown](d:alert(1)) and [handler](vscode://ms-vscode.remote-server/command?x)"
           lineBreaks={!parseRawHtml}
           parseRawHtml={parseRawHtml}
         />,

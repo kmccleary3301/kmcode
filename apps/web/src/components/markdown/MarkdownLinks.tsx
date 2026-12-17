@@ -85,9 +85,7 @@ function parseChatThreadLinkHref(href: string, environmentId: EnvironmentId | nu
   const appOrigins = [
     ...(typeof window === "undefined" ? [] : [window.location.origin]),
     configuredHostedAppUrl(),
-    ...(environmentId === null
-      ? []
-      : [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""]),
+    ...(environmentId === null ? [] : [readPreparedConnection(environmentId)?.httpBaseUrl ?? ""]),
   ];
   return parseThreadLinkHref(href, appOrigins);
 }

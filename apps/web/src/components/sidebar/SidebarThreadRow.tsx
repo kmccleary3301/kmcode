@@ -96,9 +96,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
-import {
-  AlarmClockFilledIcon,
-} from "../Icons";
+import { AlarmClockFilledIcon } from "../Icons";
 import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,

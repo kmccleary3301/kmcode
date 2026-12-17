@@ -113,7 +113,7 @@ const DEVELOPMENT_RETRYABLE_LOAD_ERROR_CODES = new Set([-2, -7, -9, -102, -105, 
 const APPEARANCE_STARTUP_TIMEOUT_MS = 30_000;
 const APPEARANCE_RECOVERY_DOCUMENT_TIMEOUT_MS = 2_000;
 const APPEARANCE_RECOVERY_DOCUMENT_URL = `data:text/html;charset=utf-8,${encodeURIComponent(
-  "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'\"><title>KM Code recovery</title><style>html{color-scheme:light dark;background:Canvas;color:CanvasText;font:16px system-ui}body{min-height:100vh;margin:0;display:grid;place-items:center}main{max-width:32rem;padding:2rem}</style></head><body><main role=\"alert\"><h1>KM Code could not start</h1><p>Close and reopen the app to try again. Use appearance safe mode if the problem continues.</p></main></body></html>",
+  '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'"><title>KM Code recovery</title><style>html{color-scheme:light dark;background:Canvas;color:CanvasText;font:16px system-ui}body{min-height:100vh;margin:0;display:grid;place-items:center}main{max-width:32rem;padding:2rem}</style></head><body><main role="alert"><h1>KM Code could not start</h1><p>Close and reopen the app to try again. Use appearance safe mode if the problem continues.</p></main></body></html>',
 )}`;
 
 type WindowTitleBarOptions = Pick<

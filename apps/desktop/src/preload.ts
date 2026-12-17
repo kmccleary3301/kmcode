@@ -119,8 +119,7 @@ function revealBuiltinAppearance(): void {
   document.querySelector<HTMLStyleElement>("style[data-t3-appearance-atomic]")?.remove();
   if ("adoptedStyleSheets" in document) {
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(
-      (sheet) =>
-        !("__t3AppearanceManaged" in sheet) || sheet.__t3AppearanceManaged !== true,
+      (sheet) => !("__t3AppearanceManaged" in sheet) || sheet.__t3AppearanceManaged !== true,
     );
   }
   for (const name of Array.from({ length: root.style.length }, (_, index) =>
@@ -169,7 +168,6 @@ function handleAppearanceStartupMessage(event: MessageEvent): void {
 window.addEventListener("message", handleAppearanceStartupMessage);
 window.addEventListener("unhandledrejection", reportAppearanceStartupFailure);
 window.addEventListener("error", handleAppearanceStartupError);
-
 
 if (clientPlatform === "darwin") {
   // Native buttons ignore Chromium zoom; reserve native points even after reload.

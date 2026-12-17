@@ -1,4 +1,9 @@
-import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
+import type {
+  ModelSelection,
+  ProviderInstanceId,
+  ProviderInteractionMode,
+  RuntimeMode,
+} from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
@@ -24,6 +29,10 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   size?: "sm" | "xs";
   hidden?: boolean;
+  showRuntimeModeControl?: boolean;
+  showInteractionModeToggle?: boolean;
+  interactionMode?: ProviderInteractionMode;
+  onToggleInteractionMode?: () => void;
   /** How the permissions chip shows: hidden while the thread matches the user's default. */
   accessDisplay?: "label" | "icon" | "hidden";
   /** Draw the icon in the label color, not muted (the mode differs from the user's default). */
@@ -34,6 +43,7 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const messages = useMessages();
   const size = props.size ?? "sm";
   const accessDisplay = props.accessDisplay ?? "label";
+  const showRuntimeModeControl = props.showRuntimeModeControl ?? true;
   const composerFloatingLayerProps = useComposerMenuProps();
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const permissionsChipRef = useRef<HTMLButtonElement>(null);
@@ -93,7 +103,33 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
     </Menu>
   );
 
-  return accessDisplay === "hidden" ? null : permissionsChip;
+  return (
+    <>
+      {showRuntimeModeControl && accessDisplay !== "hidden" ? permissionsChip : null}
+      {props.showInteractionModeToggle &&
+      props.interactionMode !== undefined &&
+      props.onToggleInteractionMode ? (
+        <ComposerControl
+          size={size}
+          aria-pressed={props.interactionMode === "plan"}
+          aria-label={
+            props.interactionMode === "plan" ? gt`Switch to Build mode` : gt`Switch to Plan mode`
+          }
+          title={
+            props.interactionMode === "plan" ? gt`Switch to Build mode` : gt`Switch to Plan mode`
+          }
+          data-t3-part="mode-control"
+          hidden={props.hidden}
+          className="shrink-0 whitespace-nowrap"
+          onClick={props.onToggleInteractionMode}
+        >
+          <span data-composer-control-label>
+            {props.interactionMode === "plan" ? gt`Plan` : gt`Build`}
+          </span>
+        </ComposerControl>
+      ) : null}
+    </>
+  );
 });
 
 /**

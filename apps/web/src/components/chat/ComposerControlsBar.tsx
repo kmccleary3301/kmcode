@@ -16,6 +16,7 @@ import {
   type ModelSelection,
   type ProviderDriverKind,
   type ProviderInstanceId,
+  type ProviderInteractionMode,
   type RuntimeMode,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -60,6 +61,9 @@ export function ComposerControlsBar(props: {
   compatibleRuntimeMode: RuntimeMode;
   defaultRuntimeMode: RuntimeMode | undefined;
   compatibleRuntimeModeOptions: ReadonlyArray<RuntimeModeOption>;
+  interactionMode: ProviderInteractionMode;
+  showInteractionModeToggle: boolean;
+  onToggleInteractionMode: () => void;
   handleRuntimeModeChange: (mode: RuntimeMode) => void;
   composerControlsCollapsed: boolean;
   composerControlsHidden: boolean;
@@ -105,6 +109,9 @@ export function ComposerControlsBar(props: {
     compatibleRuntimeMode,
     defaultRuntimeMode,
     compatibleRuntimeModeOptions,
+    interactionMode,
+    showInteractionModeToggle,
+    onToggleInteractionMode,
     handleRuntimeModeChange,
     composerControlsCollapsed,
     composerControlsHidden,
@@ -137,16 +144,20 @@ export function ComposerControlsBar(props: {
   const accessMatchesDefault = compatibleRuntimeMode === defaultRuntimeMode;
   const {
     accessDisplay,
-    showModeBlock,
-    hiddenBlockCount: restingHiddenBlockCount,
-    hiddenBlockIds: hiddenRestingBlockIds,
-    overflowShowsPermissions,
+    showModeBlock: showRuntimeModeBlock,
+    hiddenBlockCount: ownershipHiddenBlockCount,
+    hiddenBlockIds: ownershipHiddenBlockIds,
     pickerOwnsModeShortcut,
   } = resolveComposerControlsOwnership({
     matchesDefault: accessMatchesDefault || props.permissionsShownInStrip,
     collapsed: composerControlsCollapsed,
     measuredHiddenBlockCount,
   });
+  const showModeBlock = showRuntimeModeBlock || showInteractionModeToggle;
+  const modeBlockHidden = showModeBlock && measuredHiddenBlockCount > 0;
+  const restingHiddenBlockCount = modeBlockHidden ? 1 : ownershipHiddenBlockCount;
+  const hiddenRestingBlockIds = modeBlockHidden ? ["mode"] : ownershipHiddenBlockIds;
+  const overflowShowsPermissions = modeBlockHidden && showRuntimeModeBlock;
   const controlSize = composerControlsCollapsed ? "xs" : "sm";
   const gt = useGT();
   const m = useMessages();
@@ -177,6 +188,10 @@ export function ComposerControlsBar(props: {
               runtimeModeOptions={compatibleRuntimeModeOptions}
               size={controlSize}
               hidden={composerControlsHidden || restingHiddenBlockCount > 0}
+              showRuntimeModeControl={showRuntimeModeBlock}
+              showInteractionModeToggle={showInteractionModeToggle}
+              interactionMode={interactionMode}
+              onToggleInteractionMode={onToggleInteractionMode}
               accessDisplay={accessDisplay}
               emphasized={!accessMatchesDefault}
               onRuntimeModeChange={handleRuntimeModeChange}
@@ -303,12 +318,15 @@ export function ComposerControlsBar(props: {
           )}
         >
           <CompactComposerControlsMenu
+            interactionMode={interactionMode}
             runtimeMode={compatibleRuntimeMode}
             runtimeModeOptions={compatibleRuntimeModeOptions}
+            showInteractionModeToggle={showInteractionModeToggle}
             size={controlSize}
             hidden={composerControlsHidden || hiddenRestingBlockIds.length === 0}
             // Permissions join the overflow only when their normal home is in it.
             showPermissions={overflowShowsPermissions}
+            onToggleInteractionMode={onToggleInteractionMode}
             onRuntimeModeChange={handleRuntimeModeChange}
           />
         </div>

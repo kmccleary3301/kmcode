@@ -1,4 +1,6 @@
-import { msg, part as gtPart, plural, T, useGT } from "gt-react";
+import { msg, part as gtPart, plural, T, useGT, useMessages } from "gt-react";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 import { useId, type ReactNode } from "react";
 import {
@@ -13,12 +15,31 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useCopyToClipboard, type ClipboardTarget } from "~/hooks/useCopyToClipboard";
 import { formatShortTimestamp } from "../../timestampFormat";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
-import { useSmoothHeight } from "~/lib/motion";
+import { ActivityDisclosurePanel } from "./ActivityDisclosure";
 
-type NativeNoticeItem = Extract<OrchestrationV2TurnItem, { type: "system_notice" }>;
-type NativeNoticeLevel = NonNullable<NativeNoticeItem["level"]>;
+type NativeNoticeItem = Extract<
+  OrchestrationV2TurnItem,
+  { type: "system_notice" | "notification" }
+>;
 
-const NATIVE_NOTICE_PREVIEW_LENGTH = 600;
+// Older native notices carry structured metadata which is absent on v2 notifications.
+const hasIrc = Schema.is(
+  Schema.Struct({ irc: Schema.Struct({ from: Schema.String, to: Schema.String }) }),
+);
+const hasJob = Schema.is(
+  Schema.Struct({
+    jobCompletion: Schema.Struct({
+      jobId: Schema.String,
+      type: Schema.optional(Schema.String),
+      status: Schema.optional(Schema.String),
+      agentId: Schema.optional(Schema.String),
+      label: Schema.optional(Schema.String),
+      durationMs: Schema.optional(
+        Schema.Number.check(Schema.isFinite(), Schema.isGreaterThanOrEqualTo(0)),
+      ),
+    }),
+  }),
+);
 const NATIVE_NOTICE_CLIPBOARD_TARGET = {
   target: "native message",
   unavailableMessage: msg`Clipboard API is unavailable while copying a native message.`,
@@ -26,15 +47,7 @@ const NATIVE_NOTICE_CLIPBOARD_TARGET = {
 } satisfies ClipboardTarget;
 
 const NOTICE_CONTROL_CLASS_NAME =
-  "inline-flex min-h-7 min-w-7 shrink-0 items-center justify-center gap-1 rounded px-1.5 text-2xs font-medium text-muted-foreground outline-none hover:bg-accent/40 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
-
-function boundedPreview(message: string): string {
-  let end = NATIVE_NOTICE_PREVIEW_LENGTH;
-  const last = message.charCodeAt(end - 1);
-  const next = message.charCodeAt(end);
-  if (last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) end -= 1;
-  return `${message.slice(0, end).trimEnd()}…`;
-}
+  "inline-flex size-6 shrink-0 items-center justify-center rounded hover:bg-accent/40 hover:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring";
 
 export function NativeNotice({
   item,
@@ -43,6 +56,7 @@ export function NativeNotice({
   onExpandedChange,
   repeat,
   action,
+  fullDetail,
 }: {
   readonly item: NativeNoticeItem;
   readonly timestampFormat: TimestampFormat;
@@ -56,22 +70,58 @@ export function NativeNotice({
       }
     | undefined;
   readonly action?: ReactNode;
+  readonly fullDetail?: ReactNode;
 }) {
   const bodyId = `native-notice-${useId()}`;
   const gt = useGT();
-  // Expanding a long notice swaps preview for full text; the height glides between them.
-  const { outerRef: longBodyRef, contentRef: longBodyContentRef } = useSmoothHeight<
-    HTMLDivElement,
-    HTMLParagraphElement
-  >(false);
-  const level: NativeNoticeLevel = item.level ?? "warning";
+  const m = useMessages();
+  const irc = item.type === "system_notice" && hasIrc(item) ? item.irc : undefined;
+  const job =
+    !irc && item.type === "system_notice" && hasJob(item) ? item.jobCompletion : undefined;
+  const command = item.type === "notification" && item.source.kind === "command";
+  const level =
+    item.type === "system_notice"
+      ? (item.level ?? "warning")
+      : item.outcome === "failed"
+        ? "error"
+        : "info";
   const levelLabel = level === "info" ? gt`Info` : level === "warning" ? gt`Warning` : gt`Error`;
-  const hasLongBody = item.message.length > NATIVE_NOTICE_PREVIEW_LENGTH;
-  const itemTitle = item.title?.trim() || null;
-  const accessibilityLabel =
-    itemTitle === null
-      ? gt`${{ level: levelLabel }} native diagnostic`
-      : gt`${{ level: levelLabel }} native diagnostic from ${{ title: itemTitle }}`;
+  const title = item.title?.trim();
+  const message = item.type === "notification" ? item.summary : item.message;
+  const details = item.type === "notification" ? item.detail?.trim() : message;
+  const jobType = job?.type?.trim() || gt`job`;
+  const successful = job?.status?.toLowerCase() === "completed";
+  const expandable = job
+    ? Boolean(job.agentId || job.label || successful)
+    : irc
+      ? message.length > 600
+      : Boolean(details || fullDetail);
+  const accessibilityLabel = irc
+    ? gt`IRC message from ${{ from: irc.from }} to ${{ to: irc.to }}`
+    : job || command
+      ? gt`Background job completed`
+      : item.type === "notification"
+        ? item.summary
+        : title
+          ? gt`${{ level: levelLabel }} native diagnostic from ${{ title }}`
+          : gt`${{ level: levelLabel }} native diagnostic`;
+  const copyText = () => {
+    if (irc)
+      return [gt`From: ${{ from: irc.from }}`, gt`To: ${{ to: irc.to }}`, "", message].join("\n");
+    if (job)
+      return [
+        gt`Background job completed`,
+        gt`Type: ${{ jobType }}`,
+        gt`ID: ${{ id: job.jobId }}`,
+        job.agentId && gt`Agent ID: ${{ id: job.agentId }}`,
+        job.label && gt`Label: ${{ label: job.label }}`,
+        job.status && gt`Status: ${{ status: job.status }}`,
+        job.durationMs !== undefined && gt`Duration: ${{ duration: job.durationMs }}ms`,
+      ]
+        .filter(Boolean)
+        .join("\n");
+    return item.type === "notification" && details ? `${message}\n\n${details}` : message;
+  };
   const timestamp = DateTime.formatIso(item.updatedAt);
   const visibleTimestamp = formatShortTimestamp(timestamp, timestampFormat);
   let repeatTimestampRange: string | null = null;
@@ -97,30 +147,55 @@ export function NativeNotice({
     <article
       role="group"
       aria-label={accessibilityLabel}
-      className={
-        level === "error"
-          ? "min-w-0 max-w-full rounded-md border border-border/40 bg-muted/20 px-3 py-1.5"
-          : "min-w-0 max-w-full px-3 py-1.5"
-      }
+      data-native-notice={irc ? "irc" : job || command ? "job" : item.type}
+      data-v2-item-type={item.type}
+      className="group/notice min-w-0 max-w-full"
     >
-      <header className="flex min-w-0 items-center gap-2 text-xs">
-        {/* Consistent left gutter glyph per Rule 8 */}
-        <span className="w-3.5 shrink-0 flex items-center justify-center" aria-hidden="true">
-          {level === "warning" ? (
-            <TriangleAlertIcon className="size-3 text-muted-foreground" />
+      <header className="flex min-w-0 items-center gap-2">
+        <span
+          className="step-glyph flex size-4 shrink-0 items-center justify-center"
+          aria-hidden="true"
+        >
+          {job || command ? (
+            <CheckIcon className="size-3.5" />
+          ) : level === "warning" ? (
+            <TriangleAlertIcon className="size-3.5" />
           ) : (
-            <CircleAlertIcon className="size-3 text-muted-foreground" />
+            <CircleAlertIcon className="size-3.5" />
           )}
         </span>
-
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
-          <span className="shrink-0 font-medium text-muted-foreground">
-            <T>Diagnostic</T>
-          </span>
-          {itemTitle !== null ? (
-            <span className="min-w-0 wrap-break-word font-medium text-foreground">{itemTitle}</span>
-          ) : null}
-          <span className="text-2xs font-medium text-muted-foreground">{levelLabel}</span>
+        <div className="flex min-w-0 flex-1 items-center gap-2">
+          {job ? (
+            <>
+              <span className="truncate">
+                <T>Background job completed</T>
+              </span>
+              <span data-native-job-type>{jobType}</span>
+              <code data-native-job-id className="truncate">
+                {job.jobId}
+              </code>
+              {!successful && job.status ? <span data-native-job-status>{job.status}</span> : null}
+              {job.durationMs !== undefined && job.durationMs >= 1000 ? (
+                <span>({formatDuration(job.durationMs, m)})</span>
+              ) : null}
+            </>
+          ) : irc ? (
+            <>
+              <span>
+                <T>IRC</T>
+              </span>
+              <span className="truncate">
+                {irc.from} → {irc.to}
+              </span>
+            </>
+          ) : (
+            <>
+              {title && title !== message ? (
+                <span className="max-w-1/3 truncate font-medium">{title}</span>
+              ) : null}
+              <span className="truncate">{message}</span>
+            </>
+          )}
         </div>
         {repeat !== undefined ? (
           <span
@@ -158,49 +233,83 @@ export function NativeNotice({
           </time>
         ) : null}
 
-        <div className="flex shrink-0 items-center gap-0.5 ml-auto">
-          {hasLongBody ? (
+        <div className="flex shrink-0 items-center">
+          {expandable ? (
             <button
               type="button"
-              aria-label={expanded ? gt`Collapse native diagnostic` : gt`Expand native diagnostic`}
+              className={NOTICE_CONTROL_CLASS_NAME}
               aria-expanded={expanded}
               aria-controls={bodyId}
+              aria-label={
+                job || command
+                  ? expanded
+                    ? gt`Hide background job details`
+                    : gt`Show background job details`
+                  : expanded
+                    ? gt`Collapse native diagnostic`
+                    : gt`Expand native diagnostic`
+              }
               onClick={() => onExpandedChange(!expanded)}
-              className={NOTICE_CONTROL_CLASS_NAME}
             >
               <ChevronDownIcon
-                aria-hidden="true"
+                aria-hidden
                 className={`motion-chevron size-3 ${expanded ? "" : "-rotate-90"}`}
               />
-              <span>{expanded ? <T>Collapse</T> : <T>Expand</T>}</span>
             </button>
           ) : null}
           <button
             type="button"
-            aria-label={gt`Copy full native diagnostic`}
-            onClick={() => copyToClipboard(item.message, undefined)}
-            className={NOTICE_CONTROL_CLASS_NAME}
+            className={`${NOTICE_CONTROL_CLASS_NAME} pointer-fine:opacity-0 group-hover/notice:opacity-100 focus-visible:opacity-100`}
+            aria-label={
+              irc
+                ? gt`Copy IRC message`
+                : job || command
+                  ? gt`Copy background job details`
+                  : gt`Copy full native diagnostic`
+            }
+            onClick={() => copyToClipboard(copyText(), undefined)}
           >
             {isCopied ? (
-              <CheckIcon aria-hidden="true" className="size-3 text-muted-foreground" />
+              <CheckIcon aria-hidden className="size-3" />
             ) : (
-              <CopyIcon aria-hidden="true" className="size-3" />
+              <CopyIcon aria-hidden className="size-3" />
             )}
-            <span>{isCopied ? <T>Copied</T> : <T>Copy</T>}</span>
           </button>
         </div>
       </header>
-
-      {hasLongBody ? (
-        <div id={bodyId} ref={longBodyRef} className="mt-1 overflow-hidden text-xs">
-          <p ref={longBodyContentRef} className="whitespace-pre-wrap text-muted-foreground">
-            {expanded ? item.message : boundedPreview(item.message)}
-          </p>
-        </div>
-      ) : (
-        <p className="mt-1 whitespace-pre-wrap text-xs text-muted-foreground">{item.message}</p>
-      )}
-      {action !== undefined ? <div className="mt-1 flex justify-end">{action}</div> : null}
+      {irc && !expanded ? (
+        <p className={`ms-6 whitespace-pre-wrap wrap-anywhere ${expandable ? "line-clamp-4" : ""}`}>
+          {message}
+        </p>
+      ) : null}
+      {expandable ? (
+        <ActivityDisclosurePanel open={expanded} id={bodyId}>
+          <div className="ms-6 whitespace-pre-wrap wrap-anywhere select-text">
+            {job ? (
+              <>
+                {job.agentId ? (
+                  <div data-native-job-agent-id>
+                    <T>Agent ID:</T> <code>{job.agentId}</code>
+                  </div>
+                ) : null}
+                {job.label ? (
+                  <div data-native-job-label>
+                    <T>Label:</T> {job.label}
+                  </div>
+                ) : null}
+                {successful ? (
+                  <div data-native-job-terminal-status>
+                    <T>Result status:</T> {job.status}
+                  </div>
+                ) : null}
+              </>
+            ) : (
+              (fullDetail ?? details)
+            )}
+          </div>
+        </ActivityDisclosurePanel>
+      ) : null}
+      {action !== undefined ? <div className="ms-6 flex">{action}</div> : null}
     </article>
   );
 }

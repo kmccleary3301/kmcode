@@ -18,7 +18,7 @@ describe("long active tool groups", () => {
           runId,
           label: `Tool ${index}`,
           tone: index % 2 === 0 ? ("thinking" as const) : ("tool" as const),
-          itemType: index % 2 === 0 ? ("reasoning" as const) : ("command_execution" as const),
+          itemType: index % 2 === 0 ? ("reasoning" as const) : ("file_change" as const),
           ...(index % 2 === 0 ? { detail: `Thought ${index}` } : {}),
           toolLifecycleStatus: index === 999 ? ("inProgress" as const) : ("completed" as const),
         },

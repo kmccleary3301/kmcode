@@ -1,0 +1,320 @@
+import { use, useId, useState, type ReactNode } from "react";
+import { ShimmerLayers } from "../ui/shimmer";
+import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { useGT, T, part, plural } from "gt-react";
+import { BotIcon, CheckIcon, ChevronDownIcon, CircleDashedIcon, CircleXIcon } from "lucide-react";
+import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
+import {
+  formatSubagentDisplayTitle,
+  subagentCardDetail,
+} from "@t3tools/client-runtime/state/subagent-display";
+import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
+import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
+import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
+import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
+import { cn } from "~/lib/utils";
+import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+import { Tooltip, TooltipTrigger } from "../ui/tooltip";
+import { AsciiLoader } from "../ui/ascii-loader";
+import { TerminalSpinner } from "../ui/terminal-spinner";
+import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
+import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
+import { RollingText } from "./RollingText";
+import { SubagentTranscript } from "./SubagentActivityDetails";
+import { TimelineRowCtx } from "./timelineRowContext";
+import { TranscriptStyleCtx } from "./transcriptStyle";
+import { useHeldSubagentActivity } from "./useHeldSubagentActivity";
+
+type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
+
+export function SubagentTaskTracker({
+  members,
+  children,
+}: {
+  readonly members: readonly Task[];
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
+  const id = useId();
+  const first = members[0];
+  let running = 0;
+  let done = 0;
+  let failed = 0;
+  for (const member of members) {
+    if (isActiveSubagentStatus(member.status)) running++;
+    else if (member.status === "completed") done++;
+    else if (member.status === "failed") failed++;
+  }
+  const disclosure = useActivityDisclosure({
+    cache: ctx.workGroupViewState.expandedEntries,
+    disclosureKey: `subagent-group:${first?.id}`,
+    defaultOpen:
+      running > 0 || members.some((member) => ctx.autoExpandedSubagentItemIds?.has(member.id)),
+  });
+  if (!first) return null;
+  if (terminal)
+    return (
+      <section data-subagent-task-tracker data-terminal-subagent-tracker="true">
+        <div>{gt`${plural({ count: members.length }, { one: part`${{ count: members.length }} agent`, other: part`${{ count: members.length }} agents` })} · ${{ running }} running · ${{ done }} done · ${{ failed }} failed`}</div>
+        {children}
+      </section>
+    );
+  const names = members
+    .map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`))
+    .join(", ");
+  return (
+    <section data-subagent-task-tracker>
+      <button
+        type="button"
+        className="minimal-agents-header"
+        aria-expanded={disclosure.open}
+        aria-controls={id}
+        onClick={disclosure.toggle}
+      >
+        <span className="step-glyph minimal-agents-glyph" aria-hidden>
+          {running ? <AsciiLoader /> : <BotIcon className="size-3.5" />}
+        </span>
+        <span className="minimal-agents-label">
+          <RollingText data-rolling-text text={running ? gt`Delegating to` : gt`Delegated to`} />
+          <ProviderInstanceIcon
+            driverKind={first.driver}
+            displayName={first.driver}
+            iconClassName="size-3.5"
+          />
+          <span className="minimal-agents-names">{names}</span>
+        </span>
+        <ChevronDownIcon
+          aria-hidden
+          className={cn("motion-chevron size-3 shrink-0", !disclosure.open && "-rotate-90")}
+        />
+      </button>
+      <ActivityDisclosurePanel id={id} open={disclosure.open} instant={disclosure.instant}>
+        <div className="minimal-agents-card">{children}</div>
+      </ActivityDisclosurePanel>
+    </section>
+  );
+}
+
+export function SubagentTaskRow(props: {
+  readonly parentRef: ScopedThreadRef;
+  readonly itemId: Task["id"];
+  readonly subagentId: Task["subagentId"];
+  readonly status: Task["status"];
+  readonly statusLabel: string;
+  readonly title: string;
+  readonly prompt: string;
+  readonly progress: string | undefined;
+  readonly result: string | undefined;
+  readonly liveContent: Task["liveContent"] | null;
+  readonly autoOpen: boolean | null;
+  readonly provider: ReactNode;
+  readonly elapsed: ReactNode;
+  readonly attention: string | null;
+  readonly model: string | null;
+  readonly tooltip: ReactNode;
+  readonly open: ((intent: SideThreadOpenIntent) => void) | null;
+  readonly panel: boolean;
+}) {
+  const gt = useGT();
+  const ctx = use(TimelineRowCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
+  const trigger = useSideThreadTrigger();
+  const active = isActiveSubagentStatus(props.status);
+  const [previous, setPrevious] = useState({ id: props.itemId, active, leaving: false });
+  if (previous.id !== props.itemId || previous.active !== active) {
+    setPrevious({
+      id: props.itemId,
+      active,
+      leaving: previous.id === props.itemId && previous.active && !terminal,
+    });
+  }
+  const failed = props.status === "failed";
+  const completed = props.status === "completed";
+  const detailsId = useId();
+  const disclosure = useActivityDisclosure({
+    cache: ctx?.workGroupViewState.expandedEntries,
+    disclosureKey: `subagent-details:${props.itemId}`,
+    defaultOpen: terminal ? active : (props.autoOpen ?? active),
+  });
+  const { liveContent, rateLimited } = useSubagentLiveContent(active ? props.parentRef : null, {
+    active,
+    subagentId: props.subagentId,
+    turnItemId: props.itemId,
+    persisted: props.liveContent,
+  });
+  const held = useHeldSubagentActivity({
+    status: props.status,
+    liveContent,
+    progress: props.progress,
+    task: props.prompt,
+  });
+  const activity =
+    props.attention ??
+    (active ? held : subagentCardDetail(props.result || props.progress) || props.statusLabel);
+  const toggleLabel = disclosure.open
+    ? gt`Hide details for ${{ title: props.title }}`
+    : gt`Show details for ${{ title: props.title }}`;
+  const link = props.open ? trigger(props.open, { panel: props.panel }) : null;
+  return (
+    <article
+      data-subagent-id={props.subagentId}
+      data-v2-item-type="subagent"
+      data-settled={active ? undefined : ""}
+      data-failed={failed ? "" : undefined}
+      data-terminal-subagent-row={terminal || undefined}
+      className="minimal-agent-row"
+    >
+      <div className="minimal-agent-line flex min-w-0 items-center gap-2">
+        <Tooltip>
+          <TooltipTrigger
+            delay={200}
+            render={
+              <button
+                type="button"
+                className="minimal-agent-main flex min-w-0 flex-1 items-center gap-2 text-start"
+                data-subagent-open-thread={link ? "" : undefined}
+                aria-label={link ? gt`Open ${{ title: props.title }}` : toggleLabel}
+                aria-description={props.statusLabel}
+                {...(link ?? {
+                  onClick: disclosure.toggle,
+                  "aria-expanded": disclosure.open,
+                  "aria-controls": detailsId,
+                })}
+              />
+            }
+          >
+            <span
+              className={cn(
+                "minimal-agent-glyph",
+                previous.leaving && "minimal-agent-glyph-in",
+                terminal &&
+                  (failed
+                    ? "terminal-subagent-failed"
+                    : completed
+                      ? "terminal-subagent-success"
+                      : "terminal-subagent-muted"),
+              )}
+              aria-hidden
+            >
+              {terminal ? (
+                active ? (
+                  <TerminalSpinner />
+                ) : completed ? (
+                  "✔"
+                ) : failed ? (
+                  "✘"
+                ) : (
+                  "○"
+                )
+              ) : active ? (
+                <AsciiLoader />
+              ) : completed ? (
+                <CheckIcon />
+              ) : failed || props.status === "cancelled" || props.status === "interrupted" ? (
+                <CircleXIcon />
+              ) : (
+                <CircleDashedIcon />
+              )}
+            </span>
+            {!terminal && props.provider ? (
+              <span className="minimal-agent-provider" aria-hidden>
+                {props.provider}
+              </span>
+            ) : null}
+            <span
+              ref={active && !terminal ? observeVisibleAnimation : undefined}
+              className={cn(
+                "minimal-agent-text flex min-w-0 items-baseline gap-2",
+                previous.leaving && "minimal-agent-roll-in",
+                active && !terminal && "cursor-subagent-shimmer",
+              )}
+            >
+              <ShimmerLayers active={active && !terminal}>
+                <span className="flex min-w-0 items-baseline gap-1.5">
+                  <span className="minimal-agent-title truncate">{props.title}</span>
+                  <span
+                    className={cn(
+                      "minimal-agent-activity truncate text-muted-foreground",
+                      failed && "minimal-agent-activity-failed",
+                      props.attention && "text-warning",
+                    )}
+                  >
+                    {active && !terminal ? <RollingText text={activity} /> : activity}
+                  </span>
+                </span>
+              </ShimmerLayers>
+            </span>
+            {previous.leaving ? (
+              <span className="minimal-agent-leaving" aria-hidden>
+                <span className="minimal-agent-glyph">
+                  <AsciiLoader />
+                </span>
+                {props.provider ? (
+                  <span className="minimal-agent-provider">{props.provider}</span>
+                ) : null}
+                <span
+                  className="minimal-agent-text"
+                  onAnimationEnd={(event) => {
+                    if (event.animationName === "minimal-line-out")
+                      setPrevious({ id: props.itemId, active, leaving: false });
+                  }}
+                >
+                  <span className="minimal-agent-title">{props.title}</span>
+                  <span className="minimal-agent-activity">{held}</span>
+                </span>
+              </span>
+            ) : null}
+          </TooltipTrigger>
+          <ThreadHoverCardPopup>{props.tooltip}</ThreadHoverCardPopup>
+        </Tooltip>
+        <span className="minimal-agent-elapsed">{props.elapsed}</span>
+        <button
+          type="button"
+          className="minimal-agent-details-toggle"
+          data-subagent-details-toggle
+          data-subagent-activity-toggle
+          aria-label={toggleLabel}
+          aria-expanded={disclosure.open}
+          aria-controls={detailsId}
+          onClick={disclosure.toggle}
+        >
+          <ChevronDownIcon aria-hidden className="size-3.5" />
+        </button>
+      </div>
+      <ActivityDisclosurePanel
+        id={detailsId}
+        open={disclosure.open}
+        instant={disclosure.instant}
+        className={cn(
+          "minimal-agent-details",
+          props.provider && "minimal-agent-details-has-provider",
+        )}
+        data-subagent-activity-details
+      >
+        <div className="minimal-agent-details-content min-w-0">
+          <SubagentTranscript
+            active={active}
+            terminal={terminal}
+            failed={failed}
+            prompt={props.prompt}
+            progress={props.progress}
+            liveContent={liveContent}
+            result={props.result}
+          />
+          {rateLimited && active ? <LiveViewPausedNote /> : null}
+          <div className="minimal-agent-details-footer flex gap-2 text-muted-foreground">
+            <span>{props.statusLabel}</span>
+            {props.model ? <span className="truncate">{props.model}</span> : null}
+            {link ? (
+              <button type="button" className="minimal-agent-details-thread-link" {...link}>
+                <T>Open thread</T>
+              </button>
+            ) : null}
+          </div>
+        </div>
+      </ActivityDisclosurePanel>
+    </article>
+  );
+}

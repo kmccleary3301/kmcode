@@ -25,6 +25,8 @@ import { MarkdownFindContext } from "./markdownFindContext";
 import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock, WorkLogRow } from "./WorkLog";
 import { TranscriptStyleCtx } from "./transcriptStyle";
+import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import { deriveTimelineActivity } from "./TimelineWorkGroupRows.logic";
 import {
   deriveTimelineActivityDecisions,
   EXCERPT_FOLD_DELAY_MS,
@@ -868,11 +870,26 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const pendingApprovalRequestIds = new Set(
     pendingApprovals.filter(isVisiblePendingApproval).map((approval) => approval.requestId),
   );
+  const shell = useQuietThreadShell(citationThreadRef);
+  const activityThread = useQuietThreadProjection(
+    latestRun && latestRun.completedAt === null ? citationThreadRef : null,
+  );
+  const activity = deriveTimelineActivity({
+    latestRun,
+    isWorking,
+    runlessWorkActive,
+    awaitingUser: awaitingUser !== null || pendingApprovalRequestIds.size > 0,
+    shell,
+    projection: activityThread?.projection,
+  });
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
     pendingApprovalRequestIds,
     latestRun,
     runningRunId,
+    layout: transcriptStyle === "terminal" ? "flat" : "grouped",
+    activityStatus: activity?.status,
+    workCompletedAt: activity?.workCompletedAt,
     expandedRunIds: visibleExpandedRunIds,
     subagentRequests,
     expandedAttemptIds: visibleExpandedAttemptIds,
@@ -1650,8 +1667,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     markdownCwd,
     resolvedTheme,
     autoExpandedEntryIds: activityDecisions.autoExpandedEntryIds,
-    autoExpandedSubagentItemIds:
-      autoOpen === "live-excerpts" ? activityDecisions.autoExpandedSubagentItemIds : null,
+    autoExpandedSubagentItemIds: activityDecisions.autoExpandedSubagentItemIds,
     workspaceRoot,
     windowsHost,
     skills,
@@ -2011,7 +2027,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
             <div className="chat-content-lane overflow-x-clip" data-timeline-root="true">
               <WorkLogBlock>
                 {unmatchedPendingApprovals.map((approval) => (
-                  <TimelinePendingApprovalRow key={approval.requestId} approval={approval} />
+                  <div key={approval.requestId} data-t3-part="timeline-approval">
+                    <TimelinePendingApprovalRow approval={approval} />
+                  </div>
                 ))}
               </WorkLogBlock>
             </div>
@@ -2331,28 +2349,7 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
   return (
     <div
       className={cn(
-        isWorkLogRow || isWorkLogEvent
-          ? undefined
-          : row.kind === "turn-fold" ||
-              row.kind === "background-runs-fold" ||
-              row.kind === "working"
-            ? "pb-1.5"
-            : row.kind === "message" && row.groupedWithNext
-              ? "pb-1"
-              : (row.kind === "message" &&
-                    row.message.role === "assistant" &&
-                    !row.showAssistantMeta) ||
-                  row.kind === "worktree-setup" ||
-                  row.kind === "context-compaction" ||
-                  row.kind === "event" ||
-                  row.kind === "attempt-fold" ||
-                  row.kind === "html-render" ||
-                  row.kind === "sent-message" ||
-                  row.kind === "mcp-app" ||
-                  row.kind === "aperture-embed" ||
-                  row.kind === "viewed-images"
-                ? "pb-2"
-                : "pb-4",
+        "km-transcript-row",
         (row.kind === "message" && row.message.role === "assistant") ||
           row.kind === "assistant-meta"
           ? "group/assistant"
@@ -2360,11 +2357,36 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
       )}
       data-timeline-row-id={row.id}
       data-timeline-row-kind={row.kind}
+      data-t3-part="timeline-message"
+      data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
+      data-work-log={
+        isWorkLogRow || isWorkLogEvent ? (row.continuesWorkLog ? "continues" : "end") : undefined
+      }
       data-message-id={
         row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
       }
       data-message-role={row.kind === "message" ? row.message.role : undefined}
-      data-row-gap={row.kind === "message" && row.groupedWithNext ? "tight" : undefined}
+      data-row-gap={
+        row.kind === "turn-fold" ||
+        row.kind === "background-runs-fold" ||
+        row.kind === "working" ||
+        (row.kind === "message" && row.groupedWithNext)
+          ? "tight"
+          : (row.kind === "message" &&
+                row.message.role === "assistant" &&
+                !row.showAssistantMeta) ||
+              (row.kind === "event" && !isWorkLogEvent) ||
+              row.kind === "worktree-setup" ||
+              row.kind === "context-compaction" ||
+              row.kind === "attempt-fold" ||
+              row.kind === "html-render" ||
+              row.kind === "sent-message" ||
+              row.kind === "mcp-app" ||
+              row.kind === "aperture-embed" ||
+              row.kind === "viewed-images"
+            ? "close"
+            : undefined
+      }
       data-open-group-header={isExpandedToolGroupHeader ? "true" : undefined}
       data-subagent-group={
         row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
@@ -2582,7 +2604,10 @@ function TurnFoldTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "turn-
   );
 
   return (
-    <div className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1">
+    <div
+      data-t3-part="timeline-checkpoint"
+      className="group/timeline-row border-b border-border/60 pb-2 pe-0.5 pt-1"
+    >
       <div className="relative flex items-center gap-1">
         <WorkDisclosure
           expanded={row.expanded}

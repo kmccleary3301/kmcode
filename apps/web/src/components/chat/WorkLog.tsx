@@ -25,13 +25,7 @@ export function WorkLogBlock({
     <div
       data-work-log-block={layout}
       data-work-log-continues={continues ? "true" : undefined}
-      className={
-        continues || layout === "group-header"
-          ? "pb-0"
-          : layout === "group-content"
-            ? "pb-1"
-            : "pb-2"
-      }
+      className={continues || layout === "group-header" ? "pb-0" : "pb-1"}
     >
       {children}
     </div>
@@ -41,7 +35,7 @@ export function WorkLogBlock({
 export function WorkLogList({ children }: { children: ReactNode }) {
   return (
     <GroupedRows value>
-      <div data-work-log-list="" className="flex min-w-0 flex-col ps-4">
+      <div data-work-log-list="" className="flex min-w-0 flex-col">
         {children}
       </div>
     </GroupedRows>
@@ -66,28 +60,22 @@ function WorkLogLine({ icon, label, trailing, wrapLabel, ...lineProps }: RowCont
       {...lineProps}
       data-work-log-line=""
       className={cn(
-        "flex min-h-6 min-w-0 gap-1.5 text-sm leading-relaxed select-none [&_*]:select-none",
-        wrapLabel ? "items-start" : "items-center",
+        "flex min-h-6 min-w-0 items-start gap-2 text-sm leading-6 select-none [&_*]:select-none",
         lineProps.role === "button" && focusRingClassName,
       )}
     >
-      <div className="flex min-w-0 flex-1 items-baseline gap-1.5">
-        {icon ? (
-          <span className="relative w-6 shrink-0 leading-0">
-            <span className="inline-block size-6 overflow-hidden align-[calc(0.5cap_-_0.75rem)]">
-              <span className="flex size-full items-center justify-center">{icon}</span>
-            </span>
-          </span>
-        ) : null}
-        <div
-          className={cn(
-            "min-w-0 flex-1 text-secondary-label",
-            // A wrapped label with no spaces still has to break, or the lane clips it unmarked.
-            wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
-          )}
-        >
-          {label}
-        </div>
+      {icon ? (
+        <span className="step-glyph relative flex h-6 w-4 shrink-0 items-center justify-center">
+          {icon}
+        </span>
+      ) : null}
+      <div
+        className={cn(
+          "min-w-0 flex-1 text-secondary-label",
+          wrapLabel ? "wrap-anywhere" : "truncate [&_*]:whitespace-nowrap",
+        )}
+      >
+        {label}
       </div>
       {trailing}
     </div>

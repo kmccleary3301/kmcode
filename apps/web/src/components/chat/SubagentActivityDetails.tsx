@@ -5,10 +5,8 @@ import { useId, useState } from "react";
 import ChatMarkdown from "../ChatMarkdown";
 import { WorkLogDetails } from "./WorkLog";
 
-export function SubagentActivityDetails(props: {
+type SubagentTranscriptProps = {
   readonly active: boolean;
-  /** The transcript style's auto-open decision; null opens details that are active when first shown. */
-  readonly autoOpen: boolean | null;
   readonly failed: boolean;
   readonly prompt: string;
   readonly progress: string | null | undefined;
@@ -17,19 +15,95 @@ export function SubagentActivityDetails(props: {
     | Extract<OrchestrationV2TurnItem, { type: "subagent" }>["liveContent"]
     | null
     | undefined;
-}) {
+};
+
+export function SubagentTranscript(
+  props: SubagentTranscriptProps & { readonly terminal?: boolean },
+) {
+  const prompt = props.prompt.trim();
+  const progress = props.active ? props.progress?.trim() : null;
+  const live = props.active ? props.liveContent : null;
+  const result = !props.active ? props.result?.trim() : null;
+  return (
+    <>
+      {prompt ? (
+        <section className="subagent-details-task">
+          <p className="sr-only">
+            <T>Task</T>
+          </p>
+          <ChatMarkdown text={prompt} cwd={undefined} parseRawHtml={false} />
+        </section>
+      ) : null}
+      {progress && progress !== live?.text ? (
+        <div
+          className="subagent-details-step"
+          data-terminal-subagent-step={props.terminal || undefined}
+        >
+          <span className="subagent-details-step-glyph" aria-hidden>
+            •
+          </span>
+          <span className="wrap-anywhere">{progress}</span>
+        </div>
+      ) : null}
+      {live?.text ? (
+        <section
+          className="subagent-details-live"
+          data-subagent-live-content={live.kind}
+          data-subagent-live-activity
+        >
+          {live.kind === "tool" ? (
+            <div
+              className="subagent-details-step"
+              data-terminal-subagent-step={props.terminal || undefined}
+              data-native-current-tool
+            >
+              <span className="subagent-details-step-glyph" aria-hidden>
+                ›
+              </span>
+              <code className="font-mono whitespace-pre-wrap wrap-anywhere">{live.text}</code>
+            </div>
+          ) : (
+            <ChatMarkdown
+              text={live.text}
+              cwd={undefined}
+              parseRawHtml={false}
+              isStreaming
+              className={live.kind === "reasoning" ? "italic text-muted-foreground" : ""}
+            />
+          )}
+        </section>
+      ) : null}
+      {result ? (
+        <section data-subagent-result>
+          <p className="sr-only">
+            <T>Result</T>
+          </p>
+          <ChatMarkdown
+            text={result}
+            cwd={undefined}
+            parseRawHtml={false}
+            className={props.failed ? "text-destructive" : "text-muted-foreground"}
+          />
+        </section>
+      ) : null}
+    </>
+  );
+}
+
+export function SubagentActivityDetails(
+  props: SubagentTranscriptProps & { readonly autoOpen: boolean | null },
+) {
   const detailsId = useId();
   const [openedActive] = useState(props.active);
   const [userOpen, setUserOpen] = useState<boolean | null>(null);
   const open = userOpen ?? props.autoOpen ?? openedActive;
-  const prompt = props.prompt.trim();
-  const progress = props.active ? props.progress?.trim() || null : null;
-  const liveContent =
-    props.active && props.liveContent?.kind === "assistant"
-      ? props.liveContent.text.trim() || null
-      : null;
-  const result = props.active ? null : props.result?.trim() || null;
-  if (!prompt && !progress && !liveContent && !result) return null;
+  if (
+    !props.prompt.trim() &&
+    !(props.active
+      ? props.progress?.trim() || props.liveContent?.text.trim()
+      : props.result?.trim())
+  )
+    return null;
 
   return (
     <div className="min-w-0">
@@ -53,45 +127,7 @@ export function SubagentActivityDetails(props: {
       >
         <div data-activity-disclosure-panel>
           <WorkLogDetails kind="text" followLive={props.active}>
-            {prompt ? (
-              <section className="min-w-0">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">
-                  <T>Task</T>
-                </p>
-                <ChatMarkdown text={prompt} cwd={undefined} parseRawHtml={false} />
-              </section>
-            ) : null}
-            {progress ? (
-              <section className="min-w-0">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">
-                  <T>Current activity</T>
-                </p>
-                <p className="whitespace-pre-wrap break-words text-sm text-foreground/80">
-                  {progress}
-                </p>
-              </section>
-            ) : null}
-            {liveContent ? (
-              <section className="min-w-0" data-subagent-live-activity>
-                <p className="mb-1 text-xs font-medium text-muted-foreground">
-                  <T>Live output</T>
-                </p>
-                <ChatMarkdown text={liveContent} cwd={undefined} parseRawHtml={false} isStreaming />
-              </section>
-            ) : null}
-            {result ? (
-              <section className="min-w-0">
-                <p className="mb-1 text-xs font-medium text-muted-foreground">
-                  <T>Result</T>
-                </p>
-                <ChatMarkdown
-                  text={result}
-                  cwd={undefined}
-                  parseRawHtml={false}
-                  className={props.failed ? "text-destructive" : "text-muted-foreground"}
-                />
-              </section>
-            ) : null}
+            <SubagentTranscript {...props} />
           </WorkLogDetails>
         </div>
       </div>

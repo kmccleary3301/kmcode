@@ -37,6 +37,8 @@ import {
   summarizeToolGroup,
   toolGroupAction,
   toolGroupSummaryKind,
+  workEntryCoalesceCategory,
+  type ToolCoalesceCategory,
   contextCompactionTokenCounts,
   workEntriesViewedImages,
   type ToolGroupSummaryKind,
@@ -74,6 +76,7 @@ import {
   type TurnItemId,
 } from "@t3tools/contracts";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/shell";
+import type { TimelineActivityStatus } from "./TimelineWorkGroupRows.logic";
 import type { ThreadHistoryGapSeam } from "@t3tools/client-runtime/state/threads";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
@@ -642,6 +645,8 @@ type MessagesTimelineRowContent =
   | {
       kind: "working";
       agents?: TurnAgents & { groupId: string; expanded: boolean };
+      status?: TimelineActivityStatus;
+      workCompletedAt?: string | null;
       id: string;
       createdAt: string | null;
       /** A running compaction owns the working row, so its divider appears only once it ends. */
@@ -2367,6 +2372,9 @@ export function deriveMessagesTimelineRows(
     heldOpenEntryIds?: ReadonlySet<string>;
     liveChildEntryIds?: ReadonlySet<string>;
     isWorking: boolean;
+    layout?: "flat" | "grouped";
+    activityStatus?: TimelineActivityStatus | undefined;
+    workCompletedAt?: string | null | undefined;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
     activeTurnStartedAt?: string | null;
@@ -2383,6 +2391,10 @@ export function deriveMessagesTimelineRows(
 ): MessagesTimelineRow[] {
   const timelineEntries = timelineRowEntries(input);
   const repeatedNativeNoticeByFirstIndex = new Map<number, RepeatedNativeNoticeRun>();
+  const flat = input.layout === "flat";
+  const hasActivity = input.isWorking || input.activityStatus !== undefined;
+  const executing =
+    input.isWorking && (input.activityStatus === undefined || input.activityStatus === "working");
   for (const run of deriveRepeatedNativeNoticeRuns(timelineEntries)) {
     repeatedNativeNoticeByFirstIndex.set(run.firstIndex, run);
   }
@@ -2415,12 +2427,14 @@ export function deriveMessagesTimelineRows(
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
-  const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
-    timelineEntries,
-    failedRunIds,
-    liveSubagentEntryIds,
-    retainedAssistantReplyIds,
-  );
+  const supersededFoldsByAnchorEntryId = flat
+    ? new Map<string, SupersededAttemptFold>()
+    : deriveSupersededAttemptFolds(
+        timelineEntries,
+        failedRunIds,
+        liveSubagentEntryIds,
+        retainedAssistantReplyIds,
+      );
   const supersededWorkItemIds = new Set(
     [...supersededFoldsByAnchorEntryId.values()].flatMap((fold) => fold.deferredWorkItemIds),
   );
@@ -2435,7 +2449,7 @@ export function deriveMessagesTimelineRows(
     activeVisualResponseRunIds,
   );
   const turnGroups =
-    input.toolCallVisibility === "zen"
+    flat || input.toolCallVisibility === "zen"
       ? null
       : groupTimelineEntriesByTurn(timelineEntries, undefined, separateWakeRunIds);
   const foldsByAnchorEntryId =
@@ -2504,7 +2518,7 @@ export function deriveMessagesTimelineRows(
   const runIdIsActiveResponse = (runId: RunId | null | undefined) =>
     runId == null ? runlessWorkActive : activeVisualResponseRunIds.has(runId);
   const workEntryIsInActiveRun = (entry: WorkLogEntry) =>
-    input.isWorking &&
+    executing &&
     entry.toolLifecycleStatus === "inProgress" &&
     (entry.runId == null ? runlessWorkActive : entry.runId === unsettledRunId);
   const turnDiffSummaryByAssistantMessageId = new Map<MessageId, TurnDiffSummary>();
@@ -2594,9 +2608,10 @@ export function deriveMessagesTimelineRows(
     );
   }
 
-  const activeTurnHeaderIndex = input.isWorking
-    ? lastResponseBoundaryIndex(timelineEntries) + 1
-    : timelineEntries.length;
+  const activeTurnHeaderIndex =
+    hasActivity && input.activityStatus !== "monitoring"
+      ? lastResponseBoundaryIndex(timelineEntries) + 1
+      : timelineEntries.length;
 
   const agentDisclosures = new Map<string, AgentDisclosure>();
   const agentsByRun = new Map<RunId, TurnAgents>();
@@ -2674,11 +2689,13 @@ export function deriveMessagesTimelineRows(
 
   const activeToolEntries: Array<Extract<TimelineEntry, { kind: "work" }>> = [];
   if (
-    input.isWorking &&
+    !flat &&
+    executing &&
     workingAgents?.expanded !== false &&
     (unsettledRunId !== null || runlessWorkActive)
   ) {
     let tailAttemptId: string | null | undefined;
+    let tailCategory: ToolCoalesceCategory | undefined;
     for (let index = timelineEntries.length - 1; index >= activeTurnHeaderIndex; index -= 1) {
       const entry = timelineEntries[index]!;
       if (
@@ -2704,6 +2721,12 @@ export function deriveMessagesTimelineRows(
         tailAttemptId = entry.attempt?.id ?? null;
       } else if ((entry.attempt?.id ?? null) !== tailAttemptId) {
         break;
+      }
+      if (entry.entry.itemType !== "reasoning") {
+        const category = workEntryCoalesceCategory(entry.entry);
+        if (tailCategory !== undefined && (category === "individual" || category !== tailCategory))
+          break;
+        tailCategory = category;
       }
       activeToolEntries.push(entry);
     }
@@ -2843,9 +2866,12 @@ export function deriveMessagesTimelineRows(
       kind: "working",
       id: "working-indicator-row",
       ...(workingAgents ? { agents: workingAgents } : {}),
+      ...(input.activityStatus ? { status: input.activityStatus } : {}),
+      ...(input.workCompletedAt ? { workCompletedAt: input.workCompletedAt } : {}),
       createdAt:
         (compactsOnReturn ? undefined : resumeCompactionEntry?.entry.createdAt) ??
         input.activeTurnStartedAt ??
+        input.latestRun?.startedAt ??
         null,
       ...(activeCompactionRunId !== null ? { compacting: true as const } : {}),
     });
@@ -2887,7 +2913,7 @@ export function deriveMessagesTimelineRows(
       skipNativeNoticeThrough = repeatedNativeNotice.lastIndex;
     }
 
-    if (input.isWorking && index === activeTurnHeaderIndex) {
+    if (hasActivity && index === activeTurnHeaderIndex) {
       appendWorkingRow();
     }
 
@@ -3025,6 +3051,7 @@ export function deriveMessagesTimelineRows(
 
     if (timelineEntry.kind === "work") {
       if (
+        flat ||
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
@@ -3055,6 +3082,10 @@ export function deriveMessagesTimelineRows(
         continue;
       }
       const groupedEntries = [timelineEntry.entry];
+      let category =
+        timelineEntry.entry.itemType === "reasoning"
+          ? null
+          : workEntryCoalesceCategory(timelineEntry.entry);
       let cursor = index + 1;
       if (!standaloneTrailingWorkEntryIds.has(timelineEntry.id)) {
         while (cursor < timelineEntries.length) {
@@ -3084,6 +3115,12 @@ export function deriveMessagesTimelineRows(
             nextEntry.attempt?.id !== timelineEntry.attempt?.id
           ) {
             break;
+          }
+          if (nextEntry.entry.itemType !== "reasoning") {
+            const nextCategory = workEntryCoalesceCategory(nextEntry.entry);
+            if (category !== null && (nextCategory === "individual" || category !== nextCategory))
+              break;
+            category = nextCategory;
           }
           groupedEntries.push(nextEntry.entry);
           cursor += 1;
@@ -3381,7 +3418,7 @@ export function deriveMessagesTimelineRows(
   // A working row carries running background setup as a chip, so the card shows only without one.
   const workingRowCarriesSetup =
     nextRows.some((row) => row.kind === "working") ||
-    (input.isWorking && !workingRowSuppressed && activeTurnHeaderIndex === timelineEntries.length);
+    (hasActivity && !workingRowSuppressed && activeTurnHeaderIndex === timelineEntries.length);
   if (
     input.worktreeSetup &&
     (!setupHandedOff || input.worktreeSetup.phase !== "running" || !workingRowCarriesSetup)
@@ -3438,11 +3475,11 @@ export function deriveMessagesTimelineRows(
     latestTimelineEntry.message.role === "assistant" &&
     latestTimelineEntry.message.streaming;
   const hasWorkingRow = nextRows.some((row) => row.kind === "working");
-  if (input.isWorking && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
+  if (hasActivity && !hasWorkingRow && activeTurnHeaderIndex === timelineEntries.length) {
     appendWorkingRow();
   }
   if (
-    input.isWorking &&
+    executing &&
     input.latestRun?.turnEnded !== true &&
     workingAgents?.expanded !== false &&
     !replyIsStreaming &&
@@ -3488,7 +3525,7 @@ export function deriveMessagesTimelineRows(
     attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
   );
   const backgroundRunFoldState =
-    input.toolCallVisibility === "zen"
+    flat || input.toolCallVisibility === "zen"
       ? null
       : deriveBackgroundRunFolds({
           timelineEntries,
@@ -3876,9 +3913,12 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
   switch (a.kind) {
     case "working":
       return (
-        a.createdAt === (b as typeof a).createdAt &&
-        a.compacting === (b as typeof a).compacting &&
-        shallow(a.agents, (b as typeof a).agents)
+        b.kind === "working" &&
+        a.status === b.status &&
+        a.workCompletedAt === b.workCompletedAt &&
+        a.createdAt === b.createdAt &&
+        a.compacting === b.compacting &&
+        shallow(a.agents, b.agents)
       );
     case "thinking": {
       const bt = b as typeof a;

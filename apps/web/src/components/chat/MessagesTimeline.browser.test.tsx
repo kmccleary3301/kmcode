@@ -290,6 +290,179 @@ function setup({ scheduledTasks = [] as ReadonlyArray<{ id: string; title: strin
 const TASK_ID = ScheduledTaskId.make("task-1");
 const AUTOMATION_PROMPT = "Triage the inbox\n\nLabel every new issue and close duplicates.";
 
+it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
+  "keeps restart notifications compact with recoverable detail in %s",
+  async (transcriptStyle) => {
+    const summary = "KM Code restarted and resumed this turn";
+    const detail = "Continue from the last checkpoint.\nDo not repeat the previous operation.";
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("notification", {
+          runId: null,
+          source: { kind: "system" },
+          summary,
+          detail,
+          outcome: "updated",
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries, { transcriptStyle });
+    const group = screen.getByRole("group", { name: summary });
+    await expect.element(group).toBeVisible();
+    expect(group.element().getBoundingClientRect().height).toBeLessThanOrEqual(32);
+    expect(screen.text()).not.toContain("Continue from the last checkpoint.");
+    await click(screen.button("Expand native diagnostic"));
+    await expect.element(screen.getByText(/Continue from the last checkpoint/)).toBeVisible();
+    await click(screen.button("Collapse native diagnostic"));
+    await expect
+      .element(screen.getByText(/Continue from the last checkpoint/))
+      .not.toBeInTheDocument();
+  },
+);
+
+it("shows native IRC attribution, background job details and a quiet warning", async () => {
+  const notice = (id: string, message: string, extra: Record<string, unknown>) =>
+    work(id, {
+      tone: "info",
+      label: message,
+      itemType: "system_notice",
+      projectedItem: v2Item("system_notice", {
+        id,
+        runId: null,
+        message,
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        ...extra,
+      }),
+    });
+  await using screen = await renderTimeline(
+    [
+      notice("irc", "Ready to review", { irc: { from: "Reviewer", to: "Author" } }),
+      notice("job", "Finished", {
+        jobCompletion: {
+          jobId: "task-17",
+          type: "shell",
+          label: "Build package",
+          status: "completed",
+          durationMs: 3000,
+        },
+      }),
+      notice("warning", "Check permissions", { level: "warning" }),
+    ],
+    { transcriptStyle: "minimal" },
+  );
+  await expect
+    .element(screen.getByRole("group", { name: "IRC message from Reviewer to Author" }))
+    .toBeVisible();
+  expect(screen.text()).toContain("Ready to review");
+  expect(screen.text()).toContain("task-17");
+  expect(screen.text()).not.toContain("Build package");
+  await click(screen.button("Show background job details"));
+  await expect.element(screen.getByText(/Build package/)).toBeVisible();
+  expect(
+    screen
+      .getByRole("group", { name: "Warning native diagnostic" })
+      .element()
+      .getBoundingClientRect().height,
+  ).toBeLessThanOrEqual(32);
+});
+
+it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
+  "renders live task progress and discloses the inline transcript in %s",
+  async (transcriptStyle) => {
+    const task: Entry = {
+      id: "task",
+      kind: "event",
+      createdAt: CREATED_AT,
+      projectedItem: v2Item("subagent", {
+        id: "task",
+        subagentId: "task",
+        title: "Inspect parser",
+        driver: "codex",
+        providerInstanceId: "codex",
+        origin: "app_owned",
+        status: "running",
+        childThreadId: "child",
+        prompt: "Check the parser for overflow",
+        result: null,
+        liveContent: { kind: "tool", text: "read parser.ts" },
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      }),
+    };
+    await using screen = await renderTimeline([task], {
+      transcriptStyle,
+      isWorking: true,
+      runningRunId: RunId.make("run-1"),
+    });
+    await expect.element(screen.getByRole("button", { name: "Open Inspect parser" })).toBeVisible();
+    if (transcriptStyle === "minimal") {
+      expect(screen.text()).not.toContain("Check the parser for overflow");
+      await click(screen.button("Show details for Inspect parser"));
+    }
+    await expect.element(screen.getByText("Check the parser for overflow")).toBeVisible();
+    const code = screen.container.querySelector("[data-subagent-live-content] code");
+    expect(code?.textContent).toBe("read parser.ts");
+    await click(screen.button("Hide details for Inspect parser"));
+    await expect.element(screen.getByText("Check the parser for overflow")).not.toBeInTheDocument();
+  },
+);
+
+it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
+  "presents the running command with %s disclosure and layout",
+  async (transcriptStyle) => {
+    const runId = RunId.make("command-run");
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("command_execution", {
+          id: "running-command",
+          runId,
+          status: "running",
+          input: "echo testing",
+          output: "command output",
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(entries, {
+      isWorking: true,
+      transcriptStyle,
+      runningRunId: runId,
+      activeTurnStartedAt: CREATED_AT,
+    });
+    const card = await vi.waitFor(() => {
+      const node = screen.container.querySelector('[data-t3-part="tool-output"]');
+      if (!node) throw new Error("Missing command output card");
+      return node;
+    });
+    if (transcriptStyle === "terminal") {
+      expect(screen.container.querySelector('[data-timeline-row-kind="work-live"]')).toBeNull();
+      expect(card.querySelector(".tool-header-disclosure")).toBeNull();
+      expect(getComputedStyle(card).fontFamily).toMatch(/mono/i);
+      expect(card.textContent).toContain("echo testing");
+    } else {
+      const toggle = card.querySelector<HTMLButtonElement>(".tool-header-disclosure");
+      expect(toggle?.getAttribute("aria-expanded")).toBe(String(transcriptStyle !== "minimal"));
+      if (toggle && transcriptStyle === "minimal") await click(toggle);
+      await vi.waitFor(() => expect(card.textContent).toContain("command output"));
+    }
+  },
+);
+
+it("renders a terminal waiting indicator without the mascot", async () => {
+  await using screen = await renderTimeline([message("Review")], {
+    isWorking: true,
+    awaitingUser: "input",
+    transcriptStyle: "terminal",
+    activeTurnStartedAt: CREATED_AT,
+  });
+  await expect.element(screen.getByText(/Waiting for input/)).toBeVisible();
+  const status = screen.container.querySelector('[data-t3-part="timeline-status"]');
+  expect(status?.querySelector("img")).toBeNull();
+  expect(status?.querySelector("[data-terminal-spinner]")).toBeTruthy();
+});
+
 it("stamps a preview transcript style on the timeline root", async () => {
   await using screen = await renderTimeline([message("A sample prompt")], {
     transcriptStyle: "terminal",
@@ -362,10 +535,11 @@ describe("MessagesTimeline work rows", () => {
     const props = baseProps();
     const runId = RunId.make("active");
     const entries = [
+      ...Array.from({ length: 12 }, (_, i) => message(`Old prompt ${i}.`, {}, `older-${i}`)),
       message("Run the checks.", {}, "earlier-prompt"),
       message("Previous result.\n\n".repeat(36), { role: "assistant" }, "earlier-reply"),
       message("Start another run.", { runId }, "prompt"),
-      ...Array.from({ length: 12 }, (_, i) =>
+      ...Array.from({ length: 19 }, (_, i) =>
         message(`Checking ${i}.`, { role: "assistant", runId }, `check-${i}`),
       ),
       work("question", {
@@ -376,8 +550,8 @@ describe("MessagesTimeline work rows", () => {
       }),
       message("Still working.", { role: "assistant", runId }, "last"),
     ];
-    const initialInset = 500;
-    const shrunkInset = 275;
+    const initialInset = 540;
+    const shrunkInset = 20;
     const timeline = (inset: number) => (
       <div style={{ height: 748, width: 900, display: "flex", flexDirection: "column" }}>
         <MessagesTimeline
@@ -398,6 +572,7 @@ describe("MessagesTimeline work rows", () => {
       expect(viewport.scrollTop).toBeGreaterThan(0);
       expect(distance()).toBeLessThanOrEqual(1);
     });
+    expect(viewport.textContent).not.toContain("Previous result.");
     const shortfalls: number[] = [];
     // Scroll events dispatch a frame late, so one can read the content after the revealed reply
     // grew it but before Legend pins the end. Skip the two positions that were the end when set:
@@ -1591,11 +1766,17 @@ describe("MessagesTimeline citations", () => {
     )!;
     // KM assistant rows end with metadata, so start selection in rendered answer text.
     const answerTextPoint = () => {
-      if (lastAnswer.querySelector("[data-markdown-pending], [data-markdown-error]")) return null;
+      if (viewport.querySelector("[data-markdown-pending], [data-markdown-error]")) return null;
       const answerText = lastAnswer.querySelector<HTMLElement>('[data-thread-find-text="true"]');
       if (!answerText) return null;
+      const walker = viewport.ownerDocument.createTreeWalker(answerText, NodeFilter.SHOW_TEXT);
+      let lastText: Node | null = null;
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (node.textContent?.trim()) lastText = node;
+      }
+      if (!lastText) return null;
       const range = viewport.ownerDocument.createRange();
-      range.selectNodeContents(answerText);
+      range.selectNodeContents(lastText);
       const viewportBox = viewport.getBoundingClientRect();
       const textRects = range.getClientRects();
       for (let index = textRects.length - 1; index >= 0; index -= 1) {
@@ -2165,9 +2346,9 @@ describe("MessagesTimeline thread find", () => {
       expect(controls).toHaveLength(2);
       return controls;
     });
-    const before = screen.getByText("Earlier in history", { exact: true }).element();
-    const after = screen.getByText("Later in history", { exact: true }).element();
     for (const button of buttons) {
+      const before = screen.getByText("Earlier in history", { exact: true }).element();
+      const after = screen.getByText("Later in history", { exact: true }).element();
       expect(
         before.compareDocumentPosition(button) & Node.DOCUMENT_POSITION_FOLLOWING,
       ).toBeTruthy();
@@ -2691,7 +2872,7 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
     .element(screen.getByRole("group", { name: "Command approval" }))
     .not.toBeInTheDocument();
   await vi.waitFor(() => expect(screen.text()).not.toContain("Waiting for approval"));
-  await screen.getByRole("button", { expanded: false }).click();
+  await screen.getByRole("button", { name: "Used 2 tools", expanded: false }).click();
   await expect
     .element(screen.getByRole("button", { name: approvals[0]!.detail!, exact: true }))
     .toBeVisible();

@@ -1,4 +1,6 @@
 import { T, useGT } from "gt-react";
+import { useEffect, useState } from "react";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
 
 import { AsciiLoader } from "../ui/ascii-loader";
 import { FaviconStack } from "../ui/favicon-stack";
@@ -18,6 +20,17 @@ const GALLERY_SEARCH_SOURCES: ReadonlyArray<{ readonly url: string; readonly dom
 /** A small live preview of the glyphs used by the transcript. */
 export function LoaderGallery({ className }: { readonly className?: string | undefined }) {
   const gt = useGT();
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [sourceCount, setSourceCount] = useState(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- advances the favicon preview on the gallery clock
+  useEffect(() => {
+    if (reducedMotion) return;
+    const timer = window.setInterval(
+      () => setSourceCount((count) => (count % GALLERY_SEARCH_SOURCES.length) + 1),
+      700,
+    );
+    return () => window.clearInterval(timer);
+  }, [reducedMotion]);
 
   return (
     <section className={className} aria-label={gt`Loader gallery`}>
@@ -44,7 +57,14 @@ export function LoaderGallery({ className }: { readonly className?: string | und
             <T>Web search · favicons</T>
           </span>
           <div className="loader-gallery-preview">
-            <FaviconStack sources={GALLERY_SEARCH_SOURCES} active max={4} />
+            <FaviconStack
+              sources={
+                reducedMotion
+                  ? GALLERY_SEARCH_SOURCES
+                  : GALLERY_SEARCH_SOURCES.slice(0, sourceCount)
+              }
+              active
+            />
           </div>
         </div>
         <div className="loader-gallery-item">

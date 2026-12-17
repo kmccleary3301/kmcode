@@ -5,6 +5,7 @@ import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 import {
   type EnvironmentId,
   isThreadMoveMessage,
@@ -89,7 +90,6 @@ import { chatMarkdownClipboardPayload } from "../../markdown-clipboard";
 import type { ChatMarkdownContextReference } from "../ChatMarkdown";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { WorkflowOpeningBlock } from "./WorkflowOpeningBlock";
 import { useTallEnoughToFold } from "./useTallEnoughToFold";
@@ -441,6 +441,7 @@ function AutomationMessageRow({
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const revealRef = findRevealRef(() => setExpanded(true));
   const { text, scheduledTaskId } = resolveUserMessagePresentation(row.message);
   const summary =
@@ -454,7 +455,11 @@ function AutomationMessageRow({
   const bodyMounted = expanded || ctx.findActive;
 
   return (
-    <div className="group flex flex-col items-end gap-1" data-user-message-attribution="automation">
+    <div
+      className="group flex flex-col items-end gap-1"
+      data-user-message-attribution="automation"
+      data-terminal-user-block={terminal || undefined}
+    >
       {row.message.inputIntent === "steer" ||
       row.message.inputIntent === "promoted_queued_to_steer" ? (
         <UserMessageIntentMarker
@@ -469,6 +474,7 @@ function AutomationMessageRow({
           expanded && "w-full",
         )}
         data-user-message-bubble=""
+        data-terminal-user-content={terminal || undefined}
       >
         <MessageAuthorHeading>{gt`Automation`}</MessageAuthorHeading>
         <FoldedMessageHeader
@@ -494,7 +500,7 @@ function AutomationMessageRow({
       <UserMessageProjectedStatus row={row} />
       {note ? <div className="flex max-w-full justify-end pe-1">{note}</div> : null}
       {expanded ? (
-        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover:opacity-100">
+        <div className="flex w-full max-w-[80%] items-center justify-end pe-1 text-xs tabular-nums">
           <div className="flex shrink-0 items-center gap-2">
             {scheduledTaskId ? (
               <Link
@@ -551,28 +557,38 @@ export function FoldedMessageHeader(props: {
   onToggle: () => void;
 }) {
   const Icon = props.icon;
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   return (
     <button
       type="button"
+      data-user-message-folded-header="true"
+      data-terminal-user-folded-header={terminal || undefined}
       aria-expanded={props.expanded}
       data-scroll-anchor-ignore
       onClick={props.onToggle}
       className="flex w-full min-w-0 items-center gap-1.5 rounded-2xl px-3 py-2 text-left text-sm focus-visible:outline-2 focus-visible:outline-ring"
     >
-      <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+      <span className="user-message-folded-icon" aria-hidden="true">
+        <Icon className="size-4 shrink-0 stroke-2 text-muted-foreground" />
+      </span>
       <span
         className={cn(
-          "shrink-0 text-muted-foreground",
+          "user-message-folded-label shrink-0 text-muted-foreground",
           props.fitLabel !== true && "max-w-1/2 truncate",
         )}
       >
         {props.label}
       </span>
       {/* Mentioned macOS paths can be NFD; compose them like the chips in the body. */}
-      <span className="min-w-0 flex-1 truncate">{props.summary.normalize("NFC")}</span>
+      <span className="user-message-folded-separator" aria-hidden="true">
+        ·
+      </span>
+      <span className="user-message-folded-summary min-w-0 flex-1 truncate">
+        {props.summary.normalize("NFC")}
+      </span>
       <ChevronDownIcon
         className={cn(
-          "size-3.5 shrink-0 text-muted-foreground transition-transform",
+          "user-message-folded-chevron size-3.5 shrink-0 text-muted-foreground transition-transform",
           props.expanded && "rotate-180",
         )}
       />
@@ -609,7 +625,6 @@ function UserTimelineRow({
   const gt = useGT();
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
-  const coarsePointer = useMediaQuery({ pointer: "coarse" });
   // A linked environment's agent sent it from a thread there.
   const senderRef =
     row.message.linkedSender ??
@@ -645,6 +660,7 @@ function UserTimelineRow({
   const userMessage = resolveUserMessagePresentation(row.message);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const [expanded, setExpanded] = useState(false);
   const revealFoldRef = findRevealRef(() => setExpanded(true));
   const senderShell = useQuietThreadShell(folded ? senderRef : null);
@@ -1014,16 +1030,8 @@ function UserTimelineRow({
       </div>
     ) : null;
 
-  // Touch shows actions all the time, and narrow lanes have no room beside the
-  // bubble, so both keep the actions on their own line.
-  const floatActions = row.groupedWithNext === true && !coarsePointer;
   const messageActions = (
-    <div
-      className={cn(
-        "flex items-center justify-end gap-x-2 gap-y-0.5",
-        floatActions ? "flex-wrap" : "shrink-0",
-      )}
-    >
+    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
       {folded && senderRef && canOpenSender ? (
         <InlineButton
           onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
@@ -1044,7 +1052,7 @@ function UserTimelineRow({
           m,
         )}
       </SharedTooltipTrigger>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+      <div className="flex flex-wrap items-center justify-end gap-0.5">
         {typeof revertTurnCount === "number" && (
           <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
         )}
@@ -1078,9 +1086,9 @@ function UserTimelineRow({
         className={cn(
           "flex justify-end",
           note ? "max-w-full shrink-0" : "w-full max-w-[80%] pe-1",
-          floatActions && "@min-[37rem]:hidden",
-          ACTIONS_REVEAL_CLASS_NAME,
+          folded ? "items-center text-xs tabular-nums" : ACTIONS_REVEAL_CLASS_NAME,
         )}
+        data-terminal-user-actions={terminal && !folded ? "true" : undefined}
       >
         {messageActions}
       </div>
@@ -1088,6 +1096,7 @@ function UserTimelineRow({
   return (
     <div
       className="group @container flex flex-col items-end gap-1"
+      data-terminal-user-block={terminal || undefined}
       data-user-message-attribution={folded ? "agent" : undefined}
     >
       {userMessage.attribution === "t3code" ? (
@@ -1095,7 +1104,7 @@ function UserTimelineRow({
           className="me-1 text-2xs text-muted-foreground/70"
           data-user-message-attribution="t3code"
         >
-          <T>Sent by T3 Code</T>
+          <T>Sent by KM Code</T>
         </p>
       ) : null}
       {/* The row's heading already names the guest for screen readers. */}
@@ -1151,6 +1160,7 @@ function UserTimelineRow({
           folded && expanded && "w-full",
         )}
         data-user-message-bubble=""
+        data-terminal-user-content={terminal || undefined}
       >
         {/* Outside the fold so a collapsed message still has a heading to navigate to. */}
         {mediaAboveText || filesAboveText ? null : (
@@ -1311,16 +1321,6 @@ function UserTimelineRow({
             ) : null}
           </div>
         ) : null}
-        {floatActions ? (
-          <div
-            className={cn(
-              "absolute end-full top-1/2 me-2 hidden w-max max-w-[calc(20cqw-0.5rem)] -translate-y-1/2 @min-[37rem]:flex",
-              ACTIONS_REVEAL_CLASS_NAME,
-            )}
-          >
-            {messageActions}
-          </div>
-        ) : null}
       </div>
       <UserMessageProjectedStatus row={row} />
       {note ? (
@@ -1424,7 +1424,6 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
     props.collapsible !== false && hasVisibleBody,
   );
   const isCollapsed = canCollapse && !expanded;
-  const showCollapseControl = canCollapse;
 
   return (
     <div>
@@ -1465,21 +1464,19 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
           </div>
         </div>
       ) : null}
-      {showCollapseControl ? (
+      {canCollapse ? (
         <div className="mt-1.5 flex items-center justify-end gap-2" data-user-message-footer="true">
-          {showCollapseControl ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="ghost-muted"
-              aria-expanded={expanded}
-              data-scroll-anchor-ignore
-              onClick={() => setExpanded((value) => !value)}
-              className="-ml-1"
-            >
-              {expanded ? <T>Show less</T> : <T>Show full message</T>}
-            </Button>
-          ) : null}
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost-muted"
+            aria-expanded={expanded}
+            data-scroll-anchor-ignore
+            onClick={() => setExpanded((value) => !value)}
+            className="-ml-1"
+          >
+            {expanded ? <T>Show less</T> : <T>Show full message</T>}
+          </Button>
         </div>
       ) : null}
     </div>

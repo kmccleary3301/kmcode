@@ -32,6 +32,8 @@ import {
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
+import { TerminalSpinner, ThinkingPulse } from "../ui/terminal-spinner";
+import { SpinningGlobe } from "../ui/spinning-globe";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { ShimmerLayers } from "../ui/shimmer";
 import { cn } from "~/lib/utils";
@@ -86,28 +88,40 @@ export const WorkGroupSection = memo(function WorkGroupSection({
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
   const gt = useGT();
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const nonEmptyEntries = groupedEntries.filter(
     (entry) => entry.itemType !== "reasoning" || workEntryIsVisibleInGroup(entry),
   );
 
   if (nonEmptyEntries.length === 0) return null;
-  if (isExpandedToolGroup && nonEmptyEntries.every((entry) => entry.itemType === "reasoning")) {
-    return <ReasoningTraceContent entries={nonEmptyEntries} />;
+  if (
+    (terminal || isExpandedToolGroup) &&
+    nonEmptyEntries.every((entry) => entry.itemType === "reasoning")
+  ) {
+    return (
+      <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
+        <div data-terminal-thinking-trace={terminal || undefined}>
+          <ReasoningTraceContent entries={nonEmptyEntries} />
+        </div>
+      </section>
+    );
   }
   if (isExpandedToolGroup) {
     return (
-      <ExpandedWorkGroupEntries
-        key={`${routeThreadKey}:${anchorKey}`}
-        anchorKey={anchorKey}
-        entries={nonEmptyEntries}
-        groupedEntries={groupedEntries}
-        workspaceRoot={workspaceRoot}
-      />
+      <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
+        <ExpandedWorkGroupEntries
+          key={`${routeThreadKey}:${anchorKey}`}
+          anchorKey={anchorKey}
+          entries={nonEmptyEntries}
+          groupedEntries={groupedEntries}
+          workspaceRoot={workspaceRoot}
+        />
+      </section>
     );
   }
 
   return (
-    <section aria-label={gt`Activity`}>
+    <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
       {nonEmptyEntries.map((workEntry) => (
         <SimpleWorkEntryRow
           key={workEntry.id}
@@ -122,11 +136,20 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 });
 
-function WorkingTimer({ createdAt }: { createdAt: string }) {
+function WorkingTimer({
+  createdAt,
+  workCompletedAt,
+}: {
+  createdAt: string;
+  workCompletedAt?: string | null | undefined;
+}) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   return (
     <span
-      ref={tickTextContent(() => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId), true)}
+      ref={tickTextContent(
+        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, workCompletedAt),
+        workCompletedAt == null,
+      )}
       className="tabular-nums"
     />
   );
@@ -403,33 +426,85 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
-  const shimmer = isPreparingWorktree || compacting;
-  const label = isPreparingWorktree ? (
-    <T>Setting up worktree…</T>
-  ) : compacting ? (
-    <CompactingLabel createdAt={row.createdAt} />
-  ) : row.createdAt ? (
-    <T>
-      Working for <WorkingTimer createdAt={row.createdAt} />
-    </T>
-  ) : (
-    <T>Working...</T>
-  );
+  const terminal = use(TranscriptStyleCtx) === "terminal";
+  const status = row.status ?? "working";
+  const shimmer = !terminal && status === "working" && (isPreparingWorktree || compacting);
+  const timer = row.createdAt ? (
+    <WorkingTimer createdAt={row.createdAt} workCompletedAt={row.workCompletedAt} />
+  ) : null;
+  const label =
+    status === "monitoring" ? (
+      <T>Monitoring</T>
+    ) : isPreparingWorktree ? (
+      <T>Setting up worktree…</T>
+    ) : compacting ? (
+      <CompactingLabel createdAt={row.createdAt} />
+    ) : status === "waiting" ? (
+      timer ? (
+        <T>Waiting for input · Elapsed {timer}</T>
+      ) : (
+        <T>Waiting for input</T>
+      )
+    ) : status === "waiting-for-agents" ? (
+      timer ? (
+        <T>Waiting for agents · Worked {timer}</T>
+      ) : (
+        <T>Waiting for agents</T>
+      )
+    ) : status === "finishing" ? (
+      timer ? (
+        <T>Finishing · Worked {timer}</T>
+      ) : (
+        <T>Finishing</T>
+      )
+    ) : status === "retry" ? (
+      timer ? (
+        <T>Retrying · Elapsed {timer}</T>
+      ) : (
+        <T>Retrying</T>
+      )
+    ) : status === "disconnected" ? (
+      timer ? (
+        <T>Disconnected · Elapsed {timer}</T>
+      ) : (
+        <T>Disconnected</T>
+      )
+    ) : timer ? (
+      <T>Working for {timer}</T>
+    ) : (
+      <T>Working...</T>
+    );
   const agents = row.agents;
   return (
-    <div className="border-b border-border/60 pb-2 pt-1">
+    <div
+      className="border-b border-border/60 pb-2 pt-1"
+      data-t3-part="timeline-status"
+      data-terminal-working={terminal || undefined}
+      data-terminal-working-status={terminal ? status : undefined}
+    >
       <div
         className={cn(
           "flex min-w-0 gap-2 text-sm leading-relaxed text-muted-foreground tabular-nums",
-          agents ? "min-h-6 items-center" : "h-6 items-baseline px-1",
+          agents ? "min-h-6 items-center" : "h-6 items-baseline px-0.5",
         )}
       >
-        <img
-          src="/mascot/kyle-head.png"
-          alt=""
-          className="size-4 shrink-0 self-center object-contain object-left origin-[41%_50%] select-none motion-safe:animate-spin"
-          draggable={false}
-        />
+        {terminal ? (
+          status === "disconnected" || status === "monitoring" ? (
+            <span aria-hidden="true">○</span>
+          ) : (
+            <TerminalSpinner />
+          )
+        ) : (
+          <img
+            src="/mascot/kyle-head.png"
+            alt=""
+            className={cn(
+              "size-4 shrink-0 self-center object-contain object-left origin-[41%_50%] select-none",
+              status === "working" && "motion-safe:animate-spin",
+            )}
+            draggable={false}
+          />
+        )}
         {agents ? (
           <WorkDisclosure
             label={label}
@@ -541,6 +616,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
         )
       }
       active={live}
+      createdAt={row.createdAt}
       shimmer={live}
     />
   );
@@ -567,6 +643,7 @@ function LiveActivityRow({
   active = false,
   shimmer = false,
   intent,
+  createdAt,
 }: {
   label: ReactNode;
   iconName?: WorkEntryIconName;
@@ -576,13 +653,40 @@ function LiveActivityRow({
   failed?: boolean;
   active?: boolean;
   shimmer?: boolean;
+  createdAt?: string | null;
   intent?: string | undefined;
 }) {
+  const terminal = use(TranscriptStyleCtx) === "terminal";
+  if (terminal)
+    return (
+      <div
+        data-terminal-live-work="true"
+        data-t3-part="timeline-tool-call"
+        className="terminal-live-work-row"
+      >
+        <div className="relative flex items-center gap-2">
+          <span
+            className="terminal-live-status-glyph"
+            data-terminal-status={failed ? "failed" : "running"}
+          >
+            {failed ? "✘" : iconName === "brain" ? <ThinkingPulse /> : <TerminalSpinner />}
+          </span>
+          <span className="terminal-live-activity-label">{label}</span>
+        </div>
+        {active && createdAt ? (
+          <span className="terminal-live-elapsed">
+            <WorkingTimer createdAt={createdAt} />
+          </span>
+        ) : null}
+      </div>
+    );
   const animated = active && !failed;
   const showShimmer = animated && shimmer;
   return (
     <div
       ref={animated ? observeVisibleAnimation : undefined}
+      data-t3-part="timeline-tool-call"
+      data-live-activity-intent={intent === undefined ? undefined : "true"}
       className="relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed"
     >
       <LiveActivityContent
@@ -652,7 +756,9 @@ function LiveActivityContent({
             role={announceFailure ? "img" : undefined}
             aria-label={announceFailure ? gt`Tool call failed` : undefined}
           >
-            {iconNode ? (
+            {active && iconName === "globe" ? (
+              <SpinningGlobe className="size-3.5" />
+            ) : iconNode ? (
               <span className={cn("flex", !highlighted && "opacity-70")}>{iconNode}</span>
             ) : (
               <ToolActivityIconView
@@ -718,7 +824,12 @@ export function LiveWorkEntryTimelineRow({
   const item = row.entry.projectedItem?.item;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
+  if (pendingApproval)
+    return (
+      <div data-t3-part="timeline-approval">
+        <TimelinePendingApprovalRow approval={pendingApproval} />
+      </div>
+    );
 
   const failed = workEntryDisplayIndicatesToolFailure(row.entry);
   const thoughtLine =
@@ -798,6 +909,7 @@ export function LiveWorkEntryTimelineRow({
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
         active={row.active}
+        createdAt={row.createdAt}
         intent={visibleIntent}
       />
     </button>
@@ -841,6 +953,7 @@ function WorkGroupHeader(props: {
   const gt = useGT();
   return (
     <WorkLogButton
+      data-t3-part="timeline-tool-call"
       aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
       aria-expanded={props.expanded}
       onClick={props.onToggle}
@@ -853,7 +966,7 @@ function WorkGroupHeader(props: {
         />
       }
       label={
-        <span className="flex min-w-0 items-baseline gap-1.5">
+        <span className="terminal-work-group-label flex min-w-0 items-baseline gap-1.5">
           <span className="block truncate">{props.label}</span>
           {props.intent === undefined ? null : <ToolIntentTag intent={props.intent} />}
         </span>

@@ -2,10 +2,7 @@ import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { AgentElapsed } from "./AgentElapsed";
-import {
-  isActiveSubagentStatus,
-  projectedSubagentsToRuntime,
-} from "@t3tools/client-runtime/state/subagentRuntime";
+import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import { use, type ReactNode } from "react";
 import { useThreadShell, useProject } from "../../state/entities";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
@@ -26,6 +23,7 @@ import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
 import { SubagentActivityDetails } from "./SubagentActivityDetails";
+import { SubagentTaskRow } from "./SubagentTaskTracker";
 import {
   resolveHandoffEndpoints,
   type HandoffEndpoints,
@@ -47,6 +45,7 @@ import {
   type ProviderInstanceId,
   type ServerProvider,
   type ThreadId,
+  type TurnItemId,
   type EnvironmentId,
   type NodeId,
   type ScopedThreadRef,
@@ -513,7 +512,7 @@ function SubagentTimelineLink(props: {
       }
     | undefined;
   /** The turn item that started this task; transcript styles auto-open its details by this id. */
-  readonly itemId?: string | undefined;
+  readonly itemId?: TurnItemId | undefined;
   readonly parentRef: ScopedThreadRef;
   readonly subagentId: NodeId;
   readonly providerInstanceId: ProviderInstanceId;
@@ -590,7 +589,7 @@ function SubagentTimelineLink(props: {
       {...props}
       threadId={threadId}
       remote={remote}
-      elapsed={agent ? <AgentElapsed agent={projectedSubagentsToRuntime([agent])[0]!} /> : null}
+      elapsed={agent ? <AgentElapsed agent={timing} /> : null}
       model={agent?.executedModel ?? agent?.model ?? null}
       modelSelection={agent?.modelSelection}
       status={liveStatus}
@@ -664,6 +663,42 @@ function SubagentTimelineLink(props: {
     );
   }
 
+  if (!props.event && props.itemId !== undefined) {
+    return (
+      <SubagentTaskRow
+        parentRef={props.parentRef}
+        itemId={props.itemId}
+        subagentId={props.subagentId}
+        title={
+          remote ? gt`${{ title: props.title }} on ${{ environment: remote.label }}` : props.title
+        }
+        status={liveStatus}
+        statusLabel={statusLabel}
+        attention={attention}
+        prompt={agent?.prompt || props.prompt}
+        progress={progress}
+        result={result}
+        liveContent={props.liveContent}
+        autoOpen={autoOpen}
+        elapsed={<AgentElapsed agent={timing} />}
+        model={agent?.executedModel ?? agent?.model ?? null}
+        provider={
+          props.origin === "app_owned" ? (
+            <EnvironmentSubagentAvatar
+              environmentId={props.parentRef.environmentId}
+              providerInstanceId={props.providerInstanceId}
+              driver={props.driver}
+              remote={remote}
+              plain
+            />
+          ) : null
+        }
+        tooltip={tooltip}
+        open={open}
+        panel={panel}
+      />
+    );
+  }
   const row = {
     "data-v2-item-type": "subagent",
     "aria-description": statusLabel,

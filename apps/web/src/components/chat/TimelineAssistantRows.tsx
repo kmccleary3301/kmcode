@@ -69,7 +69,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
   const [recapAtMount] = useState(row.turnRecap !== undefined);
   return (
     <>
-      <div className="relative min-w-0 px-1 py-0.5">
+      <div className="relative min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
         <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
         <div
           data-thread-find-text="true"
@@ -183,7 +183,7 @@ export function SentMessageTimelineRow({
   const gt = useGT();
 
   return (
-    <div className="min-w-0 px-1 py-0.5">
+    <div className="min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
       <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
       {/* Sent messages have no message id; citations name their turn item instead. */}
       <AssistantCitationSource

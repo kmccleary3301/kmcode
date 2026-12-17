@@ -1,109 +1,3 @@
-/* Minimal and Minimal+ transcript rows, retargeted to the upstream timeline DOM. */
-:is([data-transcript-style="minimal"], [data-transcript-style="minimal-plus"]) {
-  /* User turns are full-width outlined prompts, not right-aligned bubbles. */
-  /* Stretch prompt sections, but not nested inline context chips. */
-  [data-message-role="user"] > .group > * {
-    width: 100%;
-    max-width: 100%;
-  }
-
-  [data-user-message-bubble] {
-    width: 100%;
-    max-width: 100%;
-    padding: 0.625rem 0.875rem;
-    border: 1px solid var(--border);
-    border-radius: 0.625rem;
-    background: var(--card);
-    box-shadow: none;
-    color: var(--foreground);
-  }
-  [data-user-message-bubble] > button[aria-expanded] {
-    min-height: 1.75rem;
-    padding: 0.25rem 0;
-    border-radius: 0;
-    background: transparent;
-  }
-  [data-user-message-bubble] > button[aria-expanded]:hover {
-    background: transparent;
-  }
-  /* Full-width prompts leave no room beside them, so actions keep their own line
-     (upstream's narrow-lane layout) instead of floating into the clipped gutter. */
-  [data-user-message-bubble] > .end-full {
-    display: none;
-  }
-  [data-message-role="user"] > .group > [class~="@min-[37rem]:hidden"] {
-    display: flex;
-  }
-
-  /* Work-log entries are quiet one-line steps with a single icon gutter. */
-  [data-timeline-row-kind="work"] > div {
-    padding-bottom: 0;
-  }
-  [data-work-entry-id] {
-    min-height: 1.5rem;
-    padding: 0.125rem 0;
-    border-radius: 0;
-    background: transparent;
-  }
-  [data-work-entry-id] .text-secondary-label {
-    color: var(--muted-foreground);
-    font-weight: 400;
-  }
-  [data-work-entry-id] .relative.w-6 {
-    width: 1rem;
-    flex-basis: 1rem;
-  }
-  [data-work-entry-id] .relative.w-6 > .inline-block.size-6 {
-    width: 1rem;
-    height: 1rem;
-  }
-  [data-work-entry-id] [data-slot="tooltip-trigger"].tabular-nums {
-    display: none;
-  }
-  [data-work-entry-id][data-v2-item-type="reasoning"] .text-secondary-label {
-    font-style: italic;
-  }
-
-  /* No hover card: the focus ring remains the only interactive treatment. */
-  [class~="group/timeline-row"] {
-    padding-inline: 0;
-    border-radius: 0;
-  }
-  [class~="group/timeline-row"]:hover,
-  [class~="group/live-work"]:hover {
-    background: transparent;
-  }
-  [class~="group/live-work"] {
-    border-radius: 0;
-    color: var(--muted-foreground);
-  }
-  [data-timeline-row-kind="work-toggle"] button,
-  [data-timeline-row-kind="thinking"] button {
-    padding-inline: 0;
-    border-radius: 0;
-    color: var(--muted-foreground);
-  }
-  [data-timeline-row-kind="work-toggle"] button:hover,
-  [data-timeline-row-kind="thinking"] button:hover {
-    background: transparent;
-    color: var(--foreground);
-  }
-
-  /* Expanded upstream tool details replace KM's custom borderless step pane. */
-  [data-work-entry-id][data-v2-item-type="dynamic_tool"] > div > .cursor-auto {
-    margin-inline-start: 0;
-    padding: 0.5rem 0.75rem;
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    border-radius: 6px;
-    background: var(--muted);
-    color: var(--foreground);
-    font-size: 0.8125rem;
-    line-height: 1.4;
-  }
-  [data-v2-item-inspector="dynamic_tool"] {
-    min-width: 0;
-  }
-}
 /* Minimal transcript style: the Cursor / Codex desktop look, shared by Minimal+
  * and KM, scoped to `.km-transcript` with `data-transcript-style` "minimal",
  * "minimal-plus" or "km". The prompt is a full-width outlined box; every step
@@ -122,10 +16,8 @@
     width: 100%;
     max-width: 100%;
   }
-  /* The box hangs out by its padding so its text lines up with the steps. */
   [data-message-role="user"] .bg-message {
-    width: auto;
-    margin-inline: -0.875rem;
+    width: 100%;
     padding: 0.625rem 0.875rem;
     border: 1px solid var(--border);
     border-radius: 10px;
@@ -140,11 +32,14 @@
   [data-t3-part="timeline-checkpoint"] {
     border-bottom: 0;
   }
-  [data-t3-part="timeline-checkpoint"] > button {
+  [data-t3-part="timeline-checkpoint"] > div > button {
     padding-inline: 0;
   }
-  [data-t3-part="timeline-checkpoint"] > button,
-  [data-t3-part="timeline-checkpoint"] > button :not(.status-diff-added, .status-diff-removed),
+  [data-t3-part="timeline-checkpoint"] > div > button,
+  [data-t3-part="timeline-checkpoint"]
+    > div
+    > button
+    :not(.status-diff-added, .status-diff-removed),
   .terminal-work-group-label {
     color: var(--muted-foreground);
   }
@@ -230,7 +125,6 @@
   :is(
     .group\/timeline-row,
     .tool-io-pane.borderless-step-row .tool-header-disclosure,
-    .tool-compact-line,
     .minimal-agents-header,
     [data-t3-part="timeline-status"] > div
   ) {
@@ -243,7 +137,7 @@
     opacity: 0;
     transition: opacity 150ms var(--ease-disclosure);
   }
-  .tool-io-pane.borderless-step-row [data-expanded="true"] .tool-disclosure-chevron,
+  .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron,
   .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible .tool-disclosure-chevron {
     opacity: 1;
   }
@@ -279,10 +173,6 @@
   }
   [data-t3-part="timeline-tool-call"] :is(svg, .text-icon-muted) {
     opacity: 0.7;
-  }
-  /* Cursor names the group only; the file preview line under it goes. */
-  .terminal-work-group-label > :nth-child(2) {
-    display: none;
   }
   @media (hover: hover) and (pointer: fine) {
     button[data-t3-part="timeline-tool-call"]:hover {
@@ -471,9 +361,6 @@
       color: var(--foreground);
     }
   }
-  .minimal-agent-row .border-t {
-    border-top-width: 0;
-  }
   .minimal-agent-details .activity-disclosure-content > .minimal-agent-details-content {
     display: grid;
     min-width: 0;
@@ -493,11 +380,7 @@
   .minimal-agent-details-content .subagent-details-task {
     min-width: 0;
     max-height: 5.4em;
-    overflow: hidden;
-  }
-  .minimal-agent-details-content .subagent-details-task[data-truncated] {
-    -webkit-mask-image: linear-gradient(to bottom, #000 0%, #000 70%, transparent 100%);
-    mask-image: linear-gradient(to bottom, #000 0%, #000 70%, transparent 100%);
+    overflow: auto;
   }
   .minimal-agent-details-content
     :is(.subagent-details-task, .subagent-details-live, [data-subagent-result]) {
@@ -654,25 +537,13 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
-  .messages-timeline-row-frame[data-arriving] > .chat-content-lane,
   .tool-io-pane.step-row-enter,
-  :is(.motion-enter, [data-motion-enter]) {
+  .motion-enter {
     animation: minimal-enter 210ms cubic-bezier(0.65, 0, 0.35, 1);
-  }
-  .messages-timeline-row-frame[data-sent] > .chat-content-lane {
-    animation: minimal-enter 210ms var(--ease-disclosure);
-  }
-  /* An arriving row eases in once; rows inside it do not repeat the fade. */
-  .messages-timeline-row-frame:is([data-arriving], [data-sent])
-    :is(.tool-io-pane.step-row-enter, .motion-enter, [data-motion-enter]) {
-    animation: none;
   }
   /* Status and line changes resolve in place, without shifting nearby content. */
   :is(.motion-swap, .motion-swap-text) {
     animation: minimal-swap 250ms cubic-bezier(0.65, 0, 0.35, 1);
-  }
-  .messages-timeline-row-frame[data-exiting] {
-    transition: opacity 130ms cubic-bezier(0.65, 0, 0.35, 1);
   }
   [data-streaming] .stream-word {
     animation: minimal-word-in 250ms cubic-bezier(0.65, 0, 0.35, 1);
@@ -996,11 +867,9 @@
     [data-transcript-style="minimal-plus"],
     [data-transcript-style="km"]
   ) {
-    .messages-timeline-row-frame:is([data-arriving], [data-sent]) > .chat-content-lane,
     .tool-io-pane.step-row-enter,
     :is(
       .motion-enter,
-      [data-motion-enter],
       .motion-swap,
       .motion-swap-text,
       .minimal-agent-roll-in,
@@ -1012,7 +881,7 @@
     .minimal-agent-leaving {
       display: none;
     }
-    :is(.messages-timeline-row-frame[data-exiting], .minimal-agents-card) {
+    .minimal-agents-card {
       filter: none !important;
       transition: none !important;
       animation: none !important;

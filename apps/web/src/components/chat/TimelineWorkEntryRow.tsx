@@ -86,7 +86,8 @@ import { cn } from "~/lib/utils";
 import type { MessageResolver } from "~/i18n/messages";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { FetchedToolOutput, TurnItemDetailStatus, V2ItemInspector } from "./V2ItemInspector";
-import { SubagentNotificationLink } from "./V2LifecycleRow";
+import { SubagentNotificationLink, SubagentTurnItemLink } from "./V2LifecycleRow";
+import { SubagentTaskTracker } from "./SubagentTaskTracker";
 import {
   TimelineRowCtx,
   TimelineRowActivityCtx,
@@ -397,13 +398,13 @@ const selectTimelineThreadTurnItems = (
 
 function isToolWorkEntry(workEntry: TimelineWorkEntry): boolean {
   if (workEntry.questionAnswer !== undefined) return false;
-  const itemType = workEntry.itemType ?? workEntry.projectedItem?.item.type;
+  const itemType =
+    workEntry.projectedItem?.item.type ?? workEntry.structuredPayload?.type ?? workEntry.itemType;
   if (itemType !== undefined) {
     return (
       itemType === "command_execution" ||
       itemType === "file_change" ||
       itemType === "dynamic_tool" ||
-      itemType === "subagent" ||
       itemType === "web_search" ||
       itemType === "file_search"
     );
@@ -511,22 +512,22 @@ export function TimelineNativeWorkflowToolRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const item = row.projectedItem.item;
-  if (item.type !== "dynamic_tool") return null;
   const workEntry: TimelineWorkEntry = {
     id: item.id,
     createdAt: row.createdAt,
-    label: item.title?.trim() || item.type.replaceAll("_", " "),
-    tone: "tool",
+    label:
+      item.type === "notification"
+        ? item.summary
+        : item.title?.trim() || item.type.replaceAll("_", " "),
+    tone: item.type === "notification" || item.type === "system_notice" ? "info" : "tool",
     itemType: item.type,
     structuredPayload: item,
     projectedItem: row.projectedItem,
   };
   return (
-    <TimelineToolWorkEntryCardRow
-      workEntry={workEntry}
-      workspaceRoot={ctx.workspaceRoot}
-      autoExpanded={ctx.autoExpandedEntryIds.has(item.id)}
-    />
+    <div data-t3-part="timeline-tool-call">
+      <SimpleWorkEntryRow workEntry={workEntry} workspaceRoot={ctx.workspaceRoot} />
+    </div>
   );
 }
 
@@ -539,7 +540,18 @@ function TimelineTodoWorkEntryRow(props: { readonly plan: NativeTodoPlan }) {
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
-  const item = props.workEntry.projectedItem?.item;
+  const item = props.workEntry.projectedItem?.item ?? props.workEntry.structuredPayload;
+  if (item?.type === "subagent") {
+    return (
+      <SubagentTaskTracker members={[item]}>
+        <SubagentTurnItemLink
+          parentRef={scopeThreadRef(ctx.activeThreadEnvironmentId, item.threadId)}
+          item={item}
+          onOpenThread={ctx.onOpenThread}
+        />
+      </SubagentTaskTracker>
+    );
+  }
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
   if (item?.type === "notification" && childThreadId !== undefined) {
@@ -682,8 +694,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
   const selectableLabel = wrapLabel || opensFileName;
   const pendingApproval =
     item?.type === "approval_request" ? ctx.pendingApprovals.get(item.requestId) : undefined;
-  if (pendingApproval) return <TimelinePendingApprovalRow approval={pendingApproval} />;
-  const notice = workEntry.structuredPayload;
+  if (pendingApproval)
+    return (
+      <div data-t3-part="timeline-approval">
+        <TimelinePendingApprovalRow approval={pendingApproval} />
+      </div>
+    );
+  const notice = item ?? workEntry.structuredPayload;
   const fallback = workEntry.nativeTerminalFallback;
   const nativeTerminalAction =
     fallback !== undefined && ctx.onOpenNativeTerminal !== undefined ? (
@@ -735,10 +752,28 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
       />
     );
   }
-  if (notice?.type === "system_notice") {
+  if (
+    notice?.type === "system_notice" ||
+    (notice?.type === "notification" &&
+      (notice.source.kind === "system" || notice.source.kind === "command"))
+  ) {
     return (
       <NativeNotice
         item={notice}
+        fullDetail={
+          notice.type === "notification" && notice.detailTruncated && workEntry.projectedItem ? (
+            <V2ItemInspector
+              projectedItem={workEntry.projectedItem}
+              environmentId={ctx.activeThreadEnvironmentId}
+              cwd={ctx.markdownCwd}
+              workspaceRoot={workspaceRoot}
+              onOpenToolDiff={ctx.onOpenToolDiff}
+              onImageExpand={ctx.onImageExpand}
+              source={ctx.turnItemSource}
+              rowLabel={previewText}
+            />
+          ) : null
+        }
         repeat={props.nativeNoticeRepeat}
         timestampFormat={timestampFormat}
         expanded={expanded}

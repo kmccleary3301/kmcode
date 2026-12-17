@@ -31,6 +31,16 @@
   }
 }
 
+/* Inter Variable, Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter).
+   SIL Open Font License 1.1 (OFL-1.1). See InterVariable.OFL.txt. */
+@font-face {
+  font-family: "Inter";
+  src: url("./InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
 /* On mobile, morph the expanded hero composer into the compact docked
    composer while it moves; the rest of the app remains visually stationary. */
 html[data-mobile-composer-route-transition="true"]::view-transition-old(root),
@@ -174,6 +184,55 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@layer t3.base {
+  :root {
+    --font-interface: var(--font-sans);
+    --font-composer: var(--font-interface);
+    --font-code: var(--font-mono);
+    --font-terminal: var(--font-code);
+    --font-markdown: var(--font-interface);
+    --font-label: var(--font-interface);
+    --font-heading: var(--font-interface);
+    --font-size-heading: calc(var(--font-size-text, 14px) * 1.428571);
+    --t3-motion-enabled: 1;
+    --t3-reduced-motion: respect-system;
+    --t3-motion-duration-instant: 0ms;
+    --t3-motion-duration-fast: 100ms;
+    --t3-motion-duration-normal: 200ms;
+    --t3-motion-duration-slow: 350ms;
+    --t3-motion-easing-linear: linear;
+    --t3-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+    --t3-motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
+    --t3-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+    --t3-space-sm: 8px;
+    --t3-space-md: 12px;
+    --t3-space-lg: 16px;
+    --t3-space-xl: 24px;
+    --t3-radius-none: 0px;
+    --t3-radius-sm: 4px;
+    --t3-radius-md: 8px;
+    --t3-radius-lg: 12px;
+    --t3-radius-full: 999px;
+    --t3-border-thin: 1px;
+    --t3-border-regular: 1px;
+    --t3-artwork-cursor: auto;
+    --t3-border-style: solid;
+    --t3-outline-width: 2px;
+    --t3-outline-offset: 2px;
+    --t3-outline-style: solid;
+    --t3-shadow-none: none;
+    --t3-shadow-low: 0 1px 2px rgb(0 0 0 / 8%);
+    --t3-shadow-medium: 0 4px 12px rgb(0 0 0 / 12%);
+    --t3-shadow-high: 0 12px 32px rgb(0 0 0 / 18%);
+    --t3-selection: var(--terminal-selection-background, var(--accent));
+    --t3-scrollbar: var(--app-scrollbar-thumb);
+    --t3-scrollbar-hover: var(--app-scrollbar-thumb-hover);
+    --t3-artwork-background-image: none;
+    --t3-artwork-sidebar-artwork: none;
+    --t3-artwork-icon: none;
+  }
+}
+
 .wco {
   --native-titlebar-height: env(titlebar-area-height, 0px);
   --workspace-topbar-height: max(40px, env(titlebar-area-height, 52px));
@@ -191,8 +250,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
    the variables and Settings -> Appearance can override them at runtime. The
    default stacks are mirrored in `appearanceFonts.ts`. */
 @theme {
-  --font-sans:
-    -apple-system, BlinkMacSystemFont, "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono:
     ui-monospace, "SF Mono", "SFMono-Regular", Menlo, Consolas, "Liberation Mono", monospace;
 }
@@ -1710,14 +1768,23 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
   color: color-mix(in srgb, var(--code-foreground) 72%, transparent);
 }
 
-/* T3 Chat renders inline code with its translucent
+/* T3 Chat renders inline code and compact chat artifacts with its translucent
    secondary surface flattened over the light chat canvas. The raw muted and
    secondary tokens are substantially darker than those visible pixels. */
 html[data-theme-id="t3-chat"] {
   @variant light {
-    & .chat-markdown :not(pre) > code {
+    & .chat-markdown :not(pre) > code,
+    & [data-changed-files-state],
+    & [data-changed-files-header] {
       background-color: var(--message-surface);
+    }
+
+    & .chat-markdown :not(pre) > code,
+    & [data-changed-files-state] {
       border-color: transparent;
+    }
+
+    & .chat-markdown :not(pre) > code {
       color: var(--contrast-message-foreground);
     }
   }
@@ -1917,6 +1984,84 @@ body {
   padding: 0;
 }
 
+[data-t3-app] {
+  cursor: var(--t3-artwork-cursor, auto);
+  font-family: var(--font-interface, var(--font-sans));
+  font-size: var(--font-size-interface, 1rem);
+  font-weight: var(--font-weight-interface, 400);
+  line-height: var(--line-height-interface, 1.5);
+  letter-spacing: var(--letter-spacing-interface, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-interface, normal);
+  font-feature-settings: var(--font-feature-settings-interface, normal);
+  font-variation-settings: var(--font-variation-settings-interface, normal);
+}
+
+[data-t3-part="composer"] {
+  font-family: var(--font-composer, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-composer, 1rem);
+  font-weight: var(--font-weight-composer, 400);
+  line-height: var(--line-height-composer, 1.5);
+  letter-spacing: var(--letter-spacing-composer, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-composer, normal);
+  font-feature-settings: var(--font-feature-settings-composer, normal);
+  font-variation-settings: var(--font-variation-settings-composer, normal);
+}
+
+[data-t3-part="code"] {
+  font-family: var(--font-code, var(--font-mono));
+  font-size: var(--font-size-code, 1rem);
+  font-weight: var(--font-weight-code, 400);
+  line-height: var(--line-height-code, 1.5);
+  letter-spacing: var(--letter-spacing-code, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-code, normal);
+  font-feature-settings: var(--font-feature-settings-code, normal);
+  font-variation-settings: var(--font-variation-settings-code, normal);
+}
+
+[data-t3-part="terminal"] {
+  font-family: var(--font-terminal, var(--font-code, var(--font-mono)));
+  font-size: var(--font-size-terminal, var(--font-size-code, 1rem));
+  font-weight: var(--font-weight-terminal, 400);
+  line-height: var(--line-height-terminal, 1.5);
+  letter-spacing: var(--letter-spacing-terminal, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-terminal, normal);
+  font-feature-settings: var(--font-feature-settings-terminal, normal);
+  font-variation-settings: var(--font-variation-settings-terminal, normal);
+}
+
+[data-t3-part="markdown"] {
+  font-family: var(--font-markdown, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-markdown, 1rem);
+  font-weight: var(--font-weight-markdown, 400);
+  line-height: var(--line-height-markdown, 1.6);
+  letter-spacing: var(--letter-spacing-markdown, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-markdown, normal);
+  font-feature-settings: var(--font-feature-settings-markdown, normal);
+  font-variation-settings: var(--font-variation-settings-markdown, normal);
+}
+
+[data-t3-part="label"] {
+  font-family: var(--font-label, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-label, 0.75rem);
+  font-weight: var(--font-weight-label, 500);
+  line-height: var(--line-height-label, 1.3);
+  letter-spacing: var(--letter-spacing-label, 0em);
+  font-variant-ligatures: var(--font-variant-ligatures-label, normal);
+  font-feature-settings: var(--font-feature-settings-label, normal);
+  font-variation-settings: var(--font-variation-settings-label, normal);
+}
+
+[data-t3-part="heading"] {
+  font-family: var(--font-heading, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-heading, 1.25rem);
+  font-weight: var(--font-weight-heading, 600);
+  line-height: var(--line-height-heading, 1.25);
+  letter-spacing: var(--letter-spacing-heading, -0.01em);
+  font-variant-ligatures: var(--font-variant-ligatures-heading, normal);
+  font-feature-settings: var(--font-feature-settings-heading, normal);
+  font-variation-settings: var(--font-variation-settings-heading, normal);
+}
+
 [data-preview-url-input],
 [data-script-command-input] {
   font-variant-ligatures: none;
@@ -1984,14 +2129,18 @@ html[data-theme-id="t3-chat"] {
 }
 
 body {
-  background-image: var(--surface-grain);
+  background-image: var(--t3-artwork-background-image, none), var(--surface-grain);
   background-repeat: repeat;
   background-size: var(--surface-grain-size);
 }
 
 pre,
 code {
-  font-family: var(--font-mono);
+  font-family: var(--font-code, var(--font-mono));
+}
+
+::selection {
+  background: var(--t3-selection, var(--accent));
 }
 
 /* Code blocks in chat carry the size preference. Scoped to chat markdown
@@ -2078,12 +2227,101 @@ code {
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb {
-  background: var(--app-scrollbar-thumb);
-  border-radius: 3px;
+  background: var(--t3-scrollbar, var(--app-scrollbar-thumb));
+  border-radius: var(--t3-radius-sm, 3px);
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
-  background: var(--app-scrollbar-thumb-hover);
+  background: var(--t3-scrollbar-hover, var(--app-scrollbar-thumb-hover));
+}
+
+[data-t3-surface="terminal"] {
+  min-height: min(100%, var(--t3-size-terminal-min, 120px));
+  max-height: var(--t3-size-terminal-max, 1200px);
+  font-family: var(--font-terminal, var(--font-code, var(--font-mono)));
+}
+
+[data-t3-surface="tabs"] [data-t3-part="tab"] {
+  min-width: clamp(
+    var(--t3-size-tab-min, 32px),
+    var(--t3-size-tab, 40px),
+    var(--t3-size-tab-max, 64px)
+  );
+  min-height: var(--t3-size-tab-min, 32px);
+  border-radius: var(--t3-radius-sm, 4px);
+  transition-duration: var(--t3-motion-duration-fast, 100ms);
+  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+[data-t3-surface="timeline"],
+[data-t3-surface="split-pane"],
+[data-t3-surface="diff"],
+[data-t3-surface="review"] {
+  gap: var(--t3-panel-gap, 8px);
+}
+
+[data-t3-part="thread-row"],
+[data-t3-part="timeline-message"] {
+  gap: calc(var(--t3-space-sm, 8px) * var(--t3-density-scale, 1));
+  padding-block: calc(var(--t3-space-xs, 4px) * var(--t3-density-scale, 1));
+}
+
+[data-t3-part="timeline-message"] {
+  padding-inline: var(--t3-content-gutter, 24px);
+}
+
+[data-t3-part="send-button"],
+[data-t3-part="stop-button"],
+[data-t3-part="mode-control"],
+[data-t3-part="permission-control"],
+[data-t3-part="model-selector"],
+[data-t3-part="switch"],
+[data-t3-part="field"],
+[data-t3-part="slider"] {
+  border-radius: var(--t3-radius-md, 8px);
+  border-width: var(--t3-border-thin, 1px);
+  border-style: var(--t3-border-style, solid);
+  transition-duration: var(--t3-motion-duration-fast, 100ms);
+  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+}
+
+/* Popover, menu and tooltip surfaces mark the Base UI positioner, whose height is
+   frozen at open; their popups draw their own chrome. Bordering the positioner
+   drew a second box that went stale whenever popup content resized while open. */
+[data-t3-surface="dialog"],
+[data-t3-surface="toast"] [data-t3-part="toast"] {
+  border-radius: var(--t3-radius-lg, 12px);
+  border-width: var(--t3-border-regular, 1px);
+  border-style: var(--t3-border-style, solid);
+  box-shadow: var(--t3-shadow-high, 0 12px 32px rgb(0 0 0 / 18%));
+}
+
+[data-t3-app] :where(button, input, textarea, select, a, [tabindex]):focus-visible {
+  outline: var(--t3-outline-width, 2px) var(--t3-outline-style, solid) var(--contrast-ring);
+  outline-offset: var(--t3-outline-offset, 2px);
+}
+
+[data-app-sidebar] [data-slot="sidebar-inner"],
+[data-t3-surface="sidebar"] [data-slot="sidebar-inner"] {
+  background-image: var(--t3-artwork-sidebar-artwork, none), var(--surface-grain);
+  background-repeat: no-repeat, repeat;
+  background-size: cover, var(--surface-grain-size);
+}
+
+[data-t3-part="provider-badge"] {
+  background-image: var(--t3-artwork-icon, none);
+  background-position: center;
+  background-repeat: no-repeat;
+  background-size: contain;
+}
+
+[data-t3-part="send-button"],
+[data-t3-part="stop-button"],
+[data-t3-part="mode-control"],
+[data-t3-part="tab"],
+[data-t3-part="timeline-tool-call"],
+[data-t3-part="timeline-message"] {
+  transition-property: color, background-color, border-color, opacity, transform;
 }
 
 /* Chat markdown rendering */
@@ -2118,50 +2356,36 @@ code {
 :is(.chat-markdown, .composer-tiptap) h5,
 :is(.chat-markdown, .composer-tiptap) h6 {
   margin: 1.25rem 0 0.5rem;
-  font-weight: 600;
-  line-height: 1.3;
+  font-family: var(--font-heading, var(--font-interface, var(--font-sans)));
+  font-weight: var(--font-weight-heading, 600);
+  line-height: var(--line-height-heading, 1.3);
+  letter-spacing: var(--letter-spacing-heading, -0.01em);
+  font-variant-ligatures: var(--font-variant-ligatures-heading, normal);
+  font-feature-settings: var(--font-feature-settings-heading, normal);
+  font-variation-settings: var(--font-variation-settings-heading, normal);
   color: var(--contrast-foreground);
-}
-.chat-markdown :is(h1, h2, h3, h4, h5, h6) {
-  font-family: var(--font-heading, var(--font-markdown, var(--font-sans)));
 }
 
 :is(.chat-markdown, .composer-tiptap) h1 {
-  font-size: 1.25rem;
+  font-size: var(--font-size-heading, 1.25rem);
 }
 
 :is(.chat-markdown, .composer-tiptap) h2 {
-  font-size: 1.125rem;
+  font-size: calc(var(--font-size-heading, 1.25rem) * 0.9);
 }
 
 :is(.chat-markdown, .composer-tiptap) h3 {
-  font-size: 1rem;
+  font-size: calc(var(--font-size-heading, 1.25rem) * 0.8);
 }
 
 :is(.chat-markdown, .composer-tiptap) h4,
 :is(.chat-markdown, .composer-tiptap) h5,
 :is(.chat-markdown, .composer-tiptap) h6 {
-  font-size: 0.875rem;
+  font-size: calc(var(--font-size-heading, 1.25rem) * 0.7);
 }
 
 :is(.chat-markdown, .composer-tiptap) h6 {
   color: var(--contrast-muted-foreground);
-}
-
-.chat-markdown h1 {
-  font-size: calc(var(--font-size-text, 14px) * 1.428571);
-}
-
-.chat-markdown h2 {
-  font-size: calc(var(--font-size-text, 14px) * 1.285714);
-}
-
-.chat-markdown h3 {
-  font-size: calc(var(--font-size-text, 14px) * 1.142857);
-}
-
-.chat-markdown :is(h4, h5, h6) {
-  font-size: var(--font-size-text, 14px);
 }
 
 :is(.chat-markdown, .composer-tiptap) ul {

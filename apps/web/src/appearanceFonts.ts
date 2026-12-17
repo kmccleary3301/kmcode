@@ -14,7 +14,7 @@ import {
 } from "@t3tools/contracts";
 
 export const DEFAULT_SANS_FONT_STACK =
-  '"Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
+  '-apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
 
 // Some engines map `ui-monospace` to a proportional font, so prefer concrete names.
 export const DEFAULT_CODE_FONT_STACK =
@@ -163,11 +163,23 @@ function probeWidth(fontList: string, text = FONT_PROBE_TEXT): number | null {
   return fontProbeContext.measureText(text).width;
 }
 
+// Canvas misses a bundled face until the browser first uses it.
+function hasFontFace(family: string): boolean {
+  if (typeof document === "undefined" || !document.fonts) return false;
+  for (const face of document.fonts) {
+    if (face.status !== "error" && face.family.replace(/^(['"])(.*)\1$/, "$2") === family) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Probes canvas metrics because document.fonts.check() accepts uninstalled families. */
 export function isFontFamilyAvailable(family: string): boolean {
   const families = cssFontFamilies(family);
   if (families === null) return false;
   if (/^(system-ui|sans-serif|serif|monospace|ui-monospace)$/i.test(families)) return true;
+  if (hasFontFace(families.replace(/^(['"])(.*)\1$/, "$2"))) return true;
   try {
     for (const generic of ["monospace", "serif", "sans-serif"]) {
       const baseline = probeWidth(generic);
@@ -313,14 +325,6 @@ export function resolveDefaultFamilyLabel(stack: string): string | null {
       if (resolved !== null) return resolved;
       continue;
     }
-    // Canvas misses bundled faces until loaded; their @font-face entry still identifies them.
-    if (typeof document !== "undefined" && document.fonts) {
-      for (const face of document.fonts) {
-        if (face.status !== "error" && face.family.replace(/^(['"])(.*)\1$/, "$2") === family) {
-          return family;
-        }
-      }
-    }
     if (isFontFamilyAvailable(family)) return family;
   }
   return null;
@@ -347,12 +351,15 @@ export async function queryInstalledFontFamilies(): Promise<InstalledFontFamilie
   }
   try {
     const fonts = await query.call(window);
-    const families = [...new Set(fonts.map((font) => font.family))]
+    const names = new Set<string>();
+    for (const font of fonts) {
       // Dot-prefixed macOS UI faces often refuse to render in web content.
-      .filter((family) => !family.startsWith("."))
-      .sort((left, right) => left.localeCompare(right));
+      if (!font.family.startsWith(".")) names.add(font.family);
+    }
     // Denied access can return an empty list instead of throwing.
-    if (families.length === 0) return { families: [], status: "denied" };
+    if (names.size === 0) return { families: [], status: "denied" };
+    if (hasFontFace("Inter")) names.add("Inter");
+    const families = [...names].sort((left, right) => left.localeCompare(right));
     installedFamiliesCache = { families, status: "granted" };
     return installedFamiliesCache;
   } catch {

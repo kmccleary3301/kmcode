@@ -1,10 +1,22 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  SettingsIcon,
+  WorkflowIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
+import { createEnvironmentRpcSubscriptionAtomFamily } from "@t3tools/client-runtime/state/runtime";
+import { WS_METHODS } from "@t3tools/contracts";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { environmentAtomList, environmentIdsKey } from "../../state/environmentAtomList";
+import { T3Wordmark } from "../T3Wordmark";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -68,6 +80,8 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         "relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3",
         isElectron && "drag-region",
       )}
+      data-t3-surface="sidebar-header"
+      data-t3-part="title-area"
     >
       {backdropVariant ? <SidebarStageBackdrop variant={backdropVariant} /> : null}
       <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
@@ -77,7 +91,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
           aria-label={gt`Toggle main sidebar`}
         />
       </div>
-      <div className="relative z-10 flex h-full min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-visible py-0">
+      <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5">
         <div className="flex shrink-0 items-center gap-1">
           <SidebarBrand onBackdrop={backdropVariant !== null} />
           {isElectron ? (
@@ -174,9 +188,9 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt`KM Code home`}
+      aria-label={gt`Go to threads`}
       className={cn(
-        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-full w-fit min-w-0 shrink-0 items-center overflow-visible rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
+        "relative z-10 ml-[var(--workspace-titlebar-content-left)] hidden h-7 w-fit min-w-0 shrink-0 items-center gap-1 overflow-visible rounded-md outline-hidden ring-ring focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white" : "text-foreground",
       )}
       to="/"
@@ -189,23 +203,22 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
-    <span className="inline-flex min-w-0 items-center gap-2.5">
-      <span className="relative flex size-10 shrink-0 items-center justify-center overflow-visible">
-        <img
-          src="/mascot/kyle-mascot-256.png"
-          alt={gt`Kyle`}
-          className="size-10 shrink-0 rounded-full border-2 border-white/25 bg-background/50 object-cover shadow-md select-none transition-all duration-200 hover:scale-115 hover:border-white/50 hover:shadow-lg active:scale-95"
-          draggable={false}
-        />
-      </span>
+    <span className="inline-flex min-w-0 items-center gap-1">
+      <T3Wordmark aria-label="KM" className="h-[11px] w-auto shrink-0" />
       <span
         className={cn(
           "truncate text-base font-bold tracking-tight leading-none",
           onBackdrop ? "text-white/90" : "text-foreground",
         )}
       >
-        <T>KM Code</T>
+        <T>Code</T>
       </span>
+      <img
+        src="/mascot/kyle-head.png"
+        alt={gt`Kyle`}
+        className="h-[18px] w-auto shrink-0 object-contain select-none transition-transform duration-200 hover:scale-115 active:scale-95"
+        draggable={false}
+      />
     </span>
   );
 }
@@ -228,8 +241,50 @@ function SidebarUtilityItem({
           </SidebarMenuButton>
         }
         label={label}
+        side="top"
       />
     </SidebarMenuItem>
+  );
+}
+
+const workflowCounts = createEnvironmentRpcSubscriptionAtomFamily(connectionAtomRuntime, {
+  label: "environment-data:server:workflows:counts",
+  tag: WS_METHODS.workflowsCounts,
+  idleTtlMs: 0,
+});
+const workflowCountsAcross = environmentAtomList("sidebar-workflow-counts", (environmentId) =>
+  workflowCounts({ environmentId, input: {} }),
+);
+
+function SidebarWorkflowsItem({ onClick }: { onClick: () => void }) {
+  const gt = useGT();
+  const environmentIds = useWorkflowEnvironmentIds();
+  const counts = useAtomValue(workflowCountsAcross(environmentIdsKey(environmentIds)));
+  if (environmentIds.length === 0) return null;
+  const needsYouCount = counts.reduce(
+    (total, result) => total + (result._tag === "Success" ? result.value.needsYou : 0),
+    0,
+  );
+  return (
+    <SidebarUtilityItem
+      icon={
+        <>
+          <WorkflowIcon />
+          {needsYouCount > 0 ? (
+            <span
+              aria-hidden
+              className="absolute top-0 right-0 min-w-3.5 rounded-full bg-primary px-0.5 text-center text-3xs leading-3.5 text-primary-foreground tabular-nums"
+            >
+              {needsYouCount}
+            </span>
+          ) : null}
+        </>
+      }
+      label={
+        needsYouCount > 0 ? gt`Workflows (${{ count: needsYouCount }} need you)` : gt`Workflows`
+      }
+      onClick={onClick}
+    />
   );
 }
 
@@ -267,10 +322,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   const handleUsageClick = () => {
-    if (isMobile) {
-      setOpenMobile(false);
-    }
+    closeMobileSidebar();
     void navigate({ to: "/usage" });
+  };
+
+  const handleWorkflowsClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/workflows" });
   };
 
   const handleBackClick = () => {
@@ -279,8 +337,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    // Keep room for undo and updates at the minimum sidebar width.
-    <SidebarMenu className="flex-row items-center @max-[14.5rem]:has-[[data-host-pressure]]:[&_[data-size=icon]]:max-w-6">
+    <SidebarMenu className="flex-row flex-wrap items-center">
       {isOnUtilityPage ? (
         <SidebarMenuItem className="min-w-0 flex-1">
           <SidebarMenuButton onClick={handleBackClick}>
@@ -292,6 +349,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
         </SidebarMenuItem>
       ) : (
         <>
+          <SidebarWorkflowsItem onClick={handleWorkflowsClick} />
           <SidebarUtilityItem
             icon={
               <>
@@ -330,9 +388,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
         </>
       )}
-      <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
-      <SidebarHostPressureWarning />
     </SidebarMenu>
   );
 });
@@ -343,7 +399,11 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
   isElectron: boolean;
 }) {
   return (
-    <SidebarFooter className="@container">
+    <SidebarFooter data-t3-surface="toolbar" className="@container">
+      <SidebarMenu className="flex-row items-center empty:hidden">
+        <SidebarHostPressureWarning />
+        <SidebarThreadUndoNotice />
+      </SidebarMenu>
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
         <SidebarProviderUpdatePill />

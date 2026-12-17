@@ -150,7 +150,7 @@ describe("add surface launcher", () => {
   it("keeps menu focus and surface shortcuts working when Mod+T is pressed again while the Add menu is open", async () => {
     using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
     const onAddFiles = vi.fn();
-    await using _screen = await render(
+    await using screen = await render(
       <RightPanelTabs
         {...(panel(DIFF_SURFACE).props as RightPanelTabsProps)}
         open
@@ -163,6 +163,9 @@ describe("add surface launcher", () => {
       </RightPanelTabs>,
     );
 
+    const heading = screen.getByRole("heading", { name: "Open a surface" });
+    await expect.element(heading).toBeVisible();
+    expect(getComputedStyle(heading.element()).textAlign).toBe("center");
     expect(await pressModT()).toBe(true);
     const menu = page.getByRole("menu");
     await expect.element(menu).toBeVisible();

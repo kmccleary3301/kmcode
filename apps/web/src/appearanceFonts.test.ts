@@ -9,17 +9,18 @@ describe("resolveDefaultFamilyLabel", () => {
 
   it("names a bundled font face before it has finished loading", () => {
     vi.stubGlobal("document", {
-      fonts: [{ family: '"Inter Variable"', status: "unloaded" }],
+      fonts: [{ family: '"Inter"', status: "unloaded" }],
     });
 
-    expect(resolveDefaultFamilyLabel(DEFAULT_SANS_FONT_STACK)).toBe("Inter Variable");
+    expect(resolveDefaultFamilyLabel(DEFAULT_SANS_FONT_STACK)).toBeNull();
+    expect(resolveDefaultFamilyLabel(`Inter, ${DEFAULT_SANS_FONT_STACK}`)).toBe("Inter");
   });
 
   it("does not name a bundled face that failed to load", () => {
     vi.stubGlobal("document", {
-      fonts: [{ family: "Inter Variable", status: "error" }],
+      fonts: [{ family: "Inter", status: "error" }],
     });
 
-    expect(resolveDefaultFamilyLabel('"Inter Variable", sans-serif')).toBeNull();
+    expect(resolveDefaultFamilyLabel('"Inter", sans-serif')).toBeNull();
   });
 });

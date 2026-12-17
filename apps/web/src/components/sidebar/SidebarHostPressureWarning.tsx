@@ -65,7 +65,6 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
   });
   const only = strained.length === 1 ? strained[0]! : null;
   if (strained.length === 0) return null;
-  // One icon in the footer utility row, so warnings never shift the thread list above.
   const fullTitle =
     only === null ? machinesTitle(gt, strained) : kindTitle(gt, only.kinds[0]!, only.label);
   // The click time, not the minute tick, so an hour is a full hour.
@@ -73,7 +72,7 @@ export const SidebarHostPressureWarning = memo(function SidebarHostPressureWarni
     setDismissals((current) => hideHostPressure(current, strained, choice, Date.now()));
   const canHideUntilClear = canHideHostPressureUntilClear(strained);
   return (
-    <SidebarMenuItem className="ms-auto shrink-0 [[data-sidebar-update]+&]:ms-0 @max-[14.5rem]:[[data-sidebar-update]+&]:-ms-0.5">
+    <SidebarMenuItem className="ms-auto shrink-0">
       <Popover>
         <SharedTooltipTrigger
           render={
@@ -185,7 +184,7 @@ function kindExplanation(gt: GT, kind: HostPressureKind, pressure: HostPressure 
     case "disk":
       return pressure === null || pressure.diskFreeBytes === null
         ? gt`Agents fail once the disk is full. Remove worktrees you no longer need.`
-        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where T3 Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
+        : gt`${{ free: formatBytes(pressure.diskFreeBytes) }} left where KM Code keeps its data and worktrees. Agents fail once it is full. Remove worktrees you no longer need.`;
     case "cpu":
       return gt`Work waits for a free CPU most of the time, so agents and builds run slowly.`;
     case "io":

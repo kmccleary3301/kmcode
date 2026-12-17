@@ -25,14 +25,11 @@ import { m, type MessageResolver, type Unresolved } from "../i18n/messages";
 import React, { useEffect, memo, useRef, useState, useSyncExternalStore } from "react";
 import { cn } from "~/lib/utils";
 import { useShallow } from "zustand/react/shallow";
-import { TerminalSpinner, ThinkingPulse } from "~/components/ui/terminal-spinner";
+import { TerminalSpinner } from "~/components/ui/terminal-spinner";
 import { SpinningGlobe } from "~/components/ui/spinning-globe";
-import { useNowMinute } from "../hooks/useNowMinute";
 import { useStableCallback } from "../hooks/useStableCallback";
-import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { useActiveRowReveal } from "./sidebar/routeReveal";
-import { resolveSidebarThreadStatus, TopStatusIcon } from "./sidebar/SidebarThreadRow";
 import {
   DndContext,
   type DragCancelEvent,
@@ -75,6 +72,8 @@ import {
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import { useNavigate, useParams, useRouter } from "@tanstack/react-router";
 import {
+  MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
+  MIN_SIDEBAR_THREAD_PREVIEW_COUNT,
   type SidebarProjectSortOrder,
   type SidebarThreadSortOrder,
 } from "@t3tools/contracts/settings";
@@ -157,6 +156,13 @@ import {
 } from "./ui/dialog";
 import { Input } from "./ui/input";
 import { Menu, MenuGroup, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu";
+import {
+  NumberField,
+  NumberFieldDecrement,
+  NumberFieldGroup,
+  NumberFieldIncrement,
+  NumberFieldInput,
+} from "./ui/number-field";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import {
@@ -182,6 +188,7 @@ import {
   isTrailingDoubleClick,
   resolveSidebarFolderDot,
   resolveThreadLastVisitedAt,
+  resolveThreadStatusPill,
   orderItemsByPreferredIds,
   sortLogicalProjectsForSidebar,
   useSidebarRowSubscriptionLease,
@@ -492,13 +499,9 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
     })();
   };
   const isThreadRunning = !threadRuntimeCanArchive(thread.runtime);
-  const now = useNowMinute();
-  const { topStatus } = resolveSidebarThreadStatus(
-    thread,
-    lastVisitedAt,
-    threadWokeAt(thread, { now }),
-    gt,
-  );
+  const messages = useMessages();
+  const threadStatus = resolveThreadStatusPill({ thread: { ...thread, lastVisitedAt } });
+  const statusLabel = threadStatus && messages(threadStatus.label);
   const linkedPullRequestStatus = useLinkedThreadPullRequest(
     thread.environmentId,
     thread.linkedPullRequest,
@@ -748,24 +751,30 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
               <PullRequestGlyph.pullRequest className="size-3" />
             </a>
           ) : null}
-          {topStatus ? (
+          {threadStatus && statusLabel ? (
             <Tooltip>
               <TooltipTrigger
                 render={
                   <span
                     role="img"
-                    aria-label={topStatus.label}
-                    className="inline-flex items-center justify-center text-muted-foreground"
+                    aria-label={statusLabel}
+                    className={cn(
+                      "inline-flex items-center gap-1 text-3xs",
+                      threadStatus.colorClass,
+                    )}
                   />
                 }
               >
-                {topStatus.icon === "working" ? (
-                  <ThinkingPulse className="size-3.5" />
-                ) : (
-                  <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
-                )}
+                <span
+                  className={cn(
+                    "size-1.5 rounded-full",
+                    threadStatus.dotClass,
+                    threadStatus.pulse && "motion-safe:animate-status-pulse",
+                  )}
+                />
+                <span className="hidden md:inline">{statusLabel}</span>
               </TooltipTrigger>
-              <TooltipPopup side="top">{topStatus.label}</TooltipPopup>
+              <TooltipPopup side="top">{statusLabel}</TooltipPopup>
             </Tooltip>
           ) : null}
           {canOperateThread && renamingThreadKey === threadKey ? (
@@ -2698,6 +2707,7 @@ function ProjectSortMenu({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const threadPreviewCount = useClientSettings((settings) => settings.sidebarThreadPreviewCount);
   return (
     <Menu>
       <Tooltip>
@@ -2750,6 +2760,39 @@ function ProjectSortMenu({
               </MenuRadioItem>
             ))}
           </MenuRadioGroup>
+        </MenuGroup>
+        <MenuGroup>
+          <div className="px-2 pt-2 pb-1 text-muted-foreground sm:text-xs font-medium">
+            <T>Visible threads</T>
+          </div>
+          <div className="w-32 px-2 py-1">
+            <NumberField
+              size="sm"
+              min={MIN_SIDEBAR_THREAD_PREVIEW_COUNT}
+              max={MAX_SIDEBAR_THREAD_PREVIEW_COUNT}
+              step={1}
+              value={threadPreviewCount}
+              onValueChange={(value) => {
+                if (value === null) return;
+                const count = Math.min(
+                  MAX_SIDEBAR_THREAD_PREVIEW_COUNT,
+                  Math.max(MIN_SIDEBAR_THREAD_PREVIEW_COUNT, Math.round(value)),
+                );
+                if (count !== threadPreviewCount)
+                  updateClientSettings({ sidebarThreadPreviewCount: count });
+              }}
+            >
+              <NumberFieldGroup>
+                <NumberFieldDecrement aria-label={gt`Decrease visible thread count`} />
+                <NumberFieldInput
+                  aria-label={gt`Visible thread count`}
+                  inputMode="numeric"
+                  onKeyDownCapture={(event) => event.stopPropagation()}
+                />
+                <NumberFieldIncrement aria-label={gt`Increase visible thread count`} />
+              </NumberFieldGroup>
+            </NumberField>
+          </div>
         </MenuGroup>
       </MenuPopup>
     </Menu>

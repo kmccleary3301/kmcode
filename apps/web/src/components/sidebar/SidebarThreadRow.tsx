@@ -717,6 +717,7 @@ const TOP_STATUS_GLYPHS = {
   action: "?",
   request: "!",
   approval: "!",
+  limited: "~",
   failed: "×",
   done: "✓",
   woke: "↗",
@@ -766,7 +767,7 @@ export function resolveThreadStatusPresentation(
                 ? gt({ context: "thread status: working on a goal" })`Goal`
                 : gt({ context: "thread status" })`Working`,
         icon: input.finishing ? ("finishing" as const) : ("working" as const),
-        className: input.finishing ? "text-muted-foreground" : "text-info-foreground",
+        className: input.finishing ? "text-muted-foreground" : "text-info",
       }
     : input.status === "waiting"
       ? {
@@ -806,26 +807,26 @@ export function resolveThreadStatusPresentation(
               : input.status === "limited"
                 ? {
                     label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    icon: "limited" as const,
+                    className: "text-warning",
                   }
                 : input.status === "failed"
                   ? {
                       label: gt({ context: "thread status" })`Failed`,
                       icon: "failed" as const,
-                      className: "text-error-foreground",
+                      className: "text-error",
                     }
                   : input.woke
                     ? {
                         label: gt({ context: "thread status: woke from snooze" })`Woke`,
                         icon: "woke" as const,
-                        className: "text-info-foreground",
+                        className: "text-warning",
                       }
                     : input.unread
                       ? {
                           label: gt({ context: "thread status" })`Done`,
                           icon: "done" as const,
-                          className: "text-success-foreground",
+                          className: "text-success",
                         }
                       : null;
 }
@@ -895,7 +896,7 @@ export function ThreadTopStatusLabel(props: {
       ref={isWorking ? observeVisibleAnimation : undefined}
       className={cn("inline-flex items-center gap-1 font-medium", topStatus.className)}
     >
-      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+      <TopStatusIcon icon={topStatus.icon} className="size-4" />
       <span role="status" className={cn(isWorking && "minimal-text-shimmer")}>
         <ShimmerLayers active={isWorking}>{topStatus.label}</ShimmerLayers>
       </span>
@@ -1913,6 +1914,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     return (
       <li
         data-thread-item={threadKey}
+        data-t3-part="thread-row"
         data-sidebar-section={props.section}
         {...sortableRootProps}
         {...(fileDropHandlers ?? {})}
@@ -2069,13 +2071,16 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
                     // Folder rows have no status line, so the status takes the time slot.
                     // Outline rows keep the room for the title and show the icon alone.
                     <span
+                      ref={topStatus.icon === "working" ? observeVisibleAnimation : undefined}
                       className={cn(
                         "inline-flex items-center gap-1 text-xs font-medium",
                         topStatus.className,
                       )}
                     >
-                      <TopStatusIcon icon={topStatus.icon} className="size-3" />
-                      {outline ? null : topStatus.label}
+                      <TopStatusIcon icon={topStatus.icon} className="size-3.5" />
+                      <span role="status" className={outline ? "sr-only" : undefined}>
+                        {topStatus.label}
+                      </span>
                     </span>
                   ) : outline ? null : (
                     <span className="text-xs">
@@ -2182,13 +2187,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   return (
     <li
       data-thread-item={threadKey}
+      data-t3-part="thread-row"
       data-sidebar-section={props.section}
       {...sortableRootProps}
       {...(fileDropHandlers ?? {})}
-      // The hints are the rendered heights inside py-0.5. Revealing the open thread measures rows
+      // Intrinsic sizes exclude the density gutter. Revealing the open thread measures rows
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
-        "list-none py-0.5 [content-visibility:auto]",
+        "list-none [content-visibility:auto]",
         sortable?.isDragging && "relative z-20",
         props.dragInGroup && "ps-5",
       )}

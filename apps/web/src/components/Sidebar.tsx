@@ -2292,13 +2292,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
     );
     const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
-    // Match the sorting strategy's measured card height and fallback when the list has only slim rows.
+    // Both rows have the same density gutter. Only the inner card grows during a drag.
     const cardGrowth =
       activeSection === "settled" || activeSection === "snoozed"
-        ? (list
-            ?.querySelector('[data-testid="sidebar-row-card"]')
-            ?.closest("li")
-            ?.getBoundingClientRect().height ?? 82 * scale) -
+        ? (list?.querySelector('[data-testid="sidebar-row-card"]')?.getBoundingClientRect()
+            .height ?? 78 * scale) -
           36 * scale
         : 0;
     const hints =
@@ -3582,6 +3580,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       <SidebarChromeHeader isElectron={isElectron} />
       <SidebarContent
         ref={sidebarContentRef}
+        data-t3-surface="thread-list"
         className={cn(
           "min-h-full",
           // dnd-kit scrolls by the labels that open above the lifted row; a short list must have that room.

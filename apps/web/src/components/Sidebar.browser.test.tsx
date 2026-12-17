@@ -859,15 +859,15 @@ function overflowingParts(card: HTMLElement) {
 describe("sidebar thread card layout", () => {
   const states = ["plain", "long", "linked", "working", "pinned"] as const;
   const RUNNING_TERMINALS = ["term-1"];
-  // Heights per thread state, in the order above, including the li's py-0.5.
+  // Card heights exclude the density gutter, which adds 4px above and below at either font size.
   it.each([
-    { name: "default", layout: {}, heights: [82, 82, 82, 82, 82] },
+    { name: "default", layout: {}, heights: [78, 78, 78, 78, 78] },
     // Heights are measured back at the 16px default, so the card must scale with its contents.
     {
       name: "default, 20px interface font",
       layout: {},
       fontSize: 20,
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       name: "everything on one line",
@@ -888,7 +888,7 @@ describe("sidebar thread card layout", () => {
         bottom: [],
         hidden: ["environment"],
       },
-      heights: [40, 40, 40, 40, 40],
+      heights: [36, 36, 36, 36, 36],
     },
     {
       name: "fixed height",
@@ -899,7 +899,7 @@ describe("sidebar thread card layout", () => {
         // An older layout that kept only one line still means a fixed height.
         keep: ["bottom"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // A kept line with nothing on it still folds.
@@ -911,7 +911,7 @@ describe("sidebar thread card layout", () => {
         hidden: ["projectName", "terminals", "issues"],
         keep: ["middle", "bottom"],
       },
-      heights: [58, 58, 58, 58, 58],
+      heights: [54, 54, 54, 54, 54],
     },
     {
       name: "fixed height with only the title",
@@ -932,7 +932,7 @@ describe("sidebar thread card layout", () => {
         ],
         keep: ["middle", "bottom"],
       },
-      heights: [64, 64, 64, 64, 64],
+      heights: [60, 60, 60, 60, 60],
     },
     {
       name: "fixed height with only agents under the title",
@@ -943,7 +943,7 @@ describe("sidebar thread card layout", () => {
         hidden: ["branch", "terminals", "pullRequest", "issues", "time"],
         keep: ["middle", "bottom"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // The time keeps a sparse card's last line, so that line never folds.
@@ -953,20 +953,20 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["branch", "spacer", "time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // Under Fit, only the long title takes a second line; the hint stays at one line.
       name: "title wrapping onto two lines",
       layout: { middle: ["title:wrap"] },
-      heights: [82, 102, 82, 82, 82],
-      reserved: [82, 82, 82, 82, 82],
+      heights: [78, 98, 78, 78, 78],
+      reserved: [78, 78, 78, 78, 78],
     },
     {
       // Same height reserves the second line on every card.
       name: "title wrapping, same height",
       layout: { middle: ["title:wrap"], keep: ["middle", "bottom"] },
-      heights: [102, 102, 102, 102, 102],
+      heights: [98, 98, 98, 98, 98],
     },
     {
       // On the top line hover controls narrow the title, so it reserves both lines to not jump.
@@ -977,7 +977,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
         hidden: ["projectName"],
       },
-      heights: [78, 78, 78, 78, 78],
+      heights: [74, 74, 74, 74, 74],
     },
     {
       // With the time hidden, a status still shows, at the end of the top line.
@@ -988,7 +988,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "spacer", "terminals", "pullRequest", "issues", "agents"],
         hidden: ["time"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
     },
     {
       // A time that ends the top line sits in the status slot, even after agents fold into it.
@@ -999,7 +999,7 @@ describe("sidebar thread card layout", () => {
         bottom: ["branch", "agents"],
         hidden: ["projectName", "terminals", "pullRequest", "issues", "environment"],
       },
-      heights: [40, 58, 58, 58, 58],
+      heights: [36, 54, 54, 54, 54],
     },
     {
       name: "compact forms",
@@ -1008,7 +1008,7 @@ describe("sidebar thread card layout", () => {
         middle: ["title", "environment:compact"],
         bottom: ["terminals", "pullRequest", "issues", "spacer", "agents"],
       },
-      heights: [64, 64, 82, 64, 64],
+      heights: [60, 60, 78, 60, 60],
     },
     {
       name: "empty middle, title on the bottom line",
@@ -1017,7 +1017,7 @@ describe("sidebar thread card layout", () => {
         middle: [],
         bottom: ["title", "branch", "pullRequest", "issues", "agents"],
       },
-      heights: [62, 62, 62, 62, 62],
+      heights: [58, 58, 58, 58, 58],
     },
     // Threads on two machines show the environment; the long thread lives on the second one.
     {
@@ -1027,7 +1027,7 @@ describe("sidebar thread card layout", () => {
         middle: ["title"],
         bottom: ["environment:wide", "branch", "spacer", "pullRequest", "issues", "agents"],
       },
-      heights: [82, 82, 82, 82, 82],
+      heights: [78, 78, 78, 78, 78],
       environments: 2,
     },
     {
@@ -1037,7 +1037,7 @@ describe("sidebar thread card layout", () => {
         middle: [],
         bottom: ["branch", "spacer", "pullRequest", "agents"],
       },
-      heights: [40, 58, 58, 58, 58],
+      heights: [36, 54, 54, 54, 54],
       environments: 2,
     },
   ])("$name: every card fits the height it reserves", async (row) => {
@@ -1178,8 +1178,10 @@ describe("sidebar thread card layout", () => {
       const card = item.querySelector<HTMLElement>("[data-testid=sidebar-row-card] > div")!;
       const reserved =
         Number.parseFloat(getComputedStyle(item).containIntrinsicSize.replace("auto ", "")) / scale;
-      expect(Math.round(item.getBoundingClientRect().height / scale), state).toBe(heights[index]);
-      expect(reserved + 4, `${state} reserved`).toBe(
+      expect(Math.round((item.getBoundingClientRect().height - 8) / scale), state).toBe(
+        heights[index],
+      );
+      expect(reserved, `${state} reserved`).toBe(
         ("reserved" in row ? row.reserved : heights)[index],
       );
       expect(overflowingParts(card), state).toEqual([]);

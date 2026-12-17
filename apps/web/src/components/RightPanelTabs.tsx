@@ -230,7 +230,7 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the T3 Code desktop app."),
+  browser: msg("Browser previews are only available in the KM Code desktop app."),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   ports: msg("Ports are only available from a thread."),
   files: msg("Files are only available when a project is open."),
@@ -602,7 +602,7 @@ function RightPanelEmptyState(props: {
         props.open ? availableActions.map((action) => action.shortcut).join("") : undefined
       }
       className={cn(
-        "scrollbar-gutter-both flex min-h-0 flex-1 items-center justify-center overflow-y-auto px-6 outline-none",
+        "flex min-h-0 flex-1 items-center justify-center overflow-y-auto scrollbar-gutter-both px-6 outline-none",
         "pb-(--workspace-topbar-height)",
       )}
     >

@@ -551,3 +551,205 @@ function getFailedProviderUpdateDescription(
     msg`${{ providers: formatProviderList(providers, resolve) }} failed to update. Check provider settings for details.`,
   );
 }
+export type ProviderUpdateToastType = "warning" | "loading" | "error" | "success";
+
+export type ProviderUpdateToastPhase = "initial" | "running" | "failed" | "unchanged" | "succeeded";
+
+export interface ProviderUpdateToastView {
+  readonly phase: ProviderUpdateToastPhase;
+  readonly type: ProviderUpdateToastType;
+  readonly title: string;
+  readonly description: string;
+  readonly dismissAfterVisibleMs?: number;
+}
+
+export function providerUpdateNotificationKey(
+  providers: ReadonlyArray<ProviderUpdateCandidate>,
+): string | null {
+  const parts = dedupeProvidersByDriver(providers)
+    .map((provider) => `${provider.driver}:${provider.versionAdvisory.latestVersion}`)
+    .toSorted();
+  return parts.length > 0 ? parts.join("|") : null;
+}
+
+function getProviderUpdateInitialToastTitle(
+  providers: ReadonlyArray<ProviderUpdateCandidate>,
+  resolve: MessageResolver,
+): string {
+  if (providers.length === 1) {
+    const provider = providers[0];
+    if (provider) {
+      const providerName = PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+      return resolve(
+        msg`Update Available: ${{ provider: providerName }} ${{ version: formatVersion(provider.versionAdvisory.latestVersion) }}`,
+      );
+    }
+  }
+  return resolve(
+    msg`${plural(
+      { count: providers.length },
+      {
+        one: part`Update Available: ${{ count: providers.length }} provider`,
+        other: part`Updates Available: ${{ count: providers.length }} providers`,
+      },
+    )}`,
+  );
+}
+
+export function getProviderUpdateInitialToastView(
+  input: {
+    readonly updateProviders: ReadonlyArray<ProviderUpdateCandidate>;
+    readonly oneClickProviders: ReadonlyArray<ProviderUpdateCandidate>;
+  },
+  resolve: MessageResolver = m,
+): ProviderUpdateToastView {
+  return {
+    phase: "initial",
+    type: "warning",
+    title: getProviderUpdateInitialToastTitle(input.updateProviders, resolve),
+    description:
+      input.oneClickProviders.length > 0
+        ? resolve(msg("Install the update now or review provider settings."))
+        : resolve(
+            msg`${{ providers: formatProviderList(input.updateProviders, resolve) }} can be updated from provider settings.`,
+          ),
+  };
+}
+
+export function shouldShowPrimaryProviderUpdateToast(view: ProviderUpdateToastView): boolean {
+  return view.phase !== "running";
+}
+
+export function getProviderUpdateRejectedToastView(
+  providerCount: number,
+  message: string,
+  resolve: MessageResolver = m,
+): ProviderUpdateToastView {
+  return {
+    phase: "failed",
+    type: "error",
+    title:
+      providerCount === 1
+        ? resolve(msg("Provider update failed"))
+        : resolve(msg("Provider updates failed")),
+    description: message,
+  };
+}
+
+function getProviderUpdateRunningToastView(
+  providerCount: number,
+  resolve: MessageResolver,
+): ProviderUpdateToastView {
+  return {
+    phase: "running",
+    type: "loading",
+    title:
+      providerCount === 1 ? resolve(msg("Updating provider")) : resolve(msg("Updating providers")),
+    description: resolve(msg("Running provider update command.")),
+  };
+}
+
+export function getProviderUpdateProgressToastView(
+  input: {
+    readonly providers: ReadonlyArray<ServerProvider>;
+    readonly providerCount: number;
+  },
+  resolve: MessageResolver = m,
+): ProviderUpdateToastView {
+  const providers = dedupeProvidersByDriver(input.providers);
+  const failedProviders = providers.filter((provider) => provider.updateState?.status === "failed");
+  if (failedProviders.length > 0) {
+    return {
+      phase: "failed",
+      type: "error",
+      title:
+        failedProviders.length === 1
+          ? resolve(msg("Provider update failed"))
+          : resolve(msg("Provider updates failed")),
+      description: getFailedProviderUpdateDescription(failedProviders, resolve),
+    };
+  }
+
+  const unchangedProviders = providers.filter(
+    (provider) => provider.updateState?.status === "unchanged",
+  );
+  if (unchangedProviders.length > 0) {
+    return {
+      phase: "unchanged",
+      type: "warning",
+      title:
+        unchangedProviders.length === 1
+          ? resolve(msg("Provider still needs an update"))
+          : resolve(msg("Providers still need updates")),
+      description: resolve(
+        msg`${{ providers: formatProviderList(unchangedProviders, resolve) }} ${
+          unchangedProviders.length === 1 ? "still appears" : "still appear"
+        } outdated. Check provider settings for details.`,
+      ),
+    };
+  }
+
+  if (providers.some(isProviderUpdateActive)) {
+    return getProviderUpdateRunningToastView(input.providerCount, resolve);
+  }
+
+  const allProvidersUpdated =
+    providers.length >= input.providerCount &&
+    providers.every(
+      (provider) =>
+        provider.updateState?.status === "succeeded" || !isProviderUpdateCandidate(provider),
+    );
+  if (allProvidersUpdated) {
+    return {
+      phase: "succeeded",
+      type: "success",
+      title:
+        input.providerCount === 1
+          ? resolve(msg("Provider updated"))
+          : resolve(msg("Provider updates finished")),
+      description: getProviderUpdatedDescription(input.providerCount, resolve),
+      dismissAfterVisibleMs: PROVIDER_UPDATE_SUCCESS_VISIBLE_MS,
+    };
+  }
+
+  return getProviderUpdateRunningToastView(input.providerCount, resolve);
+}
+
+function dedupeProvidersByInstanceId<T extends ServerProvider>(providers: ReadonlyArray<T>): T[] {
+  const latestByInstanceId = new Map<ProviderInstanceId, T>();
+  for (const provider of providers) {
+    const current = latestByInstanceId.get(provider.instanceId);
+    if (!current || provider.checkedAt.localeCompare(current.checkedAt) >= 0) {
+      latestByInstanceId.set(provider.instanceId, provider);
+    }
+  }
+  return [...latestByInstanceId.values()];
+}
+
+export function collectUpdatedProviderSnapshots(input: {
+  readonly results: ReadonlyArray<
+    AtomCommandResult<{ readonly providers: ReadonlyArray<ServerProvider> }, unknown>
+  >;
+  readonly providerInstanceIds: ReadonlySet<ProviderInstanceId>;
+}): ServerProvider[] {
+  const matchedProviders: ServerProvider[] = [];
+  for (const result of input.results) {
+    if (result._tag === "Failure") continue;
+    for (const provider of result.value.providers) {
+      if (input.providerInstanceIds.has(provider.instanceId)) matchedProviders.push(provider);
+    }
+  }
+  return dedupeProvidersByInstanceId(matchedProviders);
+}
+
+export function firstFailedProviderUpdateMessage(
+  results: ReadonlyArray<AtomCommandResult<unknown, unknown>>,
+  resolve: MessageResolver = m,
+): string | null {
+  const failed = results.find((result) => result._tag === "Failure");
+  if (!failed || failed._tag !== "Failure") return null;
+  return (
+    thrownErrorMessage(squashAtomCommandFailure(failed), resolve) ??
+    resolve(msg("Provider update failed."))
+  );
+}

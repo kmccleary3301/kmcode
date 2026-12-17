@@ -13,6 +13,9 @@ export type StackedThreadToastOptions = {
   actionVariant?: ThreadToastData["actionVariant"];
   data?: Omit<ThreadToastData, "actionLayout">;
 };
+export const hiddenToastActionProps = {
+  children: null,
+} as const satisfies Pick<ComponentPropsWithoutRef<"button">, "children">;
 
 export function stackedThreadToast(
   options: StackedThreadToastOptions,

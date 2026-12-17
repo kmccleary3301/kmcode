@@ -56,7 +56,6 @@ import { McpSignInCard } from "./McpSignInCard";
 import { NativeNotice } from "./NativeNotice";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { ToolWorkEntryCard } from "./ToolWorkEntryCard";
-import { TranscriptStyleCtx } from "./transcriptStyle";
 import { readNativeTodoPlan, type NativeTodoPlan } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
@@ -540,7 +539,6 @@ function TimelineTodoWorkEntryRow(props: { readonly plan: NativeTodoPlan }) {
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
-  const transcriptStyle = use(TranscriptStyleCtx);
   const item = props.workEntry.projectedItem?.item;
   const childThreadId =
     item?.type === "notification" ? notificationChildThreadId(item.source) : undefined;
@@ -560,10 +558,10 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   }
   const todoPlan =
     item?.type === "todo_list" || item?.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
-  if (transcriptStyle !== "default" && todoPlan !== null) {
+  if (todoPlan !== null) {
     return <TimelineTodoWorkEntryRow plan={todoPlan} />;
   }
-  if (transcriptStyle !== "default" && isToolWorkEntry(props.workEntry)) {
+  if (isToolWorkEntry(props.workEntry)) {
     return (
       <TimelineToolWorkEntryCardRow
         workEntry={props.workEntry}
@@ -610,7 +608,6 @@ export function ViewedImagesTimelineRow({
 function WorkEntryLogRow(props: WorkEntryRowProps) {
   const { workEntry, workspaceRoot, displayLabel, groupAnchorKey } = props;
   const ctx = use(TimelineRowCtx);
-  const transcriptStyle = use(TranscriptStyleCtx);
   const serverIcon = useMcpServerIcon(workEntry.toolSource?.key);
   const gt = useGT();
   const m = useMessages();
@@ -722,20 +719,6 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         {nativeTerminalAction}
       </span>
     ) : undefined;
-  if (transcriptStyle !== "default" && notice?.type === "system_notice") {
-    return (
-      <NativeNotice
-        item={notice}
-        repeat={props.nativeNoticeRepeat}
-        timestampFormat={timestampFormat}
-        expanded={expanded}
-        action={noticeAction}
-        onExpandedChange={(open) => {
-          if (open !== expanded) toggleExpanded();
-        }}
-      />
-    );
-  }
   // The sign-in that finishes a server an agent added for the user; other notices stay rows.
   if (
     notice?.type === "system_notice" &&
@@ -749,6 +732,20 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
         providerThreadId={notice.providerThreadId}
         server={notice.mcpSignIn.server}
         noticeAt={DateTime.toEpochMillis(notice.updatedAt)}
+      />
+    );
+  }
+  if (notice?.type === "system_notice") {
+    return (
+      <NativeNotice
+        item={notice}
+        repeat={props.nativeNoticeRepeat}
+        timestampFormat={timestampFormat}
+        expanded={expanded}
+        action={noticeAction}
+        onExpandedChange={(open) => {
+          if (open !== expanded) toggleExpanded();
+        }}
       />
     );
   }

@@ -392,14 +392,18 @@ export const DiffColorScheme = Schema.Literals(["red-green", "blue-orange"]);
 const CodeTheme = Schema.Literals(["app", "vscode-default-high-contrast"]);
 const DEFAULT_CODE_THEME = "app" satisfies typeof CodeTheme.Type;
 
-export const TranscriptStyle = Schema.Literals([
-  "default",
-  "km",
-  "terminal",
-  "minimal",
-  "minimal-plus",
-]);
+export const TranscriptStyle = Schema.Literals(["km", "terminal", "minimal", "minimal-plus"]);
 export type TranscriptStyle = typeof TranscriptStyle.Type;
+const LegacyDefaultTranscriptStyle = Schema.Literal("default").pipe(
+  Schema.decodeTo(
+    TranscriptStyle,
+    SchemaTransformation.transform({
+      decode: (): TranscriptStyle => "minimal",
+      encode: () => "default" as const,
+    }),
+  ),
+);
+const TranscriptStyleSetting = Schema.Union([TranscriptStyle, LegacyDefaultTranscriptStyle]);
 /** How many of a running turn's latest edits, commands and subagents Minimal+ keeps open. */
 export const MIN_LIVE_STEPS_KEPT_OPEN = 0;
 export const MAX_LIVE_STEPS_KEPT_OPEN = 8;
@@ -504,7 +508,9 @@ export const ClientSettingsSchema = Schema.Struct({
   ),
   codeTheme: CodeTheme.pipe(Schema.withDecodingDefault(Effect.succeed(DEFAULT_CODE_THEME))),
   chatWidth: ChatWidth.pipe(Schema.withDecodingDefault(Effect.succeed("comfortable" as const))),
-  transcriptStyle: TranscriptStyle.pipe(Schema.withDecodingDefault(Effect.succeed("minimal"))),
+  transcriptStyle: TranscriptStyleSetting.pipe(
+    Schema.withDecodingDefault(Effect.succeed("minimal" as const)),
+  ),
   liveStepsKeptOpen: LiveStepsKeptOpen.pipe(
     Schema.withDecodingDefault(Effect.succeed(DEFAULT_LIVE_STEPS_KEPT_OPEN)),
   ),

@@ -696,13 +696,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const liveStepsKeptOpen = useClientSettings((settings) => settings.liveStepsKeptOpen);
   const autoOpen: TimelineAutoOpen =
-    transcriptStyle === "default"
-      ? "upstream"
-      : transcriptStyle === "minimal" || savedToolDetail === "minimal"
-        ? "none"
-        : transcriptStyle === "terminal"
-          ? "foreground"
-          : "live-excerpts";
+    transcriptStyle === "minimal" || savedToolDetail === "minimal"
+      ? "none"
+      : transcriptStyle === "terminal"
+        ? "foreground"
+        : "live-excerpts";
   const excerptsKeptOpen = transcriptStyle === "minimal-plus" && isWorking ? liveStepsKeptOpen : 0;
   const [excerptFold, setExcerptFold] = useState<ExcerptFold>(() => ({
     identity: listIdentityKey,
@@ -2070,10 +2068,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
         <TimelineRowActivityCtx value={activityState}>
           <TranscriptLinkScope threadRef={citationThreadRef} className="contents">
             <div
-              className={cn(
-                "relative h-full min-h-0",
-                transcriptStyle !== "default" && "km-transcript",
-              )}
+              className="km-transcript relative h-full min-h-0"
               data-transcript-style={transcriptStyle}
             >
               <TooltipScrollDismissArea

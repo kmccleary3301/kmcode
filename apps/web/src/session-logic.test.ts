@@ -1095,6 +1095,48 @@ describe("native provider presentation in the v2 timeline", () => {
     ).toBe("message");
   });
 
+  it("drops an answered approval once its step has a row, in either order", () => {
+    const step: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("step"),
+      type: "command_execution",
+      input: "bun test",
+      output: "",
+      exitCode: 0,
+    };
+    const waiting: OrchestrationV2TurnItem = {
+      ...base,
+      id: TurnItemId.make("approval"),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("approval"),
+      requestKind: "command",
+      prompt: "bun test",
+      status: "waiting",
+      completedAt: null,
+    };
+    const answered: OrchestrationV2TurnItem = { ...waiting, status: "completed" };
+    const other: OrchestrationV2TurnItem = {
+      ...answered,
+      id: TurnItemId.make("other-approval"),
+      prompt: "rm -rf dist",
+    };
+    // Each list extends or updates the one before it, as a live thread does.
+    const idsAfter = (...lists: ReadonlyArray<ReadonlyArray<OrchestrationV2TurnItem>>) => {
+      let projection: ReturnType<typeof deriveTimelineEntriesFromVisibleTurnItemsWithState> | null =
+        null;
+      for (const items of lists)
+        projection = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+          { visibleTurnItems: items.map(visible), optimisticMessages: [] },
+          projection,
+        );
+      return projection?.entries.map((entry) => entry.id);
+    };
+    expect(idsAfter([step, waiting])).toEqual(["step", "approval"]);
+    expect(idsAfter([step, waiting], [step, answered])).toEqual(["step"]);
+    expect(idsAfter([answered], [answered, step])).toEqual(["step"]);
+    expect(idsAfter([step], [step, other])).toEqual(["step", "other-approval"]);
+  });
+
   it("excludes checkpoint-only work from the timeline", () => {
     const message: OrchestrationV2TurnItem = {
       ...base,

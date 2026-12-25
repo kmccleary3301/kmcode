@@ -38,6 +38,15 @@ vi.mock("react-native", () => ({
     </button>
   ),
 }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return { default: { View } };
+});
+vi.mock("../../components/ui/Motion", () => ({
+  DisclosureTurn: Children,
+  FADE_IN: undefined,
+  FADE_OUT: undefined,
+}));
 vi.mock("@effect/atom-react", () => ({
   useAtomValue: () => AsyncResult.success({}),
   useAtomSet: () => () => {},

@@ -66,10 +66,10 @@ const ACTION_LABEL_OFFSET = 2;
 
 const THREAD_SWIPE_ACTIONS_WIDTH = ACTION_ITEM_WIDTH * 2;
 const THREAD_SWIPE_SPRING = {
-  damping: 26,
-  mass: 0.7,
+  damping: 42,
+  mass: 1,
   overshootClamping: true,
-  stiffness: 330,
+  stiffness: 439,
 };
 
 interface ThreadSwipeAction {

@@ -15,6 +15,7 @@ import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useMemo, useState, type ComponentProps } from "react";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
 import { PressScale } from "../../components/ui/PressScale";
@@ -27,6 +28,7 @@ import { PullRequestAvatar } from "./PullRequestPresentation";
 import { PullRequestMarkdown } from "./PullRequestMarkdown";
 import { PullRequestCommentFooter } from "./PullRequestReactions";
 import { collapsedTimelineCommentMarkdown } from "./PullRequestTimeline.logic";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
@@ -56,6 +58,7 @@ function TimelineComment({
   const messages = useMessages();
   const { themeVariables: colors } = useAppearancePreferences();
   const long = comment.body.length > 450 || comment.body.split("\n").length > 8;
+  const reveal = useDisclosureLayout();
   const content = useMemo(
     () => pullRequestDescriptionContent(parseMarkdownDocument(comment.body), [], messages),
     [comment.body, messages],
@@ -133,7 +136,10 @@ function TimelineComment({
           </Text>
         ) : null}
         {hasBody ? (
-          <View className={linked ? "gap-2 overflow-hidden rounded-xl bg-primary/10 p-3" : "gap-2"}>
+          <Animated.View
+            layout={expanded && long ? reveal : undefined}
+            className={linked ? "gap-2 overflow-hidden rounded-xl bg-primary/10 p-3" : "gap-2"}
+          >
             <View
               collapsable={false}
               style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}
@@ -144,7 +150,7 @@ function TimelineComment({
               />
             </View>
             {collapsed ? toggle : null}
-          </View>
+          </Animated.View>
         ) : null}
         <PullRequestCommentFooter
           collapsed={collapsed}

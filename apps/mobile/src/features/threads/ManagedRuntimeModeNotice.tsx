@@ -5,10 +5,12 @@ import {
 } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useGT, useMessages } from "gt-react-native";
+import Animated from "react-native-reanimated";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { FADE_IN, PANEL_EXITING } from "../../components/ui/Motion";
 import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
@@ -39,16 +41,18 @@ export function ManagedRuntimeModeNotice(props: {
   );
   const targetLabel = choices.find((choice) => choice.mode === target)?.label;
   return (
-    <RaisedSurface floating className="mx-4 mb-3 gap-2 p-4">
-      <AppText textRole="footnote" className="text-foreground">
-        {gt`${{ denial }} Switch this thread's mode to continue.`}
-      </AppText>
-      {target === undefined || targetLabel === undefined ? null : (
-        <Button
-          label={gt`Switch to ${{ mode: messages(targetLabel) }}`}
-          onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
-        />
-      )}
-    </RaisedSurface>
+    <Animated.View entering={FADE_IN} exiting={PANEL_EXITING}>
+      <RaisedSurface floating className="mx-4 mb-3 gap-2 p-4">
+        <AppText textRole="footnote" className="text-foreground">
+          {gt`${{ denial }} Switch this thread's mode to continue.`}
+        </AppText>
+        {target === undefined || targetLabel === undefined ? null : (
+          <Button
+            label={gt`Switch to ${{ mode: messages(targetLabel) }}`}
+            onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
+          />
+        )}
+      </RaisedSurface>
+    </Animated.View>
   );
 }

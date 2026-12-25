@@ -338,8 +338,10 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
     updatePreferences({ androidNavigationStyle: value });
 
   const setBaseFontSize = (value: number) => {
-    applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
-    updatePreferences({ baseFontSize: value });
+    void changeLook(() => {
+      applyThemeRuntime({ ...currentRuntimeState(), baseFontSize: value });
+      updatePreferences({ baseFontSize: value });
+    }, motion);
   };
 
   const fontId = resolveMobileFontId(storedPreferences?.fontId, hasAnthropicFonts);

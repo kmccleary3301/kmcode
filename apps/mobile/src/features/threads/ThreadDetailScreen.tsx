@@ -149,7 +149,7 @@ import Animated, {
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
-import { FADE_IN, useMobileMotion } from "../../components/ui/Motion";
+import { FADE_IN, PANEL_EXITING, panelExit, useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_MOTION } from "../../lib/designTokens";
 import { MOBILE_EASING } from "../../lib/easing";
 import { scheduleOnUI } from "react-native-worklets";
@@ -444,30 +444,6 @@ const CARD_ENTERING = FadeInDown.duration(MOBILE_MOTION.enter)
   .easing(MOBILE_EASING.enter)
   .withInitialValues({ opacity: 0, transform: [{ translateY: 12 }] })
   .reduceMotion(ReduceMotion.System);
-
-const PANEL_FALL = 8;
-
-/**
- * The panels hang from the composer, so when one goes they shrink from the top and would carry it
- * down with them. This holds it where it stood while it fades. A panel that stood in the composer's
- * place would be carried up by [composerHeight].
- */
-const panelExit = (values: ExitAnimationsValues, composerHeight: number) => {
-  "worklet";
-  const timing = { duration: MOBILE_MOTION.exit, reduceMotion: ReduceMotion.System };
-  const rest = composerHeight - values.currentHeight;
-  return {
-    initialValues: { opacity: 1, transform: [{ translateY: rest }] },
-    animations: {
-      opacity: withTiming(0, timing),
-      transform: [{ translateY: withTiming(rest + PANEL_FALL, timing) }],
-    },
-  };
-};
-const PANEL_EXITING = (values: ExitAnimationsValues) => {
-  "worklet";
-  return panelExit(values, 0);
-};
 
 // A scheduled wake can happen without a newer server update, so the tracker
 // is told when one takes effect. The shell's updatedAt ticks while a run
@@ -2274,11 +2250,13 @@ function ThreadDetailBody(
                       />
                     ) : null}
                     {props.onCloseBackground && backgroundLine ? (
-                      <ThreadStatusLine
-                        line={backgroundLine}
-                        iconColor={themeVariables["--color-icon-subtle"]}
-                        onClose={props.onCloseBackground}
-                      />
+                      <Animated.View entering={FADE_IN} exiting={PANEL_EXITING}>
+                        <ThreadStatusLine
+                          line={backgroundLine}
+                          iconColor={themeVariables["--color-icon-subtle"]}
+                          onClose={props.onCloseBackground}
+                        />
+                      </Animated.View>
                     ) : null}
                     {props.feedbackSubmissions.map((submission) => (
                       <ComposerFeedback

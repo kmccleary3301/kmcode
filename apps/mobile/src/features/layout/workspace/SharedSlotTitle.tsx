@@ -1,10 +1,11 @@
 import { msg, useGT, useMessages } from "gt-react-native";
-import { Platform, Pressable } from "react-native";
+import { Platform } from "react-native";
 import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { mobilePreferencesAtom } from "../../../state/preferences";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import { PressScale } from "../../../components/ui/PressScale";
 import { AppText as Text } from "../../../components/ui/AppText";
 import { Menu } from "../../../components/ui/Menu";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
@@ -52,11 +53,11 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
         if (isSharedSlotTab(id) && id !== props.tab) selectTab(id);
       }}
     >
-      <Pressable
+      <PressScale
         accessibilityRole="button"
         accessibilityLabel={gt`${{ list: messages(TITLES[props.tab]) }}, switch list`}
         hitSlop={8}
-        className="flex-row items-center gap-1.5"
+        contentClassName="flex-row items-center gap-1.5"
       >
         {title}
         <SymbolView
@@ -66,7 +67,7 @@ export function SharedSlotTitle(props: { readonly tab: SharedSlotTab }) {
           type="monochrome"
           weight="semibold"
         />
-      </Pressable>
+      </PressScale>
     </Menu>
   );
 }

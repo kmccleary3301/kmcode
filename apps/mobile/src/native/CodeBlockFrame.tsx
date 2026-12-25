@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
-import { Pressable, StyleSheet, Text, View } from "react-native";
+import { StyleSheet, Text, View } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../components/ui/AppSymbol";
+import { PressScale } from "../components/ui/PressScale";
 import { themeColorWithAlpha } from "../lib/mobileTheme";
 import type { NativeMarkdownTextStyle } from "./SelectableMarkdownText.types";
 
@@ -59,7 +60,7 @@ export function CodeBlockHeaderButton(props: {
   readonly onPress: () => void;
 }) {
   return (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityLabel={props.label}
       hitSlop={10}
@@ -75,7 +76,7 @@ export function CodeBlockHeaderButton(props: {
         }
         type="monochrome"
       />
-    </Pressable>
+    </PressScale>
   );
 }
 

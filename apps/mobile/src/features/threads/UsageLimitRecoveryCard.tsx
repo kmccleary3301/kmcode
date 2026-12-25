@@ -18,11 +18,13 @@ import { useMessages, useGT } from "gt-react-native";
 
 import { useState } from "react";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { FADE_IN, PANEL_EXITING } from "../../components/ui/Motion";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
@@ -168,66 +170,68 @@ export function UsageLimitRecoveryCard({
         ? gt`Review your usage settings in ChatGPT.`
         : gt`The provider did not report a reset time. Retry manually when your limit is available.`));
   return (
-    <RaisedSurface
-      floating
-      accessibilityRole={chatGptLimit ? "alert" : undefined}
-      className="mx-3 mb-2 gap-3 p-4"
-    >
-      <View className="gap-1">
-        <View className="flex-row items-center gap-2">
-          {chatGptLimit ? <ProviderIcon provider="codex" size={16} /> : null}
-          <Text className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
-            {chatGptLimit ? gt`ChatGPT usage limit reached` : gt`Usage limit reached`}
-          </Text>
-        </View>
-        <Text className="font-sans text-sm text-foreground-muted">{detail}</Text>
-        {workspaceLimit && isRetry && resumes && resetText !== null ? (
-          <Text className="font-sans text-sm text-foreground-muted">{resetText}</Text>
-        ) : null}
-      </View>
-      {chatGptLimit || canSchedule ? (
+    <Animated.View entering={FADE_IN} exiting={PANEL_EXITING}>
+      <RaisedSurface
+        floating
+        accessibilityRole={chatGptLimit ? "alert" : undefined}
+        className="mx-3 mb-2 gap-3 p-4"
+      >
         <View className="gap-1">
-          {canSchedule ? (
-            <View className="flex-row flex-wrap items-center gap-2">
-              <View className="min-w-0 grow">
-                <Button
-                  tone="secondary"
-                  label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || (!snoozed && resetPassed)}
-                  onPress={() => void toggle("snooze")}
-                />
-              </View>
-              <View className="min-w-0 grow">
-                <Button
-                  tone={scheduled ? "secondary" : "primary"}
-                  label={
-                    scheduled
-                      ? gt`Cancel auto-resume`
-                      : resetPassed
-                        ? gt`Resume now`
-                        : gt`Resume at reset`
-                  }
-                  disabled={pending}
-                  onPress={() => void toggle("resume")}
-                />
-              </View>
-            </View>
-          ) : null}
-          {chatGptLimit ? (
-            <Button
-              tone={canSchedule ? "quiet" : "secondary"}
-              label={action.label}
-              disabled={actionPending}
-              onPress={action.run}
-            />
+          <View className="flex-row items-center gap-2">
+            {chatGptLimit ? <ProviderIcon provider="codex" size={16} /> : null}
+            <Text className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
+              {chatGptLimit ? gt`ChatGPT usage limit reached` : gt`Usage limit reached`}
+            </Text>
+          </View>
+          <Text className="font-sans text-sm text-foreground-muted">{detail}</Text>
+          {workspaceLimit && isRetry && resumes && resetText !== null ? (
+            <Text className="font-sans text-sm text-foreground-muted">{resetText}</Text>
           ) : null}
         </View>
-      ) : null}
-      {error ? (
-        <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
-          {error}
-        </Text>
-      ) : null}
-    </RaisedSurface>
+        {chatGptLimit || canSchedule ? (
+          <View className="gap-1">
+            {canSchedule ? (
+              <View className="flex-row flex-wrap items-center gap-2">
+                <View className="min-w-0 grow">
+                  <Button
+                    tone="secondary"
+                    label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
+                    disabled={pending || (!snoozed && resetPassed)}
+                    onPress={() => void toggle("snooze")}
+                  />
+                </View>
+                <View className="min-w-0 grow">
+                  <Button
+                    tone={scheduled ? "secondary" : "primary"}
+                    label={
+                      scheduled
+                        ? gt`Cancel auto-resume`
+                        : resetPassed
+                          ? gt`Resume now`
+                          : gt`Resume at reset`
+                    }
+                    disabled={pending}
+                    onPress={() => void toggle("resume")}
+                  />
+                </View>
+              </View>
+            ) : null}
+            {chatGptLimit ? (
+              <Button
+                tone={canSchedule ? "quiet" : "secondary"}
+                label={action.label}
+                disabled={actionPending}
+                onPress={action.run}
+              />
+            ) : null}
+          </View>
+        ) : null}
+        {error ? (
+          <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
+            {error}
+          </Text>
+        ) : null}
+      </RaisedSurface>
+    </Animated.View>
   );
 }

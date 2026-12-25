@@ -7,10 +7,11 @@ import { Button } from "../../../components/ui/Button";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, Var } from "gt-react-native";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import { RowPressable } from "../../../components/ui/RowPressable";
 import { RaisedSurface } from "../../../components/ui/RaisedSurface";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
@@ -297,7 +298,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               const name = file.path.slice(slash + 1);
               const directory = slash >= 0 ? file.path.slice(0, slash) : null;
               return (
-                <Pressable
+                <RowPressable
                   key={file.path}
                   className="min-h-14 flex-row items-center gap-3 py-2.5"
                   accessibilityRole="checkbox"
@@ -357,7 +358,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                       </Text>
                     ) : null}
                   </View>
-                </Pressable>
+                </RowPressable>
               );
             })}
           </RaisedSurface>

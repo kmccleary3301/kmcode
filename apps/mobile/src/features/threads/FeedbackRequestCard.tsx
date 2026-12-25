@@ -20,11 +20,13 @@ import type { OrchestrationV2ProjectedTurnItem } from "@t3tools/contracts/orches
 import { useAtomValue } from "@effect/atom-react";
 import { useRef, useState } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -64,7 +66,11 @@ export function FeedbackRequestCard(props: {
           {m(TITLE)} · {display.label}
         </Text>
       </Pressable>
-      {open ? <FeedbackPreview preview={item.preview} /> : null}
+      {open ? (
+        <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+          <FeedbackPreview preview={item.preview} />
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -199,8 +205,9 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
               {feedbackTraceSummary(preview.trace, m)} · {outlineOpen ? gt`Hide` : gt`Show`}
             </Text>
           </Pressable>
-          {outlineOpen
-            ? feedbackTraceLines(preview.trace, m).map((entry) => (
+          {outlineOpen ? (
+            <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+              {feedbackTraceLines(preview.trace, m).map((entry) => (
                 <View key={entry.key} className="gap-0.5">
                   <Text className="font-mono text-xs text-foreground-muted">{entry.line}</Text>
                   {entry.text !== undefined ? (
@@ -209,8 +216,9 @@ function FeedbackPreview({ preview }: { readonly preview: AgentFeedbackPreview }
                     </Text>
                   ) : null}
                 </View>
-              ))
-            : null}
+              ))}
+            </Animated.View>
+          ) : null}
         </View>
       ) : null}
     </View>

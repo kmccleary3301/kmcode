@@ -10,10 +10,12 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { useGT } from "gt-react-native";
 import { useEffect, useEffectEvent, useState } from "react";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { FADE_IN, PANEL_EXITING } from "../../components/ui/Motion";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
@@ -128,7 +130,11 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
     if (movedId !== undefined) follow(connectedThere, screenFocused, turnedOff);
   }, [movedId, connectedThere, screenFocused, turnedOff]);
   if (handoff === null && threadAwaitsAdoption(thread)) {
-    return <AdoptMovedThread thread={thread} canAdopt={canAdopt} />;
+    return (
+      <Animated.View entering={FADE_IN} exiting={PANEL_EXITING}>
+        <AdoptMovedThread thread={thread} canAdopt={canAdopt} />
+      </Animated.View>
+    );
   }
   if (handoff === null || (handoff.state === "failed" && dismissed === handoff.handoffId)) {
     return null;
@@ -184,60 +190,64 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           : null;
 
   return (
-    <RaisedSurface floating className="mx-3 mb-2 gap-2 p-4">
-      <Text
-        className={cn(
-          "text-base font-t3-medium",
-          handoff.state === "failed" ? "text-danger-foreground" : "text-foreground",
+    <Animated.View entering={FADE_IN} exiting={PANEL_EXITING}>
+      <RaisedSurface floating className="mx-3 mb-2 gap-2 p-4">
+        <Text
+          className={cn(
+            "text-base font-t3-medium",
+            handoff.state === "failed" ? "text-danger-foreground" : "text-foreground",
+          )}
+        >
+          {title}
+        </Text>
+        {detail === null ? null : (
+          <Text className="text-sm text-foreground-secondary">{detail}</Text>
         )}
-      >
-        {title}
-      </Text>
-      {detail === null ? null : <Text className="text-sm text-foreground-secondary">{detail}</Text>}
-      {handoff.state === "pending" ? (
-        <Button
-          label={gt`Keep it here`}
-          size="compact"
-          loading={cancelling}
-          disabled={!canMove}
-          onPress={() => void keepHere()}
-        />
-      ) : handoff.state === "departed" ? (
-        <Button
-          label={gt`Open on ${{ machine }}`}
-          size="compact"
-          icon="arrow.up.right"
-          onPress={openThere}
-        />
-      ) : handoff.state === "failed" ? (
-        <View className="flex-row gap-2">
-          {canMove ? (
-            <Button
-              label={gt`Try again`}
-              size="compact"
-              onPress={() =>
-                navigation.navigate("ThreadHandoff", {
-                  environmentId: thread.environmentId,
-                  threadId: thread.id,
-                })
-              }
-            />
-          ) : null}
+        {handoff.state === "pending" ? (
           <Button
-            label={gt`Dismiss`}
+            label={gt`Keep it here`}
             size="compact"
-            tone="quiet"
-            onPress={() => {
-              // Hidden here at once; clearing it on the environment closes it on every device.
-              setDismissed(handoff.handoffId);
-              void cancel({
-                environmentId: thread.environmentId,
-                input: { threadId: thread.id, handoffId: handoff.handoffId },
-              });
-            }}
+            loading={cancelling}
+            disabled={!canMove}
+            onPress={() => void keepHere()}
           />
-        </View>
-      ) : null}
-    </RaisedSurface>
+        ) : handoff.state === "departed" ? (
+          <Button
+            label={gt`Open on ${{ machine }}`}
+            size="compact"
+            icon="arrow.up.right"
+            onPress={openThere}
+          />
+        ) : handoff.state === "failed" ? (
+          <View className="flex-row gap-2">
+            {canMove ? (
+              <Button
+                label={gt`Try again`}
+                size="compact"
+                onPress={() =>
+                  navigation.navigate("ThreadHandoff", {
+                    environmentId: thread.environmentId,
+                    threadId: thread.id,
+                  })
+                }
+              />
+            ) : null}
+            <Button
+              label={gt`Dismiss`}
+              size="compact"
+              tone="quiet"
+              onPress={() => {
+                // Hidden here at once; clearing it on the environment closes it on every device.
+                setDismissed(handoff.handoffId);
+                void cancel({
+                  environmentId: thread.environmentId,
+                  input: { threadId: thread.id, handoffId: handoff.handoffId },
+                });
+              }}
+            />
+          </View>
+        ) : null}
+      </RaisedSurface>
+    </Animated.View>
   );
 }

@@ -24,6 +24,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { serverEnvironment } from "../../state/server";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import {
@@ -36,6 +37,7 @@ import { BranchNamingSettings } from "./components/BranchNamingSettings";
 import { DatabaseStorageNotice } from "./components/DatabaseStorageNotice";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { DisclosureTurn, FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsSwitchRow } from "./components/SettingsSwitchRow";
 import { IssueTrackerSection } from "./components/IssueTrackerSection";
@@ -475,14 +477,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       >
                         {m(alwaysAllowedCount(rememberedApprovals.length))}
                       </Text>
-                      <SymbolView
-                        name={approvalsOpen ? "chevron.down" : "chevron.right"}
-                        size={16}
-                        tintColorClassName="accent-chevron"
-                      />
+                      <DisclosureTurn expanded={approvalsOpen}>
+                        <SymbolView
+                          name="chevron.right"
+                          size={16}
+                          tintColorClassName="accent-chevron"
+                        />
+                      </DisclosureTurn>
                     </Pressable>
                     {approvalsOpen ? (
-                      <>
+                      <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
                         {rememberedApprovals.map((entry) => {
                           const { approval, environmentId, detail } = entry;
                           const disabled = !writableEnvironments.has(environmentId);
@@ -539,7 +543,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                             className="text-danger-foreground"
                           >{gt`Reset all`}</Text>
                         </Pressable>
-                      </>
+                      </Animated.View>
                     ) : null}
                   </SettingsSection>
                 ) : null}

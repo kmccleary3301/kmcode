@@ -35,7 +35,7 @@ import {
   filePreviewKind,
   hostPreviewMimeTypeFromExtension,
 } from "@t3tools/shared/filePreview";
-import { LegendList } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import * as Schema from "effect/Schema";
 import { fetch } from "expo/fetch";
 import { File } from "expo-file-system";
@@ -58,6 +58,8 @@ import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppBar } from "../../components/ui/AppBar";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { DisclosureTurn } from "../../components/ui/Motion";
+import { useListMotion } from "../../components/ui/ListMotion";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -361,12 +363,14 @@ function ZipTreeRowView(props: {
     >
       <View className="w-4 items-center">
         {entry ? null : (
-          <SymbolView
-            name={props.collapsed ? "chevron.right" : "chevron.down"}
-            size={12}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
+          <DisclosureTurn expanded={!props.collapsed}>
+            <SymbolView
+              name="chevron.right"
+              size={12}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </DisclosureTurn>
         )}
       </View>
       <View className="w-5 items-center">
@@ -521,6 +525,10 @@ function ZipArchiveList(props: {
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
   const { archive } = props;
   const rows = flattenZipTree(buildZipTree(archive.entries), collapsed, query);
+  const listMotion = useListMotion({
+    hasRows: rows.length > 0,
+    searching: query.trim().length > 0,
+  });
   const toggle = (path: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -531,7 +539,8 @@ function ZipArchiveList(props: {
   const bottomInset = useContentBottomInset();
   return (
     <View className="flex-1 bg-sheet">
-      <LegendList
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
         renderScrollComponent={NativeScrollView}
         contentInset={{ top: props.headerInset, bottom: bottomInset }}
         className="flex-1"

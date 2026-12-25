@@ -15,6 +15,11 @@ vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return { default: { View } };
+});
+vi.mock("../../components/ui/Motion", () => ({ FADE_IN: undefined, PANEL_EXITING: undefined }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
 vi.mock("../../components/ui/RaisedSurface", () => ({

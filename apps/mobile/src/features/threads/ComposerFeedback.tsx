@@ -5,11 +5,13 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { PressScale } from "../../components/ui/PressScale";
+import { FADE_IN, PANEL_EXITING } from "../../components/ui/Motion";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 export function ComposerFeedback({
@@ -24,7 +26,7 @@ export function ComposerFeedback({
   const notice = codexFeedbackNotice(submission, m);
   if (!notice) return null;
   return (
-    <View className="px-4 pb-3">
+    <Animated.View entering={FADE_IN} exiting={PANEL_EXITING} className="px-4 pb-3">
       <RaisedSurface floating className="gap-2 p-4">
         <View className="flex-row items-center gap-3">
           <Text accessibilityLiveRegion="polite" className="min-w-0 flex-1 text-sm text-foreground">
@@ -62,6 +64,6 @@ export function ComposerFeedback({
           />
         ) : null}
       </RaisedSurface>
-    </View>
+    </Animated.View>
   );
 }

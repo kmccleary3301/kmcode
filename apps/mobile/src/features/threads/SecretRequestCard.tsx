@@ -26,12 +26,13 @@ import type { ServerSettings } from "@t3tools/contracts/settings";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Pressable, View, type ColorValue } from "react-native";
+import { View, type ColorValue } from "react-native";
 
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { SecretTextInput } from "../../components/ui/SecretTextInput";
+import { PressScale } from "../../components/ui/PressScale";
 import type { SecretTextInputHandle } from "../../components/ui/SecretTextInput.types";
 import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
@@ -323,9 +324,10 @@ function PendingSecretRequestForm(props: {
         onPress={() => save(values)}
       />
       <View className="flex-row items-center justify-between gap-2">
-        <Pressable
+        <PressScale
           accessibilityRole="button"
-          className="min-h-12 flex-1 flex-row items-center gap-1.5"
+          className="min-h-12 flex-1 justify-center"
+          contentClassName="flex-row items-center gap-1.5"
           hitSlop={4}
           onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
         >
@@ -338,7 +340,7 @@ function PendingSecretRequestForm(props: {
           <Text className="flex-1 font-sans text-xs text-foreground-muted" numberOfLines={1}>
             {secretRequestPrivacyLabel(item, m)}
           </Text>
-        </Pressable>
+        </PressScale>
         <Button
           label={gt({ context: "verb, refuses the secret request" })`Decline`}
           tone="quiet"

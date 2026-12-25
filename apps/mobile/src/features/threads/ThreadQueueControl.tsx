@@ -40,6 +40,9 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
+import { FADE_OUT } from "../../components/ui/Motion";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
+import Animated from "react-native-reanimated";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
@@ -142,6 +145,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const insets = useSafeAreaInsets();
   const gt = useGT();
   const m = useMessages();
+  const rowLayout = useDisclosureLayout();
   const workflow = useThreadQueueWorkflow(target);
   const threadShell = useQuietThreadShell(target);
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
@@ -336,7 +340,12 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (source) => mentionedModels.find((model) => model.source === source)?.label,
           ) || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
-          <View key={run.id} className="flex-row items-center bg-sheet">
+          <Animated.View
+            key={run.id}
+            layout={rowLayout}
+            exiting={FADE_OUT}
+            className="flex-row items-center bg-sheet"
+          >
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
               background={theme["--color-sheet-solid"]}
@@ -450,7 +459,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                 ) : null}
               </View>
             </QueueRowSwipeable>
-          </View>
+          </Animated.View>
         );
       })}
     </ScrollView>

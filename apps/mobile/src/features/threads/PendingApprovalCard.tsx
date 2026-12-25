@@ -20,9 +20,10 @@ import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { T, msg, useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import * as Haptics from "expo-haptics";
 import { type ComponentRef, useRef, useState } from "react";
-import { Pressable, ScrollView, View, useWindowDimensions } from "react-native";
+import { ScrollView, View, useWindowDimensions } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { PressScale } from "../../components/ui/PressScale";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { cn } from "../../lib/cn";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -260,7 +261,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
             </Text>
           ) : null}
           {props.approval.fullAccessOverride ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityState={{ expanded: explanationOpen }}
               className="min-h-12 justify-center"
@@ -277,7 +278,7 @@ export function PendingApprovalCard(props: PendingApprovalCardProps) {
                   </Text>
                 </Animated.View>
               ) : null}
-            </Pressable>
+            </PressScale>
           ) : null}
           {!canRespond ? (
             <Text className="font-sans text-sm text-foreground-muted">

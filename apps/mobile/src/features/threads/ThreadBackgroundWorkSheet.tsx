@@ -26,11 +26,13 @@ import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
 import { useState, type ReactNode } from "react";
 import { Pressable, ScrollView, View } from "react-native";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import * as Dialog from "../../components/ui/Dialog";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { Button } from "../../components/ui/Button";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -107,6 +109,15 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
     .sort((a, b) => a.priority - b.priority);
   const count = watches.length;
   const showRepository = new Set(watches.map(({ link }) => link?.repository)).size > 1;
+  const watchRows = watches.map(({ link, item }) =>
+    link ? (
+      <WatchRow key={item.taskId} link={link} showRepository={showRepository} onOpen={openPr} />
+    ) : (
+      <Text key={item.taskId} className="py-2 text-sm">
+        {item.label}
+      </Text>
+    ),
+  );
   const rows = items
     .filter((item) => !isPullRequestWatchTask(item))
     .map((item) => {
@@ -299,20 +310,14 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   </Pressable>
                 ) : null}
               </View>
-              {(expanded ? watches : watches.slice(0, 3)).map(({ link, item }) =>
-                link ? (
-                  <WatchRow
-                    key={item.taskId}
-                    link={link}
-                    showRepository={showRepository}
-                    onOpen={openPr}
-                  />
-                ) : (
-                  <Text key={item.taskId} className="py-2 text-sm">
-                    {item.label}
-                  </Text>
-                ),
-              )}
+              {watchRows.slice(0, 3)}
+              <LayoutAnimationConfig skipEntering>
+                {expanded && count > 3 ? (
+                  <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+                    {watchRows.slice(3)}
+                  </Animated.View>
+                ) : null}
+              </LayoutAnimationConfig>
             </View>
           ) : null}
         </ScrollView>

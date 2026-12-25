@@ -22,11 +22,14 @@ import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useRef, useState, type ReactNode } from "react";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import { Platform, Pressable, ScrollView, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { DisclosureTurn, FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -69,6 +72,7 @@ function EnvironmentPickerRow(props: {
   const gt = useGT();
   const messages = useMessages();
   const [expanded, setExpanded] = useState(false);
+  const layout = useDisclosureLayout();
   const { presentation } = useEnvironmentPresentation(props.environmentId);
   const { diagnosis, state } = useConnectionDiagnosis(props.environmentId, presentation);
   const { onReconnectEnvironment } = useRemoteConnections();
@@ -77,7 +81,13 @@ function EnvironmentPickerRow(props: {
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
-    <View className={cn("bg-raised", !props.isLast && "border-b-hairline border-border-subtle")}>
+    <Animated.View
+      layout={layout}
+      className={cn(
+        "overflow-hidden bg-raised",
+        !props.isLast && "border-b-hairline border-border-subtle",
+      )}
+    >
       <View className="flex-row items-center">
         <RowPressable
           accessibilityRole="radio"
@@ -136,15 +146,13 @@ function EnvironmentPickerRow(props: {
           onPress={() => setExpanded(!expanded)}
           className="min-h-11 min-w-11 items-center justify-center active:opacity-65"
         >
-          <SymbolView
-            name={expanded ? "chevron.up" : "chevron.down"}
-            size={13}
-            tintColorClassName="accent-icon-muted"
-          />
+          <DisclosureTurn expanded={expanded} to={180}>
+            <SymbolView name="chevron.down" size={13} tintColorClassName="accent-icon-muted" />
+          </DisclosureTurn>
         </Pressable>
       </View>
       {expanded ? (
-        <View className="gap-3 px-4 pb-4">
+        <Animated.View entering={FADE_IN} exiting={FADE_OUT} className="gap-3 px-4 pb-4">
           {diagnosis ? (
             <ConnectionDiagnosisDetails hostLabel={props.title} diagnosis={diagnosis} />
           ) : (
@@ -163,9 +171,9 @@ function EnvironmentPickerRow(props: {
               onPress={() => onReconnectEnvironment(props.environmentId)}
             />
           ) : null}
-        </View>
+        </Animated.View>
       ) : null}
-    </View>
+    </Animated.View>
   );
 }
 

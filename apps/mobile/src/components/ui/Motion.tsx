@@ -8,6 +8,7 @@ import Animated, {
   useSharedValue,
   withDelay,
   withTiming,
+  type ExitAnimationsValues,
 } from "react-native-reanimated";
 import { scheduleOnRN } from "react-native-worklets";
 
@@ -63,6 +64,31 @@ export const BAR_OUT = FadeOut.duration(MOBILE_MOTION.adjust)
   .delay(40)
   .easing(MOBILE_EASING.enter)
   .reduceMotion(ReduceMotion.Never);
+
+const PANEL_FALL = 8;
+
+/**
+ * The panels hang from the composer, so when one goes they shrink from the top and would carry it
+ * down with them. This holds it where it stood while it fades. A panel that stood in the composer's
+ * place would be carried up by [composerHeight].
+ */
+export function panelExit(values: ExitAnimationsValues, composerHeight: number) {
+  "worklet";
+  const timing = { duration: MOBILE_MOTION.exit, reduceMotion: ReduceMotion.System };
+  const rest = composerHeight - values.currentHeight;
+  return {
+    initialValues: { opacity: 1, transform: [{ translateY: rest }] },
+    animations: {
+      opacity: withTiming(0, timing),
+      transform: [{ translateY: withTiming(rest + PANEL_FALL, timing) }],
+    },
+  };
+}
+
+export const PANEL_EXITING = (values: ExitAnimationsValues) => {
+  "worklet";
+  return panelExit(values, 0);
+};
 
 // For chrome that the next page draws in the same place. It stays until that page has faded in
 // under it, so the two never show a gap.

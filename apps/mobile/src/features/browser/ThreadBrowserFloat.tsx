@@ -10,6 +10,7 @@ import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
 import { useAppForeground } from "../../lib/appState";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { browserTabTitle } from "./browserTabs";
@@ -133,15 +134,16 @@ function FloatingBrowserPlayer(props: {
           />
         </View>
       </Pressable>
-      <Pressable
+      <PressScale
         accessibilityRole="button"
         accessibilityLabel={gt`Close floating preview`}
         hitSlop={8}
         onPress={props.onClose}
-        className="absolute right-1.5 top-1.5 size-6 items-center justify-center rounded-full bg-black/55"
+        className="absolute right-1.5 top-1.5"
+        contentClassName="size-6 items-center justify-center rounded-full bg-black/55"
       >
         <SymbolView name="xmark" size={11} tintColor="#ffffff" type="monochrome" />
-      </Pressable>
+      </PressScale>
     </Animated.View>
   );
 }

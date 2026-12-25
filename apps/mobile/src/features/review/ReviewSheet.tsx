@@ -18,7 +18,8 @@ import {
   useRef,
   useState,
 } from "react";
-import { Pressable, ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import { ScrollView, type NativeSyntheticEvent, StyleSheet, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -27,6 +28,8 @@ import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { BAR_OUT, FADE_IN } from "../../components/ui/Motion";
+import { PressScale } from "../../components/ui/PressScale";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import {
@@ -228,7 +231,9 @@ export function ReviewSelectionActionBar(props: {
 
   if (!action.onOpenComment && !action.onQuote) {
     return (
-      <View
+      <Animated.View
+        entering={FADE_IN}
+        exiting={BAR_OUT}
         pointerEvents="box-none"
         style={{
           position: "absolute",
@@ -249,10 +254,10 @@ export function ReviewSelectionActionBar(props: {
           />
           <Text className="text-base font-t3-medium text-primary-foreground">{action.title}</Text>
         </View>
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Clear line selection`}
-          className="h-12 w-12 items-center justify-center rounded-full bg-primary"
+          contentClassName="h-12 w-12 items-center justify-center rounded-full bg-primary"
           onPress={props.onClear}
         >
           <SymbolView
@@ -261,13 +266,15 @@ export function ReviewSelectionActionBar(props: {
             tintColorClassName="accent-primary-foreground"
             type="monochrome"
           />
-        </Pressable>
-      </View>
+        </PressScale>
+      </Animated.View>
     );
   }
 
   return (
-    <View
+    <Animated.View
+      entering={FADE_IN}
+      exiting={BAR_OUT}
       pointerEvents="box-none"
       style={{
         position: "absolute",
@@ -288,11 +295,11 @@ export function ReviewSelectionActionBar(props: {
               </Text>
             ) : null}
           </View>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={gt`Clear line selection`}
             hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
+            contentClassName="h-7 w-7 items-center justify-center rounded-full bg-subtle-strong"
             onPress={props.onClear}
           >
             <SymbolView
@@ -301,15 +308,16 @@ export function ReviewSelectionActionBar(props: {
               tintColorClassName="accent-foreground-muted"
               type="monochrome"
             />
-          </Pressable>
+          </PressScale>
         </View>
 
         <View className="flex-row gap-2">
           {action.onQuote ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityLabel={gt`Quote selection in composer`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
+              className="flex-1"
+              contentClassName="h-11 flex-row items-center justify-center gap-2 rounded-full bg-primary px-4"
               onPress={action.onQuote}
             >
               <SymbolView
@@ -321,13 +329,14 @@ export function ReviewSelectionActionBar(props: {
               <Text className="text-sm font-t3-medium text-primary-foreground">
                 {gt({ context: "verb, quotes selected code into the prompt" })`Quote`}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
           {action.onOpenComment ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityLabel={gt`Comment on selection`}
-              className="h-11 flex-1 flex-row items-center justify-center gap-2 rounded-full bg-subtle px-4"
+              className="flex-1"
+              contentClassName="h-11 flex-row items-center justify-center gap-2 rounded-full bg-subtle px-4"
               onPress={action.onOpenComment}
             >
               <SymbolView
@@ -339,11 +348,11 @@ export function ReviewSelectionActionBar(props: {
               <Text className="text-sm font-t3-medium text-foreground">
                 {gt({ context: "verb, adds a comment on selected code" })`Comment`}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
         </View>
       </RaisedSurface>
-    </View>
+    </Animated.View>
   );
 }
 

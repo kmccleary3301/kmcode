@@ -63,6 +63,10 @@ vi.mock("react-native", () => ({
     return null;
   },
 }));
+vi.mock("../../../components/ui/RowPressable", async () => {
+  const { Pressable } = await import("react-native");
+  return { RowPressable: Pressable };
+});
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
 vi.mock("../../../components/ui/SheetHeader", () => ({
   SheetHeader: ({ subtitle }: { readonly subtitle?: string }) => {

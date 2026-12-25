@@ -15,7 +15,7 @@ import { useAtomValue } from "@effect/atom-react";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
 import { Paths } from "expo-file-system";
-import { Image, Pressable, ScrollView, View } from "react-native";
+import { Image, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
@@ -99,7 +99,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
         />
       ) : null}
       {upload && upload.status !== "ready" ? (
-        <Pressable
+        <PressScale
           accessibilityRole={upload.status === "failed" ? "button" : "text"}
           accessibilityLabel={
             upload.status === "failed"
@@ -118,7 +118,8 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
             props.environmentId &&
             retryComposerAttachmentUpload(props.environmentId, props.attachment.id)
           }
-          className="absolute bottom-0.5 left-0.5 flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
+          className="absolute bottom-0.5 left-0.5"
+          contentClassName="flex-row items-center gap-0.5 rounded-full bg-black/70 px-1 py-0.5"
           style={duration === null ? undefined : { left: 54, bottom: 14 }}
         >
           <SymbolView
@@ -132,7 +133,7 @@ export function ComposerAttachmentThumbnail(props: ComposerAttachmentThumbnailPr
               {upload.status === "failed" ? gt`Retry` : `${wholeUploadPercent(upload.progress)}%`}
             </Text>
           ) : null}
-        </Pressable>
+        </PressScale>
       ) : null}
     </View>
   );
@@ -180,7 +181,7 @@ function ComposerImageAttachment(
   const sourceIdentifier = `draft-image:${attachment.id}`;
   return (
     <PresentationSource identifier={sourceIdentifier}>
-      <Pressable
+      <PressScale
         accessibilityRole="imagebutton"
         accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
         disabled={!props.onPressPreview}
@@ -212,7 +213,7 @@ function ComposerImageAttachment(
               });
           }}
         />
-      </Pressable>
+      </PressScale>
     </PresentationSource>
   );
 }
@@ -256,7 +257,7 @@ function ComposerFileAttachment(
   return (
     <>
       <PresentationSource identifier={sourceIdentifier}>
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ name: attachment.name }}`}
           disabled={!canPreview && onPressDocument === undefined}
@@ -270,12 +271,12 @@ function ComposerFileAttachment(
                 })
               : onPressDocument?.(attachment)
           }
-          className={
+          contentClassName={
             props.compact
               ? "items-center justify-center bg-subtle"
               : `items-center justify-center gap-1 bg-subtle px-2${showsUploadBadge ? " pb-4" : ""}`
           }
-          style={style}
+          contentStyle={style}
         >
           <PierreEntryIcon path={attachment.name} kind="file" size={props.compact ? 15 : 22} />
           {!props.compact ? (
@@ -283,7 +284,7 @@ function ComposerFileAttachment(
               {attachment.name}
             </Text>
           ) : null}
-        </Pressable>
+        </PressScale>
       </PresentationSource>
     </>
   );

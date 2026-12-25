@@ -124,6 +124,9 @@ vi.mock("../components/ui/AppText", () => ({
 vi.mock("../components/ui/RaisedSurface", () => ({
   RaisedSurface: ({ children }: { children?: ReactNode }) => children,
 }));
+vi.mock("../components/ui/PressScale", () => ({
+  PressScale: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/Button", () => ({
   Button: (props: { label: string; onPress(): void; disabled?: boolean }) =>

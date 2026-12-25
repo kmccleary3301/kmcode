@@ -11,6 +11,7 @@ import { useState } from "react";
 import { useEnvironmentScope } from "../../state/session";
 import { ScrollView, View } from "react-native";
 import Animated, { useAnimatedStyle, type DerivedValue } from "react-native-reanimated";
+import { FADE_IN, PANEL_EXITING } from "../../components/ui/Motion";
 import { AppText } from "../../components/ui/AppText";
 import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -86,7 +87,12 @@ export function ChildThreadApprovals({
   const heightStyle = useAnimatedStyle(() => ({ maxHeight: Math.min(320, maxHeight.value / 2) }));
   if (approvals.length === 0) return null;
   return (
-    <Animated.View style={heightStyle} className="overflow-hidden">
+    <Animated.View
+      entering={FADE_IN}
+      exiting={PANEL_EXITING}
+      style={heightStyle}
+      className="overflow-hidden"
+    >
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
         {approvals.map((entry, index) => (
           <ChildApproval

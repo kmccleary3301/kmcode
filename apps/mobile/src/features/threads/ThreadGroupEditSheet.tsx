@@ -12,10 +12,11 @@ import { PROJECT_ICON_COLORS } from "@t3tools/shared/mobileTheme";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { SvgXml } from "react-native-svg";
 
 import { ProjectIconGlyphView } from "../../components/ProjectFavicon";
+import { PressScale } from "../../components/ui/PressScale";
 import { AppText, AppTextInput } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { FitSheet } from "../../components/ui/FitSheet";
@@ -142,7 +143,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
       {draft.mode !== "emoji" ? (
         <View className="flex-row flex-wrap">
           {ProjectIconColor.literals.map((color) => (
-            <Pressable
+            <PressScale
               key={color}
               accessibilityRole="button"
               accessibilityLabel={m(groupIconColorLabels[color])}
@@ -164,7 +165,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
                   style={{ backgroundColor: PROJECT_ICON_COLORS[color] }}
                 />
               </View>
-            </Pressable>
+            </PressScale>
           ))}
         </View>
       ) : null}
@@ -174,12 +175,12 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
             <AppText className="text-sm text-foreground-muted">{gt`No results`}</AppText>
           ) : null}
           {names.map((name) => (
-            <Pressable
+            <PressScale
               key={name}
               accessibilityRole="button"
               accessibilityLabel={name}
               accessibilityState={{ selected: draft.iconName === name }}
-              className={
+              contentClassName={
                 draft.iconName === name
                   ? "size-[44px] items-center justify-center rounded-xl bg-subtle"
                   : "size-[44px] items-center justify-center"
@@ -187,7 +188,7 @@ export function ThreadGroupEditSheet({ route }: StaticScreenProps<ThreadGroup>) 
               onPress={() => setDraft({ ...draft, iconName: name })}
             >
               <ThreadGroupIcon icon={{ kind: "lucide", name, color: draft.color }} size={22} />
-            </Pressable>
+            </PressScale>
           ))}
         </View>
       ) : null}

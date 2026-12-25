@@ -1,10 +1,11 @@
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { PressScale } from "../../components/ui/PressScale";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 
@@ -128,7 +129,7 @@ export function ModelRowContent(
         </View>
         {props.trailingSelection}
       </RowPressable>
-      <Pressable
+      <PressScale
         accessibilityLabel={
           props.isFavorite
             ? gt`Remove from favorites: ${{ provider: props.option.providerLabel }}, ${{ model: props.option.label }}`
@@ -146,7 +147,7 @@ export function ModelRowContent(
           tintColorClassName={props.isFavorite ? "accent-icon" : "accent-icon-subtle"}
           type="monochrome"
         />
-      </Pressable>
+      </PressScale>
     </View>
   );
 

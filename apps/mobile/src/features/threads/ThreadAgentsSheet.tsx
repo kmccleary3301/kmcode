@@ -1,6 +1,6 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
-import { LegendList } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   deriveThreadSubagentsOverview,
@@ -36,6 +36,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
 import { RowPressable } from "../../components/ui/RowPressable";
+import { DisclosureTurn } from "../../components/ui/Motion";
+import { useListMotion } from "../../components/ui/ListMotion";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { SheetPane } from "../../components/ui/SheetPane";
@@ -464,8 +466,10 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
             ...(showFinished ? finishedListItems : []),
           ];
 
+  const listMotion = useListMotion({ hasRows: listItems.length > 0 });
   const content = (
-    <LegendList
+    <AnimatedLegendList
+      itemLayoutAnimation={listMotion}
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled
       data={listItems}
@@ -504,11 +508,13 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
                 <T>Finished</T>
               </Text>
               <Text className="text-sm tabular-nums text-foreground-muted">{item.count}</Text>
-              <SymbolView
-                name={showFinished ? "chevron.up" : "chevron.down"}
-                size={12}
-                tintColorClassName="accent-icon-subtle"
-              />
+              <DisclosureTurn expanded={showFinished}>
+                <SymbolView
+                  name="chevron.right"
+                  size={12}
+                  tintColorClassName="accent-icon-subtle"
+                />
+              </DisclosureTurn>
             </RowPressable>
           );
         }

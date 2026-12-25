@@ -58,8 +58,8 @@ vi.mock("react-native", () => {
     ),
   };
 });
-vi.mock("@legendapp/list/react-native", () => ({
-  LegendList: (props: {
+vi.mock("@legendapp/list/reanimated", () => ({
+  AnimatedLegendList: (props: {
     readonly data: ZipTreeRow[];
     readonly ListHeaderComponent: ReactNode;
     readonly ListEmptyComponent: ReactNode;
@@ -137,7 +137,9 @@ vi.mock("react-native-reanimated", async () => {
   const { View } = await import("react-native");
   return { default: { View }, LayoutAnimationConfig: View };
 });
+vi.mock("../../components/ui/ListMotion", () => ({ useListMotion: () => undefined }));
 vi.mock("../../components/ui/Motion", () => ({
+  DisclosureTurn: ({ children }: { readonly children?: ReactNode }) => children,
   FADE_IN: undefined,
   FADE_OUT: undefined,
   fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),

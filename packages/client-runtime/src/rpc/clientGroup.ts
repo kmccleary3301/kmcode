@@ -6,6 +6,7 @@ import {
 } from "@t3tools/contracts/orchestrationV2";
 import {
   RpcScopeAuthorization,
+  WsApertureFetchRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsRpcGroup,
 } from "@t3tools/contracts/rpc";
@@ -75,4 +76,5 @@ export const WsRpcClientGroup = WsRpcGroup.omit(ORCHESTRATION_V2_WS_METHODS.subs
       RpcSchema.Stream(ShellStreamItem, WsOrchestrationV2SubscribeShellRpc.successSchema.error),
     ),
   )
+  .add(WsApertureFetchRpc)
   .middleware(RpcScopeAuthorization);

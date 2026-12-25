@@ -140,6 +140,11 @@ const RUNTIME_MODE_CHOICES: ReadonlyArray<Choice<RuntimeMode>> = [
 
 const STREAMING_CHOICES: ReadonlyArray<Choice<ResponseStreamingMode>> = [
   {
+    value: "live",
+    title: msg("Live"),
+    description: msg("Show text as the agent writes it."),
+  },
+  {
     value: "turn",
     title: msg("After the turn"),
     description: msg("Show the answer when the agent finishes."),

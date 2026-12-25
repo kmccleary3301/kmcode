@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./apertureEmbed": "./src/apertureEmbed.ts",
     "./directoryEntries": "./src/directoryEntries.ts",
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": "./src/formatBytes.ts",
@@ -219,6 +220,7 @@
   "dependencies": {
     "@noble/curves": "catalog:",
     "@noble/hashes": "catalog:",
+    "@stream-mdx/widget-theme": "file:deps/stream-mdx-widget-theme-0.1.0.tgz",
     "@t3tools/contracts": "workspace:*",
     "culori": "catalog:",
     "effect": "catalog:",

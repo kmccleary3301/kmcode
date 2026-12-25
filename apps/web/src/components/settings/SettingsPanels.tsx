@@ -146,12 +146,14 @@ import { useUpdateEverythingRun } from "../sidebar/updateEverythingRun";
 import { awaitsTrackSwitch, channelSwitchLabel } from "../sidebar/updateEverything.logic";
 import { isHostedByThisApp } from "../sidebar/useUpdateEverything";
 
-const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string> = {
+const RESPONSE_STREAMING_MODE_LABELS: Record<ResponseStreamingMode, string | Msg> = {
+  live: msg({ context: "response streaming mode" })`Live`,
   turn: msg("Wait for the full response"),
   paragraph: msg("Show finished paragraphs"),
 };
 
 const RESPONSE_STREAMING_MODE_DESCRIPTIONS: Record<ResponseStreamingMode, string> = {
+  live: msg("Show text as the agent writes it."),
   turn: msg("Text appears once the agent finishes its turn."),
   paragraph: msg("Each paragraph or code block appears as soon as it is complete."),
 };
@@ -2542,7 +2544,7 @@ export function ThreadsSettingsPanel() {
               <Select
                 value={mixedResponseStreamingMode ? null : settings.responseStreamingMode}
                 onValueChange={(value) => {
-                  if (value === "turn" || value === "paragraph") {
+                  if (value === "live" || value === "turn" || value === "paragraph") {
                     updateSettings({ responseStreamingMode: value });
                   }
                 }}
@@ -2559,6 +2561,9 @@ export function ThreadsSettingsPanel() {
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>
+                  <SelectItem hideIndicator value="live">
+                    {messages(RESPONSE_STREAMING_MODE_LABELS.live)}
+                  </SelectItem>
                   <SelectItem hideIndicator value="turn">
                     {messages(RESPONSE_STREAMING_MODE_LABELS.turn)}
                   </SelectItem>

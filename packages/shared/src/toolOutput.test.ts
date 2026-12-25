@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  apertureEmbedFromToolItem,
   commandIndicatesFailure,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
@@ -92,6 +93,78 @@ describe("compactDynamicToolOutput", () => {
     expect(compactDynamicToolOutput({ threadId: "known", body: "x".repeat(1_000_000) })).toEqual({
       threadId: "known",
     });
+  });
+});
+
+describe("apertureEmbedFromToolItem", () => {
+  const reference = {
+    refId: "ref-1",
+    kind: "figure",
+    spec: { mark: "line" },
+    entity: "admin",
+    project: "demo",
+    title: "Loss",
+    height: 320,
+    mode: "pinned",
+    asOf: "2026-11-04T12:00:00.000Z",
+    runtime: { version: "runtime-1" },
+    embedToken: "signed-token",
+  };
+
+  it("extracts only T3 render references and preserves them in compact output", () => {
+    for (const toolName of [
+      "mcp__t3-code__aperture_figure_render",
+      "mcp__t3-code__aperture_widget_render",
+    ]) {
+      expect(
+        apertureEmbedFromToolItem({
+          toolName,
+          output: { structuredContent: { apertureEmbed: reference } },
+        }),
+      ).toEqual(reference);
+    }
+
+    const toolName = "mcp__t3-code__aperture_figure_render";
+    const output = { structuredContent: { apertureEmbed: reference } };
+    const compact = compactDynamicToolOutput(output, toolName);
+    expect(compact?.apertureEmbed).toEqual(reference);
+    expect(apertureEmbedFromToolItem({ toolName, output: compact })).toEqual(reference);
+    expect(
+      compactDynamicToolOutput(output, "mcp__other__aperture_figure_render")?.apertureEmbed,
+    ).toBeUndefined();
+  });
+
+  it("rejects failed, malformed, and unrelated render results", () => {
+    const toolName = "mcp__t3-code__aperture_figure_render";
+    const oversizedReference = { ...reference, spec: { data: "x".repeat(9_000) } };
+    expect(
+      compactDynamicToolOutput(
+        { structuredContent: { apertureEmbed: oversizedReference } },
+        toolName,
+      )?.apertureEmbed,
+    ).toBeUndefined();
+    for (const item of [
+      {
+        toolName,
+        output: { isError: true, structuredContent: { apertureEmbed: reference } },
+      },
+      {
+        toolName,
+        output: { structuredContent: { apertureEmbed: { ...reference, height: 79 } } },
+      },
+
+      {
+        toolName: "mcp__t3-code__aperture_figure_preview",
+        output: { structuredContent: { apertureEmbed: reference } },
+      },
+      {
+        toolName: "mcp__other__aperture_figure_render",
+        output: { structuredContent: { apertureEmbed: reference } },
+      },
+      { toolName: null, output: { structuredContent: { apertureEmbed: reference } } },
+    ]) {
+      expect(apertureEmbedFromToolItem(item)).toBeUndefined();
+    }
   });
 });
 

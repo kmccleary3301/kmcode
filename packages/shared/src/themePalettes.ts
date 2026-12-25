@@ -1,4 +1,13 @@
-export const BUILT_IN_THEME_IDS = ["t3-chat", "grove", "ocean", "ember", "iris"] as const;
+import parchmentThemeFile from "../../../assets/themes-buffet/parchment.theme.json" with { type: "json" };
+
+export const BUILT_IN_THEME_IDS = [
+  "t3-chat",
+  "grove",
+  "ocean",
+  "ember",
+  "iris",
+  "parchment",
+] as const;
 
 export const MOBILE_DEFAULT_THEME_ID = "t3-code";
 
@@ -736,12 +745,23 @@ export const IRIS_THEME: ThemeDefinition = {
   sidebarArtwork: true,
 };
 
+export const PARCHMENT_THEME: ThemeDefinition = {
+  id: parchmentThemeFile.id,
+  label: parchmentThemeFile.name,
+  appearance: "light",
+  colors: { ...T3_CODE_LIGHT_THEME_COLORS, ...parchmentThemeFile.colors },
+  variants: {
+    dark: { ...T3_CODE_DARK_THEME_COLORS, ...parchmentThemeFile.variants.dark },
+  },
+};
+
 export const BUILT_IN_THEMES: ReadonlyArray<ThemeDefinition> = [
   T3_CHAT_THEME,
   GROVE_THEME,
   OCEAN_THEME,
   EMBER_THEME,
   IRIS_THEME,
+  PARCHMENT_THEME,
 ];
 
 export function getThemeColorsForAppearance(

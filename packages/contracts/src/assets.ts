@@ -78,6 +78,14 @@ export const AssetResource = Schema.Union([
     url: TrimmedNonEmptyString.check(Schema.isMaxLength(2048)),
     repository: Schema.optionalKey(TrimmedNonEmptyString.check(Schema.isMaxLength(512))),
   }),
+  // Aperture widgets are inert text; pinned runtime documents are served from the server cache.
+  Schema.TaggedStruct("aperture-widget", {
+    id: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+    version: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
+  Schema.TaggedStruct("aperture-runtime", {
+    version: TrimmedNonEmptyString.check(Schema.isMaxLength(128)),
+  }),
 ]);
 export type AssetResource = typeof AssetResource.Type;
 

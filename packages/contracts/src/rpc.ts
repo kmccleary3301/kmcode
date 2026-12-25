@@ -148,6 +148,7 @@ import {
   AttachmentDeleteInput,
   AttachmentUploadSigningKeyError,
 } from "./assets.ts";
+import { ApertureFetchError, ApertureFetchInput, ApertureFetchStreamEvent } from "./aperture.ts";
 import {
   PersistChatAttachmentsError,
   PersistChatAttachmentsInput,
@@ -576,6 +577,7 @@ export const WS_METHODS = {
   mcpAppsToolInfo: "mcpApps.toolInfo",
   mcpAppsReadResource: "mcpApps.readResource",
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
+  apertureFetch: "aperture.fetch",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -2026,6 +2028,15 @@ const WsMcpAppsReadResourceRpc = Rpc.make(WS_METHODS.mcpAppsReadResource, {
   payload: McpAppReadResourceInput,
   success: McpAppReadResourceResult,
   error: Schema.Union([McpAppRequestError, EnvironmentAuthorizationError]),
+});
+
+// The native client adds this stream to its local RPC group; it is intentionally not part of the
+// upstream server's WsRpcGroup.
+export const WsApertureFetchRpc = Rpc.make(WS_METHODS.apertureFetch, {
+  payload: ApertureFetchInput,
+  success: ApertureFetchStreamEvent,
+  error: Schema.Union([ApertureFetchError, EnvironmentAuthorizationError]),
+  stream: true,
 });
 
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {

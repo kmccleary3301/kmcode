@@ -640,6 +640,10 @@ export const issueAssetUrl = Effect.fn("AssetAccess.issueAssetUrl")(function* (i
   let fileRevision: string | undefined;
 
   switch (input.resource._tag) {
+    // The native client can pair with a KM host. This server has no Aperture asset store.
+    case "aperture-widget":
+    case "aperture-runtime":
+      return yield* new AssetPreviewTypeValidationError({ resource: input.resource });
     case "media-file": {
       let requestedPath = expandHomePath(
         yield* toHostDrivePath(input.resource.path),

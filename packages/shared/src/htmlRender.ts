@@ -4,6 +4,7 @@ import {
   type ThemeAppearance,
   type ThemeColors,
 } from "./themePalettes.ts";
+import { widgetColors, widgetCss, widgetVariables } from "@stream-mdx/widget-theme";
 import { GENERIC_MIME_TYPES } from "./image.ts";
 import {
   HOST_CONTEXT_CHANGED_METHOD,
@@ -190,67 +191,41 @@ const FIXED_COLORS = {
     successForeground: "#047857",
     info: "#3b82f6",
     infoForeground: "#1d4ed8",
-    chart: ["#0d9488", "#d97706", "#9333ea", "#e11d48", "#65a30d"],
   },
   dark: {
     success: "#10b981",
     successForeground: "#34d399",
     info: "#3b82f6",
     infoForeground: "#60a5fa",
-    chart: ["#2dd4bf", "#fbbf24", "#c084fc", "#fb7185", "#a3e635"],
   },
 } as const;
 
-type Rgb = readonly [number, number, number];
-
-function parseHexColor(color: string): Rgb | undefined {
-  if (!/^#[0-9a-f]{6}$/iu.test(color)) return undefined;
-  const channel = (offset: number) => Number.parseInt(color.slice(offset, offset + 2), 16);
-  return [channel(1), channel(3), channel(5)];
-}
-
-function luminance(rgb: Rgb): number {
-  const [r, g, b] = rgb.map((value) => {
-    const scaled = value / 255;
-    return scaled <= 0.04045 ? scaled / 12.92 : ((scaled + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
-}
-
-function contrastRatio(a: Rgb, b: Rgb): number {
-  const [first, second] = [luminance(a), luminance(b)];
-  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
-}
-
-/** Moves `color` toward white or black until lines drawn with it reach WCAG's 3:1 on `background`. */
-function graphicColorOn(color: string, background: string): string {
-  const ink = parseHexColor(color);
-  const paper = parseHexColor(background);
-  if (ink === undefined || paper === undefined || contrastRatio(ink, paper) >= 3) return color;
-  const target = contrastRatio([255, 255, 255], paper) >= contrastRatio([0, 0, 0], paper) ? 255 : 0;
-  let mixed = ink;
-  for (let step = 1; step <= 20 && contrastRatio(mixed, paper) < 3; step += 1) {
-    const toward = (value: number) => Math.round(value + ((target - value) * step) / 20);
-    mixed = [toward(ink[0]), toward(ink[1]), toward(ink[2])];
-  }
-  return `#${mixed.map((value) => value.toString(16).padStart(2, "0")).join("")}`;
-}
-
-/** Uses app tokens, except --accent is the brand color rather than a neutral hover surface. */
+/** Keep chart and small-label contrast local to the document, including saved renders. */
 export function htmlRenderTheme(
   colors: ThemeColors,
   appearance: ThemeAppearance,
   fonts: HtmlRenderFonts = HTML_RENDER_DEFAULT_FONTS,
 ): HtmlRenderTheme {
   const fixed = FIXED_COLORS[appearance];
-  const accent = graphicColorOn(colors.accent, colors.canvas);
+  const widget = widgetColors({
+    appearance,
+    backgroundColor: colors.canvas,
+    surfaceColor: colors.surface,
+    textColor: colors.text,
+    mutedColor: colors.mutedForeground,
+    borderColor: colors.border,
+    accentColor: colors.accent,
+    successColor: fixed.success,
+    warningColor: colors.warning,
+    dangerColor: colors.error,
+  });
   return {
     appearance,
     variables: {
       "--background": colors.canvas,
       "--foreground": colors.text,
       "--muted": colors.muted,
-      "--muted-foreground": colors.mutedForeground,
+      "--muted-foreground": widget.mutedColor,
       "--card": colors.surface,
       "--card-foreground": colors.text,
       "--popover": colors.surfaceOverlay,
@@ -262,24 +237,24 @@ export function htmlRenderTheme(
       "--ring": colors.focus,
       "--primary": colors.messageAction,
       "--primary-foreground": colors.messageActionForeground,
-      "--accent": accent,
+      "--accent": widget.series[0]!,
       "--accent-foreground": colors.accentForeground,
       "--accent-surface": colors.accentSurface,
       "--accent-surface-foreground": colors.accentSurfaceForeground,
-      "--destructive": colors.error,
+      "--destructive": widget.negativeColor,
       "--destructive-foreground": colors.errorForeground,
       "--destructive-surface": colors.errorSurface,
-      "--warning": colors.warning,
+      "--warning": widget.warningColor,
       "--warning-foreground": colors.warningForeground,
       "--warning-surface": colors.warningSurface,
-      "--success": fixed.success,
+      "--success": widget.positiveColor,
       "--success-foreground": fixed.successForeground,
       "--info": fixed.info,
       "--info-foreground": fixed.infoForeground,
       "--code-background": colors.codeBackground,
       "--code-foreground": colors.codeForeground,
-      "--chart-1": accent,
-      ...Object.fromEntries(fixed.chart.map((color, index) => [`--chart-${index + 2}`, color])),
+      ...widgetVariables(widget),
+      ...Object.fromEntries(widget.series.map((color, index) => [`--chart-${index + 1}`, color])),
       "--radius": "0.625rem",
       "--font-sans": fonts.sans,
       "--font-mono": fonts.mono,
@@ -292,7 +267,7 @@ export const HTML_RENDER_THEME_GUIDE = [
   "--background, --foreground, --muted, --card, --popover, --secondary, --border, --ring, --primary, --accent, --destructive, --warning, --success, --info, --code-background",
   "(most have a matching -foreground; accent, destructive, and warning also have -surface),",
   "--chart-1 to --chart-6, --radius, --font-sans, --font-mono.",
-  "The base sheet sets background, text, and font.",
+  "Bare HTML is styled. Use article, dl with grouped dt/dd metrics, progress and table cells with data-numeric. Override --widget-surface, --widget-ink, --widget-accent, --widget-rule, --widget-gap, --widget-series-1 to --widget-series-8 locally, or supply your own CSS.",
 ].join(" ");
 
 export const HTML_RENDER_LAYOUT_GUIDE = [
@@ -540,6 +515,7 @@ function bootstrapMarkup(markup: string): string {
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,
+    `<style>${widgetCss}</style>`,
     `<style>${baseCss}</style>`,
     `<script>${bootstrap}</script>`,
   ].join("");
@@ -575,15 +551,16 @@ const blankNonMarkup = (html: string) => {
 export function injectHtmlRenderBootstrap(html: string): string {
   const scan = blankNonMarkup(html);
   const markup = bootstrapMarkup(scan);
-  const headOpen = /<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (headOpen) {
-    const at = headOpen.index + headOpen[0].length;
-    return html.slice(0, at) + markup + html.slice(at);
-  }
-  const htmlOpen = /<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>/i.exec(scan);
-  if (htmlOpen) {
-    const at = htmlOpen.index + htmlOpen[0].length;
-    return `${html.slice(0, at)}<head>${markup}</head>${html.slice(at)}`;
+  // Only a leading document tag can receive the bootstrap. A fragment may contain
+  // literal <head> or <html> strings in an attribute; never split that attribute.
+  const opening =
+    /^\s*(?:<!doctype[^>]*>\s*)?(<html(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>\s*)?(<head(?:\s(?:[^"'<>]|"[^"]*"|'[^']*')*)?>)?/i.exec(
+      scan,
+    );
+  if (opening?.[1] || opening?.[2]) {
+    const at = opening[0].length;
+    const insertion = opening[2] ? markup : `<head>${markup}</head>`;
+    return html.slice(0, at) + insertion + html.slice(at);
   }
   const doctype = /^\s*<!doctype[^>]*>/i.exec(html);
   if (doctype) {

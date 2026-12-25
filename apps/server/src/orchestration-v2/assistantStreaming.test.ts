@@ -65,6 +65,35 @@ const shown = (event: ProviderAdapter.ProviderAdapterEvent | null) =>
       ? event.turnItem.text
       : null;
 
+it.each([snapshot, reasoning])("streams partial text without waiting for a boundary %#", (item) => {
+  const filter = makeAssistantStreamingFilter("live");
+  const chunk = (text: string) => item("m", text, true);
+  assert.equal(shown(filter.filter(chunk("Open `"), 0)), "Open `");
+  assert.isTrue(filter.holds(chunk("Open `src"), 25));
+  assert.isNull(filter.filter(chunk("Open `src"), 25));
+  const deadline = filter.nextIdleFlushAt();
+  assert.isNotNull(deadline);
+  assert.isBelow(deadline, 400);
+  assert.isNull(filter.filter(chunk("Open `src/file"), deadline - 1));
+  assert.deepEqual(filter.takeIdleFlushes(deadline).map(shown), ["Open `src/file"]);
+
+  // A completion supersedes queued text and cannot be followed by a stale tick.
+  assert.isNull(filter.filter(chunk("Open `src/file.ts"), deadline + 1));
+  const final = item("m", "Open `src/file.ts`.", false);
+  assert.equal(filter.filter(final, deadline + 2), final);
+  assert.deepEqual(filter.takeIdleFlushes(1000), []);
+});
+
+it("does not mix simultaneous live messages or publish a superseded prefix", () => {
+  const filter = makeAssistantStreamingFilter("live");
+  filter.filter(snapshot("a", "alpha", true), 0);
+  filter.filter(snapshot("a", "alpha beta", true), 10);
+  assert.equal(shown(filter.filter(reasoning("b", "thinking", true), 20)), "thinking");
+  filter.filter(snapshot("a", "alpha", true), 30);
+  assert.deepEqual(filter.takeIdleFlushes(1000), []);
+  assert.equal(shown(filter.filter(snapshot("a", "corrected", true), 1001)), "corrected");
+});
+
 const paragraphCases: ReadonlyArray<{
   readonly name: string;
   readonly mode?: "turn";

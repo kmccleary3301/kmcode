@@ -363,7 +363,9 @@ const LIVE_TURN_ITEM_STATUSES: ReadonlySet<OrchestrationV2TurnItem["status"]> = 
  * A running item keeps one key, so an open row fetches once while it streams and
  * again when it finishes, not on every update.
  */
-export function turnItemDetailRevision(item: OrchestrationV2TurnItem): string {
+export function turnItemDetailRevision(
+  item: Pick<OrchestrationV2TurnItem, "status" | "updatedAt">,
+): string {
   return LIVE_TURN_ITEM_STATUSES.has(item.status) ? "live" : DateTime.formatIso(item.updatedAt);
 }
 

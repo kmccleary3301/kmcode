@@ -95,9 +95,11 @@ import {
 import { claudeResumeCompactionAge } from "@t3tools/shared/claudeCompaction";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { truncate } from "@t3tools/shared/String";
+import type { ApertureEmbedReference } from "@t3tools/shared/apertureEmbed";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import type { McpAppReference } from "@t3tools/shared/mcpApp";
 import {
+  apertureEmbedFromToolItem,
   compactDynamicToolOutput,
   homeWidgetIdFromToolItem,
   htmlRenderFromToolItem,
@@ -216,6 +218,14 @@ type RawThreadFeedEntry = (
       readonly render: HtmlRenderReference;
     }
   | {
+      readonly type: "aperture-embed";
+      readonly id: string;
+      readonly createdAt: string;
+      readonly runId: RunId | null;
+      readonly sourceThreadId: ThreadId;
+      readonly apertureEmbed: ApertureEmbedReference;
+    }
+  | {
       readonly type: "home-widget";
       readonly id: string;
       readonly createdAt: string;
@@ -265,7 +275,15 @@ export interface ThreadFeedStreamingTextSource {
 type ThreadFeedEntryContent =
   | Extract<
       RawThreadFeedEntry,
-      { type: "message" | "html-render" | "home-widget" | "sent-message" | "mcp-app" }
+      {
+        type:
+          | "message"
+          | "html-render"
+          | "aperture-embed"
+          | "home-widget"
+          | "sent-message"
+          | "mcp-app";
+      }
     >
   | {
       readonly type: "activity-group";
@@ -445,6 +463,13 @@ const localMessageEntriesCache = new WeakMap<
   Extract<RawThreadFeedEntry, { readonly type: "message" }>
 >();
 const activityGroupsCache = new WeakMap<ThreadFeedActivity, ThreadFeedActivityGroup>();
+const individualActivityRows = new WeakMap<
+  ThreadFeedActivity,
+  {
+    readonly row: ThreadFeedActivityGroup;
+    readonly media: Extract<ThreadFeedEntry, { type: "viewed-images" }> | null;
+  }
+>();
 const presentedActivityGroupsCache = new WeakMap<
   ThreadFeedActivityGroup,
   {
@@ -1535,6 +1560,7 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
   }
   return entry.type === "activity-group" ||
     entry.type === "html-render" ||
+    entry.type === "aperture-embed" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app"
@@ -2034,6 +2060,7 @@ function latestRunsEqual(left: ThreadFeedLatestRun | null, right: ThreadFeedLate
 function staysOutOfFold(entry: ThreadFeedEntry): boolean {
   return (
     entry.type === "html-render" ||
+    entry.type === "aperture-embed" ||
     entry.type === "home-widget" ||
     entry.type === "sent-message" ||
     entry.type === "mcp-app" ||
@@ -2083,6 +2110,7 @@ function presentationRestart(
     previous.activeWorkStartedAt !== activeWorkStartedAt ||
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
+    previous.display.individualToolRows !== display.individualToolRows ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.windowsHost !== display.windowsHost ||
     previous.display.hasSubagents !== display.hasSubagents ||
@@ -2334,6 +2362,8 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): {
 }
 
 export interface ThreadFeedDisplay {
+  /** Keep each step's identity as adjacent calls arrive and settle. */
+  readonly individualToolRows?: boolean;
   readonly hasSubagents?: boolean;
   readonly environmentId?: EnvironmentId;
   readonly childThreadInputs?:
@@ -2794,6 +2824,7 @@ export function deriveThreadFeedPresentation(
           visibleEntry.runId !== activeRunId &&
           failedRunIds.has(visibleEntry.runId),
         windowsHost,
+        display.individualToolRows === true,
         resolve,
         locale,
       );
@@ -2811,6 +2842,11 @@ export function deriveThreadFeedPresentation(
     activeWorkStartedAt !== null &&
     latestRun?.turnEnded !== true &&
     !replyIsStreaming &&
+    !(
+      display.individualToolRows &&
+      lastContentRow?.type === "activity-group" &&
+      lastContentRow.activities[0]?.live
+    ) &&
     (activeRunId === null || !compactionCommandRunIds.has(activeRunId)) &&
     !result.some(
       (row) =>
@@ -3026,6 +3062,7 @@ function appendPresentedFeedEntry(
   activeTail: boolean,
   failedRun: boolean,
   windowsHost: boolean,
+  individualToolRows: boolean,
   resolve: M,
   locale: string | undefined,
 ): void {
@@ -3059,6 +3096,44 @@ function appendPresentedFeedEntry(
         singleActivity.projectedItem.item.type === "notification"))
   ) {
     result.push(entry);
+    return;
+  }
+
+  const showRunning = failedRun || (isWorking && entry.runId === activeRunId);
+  if (individualToolRows) {
+    const last = activeTail
+      ? entry.activities.findLast((step) => visibleWorkStep(step, showRunning))
+      : undefined;
+    for (const step of entry.activities) {
+      if (!visibleWorkStep(step, showRunning)) continue;
+      const live =
+        step === last && (step.lifecycleStatus === "inProgress" || step.status === "success");
+      let cachedStep = individualActivityRows.get(step);
+      if (!cachedStep || Boolean(cachedStep.row.activities[0]?.live) !== live) {
+        const images = workEntriesViewedImages([step.workEntry]);
+        cachedStep = {
+          row: {
+            type: "activity-group",
+            id: step.id,
+            createdAt: step.createdAt,
+            runId: step.runId,
+            activities: [live ? { ...step, live } : step],
+          },
+          media: images.length
+            ? {
+                type: "viewed-images",
+                id: `${step.id}:viewed-images`,
+                createdAt: step.createdAt,
+                runId: step.runId,
+                images,
+              }
+            : null,
+        };
+        individualActivityRows.set(step, cachedStep);
+      }
+      result.push(cachedStep.row);
+      if (cachedStep.media) result.push(cachedStep.media);
+    }
     return;
   }
 
@@ -3096,6 +3171,14 @@ function appendPresentedFeedEntry(
   }
 }
 
+function visibleWorkStep(activity: ThreadFeedActivity, showRunning: boolean): boolean {
+  return (
+    (threadFeedActivityIsVisible(activity) &&
+      !turnItemIsWorkspacePreparation(activity.projectedItem.item)) ||
+    (activity.lifecycleStatus === "inProgress" && showRunning)
+  );
+}
+
 function appendActivityGroupRows(
   result: ThreadFeedEntry[],
   entry: ThreadFeedActivityGroup,
@@ -3119,12 +3202,8 @@ function appendActivityGroupRows(
     groupAnchorId ??= activity.id;
     groupAnchorIdByActivityId.set(activity.id, groupAnchorId);
   }
-  const activities = entry.activities.filter(
-    (activity) =>
-      (threadFeedActivityIsVisible(activity) &&
-        !turnItemIsWorkspacePreparation(activity.projectedItem.item)) ||
-      (activity.lifecycleStatus === "inProgress" &&
-        (failedRun || (isWorking && activity.runId === activeRunId))),
+  const activities = entry.activities.filter((activity) =>
+    visibleWorkStep(activity, failedRun || (isWorking && activity.runId === activeRunId)),
   );
   if (activities.length === 0) {
     return;
@@ -3611,6 +3690,25 @@ export function buildThreadFeed(
         createdAt,
         runId: item.runId,
         render,
+      };
+      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      entries.push(entry);
+      entryRows.push(index);
+      continue;
+    }
+    const apertureEmbed =
+      item.type === "dynamic_tool" && item.status === "completed"
+        ? apertureEmbedFromToolItem(item)
+        : undefined;
+    if (apertureEmbed !== undefined) {
+      const entry: RawThreadFeedEntry = {
+        type: "aperture-embed",
+        id: `aperture-embed:${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
+        historyEndOrdinal: item.ordinal,
+        createdAt,
+        runId: item.runId,
+        sourceThreadId: row.sourceThreadId,
+        apertureEmbed,
       };
       projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
       entries.push(entry);

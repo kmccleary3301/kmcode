@@ -541,6 +541,45 @@ function workLogEntryIsLocalCodeSearch(entry: WorkLogPresentationEntry): boolean
   );
 }
 
+/** A row about one file, split so the file can stand out from what was done to it. */
+export function workEntryFileRow(
+  entry: WorkLogPresentationEntry,
+  resolve: M,
+): { readonly verb: string; readonly path: string } | undefined {
+  const item = entry.structuredPayload;
+  const status = entry.toolLifecycleStatus;
+  if (item?.type !== "file_change") {
+    if (item?.type !== "dynamic_tool" || toolGroupAction(entry) !== "read") return undefined;
+    const paths = toolGroupEntryFiles("read", entry);
+    const verb = status === "failed" ? msg("Failed to read") : msg("Read");
+    return paths.length === 1 ? { verb: resolve(verb), path: paths[0]! } : undefined;
+  }
+  const paths = entry.changedFiles ?? [item.fileName];
+  if (paths.length !== 1) return undefined;
+  // Most providers name no operation; only a patch against nothing says the file is new.
+  const action =
+    fileChangeOperation(item) ?? (item.diffStr?.startsWith("--- /dev/null") ? "create" : "edit");
+  const verbs = FILE_CHANGE_VERBS[action];
+  const verb =
+    status === "declined"
+      ? msg("Declined")
+      : status === "stopped"
+        ? msg("Stopped")
+        : status === "failed"
+          ? verbs.failed
+          : status === "inProgress"
+            ? verbs.running
+            : verbs.done;
+  return { verb: resolve(verb), path: paths[0]! };
+}
+
+const FILE_CHANGE_VERBS = {
+  create: { running: msg("Creating"), done: msg("Created"), failed: msg("Failed to create") },
+  edit: { running: msg("Editing"), done: msg("Edited"), failed: msg("Failed to edit") },
+  delete: { running: msg("Deleting"), done: msg("Deleted"), failed: msg("Failed to delete") },
+  move: { running: msg("Moving"), done: msg("Moved"), failed: msg("Failed to move") },
+};
+
 export function workEntryFileAction(entry: WorkLogPresentationEntry) {
   const item = entry.structuredPayload;
   if (item?.type !== "file_change") return undefined;

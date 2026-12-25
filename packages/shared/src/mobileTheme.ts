@@ -525,6 +525,48 @@ export function themeColorWithAlpha(color: string, alpha: number): string {
   return named === undefined ? color : themeColorWithAlpha(`#${named}`, alpha);
 }
 
+const DIFF_GREEN_HUE = (148 * Math.PI) / 180;
+
+/**
+ * Themes define a red but no green. This one takes its lightness and strength from the theme's own
+ * red, so a muted palette gets a muted green instead of a stock one.
+ */
+function themeGreen(error: string): string {
+  const channels = rgbChannels(error);
+  if (!channels) return error;
+  const [lightness, a, b] = srgbToOklab(channels);
+  const chroma = Math.min(Math.hypot(a, b) * 0.72, 0.15);
+  return `#${oklabToSrgb(
+    lightness,
+    chroma * Math.cos(DIFF_GREEN_HUE),
+    chroma * Math.sin(DIFF_GREEN_HUE),
+  )
+    .map((channel) => channel.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/**
+ * A warm accent is drawn with white text, and black would pass 4.5:1 but look worse. So a pairing
+ * that is close keeps its text color and deepens the fill; only a far one swaps the text.
+ */
+function primaryPairing(c: ThemeColors): readonly [fill: string, foreground: string] {
+  const { messageAction, messageActionForeground } = c;
+  return themeColorContrastRatio(messageAction, messageActionForeground) >= 3
+    ? [themeColorWithContrast(messageAction, messageActionForeground), messageActionForeground]
+    : [messageAction, themeColorWithContrast(messageActionForeground, messageAction)];
+}
+
+/** The surface that stands furthest above the page: a sheet of paper, not a tinted panel. */
+function raisedSurface(c: ThemeColors): string {
+  const luminance = (color: string) => {
+    const channels = rgbChannels(color);
+    return channels ? relativeLuminance(channels) : -1;
+  };
+  return [c.surface, c.surfaceRaised, c.surfaceOverlay].reduce((highest, color) =>
+    luminance(color) > luminance(highest) ? color : highest,
+  );
+}
+
 export function createMobileThemeVariables(
   colors: ThemeColors,
   appearance: MobileThemeAppearance,
@@ -542,7 +584,27 @@ export function createMobileThemeVariables(
     c.secondary,
     groupedCard,
   ];
+  const dark = appearance === "dark";
+  const [primary, primaryForeground] = primaryPairing(c);
+  const raised = dark ? themeColorWithContrast(raisedSurface(c), c.canvas, 1.14) : raisedSurface(c);
+  // Themes often match their quiet button fill to the card or page it sits on. In a dark theme the
+  // button also has to be the lighter of the two.
+  const secondary = dark
+    ? themeColorContrastRatio(c.secondary, raised) < 1.2
+      ? themeColorWithContrast(raised, raised, 1.2)
+      : c.secondary
+    : themeColorWithContrast(c.secondary, [raised, c.canvas], 1.1);
+  const added = themeGreen(c.error);
+  const diffTint = dark ? 0.16 : 0.11;
   return {
+    "--color-raised": raised,
+    "--color-raised-border": dark ? "rgba(255, 255, 255, 0.07)" : themeColorWithAlpha(c.text, 0.07),
+    "--color-raised-shadow": dark ? "rgba(0, 0, 0, 0.4)" : themeColorWithAlpha(c.text, 0.1),
+    "--color-success": themeColorWithContrast(added, [...textSurfaces, raised]),
+    "--color-diff-added": themeColorWithContrast(added, [...textSurfaces, raised]),
+    "--color-diff-added-surface": themeColorWithAlpha(added, diffTint),
+    "--color-diff-removed": themeColorWithContrast(c.error, [...textSurfaces, raised]),
+    "--color-diff-removed-surface": themeColorWithAlpha(c.error, diffTint),
     "--color-screen": c.canvas,
     "--color-sheet": withAlpha(c.chrome, 0.98),
     "--color-sheet-solid": c.chrome,
@@ -558,7 +620,9 @@ export function createMobileThemeVariables(
       c.sidebarRowActive,
     ),
     "--color-thread-hover": c.sidebarRowHover,
-    "--color-row-hover": c.toolbarControlHover,
+    // Rows sit on pages, cards and sheets. A wash of the text color reads the same on all of them,
+    // where a theme's own hover fill can be louder than the row or vanish into its card.
+    "--color-row-hover": themeColorWithAlpha(c.text, dark ? 0.09 : 0.07),
     "--color-composer-panel": themeColorWithAlpha(c.canvas, appearance === "dark" ? 0.92 : 0.88),
     "--color-composer-surface": themeColorWithAlpha(
       groupedCard,
@@ -570,27 +634,33 @@ export function createMobileThemeVariables(
     ),
     "--color-foreground": c.text,
     "--color-foreground-secondary": themeColorWithContrast(c.textMuted, textSurfaces),
-    "--color-foreground-muted": themeColorWithContrast(c.mutedForeground, textSurfaces),
+    "--color-foreground-muted": themeColorWithContrast(c.mutedForeground, [
+      ...textSurfaces,
+      raised,
+      secondary,
+    ]),
     "--color-foreground-tertiary": c.secondaryLabel,
     "--color-border": c.border,
     "--color-focus": c.focus,
-    "--color-border-subtle": withAlpha(c.border, 0.7),
+    // Dark themes set their border against the page, and it disappears on a raised card.
+    "--color-border-subtle": dark ? "rgba(255, 255, 255, 0.1)" : withAlpha(c.border, 0.7),
     "--color-separator": withAlpha(c.border, 0.55),
-    "--color-subtle": c.muted,
+    // Fields and quiet buttons sit on raised cards with no outline, so the fill has to show there.
+    "--color-subtle": themeColorWithContrast(c.muted, raised, 1.09),
     "--color-subtle-strong": c.secondary,
     "--color-inline-skill-background": c.accentSurface,
     "--color-inline-skill-border": withAlpha(c.accent, 0.42),
     "--color-inline-skill-foreground": c.accentSurfaceForeground,
-    "--color-primary": c.messageAction,
+    "--color-primary": primary,
     "--color-prominent-action": themeColorToNativeColor(prominentAction[0]),
     "--color-prominent-action-foreground": themeColorToNativeColor(prominentAction[1]),
-    "--color-primary-foreground": c.messageActionForeground,
+    "--color-primary-foreground": primaryForeground,
     "--color-primary-text": themeColorWithContrast(c.messageAction, textSurfaces),
     "--color-primary-shadow": "#000000",
-    "--color-secondary": c.secondary,
+    "--color-secondary": secondary,
     "--color-secondary-foreground": c.secondaryForeground,
     "--color-secondary-border": c.border,
-    "--color-switch-active-track": c.messageAction,
+    "--color-switch-active-track": primary,
     "--color-switch-active-thumb": c.messageActionForeground,
     "--color-switch-inactive-track": c.secondary,
     "--color-switch-inactive-thumb": c.mutedForeground,
@@ -661,6 +731,16 @@ export function getMobileThemeColors(
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
 }
 
+// A page this far from white leaves room for cards to rise above it instead of sinking in.
+const RAISED_CARD_CONTRAST = 1.08;
+
+function namedThemeCard(colors: ThemeColors, appearance: MobileThemeAppearance): string {
+  if (appearance === "dark") return colors.muted;
+  const c = nativeColors(colors);
+  const raised = raisedSurface(c);
+  return themeColorContrastRatio(raised, c.canvas) >= RAISED_CARD_CONTRAST ? raised : c.muted;
+}
+
 export function getMobileThemeVariables(
   themeId: SharedMobileThemeId,
   appearance: MobileThemeAppearance,
@@ -676,7 +756,7 @@ export function getMobileThemeVariables(
         ? appearance === "light"
           ? colors.toolbarControl
           : colors.surface
-        : colors.muted;
+        : namedThemeCard(colors, appearance);
   const mobileColors =
     themeId === DEFAULT_MOBILE_THEME_ID
       ? {

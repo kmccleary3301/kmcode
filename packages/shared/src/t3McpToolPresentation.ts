@@ -495,7 +495,13 @@ export type T3McpToolId = keyof typeof T3_MCP_TOOL_DEFINITIONS;
 
 const T3_MCP_TOOLS: Readonly<Record<string, T3McpToolDefinition>> = T3_MCP_TOOL_DEFINITIONS;
 
-export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(T3_MCP_TOOLS));
+// KM hosts also send dedicated render rows. Recognize their results without advertising
+// tools that this server doesn't implement or folding them into generic tool summaries.
+export const T3_MCP_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...Object.keys(T3_MCP_TOOLS),
+  "aperture_figure_render",
+  "aperture_widget_render",
+]);
 
 function normalizeT3McpToolLabel(value: string): string {
   return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
@@ -517,7 +523,7 @@ function resolveT3McpToolName(value: string): string | null {
   return name;
 }
 
-// ACP tool prefixes vary; match loosely but require a known display-name entry.
+// ACP tool prefixes vary; match loosely but require a known tool name.
 function parseT3McpToolName(value: string): string | null {
   const label = normalizeT3McpToolLabel(value);
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
@@ -540,11 +546,11 @@ function parseT3McpToolName(value: string): string | null {
 
   const prefixed = /^(?:mcp[-_]{1,2})?t3[-_ ]?code(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
   const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(T3_MCP_TOOLS, candidate)) return candidate;
+  if (T3_MCP_TOOL_NAMES.has(candidate)) return candidate;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
   if (!/^t3-code-/i.test(label)) return null;
   let longest: string | null = null;
-  for (const tool of Object.keys(T3_MCP_TOOLS)) {
+  for (const tool of T3_MCP_TOOL_NAMES) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
@@ -556,7 +562,7 @@ export function isT3McpServerName(server: string): boolean {
 
 export function resolveT3McpToolId(toolName: string | null | undefined): string | null {
   const name = toolName == null ? null : resolveT3McpToolName(toolName);
-  return name !== null && Object.hasOwn(T3_MCP_TOOLS, name) ? name : null;
+  return name !== null && T3_MCP_TOOL_NAMES.has(name) ? name : null;
 }
 
 type SummaryInput = Readonly<Record<string, unknown>>;

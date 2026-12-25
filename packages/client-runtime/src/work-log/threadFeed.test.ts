@@ -152,6 +152,162 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
   expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
+it("shows completed Aperture renders as source-scoped rows without duplicate tool activity", () => {
+  const reference = {
+    refId: "ref-1",
+    kind: "figure",
+    spec: { mark: "line" },
+    entity: "admin",
+    project: "demo",
+    title: "Loss",
+    height: 320,
+    mode: "pinned",
+    asOf: "2026-11-04T12:00:00.000Z",
+    runtime: { version: "runtime-1" },
+    embedToken: "signed-token",
+  };
+  const before: OrchestrationV2TurnItem = {
+    ...base("before-render", "2026-06-20T00:00:01.000Z", 1),
+    type: "command_execution",
+    input: "before",
+    output: "ok",
+    exitCode: 0,
+  };
+  const render: OrchestrationV2TurnItem = {
+    ...base("aperture-render", "2026-06-20T00:00:02.000Z", 2),
+    type: "dynamic_tool",
+    toolName: "mcp__t3-code__aperture_figure_render",
+    input: { spec: { mark: "line" } },
+    output: { structuredContent: { apertureEmbed: reference } },
+  };
+  const after: OrchestrationV2TurnItem = {
+    ...base("after-render", "2026-06-20T00:00:03.000Z", 3),
+    type: "command_execution",
+    input: "after",
+    output: "ok",
+    exitCode: 0,
+  };
+
+  const feed = buildThreadFeed([
+    projected(before, 0),
+    projected(render, 1, "inherited"),
+    projected(after, 2),
+  ]);
+  expect(feed.map((entry) => entry.type)).toEqual([
+    "activity-group",
+    "aperture-embed",
+    "activity-group",
+  ]);
+  const aperture = feed[1]!;
+  expect(aperture).toMatchObject({
+    type: "aperture-embed",
+    id: `aperture-embed:inherited:${sourceThreadId}:${render.id}`,
+    createdAt: "2026-06-20T00:00:02.000Z",
+    runId,
+    historyEndOrdinal: render.ordinal,
+    sourceThreadId,
+    apertureEmbed: reference,
+  });
+  expect(
+    feed
+      .flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))
+      .some((activity) => activity.projectedItem.item.id === render.id),
+  ).toBe(false);
+  expect(
+    deriveThreadFeedPresentation(feed, null, new Set()).some(
+      (entry) => entry.type === "aperture-embed" && entry.id === aperture.id,
+    ),
+  ).toBe(true);
+});
+
+it.each([
+  {
+    name: "malformed reference",
+    toolName: "mcp__t3-code__aperture_figure_render",
+    output: {
+      structuredContent: {
+        apertureEmbed: {
+          refId: "ref-1",
+          kind: "figure",
+          entity: "admin",
+          project: "demo",
+          title: "Loss",
+          height: 79,
+          mode: "pinned",
+          asOf: "2026-11-04T12:00:00.000Z",
+          runtime: { version: "runtime-1" },
+          embedToken: "signed-token",
+        },
+      },
+    },
+  },
+  {
+    name: "unrelated tool",
+    toolName: "mcp__other__aperture_figure_render",
+    output: {
+      structuredContent: {
+        apertureEmbed: {
+          refId: "ref-1",
+          kind: "figure",
+          entity: "admin",
+          project: "demo",
+          title: "Loss",
+          height: 320,
+          mode: "pinned",
+          asOf: "2026-11-04T12:00:00.000Z",
+          runtime: { version: "runtime-1" },
+          embedToken: "signed-token",
+        },
+      },
+    },
+  },
+])("keeps an Aperture $name result as ordinary tool activity", ({ toolName, output }) => {
+  const item: OrchestrationV2TurnItem = {
+    ...base(`ordinary-${toolName}`, "2026-06-20T00:00:02.000Z", 1),
+    type: "dynamic_tool",
+    toolName,
+    input: {},
+    output,
+  };
+  const feed = buildThreadFeed([projected(item, 0)]);
+  expect(feed).toMatchObject([
+    {
+      type: "activity-group",
+      activities: [{ projectedItem: { item } }],
+    },
+  ]);
+  expect(feed.some((entry) => entry.type === "aperture-embed")).toBe(false);
+});
+
+it("keeps an unfinished Aperture render as ordinary tool activity", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("unsettled-aperture", "2026-06-20T00:00:02.000Z", 1),
+    type: "dynamic_tool",
+    status: "running",
+    completedAt: null,
+    toolName: "mcp__t3-code__aperture_figure_render",
+    input: {},
+    output: {
+      structuredContent: {
+        apertureEmbed: {
+          refId: "ref-1",
+          kind: "figure",
+          entity: "admin",
+          project: "demo",
+          title: "Loss",
+          height: 320,
+          mode: "pinned",
+          asOf: "2026-11-04T12:00:00.000Z",
+          runtime: { version: "runtime-1" },
+          embedToken: "signed-token",
+        },
+      },
+    },
+  };
+  const feed = buildThreadFeed([projected(item, 0)]);
+  expect(feed).toMatchObject([{ type: "activity-group" }]);
+});
+
 it("finds text an agent sent with send_to_user by its item id", () => {
   const item: OrchestrationV2TurnItem = {
     ...base("sent-draft", "2026-08-29T00:00:00.000Z", 1),
@@ -2804,6 +2960,70 @@ it.each(
     }
   },
 );
+
+it("keeps a watched command in its own disclosure when a second call arrives and the run settles", () => {
+  const startedAt = "2026-06-20T00:00:01.000Z";
+  const first = projected(command(), 1);
+  const second = projected({ ...command(), id: TurnItemId.make("second") }, 2);
+  const cache = createThreadFeedCache();
+  const display = {
+    individualToolRows: true,
+    toolCallVisibility: "showAll",
+    revealedMessageId: null,
+  } as const;
+  const running = { runId, startedAt, completedAt: null, status: "running" } as const;
+  const prompt = projected(userMessage(), 0);
+  const live = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, first]),
+    running,
+    new Set(),
+    new Set(),
+    startedAt,
+    false,
+    cache,
+    display,
+  );
+  const firstId = live.find((row) => row.type === "activity-group")?.id;
+  expect(live.some((row) => row.type === "thinking")).toBe(false);
+  const both = buildThreadFeed([prompt, first, second]);
+  const next = deriveThreadFeedPresentation(
+    both,
+    running,
+    new Set(),
+    new Set(),
+    startedAt,
+    false,
+    cache,
+    display,
+  );
+  expect(next.filter((row) => row.type === "activity-group")).toMatchObject([
+    { id: firstId, activities: [{ projectedItem: first }] },
+    { activities: [{ projectedItem: second, live: true }] },
+  ]);
+  const settled = deriveThreadFeedPresentation(
+    buildThreadFeed([prompt, first, second, projected(assistantMessage(), 3)]),
+    { ...running, status: "completed", completedAt: "2026-06-20T00:00:03.000Z" },
+    new Set([runId]),
+    new Set(),
+    null,
+    false,
+    cache,
+    display,
+  );
+  expect(settled.filter((row) => row.type === "activity-group").map((row) => row.id)).toEqual(
+    next.filter((row) => row.type === "activity-group").map((row) => row.id),
+  );
+  const grouped = deriveThreadFeedPresentation(
+    both,
+    running,
+    new Set(),
+    new Set(),
+    startedAt,
+    false,
+    cache,
+  );
+  expect(grouped.find((row) => row.type === "work-toggle")).toMatchObject({ hiddenCount: 2 });
+});
 
 it("keeps contiguous mid-turn tool calls in one group across a non-zero command failure", () => {
   const command = (

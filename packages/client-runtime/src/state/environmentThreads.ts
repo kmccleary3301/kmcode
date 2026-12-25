@@ -320,7 +320,8 @@ const BACKGROUND_SAVE_SESSION_WAIT = "90 seconds";
 /**
  * Fetches the latest page of a thread this client holds no state for and saves it. It never
  * subscribes: the server counts a subscriber as a viewer and keeps the provider session loaded.
- * `unheld` turns false once a reader takes the thread or its environment is removed.
+ * `unheld` turns false once a reader takes the thread or its environment is removed. With
+ * `refresh` the page is fetched even then, for `noteLatestPage` alone.
  */
 export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThreadPage")(function* (
   threadId: ThreadIdType,
@@ -330,6 +331,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     readonly snapshotLoader: ThreadSnapshotLoader.ThreadSnapshotLoader["Service"];
     readonly historyGap: boolean;
   },
+  refresh = false,
 ) {
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   // Rows loaded over HTTP can report a finished thread before the socket is ready.
@@ -340,7 +342,7 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     Effect.map((waited) => Option.flatten(Option.flatten(waited))),
   );
   const prepared = yield* SubscriptionRef.get(supervisor.prepared);
-  if (Option.isNone(session) || Option.isNone(prepared) || !unheld()) return;
+  if (Option.isNone(session) || Option.isNone(prepared) || !(refresh || unheld())) return;
   const config = yield* Effect.option(session.value.initialConfig);
   // A server that does not page snapshots would answer with the whole thread.
   if (!Option.exists(config, (value) => value.threadSnapshotPagination === true)) return;
@@ -350,8 +352,11 @@ export const saveLatestThreadPage = Effect.fn("EnvironmentThreads.saveLatestThre
     services.historyGap ? { historyGap: true } : undefined,
   );
   if (result._tag !== "present" || result.history === undefined) return;
+  yield* (
+    services.cache.noteLatestPage?.(supervisor.target.environmentId, result.snapshot) ?? Effect.void
+  );
   const history = historyMetaFromSnapshot({ ...result.snapshot, ...result.history });
-  if (!shouldPersistThread(result.snapshot.projection, history)) return;
+  if (!unheld() || !shouldPersistThread(result.snapshot.projection, history)) return;
   yield* services.cache.saveThreadIfNewer(
     supervisor.target.environmentId,
     snapshotToPersist(
@@ -1997,7 +2002,10 @@ export class EnvironmentThreads extends Context.Service<
      * its resume snapshot seeds the next open, not the saved copy, and that reader saves
      * without a sequence check when it leaves. Failures are logged.
      */
-    readonly saveLatestPage: (ref: ScopedThreadRef) => Effect.Effect<void>;
+    readonly saveLatestPage: (
+      ref: ScopedThreadRef,
+      options?: { readonly refresh?: boolean },
+    ) => Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/state/environmentThreads") {}
 
@@ -2118,18 +2126,24 @@ const make = Effect.gen(function* () {
       if (Option.isNone(historyController)) return;
       yield* historyController.value.reconcilePendingWork(ref.environmentId, ref.threadId);
     }),
-    saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref) {
+    saveLatestPage: Effect.fn("EnvironmentThreads.saveLatestPage")(function* (ref, options) {
       const key = threadKey(ref);
       // A resume entry outlives its readers by the idle TTL, so it covers both.
       const unheld = () =>
         activeResumes.get(ref.environmentId)?.has(key) !== true &&
         SubscriptionRef.getUnsafe(registry.entries).has(ref.environmentId);
       // Without the history controller a client cannot page past a saved bounded window.
-      if (Option.isNone(historyController) || !unheld()) return;
+      const refresh = options?.refresh === true;
+      if (Option.isNone(historyController) || !(refresh || unheld())) return;
       yield* registry
         .run(
           ref.environmentId,
-          saveLatestThreadPage(ref.threadId, unheld, { cache, snapshotLoader, historyGap }),
+          saveLatestThreadPage(
+            ref.threadId,
+            unheld,
+            { cache, snapshotLoader, historyGap },
+            refresh,
+          ),
         )
         .pipe(
           Effect.catch((error) =>

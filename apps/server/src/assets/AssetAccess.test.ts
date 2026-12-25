@@ -243,6 +243,18 @@ it.layer(layerOrchestrator, { excludeTestServices: true })("AssetAccess", (it) =
     );
   });
 
+  it.effect("declines KM-only assets instead of issuing unusable URLs", () =>
+    Effect.gen(function* () {
+      for (const resource of [
+        { _tag: "aperture-widget", id: "plot", version: "v1" },
+        { _tag: "aperture-runtime", version: "v1" },
+      ] as const) {
+        const error = yield* issueAssetUrl({ resource }).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(AssetPreviewTypeValidationError);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("serves an image a tool returned inline from the stored item", () =>
     Effect.gen(function* () {
       const resource = {

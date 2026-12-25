@@ -138,6 +138,11 @@ export class EnvironmentCacheStore extends Context.Service<
       snapshot: OrchestrationV2ThreadDetailSnapshot,
       wanted: () => boolean,
     ) => Effect.Effect<boolean, ConnectionPersistenceError>;
+    /** Told of a page fetched for a thread no screen shows, one still running and not saved included. */
+    readonly noteLatestPage?: (
+      environmentId: EnvironmentId,
+      snapshot: OrchestrationV2ThreadDetailSnapshot,
+    ) => Effect.Effect<void>;
     readonly removeThread: (
       environmentId: EnvironmentId,
       threadId: ThreadId,

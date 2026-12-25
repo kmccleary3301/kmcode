@@ -172,13 +172,15 @@ export function createThreadEnvironmentAtoms<R, E>(
 
   const saveLatestPage = Effect.fn("ThreadCommands.saveLatestPage")(function* (input: {
     readonly threadId: ThreadId;
+    /** Fetch even while this client holds the thread's state, for the cache's `noteLatestPage`. */
+    readonly refresh?: boolean;
   }) {
     const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
-    yield* threads.saveLatestPage({
-      environmentId: supervisor.target.environmentId,
-      threadId: input.threadId,
-    });
+    yield* threads.saveLatestPage(
+      { environmentId: supervisor.target.environmentId, threadId: input.threadId },
+      { refresh: input.refresh === true },
+    );
   });
 
   // Runs whether or not the server accepted the interrupt, so a stale cached item still

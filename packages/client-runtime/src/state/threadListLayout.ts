@@ -1054,6 +1054,7 @@ const threadTimeLabelSources = new WeakMap<
   {
     readonly variant: ThreadListVariant;
     readonly snoozed: boolean;
+    readonly unreadTimes: boolean;
     readonly timestamp: number | null;
   }
 >();
@@ -1063,19 +1064,27 @@ function threadTimeLabelTimestamp(
   thread: EnvironmentThreadShell,
   variant: ThreadListVariant,
   snoozed: boolean,
+  unreadTimes: boolean,
 ): number | null {
   const cached = threadTimeLabelSources.get(thread);
-  if (cached?.variant === variant && cached.snoozed === snoozed) return cached.timestamp;
+  if (
+    cached?.variant === variant &&
+    cached.snoozed === snoozed &&
+    cached.unreadTimes === unreadTimes
+  ) {
+    return cached.timestamp;
+  }
   const timestamp =
     variant !== "slim" &&
-    (resolveThreadListRowStatus(thread) !== "ready" || hasUnseenCompletion(thread))
+    (resolveThreadListRowStatus(thread) !== "ready" ||
+      (!unreadTimes && hasUnseenCompletion(thread)))
       ? null
       : Date.parse(
           (variant === "slim" && !snoozed ? resolveSettledThreadTimestamp(thread) : null) ??
             resolveThreadActivityTimestamp(thread) ??
             thread.createdAt,
         );
-  threadTimeLabelSources.set(thread, { variant, snoozed, timestamp });
+  threadTimeLabelSources.set(thread, { variant, snoozed, unreadTimes, timestamp });
   return timestamp;
 }
 
@@ -1083,11 +1092,16 @@ function threadTimeLabelTimestamp(
  * Resolves row time labels for one list build. Rows share few distinct elapsed times, so each
  * is translated once per resolver; make a new one per build so the clock and language stay current.
  */
-function createThreadListTimeLabelResolver(resolve: M) {
+function createThreadListTimeLabelResolver(resolve: M, unreadTimes: boolean) {
   const elapsedLabels = new Map<number, string>();
   return (item: ThreadListItem, showSnoozeWakeLabel: boolean): string => {
     if (showSnoozeWakeLabel || (item.variant !== "slim" && item.wokeAt !== null)) return "";
-    const timestamp = threadTimeLabelTimestamp(item.thread, item.variant, item.snoozed);
+    const timestamp = threadTimeLabelTimestamp(
+      item.thread,
+      item.variant,
+      item.snoozed,
+      unreadTimes,
+    );
     if (timestamp === null) return "";
     const elapsedMs = relativeTimeElapsedMs(timestamp);
     if (elapsedMs === null) return "";
@@ -1122,6 +1136,8 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   readonly moveAvailability?: ReadonlyMap<string, ThreadMoveAvailability>;
   readonly shelfPreferencesLoading?: boolean;
   readonly groupHeadings?: ThreadListLayout["groupHeadings"];
+  /** Unread rows keep their time, for lists that mark them with a dot instead of a status. */
+  readonly unreadTimes?: boolean;
   readonly resolve?: M;
 }): ThreadListRowItem<P>[] {
   const resolve = input.resolve ?? mSource;
@@ -1131,7 +1147,7 @@ export function buildThreadListRowItems<P extends ThreadListPendingTask>(input: 
   const sharedWakeGroups = new Set(
     headings.flatMap(({ heading }) => (heading.sharedWakeAt !== null ? [heading.group.id] : [])),
   );
-  const timeLabel = createThreadListTimeLabelResolver(resolve);
+  const timeLabel = createThreadListTimeLabelResolver(resolve, input.unreadTimes === true);
   const threadItems = input.items.map((item): ThreadListRowItem<P> => {
     const snoozeWakeLabelText =
       item.snoozed &&

@@ -3374,6 +3374,41 @@ describe("streamed feed updates", () => {
   });
 });
 
+it("drops an answered approval once its step has a row, in either order", () => {
+  const step = projected(command(), 1);
+  const approval = projected(
+    {
+      ...base("answered-approval", "2026-06-20T00:00:02.000Z", 2),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("answered-approval"),
+      requestKind: "command",
+      prompt: command().input,
+    },
+    2,
+  );
+  const other = projected(
+    {
+      ...base("other-approval", "2026-06-20T00:00:02.000Z", 3),
+      type: "approval_request",
+      requestId: RuntimeRequestId.make("other-approval"),
+      requestKind: "command",
+      prompt: "rm -rf dist",
+    },
+    3,
+  );
+  const cache = createThreadFeedCache();
+  const shown = (rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>) =>
+    buildThreadFeed(rows, { cache }).flatMap((entry) =>
+      entry.type === "activity-group"
+        ? entry.activities.map((activity) => activity.projectedItem.item.id)
+        : [],
+    );
+  expect(shown([approval])).toEqual(["answered-approval"]);
+  expect(shown([approval, step])).toEqual(["item-command"]);
+  expect(shown([step, approval])).toEqual(["item-command"]);
+  expect(shown([step, other])).toEqual(["item-command", "other-approval"]);
+});
+
 it.each([false, true])(
   "caps live approval headers while preserving the prompt (grouped: %s)",
   (grouped) => {

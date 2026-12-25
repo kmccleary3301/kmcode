@@ -42,6 +42,7 @@ import {
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
+import { AsciiLoader } from "./ui/ascii-loader";
 import {
   type ComponentType,
   type ReactNode,
@@ -1223,11 +1224,15 @@ function ThreadStatusLabel({
         }
         label={label}
       >
-        <span
-          className={`size-[9px] rounded-full ${status.dotClass} ${
-            status.pulse ? "motion-safe:animate-status-pulse" : ""
-          }`}
-        />
+        {status.working ? (
+          <AsciiLoader tone="info" size="micro" />
+        ) : (
+          <span
+            className={`size-[9px] rounded-full ${status.dotClass} ${
+              status.pulse ? "motion-safe:animate-status-pulse" : ""
+            }`}
+          />
+        )}
       </SharedTooltipTrigger>
     );
   }
@@ -1243,11 +1248,15 @@ function ThreadStatusLabel({
       }
       label={label}
     >
-      <span
-        className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
-          status.pulse ? "motion-safe:animate-status-pulse" : ""
-        }`}
-      />
+      {status.working ? (
+        <AsciiLoader tone="info" size="micro" />
+      ) : (
+        <span
+          className={`h-1.5 w-1.5 rounded-full ${status.dotClass} ${
+            status.pulse ? "motion-safe:animate-status-pulse" : ""
+          }`}
+        />
+      )}
       <span className="hidden md:inline">{label}</span>
     </SharedTooltipTrigger>
   );

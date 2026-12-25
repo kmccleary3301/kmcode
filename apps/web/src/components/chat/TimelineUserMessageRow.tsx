@@ -368,9 +368,11 @@ export function UserMessageRow({ row }: { row: Extract<TimelineRow, { kind: "mes
 function DockedTodoPlan({
   plan,
   live,
+  attached,
 }: {
   readonly plan: Extract<TimelineRow, { kind: "message" }>["plan"];
   readonly live: boolean;
+  readonly attached: boolean;
 }) {
   const ctx = use(TimelineRowCtx);
   const presence = usePresence(plan !== undefined);
@@ -378,7 +380,11 @@ function DockedTodoPlan({
   if (plan !== undefined && shownPlan !== plan) setShownPlan(plan);
   if (!presence.mounted || shownPlan === undefined) return null;
   return (
-    <ActivityDisclosurePanel open={presence.shown} instant={presence.shown}>
+    <ActivityDisclosurePanel
+      open={presence.shown}
+      instant={presence.shown}
+      className={cn("w-full min-w-0", attached && "cursor-todo-dock -mt-1")}
+    >
       <CursorTodoPanel
         plan={shownPlan}
         live={live}
@@ -1316,12 +1322,16 @@ function UserTimelineRow({
                 />
               </div>
             )}
-            {!folded || expanded ? (
-              <DockedTodoPlan plan={row.plan} live={row.planRunLive === true} />
-            ) : null}
           </div>
         ) : null}
       </div>
+      {!folded || expanded ? (
+        <DockedTodoPlan
+          plan={row.plan}
+          live={row.planRunLive === true}
+          attached={!terminal && !mediaOnly && !fileCardsOnly && !audioOnly}
+        />
+      ) : null}
       <UserMessageProjectedStatus row={row} />
       {note ? (
         <div className="flex w-full max-w-[80%] min-w-0 flex-wrap-reverse items-center justify-end gap-x-2 pe-1">

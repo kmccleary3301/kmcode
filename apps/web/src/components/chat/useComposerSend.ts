@@ -1518,6 +1518,9 @@ export function useComposerSend(input: ComposerSendInput) {
     // After leaving the thread during an upload, its previews were already released and the
     // message is never shown, so tracking them would keep them alive past the thread.
     if (currentRouteThreadKeyRef.current === routeThreadKey) {
+      if (!directAnnotation && !detachedOverride && promptRef.current === promptAtSend) {
+        composerRef.current?.animateSend?.(messageIdForSend);
+      }
       optimisticBlobPreviews.track(optimisticMessage);
     } else {
       optimisticBlobPreviews.release(optimisticMessage);

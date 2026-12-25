@@ -51,6 +51,7 @@ import {
   resolveThemeHalf,
   subscribeToCustomThemes,
 } from "./themePalette";
+import { notifyThemeCssChanged } from "./themeCss";
 import { m } from "./i18n/messages";
 import { AppearanceFontLoadCache, setAppearanceFontLoadDiagnostics } from "./appearanceFontLoads";
 import {
@@ -721,26 +722,6 @@ const webCompiler: AppearanceCompilerAdapter = {
 let appearanceAdoptedSheet: CSSStyleSheet | null = null;
 let appearanceAdoptedRawSignature: string | null = null;
 let appearanceAdoptedRootLayerIds: ReadonlyArray<WebAppearanceLayerId> = [];
-const appearanceCssListeners = new Set<() => void>();
-
-export function readAppliedAppearanceCss(): string {
-  if (typeof document === "undefined") return "";
-  if (appearanceAdoptedSheet !== null) {
-    return Array.from(appearanceAdoptedSheet.cssRules, (rule) => rule.cssText).join("\n");
-  }
-  return (
-    document.querySelector<HTMLStyleElement>("style[data-t3-appearance-atomic]")?.textContent ?? ""
-  );
-}
-
-export function subscribeAppearanceCss(listener: () => void): () => void {
-  appearanceCssListeners.add(listener);
-  return () => appearanceCssListeners.delete(listener);
-}
-
-function notifyAppearanceCssListeners(): void {
-  for (const listener of appearanceCssListeners) listener();
-}
 
 function legacyAppearanceStyles(): ReadonlyArray<HTMLStyleElement> {
   return [
@@ -971,7 +952,7 @@ export async function applyWebAppearance(compiled: AppearanceCompiledOutput): Pr
   if (document.body !== null) document.body.style.backgroundColor = chromeColor;
   applyWebAppearanceLayers(compiled);
   for (const variable of bootVariables) root.style.removeProperty(variable);
-  notifyAppearanceCssListeners();
+  notifyThemeCssChanged();
   if (activeProfile !== undefined && !compiled.input.state.safeMode) {
     const requests = activeProfile.assets
       .filter((asset) => asset.kind === "font" && asset.family !== undefined)
@@ -1062,7 +1043,7 @@ export function applyBuiltinAppearanceForStartup(): void {
   appearanceAdoptedRawSignature = null;
   appearanceAdoptedRootLayerIds = [];
   setAppearanceFontLoadDiagnostics([]);
-  notifyAppearanceCssListeners();
+  notifyThemeCssChanged();
 }
 export async function initializeAppearanceStartup(): Promise<"profile" | "recovery"> {
   let timeout: ReturnType<typeof setTimeout> | undefined;

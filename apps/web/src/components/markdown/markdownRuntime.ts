@@ -12,6 +12,7 @@ import {
   type MathParseOptions,
   type SyntaxExtensionDescriptor,
   type UrlTransform,
+  type RestrictedComponentDescriptor,
 } from "@stream-mdx/core";
 import type { EngineExtensions } from "@stream-mdx/worker/engine";
 import type {
@@ -33,6 +34,7 @@ import {
   createKmMarkdownInitOptions,
   KM_MARKDOWN_EXTENSION_ID,
 } from "./kmMarkdownExtensions";
+import { WIDGET_CONTENT_COMPONENT_DESCRIPTORS } from "./widgetContentComponents";
 
 const kmMarkdownEngineExtensions = createKmMarkdownExtensions();
 
@@ -51,6 +53,7 @@ export interface KmMarkdownRenderOptions {
   readonly skillNames: readonly string[];
   readonly mathEnabled?: boolean;
   readonly urlTransform?: UrlTransform;
+  readonly widgets?: boolean;
 }
 
 export interface KmMarkdownRenderConfig {
@@ -66,6 +69,7 @@ export interface KmMarkdownRenderConfig {
   readonly urlTransform: UrlTransform;
   readonly animated: AnimatedOptions | false;
   readonly engines: { readonly math: MathEngine; readonly mermaid: MermaidEngine };
+  readonly contentComponents?: readonly RestrictedComponentDescriptor[];
 }
 
 export function createKmMarkdownWorker(): Worker {
@@ -210,6 +214,9 @@ function snapshotInit(
     html: config.html,
     mathOptions: config.mathOptions,
     linkDestinations: config.linkDestinations,
+    ...(config.contentComponents === undefined
+      ? {}
+      : { contentComponents: config.contentComponents }),
   };
 }
 
@@ -224,6 +231,7 @@ export function kmMarkdownSnapshotCacheKey(text: string, config: KmMarkdownRende
     html: config.html,
     mathOptions: config.mathOptions,
     linkDestinations: config.linkDestinations,
+    widgets: config.contentComponents !== undefined,
   });
 }
 
@@ -375,6 +383,7 @@ export function useKmMarkdownRenderConfig(
     highlightEngine: "oniguruma",
     extensionId: KM_MARKDOWN_EXTENSION_ID,
     engineExtensions: kmMarkdownEngineExtensions,
+    ...(options.widgets ? { contentComponents: WIDGET_CONTENT_COMPONENT_DESCRIPTORS } : {}),
     ...(syntax === undefined ? {} : { syntax }),
     urlTransform: urlTransform ?? defaultUrlTransform,
     animated,

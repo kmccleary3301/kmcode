@@ -1,6 +1,6 @@
 /* Minimal transcript style: the Cursor / Codex desktop look, shared by Minimal+
  * and KM, scoped to `.km-transcript` with `data-transcript-style` "minimal",
- * "minimal-plus" or "km". The prompt is a full-width outlined box; every step
+ * "minimal-plus" or "km". The prompt is a bubble that hugs its text; every step
  * is one line of body-size sans text in two greys (verb lighter, object dimmer)
  * behind one column of quiet icons (the pixel loader while it runs) and no
  * timestamps. Minimal opens details on click; Minimal+ and KM also open live
@@ -11,18 +11,14 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
-  /* The prompt spans the column in a quiet outlined box, not a bubble. */
-  [data-message-role="user"] > .group > * {
-    width: 100%;
-    max-width: 100%;
+  /* The bubble's edge lines up with the composer's, and its text takes the composer's measure:
+   * a sent message keeps its line breaks, so it can travel without being set again. */
+  [data-message-role="user"]:has(> .group > [data-user-message-bubble] [data-user-message-body]) {
+    padding-inline: 0;
   }
-  [data-message-role="user"] .bg-message {
-    width: 100%;
-    padding: 0.625rem 0.875rem;
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    background: var(--card);
-    color: var(--foreground);
+  [data-message-role="user"] > .group > .bg-message:has([data-user-message-body]) {
+    max-width: 100%;
+    padding: calc(0.625rem + 1px) calc(1rem + 1px);
   }
   [data-t3-part="timeline-markdown"] {
     padding-inline: 0;
@@ -135,7 +131,7 @@
   }
   .tool-io-pane.borderless-step-row .tool-disclosure-chevron {
     opacity: 0;
-    transition: opacity 150ms var(--ease-disclosure);
+    transition: opacity var(--motion-adjust) var(--ease-disclosure);
   }
   .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron,
   .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible .tool-disclosure-chevron {
@@ -530,8 +526,7 @@
   }
 }
 
-/* Quiet row changes use short, low-travel motion; streamed size changes are
- * chased by the shared spring, and reduced motion lands on the end state. */
+/* Live rows move only a few pixels. Streaming prose resolves in place. */
 .km-transcript:is(
   [data-transcript-style="minimal"],
   [data-transcript-style="minimal-plus"],
@@ -539,34 +534,29 @@
 ) {
   .tool-io-pane.step-row-enter,
   .motion-enter {
-    animation: minimal-enter 210ms cubic-bezier(0.65, 0, 0.35, 1);
+    animation: minimal-enter var(--motion-duration) var(--ease-disclosure);
   }
   /* Status and line changes resolve in place, without shifting nearby content. */
   :is(.motion-swap, .motion-swap-text) {
-    animation: minimal-swap 250ms cubic-bezier(0.65, 0, 0.35, 1);
+    animation: motion-fade var(--motion-adjust) var(--ease-disclosure);
   }
   [data-streaming] .stream-word {
-    animation: minimal-word-in 250ms cubic-bezier(0.65, 0, 0.35, 1);
+    animation: motion-fade var(--motion-exit) var(--ease-disclosure);
+  }
+  /* StreamMDX replaces provisional blocks on finalization. A fresh word span
+     in that final paragraph is old text, not a new word to animate again. */
+  [data-streaming]
+    :is(.markdown-paragraph:not(.streaming-partial), .markdown-blockquote:not(.streaming-partial))
+    .stream-word {
+    animation: none;
   }
 
-  /* Status glyphs crossfade out of a blur: the loader blurs away in place as
-     the step's icon resolves behind it. */
-  .glyph-swap-in {
-    animation-name: minimal-glyph-swap-in;
-  }
-  .glyph-swap-out {
-    animation-name: minimal-glyph-swap-out;
-  }
-
-  /* An agent's line rolls when it finishes (about 0.2s in the recording):
-     the working line leaves up into a blur while its loader fades in place,
-     the finished line rises from below, and the check fades in once the
-     loader has gone. */
+  /* The label rolls once as a subagent finishes. The glyph stays centered. */
   .minimal-agent-roll-in {
-    animation: minimal-line-in 300ms var(--ease-disclosure);
+    animation: minimal-line-in var(--motion-duration) var(--ease-disclosure);
   }
   .minimal-agent-glyph-in {
-    animation: minimal-glyph-in 240ms var(--ease-disclosure);
+    animation: minimal-glyph-in var(--motion-duration) var(--ease-disclosure);
   }
   .minimal-agent-leaving {
     position: absolute;
@@ -579,17 +569,17 @@
     pointer-events: none;
   }
   .minimal-agent-leaving > .minimal-agent-glyph {
-    animation: minimal-glyph-out 90ms var(--ease-disclosure);
+    animation: minimal-glyph-out var(--motion-exit) var(--ease-disclosure);
   }
   .minimal-agent-leaving > .minimal-agent-text {
-    animation: minimal-line-out 120ms var(--ease-disclosure);
+    animation: minimal-line-out var(--motion-exit) var(--ease-disclosure);
   }
   /* The card fades and lifts as its disclosure height closes. */
   .minimal-agents-card {
     transform: translateY(0);
     transition:
-      opacity 300ms var(--ease-disclosure),
-      transform 300ms var(--ease-disclosure);
+      opacity var(--motion-duration) var(--ease-disclosure),
+      transform var(--motion-duration) var(--ease-disclosure);
   }
   .activity-disclosure-panel:not([data-open])
     > .activity-disclosure-inner
@@ -597,7 +587,7 @@
     > .minimal-agents-card {
     opacity: 0;
     transform: translateY(-0.125rem);
-    transition-duration: 130ms;
+    transition-duration: var(--motion-exit);
   }
   @media (prefers-reduced-motion: reduce) {
     .minimal-agents-card {
@@ -638,7 +628,7 @@
   }
   .roll-in {
     display: inline-block;
-    animation: minimal-roll-in 450ms var(--ease-disclosure);
+    animation: minimal-roll-in var(--motion-duration) var(--ease-disclosure);
   }
   .roll-out {
     position: absolute;
@@ -647,7 +637,7 @@
     opacity: 0;
     visibility: hidden;
     pointer-events: none;
-    animation: minimal-roll-out 120ms var(--ease-disclosure);
+    animation: minimal-roll-out var(--motion-exit) var(--ease-disclosure);
   }
   /* Their own boxes, so they can glide by the width a roll changed: inline
      spans ignore transforms. */
@@ -671,10 +661,10 @@
   /* At rest the column shows the new digit; the spin starts from the old one. */
   .digit-roll[data-direction="up"] .digit-roll-column {
     transform: translateY(-50%);
-    animation: minimal-digit-up 540ms var(--ease-disclosure);
+    animation: minimal-digit-up var(--motion-duration) var(--ease-disclosure);
   }
   .digit-roll[data-direction="down"] .digit-roll-column {
-    animation: minimal-digit-down 540ms var(--ease-disclosure);
+    animation: minimal-digit-down var(--motion-duration) var(--ease-disclosure);
   }
 }
 /* Shared minimal-style text sweep for live transcript and sidebar labels
@@ -753,21 +743,10 @@
     transform: translateY(2px);
   }
 }
-@keyframes minimal-swap {
-  from {
-    opacity: 0;
-  }
-}
-@keyframes minimal-word-in {
-  from {
-    opacity: 0;
-  }
-}
 @keyframes minimal-roll-in {
   from {
     opacity: 0;
-    filter: blur(0.42em);
-    transform: translateY(1.2em);
+    transform: translateY(0.45em);
   }
 }
 @keyframes minimal-roll-out {
@@ -777,8 +756,7 @@
   }
   to {
     opacity: 0;
-    filter: blur(0.42em);
-    transform: translateY(-0.65em);
+    transform: translateY(-0.25em);
   }
 }
 @keyframes minimal-digit-up {
@@ -791,25 +769,9 @@
     transform: translateY(-50%);
   }
 }
-@keyframes minimal-glyph-swap-in {
-  0%,
-  20% {
-    opacity: 0;
-    filter: blur(3px);
-    transform: scale(0.85);
-  }
-}
-@keyframes minimal-glyph-swap-out {
-  to {
-    opacity: 0;
-    filter: blur(3px);
-    transform: scale(0.85);
-  }
-}
 @keyframes minimal-line-in {
   from {
     opacity: 0;
-    filter: blur(0.3em);
     transform: translateY(0.5em);
   }
 }
@@ -820,7 +782,6 @@
   }
   to {
     opacity: 0;
-    filter: blur(0.3em);
     transform: translateY(-0.4em);
   }
 }
@@ -876,7 +837,7 @@
       .minimal-agent-glyph-in,
       [data-streaming] .stream-word
     ) {
-      animation: none !important;
+      animation: motion-fade var(--motion-exit) ease-out !important;
     }
     .minimal-agent-leaving {
       display: none;
@@ -896,7 +857,7 @@
     [data-rolling-text]
   ) {
     .roll-in {
-      animation: none !important;
+      animation: motion-fade var(--motion-exit) ease-out !important;
     }
     .roll-out {
       display: none;

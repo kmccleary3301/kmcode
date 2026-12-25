@@ -1,6 +1,7 @@
 import { T, Var, msg, useGT, useMessages, type Msg } from "gt-react";
 import { runStopReasonLabel } from "@t3tools/client-runtime/contract-labels";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+import { AsciiLoader } from "../ui/ascii-loader";
 import { AgentElapsed } from "./AgentElapsed";
 import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatNativeDuration } from "./subagentHookFormat";
@@ -65,9 +66,9 @@ import {
   MessageSquareIcon,
 } from "lucide-react";
 
-import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Spinner } from "../ui/spinner";
 import {
   applyProviderInstanceSettings,
   brandProviderInstanceEntries,
@@ -772,6 +773,10 @@ function SubagentTimelineLink(props: {
               <CheckIcon aria-hidden className="size-3.5 text-success" />
             ) : settled || liveStatus === "idle" ? (
               <CircleStopIcon aria-hidden className="size-3.5" />
+            ) : liveStatus === "running" ? (
+              <span role="status" aria-label={statusLabel}>
+                <AsciiLoader tone="muted" size="sm" />
+              </span>
             ) : (
               <Spinner size="sm" tone="muted" aria-label={statusLabel} />
             )}

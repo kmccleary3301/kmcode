@@ -322,6 +322,114 @@ it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
   },
 );
 
+it("keeps historical OMP answers and hides adjacent setWidget terminal prompts", async () => {
+  const runId = RunId.make("omp-historical-run");
+  const updatedAt = DateTime.makeUnsafe(CREATED_AT);
+  const assistantMessage = (id: string, text: string, phase?: "final_answer") =>
+    v2Item("assistant_message", {
+      id,
+      messageId: MessageId.make(id),
+      runId,
+      text,
+      status: "completed",
+      streaming: false,
+      delivery: null,
+      updatedAt,
+      ...(phase === undefined ? {} : { phase }),
+    });
+  const command = (id: string) =>
+    v2Item("command_execution", {
+      id,
+      runId,
+      input: `echo ${id}`,
+      output: `private output ${id}`,
+      status: "completed",
+      updatedAt,
+    });
+  const widgetNotice = (id: string, noticeRunId: RunId | null = runId) =>
+    v2Item("system_notice", {
+      id,
+      runId: noticeRunId,
+      message: `Legacy widget notice ${id}`,
+      level: "info",
+      updatedAt,
+      nativeTerminalFallback: {
+        runtime: "omp",
+        providerInstanceId: "omp",
+        feature: "setWidget",
+      },
+    });
+
+  const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("user_message", {
+        id: "omp-prompt",
+        messageId: MessageId.make("omp-prompt"),
+        runId,
+        text: "Inspect this change",
+        inputIntent: "turn_start",
+        updatedAt,
+      }),
+      assistantMessage("unpaired-update", "Unpaired update"),
+      command("between-update-and-notice"),
+      widgetNotice("nonadjacent-widget"),
+      assistantMessage("wrong-run-answer", "Wrong-run answer"),
+      widgetNotice("other-run-widget", RunId.make("other-omp-run")),
+      command("hidden-tool-1"),
+      assistantMessage("legacy-answer-1", "Legacy answer one"),
+      widgetNotice("legacy-widget-1"),
+      command("hidden-tool-2"),
+      assistantMessage("legacy-answer-2", "Legacy answer two"),
+      widgetNotice("legacy-widget-2"),
+      command("hidden-tool-3"),
+      assistantMessage("legacy-answer-3", "Legacy answer three"),
+      widgetNotice("legacy-widget-3"),
+      command("hidden-tool-4"),
+      assistantMessage("legacy-answer-4", "Legacy answer four"),
+      widgetNotice("legacy-widget-4"),
+      assistantMessage("explicit-final-answer", "Explicit final answer", "final_answer"),
+      v2Item("system_notice", {
+        id: "legitimate-terminal-notice",
+        runId: null,
+        message: "A native terminal session is available.",
+        level: "info",
+        updatedAt,
+        nativeTerminalFallback: {
+          runtime: "omp",
+          providerInstanceId: "omp",
+          feature: "setTitle",
+        },
+      }),
+    ],
+    optimisticMessages: [],
+  });
+
+  await using screen = await renderTimeline(timelineEntries, {
+    transcriptStyle: "minimal",
+    onOpenNativeTerminal: () => {},
+  });
+
+  for (const text of [
+    "Legacy answer one",
+    "Legacy answer two",
+    "Legacy answer three",
+    "Legacy answer four",
+    "Explicit final answer",
+    "A native terminal session is available.",
+  ]) {
+    expect(screen.text()).toContain(text);
+  }
+  for (const text of [
+    "Unpaired update",
+    "Wrong-run answer",
+    "Legacy widget notice",
+    "private output",
+  ]) {
+    expect(screen.text()).not.toContain(text);
+  }
+  expect(screen.buttons("Open in terminal")).toHaveLength(1);
+});
+
 it("shows native IRC attribution, background job details and a quiet warning", async () => {
   const notice = (id: string, message: string, extra: Record<string, unknown>) =>
     work(id, {
@@ -482,6 +590,61 @@ it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
     }
   },
 );
+
+it("keeps streamed command output inset from the divider and frame when scrolling", async () => {
+  const previous = { data: environmentQuery.data, error: environmentQuery.error };
+  onTestFinished(() => {
+    Object.assign(environmentQuery, previous);
+  });
+  environmentQuery.error = null;
+  environmentQuery.data = {
+    output: {
+      text: `${"output line\n".repeat(48)}${"long-path/".repeat(20)}results.log`,
+      truncated: false,
+    },
+    running: true,
+  };
+  const runId = RunId.make("streaming-command");
+  const entries = deriveTimelineEntriesFromVisibleTurnItems({
+    visibleTurnItems: [
+      v2Item("command_execution", {
+        runId,
+        status: "running",
+        input: "cat results.log",
+        updatedAt: DateTime.makeUnsafe(CREATED_AT),
+      }),
+    ],
+    optimisticMessages: [],
+  });
+  await using screen = await renderTimeline(entries, {
+    isWorking: true,
+    transcriptStyle: "terminal",
+    runningRunId: runId,
+    turnItemSource: {
+      detail: () => Atom.make(AsyncResult.initial()),
+      commandOutput: () => Atom.make(AsyncResult.initial()),
+    },
+  });
+  const output = screen.getByRole("region", { name: "Output", exact: true });
+  await expect.element(output).toBeVisible();
+  const section = output.element();
+  const scrollers = Array.from(section.querySelectorAll("div")).filter(
+    (node) => node.scrollHeight > node.clientHeight && getComputedStyle(node).overflowY === "auto",
+  );
+  expect(scrollers).toHaveLength(1);
+  const [scroll] = scrollers;
+  const divider = section.querySelector(".omp-pane-divider");
+  if (!scroll || !divider) throw new Error("Missing command output viewport or divider");
+  expect(scroll.textContent).toContain("results.log");
+  expect(scroll.scrollWidth).toBe(scroll.clientWidth);
+  scroll.scrollTop = scroll.scrollHeight / 2;
+  const bounds = section.getBoundingClientRect();
+  const viewport = scroll.getBoundingClientRect();
+  expect(viewport.left - bounds.left).toBeGreaterThanOrEqual(10);
+  expect(bounds.right - viewport.right).toBeGreaterThanOrEqual(10);
+  expect(viewport.top - divider.getBoundingClientRect().bottom).toBeGreaterThanOrEqual(6);
+  expect(bounds.bottom - viewport.bottom).toBeGreaterThanOrEqual(6);
+});
 
 it("renders a terminal waiting indicator without the mascot", async () => {
   await using screen = await renderTimeline([message("Review")], {
@@ -1959,6 +2122,76 @@ describe("MessagesTimeline agent messages", () => {
     ).not.toBeNull();
   });
 });
+
+it.each(["minimal", "minimal-plus", "km"] as const)(
+  "keeps the %s to-do panel attached below the prompt when toggled",
+  async (transcriptStyle) => {
+    const runId = RunId.make("prompt-with-todos");
+    const entries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems: [
+        v2Item("todo_list", {
+          runId,
+          planId: "review",
+          updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          steps: [
+            { id: "read", text: "Review the previous session", status: "completed" },
+            { id: "plan", text: "Plan the next steps", status: "completed" },
+            { id: "write", text: "Write the first draft", status: "completed" },
+            {
+              id: "verify",
+              text: "Run post-SFT RLVR unlock assay and train q_phi if earned",
+              status: "running",
+            },
+          ],
+        }),
+      ],
+      optimisticMessages: [],
+    });
+    await using screen = await renderTimeline(
+      [
+        message(
+          "Continue the work from the previous session. Review the plan, write the first draft and verify the result.",
+          { runId },
+        ),
+        ...entries,
+      ],
+      { transcriptStyle },
+    );
+    screen.container.style.width = "min(100%, 700px)";
+    const header = await vi.waitFor(() => screen.button(/3 of 4 To-dos Completed/));
+    const prompt = screen.container.querySelector("[data-user-message-bubble]")!;
+    const panel = screen.container.querySelector("[data-turn-todos]")!;
+    const checkDock = async () => {
+      const bubble = prompt.getBoundingClientRect();
+      const todos = panel.getBoundingClientRect();
+      expect(Math.abs(todos.top - bubble.bottom)).toBeLessThan(1);
+      expect(todos.left).toBeGreaterThan(bubble.left);
+      expect(todos.right).toBeLessThan(bubble.right);
+      if (import.meta.env.VITE_CAPTURE_COMPOSER_BUMPS === "1" && transcriptStyle === "minimal") {
+        const state = header.getAttribute("aria-expanded") === "true" ? "open" : "closed";
+        await page.elementLocator(prompt.parentElement!).screenshot({
+          animations: "disabled",
+          path: `../../../../../.parity-shots/prompt-todos-${state}.png`,
+        });
+      }
+    };
+    expect(header.getAttribute("aria-expanded")).toBe("false");
+    await checkDock();
+    const collapsedHeight = panel.getBoundingClientRect().height;
+    await click(header);
+    await vi.waitFor(() =>
+      expect(panel.getBoundingClientRect().height).toBeGreaterThan(collapsedHeight),
+    );
+    const formula = panel.querySelector('[data-markdown-copy="q_phi"]');
+    expect(formula?.querySelector("msub mi:last-child")?.textContent).toBe("ϕ");
+    const output = formula?.querySelector(".chat-markdown-katex-output");
+    expect(output?.clientWidth).toBeGreaterThan(0);
+    expect(output?.scrollWidth).toBe(output?.clientWidth);
+    await checkDock();
+    await click(header);
+    await vi.waitFor(() => expect(panel.getBoundingClientRect().height).toBe(collapsedHeight));
+  },
+);
 
 describe("MessagesTimeline attachments", () => {
   const annotation = {

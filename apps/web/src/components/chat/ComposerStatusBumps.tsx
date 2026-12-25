@@ -3,16 +3,17 @@ import { T, useGT } from "gt-react";
 import { ListTodoIcon, TargetIcon, TriangleAlertIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 
+import { AsciiLoader } from "../ui/ascii-loader";
 import { Button } from "../ui/button";
 import { ScrollArea } from "../ui/scroll-area";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ComposerBanner } from "./ComposerBanner";
-import { cn } from "~/lib/utils";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { AgentElapsed } from "./AgentElapsed";
 import { ComposerWorkingHub } from "./ComposerTasksBadge";
 import { nativeTodoPlanTasks, type NativeTodoPlan, type NativeTodoTask } from "./todoPlan";
-import { CursorTodoRows } from "./CursorTodoPanel";
+import { CursorTodoRows, useTodoProgress } from "./CursorTodoPanel";
+import { TodoLabel } from "./TodoLabel";
 import { ThreadNow, type ComposerBackgroundWork, type ThreadNowItem } from "./ThreadNow";
 import { usePresence } from "~/lib/motion";
 
@@ -91,18 +92,8 @@ function ComposerTodoBump({
 }) {
   const gt = useGT();
   const [mountedTaskCount] = useState(tasks.length);
+  const { currentTask, progressLabel } = useTodoProgress(tasks);
   if (tasks.length === 0) return null;
-
-  let completed = 0;
-  for (const task of tasks) if (task.status === "completed") completed += 1;
-  const currentTask =
-    tasks.find((task) => task.status === "current") ??
-    tasks.find((task) => task.status === "pending") ??
-    null;
-  const progressLabel =
-    tasks.length === 1
-      ? gt`${{ completed }} of ${{ total: tasks.length }} to-do`
-      : gt`${{ completed }} of ${{ total: tasks.length }} to-dos`;
   const currentTaskLabel =
     currentTask === null ? gt`No active task` : gt`Current task: ${{ task: currentTask.content }}`;
   const ariaLabel = gt`To-dos: ${{ progress: progressLabel }}. ${{ current: currentTaskLabel }}. Show list`;
@@ -127,7 +118,7 @@ function ComposerTodoBump({
         <span className="shrink-0">{progressLabel}</span>
         {currentTask === null ? null : (
           <span className="min-w-0 truncate text-muted-foreground" data-composer-todo-current>
-            {currentTask.content}
+            <TodoLabel text={currentTask.content} />
           </span>
         )}
       </PopoverTrigger>
@@ -256,13 +247,14 @@ function ComposerBackgroundWorkBump({ work }: { readonly work: ComposerBackgroun
           />
         }
       >
-        <span
-          aria-hidden
-          className={cn(
-            "size-1.5 shrink-0 rounded-full bg-foreground",
-            work.waiting && "animate-status-pulse",
-          )}
-        />
+        {work.waiting ? (
+          <span
+            aria-hidden
+            className="size-1.5 shrink-0 rounded-full bg-foreground animate-status-pulse"
+          />
+        ) : (
+          <AsciiLoader tone="current" size="micro" />
+        )}
         <span className="shrink-0">{heading}</span>
         <span className="min-w-0 truncate text-muted-foreground">{summary}</span>
         {oldestStartedAt ? (

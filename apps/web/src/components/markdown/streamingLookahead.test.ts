@@ -1,8 +1,7 @@
 import { prepareInlineStreamingLookahead } from "@stream-mdx/core";
 import { describe, expect, it } from "vite-plus/test";
 
-// While a block streams, stream-mdx scans its tail for unclosed formatting and,
-// with anticipation off (KM's setting), shows unclosed content as raw text.
+// Exercise the scanner without the host's speculative delimiter repair.
 // The scan must treat math and code spans as opaque: a `*` in `$a^*$` or in
 // `` `a*b` `` closes nothing, and counting it left finished list items raw.
 function prepared(content: string) {

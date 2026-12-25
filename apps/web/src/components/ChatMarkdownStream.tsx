@@ -171,6 +171,7 @@ function ChatMarkdown({
   } = useChatMarkdownState({ text, extensions, ...props });
   const skillNames = componentState.skills.map((skill) => skill.name);
   const renderedText = previewMarkdownSource(text, lineBreaks, extensions);
+  const allowHtml = parseRawHtml && !extensions?.inert && extensions?.preview === undefined;
   const document = (
     <MarkdownDocument
       text={text}
@@ -216,9 +217,8 @@ function ChatMarkdown({
             text={renderedText}
             isStreaming={componentState.isStreaming}
             lineBreaks={lineBreaks}
-            parseRawHtml={
-              extensions?.inert === true || extensions?.preview !== undefined ? false : parseRawHtml
-            }
+            parseRawHtml={allowHtml}
+            widgets={allowHtml && !inline && !extensions?.userMessage}
             streamWordFade={streamWordFade}
             pullRequestRepositoryUrl={props.pullRequestRepositoryUrl ?? null}
             skillNames={skillNames}

@@ -18,6 +18,47 @@ it("describes the selected transcript style and enables live step count only for
   );
   const steps = screen.getByRole("combobox", { name: "Steps kept open" });
   await expect.element(screen.getByText(/one muted line per step/)).toBeVisible();
+  const gallery = screen.getByTitle("Theme-aware widget examples");
+  await expect.element(gallery).toBeVisible();
+  await expect.poll(() => gallery.element().clientHeight).toBeGreaterThan(220);
+  await screen.getByRole("button", { name: "Run", exact: true }).click();
+  const run = screen.getByTitle("Release check").element();
+  if (!(run instanceof HTMLIFrameElement)) throw new Error("Missing run frame");
+  const readout = () =>
+    run.contentDocument?.querySelector(".smx-chart-summary strong")?.textContent;
+  await expect.poll(readout).toBe("82 ms");
+  const plot = run.contentDocument?.querySelector<SVGSVGElement>('svg[role="slider"]');
+  if (!plot) throw new Error("Missing keyboard chart");
+  plot.focus();
+  const inspect = (key: string) =>
+    plot.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true }));
+  inspect("Home");
+  await expect.poll(readout).toBe("144 ms");
+  inspect("ArrowRight");
+  await expect.poll(readout).toBe("128 ms");
+  inspect("End");
+  await expect.poll(readout).toBe("82 ms");
+  expect(plot.getAttribute("aria-valuetext")).toContain("14:23");
+  expect(
+    run.contentDocument?.querySelector('[role="progressbar"]')?.getAttribute("aria-valuenow"),
+  ).toBe("80");
+  await screen.getByText("Forecast", { exact: true }).click();
+  const forecast = screen.getByTitle("Interactive forecast");
+  await expect.element(forecast).toBeVisible();
+  const frame = forecast.element();
+  if (!(frame instanceof HTMLIFrameElement)) throw new Error("Missing forecast frame");
+  const projected = () =>
+    frame.contentDocument?.querySelector(".smx-chart-summary strong")?.textContent;
+  await expect.poll(projected).toContain("8,655");
+  const rate = frame.contentDocument?.querySelector<HTMLInputElement>(
+    'input[aria-label="Monthly growth"]',
+  );
+  if (!rate) throw new Error("Missing forecast input");
+  rate.stepUp();
+  rate.dispatchEvent(new Event("input", { bubbles: true }));
+  await expect.poll(projected).toContain("9,166");
+  await screen.getByText("Math", { exact: true }).click();
+  await expect.element(screen.getByText("Compound growth")).toBeVisible();
   await expect.element(steps).toBeDisabled();
   await screen.getByRole("button", { name: "Minimal+", exact: true }).click();
   await expect

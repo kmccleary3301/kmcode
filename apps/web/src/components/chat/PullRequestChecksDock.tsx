@@ -249,7 +249,7 @@ export function PullRequestChecksDockContent({
       <ComposerBanner.Root
         role="region"
         aria-label={gt`Pull request #${detail.number} checks`}
-        className="relative z-0 [--motion-duration:250ms] [--ease-disclosure:cubic-bezier(0.23,1,0.32,1)]"
+        className="relative z-0"
       >
         <ComposerBanner.Row>
           <ComposerBanner.Icon className="[&_svg]:size-3.5">

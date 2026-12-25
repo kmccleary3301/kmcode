@@ -97,6 +97,7 @@ import { useOpenThreadFamily } from "../ThreadRouteView";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { ScrollArea } from "../ui/scroll-area";
+import { observeScrollFade } from "~/lib/scrollFade";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
@@ -498,12 +499,15 @@ function PanelSubagentDetails(props: {
         <ActivityDisclosurePanel open instant>
           <div className="minimal-agent-details-content">
             {task ? (
-              <div data-subagent-task className="subagent-details-task">
+              <div ref={observeScrollFade} data-subagent-task className="subagent-details-task">
                 <ChatMarkdown text={task} cwd={undefined} parseRawHtml={false} />
               </div>
             ) : null}
             {liveText ? (
-              <div data-subagent-live-content="" data-t3-part="agent-live-content">
+              <div
+                data-subagent-live-content={props.liveContent?.kind}
+                data-t3-part="agent-live-content"
+              >
                 <ChatMarkdown
                   text={liveText}
                   cwd={undefined}
@@ -564,7 +568,10 @@ function PanelSubagentDetails(props: {
       <div data-terminal-subagent-step="true" className="mt-1 grid gap-1 font-mono text-xs">
         {liveStep ? <div className="terminal-subagent-muted">{liveStep}</div> : null}
         {liveText ? (
-          <div data-subagent-live-content="" data-t3-part="agent-live-content">
+          <div
+            data-subagent-live-content={props.liveContent?.kind}
+            data-t3-part="agent-live-content"
+          >
             <div className="terminal-live-activity-label">{props.liveContent?.kind}</div>
             <ChatMarkdown
               text={liveText}
@@ -589,7 +596,7 @@ function PanelSubagentDetails(props: {
     <div className="px-9 pb-2 text-xs text-muted-foreground">
       {liveStep ? <p className="mb-1 font-mono">{liveStep}</p> : null}
       {liveText ? (
-        <div data-t3-part="agent-live-content">
+        <div data-subagent-live-content={props.liveContent?.kind} data-t3-part="agent-live-content">
           <ChatMarkdown
             text={liveText}
             cwd={undefined}
@@ -1263,6 +1270,7 @@ function SubagentTranscriptEntry(props: {
       </header>
       <ChatMarkdown
         text={entry.text}
+        className={cn(entry.kind === "reasoning" && "thinking-trace")}
         cwd={undefined}
         threadRef={props.threadRef}
         parseRawHtml={false}
@@ -1339,7 +1347,7 @@ export function SubagentTranscriptView(props: {
       {props.selected.active && liveContent ? (
         <section
           className="shrink-0 border-b border-border/60 bg-muted/20 px-3 py-2"
-          data-subagent-live-content
+          data-subagent-live-content={liveContent.kind}
           data-t3-part="agent-live-content"
         >
           <div className="mb-1 font-mono text-3xs uppercase tracking-wide text-muted-foreground">
@@ -1350,7 +1358,7 @@ export function SubagentTranscriptView(props: {
                 : gt`Live tool`}
             {liveContent.truncated ? <T> · preview truncated</T> : null}
           </div>
-          <div className="max-h-40 overflow-auto text-foreground/90">
+          <div ref={observeScrollFade} className="max-h-40 overflow-auto text-foreground/90">
             <ChatMarkdown
               text={formatSubagentLiveText(liveContent, m)}
               cwd={undefined}
@@ -1366,7 +1374,7 @@ export function SubagentTranscriptView(props: {
         </div>
       ) : null}
 
-      <ScrollArea className="min-h-0 flex-1">
+      <ScrollArea scrollFade observeContent className="min-h-0 flex-1">
         <div className="flex flex-col gap-2 p-3">
           {display.kind === "entries" ? (
             display.entries.map((entry) => (

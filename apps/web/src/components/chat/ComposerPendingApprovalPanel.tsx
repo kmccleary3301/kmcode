@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { msg } from "gt-react";
 
 import {
@@ -24,6 +25,7 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
   pendingCount,
   className,
 }: ComposerPendingApprovalPanelProps) {
+  const surfaceRef = useSurfaceChange<HTMLSpanElement>(approval.requestId);
   const Detail = approval.requestKind === "mcp-elicitation" ? "span" : "code";
   const fallbackLabel =
     approval.requestKind === "mcp-elicitation"
@@ -49,6 +51,7 @@ export const ComposerPendingApprovalPanel = memo(function ComposerPendingApprova
   return (
     <span
       aria-label={fallbackLabel}
+      ref={surfaceRef}
       className={cn("flex min-w-0 flex-1 flex-col items-start gap-1", className)}
       role="group"
     >

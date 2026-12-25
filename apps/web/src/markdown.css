@@ -1,9 +1,22 @@
 /* KM assistant markdown: prose, code panes, tables, math (ported from KM transcript.css and index.css). */
-.chat-markdown .chat-markdown-katex-output {
+:is(.chat-markdown, .inline-label-math) .chat-markdown-katex-output {
   display: inline-block;
   max-width: 100%;
   overflow-x: auto;
   overflow-y: hidden;
+}
+
+/* A scrolling inline-block aligns its bottom edge, not the formula's baseline. */
+:is(.chat-markdown [data-markdown-math="inline"], .inline-label-math) .chat-markdown-katex-output {
+  display: inline-flex;
+}
+
+/* KaTeX's empty .vlist-s cell extends 2px past the end of a subscript.
+   Include it in the scrollport without moving the following punctuation. */
+:is(.chat-markdown [data-markdown-math="inline"], .inline-label-math)
+  .chat-markdown-katex-output:has(.vlist-t2) {
+  padding-right: 2px;
+  margin-right: -2px;
 }
 
 .chat-markdown .chat-markdown-katex-output[data-km-katex-error="true"],

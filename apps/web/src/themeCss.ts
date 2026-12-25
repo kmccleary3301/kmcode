@@ -105,12 +105,9 @@ function stripFetches(parent: RuleParent): void {
 
 const themeCssListeners = new Set<() => void>();
 
-/**
- * The applied theme rules as text, after cleaning, and a way to hear when they change. A
- * constructed sheet belongs to one document, so a thread pop-out keeps its own copy.
- */
-export function readAppliedThemeCss(): string {
-  return themeSheet ? Array.from(themeSheet.cssRules, (rule) => rule.cssText).join("\n") : "";
+// CSSOM edits to either the theme or the compiled appearance bypass MutationObserver.
+export function notifyThemeCssChanged(): void {
+  for (const listener of themeCssListeners) listener();
 }
 
 export function subscribeThemeCss(listener: () => void): () => void {
@@ -130,13 +127,13 @@ export function applyThemeCss(css: string | undefined): void {
   try {
     themeSheet.replaceSync(withoutFetchingShorthands(next));
     stripFetches(themeSheet);
+    appliedCss = next;
   } catch (error) {
     // A half-cleaned sheet can still fetch; leave none applied so the next call retries.
     themeSheet.replaceSync("");
     appliedCss = "";
-    for (const listener of themeCssListeners) listener();
     throw error;
+  } finally {
+    notifyThemeCssChanged();
   }
-  appliedCss = next;
-  for (const listener of themeCssListeners) listener();
 }

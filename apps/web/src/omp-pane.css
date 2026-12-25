@@ -29,8 +29,16 @@
   }
 
   .omp-pane-input > [data-bottom-stick-viewport],
-  .omp-pane-input > * > [data-bottom-stick-viewport] {
+  .omp-pane-input > * > [data-bottom-stick-viewport],
+  .omp-pane-output-text,
+  .omp-pane-note {
     padding: 0.5rem 0.75rem;
+  }
+
+  /* Keep the inset outside the command scroller. Leave room for it under
+     the pane's height cap so short windows don't get a second scrollbar. */
+  .omp-pane-output-text > .overflow-auto {
+    max-height: min(20rem, 50dvh - 1rem);
   }
 
   .omp-pane-actions {
@@ -86,7 +94,6 @@
   .omp-pane-output-text,
   .omp-pane-note {
     margin: 0;
-    padding: 0.5rem 0.75rem;
     color: var(--foreground-soft);
     font: inherit;
     white-space: pre-wrap;

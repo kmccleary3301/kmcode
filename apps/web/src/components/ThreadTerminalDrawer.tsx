@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
@@ -1742,7 +1743,7 @@ export default function ThreadTerminalDrawer({
     false,
     Schema.Boolean,
   );
-  const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerRef = useSurfaceChange<HTMLElement>(`${drawerTab}:${activeTerminalId}:${visible}`);
   const [drawerLayout, setDrawerLayout] = useState(() => readDrawerLayout(null));
   const maxDrawerHeight = resolveTerminalDrawerMaxHeight({ ...drawerLayout, composerHeight });
   const drawerHeight = clampDrawerHeight(height, maxDrawerHeight);
@@ -1996,7 +1997,7 @@ export default function ThreadTerminalDrawer({
       if (heightBudgetChanged) setDrawerLayout(layout);
     },
   );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the drawer before visible paint and observes window and chat column resizes while visible
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measures the visible drawer and owns its resize listeners.
   useLayoutEffect(() => {
     if (!visible) {
       return;
@@ -2017,6 +2018,7 @@ export default function ThreadTerminalDrawer({
       stopObserving?.();
       view.removeEventListener("resize", onWindowResize);
     };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- The layout handler is an Effect Event and must not trigger listener resubscription.
   }, [isPanel, visible, view]);
 
   const resizeHandle = isPanel ? null : (

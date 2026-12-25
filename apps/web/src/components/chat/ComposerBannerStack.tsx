@@ -5,6 +5,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { ComposerBanner, type ComposerBannerVariant } from "./ComposerBanner";
+import { useChangedSinceMount } from "~/lib/motion";
 import { observeResize } from "~/lib/observeResize";
 
 /**
@@ -28,8 +29,7 @@ export interface ComposerBannerStackItem {
 
 const GROUPS = ["environment", "attention"] as const;
 
-const FADE_IN =
-  "transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";
+const FADE_IN = "transition-opacity duration-(--motion-adjust) ease-disclosure starting:opacity-0";
 
 /**
  * Notices about sending from this composer, each its own attached card. Consecutive cards join
@@ -43,18 +43,27 @@ export function ComposerBannerStack({
   readonly items: ReadonlyArray<ComposerBannerStackItem>;
   readonly detached?: boolean;
 }) {
+  const changed = useChangedSinceMount(items.map((item) => item.id).join("|"));
   const ordered = GROUPS.flatMap((group) =>
     items.filter((item) => (item.group ?? "attention") === group),
   );
   if (detached) {
     return ordered.map((item) => (
-      <div key={item.id} data-composer-banner-stack="true" className={FADE_IN}>
+      <div
+        key={item.id}
+        data-composer-banner-stack="true"
+        className={changed ? FADE_IN : undefined}
+      >
         <NoticeCard item={item} detached />
       </div>
     ));
   }
   return ordered.map((item) => (
-    <ComposerBanner.Attachment key={item.id} data-composer-banner-stack="true" className={FADE_IN}>
+    <ComposerBanner.Attachment
+      key={item.id}
+      data-composer-banner-stack="true"
+      className={changed ? FADE_IN : undefined}
+    >
       <NoticeCard item={item} />
     </ComposerBanner.Attachment>
   ));

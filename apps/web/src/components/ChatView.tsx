@@ -11,6 +11,8 @@ import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
+import type { PendingApproval } from "../session-logic";
+import { createDockMotion, type DockMotion } from "./chat/dockMotion";
 import { ScrollToEndButton, WorkspaceFileDropOverlay } from "./chat/TimelineOverlays";
 import { usePasteToFocusComposer } from "./chat/usePasteToFocusComposer";
 import { useFocusComposerOnThreadOpen } from "./chat/useFocusComposerOnThreadOpen";
@@ -508,6 +510,7 @@ const EMPTY_AUTO_UPDATE_ENVIRONMENTS: ReadonlyArray<EnvironmentPresentation> = [
 const EMPTY_COMPOSER_BANNER_ITEMS: ReadonlyArray<ComposerBannerStackItem> = [];
 
 const EMPTY_PENDING_FILE_SURFACE_IDS: ReadonlySet<string> = new Set();
+const NO_PENDING_APPROVALS: ReadonlyArray<PendingApproval> = [];
 
 type ChatViewProps =
   | {
@@ -988,6 +991,7 @@ export default function ChatView(props: ChatViewProps) {
   const [composerOverlayElement, setComposerOverlayElement] = useState<HTMLDivElement | null>(null);
   const [composerTimelineInset, setComposerTimelineInset] = useState(0);
   const composerTimelineInsetRef = useRef(0);
+  const dockMotionRef = useRef<DockMotion | null>(null);
   const [composerReservedHeight, setComposerReservedHeight] = useState(0);
   const composerReservedHeightRef = useRef(0);
   const composerExpandedHeightRef = useRef(0);
@@ -2660,6 +2664,7 @@ export default function ChatView(props: ChatViewProps) {
     anchorNewTurn,
     attachTimelineViewport,
     attachComposerOverlay: attachFollowComposerOverlay,
+    followDock,
   } = useTimelineFollow({
     legendListRef,
     loadOldestHistory: serverThreadHistory.hasMoreHistory ? loadOldestTimelineHistory : undefined,
@@ -2813,8 +2818,10 @@ export default function ChatView(props: ChatViewProps) {
   const publishComposerOverlayHeight = (height: number) => {
     const nextHeight = Math.ceil(height);
     if (nextHeight <= 0) return;
+    const dockTiming = dockMotionRef.current?.update();
     if (composerTimelineInsetRef.current !== nextHeight) {
       composerTimelineInsetRef.current = nextHeight;
+      if (dockTiming) followDock(dockTiming);
       setComposerTimelineInset(nextHeight);
     }
     // Reserve the expanded composer height for the terminal drawer and empty placeholder.
@@ -2856,6 +2863,27 @@ export default function ChatView(props: ChatViewProps) {
     setScrollToEndClearance(clearance);
   };
   const publishComposerOverlayHeightStable = useStableCallback(publishComposerOverlayHeight);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the composer overlay element's cards
+  useLayoutEffect(() => {
+    if (!composerOverlayElement) return;
+    const motion = createDockMotion(composerOverlayElement);
+    dockMotionRef.current = motion;
+    return () => {
+      dockMotionRef.current = null;
+      motion.dispose();
+    };
+  }, [composerOverlayElement]);
+  // Cards that belong to the thread just opened, or that its history brought, were already there.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets the composer overlay element's measured cards
+  useLayoutEffect(
+    () => dockMotionRef.current?.reset(),
+    [
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Each of these replaces the cards without one arriving.
+      activeThreadKey,
+      composerMounted,
+      threadSyncPhase,
+    ],
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- measures the composer overlay element before paint for a new thread or composer mount
   useLayoutEffect(() => {
     if (!composerOverlayElement) return;
@@ -4285,7 +4313,8 @@ export default function ChatView(props: ChatViewProps) {
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
                 <ThreadTimeline
-                  pendingApprovals={pendingApprovals}
+                  // The composer asks, so the transcript does not ask again.
+                  pendingApprovals={composerMounted ? NO_PENDING_APPROVALS : pendingApprovals}
                   heldApprovalRequestIds={heldApprovalRequestIds}
                   respondingRequestIds={respondingRequestIds}
                   onRespondToApproval={onRespondToApprovalStable}

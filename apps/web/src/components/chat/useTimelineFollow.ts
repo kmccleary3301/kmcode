@@ -1,4 +1,5 @@
 import { useStableCallback } from "../../hooks/useStableCallback";
+import { type DockTiming, glideTimeline, type TimelineGlide } from "./dockMotion";
 import { type MessageId, type RunId } from "@t3tools/contracts";
 import { CHAT_LIST_ANCHOR_OFFSET } from "@t3tools/shared/chatList";
 import { Debouncer } from "@tanstack/react-pacer";
@@ -198,6 +199,13 @@ async function scrollToTimelineBoundary(
     signal.removeEventListener("abort", cancelListScroll);
     releaseHold();
   }
+}
+
+/** A frame hears of its scrolling before it paints, so what is on screen is the one before. */
+interface PaintedScrollTops {
+  readonly frame: CSSNumberish | null;
+  readonly now: number;
+  readonly before: number;
 }
 
 /**
@@ -431,12 +439,46 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   // The list does not follow footer layout, so the resting composer cannot scroll it. Growth
   // above the composer (a new notice) would cover the last rows instead.
   const followedInsetRef = useRef(composerTimelineInset);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list after its bottom inset grows
+  const dockGlideRef = useRef<TimelineGlide | null>(null);
+  const scrollTopsRef = useRef<PaintedScrollTops>({ frame: null, now: 0, before: 0 });
+  /** Call before publishing the inset of a dock that gained or lost a card. */
+  const followDock = (timing: DockTiming) => {
+    dockGlideRef.current?.stop();
+    const node = viewportRef.current?.scrollNode;
+    const tops = scrollTopsRef.current;
+    dockGlideRef.current = node
+      ? glideTimeline(
+          node,
+          tops.frame === document.timeline.currentTime ? tops.before : tops.now,
+          timing,
+          () => readCurrentFollow().mode === "following",
+        )
+      : null;
+  };
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the list after its bottom inset changes, before the frame paints
   useLayoutEffect(() => {
     const grew = composerTimelineInset > followedInsetRef.current;
     followedInsetRef.current = composerTimelineInset;
-    if (grew && readCurrentFollow().mode === "following") scrollToEndStable();
+    const node = viewportRef.current?.scrollNode;
+    if (!node || readCurrentFollow().mode !== "following") return;
+    if (grew) {
+      // In the same frame as the composer: waiting for the list leaves its last line covered.
+      node.scrollTo({ top: measuredEndOffset(node), behavior: "instant" });
+      scrollToEndStable();
+    }
+    dockGlideRef.current?.follow();
   }, [composerTimelineInset, readCurrentFollow, scrollToEndStable]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- stops watching list sizes when the thread or the chat goes
+  useLayoutEffect(
+    () => () => {
+      dockGlideRef.current?.stop();
+      dockGlideRef.current = null;
+    },
+    [
+      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A glide belongs to the thread it started in.
+      activeThreadKey,
+    ],
+  );
 
   const handleNavigation = (navigation: TimelineNavigation) => {
     cancelBoundaryScroll();
@@ -455,6 +497,17 @@ export function useTimelineFollow(input: TimelineFollowInput) {
   const attachTimelineViewport = (viewport: TimelineViewport) => {
     viewportRef.current = viewport;
     const unsubscribe = viewport.subscribe(handleNavigationStable);
+    const rememberScrollTop = () => {
+      const { frame, now, before } = scrollTopsRef.current;
+      const current = document.timeline.currentTime;
+      scrollTopsRef.current = {
+        frame: current,
+        now: viewport.scrollNode.scrollTop,
+        before: current === frame ? before : now,
+      };
+    };
+    rememberScrollTop();
+    viewport.scrollNode.addEventListener("scroll", rememberScrollTop, { passive: true });
     const controller = createPageScrollController({
       getContainer: () => viewport.scrollNode,
       getScrollPaddingBottomPx: followStore.readComposerOverlayHeight,
@@ -463,6 +516,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     pageScrollControllerRef.current = controller;
     return () => {
       unsubscribe();
+      viewport.scrollNode.removeEventListener("scroll", rememberScrollTop);
       controller.dispose();
       cancelBoundaryScroll();
       if (pageScrollControllerRef.current === controller) pageScrollControllerRef.current = null;
@@ -648,5 +702,6 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     anchorNewTurn,
     attachTimelineViewport,
     attachComposerOverlay: followStore.attachComposerOverlay,
+    followDock,
   };
 }

@@ -58,12 +58,9 @@ export function ComposerBannerStack({
       </div>
     ));
   }
+  // Docked cards arrive and leave with the transcript above them: see dockMotion.ts.
   return ordered.map((item) => (
-    <ComposerBanner.Attachment
-      key={item.id}
-      data-composer-banner-stack="true"
-      className={changed ? FADE_IN : undefined}
-    >
+    <ComposerBanner.Attachment key={item.id} data-composer-banner-stack="true">
       <NoticeCard item={item} />
     </ComposerBanner.Attachment>
   ));

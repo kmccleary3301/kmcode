@@ -129,10 +129,7 @@ export function ConnectionDiagnosisSummary({
           <T>Details</T>
           <ChevronRightIcon
             aria-hidden
-            className={cn(
-              "size-3 transition-transform duration-150 motion-reduce:transition-none",
-              expanded && "rotate-90",
-            )}
+            className={cn("motion-chevron size-3", expanded && "rotate-90")}
           />
         </button>
       </p>

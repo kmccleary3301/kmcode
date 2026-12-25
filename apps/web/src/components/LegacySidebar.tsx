@@ -2320,7 +2320,7 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
           onContextMenu={handleProjectButtonContextMenu}
         >
           <ChevronRightIcon
-            className={`-ml-0.5 size-3.5 shrink-0 text-muted-foreground/70 transition-transform duration-150 ${
+            className={`-ml-0.5 size-3.5 shrink-0 text-muted-foreground/70 motion-chevron ${
               projectExpanded ? "rotate-90" : ""
             }`}
           />

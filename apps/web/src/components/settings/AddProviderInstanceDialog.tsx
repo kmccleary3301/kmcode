@@ -533,7 +533,7 @@ export function AddProviderInstanceDialog({
                       {showMoreProviders ? gt`Show less` : gt`Show more`}
                       <ChevronDownIcon
                         aria-hidden
-                        className={cn("transition-transform", showMoreProviders && "rotate-180")}
+                        className={cn("motion-chevron", showMoreProviders && "rotate-180")}
                       />
                     </CollapsibleTrigger>
                   </div>

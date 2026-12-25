@@ -30,6 +30,7 @@ import {
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { InlineButton } from "../ui/button";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import {
   BACKGROUND_WORK_TOOLTIP,
   THREAD_DETAILS_PANEL_SPLIT_GROUP_CLASS,
@@ -206,7 +207,31 @@ export function WatchedPullRequests({
     })
     .sort((a, b) => a.priority - b.priority);
   const showRepository = new Set(rows.map((row) => row.link?.repository)).size > 1;
-  const visible = expanded ? ranked : ranked.slice(0, WATCH_PREVIEW_LIMIT);
+  const preview = ranked.slice(0, WATCH_PREVIEW_LIMIT);
+  const overflow = ranked.slice(WATCH_PREVIEW_LIMIT);
+  const renderRow = (row: (typeof ranked)[number]) => {
+    const { task, link, reference, pr } = row;
+    if (!link || !pr) {
+      return (
+        <div className="px-2 py-1.5 text-sm" key={task.taskId}>
+          {task.description}
+        </div>
+      );
+    }
+    return (
+      <WatchedPullRequest
+        key={task.taskId}
+        threadRef={threadRef}
+        link={link}
+        reference={reference}
+        pr={pr}
+        showRepository={showRepository}
+        onOpen={(event) => {
+          if (openLink(event, link.url)) onClose();
+        }}
+      />
+    );
+  };
   return (
     <section>
       <div className="flex min-h-7 items-center justify-between gap-2 px-2">
@@ -231,27 +256,10 @@ export function WatchedPullRequests({
           </span>
         ) : null}
       </div>
-      {visible.map(({ task, link, reference, pr }) => {
-        if (!link || !pr)
-          return (
-            <div className="px-2 py-1.5 text-sm" key={task.taskId}>
-              {task.description}
-            </div>
-          );
-        return (
-          <WatchedPullRequest
-            key={task.taskId}
-            threadRef={threadRef}
-            link={link}
-            reference={reference}
-            pr={pr}
-            showRepository={showRepository}
-            onOpen={(event) => {
-              if (openLink(event, link.url)) onClose();
-            }}
-          />
-        );
-      })}
+      {preview.map(renderRow)}
+      <Collapsible open={expanded}>
+        <CollapsiblePanel>{overflow.map(renderRow)}</CollapsiblePanel>
+      </Collapsible>
     </section>
   );
 }

@@ -594,7 +594,7 @@ export function FoldedMessageHeader(props: {
       </span>
       <ChevronDownIcon
         className={cn(
-          "user-message-folded-chevron size-3.5 shrink-0 text-muted-foreground transition-transform",
+          "motion-chevron user-message-folded-chevron size-3.5 shrink-0 text-muted-foreground",
           props.expanded && "rotate-180",
         )}
       />

@@ -56,7 +56,7 @@ function MarkdownDetails({
           data-markdown-details-summary=""
         >
           <ChevronRightIcon
-            className="size-4 shrink-0 text-muted-foreground transition-transform"
+            className="motion-chevron size-4 shrink-0 text-muted-foreground"
             aria-hidden
           />
           <span>{summary}</span>

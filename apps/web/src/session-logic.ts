@@ -47,6 +47,7 @@ import type {
 import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-runtime/state/shell";
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
+  answeredApprovalIds,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -667,10 +668,11 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
         : [],
     ),
   );
+  const answeredApprovals = answeredApprovalIds(input.visibleTurnItems, input.nodes);
   for (const row of input.visibleTurnItems) {
     const { item } = row;
     if (turnItemIsWorkspacePreparation(item) && !item.deferredWork) continue;
-    if (item.type === "checkpoint") continue;
+    if (item.type === "checkpoint" || answeredApprovals.has(item.id)) continue;
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
@@ -1026,8 +1028,8 @@ export function isStreamingTurnItemTextUpdate(
 
 /**
  * A changed tool or work item maps to exactly one entry with the item's id.
- * Messages and question answers take part in cross-entry dedupe, and anchored
- * messages are placed by createdAt, so those changes rebuild.
+ * Messages, question answers and approvals take part in cross-entry dedupe, and
+ * anchored messages are placed by createdAt, so those changes rebuild.
  */
 function canRederiveInPlace(
   input: TimelineEntriesInput,
@@ -1040,6 +1042,7 @@ function canRederiveInPlace(
     item.item.type !== "user_message" &&
     item.item.type !== "assistant_message" &&
     item.item.type !== "user_input_request" &&
+    item.item.type !== "approval_request" &&
     // An app call projects two entries; in-place reuse replaces one.
     (previousItem.item.type !== "dynamic_tool" ||
       mcpAppFromToolItem(previousItem.item) === undefined) &&
@@ -1086,16 +1089,21 @@ function reuseTimelineEntries(
   ) {
     return null;
   }
-  // Answer rows can replace a message already present in the retained prefix.
+  // Answer rows can replace a message already present in the retained prefix, and a step can
+  // replace the approval it waited for.
   if (
     appended &&
-    input.visibleTurnItems
-      .slice(before.visibleTurnItems.length)
-      .some(
-        ({ item }) =>
-          (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
-          (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
-      )
+    (previous.entries.some(
+      (entry) => entry.kind === "work" && entry.entry.itemType === "approval_request",
+    ) ||
+      input.visibleTurnItems
+        .slice(before.visibleTurnItems.length)
+        .some(
+          ({ item }) =>
+            item.type === "approval_request" ||
+            (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
+            (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
+        ))
   )
     return null;
   const replacements = new Map<

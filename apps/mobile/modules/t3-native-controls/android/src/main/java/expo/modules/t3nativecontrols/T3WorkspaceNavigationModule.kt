@@ -1,11 +1,20 @@
 package expo.modules.t3nativecontrols
 
 import android.content.Context
+import android.graphics.Typeface
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,7 +54,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
@@ -56,15 +70,19 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
+import com.facebook.react.common.assets.ReactFontManager
 import expo.modules.kotlin.AppContext
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
+import kotlinx.coroutines.delay
 
 class T3WorkspaceNavigationModule : Module() {
   override fun definition() = ModuleDefinition {
@@ -83,6 +101,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("selectedTab") { view: T3WorkspaceNavigationView, value: String ->
         view.selectedTab = value
       }
+      Prop("arrivesFrom") { view: T3WorkspaceNavigationView, value: String? ->
+        view.arrivesFrom = value
+      }
       Prop("floating") { view: T3WorkspaceNavigationView, value: Boolean ->
         view.floating = value
         view.clipToPadding = !value
@@ -91,6 +112,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("rail") { view: T3WorkspaceNavigationView, value: Boolean -> view.rail = value }
       Prop("dark") { view: T3WorkspaceNavigationView, value: Boolean -> view.dark = value }
       Prop("textScale") { view: T3WorkspaceNavigationView, value: Float -> view.textScale = value }
+      Prop("fontFamily") { view: T3WorkspaceNavigationView, value: String? ->
+        view.setLabelFont(value)
+      }
       Prop("newEnabled") { view: T3WorkspaceNavigationView, value: Boolean ->
         view.newEnabled = value
       }
@@ -118,6 +142,9 @@ class T3WorkspaceNavigationModule : Module() {
       Prop("actionColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.actionColor = value
       }
+      Prop("motionEnabled") { view: T3WorkspaceNavigationView, value: Boolean ->
+        view.motionEnabled = value
+      }
       Prop("actionContentColor") { view: T3WorkspaceNavigationView, value: Int ->
         view.actionContentColor = value
       }
@@ -142,10 +169,13 @@ class T3WorkspaceNavigationView(
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
   var selectedTab by mutableStateOf("threads")
+  /** The tab another bar was on when this one replaced it, so the capsule carries on from there. */
+  var arrivesFrom: String? = null
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
   var dark by mutableStateOf(false)
   var textScale by mutableStateOf(1f)
+  private var labelFont by mutableStateOf<FontFamily?>(null)
   var newEnabled by mutableStateOf(false)
   var safeAreaTop by mutableStateOf(0f)
   var safeAreaBottom by mutableStateOf(0f)
@@ -156,6 +186,13 @@ class T3WorkspaceNavigationView(
   var unselectedColor by mutableStateOf(0)
   var actionColor by mutableStateOf(0)
   var actionContentColor by mutableStateOf(0)
+  var motionEnabled by mutableStateOf(true)
+
+  fun setLabelFont(name: String?) {
+    labelFont = name?.let {
+      FontFamily(ReactFontManager.getInstance().getTypeface(it, Typeface.NORMAL, context.assets))
+    }
+  }
 
   override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
     // Fabric measures the replacement bar before attaching it on a fold.
@@ -211,6 +248,7 @@ class T3WorkspaceNavigationView(
                           minFontSize = 9.sp,
                           maxFontSize = (12 * textScale).sp,
                         ),
+                        fontFamily = labelFont,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                       )
@@ -238,16 +276,62 @@ class T3WorkspaceNavigationView(
     Surface(
       modifier = Modifier.fillMaxSize().padding(8.dp),
       shape = CircleShape,
-      color = Color(containerColor),
-      shadowElevation = 6.dp,
+      // React draws the bar and its shadow, so it matches the New thread button beside it.
+      color = Color.Transparent,
     ) {
+      // The capsule leaves with the tap. The page follows once React has it ready, and a switch
+      // that never comes lets the capsule return.
+      var tapped by remember(selectedTab) { mutableStateOf<String?>(null) }
+      LaunchedEffect(tapped) {
+        if (tapped != null) {
+          delay(TAP_LEAD_MS)
+          tapped = null
+        }
+      }
+      val shownTab = tapped ?: selectedTab
+      // One capsule slides to the selected tab. A second tap mid-slide carries it on from there.
+      val target = tabs.indexOf(shownTab).coerceAtLeast(0).toFloat()
+      val slide = remember {
+        Animatable(tabs.indexOf(arrivesFrom).takeIf { it >= 0 }?.toFloat() ?: target)
+      }
+      LaunchedEffect(target, motionEnabled) {
+        if (motionEnabled) slide.animateTo(target, TAB_SPRING) else slide.snapTo(target)
+      }
+      val indicator = Color(indicatorColor)
+      val count = tabs.size
       Row(
-        modifier = Modifier.fillMaxSize().selectableGroup(),
+        modifier = Modifier
+          .fillMaxSize()
+          .drawBehind {
+            val slot = size.width / count
+            val position = slide.value
+            val inset = 4.dp.toPx()
+            val start = if (layoutDirection == LayoutDirection.Rtl) count - 1 - position else position
+            val capsule = Size(slot - inset * 2, size.height - inset * 2)
+            drawRoundRect(
+              indicator,
+              topLeft = Offset(start * slot + inset, inset),
+              size = capsule,
+              cornerRadius = CornerRadius(capsule.minDimension / 2),
+            )
+          }
+          .selectableGroup(),
         verticalAlignment = Alignment.CenterVertically,
       ) {
         tabs.forEach { tab ->
-          val selected = selectedTab == tab
-          val tint = Color(if (selected) selectedColor else unselectedColor)
+          val selected = shownTab == tab
+          val interaction = remember { MutableInteractionSource() }
+          val pressed by interaction.collectIsPressedAsState()
+          val scale by animateFloatAsState(
+            targetValue = if (pressed && motionEnabled) PRESSED_SCALE else 1f,
+            animationSpec = tween(TAB_TINT_MS),
+            label = "tab press",
+          )
+          val tint by animateColorAsState(
+            Color(if (selected) selectedColor else unselectedColor),
+            animationSpec = if (motionEnabled) tween(TAB_TINT_MS) else snap(),
+            label = "tab tint",
+          )
           Box(
             modifier = Modifier
               .weight(1f)
@@ -256,17 +340,22 @@ class T3WorkspaceNavigationView(
               .selectable(
                 selected = selected,
                 role = Role.Tab,
-                onClick = { onTabSelected(mapOf("tab" to tab)) },
+                // A ripple would draw a second, larger shape around the capsule.
+                interactionSource = interaction,
+                indication = null,
+                onClick = {
+                  // Settings brings its own bar, which takes the slide over from the start.
+                  if (tab != "settings") tapped = tab
+                  onTabSelected(mapOf("tab" to tab))
+                },
               )
-              .semantics { contentDescription = expandedTabTitle(tab) }
-              .padding(4.dp)
-              .background(if (selected) Color(indicatorColor) else Color.Transparent, CircleShape),
+              .semantics { contentDescription = expandedTabTitle(tab) },
             contentAlignment = Alignment.Center,
           ) {
             Icon(
               tabIconPainter(tab),
               contentDescription = null,
-              modifier = Modifier.size((24 * textScale).dp),
+              modifier = Modifier.size((24 * textScale).dp).scale(scale),
               tint = tint,
             )
           }
@@ -387,6 +476,7 @@ class T3WorkspaceNavigationView(
           Modifier.padding(start = 12.dp).alpha(labelAlpha(fraction)).clearAndSetSemantics {},
           style = MaterialTheme.typography.labelLarge,
           fontSize = (14 * textScale).sp,
+          fontFamily = labelFont,
           maxLines = 1,
           softWrap = false,
         )
@@ -403,13 +493,18 @@ class T3WorkspaceNavigationView(
     val selected = selectedTab == tab
     val title = expandedTabTitle(tab)
     val tint = Color(if (selected) selectedColor else unselectedColor)
+    val shown by animateFloatAsState(
+      targetValue = if (selected) 1f else 0f,
+      animationSpec = if (motionEnabled) tween(TAB_TINT_MS) else snap(),
+      label = "tab indicator",
+    )
     Box(
       Modifier
         .padding(start = RAIL_INSET, bottom = 4.dp)
         .height(ITEM_HEIGHT)
         .width(lerp(ITEM_HEIGHT, EXPANDED_RAIL_WIDTH - RAIL_INSET * 2, fraction))
         .clip(CircleShape)
-        .background(if (selected) Color(indicatorColor) else Color.Transparent)
+        .background(Color(indicatorColor).let { it.copy(alpha = it.alpha * shown) })
         .selectable(selected = selected, role = Role.Tab, onClick = onClick)
         .semantics { contentDescription = title },
     ) {
@@ -424,6 +519,7 @@ class T3WorkspaceNavigationView(
           color = tint,
           style = MaterialTheme.typography.labelLarge,
           fontSize = (14 * textScale).sp,
+          fontFamily = labelFont,
           maxLines = 1,
           softWrap = false,
         )
@@ -465,6 +561,10 @@ class T3WorkspaceNavigationView(
     val ICON_SIZE = 24.dp
     val RAIL_SHADOW = 6.dp
     const val DISABLED_ALPHA = 0.4f
+    const val TAB_TINT_MS = 150
+    const val TAP_LEAD_MS = 800L
+    const val PRESSED_SCALE = 0.88f
+    val TAB_SPRING = spring<Float>(Spring.DampingRatioNoBouncy, stiffness = 700f)
 
     // Labels fade in over the second half of the widening, once there is room for them, and
     // fade out over the first half of the narrowing, before the surface clips them.

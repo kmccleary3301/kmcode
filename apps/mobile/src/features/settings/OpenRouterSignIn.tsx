@@ -6,8 +6,8 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import { useGT } from "gt-react-native";
 import { useEffect, useState } from "react";
-import { AppState, TextInput, View } from "react-native";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppState, View } from "react-native";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -101,7 +101,6 @@ export function OpenRouterSignIn({
             autoCapitalize="none"
             autoCorrect={false}
             autoFocus
-            className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
             value={code}
             onChangeText={setCode}
           />
@@ -134,11 +133,11 @@ export function OpenRouterSignIn({
       ) : null}
       {/* The key field below is the other way to set up OpenRouter. */}
       <View className="flex-row items-center gap-3">
-        <View className="h-px flex-1 bg-border-subtle" />
+        <View className="h-hairline flex-1 bg-border-subtle" />
         <Text textRole="footnote" className="text-foreground-muted">
           {gt`or paste an API key`}
         </Text>
-        <View className="h-px flex-1 bg-border-subtle" />
+        <View className="h-hairline flex-1 bg-border-subtle" />
       </View>
     </View>
   );

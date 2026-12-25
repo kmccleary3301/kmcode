@@ -448,7 +448,7 @@ patchedDependencies:
   '@exodus/bytes@1.15.1': ceab67463db8cb74dcb2ced48eff4cc8ae9de925ae4cd2173a59a0dfba667bd8
   '@expo/ui@58.0.29': 2346ac02073363a401e85357e541055e9737bcbc1cdcb63e056cda9368fa79f6
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
-  '@legendapp/list@3.9.0': 3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c
+  '@legendapp/list@3.9.0': d3b8d716a2c9ac5d06fbdb1aa3161b8e027daf4a3bf5baa0cf339cc2fa042a08
   '@microsoft/copilot-sdk@2.0.16': 574004af7bf5ac3f41b5f6fec93d45c670e6415c02dcbbb0e31fb6a80e8288bc
   '@muse-code/sdk@1.4.6': e77dbb28105a39fad317279d9f89343903dcdd4e7048dfc6733338cdb9c234f9
   '@opencode-ai/sdk@1.15.13': 8baa895f1aa22188d41ec6b96e3cbce8d43af74e7e8f57ea497341df40bc1fe4
@@ -692,7 +692,7 @@ importers:
         version: 5.4.6
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=d3b8d716a2c9ac5d06fbdb1aa3161b8e027daf4a3bf5baa0cf339cc2fa042a08)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@material/material-color-utilities':
         specifier: 0.3.0
         version: 0.3.0
@@ -714,6 +714,12 @@ importers:
       '@react-navigation/native-stack':
         specifier: 7.21.0
         version: 7.21.0(patch_hash=990d575444c4af2ce8218b3b7a8280fe244c03abbdb32b822a2e862f791dbf42)(34b9f48cc4a70922649d3cc14a7c5239)
+      '@stream-mdx/core':
+        specifier: 1.2.2
+        version: 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      '@stream-mdx/react-native':
+        specifier: file:deps/stream-mdx-react-native-0.1.0.tgz
+        version: file:apps/mobile/deps/stream-mdx-react-native-0.1.0.tgz(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react-native-webview@14.0.1(patch_hash=71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@t3tools/client-runtime':
         specifier: workspace:*
         version: link:../../packages/client-runtime
@@ -883,8 +889,8 @@ importers:
         specifier: 0.88.1
         version: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
       react-native-enriched-markdown:
-        specifier: file:deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz
-        version: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz(katex@0.16.47)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        specifier: file:deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25-km1.tgz
+        version: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25-km1.tgz(katex@0.16.47)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       react-native-gesture-handler:
         specifier: 3.5.0
         version: 3.5.0(patch_hash=171379dd378f8f11e9187876dec2116e5cbf5f21cef6576cdde6956518324f98)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
@@ -1427,7 +1433,7 @@ importers:
         version: 5.3.0
       '@legendapp/list':
         specifier: 3.9.0
-        version: 3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+        version: 3.9.0(patch_hash=d3b8d716a2c9ac5d06fbdb1aa3161b8e027daf4a3bf5baa0cf339cc2fa042a08)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
       '@noble/ciphers':
         specifier: 2.4.0
         version: 2.4.0
@@ -2545,6 +2551,9 @@ importers:
       '@noble/hashes':
         specifier: 'catalog:'
         version: 1.8.0
+      '@stream-mdx/widget-theme':
+        specifier: file:deps/stream-mdx-widget-theme-0.1.0.tgz
+        version: file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz(react@19.3.0)
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
@@ -5910,6 +5919,15 @@ packages:
       react-native:
         optional: true
 
+  '@lezer/common@1.5.7':
+    resolution: {integrity: sha512-3+3PN+M/3xSjrlQz8/wBPOl+JYGJ+G37ZszHfnhphFwj41qPUPxsz4WEic3ZyVpL23rX1qefaGqz0lA7jGUqwg==}
+
+  '@lezer/highlight@1.2.5':
+    resolution: {integrity: sha512-O1GMVKgtf5YspFaRzpmqkVgMtIk2HG9uMAbH6wdAIdNh3TVzCsch/+cRi+6l2//UGDKe6NB9BW3cvuR5ezMQ0w==}
+
+  '@lezer/markdown@1.8.3':
+    resolution: {integrity: sha512-rI5BN6IpWmigtUPwvWvFck8/nptMhyYshEKCnyponMu8B+lBlt1d9rMbwHm4ejS+wd1fwd6P7hgAWZirfZ1lYg==}
+
   '@malept/cross-spawn-promise@2.0.0':
     resolution: {integrity: sha512-1DpKU0Z5ThltBwjNySMC14g0CkbyhCaz9FkhxqNsZI6uAPJXFS8cMXlBKo26FJ8ZuW6S9GCMcR9IO5k2X5/9Fg==}
     engines: {node: '>= 12.13.0'}
@@ -8250,6 +8268,34 @@ packages:
 
   '@statsig/js-client@3.31.0':
     resolution: {integrity: sha512-LFa5E0LjT6sTfZv3sNGoyRLSZ1078+agdgOA+Vm1ecjG+KbSOfBLTW7hMwimrJ29slRwbYDzbtKaPJo/R37N2g==}
+
+  '@stream-mdx/core@1.2.2':
+    resolution: {integrity: sha512-ueBDfuj2PQdMCdSKV5TbUE9wKgIgixobkhiwjxx1biv6Bml8+yrY5VcHIzjXlRisiDSbGKT/aWO6hVgegCbujQ==}
+    peerDependencies:
+      '@lezer/common': ^1.2.3
+      '@lezer/markdown': ^1.6.1
+
+  '@stream-mdx/react-native@file:apps/mobile/deps/stream-mdx-react-native-0.1.0.tgz':
+    resolution: {integrity: sha512-rwGZMdjG/03LRbu6JKeaFE03GlnCmaz9YRk9DTEn+gQU4B6y1UQ9AF+j2NRX8f33HZMA9vsHWgdNSzgtovPFrA==, tarball: file:apps/mobile/deps/stream-mdx-react-native-0.1.0.tgz}
+    version: 0.1.0
+    peerDependencies:
+      '@lezer/common': ^1.2.3
+      '@lezer/markdown': ^1.6.1
+      react: '>=18.2.0'
+      react-native: '>=0.73.0'
+      react-native-webview: 14.0.1
+    peerDependenciesMeta:
+      react-native-webview:
+        optional: true
+
+  '@stream-mdx/widget-theme@file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz':
+    resolution: {integrity: sha512-xyWU1KNb0m4rr93ZlxSiDKRQK7anB3CfCtVesNI0V8jllMQ3Exqh5jA5JQG897L3LIGGLczfVlVaKiM8IlYg3Q==, tarball: file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz}
+    version: 0.1.0
+    peerDependencies:
+      react: '>=18.2.0'
+    peerDependenciesMeta:
+      react:
+        optional: true
 
   '@stripe/stripe-js@5.6.0':
     resolution: {integrity: sha512-w8CEY73X/7tw2KKlL3iOk679V9bWseE4GzNz3zlaYxcTjmcmWOathRb0emgo/QQ3eoNzmq68+2Y2gxluAv3xGw==}
@@ -12056,6 +12102,9 @@ packages:
     resolution: {integrity: sha512-T2UbfbBEF32wiepXIsMlTW9+dDYC6wMh/t/vYA4tuOMKqWz/n3vr1NFSxQiyP+zk2mXsoMA/i/7qV6LKut1t1A==}
     engines: {node: '>= 0.4'}
 
+  hast-util-from-html@2.1.0:
+    resolution: {integrity: sha512-873p9AuH93gBnATbH8rU3YvjTKxyrIeWd/M9tiLMzn3G82Os0xhQurctfnbYUSrDXoyjbJGpJ2qmTpefMw7ZaQ==}
+
   hast-util-from-parse5@8.0.3:
     resolution: {integrity: sha512-3kxEVkEKt0zvcZ3hCRYI8rqrgwtlIOFMWkbclACvjlDw8Li9S2hk/d51OI0nr/gIpdMHNepwgOKqZ/sy0Clpyg==}
 
@@ -14189,8 +14238,8 @@ packages:
   react-is@19.2.7:
     resolution: {integrity: sha512-kZFnouyVv7eP/Phmrlo9FK+zcAdriZJvzxXHF1Sl1P377WSGe2G/JxVolhTrB/jeV47lKImhNUsijjHAAbcl/A==}
 
-  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz:
-    resolution: {integrity: sha512-DfLFzQmHF7z1cQkEqvc9eWGsPDkjb/DCPLFFAADKsct3sb+aMSTf8B9UgtDyvLJh/nr1cXRqmf1Jy2YSpjLZRA==, tarball: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz}
+  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25-km1.tgz:
+    resolution: {integrity: sha512-gPkgZ0DE/Jj12f9C1baJlcabnL6tFDW30J0lgoEM8kOPtg1S9vU9xLMK7YO+HsQZYOXNgJQcz0+b/51/By/7zg==, tarball: file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25-km1.tgz}
     version: 1.2.0-t3.21
     peerDependencies:
       katex: '>=0.16.0'
@@ -14374,11 +14423,17 @@ packages:
     resolution: {integrity: sha512-dLsljMd9sqwRkby8zhO1gSg3PnJIBFid8f4CQj/sXx+7cKx+E7u0PKhZ+U4wmhx7EfmtvnA318oVaIkAB1lRJw==}
     hasBin: true
 
+  rehype-parse@9.0.1:
+    resolution: {integrity: sha512-ksCzCD0Fgfh7trPDxr2rSylbwq9iYDkSn8TCDmEJ49ljEUBxDVCzCHv7QNzZOfODanX4+bWQ4WZqLCRWYLfhag==}
+
   rehype-raw@7.0.0:
     resolution: {integrity: sha512-/aE8hCfKlQeA8LmyeyQvQF3eBiLRGNlfBJEvWH7ivp9sBqs7TNqBL5X3v157rM4IFETqDnIOO+z5M/biZbo9Ww==}
 
   rehype-sanitize@6.0.0:
     resolution: {integrity: sha512-CsnhKNsyI8Tub6L4sm5ZFsme4puGfc6pYylvXo1AeqaGbjOYyzNv3qZPwvs0oMJ39eryyeOdmxwUIo94IpEhqg==}
+
+  rehype-stringify@10.0.1:
+    resolution: {integrity: sha512-k9ecfXHmIPuFVI61B9DeLPN0qFHfawM6RsuX48hoqlaKSF61RskNjSm1lI8PhBEM0MRdLxVVm4WmTqJQccH9mA==}
 
   remark-breaks@4.0.0:
     resolution: {integrity: sha512-IjEjJOkH4FuJvHZVIW0QCDWxcG96kCq7An/KVH2NfJe6rKZU2AsHeB3OEjPNRxi4QC34Xdx7I2KGYn6IpT7gxQ==}
@@ -19103,13 +19158,24 @@ snapshots:
   '@koromix/koffi-win32-x64@3.3.8':
     optional: true
 
-  '@legendapp/list@3.9.0(patch_hash=3dc242f478d91f79c29691d2ef19f55dc74b0744fa2a56080a9af166ef0f886c)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+  '@legendapp/list@3.9.0(patch_hash=d3b8d716a2c9ac5d06fbdb1aa3161b8e027daf4a3bf5baa0cf339cc2fa042a08)(react-dom@19.3.0(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
     dependencies:
       react: 19.3.0
       use-sync-external-store: 1.7.0(react@19.3.0)
     optionalDependencies:
       react-dom: 19.3.0(react@19.3.0)
       react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
+
+  '@lezer/common@1.5.7': {}
+
+  '@lezer/highlight@1.2.5':
+    dependencies:
+      '@lezer/common': 1.5.7
+
+  '@lezer/markdown@1.8.3':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/highlight': 1.2.5
 
   '@malept/cross-spawn-promise@2.0.0':
     dependencies:
@@ -20698,6 +20764,31 @@ snapshots:
   '@statsig/js-client@3.31.0':
     dependencies:
       '@statsig/client-core': 3.31.0
+
+  '@stream-mdx/core@1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/markdown': 1.8.3
+      dompurify: 3.4.17
+      entities: 6.0.1
+      rehype-parse: 9.0.1
+      rehype-sanitize: 6.0.0
+      rehype-stringify: 10.0.1
+      unified: 11.0.5
+
+  '@stream-mdx/react-native@file:apps/mobile/deps/stream-mdx-react-native-0.1.0.tgz(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)(react-native-webview@14.0.1(patch_hash=71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)':
+    dependencies:
+      '@lezer/common': 1.5.7
+      '@lezer/markdown': 1.8.3
+      '@stream-mdx/core': 1.2.2(@lezer/common@1.5.7)(@lezer/markdown@1.8.3)
+      react: 19.3.0
+      react-native: 0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1)
+    optionalDependencies:
+      react-native-webview: 14.0.1(patch_hash=71009983c76818bd5e73d4ca597f76efd04101600c84cd4b4c5d920781c048ae)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)
+
+  '@stream-mdx/widget-theme@file:packages/shared/deps/stream-mdx-widget-theme-0.1.0.tgz(react@19.3.0)':
+    optionalDependencies:
+      react: 19.3.0
 
   '@stripe/stripe-js@5.6.0': {}
 
@@ -25227,6 +25318,15 @@ snapshots:
     dependencies:
       function-bind: 1.1.2
 
+  hast-util-from-html@2.1.0:
+    dependencies:
+      '@types/hast': 3.0.5
+      devlop: 1.1.0
+      hast-util-from-parse5: 8.0.3
+      parse5: 8.0.1
+      vfile: 6.0.3
+      vfile-message: 4.0.3
+
   hast-util-from-parse5@8.0.3:
     dependencies:
       '@types/hast': 3.0.5
@@ -28065,7 +28165,7 @@ snapshots:
 
   react-is@19.2.7: {}
 
-  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25.tgz(katex@0.16.47)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
+  react-native-enriched-markdown@file:apps/mobile/deps/react-native-enriched-markdown-1.2.0-t3.21-cc403e25-km1.tgz(katex@0.16.47)(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0):
     dependencies:
       react: 19.3.0
     optionalDependencies:
@@ -28303,6 +28403,12 @@ snapshots:
     dependencies:
       jsesc: 3.1.0
 
+  rehype-parse@9.0.1:
+    dependencies:
+      '@types/hast': 3.0.5
+      hast-util-from-html: 2.1.0
+      unified: 11.0.5
+
   rehype-raw@7.0.0:
     dependencies:
       '@types/hast': 3.0.5
@@ -28313,6 +28419,12 @@ snapshots:
     dependencies:
       '@types/hast': 3.0.5
       hast-util-sanitize: 5.0.2
+
+  rehype-stringify@10.0.1:
+    dependencies:
+      '@types/hast': 3.0.5
+      hast-util-to-html: 9.0.7
+      unified: 11.0.5
 
   remark-breaks@4.0.0:
     dependencies:

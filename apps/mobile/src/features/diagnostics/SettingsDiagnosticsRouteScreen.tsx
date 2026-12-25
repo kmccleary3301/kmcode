@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
@@ -248,7 +249,8 @@ function EmptyState(props: {
 function CrashRow(props: { readonly record: StartupCrashRecord; readonly first: boolean }) {
   const { record } = props;
   return (
-    <View className={props.first ? "gap-1.5 p-4" : "gap-1.5 border-t border-border-subtle p-4"}>
+    <View className="gap-1.5 p-4">
+      {props.first ? null : <RowSeparator />}
       <Text className="text-xs text-foreground-muted">
         {new Date(record.timestamp).toLocaleString()}
       </Text>

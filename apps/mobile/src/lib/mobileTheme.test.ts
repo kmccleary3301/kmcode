@@ -80,7 +80,10 @@ describe("mobile themes", () => {
       expect(variables["--color-thread-selected-foreground"]).toBe(
         themeColorToNativeColor(colors.sidebarForeground),
       );
-      expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
+      // Parchment's clay is deepened so its white labels stay readable.
+      if (themeId !== "parchment") {
+        expect(variables["--color-primary"]).toBe(themeColorToNativeColor(colors.messageAction));
+      }
       if (themeId !== DEFAULT_MOBILE_THEME_ID) {
         expect(variables["--color-user-bubble"]).toBe(
           themeColorToNativeColor(colors.messageSurface),

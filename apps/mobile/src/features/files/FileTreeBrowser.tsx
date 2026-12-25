@@ -1,15 +1,18 @@
+import { DisclosureTurn } from "../../components/ui/Motion";
 import { NativeScrollView } from "../../native/NativeScrollViewMarker";
 import { Button } from "../../components/ui/Button";
-import { LegendList } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { ListCell, useListArrivals, useListMotion } from "../../components/ui/ListMotion";
 import type { ProjectEntry } from "@t3tools/contracts/project";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { T, useGT } from "gt-react-native";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { cn } from "../../lib/cn";
 import { useContentBottomInset, useContentTopInset } from "../../components/ui/useBarInset";
@@ -56,10 +59,13 @@ const FileTreeRow = memo(function FileTreeRow(props: {
   const gt = useGT();
 
   return (
-    <Pressable
+    <RowPressable
       accessibilityRole="button"
       accessibilityLabel={path}
-      accessibilityState={{ selected: props.selected }}
+      accessibilityState={{
+        selected: props.selected,
+        ...(kind === "directory" ? { expanded: props.expanded } : {}),
+      }}
       onPressIn={() => {
         if (kind === "file") {
           handlers.onPreviewFile(path);
@@ -72,40 +78,43 @@ const FileTreeRow = memo(function FileTreeRow(props: {
         }
         handlers.onPressFile(path);
       }}
+      interactionClassName={props.selected ? "bg-thread-selected" : "bg-subtle"}
       className={cn(
-        "mx-2 min-h-[46px] flex-row items-center gap-2 rounded-[12px] px-2 active:bg-subtle android:min-h-[48px]",
+        "mx-2 min-h-[46px] flex-row items-center gap-2.5 rounded-[12px] px-2 android:min-h-[48px]",
         props.selected && "bg-thread-selected",
       )}
       style={{ paddingLeft: 8 + props.depth * 18 }}
     >
       {kind === "directory" ? (
-        <SymbolView
-          name={props.expanded ? "chevron.down" : "chevron.right"}
-          size={12}
-          tintColorClassName="accent-icon-muted"
-          type="monochrome"
-        />
+        <DisclosureTurn key={path} expanded={props.expanded}>
+          <SymbolView
+            name="chevron.right"
+            size={12}
+            tintColorClassName="accent-icon-muted"
+            type="monochrome"
+          />
+        </DisclosureTurn>
       ) : (
         <View className="w-3" />
       )}
-      <PierreEntryIcon path={path} kind={kind} size={17} />
+      <PierreEntryIcon path={path} kind={kind} size={16} />
       <Text
         className={cn(
           "min-w-0 flex-1 text-sm leading-normal",
           props.selected
-            ? "font-t3-bold text-thread-selected-foreground"
+            ? "font-t3-medium text-thread-selected-foreground"
             : props.ignored
               ? "font-t3-medium text-foreground-tertiary"
               : "font-t3-medium text-foreground-secondary",
         )}
-        numberOfLines={1}
+        numberOfLines={2}
       >
         {name}
       </Text>
       {kind === "directory" && props.expanded && props.loading ? (
         <AppActivityIndicator size="small" accessibilityLabel={gt`Loading ${{ name }}`} />
       ) : null}
-    </Pressable>
+    </RowPressable>
   );
 });
 
@@ -227,29 +236,32 @@ export function FileTreeBrowser(props: {
     onPreviewFile: (path) => handlersRef.current.onPreviewFile(path),
     onPressFile: (path) => handlersRef.current.onPressFile(path),
   }));
+  const searching = props.searchResultPaths !== null;
+  const rowKeys = visibleNodes.map(({ node }) => ({ key: node.path }));
+  const arrivals = useListArrivals(rowKeys, !searching);
   const renderItem = ({ item }: { readonly item: VisibleFileTreeNode }) => (
-    <FileTreeRow
-      path={item.node.path}
-      name={item.node.name}
-      kind={item.node.kind}
-      ignored={item.node.ignored === true}
-      depth={item.depth}
-      selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={
-        props.searchResultPaths !== null
-          ? item.node.kind === "directory"
-          : expandedPaths.has(item.node.path)
-      }
-      loading={loadingDirectories.has(item.node.path)}
-      handlers={rowHandlers}
-    />
+    <ListCell arrivals={arrivals} id={item.node.path}>
+      <FileTreeRow
+        path={item.node.path}
+        name={item.node.name}
+        kind={item.node.kind}
+        ignored={item.node.ignored === true}
+        depth={item.depth}
+        selected={item.node.kind === "file" && item.node.path === selectedPath}
+        expanded={searching ? item.node.kind === "directory" : expandedPaths.has(item.node.path)}
+        loading={loadingDirectories.has(item.node.path)}
+        handlers={rowHandlers}
+      />
+    </ListCell>
   );
 
+  const listMotion = useListMotion({ hasRows: visibleNodes.length > 0, searching });
   const extraData = { expandedPaths, loadingDirectories, selectedPath };
 
   // Keep the list as direct screen content so UIKit can apply header insets.
   return (
-    <LegendList
+    <AnimatedLegendList
+      itemLayoutAnimation={listMotion}
       renderScrollComponent={NativeScrollView}
       nestedScrollEnabled={false}
       contentInset={{ top: headerInset, bottom: bottomInset }}
@@ -288,7 +300,7 @@ export function FileTreeBrowser(props: {
         <View className="px-4 py-5">
           {props.error && props.entries.length === 0 ? (
             <>
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-sm font-t3-medium text-foreground">
                 <T>Files unavailable</T>
               </Text>
               <Text
@@ -310,7 +322,7 @@ export function FileTreeBrowser(props: {
             <AppActivityIndicator size="small" />
           ) : (
             <>
-              <Text className="text-sm font-t3-bold text-foreground">
+              <Text className="text-sm font-t3-medium text-foreground">
                 <T>No files found</T>
               </Text>
               <Text className="mt-1 text-xs leading-normal text-foreground-muted">

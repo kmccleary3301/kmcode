@@ -4,13 +4,10 @@ import { useGT, plural, part } from "gt-react-native";
 import { Fragment, type ReactNode, useEffect, useRef, useState } from "react";
 import { type LayoutChangeEvent, Pressable, useWindowDimensions, View } from "react-native";
 import Animated, {
-  Easing,
-  FadeIn,
-  FadeOut,
+  LayoutAnimationConfig,
   ReduceMotion,
   type SharedValue,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
 } from "react-native-reanimated";
@@ -19,30 +16,23 @@ import { withUniwind } from "uniwind";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { FADE_IN, FADE_OUT, useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 import { ControlPill } from "../../components/ui/ControlPill";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { BrowserPreviewButton } from "../browser/browser-preview-button";
 import { DevicePreviewButton } from "../devices/device-preview-button";
 import type { FloatingStatusAction, FloatingWorkingStatus } from "./floating-working-status";
+import { QueuedSendTarget, type QueuedSendTargetProps } from "./QueuedSendTarget";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
-const CONTROL_HEIGHT = 44;
+const CONTROL_HEIGHT = 48;
 const CONTROL_GAP = 10;
 const COMPOSER_CAPSULE_INSET = 6;
 const GLASS_MERGE_SPACING = 12;
-const CONTROL_ENTERING = FadeIn.duration(180).reduceMotion(ReduceMotion.System);
-const CONTROL_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
-const CONTROL_TIMING = {
-  duration: 240,
-  easing: Easing.out(Easing.cubic),
-  reduceMotion: ReduceMotion.System,
-} as const;
-const SCROLL_BUTTON_WIDTH = 44;
+const SCROLL_BUTTON_WIDTH = 48;
 const CONTROL_ROW_GAP = 16;
 const CONTROL_SEPARATION = (CONTROL_ROW_GAP + SCROLL_BUTTON_WIDTH) / 2;
-const LABEL_ENTERING = FadeIn.duration(160).delay(80).reduceMotion(ReduceMotion.System);
-const LABEL_EXITING = FadeOut.duration(100).reduceMotion(ReduceMotion.System);
-
 // Expo reapplies glass after layout or reattachment, restoring material UIKit can lose behind visible labels.
 const UniwindGlassView = withUniwind(GlassView, {
   style: { fromClassName: "className" },
@@ -60,7 +50,7 @@ function settleWidth(next: number) {
 const CONTROL_OVERLAY_OFFSET = CONTROL_HEIGHT + CONTROL_GAP - COMPOSER_CAPSULE_INSET;
 export const FLOATING_WORKING_CONTROL_COVERAGE = CONTROL_OVERLAY_OFFSET + CONTROL_GAP;
 
-export function FloatingWorkingControl(props: {
+type FloatingWorkingControlProps = {
   readonly colorScheme: "light" | "dark";
   readonly status: FloatingWorkingStatus | null;
   readonly extensionStatus?: { readonly label: string; readonly onPress: () => void } | null;
@@ -71,12 +61,24 @@ export function FloatingWorkingControl(props: {
   readonly agents: SubagentPillSegment | null;
   readonly onOpenAgents: () => void;
   readonly queuedCount: number;
+  /** A message on its way into the queue. Its text travels from the composer into the button. */
+  readonly queuedSend?: QueuedSendTargetProps["message"];
   readonly onOpenQueue: () => void;
   readonly lift?: SharedValue<number>;
-}) {
+};
+
+export function FloatingWorkingControl(props: FloatingWorkingControlProps) {
+  return (
+    <LayoutAnimationConfig skipEntering>
+      <WorkingControl {...props} />
+    </LayoutAnimationConfig>
+  );
+}
+
+function WorkingControl(props: FloatingWorkingControlProps) {
   const gt = useGT();
   const { width: windowWidth } = useWindowDimensions();
-  const reducedMotion = useReducedMotion();
+  const { reduced, enter, exit } = useMobileMotion();
   const [overlayWidth, setOverlayWidth] = useState(windowWidth);
   const [queueWidth, setQueueWidth] = useState(0);
   const [actionWidth, setActionWidth] = useState(0);
@@ -115,18 +117,37 @@ export function FloatingWorkingControl(props: {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated separation value when scroll-to-end visibility changes
   useEffect(() => {
-    separationProgress.set(withTiming(props.showScrollToEnd ? 1 : 0, CONTROL_TIMING));
-  }, [props.showScrollToEnd, separationProgress]);
+    separationProgress.set(
+      withTiming(props.showScrollToEnd ? 1 : 0, {
+        duration: props.showScrollToEnd ? enter : exit,
+        easing: MOBILE_EASING.enter,
+        reduceMotion: ReduceMotion.Never,
+      }),
+    );
+  }, [props.showScrollToEnd, separationProgress, enter, exit]);
 
   const lift = props.lift;
   const liftStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: -(lift?.value ?? 0) }],
   }));
   const arrowTransformStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: -CONTROL_SEPARATION * (1 - separationProgress.value) }],
+    transform: reduced
+      ? []
+      : [{ translateX: -CONTROL_SEPARATION * (1 - separationProgress.value) }],
   }));
   const arrowContentStyle = useAnimatedStyle(() => ({
     opacity: separationProgress.value,
+    transform: reduced ? [] : [{ scale: 0.8 + 0.2 * separationProgress.value }],
+  }));
+
+  const combinedArrowStyle = useAnimatedStyle(() => ({
+    opacity: separationProgress.get(),
+    transform: reduced
+      ? []
+      : [
+          { translateX: -CONTROL_SEPARATION * (1 - separationProgress.get()) },
+          { scale: 0.8 + 0.2 * separationProgress.get() },
+        ],
   }));
 
   // Animate an in-flow sizer for native glass layout. Measure labels at fixed width to avoid repeated animation retargeting.
@@ -139,7 +160,11 @@ export function FloatingWorkingControl(props: {
     }
     const first = measuredWidthRef.current === null;
     measuredWidthRef.current = width;
-    capsuleWidth.set(first ? width : withTiming(width, CONTROL_TIMING));
+    capsuleWidth.set(
+      first || reduced
+        ? width
+        : withTiming(width, { duration: enter, easing: MOBILE_EASING.enter }),
+    );
   };
   const hasStatus = props.status !== null;
   const hasCapsule = hasStatus || hasQueue || hasAgents || hasPreview;
@@ -150,8 +175,14 @@ export function FloatingWorkingControl(props: {
       capsuleWidth.set(null);
     }
   }, [capsuleWidth, hasStatus]);
+  const showScrollToEnd = props.showScrollToEnd;
   const capsuleStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: CONTROL_SEPARATION * (1 - separationProgress.value) }],
+    transform: [
+      {
+        translateX:
+          CONTROL_SEPARATION * (reduced ? Number(!showScrollToEnd) : 1 - separationProgress.value),
+      },
+    ],
   }));
   const capsuleSizerStyle = useAnimatedStyle(() => ({
     width: capsuleWidth.value ?? 0,
@@ -184,12 +215,12 @@ export function FloatingWorkingControl(props: {
     props.status !== null ? (
       <View
         pointerEvents={statusInteractive ? "box-none" : "none"}
-        className="h-11 items-center justify-center overflow-hidden"
+        className="h-12 items-center justify-center overflow-hidden"
       >
-        <Animated.View className="h-11" style={capsuleSizerStyle} />
+        <Animated.View className="h-12" style={capsuleSizerStyle} />
         <View
           pointerEvents={statusInteractive ? "box-none" : "none"}
-          className="absolute h-11 items-center justify-center"
+          className="absolute h-12 items-center justify-center"
           style={{ width: labelWidth }}
         >
           <FloatingStatusLabel
@@ -216,7 +247,7 @@ export function FloatingWorkingControl(props: {
           onPress={extensionStatus.onPress}
           onLayout={(event) => setExtensionWidth(settleWidth(event.nativeEvent.layout.width))}
           style={{ maxWidth: availableLabelWidth * 0.5 }}
-          className="h-11 flex-row items-center px-3 active:opacity-70"
+          className="h-12 flex-row items-center px-3 active:opacity-70"
         >
           {hasStatus ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
           <Text className="shrink font-t3-medium text-xs text-foreground" numberOfLines={1}>
@@ -227,7 +258,7 @@ export function FloatingWorkingControl(props: {
       {actions.length > 0 ? (
         <View
           onLayout={(event) => setActionWidth(settleWidth(event.nativeEvent.layout.width))}
-          className="h-11 flex-row items-center"
+          className="h-12 flex-row items-center"
         >
           {actions.map((action) => (
             <Fragment key={action.label}>
@@ -238,7 +269,7 @@ export function FloatingWorkingControl(props: {
                 accessibilityState={{ disabled: action.disabled }}
                 disabled={action.disabled}
                 onPress={action.onPress}
-                className={`h-11 items-center justify-center px-3 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
+                className={`h-12 items-center justify-center px-3 active:opacity-70 ${action.disabled ? "opacity-50" : ""}`}
               >
                 <Text className="font-t3-medium text-xs text-foreground" numberOfLines={1}>
                   {action.label}
@@ -250,7 +281,7 @@ export function FloatingWorkingControl(props: {
       ) : null}
       {hasPreview ? (
         <View
-          className="h-11 flex-row items-center"
+          className="h-12 flex-row items-center"
           onLayout={(event) => setPreviewWidth(settleWidth(event.nativeEvent.layout.width))}
         >
           {hasStatus ? <View className="h-4 w-px bg-border" /> : null}
@@ -269,7 +300,7 @@ export function FloatingWorkingControl(props: {
           accessibilityHint={gt`Opens this turn's subagents`}
           onPress={props.onOpenAgents}
           onLayout={(event) => setAgentsWidth(settleWidth(event.nativeEvent.layout.width))}
-          className="h-11 flex-row items-center gap-1.5 px-3 active:opacity-70"
+          className="h-12 flex-row items-center gap-1.5 px-3 active:opacity-70"
         >
           {hasStatus || hasPreview ? <View className="absolute left-0 h-4 w-px bg-border" /> : null}
           <SymbolView name="person.2" size={13} tintColorClassName="accent-foreground" />
@@ -279,34 +310,36 @@ export function FloatingWorkingControl(props: {
         </Pressable>
       ) : null}
       {hasQueue ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={gt`${plural(
-            { count: props.queuedCount },
-            {
-              one: part`Open queue, ${{ count: props.queuedCount }} message`,
-              other: part`Open queue, ${{ count: props.queuedCount }} messages`,
-            },
-          )}`}
-          accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
-          onPress={props.onOpenQueue}
-          onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
-          style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
-          className="h-11 flex-row items-center gap-2 px-3 active:opacity-70"
-        >
-          {hasStatus || hasPreview || hasAgents ? (
-            <View className="absolute left-0 h-4 w-px bg-border" />
-          ) : null}
-          <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
-          <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
-            {gt`${plural(
+        <QueuedSendTarget message={props.queuedSend}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={gt`${plural(
               { count: props.queuedCount },
               {
-                other: part`${{ count: props.queuedCount }} queued`,
+                one: part`Open queue, ${{ count: props.queuedCount }} message`,
+                other: part`Open queue, ${{ count: props.queuedCount }} messages`,
               },
             )}`}
-          </Text>
-        </Pressable>
+            accessibilityHint={gt`Opens queued messages to send now, edit, or remove`}
+            onPress={props.onOpenQueue}
+            onLayout={(event) => setQueueWidth(settleWidth(event.nativeEvent.layout.width))}
+            style={{ maxWidth: Math.min(overlayWidth, windowWidth) * 0.45 }}
+            className="h-12 flex-row items-center gap-2 px-3 active:opacity-70"
+          >
+            {hasStatus || hasPreview || hasAgents ? (
+              <View className="absolute left-0 h-4 w-px bg-border" />
+            ) : null}
+            <SymbolView name="list.number" size={13} tintColorClassName="accent-foreground" />
+            <Text className="shrink font-t3-medium text-xs tabular-nums" numberOfLines={1}>
+              {gt`${plural(
+                { count: props.queuedCount },
+                {
+                  other: part`${{ count: props.queuedCount }} queued`,
+                },
+              )}`}
+            </Text>
+          </Pressable>
+        </QueuedSendTarget>
       ) : null}
     </View>
   );
@@ -317,8 +350,8 @@ export function FloatingWorkingControl(props: {
       className="absolute left-0 right-0 z-20 items-center"
       style={[{ top: -CONTROL_OVERLAY_OFFSET }, liftStyle]}
       onLayout={(event) => setOverlayWidth(event.nativeEvent.layout.width)}
-      entering={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_ENTERING}
-      exiting={useGlass || extensionOnly || reducedMotion ? undefined : CONTROL_EXITING}
+      entering={useGlass || extensionOnly ? undefined : FADE_IN}
+      exiting={useGlass || extensionOnly ? undefined : FADE_OUT}
     >
       {hasCapsule && useGlass ? (
         <UniwindGlassContainer
@@ -340,12 +373,15 @@ export function FloatingWorkingControl(props: {
 
           <AnimatedGlassView
             colorScheme={props.colorScheme}
-            glassEffectStyle={{ style: props.showScrollToEnd ? "regular" : "none", animate: true }}
+            glassEffectStyle={{
+              style: props.showScrollToEnd ? "regular" : "none",
+              animate: !reduced,
+            }}
             isInteractive
             pointerEvents={props.showScrollToEnd ? "auto" : "none"}
             accessibilityElementsHidden={!props.showScrollToEnd}
             importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
-            className="h-11 w-11 items-center justify-center rounded-full"
+            className="h-12 w-12 items-center justify-center rounded-full"
             style={arrowTransformStyle}
           >
             <Animated.View style={arrowContentStyle}>
@@ -357,7 +393,7 @@ export function FloatingWorkingControl(props: {
         <View pointerEvents="box-none" className="flex-row items-center gap-4">
           <Animated.View
             pointerEvents={capsuleInteractive ? "box-none" : "none"}
-            className="h-11 items-center justify-center overflow-hidden rounded-full border border-border bg-glass-fallback shadow-md shadow-black/10"
+            className="h-12 items-center justify-center rounded-full border border-raised-border bg-raised shadow-lg shadow-adaptive-black-a10-a20"
             style={capsuleStyle}
           >
             {capsuleContent}
@@ -367,11 +403,11 @@ export function FloatingWorkingControl(props: {
             pointerEvents={props.showScrollToEnd ? "auto" : "none"}
             accessibilityElementsHidden={!props.showScrollToEnd}
             importantForAccessibility={props.showScrollToEnd ? "auto" : "no-hide-descendants"}
-            style={[arrowTransformStyle, arrowContentStyle]}
+            style={combinedArrowStyle}
           >
             <ControlPill
               accessibilityLabel={gt`Scroll to end`}
-              className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+              className="h-12 w-12 rounded-full border border-raised-border bg-raised shadow-lg shadow-adaptive-black-a10-a20"
               disabled={!props.showScrollToEnd}
               icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
               onPress={props.onScrollToEnd}
@@ -383,14 +419,16 @@ export function FloatingWorkingControl(props: {
           colorScheme={props.colorScheme}
           glassEffectStyle="regular"
           isInteractive
-          className="h-11 w-11 items-center justify-center rounded-full"
+          className="h-12 w-12 items-center justify-center rounded-full"
         >
           <ScrollToEndButton onPress={props.onScrollToEnd} />
         </UniwindGlassView>
       ) : (
         <ControlPill
           accessibilityLabel={gt`Scroll to end`}
-          className="h-11 w-11 android:h-11 android:w-11 border border-border bg-glass-fallback shadow-md shadow-black/10"
+          // On its own it sits over the text being read, so it stays small.
+          className="mt-2 h-10 w-10 rounded-full border border-raised-border bg-raised shadow-lg shadow-adaptive-black-a10-a20 android:h-10 android:w-10"
+          hitSlop={8}
           icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
           onPress={props.onScrollToEnd}
         />
@@ -448,7 +486,7 @@ function FloatingStatusLabel(props: {
         onLayout={props.onLayout}
         onPress={props.status.onPress}
       >
-        <View className="h-2 w-2 rounded-full bg-red-500" />
+        <View className="h-2 w-2 rounded-full bg-danger-foreground" />
         <Text
           className="max-w-[260px] shrink font-t3-medium text-xs text-foreground"
           numberOfLines={1}
@@ -526,17 +564,12 @@ function FloatingStatusLabel(props: {
       className="gap-1.5"
       onLayout={props.onLayout}
     >
-      <SymbolView
-        name="arrow.triangle.branch"
-        size={13}
-        tintColorClassName="accent-foreground"
-        type="monochrome"
-      />
+      <SymbolView name="agent.working" size={14} tintColorClassName="accent-primary-text" />
       <ShimmeringWorkContent
         className="flex-none"
         textClassName="font-t3-medium"
         compact
-        icon="arrow.triangle.branch"
+        icon="ellipsis"
         iconSubtleColor="transparent"
         label={props.status.label}
         showIcon={false}
@@ -555,13 +588,12 @@ function StatusLabelRow(props: {
   readonly onLayout: (event: LayoutChangeEvent) => void;
   readonly onPress?: () => void;
 }) {
-  const reducedMotion = useReducedMotion();
-  const rowClassName = `h-11 flex-row items-center px-4 ${props.className ?? ""}`;
+  const rowClassName = `h-12 flex-row items-center px-4 ${props.className ?? ""}`;
   return (
     <Animated.View
       className="absolute max-w-full"
-      entering={props.animated === false || reducedMotion ? undefined : LABEL_ENTERING}
-      exiting={props.animated === false || reducedMotion ? undefined : LABEL_EXITING}
+      entering={props.animated === false ? undefined : FADE_IN}
+      exiting={props.animated === false ? undefined : FADE_OUT}
       onLayout={props.onLayout}
     >
       {props.onPress ? (
@@ -588,7 +620,7 @@ function ScrollToEndButton(props: { readonly disabled?: boolean; readonly onPres
   return (
     <ControlPill
       accessibilityLabel={gt`Scroll to end`}
-      className="h-11 w-11 bg-transparent"
+      className="h-12 w-12 rounded-full bg-raised"
       disabled={props.disabled}
       icon={{ ios: "chevron.down", android: "keyboard_arrow_down" }}
       onPress={props.onPress}

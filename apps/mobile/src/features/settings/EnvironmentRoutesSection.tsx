@@ -1,3 +1,5 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 import { useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
@@ -159,6 +161,7 @@ export function EnvironmentRoutesSection({
 
   return (
     <SettingsSection
+      separated
       title={gt`Routes`}
       trailing={
         routes.length > 1 ? (
@@ -253,12 +256,17 @@ function RouteRow(props: {
     props.refused && address !== null
       ? gt`The host refused this device's sign-in. Pair this address again with Add route.`
       : null;
+  const { reduced, enter } = useMobileMotion();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: lifted
           ? offset
-          : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System }),
+          : withTiming(offset, {
+              duration: reduced ? 0 : enter,
+              easing: MOBILE_EASING.move,
+              reduceMotion: ReduceMotion.System,
+            }),
       },
     ],
     zIndex: lifted ? 1 : 0,
@@ -305,7 +313,7 @@ function RouteRow(props: {
           .filter((part) => part !== null)
           .join(", ")}
         className={cn(
-          "min-w-0 flex-1 flex-row items-center gap-4 py-4 android:py-3",
+          "min-w-0 flex-1 flex-row items-center gap-4 py-4 android:gap-3 android:py-3",
           address !== null ? "android:min-h-18" : "android:min-h-14",
           !props.editing && props.onPairDirectly === undefined && "pr-4",
         )}

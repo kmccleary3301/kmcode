@@ -25,6 +25,7 @@ import { View, type ColorValue } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { SettingsSection } from "../settings/components/SettingsSection";
@@ -202,9 +203,9 @@ function PendingHandoffRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-t3-medium text-lg text-foreground">
           <T>Move this thread to another machine?</T>
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
@@ -319,7 +320,7 @@ function PendingHandoffRequest(props: {
       />
       <Button
         label={gt`Not now`}
-        tone="text"
+        tone="quiet"
         loading={busy === "decline"}
         disabled={busy !== null || !canMove}
         onPress={() =>
@@ -331,6 +332,6 @@ function PendingHandoffRequest(props: {
           )
         }
       />
-    </View>
+    </RaisedSurface>
   );
 }

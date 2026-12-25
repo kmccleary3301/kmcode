@@ -2,10 +2,12 @@ import { providerClients } from "@t3tools/client-runtime/provider-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { UsageLimitsReport } from "@t3tools/contracts/providerUsageLimits";
 import { T, useGT } from "gt-react-native";
-import { Pressable, ScrollView, View } from "react-native";
+import { ScrollView, View } from "react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { PressScale } from "../../components/ui/PressScale";
 import { AccountLimits, ResetCredits } from "../usage/UsageLimitsSection";
 
 export function ComposerUsageLimits({
@@ -22,18 +24,18 @@ export function ComposerUsageLimits({
   const gt = useGT();
   const now = Date.parse(report.createdAt);
   const close = (
-    <Pressable
+    <PressScale
       accessibilityLabel={gt`Dismiss usage limits`}
       accessibilityRole="button"
-      hitSlop={12}
+      className="size-12 items-center justify-center"
+      contentClassName="size-10 items-center justify-center rounded-full"
       onPress={onClose}
-      className="-me-1 p-1 active:opacity-60"
     >
       <SymbolView name="xmark" size={14} tintColorClassName="accent-icon-muted" type="monochrome" />
-    </Pressable>
+    </PressScale>
   );
   return (
-    <View className="overflow-hidden rounded-[20px] border-continuous bg-card">
+    <RaisedSurface floating className="overflow-hidden">
       <ScrollView bounces={false} showsVerticalScrollIndicator={false} style={{ maxHeight }}>
         {report.accounts.map((account, index) => {
           const resetCreditInput =
@@ -88,13 +90,13 @@ export function ComposerUsageLimits({
             className={
               report.accounts.length === 0
                 ? "px-4 py-3 text-xs text-foreground-muted"
-                : "border-t border-border-subtle px-4 py-3 text-xs text-foreground-muted"
+                : "border-t-hairline border-border-subtle px-4 py-3 text-xs text-foreground-muted"
             }
           >
             {notice}
           </Text>
         ))}
       </ScrollView>
-    </View>
+    </RaisedSurface>
   );
 }

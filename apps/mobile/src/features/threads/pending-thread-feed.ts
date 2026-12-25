@@ -17,6 +17,8 @@ import type {
   QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
 
+const NO_MESSAGES: ReadonlyArray<QueuedThreadMessage> = [];
+
 /**
  * A guest's message waiting for the owner's Send or Dismiss. It is a feed row, not the list
  * footer, so the feed follows it arriving and leaving the way it follows any row.
@@ -57,6 +59,31 @@ export function selectPendingAcknowledgedMessages(
 }
 
 /**
+ * Sends the running turn will hold in the thread's queue. They belong to the queue's button from
+ * the start: a bubble in the transcript would vanish as soon as the server answered. One that
+ * failed to send stays in the transcript, where it can be edited.
+ */
+export function selectMessagesJoiningQueue(
+  messages: ReadonlyArray<QueuedThreadMessage>,
+  thread: {
+    readonly busy: boolean;
+    readonly connected: boolean;
+    readonly retryingMessageIds: Readonly<Partial<Record<string, true>>>;
+    /** The queue can list a message a moment before the thread reports it caught up. */
+    readonly queuedRuns: ReadonlyArray<{ readonly message?: { readonly id: string } | undefined }>;
+  },
+): ReadonlyArray<QueuedThreadMessage> {
+  if (!thread.busy || !thread.connected) return NO_MESSAGES;
+  return messages.filter(
+    (message) =>
+      message.dispatchMode === "queue" &&
+      message.creation === undefined &&
+      !thread.retryingMessageIds[message.messageId] &&
+      !thread.queuedRuns.some((run) => run.message?.id === message.messageId),
+  );
+}
+
+/**
  * Holds the turn's fold slot while a sent message waits for its run, so the live "Working for"
  * row replaces it in place instead of being inserted.
  */
@@ -74,6 +101,8 @@ export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly terminalAssistant: boolean;
   readonly failedRun: boolean;
   readonly userMessageGrouping: ReturnType<typeof resolveUserMessageGrouping>;
+  /** A user message under a reply without a footer, whose margin would otherwise separate them. */
+  readonly interruptsReply: boolean;
 };
 
 export function createThreadFeedGrouping() {
@@ -118,16 +147,29 @@ export function createThreadFeedGrouping() {
         terminalAssistant &&
         assistant.runId !== null &&
         options.failedRunIds?.has(assistant.runId) === true;
+      const above = feed[index - 1];
+      const interruptsReply =
+        message !== undefined &&
+        above !== undefined &&
+        !grouping.groupedWithPrevious &&
+        !(above.type === "message" && terminalAnswers.has(above.message.id));
       const previous = rows.get(entry);
       if (
         previous?.terminalAssistant === terminalAssistant &&
         previous.failedRun === failedRun &&
+        previous.interruptsReply === interruptsReply &&
         previous.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
         previous.userMessageGrouping.groupedWithNext === grouping.groupedWithNext &&
         previous.userMessageGrouping.continuesSteer === grouping.continuesSteer
       )
         return previous;
-      const row = { ...entry, userMessageGrouping: grouping, terminalAssistant, failedRun };
+      const row = {
+        ...entry,
+        userMessageGrouping: grouping,
+        terminalAssistant,
+        failedRun,
+        interruptsReply,
+      };
       rows.set(entry, row);
       return row;
     });
@@ -218,22 +260,27 @@ export function appendAcceptedThreadMessages(
 /**
  * Ends the feed with the rows a starting run will fill, while its last row is a sent message no
  * run has picked up: the fold slot and the live activity row, under the activity row's own key.
- * The run's rows then replace them in place instead of being inserted.
+ * The run's rows then replace them in place instead of being inserted. The server's copy of the
+ * message lands before its run does, so the rows also bridge that gap.
  */
 export function createPendingTurnAppender() {
+  let shownFor: string | null = null;
   let fold: PendingFoldFeedEntry | null = null;
   let activity: Extract<ThreadFeedEntry, { readonly type: "thinking" }> | null = null;
   return (
     feed: ReadonlyArray<PendingThreadFeedEntry>,
-    options: { readonly zen: boolean },
+    options: { readonly zen: boolean; readonly startedRunId: RunId | null },
     resolve: MessageResolver = mSource,
   ): ReadonlyArray<PendingThreadFeedEntry | PendingFoldFeedEntry> => {
     const last = feed.at(-1);
     if (
       last?.type !== "message" ||
       last.message.role !== "user" ||
-      last.pendingMessage === undefined ||
-      last.pendingMessage.creation !== undefined ||
+      (last.pendingMessage === undefined
+        ? shownFor !== last.id ||
+          last.message.runId === null ||
+          last.message.runId === options.startedRunId
+        : last.pendingMessage.creation !== undefined) ||
       isCompactionCommandMessage(last.message) ||
       feed.some(
         (entry) =>
@@ -243,12 +290,17 @@ export function createPendingTurnAppender() {
     ) {
       return feed;
     }
-    const label = last.acknowledged ? resolve(msg("Starting…")) : resolve(msg("Sending…"));
-    if (activity?.createdAt !== last.createdAt || activity.label !== label) {
+    const label =
+      last.pendingMessage === undefined || last.acknowledged
+        ? resolve(msg("Starting…"))
+        : resolve(msg("Sending…"));
+    const sameMessage = shownFor === last.id;
+    shownFor = last.id;
+    if (activity === null || !sameMessage || activity.label !== label) {
       activity = {
         type: "thinking",
         id: LIVE_ACTIVITY_ROW_ID,
-        createdAt: last.createdAt,
+        createdAt: activity !== null && sameMessage ? activity.createdAt : last.createdAt,
         runId: null,
         label,
       };

@@ -196,10 +196,7 @@ function FailureCard(props: {
 }) {
   const gt = useGT();
   return (
-    <View
-      accessibilityLiveRegion="polite"
-      className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
-    >
+    <View accessibilityLiveRegion="polite" className="gap-1 rounded-2xl bg-danger px-3.5 py-3">
       <Text className="font-t3-medium text-sm text-danger-foreground">{props.failure.title}</Text>
       <Text className="text-sm text-danger-foreground">
         {props.failure.detail}
@@ -234,7 +231,7 @@ function LinkedThreadComposer(props: {
       {props.notice}
       <ReadOnlyComposerBar>
         <View accessible className="min-w-0 flex-1 gap-0.5">
-          <Text numberOfLines={1} className="font-t3-bold text-sm text-foreground">
+          <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
             <T>Read-only</T>
           </Text>
           <Text numberOfLines={1} className="font-sans text-xs text-foreground-secondary">
@@ -621,7 +618,7 @@ export function LinkedThreadView(props: {
               ) : connectState.phase === "unreachable" ? (
                 <View
                   accessibilityLiveRegion="polite"
-                  className="gap-1 rounded-2xl border border-danger-border bg-danger px-3.5 py-3"
+                  className="gap-1 rounded-2xl bg-danger px-3.5 py-3"
                 >
                   <Text className="font-t3-medium text-sm text-danger-foreground">
                     {gt`${{ label: connectState.label }} is not reachable from this device`}

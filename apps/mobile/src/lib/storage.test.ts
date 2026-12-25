@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { beforeEach, vi } from "vite-plus/test";
+import { builtInLooks } from "./appearancePresets";
 
 const mocks = vi.hoisted(() => {
   const values = new Map<string, string>();
@@ -113,6 +114,61 @@ describe("mobile connection storage", () => {
     vi.clearAllMocks();
   });
 
+  it.effect("restores saved typography without importing unrelated preferences from a preset", () =>
+    Effect.gen(function* () {
+      const { parchment, terminal } = builtInLooks(true);
+      mocks.setPreferencesJson(
+        JSON.stringify({
+          savedLooks: [
+            { name: "Work", look: { ...terminal, hiddenNavigationTabs: ["threads"] } },
+            { name: "Damaged", look: { ...parchment, fontId: "unknown" } },
+          ],
+          previousLook: parchment,
+          navigationTabOrder: ["usage", "threads"],
+        }),
+        12,
+      );
+      const initial = yield* loadPreferences;
+      expect(initial.savedLooks).toEqual([{ name: "Work", look: terminal }]);
+      yield* savePreferencesPatch(initial.savedLooks![0]!.look);
+      yield* savePreferencesPatch({ baseFontSize: 20 });
+      const updated = yield* loadPreferences;
+      expect(updated.hiddenNavigationTabs).toBeUndefined();
+      expect(updated).toMatchObject({
+        messageFontId: "anthropic-mono",
+        monoFontId: "anthropic-mono",
+        baseFontSize: 20,
+        previousLook: parchment,
+        navigationTabOrder: ["usage", "threads"],
+      });
+      yield* savePreferencesPatch({ ...updated.previousLook, previousLook: null });
+      expect(yield* loadPreferences).toMatchObject({
+        messageFontId: "anthropic-serif",
+        monoFontId: "anthropic-mono",
+        themeMode: "light",
+        baseFontSize: 17,
+        terminalFontSize: null,
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
+
+  it.effect("keeps the private reading setup and Parchment pair across other edits", () =>
+    Effect.gen(function* () {
+      yield* savePreferencesPatch({
+        fontId: "anthropic-sans",
+        serifMessages: true,
+        monoFontId: "anthropic-mono",
+      });
+      yield* savePreferencesPatch({ lightThemeId: "parchment", darkThemeId: "parchment" });
+      expect(yield* loadPreferences).toMatchObject({
+        fontId: "anthropic-sans",
+        serifMessages: true,
+        monoFontId: "anthropic-mono",
+        lightThemeId: "parchment",
+        darkThemeId: "parchment",
+      });
+    }).pipe(Effect.provide(PreferencesLayer)),
+  );
   it.effect(
     "reads stored preferences once at launch and saves a settled toggle with one write",
     () =>

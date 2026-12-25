@@ -58,12 +58,14 @@ export function PullRequestAvatar(props: {
   readonly size?: number;
 }) {
   const size = props.size ?? 24;
+  // Holds the avatar's place while it loads.
+  const placeholder = useResolveClassNames("bg-subtle");
   return props.actor?.avatarUrl ? (
     <Image
       source={{ uri: props.actor.avatarUrl }}
       recyclingKey={props.actor.avatarUrl}
       accessibilityLabel={props.actor.login}
-      style={{ width: size, height: size, borderRadius: size / 2 }}
+      style={[placeholder, { width: size, height: size, borderRadius: size / 2 }]}
       cachePolicy="memory-disk"
     />
   ) : (
@@ -87,12 +89,12 @@ export function PullRequestDiffStats(props: {
   return (
     <View className="shrink-0 flex-row items-center gap-2">
       {!props.compact || props.additions > 0 ? (
-        <Text className={cn(textSize, "font-t3-medium tabular-nums text-adaptive-emerald-600-400")}>
+        <Text className={cn(textSize, "font-t3-medium tabular-nums text-diff-added")}>
           +{props.additions.toLocaleString()}
         </Text>
       ) : null}
       {!props.compact || props.deletions > 0 ? (
-        <Text className={cn(textSize, "font-t3-medium tabular-nums text-danger-foreground")}>
+        <Text className={cn(textSize, "font-t3-medium tabular-nums text-diff-removed")}>
           −{props.deletions.toLocaleString()}
         </Text>
       ) : null}

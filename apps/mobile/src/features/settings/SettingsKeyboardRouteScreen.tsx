@@ -52,7 +52,7 @@ export function SettingsKeyboardRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerClassName="gap-2 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection title={gt`Return key`}>
@@ -70,7 +70,7 @@ export function SettingsKeyboardRouteScreen() {
             />
           ))}
         </SettingsSection>
-        <Text className="px-2 text-sm text-foreground-muted">
+        <Text className="px-4 text-sm text-foreground-muted">
           <T>Applies to the composer when a hardware keyboard is connected.</T>
         </Text>
       </ScrollView>

@@ -1,4 +1,5 @@
 import * as Dialog from "../../components/ui/Dialog";
+import { PressScale } from "../../components/ui/PressScale";
 import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { type EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -63,7 +64,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { dismissGitActionResult, useGitActionProgress } from "../../state/use-vcs-action-state";
 import { vcsEnvironment } from "../../state/vcs";
 import { LoadingScreen } from "../../components/LoadingScreen";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { HeaderHeightContext } from "@react-navigation/elements";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -309,14 +310,15 @@ function ThreadRouteButton(props: {
 }) {
   const busy = props.busy === true;
   return (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityState={{ disabled: busy, busy }}
       disabled={busy}
       onPress={props.onPress}
-      className={cn(
-        "min-h-[44px] flex-1 flex-row items-center justify-center gap-2 rounded-full px-3 active:opacity-70 android:min-h-[48px]",
-        props.tone === "primary" ? "bg-primary" : "border border-foreground/15",
+      className="min-h-12 flex-1 items-center justify-center"
+      contentClassName={cn(
+        "min-h-10 w-full flex-row items-center justify-center gap-2 rounded-full px-3",
+        props.tone === "primary" ? "bg-primary" : "bg-raised",
         busy && "opacity-55",
       )}
     >
@@ -328,13 +330,13 @@ function ThreadRouteButton(props: {
         adjustsFontSizeToFit
         minimumFontScale={0.7}
         className={cn(
-          "shrink font-t3-bold",
+          "shrink font-t3-medium",
           props.tone === "primary" ? "text-primary-foreground" : "text-foreground",
         )}
       >
         {props.label}
       </Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -711,7 +713,6 @@ function ThreadRouteHeader(
   props: Omit<ComponentProps<typeof ThreadHeader>, "subtitle"> & {
     readonly project: EnvironmentProject | null;
     readonly statusLabel: string | null;
-    readonly statusAccent: boolean;
     readonly environmentLabel: string | null;
     readonly originLabel: string | null;
   },
@@ -719,21 +720,14 @@ function ThreadRouteHeader(
   const m = useMessages();
   const projects = useProjects();
   const projectGroupingSettings = useMobileProjectGroupingSettings();
-  const { project, statusLabel, statusAccent, environmentLabel, originLabel, ...headerProps } =
-    props;
+  const { project, statusLabel, environmentLabel, originLabel, ...headerProps } = props;
   const projectTitle = project
     ? (scratchProjectDefaultLabel(project, m) ??
       resolveProjectDisplayTitle(project, projects, projectGroupingSettings))
     : null;
   const subtitle =
-    statusLabel ?? [projectTitle, environmentLabel, originLabel].filter(Boolean).join(" · ");
-  return (
-    <ThreadHeader
-      {...headerProps}
-      subtitle={subtitle}
-      subtitleAccent={statusLabel !== null && statusAccent}
-    />
-  );
+    statusLabel ?? originLabel ?? [projectTitle, environmentLabel].filter(Boolean).join(" · ");
+  return <ThreadHeader {...headerProps} subtitle={subtitle} />;
 }
 
 function ThreadRouteContent(
@@ -1406,7 +1400,7 @@ function ThreadRouteContent(
     }
     Dialog.confirm({
       title: gt`Stop agent?`,
-      message: gt`Stop ${{ label: selectedThread.title }}?`,
+      message: selectedThread.title,
       confirmText: gt({ context: "verb, confirm button" })`Stop`,
       destructive: true,
       onConfirm: () => void stopConfirmedRun(stopTarget),
@@ -1664,7 +1658,6 @@ function ThreadRouteContent(
               title={selectedThread.title}
               project={selectedThreadProject}
               statusLabel={threadStatusLabel}
-              statusAccent={syncingMessages}
               environmentLabel={selectedEnvironmentConnection?.environmentLabel ?? null}
               originLabel={headerOriginLabel}
               gitControls={threadGitControlProps}
@@ -1748,6 +1741,8 @@ function ThreadRouteContent(
             ? [selectedThreadCreation.message, ...composer.selectedThreadQueuedMessages]
             : composer.selectedThreadQueuedMessages
         }
+        messagesJoiningQueue={composer.messagesJoiningQueue}
+        queuedCount={composer.threadQueuedCount}
         dispatchingMessageId={composer.dispatchingQueuedMessageId}
         layoutVariant={layout.variant}
         usesAutomaticContentInsets={usesNativeHeaderGlass}

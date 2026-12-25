@@ -81,6 +81,7 @@ vi.mock("../../settings/appearance/AppearancePreferencesProvider", () => ({
   useAndroidFloatingTabs: () => mocks.floating,
   useAppearancePreferences: () => ({
     appearance: { baseFontSize: 16 },
+    fontId: "system",
     themeVariables: {
       "--color-primary": "#1b4ed8",
       "--color-primary-foreground": "#ffffff",
@@ -148,6 +149,18 @@ vi.mock("react-native", () => ({
     return createElement("div", null, props.children);
   },
 }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return {
+    default: { View },
+    Easing: { bezier: () => undefined },
+    cubicBezier: () => undefined,
+    LayoutAnimationConfig: ({ children }: { children: ReactNode }) => children,
+  };
+});
+vi.mock("../../../components/ui/Motion", () => ({
+  FADE_IN: undefined,
+}));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");
   const Context = createContext({ top: 0, right: 0, bottom: 24, left: 0 });
@@ -163,9 +176,13 @@ vi.mock("../AdaptiveWorkspaceLayout", () => ({
   }),
 }));
 vi.mock("@react-navigation/native", () => ({ useIsFocused: () => true }));
-vi.mock("../adaptive-workspace-context", () => ({
-  useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
-}));
+vi.mock("../adaptive-workspace-context", async () => {
+  const { createContext } = await import("react");
+  return {
+    WorkspaceWindowInsetsContext: createContext(null),
+    useAdaptiveWorkspaceLayout: () => ({ openWorkspaceTab: mocks.openWorkspaceTab }),
+  };
+});
 vi.mock("./navigation-tabs", () => ({
   useEnabledNavigationTabs: () => ["threads", "pullRequests", "usage"],
 }));
@@ -210,7 +227,12 @@ vi.mock("./ListSearchToolbar.android", () => ({ ListSearchToolbar: () => null })
 vi.mock("./AndroidWorkspaceNavigation", () => ({
   AndroidWorkspaceNavigation: () => null,
   FloatingWorkspaceTabs: () => null,
+  FloatingWorkspaceTabsFade: () => null,
 }));
+vi.mock("../../../components/ui/PressScale", async () => ({
+  PressScale: (await import("react-native")).Pressable,
+}));
+vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("./WorkspaceNoTabs", () => ({ WorkspaceNoTabs: () => null }));
 vi.mock("../../../components/ui/Pane", () => ({ usePaneRole: () => "screen" }));
 vi.mock("./AndroidWorkspaceSidebar.android", () => ({ AndroidWorkspaceSidebar: () => null }));

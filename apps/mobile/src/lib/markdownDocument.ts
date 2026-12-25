@@ -123,6 +123,16 @@ function nextReplacement(replacements: TagReplacements): string {
 /** Replacements for the anchor tags, how many emitted links are open, and whether the label's output ends a line. */
 type AnchorState = TagReplacements & { open: number; lineEnd?: boolean };
 
+type InlineFormattingKind = "strong" | "em" | "strike";
+
+type InlineFormattingState = {
+  readonly stack: Array<{
+    readonly tagName: string;
+    readonly kind: InlineFormattingKind;
+    readonly emitsMarker: boolean;
+  }>;
+};
+
 // Code spans keep their text; an odd trailing backslash would escape the closing "]".
 function escapeLinkLabel(text: string): string {
   return text
@@ -307,6 +317,8 @@ export function markdownHtmlContent(
     /** Where the source continues after `content`. */
     readonly following?: { text: string; index: number };
     readonly inTableCell?: boolean;
+    readonly formatting?: InlineFormattingState;
+    readonly inlineFormattingOnly?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
   } = {},
@@ -317,6 +329,7 @@ export function markdownHtmlContent(
     anchorMarkdown(tags.map((tag) => tag[0]).filter((tag) => ANCHOR_TAG.test(tag)));
   const ruby =
     options.ruby ?? rubyMarkdown(tags.map((tag) => tag[0]).filter((tag) => RUBY_TAG.test(tag)));
+  const formatting = options.formatting ?? { stack: [] };
   // Kept as non-empty parts: reading the end of a `+=`-built string makes V8 copy all of it.
   const result: string[] = [];
   const append = (part: string) => {
@@ -326,7 +339,10 @@ export function markdownHtmlContent(
   for (const match of tags) {
     const text = content.slice(end, match.index);
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
-    let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
+    let replacement = htmlTagMarkdown(match[0], anchors, ruby, {
+      inTableCell: options.inTableCell,
+      formatting,
+    });
     if (replacement === ")" && RUBY_TAG.test(match[0]))
       replacement = readingEnd(content, match.index + match[0].length, options.following);
     if (replacement === "[" && partsEndInBang(result))
@@ -365,12 +381,46 @@ function partsEndInBang(parts: readonly string[]): boolean {
   return backslashes % 2 === 0;
 }
 
+function inlineFormattingMarkdown(
+  tag: string,
+  formatting: InlineFormattingState,
+): string | undefined {
+  const tagName = /^<\/?([a-z][\w:-]*)\b/i.exec(tag)?.[1]?.toLowerCase();
+  const kind =
+    tagName === "strong" || tagName === "b"
+      ? "strong"
+      : tagName === "em" || tagName === "i"
+        ? "em"
+        : tagName === "s" || tagName === "del" || tagName === "strike"
+          ? "strike"
+          : undefined;
+  if (!tagName || !kind) return undefined;
+  const marker = kind === "strong" ? "**" : kind === "em" ? "*" : "~~";
+  if (tag.startsWith("</")) {
+    const opened = formatting.stack.at(-1);
+    if (opened?.tagName !== tagName) return "";
+    formatting.stack.pop();
+    return opened.emitsMarker ? marker : "";
+  }
+  if (tag.trimEnd().endsWith("/>")) return "";
+  const emitsMarker = formatting.stack.at(-1)?.kind !== kind;
+  formatting.stack.push({ tagName, kind, emitsMarker });
+  return emitsMarker ? marker : "";
+}
+
 function htmlTagMarkdown(
   tag: string,
   anchors: AnchorState,
   ruby: TagReplacements,
-  options: { readonly inTableCell?: boolean },
+  options: {
+    readonly inTableCell?: boolean;
+    readonly formatting: InlineFormattingState;
+    readonly inlineFormattingOnly?: boolean;
+  },
 ): string {
+  const inlineFormatting = inlineFormattingMarkdown(tag, options.formatting);
+  if (inlineFormatting !== undefined) return inlineFormatting;
+  if (options.inlineFormattingOnly) return tag;
   if (tag.startsWith("<!--")) return "";
   if (RUBY_TAG.test(tag)) return nextReplacement(ruby);
   if (ANCHOR_TAG.test(tag)) {
@@ -409,7 +459,15 @@ export function markdownHasHtml(markdown: string): boolean {
 }
 
 export function markdownWithHtml(markdown: string): string {
-  if (!MAY_HOLD_HTML.test(markdown)) return markdown;
+  return transformMarkdownHtml(markdown, false);
+}
+
+export function markdownWithInlineHtmlFormatting(markdown: string): string {
+  return transformMarkdownHtml(markdown, true);
+}
+
+function transformMarkdownHtml(markdown: string, inlineFormattingOnly: boolean): string {
+  if (!/<(?:!--|\/?[a-z])/i.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
@@ -437,6 +495,7 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
+    const formatting: InlineFormattingState = { stack: [] };
     for (const child of children) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
@@ -458,6 +517,8 @@ export function markdownWithHtml(markdown: string): string {
       const content = markdownHtmlContent(child.value, {
         anchors,
         ruby,
+        formatting,
+        inlineFormattingOnly,
         inTableCell,
         following,
         tags: childTags.get(child),

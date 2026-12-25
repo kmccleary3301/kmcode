@@ -58,7 +58,7 @@ export function SettingsProviderSessionsRouteScreen({
   const project = projects.find(({ id }) => id === projectId) ?? projects[0];
   const picker =
     projects.length < 2 || project === undefined ? null : (
-      <SettingsSection>
+      <SettingsSection separated>
         <SettingsSelectRow
           label={gt`Project`}
           value={project.title}
@@ -75,7 +75,7 @@ export function SettingsProviderSessionsRouteScreen({
     <SettingsScreen title={gt`Native sessions`}>
       {!online || provider === undefined || project === undefined ? (
         <SessionsPage>
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {online && provider !== undefined
               ? gt`Add a project before importing sessions.`
               : gt`Connect an environment to change its settings.`}
@@ -104,7 +104,7 @@ function SessionsPage(props: {
     <ScreenScrollView
       contentInsetAdjustmentBehavior="automatic"
       className="flex-1"
-      contentContainerClassName="gap-6 px-5 pt-4"
+      contentContainerClassName="gap-6 px-4 pt-3"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       refreshControl={props.refresh ? <RefreshControl {...props.refresh} /> : undefined}
     >

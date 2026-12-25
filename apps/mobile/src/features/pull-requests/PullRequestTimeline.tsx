@@ -2,10 +2,9 @@ import {
   parsePullRequestAnchor,
   pullRequestAnchorMatchesUrl,
 } from "@t3tools/shared/pullRequestAnchor";
-import { PullRequestEntryRow } from "./PullRequestEntryRow";
+import { TimelineEvent } from "./PullRequestTimelineEvent";
 import { PullRequestBodyToggle } from "./PullRequestBodyToggle";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import IconGitCommit from "@tabler/icons-react-native/IconGitCommit";
 import {
   pullRequestConversationThreads,
   type PullRequestActivity,
@@ -14,11 +13,13 @@ import {
 import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 import { StackActions, type NavigationProp } from "@react-navigation/native";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { useMemo, useState, type ComponentProps, type ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { useMemo, useState, type ComponentProps } from "react";
+import { View } from "react-native";
 import { parseMarkdownDocument } from "../../lib/markdownDocument";
 import { AppText as Text } from "../../components/ui/AppText";
-import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { isGitLabApprovalWithdrawal } from "@t3tools/client-runtime/pull-request-activity-filter";
 import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
@@ -31,48 +32,6 @@ import { discussionCommentCountLabel } from "./pullRequestDiffComments";
 import { normalizedReviewState } from "./pullRequestStatus";
 import type { PullRequestParams } from "./usePullRequestDiff";
 import type { MessageResolver } from "../../i18n/messages";
-
-function TimelineEvent(props: {
-  icon: AppSymbolName | "commit";
-  tone?: "success" | "danger";
-  children: ReactNode;
-}) {
-  const { themeVariables: colors } = useAppearancePreferences();
-  return (
-    <PullRequestEntryRow
-      leading={
-        <>
-          <View className="absolute top-0 bottom-0 w-px bg-border-subtle" />
-          <View className="size-8 items-center justify-center rounded-full border border-border-subtle bg-grouped-card">
-            {props.icon === "commit" ? (
-              <View style={{ transform: [{ rotate: "90deg" }] }}>
-                <IconGitCommit
-                  size={17}
-                  color={colors["--color-foreground-muted"] ?? "#838383"}
-                  strokeWidth={1.8}
-                />
-              </View>
-            ) : (
-              <SymbolView
-                name={props.icon}
-                size={15}
-                tintColorClassName={
-                  props.tone === "success"
-                    ? "accent-adaptive-emerald-600-400"
-                    : props.tone === "danger"
-                      ? "accent-danger-foreground"
-                      : "accent-icon-muted"
-                }
-              />
-            )}
-          </View>
-        </>
-      }
-    >
-      <View className="gap-2 pt-1 pb-6">{props.children}</View>
-    </PullRequestEntryRow>
-  );
-}
 
 type CommentActions = {
   readonly provider: SourceControlProviderKind | undefined;
@@ -121,82 +80,81 @@ function TimelineComment({
       icon={approved ? "checkmark" : changes ? "doc.text" : "text.bubble"}
       tone={approved && !historical ? "success" : changes ? "danger" : undefined}
     >
-      <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-        <PullRequestAvatar actor={comment.author} size={22} />
-        <View className="min-w-0 flex-1">
-          <Text className="text-sm">
-            {historical ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> previously approved</Text>
-              </T>
-            ) : approved ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> approved</Text>
-              </T>
-            ) : isGitLabApprovalWithdrawal(comment, actions.provider) ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> withdrew approval</Text>
-              </T>
-            ) : changes ? (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> requested changes</Text>
-              </T>
-            ) : (
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> commented</Text>
-              </T>
-            )}
+      <RaisedSurface className="gap-2 p-3">
+        <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
+          <PullRequestAvatar actor={comment.author} size={22} />
+          <View className="min-w-0 flex-1">
+            <Text className="text-sm">
+              {historical ? (
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> previously approved</Text>
+                </T>
+              ) : approved ? (
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> approved</Text>
+                </T>
+              ) : isGitLabApprovalWithdrawal(comment, actions.provider) ? (
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> withdrew approval</Text>
+                </T>
+              ) : changes ? (
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> requested changes</Text>
+                </T>
+              ) : (
+                <T>
+                  <Text className="font-t3-medium">
+                    <Var>{comment.author?.login ?? gt`Unknown author`}</Var>
+                  </Text>
+                  <Text className="text-foreground-muted"> commented</Text>
+                </T>
+              )}
+            </Text>
+          </View>
+          <Text className="text-2xs text-foreground-tertiary">
+            {formatCompactRelativeTime(comment.createdAt, messages)}
           </Text>
         </View>
-        <Text className="text-2xs text-foreground-tertiary">
-          {formatCompactRelativeTime(comment.createdAt, messages)}
-        </Text>
-      </View>
-      {comment.path ? (
-        <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={2}>
-          {comment.path}
-        </Text>
-      ) : null}
-      {hasBody ? (
-        <View
-          className={
-            linked
-              ? "gap-2 overflow-hidden rounded-2xl border border-primary bg-primary/10 p-3"
-              : "gap-2 overflow-hidden rounded-2xl bg-grouped-card p-3"
-          }
-        >
-          <View style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}>
-            <PullRequestMarkdown
-              markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
-              imageGroupMarkdown={comment.body}
-            />
+        {comment.path ? (
+          <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={2}>
+            {comment.path}
+          </Text>
+        ) : null}
+        {hasBody ? (
+          <View className={linked ? "gap-2 overflow-hidden rounded-xl bg-primary/10 p-3" : "gap-2"}>
+            <View
+              collapsable={false}
+              style={collapsed ? { maxHeight: 240, overflow: "hidden" } : undefined}
+            >
+              <PullRequestMarkdown
+                markdown={collapsed ? collapsedTimelineCommentMarkdown(comment.body) : comment.body}
+                imageGroupMarkdown={comment.body}
+              />
+            </View>
+            {collapsed ? toggle : null}
           </View>
-          {collapsed ? toggle : null}
-        </View>
-      ) : null}
-      <PullRequestCommentFooter
-        collapsed={collapsed}
-        params={params}
-        comment={comment}
-        permissions={actions.permissions}
-        onChanged={actions.onChanged}
-      />
-      {expanded ? toggle : null}
+        ) : null}
+        <PullRequestCommentFooter
+          collapsed={collapsed}
+          params={params}
+          comment={comment}
+          permissions={actions.permissions}
+          onChanged={actions.onChanged}
+        />
+        {expanded ? toggle : null}
+      </RaisedSurface>
     </TimelineEvent>
   );
 }
@@ -239,23 +197,7 @@ export function pullRequestTimelineRows(
       date: thread.comments[0]?.createdAt ?? "",
       content: (
         <TimelineEvent icon="text.bubble" tone={thread.isResolved ? "success" : undefined}>
-          <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
-            <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
-            <Text className="flex-1 text-sm">
-              <T>
-                <Text className="font-t3-medium">
-                  <Var>{thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}</Var>
-                </Text>
-                <Text className="text-foreground-muted"> started a discussion</Text>
-              </T>
-            </Text>
-            {thread.comments[0] ? (
-              <Text className="text-2xs text-foreground-tertiary">
-                {formatCompactRelativeTime(thread.comments[0].createdAt, resolve)}
-              </Text>
-            ) : null}
-          </View>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={
               thread.path === null
@@ -269,35 +211,59 @@ export function pullRequestTimelineRows(
             onPress={() =>
               navigation.navigate("PullRequestDiscussion", { ...params, discussionId: thread.id })
             }
-            className="gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
+            className="self-stretch"
+            contentClassName="self-stretch"
           >
-            <View className="flex-row items-center gap-2">
-              {thread.path === null ? (
-                <Text className="flex-1 text-xs">
-                  <T>Overview</T>
+            <RaisedSurface className="gap-2 p-3">
+              <View className="flex-row items-center gap-2">
+                <PullRequestAvatar actor={thread.comments[0]?.author ?? null} size={22} />
+                <Text className="flex-1 text-sm">
+                  <T>
+                    <Text className="font-t3-medium">
+                      <Var>
+                        {thread.comments[0]?.author?.login ?? resolve(msg("Unknown author"))}
+                      </Var>
+                    </Text>
+                    <Text className="text-foreground-muted"> started a discussion</Text>
+                  </T>
                 </Text>
-              ) : (
-                <>
-                  <SymbolView name="doc.text" size={14} tintColorClassName="accent-icon-muted" />
-                  <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
-                    {thread.path}
-                    {thread.line ? `:${thread.line}` : ""}
+                {thread.comments[0] ? (
+                  <Text className="text-2xs text-foreground-tertiary">
+                    {formatCompactRelativeTime(thread.comments[0].createdAt, resolve)}
                   </Text>
-                </>
-              )}
-              <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-            </View>
-            <Text className="text-xs text-foreground-muted">
-              {thread.isResolved
-                ? resolve(msg({ context: "review thread state" })`Resolved`)
-                : resolve(msg({ context: "review thread state" })`Unresolved`)}
-              {thread.isOutdated
-                ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
-                : ""}{" "}
-              ·{" "}
-              {discussionCommentCountLabel(thread.commentCount ?? thread.comments.length, resolve)}
-            </Text>
-          </Pressable>
+                ) : null}
+              </View>
+              <View className="flex-row items-center gap-2">
+                {thread.path === null ? (
+                  <Text className="flex-1 text-xs">
+                    <T>Overview</T>
+                  </Text>
+                ) : (
+                  <>
+                    <SymbolView name="doc.text" size={14} tintColorClassName="accent-icon-muted" />
+                    <Text className="flex-1 font-mono text-xs" numberOfLines={2}>
+                      {thread.path}
+                      {thread.line ? `:${thread.line}` : ""}
+                    </Text>
+                  </>
+                )}
+                <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
+              </View>
+              <Text className="text-xs text-foreground-muted">
+                {thread.isResolved
+                  ? resolve(msg({ context: "review thread state" })`Resolved`)
+                  : resolve(msg({ context: "review thread state" })`Unresolved`)}
+                {thread.isOutdated
+                  ? ` · ${resolve(msg({ context: "review thread state" })`Outdated`)}`
+                  : ""}{" "}
+                ·{" "}
+                {discussionCommentCountLabel(
+                  thread.commentCount ?? thread.comments.length,
+                  resolve,
+                )}
+              </Text>
+            </RaisedSurface>
+          </PressScale>
         </TimelineEvent>
       ),
     })),
@@ -305,8 +271,8 @@ export function pullRequestTimelineRows(
       key: `commit:${commit.oid}`,
       date: commit.committedDate,
       content: (
-        <TimelineEvent icon="commit">
-          <Pressable
+        <TimelineEvent icon="commit" compact>
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={resolve(
               msg`View commit ${{ sha: commit.oid.slice(0, 7) }}, ${{ headline: commit.messageHeadline }}`,
@@ -316,7 +282,7 @@ export function pullRequestTimelineRows(
                 StackActions.push("PullRequestFile", { ...params, commit: commit.oid, path: "" }),
               )
             }
-            className="flex-row items-center gap-2 active:opacity-70"
+            contentClassName="min-h-12 flex-row items-center gap-2"
           >
             <PullRequestAvatar actor={commit.authors?.[0] ?? null} size={22} />
             <Text className="min-w-0 flex-1 text-sm" numberOfLines={1}>
@@ -325,7 +291,7 @@ export function pullRequestTimelineRows(
             <Text className="font-mono text-2xs text-foreground-muted">
               {commit.oid.slice(0, 7)}
             </Text>
-          </Pressable>
+          </PressScale>
         </TimelineEvent>
       ),
     })),

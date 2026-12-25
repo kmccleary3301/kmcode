@@ -13,7 +13,9 @@ import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
   appendAcceptedThreadMessages,
   appendPendingThreadMessages,
+  createPendingTurnAppender,
   createThreadFeedGrouping,
+  selectMessagesJoiningQueue,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 
@@ -25,6 +27,25 @@ const pending = (id: string): QueuedThreadMessage => ({
   text: id,
   attachments: [],
   createdAt: "2026-09-06T10:00:00.000Z",
+});
+
+describe("selectMessagesJoiningQueue", () => {
+  const queued = { ...pending("queued"), dispatchMode: "queue" as const };
+  const thread = { busy: true, connected: true, retryingMessageIds: {}, queuedRuns: [] };
+
+  it("takes only sends the running turn will hold", () => {
+    const steered = { ...pending("steered"), dispatchMode: "steer" as const };
+    expect(selectMessagesJoiningQueue([steered, queued], thread)).toEqual([queued]);
+  });
+
+  it.each([
+    ["the thread is idle", { busy: false }],
+    ["the phone is offline", { connected: false }],
+    ["the send failed", { retryingMessageIds: { queued: true as const } }],
+    ["the queue already lists it", { queuedRuns: [{ message: { id: "queued" } }] }],
+  ])("leaves the message alone when %s", (_, change) => {
+    expect(selectMessagesJoiningQueue([queued], { ...thread, ...change })).toEqual([]);
+  });
 });
 
 describe("pending timeline messages", () => {
@@ -244,5 +265,28 @@ describe("pending timeline messages", () => {
     expect(appendPendingThreadMessages([], [], shown).map((entry) => entry.id)).toEqual([
       "waiting",
     ]);
+  });
+
+  it("holds the starting rows between the server's copy of a message and its run", () => {
+    const withTurn = createPendingTurnAppender();
+    const runId = RunId.make("run");
+    const zen = false;
+    const rows = (feed: ReturnType<typeof withTurn>) => feed.map((entry) => entry.type);
+
+    const sent = appendPendingThreadMessages([], [], [pending("sent")]);
+    const waiting = withTurn(sent, { zen, startedRunId: null });
+    expect(rows(waiting)).toEqual(["message", "pending-fold", "thinking"]);
+
+    const row = sent[0]!;
+    if (row.type !== "message") throw new Error("expected a message row");
+    const { pendingMessage: _, ...copy } = row;
+    const delivered = [{ ...copy, message: { ...copy.message, runId } }];
+    const bridged = withTurn(delivered, { zen, startedRunId: null });
+    expect(rows(bridged)).toEqual(["message", "pending-fold", "thinking"]);
+    expect(bridged[1]).toBe(waiting[1]);
+
+    expect(withTurn(delivered, { zen, startedRunId: runId })).toBe(delivered);
+    // A thread opened on a message nobody watched being sent gets no rows.
+    expect(createPendingTurnAppender()(delivered, { zen, startedRunId: null })).toBe(delivered);
   });
 });

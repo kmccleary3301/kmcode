@@ -11,6 +11,8 @@
   "android": {
     "modules": [
       "expo.modules.t3nativecontrols.T3NativeControlsModule",
+      "expo.modules.t3nativecontrols.T3AsciiLoaderModule",
+      "expo.modules.t3nativecontrols.T3ShimmerModule",
       "expo.modules.t3nativecontrols.T3WorkspaceNavigationModule",
       "expo.modules.t3nativecontrols.T3KeyboardCommandsModule",
       "expo.modules.t3nativecontrols.T3FoldPostureModule",

@@ -53,6 +53,9 @@ vi.mock("@react-navigation/native", () => ({
   useFocusEffect: () => {},
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: () => {} }));
+vi.mock("../../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
   AppTextInput: (props: { onChangeText: (text: string) => void }) => {

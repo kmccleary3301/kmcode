@@ -3,6 +3,7 @@ package expo.modules.t3nativecontrols
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -26,6 +27,7 @@ import kotlinx.coroutines.withContext
 
 class T3NativeControlsModule : Module() {
   private var filePreviewPromise: Promise? = null
+  private val screenHold = T3ScreenHold()
 
   @Suppress("TooGenericExceptionCaught") // Clear the pending promise before rethrowing.
   override fun definition() = ModuleDefinition {
@@ -38,7 +40,16 @@ class T3NativeControlsModule : Module() {
       val window = appContext.currentActivity?.window ?: return@AsyncFunction
       val controller = WindowCompat.getInsetsController(window, window.decorView)
       controller.isAppearanceLightNavigationBars = light
+      // Three-button navigation otherwise paints its own band over the page.
+      window.isNavigationBarContrastEnforced = false
+      window.navigationBarColor = Color.TRANSPARENT
     }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("holdScreen") { promise: Promise ->
+      screenHold.hold(appContext.currentActivity) { promise.resolve(null) }
+    }.runOnQueue(Queues.MAIN)
+
+    AsyncFunction("releaseScreen") { screenHold.release() }.runOnQueue(Queues.MAIN)
 
     Function("is24HourFormat") {
       val context = appContext.reactContext ?: error("The app is not active.")

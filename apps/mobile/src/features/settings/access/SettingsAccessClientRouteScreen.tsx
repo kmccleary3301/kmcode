@@ -65,7 +65,7 @@ export function SettingsAccessClientRouteScreen({
       subtitle={row != null && row.machine !== null ? gt`Linked machine` : null}
     >
       {row === undefined ? (
-        <Text className="px-2 text-base text-foreground-muted">
+        <Text className="px-4 text-base text-foreground-muted">
           {route.params.clientKey.startsWith("link:")
             ? gt`This pairing link has been used, revoked, or has expired.`
             : gt`This client isn't listed by any connected environment.`}

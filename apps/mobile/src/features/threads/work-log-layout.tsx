@@ -1,7 +1,8 @@
 import { AppText as Text } from "../../components/ui/AppText";
 import { cn } from "../../lib/cn";
 import type { ComponentProps, ReactNode } from "react";
-import { Pressable, View } from "react-native";
+import { Pressable, StyleSheet, View } from "react-native";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { THREAD_WORK_ROW_MIN_HEIGHT, type deriveThreadWorkLogSizing } from "../../lib/layout";
 
 export function WorkLogBlock({
@@ -20,8 +21,33 @@ export function WorkLogBlock({
   );
 }
 
-export function WorkLogRows({ children }: { children: ReactNode }) {
-  return <View className="gap-px">{children}</View>;
+const RAIL_ICON_CLEARANCE = 13;
+
+/** Joins a row's icon to its neighbours'. It stops short of the icon, so the glyph stays clean. */
+export function WorkLogRail(props: {
+  readonly rowHeight: number;
+  readonly above: boolean;
+  readonly below: boolean;
+}) {
+  const center = props.rowHeight / 2;
+  return (
+    <>
+      {props.above ? (
+        <View
+          pointerEvents="none"
+          className="absolute top-0 bg-separator"
+          style={[styles.rail, { height: center - RAIL_ICON_CLEARANCE }]}
+        />
+      ) : null}
+      {props.below ? (
+        <View
+          pointerEvents="none"
+          className="absolute bottom-0 bg-separator"
+          style={[styles.rail, { top: center + RAIL_ICON_CLEARANCE }]}
+        />
+      ) : null}
+    </>
+  );
 }
 
 export function WorkLogIconSlot({ children }: { children: ReactNode }) {
@@ -31,22 +57,32 @@ export function WorkLogIconSlot({ children }: { children: ReactNode }) {
 export function WorkLogPressable({
   children,
   rowSizing,
+  density = "balanced",
   trailing,
   ...props
 }: Omit<ComponentProps<typeof Pressable>, "children" | "className" | "style" | "hitSlop"> & {
   children: ReactNode;
   rowSizing?: ReturnType<typeof deriveThreadWorkLogSizing>;
+  density?: "compact" | "balanced" | "generous";
   trailing?: ReactNode;
 }) {
   const pressable = (
-    <Pressable {...props} hitSlop={4} className="rounded-md px-0.5 py-0 active:bg-subtle">
+    <RowPressable
+      {...props}
+      hitSlop={8}
+      interactionClassName="bg-subtle"
+      className="rounded-lg px-0.5 py-0"
+    >
       <View
-        className="flex-row items-center gap-1.5"
+        className={cn(
+          "flex-row items-center",
+          density === "compact" ? "gap-1" : density === "generous" ? "gap-2" : "gap-1.5",
+        )}
         style={{ minHeight: rowSizing?.estimatedRowHeight ?? THREAD_WORK_ROW_MIN_HEIGHT }}
       >
         {children}
       </View>
-    </Pressable>
+    </RowPressable>
   );
   return trailing ? (
     <View className="flex-row items-center gap-2">
@@ -74,7 +110,7 @@ export function WorkLogLabel({
       ellipsizeMode="tail"
       className={cn(
         "min-w-0 flex-1 text-sm text-foreground-muted",
-        tone === "danger" && "font-t3-medium text-adaptive-rose-600-400",
+        tone === "danger" && "font-t3-medium text-danger-foreground",
         tone === "warning" && "font-t3-medium text-warning-foreground",
       )}
     >
@@ -82,3 +118,8 @@ export function WorkLogLabel({
     </Text>
   );
 }
+
+const styles = StyleSheet.create({
+  // The icon slot is 24 wide inside 2 of row padding.
+  rail: { left: 13.5, width: 1 },
+});

@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { errorDisplayMessage, type MarkedText } from "@t3tools/client-runtime/errors";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
@@ -78,7 +79,7 @@ import {
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as Arr from "effect/Array";
 import * as Cause from "effect/Cause";
@@ -97,6 +98,8 @@ import { environmentSession, useEnvironmentScope, readEnvironmentScope } from ".
 import { useEnvironmentConnection } from "../../state/presentation";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ErrorBanner } from "../../components/ui/ErrorBanner";
 import { SourceControlIcon } from "./SourceControlIcon";
@@ -184,15 +187,7 @@ function sourceFromParam(value: string | string[] | undefined): AddProjectRemote
 
 function SectionTitle(props: { readonly children: string }) {
   return (
-    <Text
-      className={
-        Platform.OS === "android"
-          ? "px-4 text-sm font-t3-medium text-primary-text"
-          : "px-1 text-2xs font-t3-bold tracking-[0.7px] uppercase text-foreground-muted"
-      }
-    >
-      {props.children}
-    </Text>
+    <Text className="px-1 text-sm font-t3-medium text-foreground-muted">{props.children}</Text>
   );
 }
 
@@ -207,9 +202,9 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={{
           paddingHorizontal: Platform.OS === "android" ? 16 : 20,
-          paddingTop: 16,
+          paddingTop: 20,
           paddingBottom: Math.max(insets.bottom, 18) + 18,
-          gap: Platform.OS === "android" ? 16 : 10,
+          gap: 20,
         }}
       >
         {props.children}
@@ -219,17 +214,7 @@ function AddProjectShell(props: { readonly children: ReactNode; readonly title: 
 }
 
 function ListSection(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-[24px] bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
-  );
+  return <RaisedSurface className="overflow-hidden">{props.children}</RaisedSurface>;
 }
 
 function EnvironmentOptionRow(
@@ -274,7 +259,7 @@ function ListRow(props: {
   if (Platform.OS === "android") {
     return (
       <NavigationRow
-        className="bg-grouped-card"
+        className={cn("bg-raised", props.selected && "bg-primary/[0.08]")}
         title={props.title}
         subtitle={props.subtitle}
         leading={props.icon}
@@ -287,27 +272,29 @@ function ListRow(props: {
     );
   }
   return (
-    <Pressable
+    <RowPressable
+      accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
+      accessibilityRole={props.selected === undefined ? "button" : "radio"}
+      accessibilityState={
+        props.selected === undefined
+          ? { disabled: props.disabled ?? false }
+          : { checked: props.selected, disabled: props.disabled ?? false }
+      }
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(
-        "bg-grouped-card px-3.5 py-2.5 active:opacity-70",
-        !props.isFirst && "border-t border-border-subtle",
+        "bg-raised px-4 py-3",
+        props.selected && "bg-primary/[0.08]",
         props.disabled && "opacity-[0.45]",
       )}
     >
-      <View className="flex-row items-center gap-3">
-        <View
-          className={
-            props.selected
-              ? "h-7 w-7 items-center justify-center rounded-full bg-primary"
-              : "h-7 w-7 items-center justify-center"
-          }
-        >
-          {props.icon}
-        </View>
+      {props.isFirst ? null : <RowSeparator />}
+      <View className="min-h-14 flex-row items-center gap-3">
+        <View className="h-7 w-7 items-center justify-center">{props.icon}</View>
         <View className="flex-1 gap-0.5">
-          <Text className="text-base leading-snug font-t3-bold">{props.title}</Text>
+          <Text className="text-base font-t3-medium leading-snug" numberOfLines={2}>
+            {props.title}
+          </Text>
           {props.subtitle ? (
             <Text className="text-sm leading-snug text-foreground-muted" numberOfLines={2}>
               {props.subtitle}
@@ -316,6 +303,14 @@ function ListRow(props: {
         </View>
         {"right" in props ? (
           props.right
+        ) : props.selected ? (
+          <SymbolView
+            name="checkmark"
+            size={16}
+            tintColorClassName="accent-primary-text"
+            type="monochrome"
+            weight="semibold"
+          />
         ) : !props.disabled ? (
           <SymbolView
             name="chevron.right"
@@ -325,7 +320,7 @@ function ListRow(props: {
           />
         ) : null}
       </View>
-    </Pressable>
+    </RowPressable>
   );
 }
 
@@ -347,7 +342,6 @@ function ProjectPathInput(props: {
   return (
     <TextInput
       accessibilityLabel={gt`Folder path`}
-      className="rounded-[24px] px-4 py-0 text-base leading-snug"
       value={props.value}
       onChangeText={(text) => props.onChangeText(resolvePastedPath(props.value, text))}
       autoCapitalize="none"
@@ -549,8 +543,8 @@ function EmptyEnvironmentState() {
   const gt = useGT();
 
   return (
-    <View className="items-center gap-3 rounded-2xl bg-grouped-card px-5 py-8">
-      <Text className="text-center text-lg font-t3-bold">{gt`Environment unavailable`}</Text>
+    <RaisedSurface className="items-center gap-3 px-5 py-8">
+      <Text className="text-center text-lg font-t3-medium">{gt`Environment unavailable`}</Text>
       <Text className="text-center text-sm leading-normal text-foreground-muted">
         {gt`Start or reconnect an environment before adding a project.`}
       </Text>
@@ -561,7 +555,7 @@ function EmptyEnvironmentState() {
           onPress={() => navigation.dispatch(StackActions.replace("ConnectionsNew"))}
         />
       </View>
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -1083,7 +1077,6 @@ export function AddProjectRepositoryScreen(props: {
       {environment ? (
         <>
           <TextInput
-            className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
             value={repositoryInput}
             onChangeText={changeRepositoryInput}
             autoCapitalize="none"
@@ -1393,7 +1386,6 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       {environment ? (
         <>
           <TextInput
-            className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
             value={name}
             onChangeText={setName}
             autoCorrect={false}
@@ -1813,12 +1805,12 @@ export function AddProjectDestinationScreen(props: {
     <AddProjectShell title={gt`Clone destination`}>
       {error ? <ErrorBanner message={error} /> : null}
       {repositoryTitle ? (
-        <View className="rounded-[24px] bg-grouped-card px-4 py-3">
-          <Text className="text-base font-t3-bold">{repositoryTitle}</Text>
-          <Text className="mt-0.5 text-xs text-foreground-muted" numberOfLines={2}>
+        <RaisedSurface className="gap-1 overflow-hidden px-4 py-3">
+          <Text className="text-base font-t3-medium">{repositoryTitle}</Text>
+          <Text className="text-xs text-foreground-muted" numberOfLines={2}>
             {remoteUrl}
           </Text>
-        </View>
+        </RaisedSurface>
       ) : null}
       {environment ? (
         <>

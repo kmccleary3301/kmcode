@@ -18,6 +18,7 @@ export function ComposerEditor({
   textStyle,
   contentInsetVertical = 0,
   singleLineCentered: _singleLineCentered,
+  growingLines: _growingLines,
   placeholderHint: _placeholderHint,
   enterBehavior: _enterBehavior,
   readResetGeneration: _readResetGeneration,

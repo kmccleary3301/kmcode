@@ -1,0 +1,634 @@
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+index 0da2477..be6d201 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/EnrichedMarkdown.kt
+@@ -10,7 +10,6 @@ import android.os.SystemClock
+ import android.util.Log
+ import android.view.Choreographer
+ import android.view.View
+-import android.view.ViewGroup
+ import androidx.core.view.children
+ import com.facebook.react.bridge.Arguments
+ import com.facebook.react.bridge.ReadableMap
+@@ -31,7 +30,6 @@ import com.swmansion.enriched.markdown.segments.CodeBlockContainerView
+ import com.swmansion.enriched.markdown.segments.ContainerNodeView
+ import com.swmansion.enriched.markdown.segments.DynamicBlockProps
+ import com.swmansion.enriched.markdown.segments.MarkdownSegmentRenderer
+-import com.swmansion.enriched.markdown.segments.OverflowScrollView
+ import com.swmansion.enriched.markdown.segments.RenderedSegment
+ import com.swmansion.enriched.markdown.segments.SegmentViewConfig
+ import com.swmansion.enriched.markdown.segments.SegmentViewCreators
+@@ -185,19 +183,6 @@ class EnrichedMarkdown(
+     dirtyFlags += DirtyFlag.FORCE_HEIGHT
+     finishStreamingAnimations()
+     settleTextSegments(except = null)
+-    hintOverflowingBlocks(this)
+-  }
+-
+-  // The scrollbar hints held back while streaming (OverflowScrollView.setOverflows). A nested
+-  // document hints when its own stream ends.
+-  private fun hintOverflowingBlocks(group: ViewGroup) {
+-    for (i in 0 until group.childCount) {
+-      when (val child = group.getChildAt(i)) {
+-        is OverflowScrollView -> child.hintOverflow()
+-        is EnrichedMarkdown -> Unit
+-        is ViewGroup -> hintOverflowingBlocks(child)
+-      }
+-    }
+   }
+ 
+   // After the first render scheduled once the stream ended: the last words are on screen.
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+index a7295d8..a490464 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/BlockquoteContainerView.kt
+@@ -188,7 +188,7 @@ class BlockquoteContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!parentConfig.dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(parentConfig.style)) {
+       item(ContextMenuPopup.Icon.COPY, parentConfig.dynamicProps.copyLabel) {
+         if (cachedPlainText.isNotEmpty()) {
+           val text = if (parentConfig.dynamicProps.copiesLinksAsMarkdown) cachedLinkedPlainText else cachedPlainText
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
+index 88c4ab1..a3bd302 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/CodeBlockContainerView.kt
+@@ -7,10 +7,8 @@ import android.graphics.Canvas
+ import android.graphics.ColorFilter
+ import android.graphics.Paint
+ import android.graphics.PixelFormat
+-import android.graphics.Typeface
+ import android.graphics.drawable.Drawable
+ import android.graphics.drawable.GradientDrawable
+-import android.os.Build
+ import android.text.Layout
+ import android.text.SpannableString
+ import android.text.StaticLayout
+@@ -55,7 +53,7 @@ import kotlin.math.roundToInt
+  */
+ class CodeBlockContainerView(
+   context: Context,
+-  styleConfig: StyleConfig,
++  private val styleConfig: StyleConfig,
+ ) : FrameLayout(context),
+   BlockSegmentView,
+   RenderedTextProvider {
+@@ -63,7 +61,7 @@ class CodeBlockContainerView(
+ 
+   private val inset = contentInset(codeBlockStyle)
+   private val borderW = borderPx(codeBlockStyle)
+-  private val headerH = headerHeight(codeBlockStyle)
++  private val headerH = headerHeight(codeBlockStyle, context)
+ 
+   // Header buttons are 48 dp touch targets (Android's minimum), reaching below the header but never
+   // past the first line of code (#1243).
+@@ -142,19 +140,15 @@ class CodeBlockContainerView(
+       setTextColor(codeBlockStyle.color)
+       val horizontalPad = (inset - borderW).coerceAtLeast(0)
+       setPadding(horizontalPad, inset, horizontalPad, inset)
+-      setOnLongClickListener { view -> showContextMenu(view) }
++      setOnLongClickListener { showCodeMenu() }
+     }
+ 
+   private val scrollView =
+     OverflowScrollView(context).apply {
+       overScrollMode = View.OVER_SCROLL_NEVER
+-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+-        horizontalScrollbarThumbDrawable =
+-          GradientDrawable().apply {
+-            setColor(secondaryColor(codeBlockStyle.color))
+-            cornerRadius = context.resources.displayMetrics.density * 2
+-          }
+-      }
++      // Code that runs past the edge fades out instead of being cut mid-letter.
++      isHorizontalFadingEdgeEnabled = true
++      setFadingEdgeLength(ceil(FADING_EDGE_DP * resources.displayMetrics.density).toInt())
+       addView(textView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+     }
+ 
+@@ -164,7 +158,7 @@ class CodeBlockContainerView(
+       maxLines = 1
+       ellipsize = TextUtils.TruncateAt.END
+       setTextSize(TypedValue.COMPLEX_UNIT_PX, codeBlockStyle.fontSize * HEADER_LABEL_SCALE)
+-      typeface = headerTypeface
++      typeface = createCodePaint(codeBlockStyle, context).typeface
+       setTextColor(secondaryColor(codeBlockStyle.color))
+     }
+ 
+@@ -227,7 +221,7 @@ class CodeBlockContainerView(
+         }
+       }
+     isLongClickable = true
+-    setOnLongClickListener { view -> showContextMenu(view) }
++    setOnLongClickListener { showCodeMenu() }
+     addView(scrollView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+     addView(languageView, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+     addView(copyButton, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+@@ -368,9 +362,10 @@ class CodeBlockContainerView(
+ 
+   // Returns whether a menu was shown, so the long-press listener only consumes
+   // the event when there is one (a pending block has no menu yet).
+-  private fun showContextMenu(anchor: View): Boolean {
++  private fun showCodeMenu(): Boolean {
+     if (!dynamicProps.enableBlockContextMenu || pending) return false
+-    ContextMenuPopup.show(anchor, this) {
++    // The block, not the code pane inside it, which can be far wider than the screen.
++    ContextMenuPopup.show(this, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) { copyCode() }
+       item(ContextMenuPopup.Icon.DOCUMENT, dynamicProps.copyAsMarkdownLabel) { copyFencedMarkdown() }
+     }
+@@ -421,7 +416,7 @@ class CodeBlockContainerView(
+     private val paint =
+       Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+-        strokeWidth = size / 20f
++        strokeWidth = size / 12f
+         strokeJoin = Paint.Join.ROUND
+         strokeCap = Paint.Cap.ROUND
+         this.color = color
+@@ -457,7 +452,7 @@ class CodeBlockContainerView(
+     private val paint =
+       Paint(Paint.ANTI_ALIAS_FLAG).apply {
+         style = Paint.Style.STROKE
+-        strokeWidth = size / 20f
++        strokeWidth = size / 12f
+         strokeJoin = Paint.Join.ROUND
+         strokeCap = Paint.Cap.ROUND
+         this.color = color
+@@ -501,13 +496,13 @@ class CodeBlockContainerView(
+     // is scaled up to land the drawn glyph at the same on-screen size.
+     private const val HEADER_ICON_SCALE = 1.08f
+ 
+-    private const val MIN_TOUCH_TARGET_DP = 48f
++    private const val FADING_EDGE_DP = 24f
+ 
+-    private val headerTypeface: Typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++    private const val MIN_TOUCH_TARGET_DP = 48f
+ 
+     private fun secondaryColor(color: Int): Int = (color and 0x00FFFFFF) or (0x99 shl 24)
+ 
+-    private fun dividerColor(color: Int): Int = (color and 0x00FFFFFF) or (0x33 shl 24)
++    private fun dividerColor(color: Int): Int = (color and 0x00FFFFFF) or (0x1A shl 24)
+ 
+     private fun contentInset(style: CodeBlockStyle): Int = ceil(style.padding + style.borderWidth).toInt()
+ 
+@@ -515,12 +510,11 @@ class CodeBlockContainerView(
+ 
+     // Header is the top content inset plus one label line; the code text
+     // view's own top inset then forms the single gap below the label.
+-    private fun headerHeight(style: CodeBlockStyle): Int {
+-      val paint =
+-        TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+-          textSize = style.fontSize * HEADER_LABEL_SCALE
+-          typeface = headerTypeface
+-        }
++    private fun headerHeight(
++      style: CodeBlockStyle,
++      context: Context,
++    ): Int {
++      val paint = createCodePaint(style, context).apply { textSize = style.fontSize * HEADER_LABEL_SCALE }
+       val metrics = paint.fontMetrics
+       return contentInset(style) + ceil(metrics.descent - metrics.ascent).toInt()
+     }
+@@ -556,7 +550,7 @@ class CodeBlockContainerView(
+     ): Float {
+       val style = config.codeBlockStyle
+       val inset = contentInset(style)
+-      val headerH = headerHeight(style)
++      val headerH = headerHeight(style, context)
+       val text = buildCodeText(CodeBlockNode.extractCode(node), style)
+       if (text.isEmpty()) return headerH + inset * 2f
+       val paint = createCodePaint(style, context)
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
+index e71f3cc..35e10fe 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/OverflowScrollView.kt
+@@ -1,12 +1,13 @@
+ package com.swmansion.enriched.markdown.segments
+ 
+ import android.content.Context
++import android.view.ViewConfiguration
+ import android.widget.HorizontalScrollView
+-import com.swmansion.enriched.markdown.utils.common.findEnrichedMarkdownAncestor
+ 
+ /**
+- * Enables its scrollbar only once laid out with content wider than itself: a scrollbar enabled at
+- * attach fades out 1.2 s later and redraws every frame for 250 ms, even when nothing scrolls.
++ * Shows its scrollbar only while the reader scrolls it. Android also flashes the bar whenever the
++ * view attaches or comes back into sight, for 1.2 s and with a redraw of every frame as it fades.
++ * The faded edge already says there is more.
+  */
+ internal class OverflowScrollView(
+   context: Context,
+@@ -28,17 +29,13 @@ internal class OverflowScrollView(
+     if (detectsOverflow) setOverflows(canScrollHorizontally(1) || canScrollHorizontally(-1))
+   }
+ 
+-  /**
+-   * Shows the scrollbar briefly once content starts to overflow, as a hint. A stream appends blocks:
+-   * their hints wait for its end ([hintOverflow]).
+-   */
+   fun setOverflows(overflows: Boolean) {
+-    if (overflows == isHorizontalScrollBarEnabled) return
+-    isHorizontalScrollBarEnabled = overflows
+-    if (overflows && findEnrichedMarkdownAncestor()?.streaming != true) awakenScrollBars()
++    if (overflows != isHorizontalScrollBarEnabled) isHorizontalScrollBarEnabled = overflows
+   }
+ 
+-  fun hintOverflow() {
+-    if (isHorizontalScrollBarEnabled) awakenScrollBars()
+-  }
++  // Only the flash on arrival asks for longer than the delay after a scroll.
++  override fun awakenScrollBars(
++    startDelay: Int,
++    invalidate: Boolean,
++  ): Boolean = startDelay <= ViewConfiguration.getScrollDefaultDelay() && super.awakenScrollBars(startDelay, invalidate)
+ }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+index 90f02b8..2a30f45 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/segments/TableContainerView.kt
+@@ -85,6 +85,8 @@ class TableContainerView(
+   private val scrollView =
+     OverflowScrollView(context, detectsOverflow = false).apply {
+       overScrollMode = View.OVER_SCROLL_NEVER
++      isHorizontalFadingEdgeEnabled = true
++      setFadingEdgeLength((24 * resources.displayMetrics.density).toInt())
+       importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+       addView(
+         GridContainerView(context).apply {
+@@ -805,7 +807,7 @@ class TableContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
+         val linksAsMarkdown = dynamicProps.copiesLinksAsMarkdown
+         val plainText =
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+index 02b47cc..67b4ef5 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/spans/OrderedListSpan.kt
+@@ -41,11 +41,15 @@ class OrderedListSpan(
+     parentMarkerWidth = parentMarkerWidth,
+   ) {
+   companion object {
++    /** Part of the font size. With it a second digit fits between the column and the text. */
++    private const val SECOND_DIGIT_ROOM = 0.12f
++
+     private val sharedMarkerPaint = TextPaint().apply { isAntiAlias = true }
+ 
+     /**
+-     * How far the `99.` column every ordered list reserves must grow to fit each of [numbers].
+-     * Whole pixels, so the Int leading margins and the float marker positions agree at every depth.
++     * How far the column every ordered list reserves for numbers up to 99 must grow to fit each of
++     * [numbers]. Whole pixels, so the Int leading margins and the float marker positions agree at
++     * every depth.
+      */
+     fun measureExtraWidth(
+       listStyle: ListStyle,
+@@ -82,7 +86,13 @@ class OrderedListSpan(
+   }
+ 
+   private val markerTypeface = markerTypeface(listStyle, context)
+-  private val defaultMarkerWidth = listStyle.effectiveMarkerWidth(markerPaint(listStyle, markerTypeface).measureText("99."))
++
++  // One digit wide, so a short list starts where the prose around it does. A list that streams past
++  // nine must not move, so its second digit takes some of the gap instead.
++  private val defaultMarkerWidth =
++    markerPaint(listStyle, markerTypeface).run {
++      listStyle.effectiveMarkerWidth(measureText("9.") + textSize * SECOND_DIGIT_ROOM)
++    }
+ 
+   override fun getMarkerWidth(): Float = defaultMarkerWidth + markerExtraWidth
+ 
+@@ -104,10 +114,8 @@ class OrderedListSpan(
+   ) {
+     val markerPaint = markerPaint(listStyle, markerTypeface)
+     val text = if (dir < 0) ".$itemNumber" else "$itemNumber."
+-    val textWidth = markerPaint.measureText(text)
+-
+-    val markerRightEdge = x + (depth * marginLeft + ancestorMarkerOffset + getMarkerWidth()) * dir
+-    val markerX = if (dir > 0) markerRightEdge - textWidth else markerRightEdge
++    val columnStart = x + (depth * marginLeft + ancestorMarkerOffset) * dir
++    val markerX = if (dir > 0) columnStart else columnStart - markerPaint.measureText(text)
+ 
+     canvas.drawText(text, markerX, baseline.toFloat(), markerPaint)
+   }
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt b/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
+index 8526f26..47720c6 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/views/ContextMenuPopup.kt
+@@ -20,6 +20,8 @@ import android.widget.ImageView
+ import android.widget.LinearLayout
+ import android.widget.PopupWindow
+ import android.widget.TextView
++import androidx.core.graphics.ColorUtils
++import com.swmansion.enriched.markdown.styles.StyleConfig
+ import kotlin.math.roundToInt
+ 
+ object ContextMenuPopup {
+@@ -49,12 +51,33 @@ object ContextMenuPopup {
+     val onClick: () -> Unit,
+   )
+ 
++  /** The block's own colors and font, so the menu belongs to the theme the text is drawn in. */
++  class Appearance(
++    styleConfig: StyleConfig,
++  ) {
++    val foreground: Int = opaque(styleConfig.codeBlockStyle.color)
++    val background: Int = opaqueOver(styleConfig.codeBlockStyle.backgroundColor, foreground)
++    val typeface: Typeface? = styleConfig.tableTypeface
++
++    private fun opaque(color: Int): Int = color or (0xFF shl 24)
++
++    // A translucent block tint needs a solid base, light under dark text and dark under light text.
++    private fun opaqueOver(
++      color: Int,
++      text: Int,
++    ): Int {
++      val base = if (ColorUtils.calculateLuminance(text) < 0.5) Color.WHITE else Color.BLACK
++      return ColorUtils.compositeColors(color, base)
++    }
++  }
++
+   private var density = 1f
+   private val Float.dp get() = (this * density).roundToInt()
+ 
+   fun show(
+     anchor: View,
+     parent: View,
++    appearance: Appearance,
+     block: Builder.() -> Unit,
+   ) {
+     activePopup?.dismiss()
+@@ -68,18 +91,16 @@ object ContextMenuPopup {
+       LinearLayout(context).apply {
+         orientation = LinearLayout.VERTICAL
+         elevation = 12f.dp.toFloat()
+-        setPadding(4f.dp, 12f.dp, 4f.dp, 12f.dp)
++        setPadding(0, 6f.dp, 0, 6f.dp)
++        clipToOutline = true
+         background =
+           GradientDrawable().apply {
+-            setColor(Color.WHITE)
+-            cornerRadius = 14f.dp.toFloat()
++            setColor(appearance.background)
++            cornerRadius = 20f.dp.toFloat()
+           }
+       }
+ 
+-    builder.items.forEachIndexed { index, item ->
+-      if (index > 0) container.addView(createDivider(context))
+-      container.addView(createMenuItemView(context, item))
+-    }
++    builder.items.forEach { item -> container.addView(createMenuItemView(context, item, appearance)) }
+ 
+     val popup =
+       PopupWindow(
+@@ -143,6 +164,7 @@ object ContextMenuPopup {
+   private fun createMenuItemView(
+     context: Context,
+     item: MenuItem,
++    appearance: Appearance,
+   ) = LinearLayout(context).apply {
+     orientation = LinearLayout.HORIZONTAL
+     gravity = Gravity.CENTER_VERTICAL
+@@ -157,8 +179,7 @@ object ContextMenuPopup {
+ 
+     addView(
+       ImageView(context).apply {
+-        setImageDrawable(createIconDrawable(item.icon))
+-        setColorFilter(Color.parseColor("#333333"))
++        setImageDrawable(createIconDrawable(item.icon, appearance.foreground))
+       },
+       LinearLayout.LayoutParams(20f.dp, 20f.dp),
+     )
+@@ -167,8 +188,8 @@ object ContextMenuPopup {
+       TextView(context).apply {
+         text = item.label
+         textSize = 16f
+-        setTextColor(Color.parseColor("#1C1C1E"))
+-        typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
++        setTextColor(appearance.foreground)
++        typeface = appearance.typeface
+       },
+       LinearLayout
+         .LayoutParams(
+@@ -183,34 +204,23 @@ object ContextMenuPopup {
+     }
+   }
+ 
+-  private fun createDivider(context: Context) =
+-    View(context).apply {
+-      setBackgroundColor(Color.parseColor("#E5E5EA"))
+-      layoutParams =
+-        LinearLayout
+-          .LayoutParams(
+-            ViewGroup.LayoutParams.MATCH_PARENT,
+-            1f.dp.coerceAtLeast(1),
+-          ).apply {
+-            setMargins(16f.dp, 0, 16f.dp, 0)
+-          }
+-    }
+-
+-  private fun createIconDrawable(icon: Icon): Drawable =
++  private fun createIconDrawable(
++    icon: Icon,
++    tint: Int,
++  ): Drawable =
+     object : Drawable() {
+       private val paint =
+         Paint(Paint.ANTI_ALIAS_FLAG).apply {
+           style = Paint.Style.STROKE
+-          strokeWidth = 1.5f * density
++          strokeWidth = 1.67f * density
+           strokeJoin = Paint.Join.ROUND
+           strokeCap = Paint.Cap.ROUND
+-          color = Color.parseColor("#333333")
++          color = tint
+         }
+ 
+       private val copyGlyph = CopyGlyph()
+ 
+-      // COPY mirrors SF Symbol doc.on.doc, DOCUMENT mirrors doc.text; the copy
+-      // glyph is shared with the header button in CodeBlockContainerView.
++      // The copy glyph is shared with the header button in CodeBlockContainerView.
+       override fun draw(canvas: Canvas) {
+         val u = bounds.width() / 24f
+         if (icon == Icon.COPY) {
+diff --git a/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt b/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
+index b1a4df0..878080e 100644
+--- a/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
++++ b/android/src/main/java/com/swmansion/enriched/markdown/views/CopyGlyph.kt
+@@ -3,41 +3,19 @@ package com.swmansion.enriched.markdown.views
+ import android.graphics.Canvas
+ import android.graphics.Paint
+ import android.graphics.Path
+-import android.graphics.PorterDuff
+-import android.graphics.PorterDuffXfermode
++import android.graphics.RectF
+ 
+ /**
+- * Draws the copy glyph so Android matches the SF Symbol doc.on.doc rendered on
+- * iOS: two portrait document pages with a folded (dog-eared) top-right corner,
+- * a front page in the lower-left laid over a back page in the upper-right.
++ * Two overlapping rounded squares on a 24-unit grid. The one behind is drawn only where it shows,
++ * so the glyph reads the same on any background.
+  *
+- * The back page is punched out where the front page (plus a hairline of
+- * clearance) covers it, so the front reads as sitting on top exactly as the SF
+- * Symbol does, instead of both outlines crossing. The clear is done inside an
+- * offscreen layer so the punched region reveals whatever background the drawable
+- * sits on, without the glyph needing to know that color.
+- *
+- * One instance is held per drawable rather than shared: the paths and clear
+- * paint are reused across draws to keep draw() allocation-free, and two drawables
+- * of different sizes must not share those buffers. All coordinates use a 24-unit
+- * grid scaled to the drawable width, matching the grid the iOS symbol is authored
+- * on.
++ * One instance is held per drawable: the path and rects are reused across draws, and drawables of
++ * different sizes must not share them.
+  */
+ internal class CopyGlyph {
+   private val back = Path()
+-  private val front = Path()
+-  private val backFold = Path()
+-  private val frontFold = Path()
+-
+-  // Color and colorFilter are irrelevant under PorterDuff.CLEAR; only the
+-  // widened stroke (set per draw) matters, so this is configured once.
+-  private val clearPaint =
+-    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+-      style = Paint.Style.FILL_AND_STROKE
+-      strokeJoin = Paint.Join.ROUND
+-      strokeCap = Paint.Cap.ROUND
+-      xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
+-    }
++  private val front = RectF()
++  private val corner = RectF()
+ 
+   fun draw(
+     canvas: Canvas,
+@@ -45,57 +23,20 @@ internal class CopyGlyph {
+     stroke: Paint,
+   ) {
+     val u = width / 24f
+-    val fold = 4f * u
+-    val corner = 2f * u
+-
+-    buildPage(back, 9 * u, 1 * u, 20 * u, 17 * u, fold, corner)
+-    buildPage(front, 3 * u, 7 * u, 14 * u, 23 * u, fold, corner)
+-    buildFold(backFold, 20 * u, 1 * u, fold)
+-    buildFold(frontFold, 14 * u, 7 * u, fold)
+-    clearPaint.strokeWidth = stroke.strokeWidth * 3f
+-
+-    val saved = canvas.saveLayer(0f, 0f, width, width, null)
++    val radius = 2 * u
++    front.set(8 * u, 8 * u, 22 * u, 22 * u)
++    canvas.drawRoundRect(front, radius, radius, stroke)
++
++    back.rewind()
++    back.moveTo(4 * u, 16 * u)
++    corner.set(2 * u, 12 * u, 6 * u, 16 * u)
++    back.arcTo(corner, 90f, 90f)
++    back.lineTo(2 * u, 4 * u)
++    corner.set(2 * u, 2 * u, 6 * u, 6 * u)
++    back.arcTo(corner, 180f, 90f)
++    back.lineTo(14 * u, 2 * u)
++    corner.set(12 * u, 2 * u, 16 * u, 6 * u)
++    back.arcTo(corner, 270f, 90f)
+     canvas.drawPath(back, stroke)
+-    canvas.drawPath(backFold, stroke)
+-    canvas.drawPath(front, clearPaint)
+-    canvas.drawPath(front, stroke)
+-    canvas.drawPath(frontFold, stroke)
+-    canvas.restoreToCount(saved)
+-  }
+-
+-  // A page outline whose top-right corner is cut back by fold, with the other
+-  // three corners rounded by corner.
+-  private fun buildPage(
+-    path: Path,
+-    l: Float,
+-    t: Float,
+-    r: Float,
+-    b: Float,
+-    fold: Float,
+-    corner: Float,
+-  ) {
+-    path.rewind()
+-    path.moveTo(l, t + corner)
+-    path.quadTo(l, t, l + corner, t)
+-    path.lineTo(r - fold, t)
+-    path.lineTo(r, t + fold)
+-    path.lineTo(r, b - corner)
+-    path.quadTo(r, b, r - corner, b)
+-    path.lineTo(l + corner, b)
+-    path.quadTo(l, b, l, b - corner)
+-    path.close()
+-  }
+-
+-  // The two inner edges of the folded-over corner, at the page's top-right.
+-  private fun buildFold(
+-    path: Path,
+-    r: Float,
+-    t: Float,
+-    fold: Float,
+-  ) {
+-    path.rewind()
+-    path.moveTo(r - fold, t)
+-    path.lineTo(r - fold, t + fold)
+-    path.lineTo(r, t + fold)
+   }
+ }
+diff --git a/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt b/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
+index 98ccf97..dee7f35 100644
+--- a/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
++++ b/android/src/math/java/com/swmansion/enriched/markdown/segments/MathContainerView.kt
+@@ -24,7 +24,7 @@ import kotlin.math.ceil
+ 
+ class MathContainerView(
+   context: Context,
+-  styleConfig: StyleConfig,
++  private val styleConfig: StyleConfig,
+ ) : FrameLayout(context),
+   BlockSegmentView {
+   private val mathStyle: MathStyle = styleConfig.mathStyle
+@@ -113,7 +113,7 @@ class MathContainerView(
+   private fun showContextMenu(anchor: View): Boolean {
+     if (!dynamicProps.enableBlockContextMenu) return false
+     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) {
+         clipboard.setPrimaryClip(ClipData.newPlainText("Math", cachedLatex))
+       }
+diff --git a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
+index 975df13..c3801b9 100644
+--- a/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
++++ b/android/src/video/java/com/swmansion/enriched/markdown/segments/VideoContainerView.kt
+@@ -81,7 +81,7 @@ class VideoContainerView(
+   private fun showContextMenu(anchor: android.view.View): Boolean {
+     val url = currentUrl ?: return false
+     if (!dynamicProps.enableBlockContextMenu || url.isEmpty()) return false
+-    ContextMenuPopup.show(anchor, this) {
++    ContextMenuPopup.show(anchor, this, ContextMenuPopup.Appearance(styleConfig)) {
+       item(ContextMenuPopup.Icon.COPY, dynamicProps.copyLabel) { copyToClipboard(url) }
+       item(ContextMenuPopup.Icon.DOCUMENT, dynamicProps.copyAsMarkdownLabel) { copyToClipboard(videoMarkdown(url)) }
+     }
+diff --git a/t3-fork.json b/t3-fork.json
+index 4f28ca6..eb7c874 100644
+--- a/t3-fork.json
++++ b/t3-fork.json
+@@ -2,5 +2,6 @@
+   "repository": "https://github.com/pingdotgg/enriched-markdown",
+   "commit": "cc403e259d7b68e8135d408f177ddb2be1510387",
+   "upstreamCommit": "44f1d1342ab2d5eb86c8311557e7a816f25b24cc",
+-  "version": "1.2.0-t3.21"
++  "version": "1.2.0-t3.21",
++  "localPatch": "react-native-enriched-markdown-km1.patch"
+ }

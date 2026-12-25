@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1024" height="1024" viewBox="0 0 1024 1024" role="img" aria-labelledby="kmc-cloud-n-title kmc-cloud-n-desc">
+  <title id="kmc-cloud-n-title">KM Code · Cloud · Nightly</title>
+  <desc id="kmc-cloud-n-desc">White outlined chat cloud with two eyes under a starry indigo sky above layers of blue and pink clouds.</desc>
+  <defs>
+    <clipPath id="kmc-cloud-n-frame">
+      <path d="M360 32H664C768 32 841 51 907 117S992 256 992 360V664C992 768 973 841 907 907S768 992 664 992H360C256 992 183 973 117 907S32 768 32 664V360C32 256 51 183 117 117S256 32 360 32Z"/>
+    </clipPath>
+    <linearGradient id="kmc-cloud-n-midnight" gradientUnits="userSpaceOnUse" x1="560" y1="32" x2="480" y2="978">
+      <stop offset="0" stop-color="#2d069f"/>
+      <stop offset="0.1429" stop-color="#2f0cad"/>
+      <stop offset="0.2857" stop-color="#2c0fb5"/>
+      <stop offset="0.4286" stop-color="#2816bc"/>
+      <stop offset="0.5714" stop-color="#2a1dc7"/>
+      <stop offset="0.7143" stop-color="#4728d9"/>
+      <stop offset="0.8571" stop-color="#7f2ce4"/>
+      <stop offset="1" stop-color="#c210e9"/>
+    </linearGradient>
+    <radialGradient id="kmc-cloud-n-blue-hour" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(19 754) scale(671 856)">
+      <stop offset="0" stop-color="#0a5dff"/>
+      <stop offset="0.25" stop-color="#0a5dff"/>
+      <stop offset="0.5" stop-color="#0a5dff" stop-opacity="0.309"/>
+      <stop offset="0.75" stop-color="#0a5dff" stop-opacity="0.124"/>
+      <stop offset="1" stop-color="#0a5dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-indigo" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(163 120) scale(791 611)">
+      <stop offset="0" stop-color="#00287b" stop-opacity="0.82"/>
+      <stop offset="0.25" stop-color="#00287b" stop-opacity="0.477"/>
+      <stop offset="0.5" stop-color="#00287b" stop-opacity="0.15"/>
+      <stop offset="0.75" stop-color="#00287b" stop-opacity="0.029"/>
+      <stop offset="1" stop-color="#00287b" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-afterglow" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(1018 815) scale(633 634)">
+      <stop offset="0" stop-color="#ff09f9" stop-opacity="0.798"/>
+      <stop offset="0.25" stop-color="#ff09f9" stop-opacity="0.506"/>
+      <stop offset="0.5" stop-color="#ff09f9" stop-opacity="0.242"/>
+      <stop offset="0.75" stop-color="#ff09f9" stop-opacity="0.072"/>
+      <stop offset="1" stop-color="#ff09f9" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-sapphire" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(52 356) scale(492 421)">
+      <stop offset="0" stop-color="#004ee3" stop-opacity="0.794"/>
+      <stop offset="0.3333" stop-color="#004ee3" stop-opacity="0.287"/>
+      <stop offset="0.6667" stop-color="#004ee3" stop-opacity="0"/>
+      <stop offset="1" stop-color="#004ee3" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="kmc-cloud-n-rim" gradientUnits="userSpaceOnUse" x1="400" y1="32" x2="680" y2="870">
+      <stop offset="0" stop-color="#794cff" stop-opacity="0.66"/>
+      <stop offset="0.45" stop-color="#678fff" stop-opacity="0.17"/>
+      <stop offset="0.83" stop-color="#b698ff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#ddcaff" stop-opacity="0"/>
+    </linearGradient>
+    <filter id="kmc-cloud-n-edge-softness" x="0" y="0" width="1024" height="1024" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <radialGradient id="kmc-cloud-n-glint" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(296 205) scale(34 34)">
+      <stop offset="0" stop-color="#b5bcff" stop-opacity="0.6"/>
+      <stop offset="0.3" stop-color="#afb9ff" stop-opacity="0.35"/>
+      <stop offset="0.48" stop-color="#9ba5ff" stop-opacity="0.14"/>
+      <stop offset="0.75" stop-color="#8290ff" stop-opacity="0.028"/>
+      <stop offset="1" stop-color="#788dff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-twinkle" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(0 0) scale(12 12)">
+      <stop offset="0" stop-color="#dcdcff" stop-opacity="0.24"/>
+      <stop offset="0.39" stop-color="#c3c7ff" stop-opacity="0.11"/>
+      <stop offset="1" stop-color="#a5b0ff" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="kmc-cloud-n-light" x="0" y="564" width="1024" height="510" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="5" result="soft"/>
+      <feOffset in="soft" dy="2.5" result="low"/>
+      <feFlood flood-color="#fffaff" flood-opacity=".14" result="cream"/>
+      <feComposite in="cream" in2="low" operator="out" result="rim"/>
+      <feComposite in="rim" in2="SourceGraphic" operator="atop"/>
+    </filter>
+    <linearGradient id="kmc-cloud-n-mist" gradientUnits="userSpaceOnUse" x1="32" y1="766" x2="609" y2="738">
+      <stop offset="0" stop-color="#03c2fb"/>
+      <stop offset="0.2" stop-color="#118efb"/>
+      <stop offset="0.4" stop-color="#4874fa"/>
+      <stop offset="0.6" stop-color="#7165fa"/>
+      <stop offset="0.8" stop-color="#995dfa"/>
+      <stop offset="1" stop-color="#c846fb"/>
+    </linearGradient>
+    <radialGradient id="kmc-cloud-n-mist-light" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(363 571) scale(537 284)">
+      <stop offset="0" stop-color="#fff7fb" stop-opacity="0.562"/>
+      <stop offset="0.3333" stop-color="#fff7fb" stop-opacity="0.479"/>
+      <stop offset="0.6667" stop-color="#fff7fb" stop-opacity="0.188"/>
+      <stop offset="1" stop-color="#fff7fb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-mist-depth" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(503 965) scale(492 202)">
+      <stop offset="0" stop-color="#2200f9" stop-opacity="0.374"/>
+      <stop offset="0.3333" stop-color="#2200f9" stop-opacity="0.22"/>
+      <stop offset="0.6667" stop-color="#2200f9" stop-opacity="0"/>
+      <stop offset="1" stop-color="#2200f9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="kmc-cloud-n-tide" gradientUnits="userSpaceOnUse" x1="73" y1="745" x2="298" y2="1032">
+      <stop offset="0" stop-color="#51f3fc"/>
+      <stop offset="0.2" stop-color="#61d9fb"/>
+      <stop offset="0.4" stop-color="#5ec0fb"/>
+      <stop offset="0.6" stop-color="#469efa"/>
+      <stop offset="0.8" stop-color="#327ffa"/>
+      <stop offset="1" stop-color="#2557f9"/>
+    </linearGradient>
+    <radialGradient id="kmc-cloud-n-blue" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(100 990) scale(264 214)">
+      <stop offset="0" stop-color="#0086fb" stop-opacity="0.657"/>
+      <stop offset="0.3333" stop-color="#0086fb" stop-opacity="0.406"/>
+      <stop offset="0.6667" stop-color="#0086fb" stop-opacity="0.288"/>
+      <stop offset="1" stop-color="#0086fb" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-lilac" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(565 888) scale(431 309)">
+      <stop offset="0" stop-color="#ff65fd" stop-opacity="0.628"/>
+      <stop offset="0.3333" stop-color="#ff65fd" stop-opacity="0.367"/>
+      <stop offset="0.6667" stop-color="#ff65fd" stop-opacity="0.181"/>
+      <stop offset="1" stop-color="#ff65fd" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="kmc-cloud-n-dusk" gradientUnits="userSpaceOnUse" x1="538" y1="965" x2="961" y2="767">
+      <stop offset="0" stop-color="#a361fc"/>
+      <stop offset="0.2" stop-color="#bb4cfc"/>
+      <stop offset="0.4" stop-color="#d233fb"/>
+      <stop offset="0.6" stop-color="#f115f9"/>
+      <stop offset="0.8" stop-color="#ff00ee"/>
+      <stop offset="1" stop-color="#fd16da"/>
+    </linearGradient>
+    <radialGradient id="kmc-cloud-n-bloom" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(789 730) scale(338 268)">
+      <stop offset="0" stop-color="#f886ff" stop-opacity="0.923"/>
+      <stop offset="0.3333" stop-color="#f886ff" stop-opacity="0.398"/>
+      <stop offset="0.6667" stop-color="#f886ff" stop-opacity="0.122"/>
+      <stop offset="1" stop-color="#f886ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="kmc-cloud-n-twilight" gradientUnits="userSpaceOnUse" cx="0" cy="0" r="1" gradientTransform="translate(725 1047) scale(465 185)">
+      <stop offset="0" stop-color="#9600f5" stop-opacity="0.65"/>
+      <stop offset="0.3333" stop-color="#9600f5" stop-opacity="0.395"/>
+      <stop offset="0.6667" stop-color="#9600f5" stop-opacity="0.098"/>
+      <stop offset="1" stop-color="#9600f5" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="kmc-cloud-n-porcelain" gradientUnits="userSpaceOnUse" x1="420" y1="314" x2="420" y2="710">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#fcfbff"/>
+    </linearGradient>
+    <filter id="kmc-cloud-n-relief" x="40" y="150" width="944" height="720" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="12" result="blur"/>
+      <feOffset in="blur" dy="7" result="cast"/>
+      <feFlood flood-color="#110564" flood-opacity="0.29" result="ink"/>
+      <feComposite in="ink" in2="cast" operator="in" result="shadow"/>
+      <feOffset in="SourceAlpha" dy="-2" result="raised"/>
+      <feGaussianBlur in="raised" stdDeviation="3" result="soft"/>
+      <feFlood flood-color="#989df6" flood-opacity="0.17" result="tint"/>
+      <feComposite in="tint" in2="soft" operator="out" result="edge"/>
+      <feComposite in="edge" in2="SourceGraphic" operator="atop" result="glaze"/>
+      <feComposite in="glaze" in2="shadow" operator="over"/>
+    </filter>
+  </defs>
+  <g id="kmc-cloud-n-tile" clip-path="url(#kmc-cloud-n-frame)">
+    <g id="kmc-cloud-n-sky">
+      <rect width="1024" height="1024" fill="url(#kmc-cloud-n-midnight)"/>
+      <rect width="1024" height="1024" fill="url(#kmc-cloud-n-blue-hour)"/>
+      <rect width="1024" height="1024" fill="url(#kmc-cloud-n-indigo)"/>
+      <rect width="1024" height="1024" fill="url(#kmc-cloud-n-afterglow)"/>
+      <rect width="1024" height="1024" fill="url(#kmc-cloud-n-sapphire)"/>
+    </g>
+    <path d="M360 32H664C768 32 841 51 907 117S992 256 992 360V664C992 768 973 841 907 907S768 992 664 992H360C256 992 183 973 117 907S32 768 32 664V360C32 256 51 183 117 117S256 32 360 32Z" fill="none" stroke="url(#kmc-cloud-n-rim)" stroke-width="7" filter="url(#kmc-cloud-n-edge-softness)"/>
+    <g id="kmc-cloud-n-stars" fill="#fff">
+      <circle transform="translate(414 141)" r="12" fill="url(#kmc-cloud-n-twinkle)"/>
+      <circle transform="translate(840 209)" r="12" fill="url(#kmc-cloud-n-twinkle)"/>
+      <circle cx="296" cy="205" r="34" fill="url(#kmc-cloud-n-glint)"/>
+      <path d="M296 170C298.6 197.6 303.4 202.4 331 205C303.4 207.6 298.6 212.4 296 240C293.4 212.4 288.6 207.6 261 205C288.6 202.4 293.4 197.6 296 170Z"/>
+      <circle cx="414" cy="141" r="3.6" opacity=".95"/>
+      <circle cx="840" cy="209" r="3.6" opacity=".98"/>
+    </g>
+    <g id="kmc-cloud-n-clouds">
+      <g id="kmc-cloud-n-haze" filter="url(#kmc-cloud-n-light)">
+        <g fill="url(#kmc-cloud-n-mist)">
+          <path id="kmc-cloud-n-haze-shape" d="M16 616C120 614 195 688 198 810C277 779 360 771 423 838C496 813 577 846 622 904L698 1008H16Z"/>
+        </g>
+        <use xlink:href="#kmc-cloud-n-haze-shape" fill="url(#kmc-cloud-n-mist-light)"/>
+        <use xlink:href="#kmc-cloud-n-haze-shape" fill="url(#kmc-cloud-n-mist-depth)"/>
+      </g>
+      <g id="kmc-cloud-n-cyan-cloud" filter="url(#kmc-cloud-n-light)">
+        <g fill="url(#kmc-cloud-n-tide)">
+          <path id="kmc-cloud-n-cyan-cloud-shape" d="M16 799C119 737 245 768 305 873C385 856 464 886 511 946L557 1008H16Z"/>
+        </g>
+        <use xlink:href="#kmc-cloud-n-cyan-cloud-shape" fill="url(#kmc-cloud-n-blue)"/>
+        <use xlink:href="#kmc-cloud-n-cyan-cloud-shape" fill="url(#kmc-cloud-n-lilac)"/>
+      </g>
+      <g id="kmc-cloud-n-pink-cloud" filter="url(#kmc-cloud-n-light)">
+        <g fill="url(#kmc-cloud-n-dusk)">
+          <path id="kmc-cloud-n-pink-cloud-shape" d="M456 1008C490 941 554 901 632 904C665 835 742 792 826 806C866 739 923 713 1008 720V1008Z"/>
+        </g>
+        <use xlink:href="#kmc-cloud-n-pink-cloud-shape" fill="url(#kmc-cloud-n-bloom)"/>
+        <use xlink:href="#kmc-cloud-n-pink-cloud-shape" fill="url(#kmc-cloud-n-twilight)"/>
+      </g>
+    </g>
+  </g>
+  <g id="kmc-cloud-n-mark" fill="url(#kmc-cloud-n-porcelain)" filter="url(#kmc-cloud-n-relief)">
+    <path id="kmc-cloud-n-bubble" fill="none" stroke="url(#kmc-cloud-n-porcelain)" stroke-width="29" stroke-linejoin="round" d="M322 410C352 307 430 238 530 238C620 238 688 296 709 390C780 390 841 453 841 541C841 671 715 747 531 747C435 747 394 725 354 725C311 725 286 759 239 759Q230 759 237 749C253 727 264 704 266 681C211 655 178 609 178 553C178 474 241 410 322 410Z"/>
+    <rect id="kmc-cloud-n-eye-l" x="526" y="440" width="58" height="112" rx="29"/>
+    <rect id="kmc-cloud-n-eye-r" x="646" y="440" width="58" height="112" rx="29"/>
+  </g>
+</svg>

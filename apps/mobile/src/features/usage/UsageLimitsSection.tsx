@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { environmentIdsKey, resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import * as Dialog from "../../components/ui/Dialog";
@@ -24,10 +25,12 @@ import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/share
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import * as Atom from "effect/reactivity/Atom";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
+import { PressScale } from "../../components/ui/PressScale";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { type MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
@@ -85,9 +88,9 @@ function WindowRow(props: {
       <View
         className={
           remaining <= 10
-            ? "h-full rounded-full bg-red-500"
+            ? "h-full rounded-full bg-danger-foreground"
             : remaining <= 30
-              ? "h-full rounded-full bg-amber-500"
+              ? "h-full rounded-full bg-warning-foreground"
               : "h-full rounded-full bg-foreground"
         }
         style={[
@@ -169,8 +172,9 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
     );
   }
   return (
-    <Pressable
-      className="shrink active:opacity-60"
+    <PressScale
+      className="shrink"
+      contentClassName="shrink"
       accessibilityRole="button"
       accessibilityLabel={revealed ? gt`Hide account label` : gt`Reveal account label`}
       onPress={() => setRevealed((current) => !current)}
@@ -178,7 +182,7 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
       <Text className="text-xs text-foreground-tertiary" numberOfLines={1}>
         · {revealed ? value : "••••••@••••••"}
       </Text>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -204,11 +208,8 @@ export function AccountLimits(props: {
   const externalUsage = limits.externalUsage;
   const padding = dense ? "px-4 py-3" : "p-4";
   return (
-    <View
-      className={
-        props.first ? `gap-3 ${padding}` : `gap-3 border-t border-border-subtle ${padding}`
-      }
-    >
+    <View className={`gap-3 ${padding}`}>
+      {props.first ? null : <RowSeparator />}
       <View className="flex-row items-center gap-2">
         <ProviderIcon provider={props.driver} size={16} />
         <View className="min-w-0 flex-1 flex-row items-baseline gap-2">
@@ -234,15 +235,15 @@ export function AccountLimits(props: {
         </View>
       )}
       {externalUsage ? (
-        <Pressable
+        <RowPressable
           accessibilityRole="link"
-          className="min-h-11 justify-center"
+          className="min-h-12 justify-center"
           onPress={() => void tryOpenExternalUrl(externalUsage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
-        </Pressable>
+        </RowPressable>
       ) : null}
       {props.footer}
     </View>
@@ -301,7 +302,7 @@ export function ResetCredits(props: {
         <View key={choice.key} className="flex-row flex-wrap items-center gap-x-3 gap-y-1">
           <Text className="text-xs tabular-nums text-foreground-tertiary">{choice.summary}</Text>
           {choice.availableCount > 0 ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityState={{ disabled: busy || !canManageProviders }}
               disabled={busy || !canManageProviders}
@@ -309,7 +310,7 @@ export function ResetCredits(props: {
               className={
                 dense
                   ? "rounded-full bg-subtle-strong px-2.5 py-1 disabled:opacity-[0.45]"
-                  : "min-h-[44px] justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]"
+                  : "min-h-12 justify-center rounded-full bg-subtle-strong px-3 py-1.5 disabled:opacity-[0.45]"
               }
             >
               <Text
@@ -321,7 +322,7 @@ export function ResetCredits(props: {
               >
                 {busy ? gt({ context: "reset credit is being used" })`Using…` : choice.actionLabel}
               </Text>
-            </Pressable>
+            </PressScale>
           ) : null}
         </View>
       ))}

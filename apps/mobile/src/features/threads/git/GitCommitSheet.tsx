@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../../components/ui/ListRowLayout";
 import { useAtomSet, useAtomValue } from "@effect/atom-react";
 import * as Atom from "effect/reactivity/Atom";
 import { FitSheet } from "../../../components/ui/FitSheet";
@@ -10,6 +11,7 @@ import { ActivityIndicator, Pressable, View } from "react-native";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
+import { RaisedSurface } from "../../../components/ui/RaisedSurface";
 import { AppText as Text, AppTextInput as TextInput } from "../../../components/ui/AppText";
 import { cn } from "../../../lib/cn";
 import { useEnvironmentQuery } from "../../../state/query";
@@ -208,7 +210,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
       automaticallyAdjustKeyboardInsets
-      contentContainerClassName="px-5 pt-4 gap-5"
+      contentContainerClassName="px-4 pt-4 gap-5"
     >
       {isDefaultRef ? (
         <Text className="text-sm text-warning-foreground">
@@ -224,18 +226,15 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           accessibilityLabel={gt`Commit message`}
           value={dialogCommitMessage}
           onChangeText={setDialogCommitMessage}
-          placeholder={gt`Describe your changes…`}
+          placeholder={gt`Leave empty to generate a message automatically.`}
           textAlignVertical="top"
-          className="min-h-24 rounded-xl bg-subtle px-4 py-3 text-base"
+          className="min-h-24"
         />
-        <Text className="text-xs text-foreground-muted">
-          <T>Leave empty to generate a message automatically.</T>
-        </Text>
       </View>
       <View>
         <View className="flex-row items-center justify-between gap-2 pb-2">
           <View className="flex-1 gap-1">
-            <Text className="text-base font-t3-bold text-foreground">
+            <Text className="text-base font-t3-medium text-foreground">
               <T>Changed files</T>
             </Text>
             {hasCurrentFiles ? (
@@ -255,7 +254,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
                   ? gt`Deselect all`
                   : gt({ context: "selects every changed file to commit" })`Select all`
               }
-              tone="text"
+              tone="quiet"
               onPress={() =>
                 setExcludedFiles(
                   allSelected
@@ -290,70 +289,78 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <T>No changed files to commit.</T>
           </Text>
         ) : (
-          allFiles.map((file) => {
-            const included = !excludedFiles.has(file.path);
-            const slash = file.path.lastIndexOf("/");
-            const name = file.path.slice(slash + 1);
-            const directory = slash >= 0 ? file.path.slice(0, slash) : null;
-            return (
-              <Pressable
-                key={file.path}
-                className="min-h-16 flex-row items-center gap-3 border-t border-border-subtle py-3"
-                accessibilityRole="checkbox"
-                accessibilityLabel={file.path}
-                accessibilityState={{ checked: included }}
-                onPress={() =>
-                  setExcludedFiles((current) => {
-                    const next = new Set(current);
-                    if (next.has(file.path)) next.delete(file.path);
-                    else next.add(file.path);
-                    return next;
-                  })
-                }
-              >
-                <View
-                  className={cn(
-                    "size-5 items-center justify-center rounded-full",
-                    included ? "bg-primary" : "border border-input-border",
-                  )}
+          <RaisedSurface className="px-4">
+            {allFiles.map((file, index) => {
+              const included = !excludedFiles.has(file.path);
+              // Git reports a new folder as one entry that ends in a slash.
+              const slash = file.path.replace(/\/$/, "").lastIndexOf("/");
+              const name = file.path.slice(slash + 1);
+              const directory = slash >= 0 ? file.path.slice(0, slash) : null;
+              return (
+                <Pressable
+                  key={file.path}
+                  className="min-h-14 flex-row items-center gap-3 py-2.5"
+                  accessibilityRole="checkbox"
+                  accessibilityLabel={file.path}
+                  accessibilityState={{ checked: included }}
+                  onPress={() =>
+                    setExcludedFiles((current) => {
+                      const next = new Set(current);
+                      if (next.has(file.path)) next.delete(file.path);
+                      else next.add(file.path);
+                      return next;
+                    })
+                  }
                 >
-                  {included ? (
-                    <SymbolView
-                      name="checkmark"
-                      size={13}
-                      tintColorClassName="accent-primary-foreground"
-                    />
-                  ) : null}
-                </View>
-                <View className="flex-1 gap-1">
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    className="text-sm font-t3-medium text-foreground"
+                  {index > 0 ? <RowSeparator /> : null}
+                  <View
+                    className={cn(
+                      "size-5 items-center justify-center rounded-full",
+                      included ? "bg-primary" : "border border-input-border",
+                    )}
                   >
-                    {name}
-                  </Text>
-                  {directory ? (
+                    {included ? (
+                      <SymbolView
+                        name="checkmark"
+                        size={13}
+                        tintColorClassName="accent-primary-foreground"
+                      />
+                    ) : null}
+                  </View>
+                  <View className="flex-1">
                     <Text
                       numberOfLines={1}
                       ellipsizeMode="middle"
-                      className="text-xs text-foreground-muted"
+                      className="text-sm font-t3-medium text-foreground"
                     >
-                      {directory}
+                      {name}
                     </Text>
-                  ) : null}
-                </View>
-                <View className="flex-row gap-2">
-                  <Text className="text-xs text-adaptive-emerald-700-300">
-                    +{formatDiffCount(file.insertions)}
-                  </Text>
-                  <Text className="text-xs text-adaptive-rose-700-300">
-                    −{formatDiffCount(file.deletions)}
-                  </Text>
-                </View>
-              </Pressable>
-            );
-          })
+                    {directory ? (
+                      <Text
+                        numberOfLines={1}
+                        ellipsizeMode="middle"
+                        className="text-xs text-foreground-muted"
+                      >
+                        {directory}
+                      </Text>
+                    ) : null}
+                  </View>
+                  <View className="flex-row gap-2">
+                    {file.insertions > 0 ? (
+                      <Text className="text-xs tabular-nums text-diff-added">
+                        +{formatDiffCount(file.insertions)}
+                      </Text>
+                    ) : null}
+                    {file.deletions > 0 ? (
+                      <Text className="text-xs tabular-nums text-diff-removed">
+                        −{formatDiffCount(file.deletions)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </Pressable>
+              );
+            })}
+          </RaisedSurface>
         )}
       </View>
       <View className="gap-2">
@@ -368,7 +375,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
         <Button
           label={gt`Commit on a new branch`}
           icon="arrow.branch"
-          tone="text"
+          tone="quiet"
           fullWidth
           disabled={!canWriteSourceControl || !canCreateFeatureBranch || noneSelected || busy}
           onPress={() => void runCommitAction(true)}

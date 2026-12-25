@@ -251,7 +251,10 @@ function MachinesDetails(props: {
         </View>
       ))}
       {props.strained.map((entry) => (
-        <View key={entry.environmentId} className="gap-2 border-t border-border pt-2">
+        <View
+          key={entry.environmentId}
+          className="gap-2 border-t-hairline border-border-subtle pt-2"
+        >
           <View className="gap-0.5">
             <AppText textRole="footnote" className="font-t3-medium text-foreground">
               {entry.label}

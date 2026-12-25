@@ -1,5 +1,6 @@
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import {
   applyPullRequestFilterChange,
   parsePullRequestQuery,
@@ -7,7 +8,10 @@ import {
   typedAuthorsConflict,
 } from "@t3tools/client-runtime/pull-request-query";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { MotionStage } from "../../components/ui/Motion";
+import { useListMotion } from "../../components/ui/ListMotion";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
@@ -302,9 +306,26 @@ export function PullRequestsScreen(
       sidebar={sidebar}
     />
   );
+  const listMotion = useListMotion({
+    hasRows: entries.length > 0,
+    searching: tab.searchMode !== "resting",
+  });
   const list = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
-      <LegendList
+    <MotionStage
+      phase={
+        entries.length
+          ? "rows"
+          : result.isPending
+            ? "loading"
+            : result.error || searchFailed
+              ? "error"
+              : "empty"
+      }
+      className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+    >
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
+        fadingEdgeLength={SCROLL_EDGE_FADE}
         ref={listRef}
         data={entries}
         extraData={`${selectedKey}:${busyKey}`}
@@ -463,7 +484,7 @@ export function PullRequestsScreen(
           )
         }
       />
-    </View>
+    </MotionStage>
   );
   return props.renderFrame ? props.renderFrame(filters.headerMenu, list) : list;
 }

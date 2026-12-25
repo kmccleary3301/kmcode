@@ -135,7 +135,7 @@ export function ThreadSubagentGroup(props: {
             </Text>
             <AgentElapsed agent={agent} />
             <Text className="text-xs text-foreground-muted">{presentation.statusLabel}</Text>
-            <SubagentStatusDot tone={presentation.tone} placement="sheet" />
+            <SubagentStatusDot tone={presentation.tone} />
           </WorkLogPressable>
         );
       })}

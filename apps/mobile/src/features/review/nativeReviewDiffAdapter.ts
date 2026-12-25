@@ -9,8 +9,8 @@ import * as Arr from "effect/Array";
 import * as Function from "effect/Function";
 import type { ResolvedMobileCodeSurface } from "../../lib/appearancePreferences";
 import { resolveHighlightLanguage } from "../../lib/highlightLanguage";
-import { type MobileThemeId, type MobileThemeVariables } from "../../lib/mobileTheme";
-import { getMobileTerminalTheme, type TerminalAppearanceScheme } from "../terminal/terminalTheme";
+import type { MobileThemeVariables } from "../../lib/mobileTheme";
+import type { TerminalAppearanceScheme } from "../terminal/terminalTheme";
 import { computeWordAltDiffRanges } from "./reviewWordDiffs";
 import {
   getReviewFilePreviewState,
@@ -122,11 +122,11 @@ export function createNativeReviewDiffStyle(
     uiBoldFontFamily: fonts.uiBold,
     rowHeight: codeSurface.rowHeight,
     contentWidth: NATIVE_REVIEW_DIFF_CONTENT_WIDTH,
-    changeBarWidth: 4,
+    changeBarWidth: 3,
     gutterWidth: codeSurface.gutterWidth,
     codePadding: codeSurface.codePadding,
     textVerticalInset: codeSurface.textVerticalInset,
-    fileHeaderHeight: 56,
+    fileHeaderHeight: 48,
     fileHeaderHorizontalMargin: 8,
     fileHeaderVerticalMargin: 6,
     fileHeaderCornerRadius: 10,
@@ -140,9 +140,9 @@ export function createNativeReviewDiffStyle(
     lineNumberFontWeight: "regular",
     hunkFontSize: 11,
     hunkFontWeight: "medium",
-    fileHeaderFontSize: 11,
+    fileHeaderFontSize: 13,
     fileHeaderFontWeight: "semibold",
-    fileHeaderMetaFontSize: 10,
+    fileHeaderMetaFontSize: 12,
     fileHeaderMetaFontWeight: "semibold",
     fileHeaderSubtextFontSize: 11,
     fileHeaderSubtextFontWeight: "medium",
@@ -229,53 +229,33 @@ function buildReviewCommentsCacheKey(comments: ReadonlyArray<ReviewInlineComment
 
 export function createNativeReviewDiffTheme(
   scheme: TerminalAppearanceScheme,
-  themeId: MobileThemeId,
   appTheme: MobileThemeVariables,
+  /** Code that fills a screen takes the screen's color. Code in a card keeps its own. */
+  placement: "screen" | "card",
 ): NativeReviewDiffTheme {
-  const terminalTheme = getMobileTerminalTheme(themeId, scheme);
-  const [, terminalRed] = terminalTheme.palette;
   // Swift and Android disagree on alpha-byte order; flatten to shared opaque #RRGGBB.
   const screen = opaqueNativeHexColor(
     appTheme["--color-screen"],
     scheme === "dark" ? "#000000" : "#ffffff",
   );
-  const background = opaqueNativeHexColor(appTheme["--color-md-code-bg"], screen);
+  const background =
+    placement === "screen" ? screen : opaqueNativeHexColor(appTheme["--color-md-code-bg"], screen);
   const nativeColor = (color: string) => opaqueNativeHexColor(color, background);
-
-  if (scheme === "dark") {
-    return {
-      background,
-      text: nativeColor(appTheme["--color-md-code-text"]),
-      mutedText: nativeColor(appTheme["--color-foreground-muted"]),
-      headerBackground: background,
-      border: nativeColor(appTheme["--color-border"]),
-      hunkBackground: nativeColor(appTheme["--color-subtle-strong"]),
-      hunkText: nativeColor(appTheme["--color-foreground"]),
-      addBackground: "#0d2f28",
-      deleteBackground: "#391415",
-      addBar: "#00cab1",
-      deleteBar: terminalRed ?? "#ff2e3f",
-      addText: "#5ECC71",
-      deleteText: "#FF6762",
-      warningText: nativeColor(appTheme["--color-warning-foreground"]),
-      warningBackground: nativeColor(appTheme["--color-warning"]),
-    };
-  }
 
   return {
     background,
     text: nativeColor(appTheme["--color-md-code-text"]),
     mutedText: nativeColor(appTheme["--color-foreground-muted"]),
     headerBackground: background,
-    border: nativeColor(appTheme["--color-border"]),
-    hunkBackground: nativeColor(appTheme["--color-subtle-strong"]),
+    border: nativeColor(appTheme["--color-border-subtle"]),
+    hunkBackground: nativeColor(appTheme["--color-subtle"]),
     hunkText: nativeColor(appTheme["--color-foreground"]),
-    addBackground: "#e5f8f5",
-    deleteBackground: "#ffe6e7",
-    addBar: "#00cab1",
-    deleteBar: terminalRed ?? "#ff2e3f",
-    addText: "#199F43",
-    deleteText: "#D52C36",
+    addBackground: nativeColor(appTheme["--color-diff-added-surface"]),
+    deleteBackground: nativeColor(appTheme["--color-diff-removed-surface"]),
+    addBar: nativeColor(appTheme["--color-diff-added"]),
+    deleteBar: nativeColor(appTheme["--color-diff-removed"]),
+    addText: nativeColor(appTheme["--color-diff-added"]),
+    deleteText: nativeColor(appTheme["--color-diff-removed"]),
     warningText: nativeColor(appTheme["--color-warning-foreground"]),
     warningBackground: nativeColor(appTheme["--color-warning"]),
   };

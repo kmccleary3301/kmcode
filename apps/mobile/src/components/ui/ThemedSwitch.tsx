@@ -1,3 +1,4 @@
+import * as Haptics from "expo-haptics";
 import { useLayoutEffect, useState } from "react";
 import { Platform, Switch } from "react-native";
 
@@ -8,7 +9,15 @@ export type { ThemedSwitchProps } from "./NativeSwitch.types";
 
 export function ThemedSwitch(props: ThemedSwitchProps) {
   if (Platform.OS === "android") {
-    return <NativeSwitch {...props} />;
+    return (
+      <NativeSwitch
+        {...props}
+        onValueChange={(value) => {
+          if (value !== props.value) void Haptics.selectionAsync().catch(() => undefined);
+          void props.onValueChange?.(value);
+        }}
+      />
+    );
   }
 
   return <IosSwitch {...props} />;
@@ -32,6 +41,7 @@ function IosSwitch(props: ThemedSwitchProps) {
       value={picked?.value ?? props.value}
       onValueChange={(value) => {
         setPicked({ value });
+        if (value !== props.value) void Haptics.selectionAsync().catch(() => undefined);
         void props.onValueChange?.(value);
       }}
       ios_backgroundColorClassName="accent-switch-inactive-track"

@@ -4,7 +4,7 @@ import {
   htmlRenderCiteTop,
 } from "@t3tools/client-runtime/html-render-citation";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation } from "@react-navigation/native";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
   HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT,
@@ -20,17 +20,12 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { T, useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
-import {
-  Dimensions,
-  Platform,
-  Pressable,
-  View,
-  type ColorValue,
-  type ViewInstance,
-} from "react-native";
+import { Dimensions, Platform, View, type ColorValue, type ViewInstance } from "react-native";
 import { WebView, type WebViewMessageEvent } from "react-native-webview";
 
 import { useBarOverlap } from "../../components/ui/useBarInset";
+import { Button } from "../../components/ui/Button";
+import { PressScale } from "../../components/ui/PressScale";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -44,8 +39,44 @@ import { useAppearancePreferences } from "../settings/appearance/AppearancePrefe
 import { webViewDecelerationRate } from "../../lib/webViewDecelerationRate";
 
 const ROW_BOTTOM_MARGIN = 8;
-const ACTION_ROW_HEIGHT = 32;
+const ACTION_ROW_HEIGHT = 48;
 const FULL_SCREEN_GUTTER = 16;
+const MAX_REMEMBERED_APPEARANCES = 128;
+const enhancedAppearanceByAttachment = new Map<string, boolean>();
+
+function rememberedEnhancedAppearance(attachmentId: string) {
+  return enhancedAppearanceByAttachment.get(attachmentId) ?? false;
+}
+
+function rememberEnhancedAppearance(attachmentId: string, enhanced: boolean) {
+  enhancedAppearanceByAttachment.delete(attachmentId);
+  enhancedAppearanceByAttachment.set(attachmentId, enhanced);
+  if (enhancedAppearanceByAttachment.size > MAX_REMEMBERED_APPEARANCES) {
+    const oldestAttachment = enhancedAppearanceByAttachment.keys().next().value;
+    if (oldestAttachment !== undefined) enhancedAppearanceByAttachment.delete(oldestAttachment);
+  }
+}
+
+export function useHtmlRenderAppearance(attachmentId: string, initialEnhanced = false) {
+  const isFocused = useIsFocused();
+  const [enhanced, setEnhancedState] = useState(
+    () => enhancedAppearanceByAttachment.get(attachmentId) ?? initialEnhanced,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the current choice in module storage across screen focus.
+  useEffect(() => {
+    rememberEnhancedAppearance(attachmentId, enhanced);
+  }, [attachmentId, enhanced]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Re-syncs the component with its attachment's stored appearance on focus.
+  useEffect(() => {
+    // oxlint-disable-next-line react/set-state-in-effect -- Focus restores the choice from module storage, outside React state.
+    if (isFocused) setEnhancedState(rememberedEnhancedAppearance(attachmentId));
+  }, [attachmentId, isFocused]);
+  const setEnhanced = (next: boolean) => {
+    rememberEnhancedAppearance(attachmentId, next);
+    setEnhancedState(next);
+  };
+  return { enhanced, setEnhanced };
+}
 
 export function htmlRenderRowHeight(frameHeight: number) {
   return ACTION_ROW_HEIGHT + frameHeight + ROW_BOTTOM_MARGIN;
@@ -66,6 +97,15 @@ export function useHtmlRenderTheme() {
 function postTheme(view: WebView<object> | null, theme: HtmlRenderTheme) {
   view?.injectJavaScript(
     `window.postMessage(${JSON.stringify(htmlRenderThemeMessage(theme))}, "*"); true;`,
+  );
+}
+function postAppearance(view: WebView<object> | null, enhanced: boolean) {
+  view?.injectJavaScript(
+    `window.postMessage(${JSON.stringify({
+      jsonrpc: "2.0",
+      method: "t3/notifications/widget-appearance",
+      params: { enhanced },
+    })}, "*"); true;`,
   );
 }
 
@@ -118,6 +158,8 @@ export function HtmlRenderWebView(props: {
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly nested: boolean;
   readonly onLoad?: () => void;
+  readonly enhanced: boolean;
+  readonly setEnhanced: (enhanced: boolean) => void;
   readonly onLoadError?: () => void;
 }) {
   const gt = useGT();
@@ -143,6 +185,10 @@ export function HtmlRenderWebView(props: {
     shownTheme.current = theme;
     postTheme(webView.current, theme);
   }, [theme]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Pushes the selected appearance into the native WebView after load.
+  useEffect(() => {
+    if (loaded) postAppearance(webView.current, props.enhanced);
+  }, [loaded, props.enhanced]);
   const restart = () => {
     crashes.current += 1;
     if (crashes.current > 1) {
@@ -242,9 +288,10 @@ export function HtmlRenderWebView(props: {
       />
       <FilePreviewModal source={preview} onRequestClose={() => setPreview(null)} />
       {props.onCite && selected ? (
-        <Pressable
+        <PressScale
           accessibilityRole="button"
-          className="absolute right-3 justify-center rounded-lg bg-card px-4 py-2"
+          className="absolute right-3"
+          contentClassName="min-h-10 justify-center rounded-full bg-raised px-4 shadow-lg shadow-adaptive-black-a10-a20"
           style={{
             top: props.nested ? citeTop : barOverlap + 8,
             minHeight: HTML_RENDER_CITE_HEIGHT,
@@ -263,7 +310,7 @@ export function HtmlRenderWebView(props: {
           <Text className="text-foreground">{gt({
             context: "verb, quote selected text",
           })`Cite`}</Text>
-        </Pressable>
+        </PressScale>
       ) : null}
       {loaded ? null : (
         <View pointerEvents="none" className="absolute inset-0 items-center justify-center">
@@ -295,6 +342,7 @@ export function ThreadHtmlRender(props: {
   const gt = useGT();
   const navigation = useNavigation();
   const { attachmentId, title } = props.render;
+  const { enhanced, setEnhanced } = useHtmlRenderAppearance(attachmentId);
   const height = htmlRenderFrameHeight(props.render, props.frameWidth);
   const fileName = htmlRenderFileName(title);
   const resource = {
@@ -333,13 +381,35 @@ export function ThreadHtmlRender(props: {
 
   return (
     <View style={{ marginBottom: ROW_BOTTOM_MARGIN }}>
-      <View style={{ height: ACTION_ROW_HEIGHT }} className="flex-row items-start justify-end">
+      <View
+        style={{ height: ACTION_ROW_HEIGHT }}
+        className="flex-row items-start justify-end gap-2"
+      >
         {uri !== null && !failed ? (
-          <Pressable
+          <PressScale
+            accessibilityRole="switch"
+            accessibilityLabel={gt`Enhanced layout`}
+            accessibilityState={{ checked: enhanced }}
+            hitSlop={8}
+            contentClassName={`h-10 w-10 items-center justify-center rounded-full ${
+              enhanced ? "bg-primary/10" : "bg-subtle"
+            }`}
+            onPress={() => setEnhanced(!enhanced)}
+          >
+            <SymbolView
+              name="textformat.size"
+              size={16}
+              tintColor={props.iconColor}
+              type="monochrome"
+            />
+          </PressScale>
+        ) : null}
+        {uri !== null && !failed ? (
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={gt`Open ${{ title }}`}
             hitSlop={8}
-            className="h-7 w-7 items-center justify-center rounded-full border border-border/60 bg-card/80"
+            contentClassName="h-10 w-10 items-center justify-center rounded-full bg-subtle"
             onPress={() =>
               navigation.navigate("ThreadAttachment", {
                 environmentId: String(props.environmentId),
@@ -350,16 +420,17 @@ export function ThreadHtmlRender(props: {
                 sizeBytes: "0",
                 htmlRender: "1",
                 ...(props.citeItemId ? { citeItemId: props.citeItemId } : {}),
+                htmlAppearance: enhanced ? "1" : "0",
               })
             }
           >
             <SymbolView
               name="arrow.up.left.and.arrow.down.right"
-              size={12}
+              size={16}
               tintColor={props.iconColor}
               type="monochrome"
             />
-          </Pressable>
+          </PressScale>
         ) : null}
       </View>
       <View style={{ height }}>
@@ -369,6 +440,8 @@ export function ThreadHtmlRender(props: {
             uri={uri}
             title={title}
             onCite={props.onCite}
+            enhanced={enhanced}
+            setEnhanced={setEnhanced}
             nested
             onLoadError={handleLoadError}
           />
@@ -383,16 +456,12 @@ export function ThreadHtmlRender(props: {
                 }}
               />
             ) : null}
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={gt`Reload ${{ title }}`}
-              className="flex-1 items-center justify-center"
-              onPress={reload}
-            >
+            <View className="flex-1 items-center justify-center gap-3">
               <Text className="text-sm text-foreground-muted">
                 <T>Page unavailable</T>
               </Text>
-            </Pressable>
+              <Button label={gt`Try again`} tone="secondary" onPress={reload} />
+            </View>
           </>
         ) : (
           <View className="flex-1 items-center justify-center">

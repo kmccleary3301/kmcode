@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -59,9 +60,12 @@ export function ProposedPlanCard(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface className="mb-3 gap-3 p-4">
       <View className="flex-row items-center gap-2">
-        <Text accessibilityRole="header" className="flex-1 font-t3-bold text-base text-foreground">
+        <Text
+          accessibilityRole="header"
+          className="flex-1 font-t3-medium text-base text-foreground"
+        >
           {proposedPlanTitle(props.markdown) ?? gt`Proposed plan`}
         </Text>
         <CopyTextButton accessibilityLabel={gt`Copy plan`} text={contents} />
@@ -84,6 +88,6 @@ export function ProposedPlanCard(props: {
           }
         />
       </View>
-    </View>
+    </RaisedSurface>
   );
 }

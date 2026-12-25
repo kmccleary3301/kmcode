@@ -13,15 +13,13 @@ type ButtonProps = { label: string; disabled?: boolean; onPress: () => void };
 
 vi.mock("react-native", () => ({
   Linking: { openURL: vi.fn() },
-  Pressable: ({ children, disabled, onPress }: ButtonProps & { children: ReactNode }) => (
-    <button type="button" disabled={disabled} onClick={onPress}>
-      {children}
-    </button>
-  ),
   View: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
 vi.mock("expo-clipboard", () => ({ setStringAsync: vi.fn() }));
 vi.mock("../../components/ProviderIcon", () => ({ ProviderIcon: () => null }));
+vi.mock("../../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children: ReactNode }) => <span>{children}</span>,
 }));
@@ -63,7 +61,7 @@ describe("UsageLimitRecoveryCard", () => {
       CHATGPT_USAGE_LIMIT_CODE,
       "usage_limit",
       new Date(DAY_MS).toISOString(),
-      ["Manage usage", "Resume at reset", "Snooze until reset"],
+      ["Snooze until reset", "Resume at reset", "Manage usage"],
     ],
   ])("shows one ChatGPT notice for %s (%s, reset %s)", (code, errorClass, resetAt, actions) => {
     using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };

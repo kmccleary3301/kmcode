@@ -5,10 +5,10 @@ import {
 } from "@t3tools/contracts/managedPolicy";
 import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import { useGT, useMessages } from "gt-react-native";
-import { View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import {
   updateComposerDraftSettings,
   useComposerDraftSettings,
@@ -39,8 +39,8 @@ export function ManagedRuntimeModeNotice(props: {
   );
   const targetLabel = choices.find((choice) => choice.mode === target)?.label;
   return (
-    <View className="gap-2 px-4 pb-3">
-      <AppText textRole="footnote" className="text-foreground-muted">
+    <RaisedSurface floating className="mx-4 mb-3 gap-2 p-4">
+      <AppText textRole="footnote" className="text-foreground">
         {gt`${{ denial }} Switch this thread's mode to continue.`}
       </AppText>
       {target === undefined || targetLabel === undefined ? null : (
@@ -49,6 +49,6 @@ export function ManagedRuntimeModeNotice(props: {
           onPress={() => updateComposerDraftSettings(props.threadKey, { runtimeMode: target })}
         />
       )}
-    </View>
+    </RaisedSurface>
   );
 }

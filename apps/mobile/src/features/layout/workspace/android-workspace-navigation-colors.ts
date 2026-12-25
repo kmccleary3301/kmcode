@@ -10,7 +10,7 @@ import {
 // and off the cards it floats over.
 function floatingContainerColor(colors: MobileThemeVariables) {
   const screen = colors["--color-screen"];
-  const fill = flattenThemeColor(colors["--color-secondary"], screen);
+  const fill = flattenThemeColor(colors["--color-raised"], screen);
   if (!isDarkThemeColor(screen)) return fill;
   return themeColorWithContrast(
     fill,
@@ -31,24 +31,34 @@ export function androidWorkspaceNavigationColors(
     : floating
       ? floatingContainerColor(colors)
       : flattenThemeColor(themeColorWithAlpha(colors["--color-header-foreground"], 0.05), header);
-  // The lifted dark pill already took the secondary fill's place, so its indicator lifts further.
-  const indicatorColor = themeColorWithContrast(
-    floating && isDarkThemeColor(screen)
-      ? containerColor
-      : flattenThemeColor(colors["--color-secondary"], containerColor),
-    containerColor,
-    1.5,
-  );
+  // The floating bar marks its tab with a quiet fill; the icon's own tone says the rest.
+  // On a dark bar the fill has to be the lighter of the two, or the tab reads as a hole.
+  const indicatorColor = floating
+    ? isDarkThemeColor(screen)
+      ? themeColorWithContrast(containerColor, containerColor, 1.25)
+      : themeColorWithContrast(
+          flattenThemeColor(colors["--color-subtle"], containerColor),
+          containerColor,
+          1.15,
+        )
+    : themeColorWithContrast(
+        flattenThemeColor(colors["--color-secondary"], containerColor),
+        containerColor,
+        1.5,
+      );
   return {
     containerColor,
     indicatorColor,
     selectedColor: themeColorWithContrast(
-      flattenThemeColor(colors["--color-secondary-foreground"], indicatorColor),
+      flattenThemeColor(
+        colors[floating ? "--color-foreground" : "--color-secondary-foreground"],
+        indicatorColor,
+      ),
       [indicatorColor, containerColor],
     ),
     unselectedColor: floating
       ? themeColorWithContrast(
-          flattenThemeColor(colors["--color-secondary-foreground"], containerColor),
+          flattenThemeColor(colors["--color-foreground-muted"], containerColor),
           containerColor,
         )
       : flattenThemeColor(colors["--color-header-foreground"], containerColor),

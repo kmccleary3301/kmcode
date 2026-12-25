@@ -6,7 +6,7 @@ import type { PullRequestChangeBreakdown } from "@t3tools/contracts/pullRequest"
 import { msg, T, useGT, useMessages, Var, plural, part, type Msg } from "gt-react-native";
 import { memo, useState } from "react";
 import { View } from "react-native";
-import Animated from "react-native-reanimated";
+import { DisclosureTurn, MotionStage } from "../../components/ui/Motion";
 import { PierreEntryIcon } from "../../components/PierreEntryIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -20,7 +20,7 @@ import { SheetHeader } from "../../components/ui/SheetHeader";
 import { composerPullRequests } from "../../state/pull-requests";
 import { useEnvironmentQuery } from "../../state/query";
 import type { ReviewParsedDiff, ReviewRenderableFile } from "../review/reviewModel";
-import { PR_ROW_ENTER, PR_ROW_EXIT, PR_ROW_LAYOUT } from "./pullRequestAnimations";
+import { useListMotion } from "../../components/ui/ListMotion";
 import { PullRequestDiffStats, PullRequestReadStatus } from "./PullRequestPresentation";
 import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import {
@@ -116,15 +116,17 @@ function describeFiles(
               },
             )}`,
           )
-        : resolve(
-            msg`${plural(
-              { count: filter.viewedCount },
-              {
-                one: part`${{ count: filter.viewedCount }} viewed`,
-                other: part`${{ count: filter.viewedCount }} viewed`,
-              },
-            )}`,
-          ),
+        : filter.viewedCount === 0
+          ? null
+          : resolve(
+              msg`${plural(
+                { count: filter.viewedCount },
+                {
+                  one: part`${{ count: filter.viewedCount }} viewed`,
+                  other: part`${{ count: filter.viewedCount }} viewed`,
+                },
+              )}`,
+            ),
     filter.hideTestFiles
       ? resolve(
           msg`${plural(
@@ -135,7 +137,7 @@ function describeFiles(
             },
           )}`,
         )
-      : resolve(msg("Test files included")),
+      : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -185,11 +187,16 @@ const FileRow = memo(function FileRow(props: {
             )}`
       }
       onPress={() => props.onPress(file.path)}
-      className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3 active:opacity-70"
+      className="min-h-14 flex-row items-center gap-3 border-b-hairline border-border-subtle py-3 active:opacity-70"
     >
       <PierreEntryIcon kind="file" path={file.path} size={20} />
       <View className="min-w-0 flex-1 gap-0.5">
-        <Text textRole="footnote" className="font-t3-medium" numberOfLines={2}>
+        <Text
+          textRole="footnote"
+          className="font-t3-medium"
+          numberOfLines={1}
+          ellipsizeMode="middle"
+        >
           {file.path.split("/").at(-1)}
         </Text>
         {props.directory ? (
@@ -207,11 +214,7 @@ const FileRow = memo(function FileRow(props: {
       </View>
       <PullRequestDiffStats additions={file.additions} deletions={file.deletions} compact />
       {props.viewed ? (
-        <SymbolView
-          name="checkmark.circle.fill"
-          size={18}
-          tintColorClassName="accent-adaptive-emerald-600-400"
-        />
+        <SymbolView name="checkmark.circle.fill" size={18} tintColorClassName="accent-success" />
       ) : null}
       <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
     </RowPressable>
@@ -223,7 +226,7 @@ function FileRowSkeleton(props: { readonly index: number }) {
     <View
       accessible={false}
       importantForAccessibility="no-hide-descendants"
-      className="min-h-14 flex-row items-center gap-3 border-b border-border-subtle py-3"
+      className="min-h-14 flex-row items-center gap-3 border-b-hairline border-border-subtle py-3"
     >
       <View className="size-5 rounded-md bg-subtle-strong" />
       <View className="flex-1 gap-2">
@@ -346,7 +349,8 @@ function ChangeBreakdownLine(props: {
       return additions === 0 && deletions === 0
         ? []
         : [
-            `${m(BREAKDOWN_LABELS[kind])} +${additions.toLocaleString()} −${deletions.toLocaleString()}`,
+            // Each count stays on the same line as its label.
+            `${m(BREAKDOWN_LABELS[kind])}\u00a0+${additions.toLocaleString()}\u00a0−${deletions.toLocaleString()}`,
           ];
     },
   );
@@ -473,11 +477,9 @@ function DirectoryRow(props: {
       onPress={props.onPress}
       className="min-h-11 flex-row items-center gap-2 pt-4 pb-2 active:opacity-70"
     >
-      <SymbolView
-        name={props.collapsed ? "chevron.right" : "chevron.down"}
-        size={11}
-        tintColorClassName="accent-icon-muted"
-      />
+      <DisclosureTurn expanded={!props.collapsed}>
+        <SymbolView name="chevron.right" size={11} tintColorClassName="accent-icon-muted" />
+      </DisclosureTurn>
       <SymbolView name="folder" size={16} tintColorClassName="accent-icon-muted" />
       <Text textRole="label" className="min-w-0 flex-1 text-foreground-muted" numberOfLines={2}>
         {label}
@@ -495,7 +497,7 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
   const files = useChangedFiles(params);
   const { diff, filter, viewed, parsed, loading } = files;
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [animationsReady, setAnimationsReady] = useState(false);
+  const listMotion = useListMotion({ hasRows: parsed.kind === "files" });
   const toggleDirectory = (directory: string) =>
     setCollapsed((current) => {
       const next = new Set(current);
@@ -503,7 +505,11 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
       return next;
     });
   return (
-    <View collapsable={false} className="flex-1 bg-sheet">
+    <MotionStage
+      phase={loading ? "loading" : parsed.kind}
+      collapsable={false}
+      className="flex-1 bg-sheet"
+    >
       <SheetHeader
         title={gt`Changed files`}
         subtitle={`#${params.number} · ${params.commit?.slice(0, 7) ?? params.repository}`}
@@ -542,33 +548,27 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
           data={parsed.kind === "files" ? groupByDirectory(parsed.files, collapsed) : []}
           keyExtractor={(item) => item.key}
           getItemType={(item) => item.kind}
-          itemLayoutAnimation={PR_ROW_LAYOUT}
-          onLoad={() => setAnimationsReady(true)}
-          renderItem={({ item }) => (
-            <Animated.View
-              entering={animationsReady ? PR_ROW_ENTER : undefined}
-              exiting={animationsReady ? PR_ROW_EXIT : undefined}
-            >
-              {item.kind === "directory" ? (
-                <DirectoryRow
-                  directory={item.directory}
-                  collapsed={item.collapsed}
-                  onPress={() => toggleDirectory(item.directory)}
-                />
-              ) : (
-                <FileRow
-                  file={item.file}
-                  viewed={viewed.isViewed(item.file.path)}
-                  onPress={(path) => {
-                    requestPullRequestFileJump(navigation.getState()?.routes ?? [], path);
-                    navigation.dispatch(
-                      StackActions.popTo("PullRequestFile", { ...params, path, focus: undefined }),
-                    );
-                  }}
-                />
-              )}
-            </Animated.View>
-          )}
+          itemLayoutAnimation={listMotion}
+          renderItem={({ item }) =>
+            item.kind === "directory" ? (
+              <DirectoryRow
+                directory={item.directory}
+                collapsed={item.collapsed}
+                onPress={() => toggleDirectory(item.directory)}
+              />
+            ) : (
+              <FileRow
+                file={item.file}
+                viewed={viewed.isViewed(item.file.path)}
+                onPress={(path) => {
+                  requestPullRequestFileJump(navigation.getState()?.routes ?? [], path);
+                  navigation.dispatch(
+                    StackActions.popTo("PullRequestFile", { ...params, path, focus: undefined }),
+                  );
+                }}
+              />
+            )
+          }
           contentInsetAdjustmentBehavior="automatic"
           recycleItems={false}
           estimatedItemSize={64}
@@ -611,6 +611,6 @@ export function PullRequestFilesSheet({ route }: StaticScreenProps<PullRequestDi
           contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 20 }}
         />
       </ScreenContent>
-    </View>
+    </MotionStage>
   );
 }

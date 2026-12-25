@@ -35,6 +35,7 @@ import * as Dialog from "../../components/ui/Dialog";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
@@ -144,7 +145,12 @@ function ModelPicker({
 
 /** A hairline above a row that has no `separated` prop of its own. */
 function Separated({ children }: { children: ReactNode }) {
-  return <View className="border-t border-border-subtle">{children}</View>;
+  return (
+    <View>
+      {children}
+      <RowSeparator />
+    </View>
+  );
 }
 
 /** The provider sheet: pick a provider, add or replace its key, and choose an OpenRouter model. */
@@ -373,7 +379,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
             : gt`Updates the ${{ company }} key on ${{ environment: environment.label }}. Your dictation destination stays the same.`;
     return (
       <>
-        <Text className="px-2 text-sm text-foreground-muted">{disclosure}</Text>
+        <Text className="px-4 text-sm text-foreground-muted">{disclosure}</Text>
         {canManage ? (
           <ListSection title={gt`API key`} footer={keyFooter}>
             <View className="gap-3 px-4 py-3">
@@ -438,7 +444,6 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                 onSubmitEditing={submit}
                 value={draft}
                 onChangeText={setDraft}
-                className="rounded-lg bg-background px-3 py-2 text-foreground"
               />
             </View>
           </ListSection>
@@ -502,7 +507,7 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         keyboardShouldPersistTaps="handled"
-        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+        contentContainerClassName="gap-6 px-4 pt-3 pb-8"
       >
         {content}
       </ScrollView>

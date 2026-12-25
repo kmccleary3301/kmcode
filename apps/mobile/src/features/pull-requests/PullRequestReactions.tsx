@@ -29,7 +29,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 
-const PILL = "min-h-8 flex-row items-center gap-1 rounded-full border px-2.5 active:opacity-70";
+const PILL = "min-h-8 flex-row items-center gap-1 rounded-full px-2.5 active:opacity-70";
 
 /** Reaction pills for any subject; `onReact` resolves false when the host refused the change. */
 export function ReactionPills(props: {
@@ -63,12 +63,7 @@ export function ReactionPills(props: {
           accessibilityState={{ selected: reaction.viewerHasReacted, disabled: !props.canReact }}
           disabled={!props.canReact}
           onPress={() => void toggle(reaction.content, !reaction.viewerHasReacted)}
-          className={cn(
-            PILL,
-            reaction.viewerHasReacted
-              ? "border-primary bg-primary/10"
-              : "border-border-subtle bg-grouped-card",
-          )}
+          className={cn(PILL, reaction.viewerHasReacted ? "bg-primary/15" : "bg-subtle")}
         >
           <Text className="text-sm">{pullRequestReactionEmoji(reaction.content)}</Text>
           <Text className="text-xs font-t3-medium text-foreground-muted">{reaction.count}</Text>
@@ -95,7 +90,7 @@ export function ReactionPills(props: {
             void toggle(content, !reacted);
           }}
         >
-          <View className={cn(PILL, "border-border-subtle")}>
+          <View className={cn(PILL, "bg-subtle")}>
             <SymbolView name="face.smiling" size={15} tintColorClassName="accent-icon-muted" />
           </View>
         </Menu>

@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
 import { plural, part, T, useGT } from "gt-react-native";
-import { ScrollView, TextInput, View } from "react-native";
+import { ScrollView, View } from "react-native";
 import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
@@ -32,7 +32,7 @@ import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useEnvironments } from "../../state/environments";
 import { useEnvironmentScope, usePreparedConnection } from "../../state/session";
-import { AppText as Text } from "../../components/ui/AppText";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ListSection } from "../../components/ui/ListSection";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
@@ -271,6 +271,7 @@ export function ReadAloudSection() {
   return (
     <>
       <ListSection
+        separated
         title={gt`Read aloud`}
         footer={gt`Hosted providers receive response text through your selected environment, use API billing, and share keys with dictation. A local model runs on that environment. Playback stops when you leave the thread.`}
       >
@@ -348,6 +349,7 @@ export function ReadAloudSection() {
       </ListSection>
       {install && prepared && selectedModel && (
         <ListSection
+          separated
           title={gt`Local model`}
           footer={gt`Runs on the selected environment, so replies are read without leaving it.`}
         >
@@ -382,6 +384,7 @@ export function ReadAloudSection() {
       )}
       {wordTiming && prepared && settings.provider !== "off" && (
         <ListSection
+          separated
           title={gt`Word timing`}
           footer={gt`Follows each spoken word exactly and starts reading right at the word you pick. Without it, the highlight is estimated. The model is for non-commercial use only.`}
         >
@@ -449,7 +452,6 @@ export function ReadAloudSection() {
               autoComplete="off"
               textContentType="none"
               importantForAutofill="no"
-              className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
               value={key}
               onChangeText={setKey}
             />
@@ -517,11 +519,11 @@ export function ReadAloudSection() {
           <ScrollView
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
-            contentContainerClassName="gap-3 px-5 pt-2 pb-8"
+            contentContainerClassName="gap-6 px-4 pt-3 pb-8"
           >
             {sheet === "source" ? (
               <>
-                <ListSection>
+                <ListSection separated>
                   {(["off", "system"] as const).map((provider) => (
                     <ListChoiceRow
                       key={provider}
@@ -539,7 +541,7 @@ export function ReadAloudSection() {
                   ))}
                 </ListSection>
                 {environments.length > 0 && (
-                  <ListSection title={gt`On an environment`}>
+                  <ListSection separated title={gt`On an environment`}>
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
@@ -570,6 +572,7 @@ export function ReadAloudSection() {
                 )}
                 {environments.map((environment) => (
                   <ListSection
+                    separated
                     key={environment.environmentId}
                     title={gt`Cloud via ${{ environment: environment.label }}`}
                   >
@@ -588,7 +591,7 @@ export function ReadAloudSection() {
                 ))}
               </>
             ) : sheet === "speed" ? (
-              <ListSection>
+              <ListSection separated>
                 {READ_ALOUD_SPEEDS.map((speed) => (
                   <ListChoiceRow
                     key={speed}
@@ -629,7 +632,6 @@ export function ReadAloudSection() {
                     onChangeText={(voice) => change({ voice })}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="rounded-lg border border-border-subtle px-3 py-2 text-foreground"
                   />
                 </View>
                 <ListChoiceRow

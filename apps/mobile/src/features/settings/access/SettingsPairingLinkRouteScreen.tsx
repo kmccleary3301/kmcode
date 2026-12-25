@@ -89,7 +89,7 @@ export function SettingsPairingLinkRouteScreen({
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {created !== null ? (
@@ -111,7 +111,7 @@ export function SettingsPairingLinkRouteScreen({
         ) : (
           <>
             {createdId !== null ? (
-              <Text accessibilityLiveRegion="polite" className="px-2 text-sm text-foreground-muted">
+              <Text accessibilityLiveRegion="polite" className="px-4 text-sm text-foreground-muted">
                 <T>That link was used, revoked or has expired.</T>
               </Text>
             ) : null}
@@ -216,7 +216,7 @@ function PairingLinkForm({ form }: { readonly form: ReturnType<typeof usePairing
   const messages = useMessages();
   const { creating, delegatable, selected, setSelected } = form;
   if (form.unavailable !== null) {
-    return <Text className="px-2 text-base text-foreground-muted">{form.unavailable}</Text>;
+    return <Text className="px-4 text-base text-foreground-muted">{form.unavailable}</Text>;
   }
   const preset = matchingPairingScopePreset(selected, delegatable);
   return (

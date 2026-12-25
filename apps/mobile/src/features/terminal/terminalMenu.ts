@@ -207,31 +207,18 @@ export function buildThreadTerminalMenu(
       id: "terminal-new",
       title: resolve(msg("Open new terminal")),
       icon: "plus",
-      subtitle: resolve(msg("Start another shell for this thread")),
       disabled: !props.canOperateTerminal,
       onPress: props.onOpenNewTerminal,
     },
   ];
-  const scriptItems: AppBarMenuItem[] =
-    props.projectScripts.length > 0
-      ? props.projectScripts.map((script) => ({
-          id: `script-${script.id}`,
-          title: projectScriptMenuLabel(script, resolve),
-          icon: projectScriptMenuIcon(script.icon),
-          subtitle: script.command,
-          disabled: !props.canOperateTerminal,
-          onPress: () => void props.onRunProjectScript(script),
-        }))
-      : [
-          {
-            id: "script-none",
-            title: resolve(msg("No project scripts")),
-            icon: "play",
-            subtitle: resolve(msg("This project has no saved scripts yet")),
-            disabled: true,
-            onPress: () => {},
-          },
-        ];
+  const scriptItems: AppBarMenuItem[] = props.projectScripts.map((script) => ({
+    id: `script-${script.id}`,
+    title: projectScriptMenuLabel(script, resolve),
+    icon: projectScriptMenuIcon(script.icon),
+    subtitle: script.command,
+    disabled: !props.canOperateTerminal,
+    onPress: () => void props.onRunProjectScript(script),
+  }));
   return {
     title: resolve(msg("Terminal")),
     icon: "terminal",
@@ -242,11 +229,7 @@ export function buildThreadTerminalMenu(
         inline: true,
         items: terminalItems,
       },
-      {
-        id: "scripts",
-        inline: true,
-        items: scriptItems,
-      },
+      ...(scriptItems.length > 0 ? [{ id: "scripts", inline: true, items: scriptItems }] : []),
     ],
   };
 }

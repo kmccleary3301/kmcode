@@ -4,10 +4,12 @@ import {
   type CodexFeedbackSubmission,
 } from "@t3tools/client-runtime/state/threads";
 import { useGT, useMessages } from "gt-react-native";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { PressScale } from "../../components/ui/PressScale";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
 export function ComposerFeedback({
@@ -23,18 +25,18 @@ export function ComposerFeedback({
   if (!notice) return null;
   return (
     <View className="px-4 pb-3">
-      <View className="gap-2 rounded-[20px] border-continuous bg-card p-4">
+      <RaisedSurface floating className="gap-2 p-4">
         <View className="flex-row items-center gap-3">
           <Text accessibilityLiveRegion="polite" className="min-w-0 flex-1 text-sm text-foreground">
             {notice.title}
           </Text>
           {submission.status !== "uploading" ? (
-            <Pressable
+            <PressScale
               accessibilityLabel={gt`Dismiss feedback notice`}
               accessibilityRole="button"
-              hitSlop={12}
+              className="size-12 items-center justify-center"
+              contentClassName="size-10 items-center justify-center rounded-full"
               onPress={onDismiss}
-              className="p-1 active:opacity-60"
             >
               <SymbolView
                 name="xmark"
@@ -42,7 +44,7 @@ export function ComposerFeedback({
                 tintColorClassName="accent-icon-muted"
                 type="monochrome"
               />
-            </Pressable>
+            </PressScale>
           ) : null}
         </View>
         {notice.description ? (
@@ -59,7 +61,7 @@ export function ComposerFeedback({
             }
           />
         ) : null}
-      </View>
+      </RaisedSurface>
     </View>
   );
 }

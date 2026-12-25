@@ -31,6 +31,8 @@ export function SettingsScreen(
   > & {
     readonly children: ReactNode;
     readonly workspaceRoot?: boolean;
+    /** Replaces leaving the page, for a page that shows a level of its own. */
+    readonly onBack?: (() => void) | undefined;
   },
 ) {
   const route = useRoute();
@@ -55,8 +57,8 @@ export function SettingsScreen(
         trailing={props.trailing}
         menus={props.menus}
         confirm={props.confirm}
-        onBack={workspaceRoot ? undefined : back}
-        guardBack={props.guardBack}
+        onBack={props.onBack ?? (workspaceRoot ? undefined : back)}
+        guardBack={props.guardBack ?? props.onBack !== undefined}
         hideBottomBorder
       />
       <ScreenScrollViewBottomInset value={deviceType === "pad" || compactTabs ? 80 : 0}>

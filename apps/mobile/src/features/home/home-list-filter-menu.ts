@@ -71,6 +71,7 @@ export function buildHomeListFilterMenuItems(
     {
       id: "environment",
       title: resolve(msg({ context: "filter menu heading" })`Environment`),
+      icon: "server.rack",
       items: [
         {
           id: "all-environments",
@@ -93,6 +94,7 @@ export function buildHomeListFilterMenuItems(
     items.push({
       id: "project",
       title: resolve(msg({ context: "filter menu heading" })`Project`),
+      icon: "folder",
       items: [
         {
           id: "project:all",

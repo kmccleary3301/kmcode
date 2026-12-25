@@ -49,11 +49,12 @@ export function PullRequestRoutingSettings() {
   const update = useAtomCommand(environmentCatalog.setPullRequestRoutingPermission);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  if (catalog.entries.size === 0) return null;
+  // Routing shares between environments, so one alone has nothing to choose.
+  if (catalog.entries.size < 2) return null;
 
   return (
     <View className="mt-5 gap-3">
-      <SettingsSection title={gt`Pull request routing`}>
+      <SettingsSection separated title={gt`Pull request routing`}>
         {[...catalog.entries.values()].map((entry) => {
           const environmentId = entry.target.environmentId;
           const selected = pullRequestRoutingPermissionFor(entry, permissions);
@@ -69,7 +70,7 @@ export function PullRequestRoutingSettings() {
                 onPress={() => setExpanded(expanded === environmentId ? null : environmentId)}
               >
                 <View className="min-w-0 flex-1 gap-0.5">
-                  <Text className="text-base font-t3-bold text-foreground">
+                  <Text className="text-base font-t3-medium text-foreground">
                     {entry.target.label}
                   </Text>
                   <Text className="text-xs text-foreground-muted" numberOfLines={1}>
@@ -111,7 +112,7 @@ export function PullRequestRoutingSettings() {
           );
         })}
       </SettingsSection>
-      <Text className="px-2 text-sm text-foreground-muted">
+      <Text className="px-4 text-sm text-foreground-muted">
         {gt`Choose environments you trust to share PR data and use each other's source control access. Enable both environments. This applies only to this client.`}
       </Text>
     </View>

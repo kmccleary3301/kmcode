@@ -57,7 +57,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
   const { codeSurface, nativeReviewDiffStyle } = useAppearanceCodeSurface();
   const messages = useMessages();
   const markdownStyles = useMarkdownPreviewStyles();
-  const { themeAppearance: appearanceScheme, themeId } = useAppearancePreferences();
+  const { themeAppearance: appearanceScheme } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const [NativeReviewDiffView] = useState(() => resolveNativeReviewDiffView());
   const patch = useMemo(() => buildReviewCommentPatch(props.comment), [props.comment]);
@@ -121,8 +121,8 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
     [addedRows, deletedRows, addedTokens, deletedTokens],
   );
   const nativeReviewDiffTheme = useMemo(
-    () => createNativeReviewDiffTheme(appearanceScheme, themeId, appTheme),
-    [appearanceScheme, appTheme, themeId],
+    () => createNativeReviewDiffTheme(appearanceScheme, appTheme, "card"),
+    [appearanceScheme, appTheme],
   );
   const nativeRowsJson = useMemo(() => JSON.stringify(compactNativeRows), [compactNativeRows]);
   const nativeThemeJson = useMemo(
@@ -146,27 +146,20 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
 
   return (
     <View
-      className="w-full overflow-hidden rounded-[16px] border border-continuous"
+      className="w-full overflow-hidden rounded-[16px]"
       style={{
+        borderWidth: StyleSheet.hairlineWidth,
         backgroundColor: props.colors.background,
         borderColor: props.colors.border,
       }}
     >
-      <View
-        className="flex-row items-center gap-2 border-b px-3 py-2"
-        style={{ borderColor: props.colors.border }}
-      >
-        <View
-          className="size-6 items-center justify-center rounded-[7px] border-continuous"
-          style={{ backgroundColor: props.colors.mutedBackground }}
-        >
-          <SymbolView
-            name={isFileQuote ? "quote.bubble" : "doc.text"}
-            size={13}
-            tintColor={props.colors.mutedText}
-            type="monochrome"
-          />
-        </View>
+      <View className="flex-row items-center gap-2.5 px-3 pt-2.5 pb-2">
+        <SymbolView
+          name={isFileQuote ? "quote.bubble" : "doc.text"}
+          size={15}
+          tintColor={props.colors.mutedText}
+          type="monochrome"
+        />
         <View className="min-w-0 flex-1">
           <Text
             className="font-mono text-xs"
@@ -181,7 +174,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
         </View>
       </View>
       {props.comment.text.length > 0 ? (
-        <View className="px-3 py-3">
+        <View className="px-3 pb-3">
           <SelectableMarkdownText
             markdown={props.comment.text}
             userMessage={isUserAuthoredReviewComment(props.comment)}
@@ -191,7 +184,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
       ) : null}
       {shouldRenderNativeDiff ? (
         <View
-          className="border-t"
+          className="border-t-hairline"
           collapsable={false}
           style={{
             backgroundColor: nativeReviewDiffTheme.background,
@@ -218,7 +211,7 @@ export const ReviewCommentCard = memo(function ReviewCommentCard(props: {
           directionalLockEnabled
           showsHorizontalScrollIndicator={false}
           bounces={false}
-          className="border-t"
+          className="border-t-hairline"
           style={{ backgroundColor: props.colors.codeBackground, borderColor: props.colors.border }}
           contentContainerStyle={{ padding: 10 }}
         >

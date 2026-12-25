@@ -1,3 +1,4 @@
+import { MotionStage } from "../../components/ui/Motion";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
@@ -196,34 +197,36 @@ function BrowserPreviewScreen({
           ),
         }}
       >
-        {({ onScrollDirection }) =>
-          tab ? (
-            live ? (
-              <PreviewStreamWebView
-                key={`stream:${tab.tabId}`}
-                environmentId={environmentId}
-                threadId={threadId}
-                tabId={tab.tabId}
-                pdfUri={pdfUri}
-                ref={streamRef}
-                interactive
-                background={themeVariables["--color-sheet-solid"]}
-                onPictureInPicture={onPictureInPicture}
-                onStreamingChange={setStreaming}
-                onScrollDirection={onScrollDirection}
-                onControl={(control) => setCanControl(control?.controller === "you")}
-              />
+        {({ onScrollDirection }) => (
+          <MotionStage className="flex-1" phase={tab?.tabId ?? "waiting"}>
+            {tab ? (
+              live ? (
+                <PreviewStreamWebView
+                  key={`stream:${tab.tabId}`}
+                  environmentId={environmentId}
+                  threadId={threadId}
+                  tabId={tab.tabId}
+                  pdfUri={pdfUri}
+                  ref={streamRef}
+                  interactive
+                  background={themeVariables["--color-sheet-solid"]}
+                  onPictureInPicture={onPictureInPicture}
+                  onStreamingChange={setStreaming}
+                  onScrollDirection={onScrollDirection}
+                  onControl={(control) => setCanControl(control?.controller === "you")}
+                />
+              ) : (
+                <View className="flex-1" />
+              )
             ) : (
-              <View className="flex-1" />
-            )
-          ) : (
-            <View className="flex-1 items-center justify-center">
-              {focused && foreground ? (
-                <AppActivityIndicator color={themeVariables["--color-icon"]} />
-              ) : null}
-            </View>
-          )
-        }
+              <View className="flex-1 items-center justify-center">
+                {focused && foreground ? (
+                  <AppActivityIndicator color={themeVariables["--color-icon"]} />
+                ) : null}
+              </View>
+            )}
+          </MotionStage>
+        )}
       </BrowserChrome>
     </SafeAreaView>
   );

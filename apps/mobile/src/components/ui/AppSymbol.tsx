@@ -7,6 +7,7 @@ import type { SFSymbol } from "expo-symbols";
 import IconCircleDot from "@tabler/icons-react-native/IconCircleDot";
 import IconGitPullRequest from "@tabler/icons-react-native/IconGitPullRequest";
 import IconFileDiff from "@tabler/icons-react-native/IconFileDiff";
+import IconCircleDashed from "@tabler/icons-react-native/IconCircleDashed";
 import IconRobot from "@tabler/icons-react-native/IconRobot";
 import IconUserExclamation from "@tabler/icons-react-native/IconUserExclamation";
 import { SymbolView as ExpoSymbolView } from "expo-symbols";
@@ -27,6 +28,7 @@ const CUSTOM_ICONS = {
   "git.commit": IconGitCommit,
   "git.issue": IconCircleDot,
   robot: IconRobot,
+  "agent.working": IconCircleDashed,
   "user.exclamation": IconUserExclamation,
 };
 

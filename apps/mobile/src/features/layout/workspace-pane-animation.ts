@@ -1,8 +1,12 @@
-import { Easing, ReduceMotion } from "react-native-reanimated";
+import { useMemo } from "react";
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 
-/** Panes can open and close together; matching duration and easing prevents the center pane from wobbling. */
-export const WORKSPACE_PANE_TIMING = {
-  duration: 260,
-  easing: Easing.inOut(Easing.cubic),
-  reduceMotion: ReduceMotion.System,
-} as const;
+// Neighboring panes must finish together or the center column wobbles.
+export function useWorkspacePaneTiming() {
+  const { reduced, enter } = useMobileMotion();
+  return useMemo(
+    () => ({ duration: reduced ? 0 : enter, easing: MOBILE_EASING.sheet }),
+    [enter, reduced],
+  );
+}

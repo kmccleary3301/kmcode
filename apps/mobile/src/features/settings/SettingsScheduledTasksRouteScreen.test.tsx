@@ -63,6 +63,7 @@ vi.mock("../../components/ui/Menu", () => ({
       </button>
     )),
 }));
+vi.mock("../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("./components/SettingsScreen", () => ({ SettingsScreen: Children }));
 vi.mock("./components/SettingsSection", () => ({ SettingsSection: Children }));

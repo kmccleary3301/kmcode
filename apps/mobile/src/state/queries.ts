@@ -563,7 +563,9 @@ export function useCheckpointDiff(target: CheckpointDiffTarget) {
 export function useTurnItemDetail(
   target: {
     readonly environmentId: EnvironmentId;
-    readonly row: OrchestrationV2ProjectedTurnItem;
+    readonly row: Pick<OrchestrationV2ProjectedTurnItem, "sourceThreadId" | "sourceItemId"> & {
+      readonly item: Parameters<typeof turnItemDetailRevision>[0];
+    };
   } | null,
 ) {
   return useEnvironmentQuery(

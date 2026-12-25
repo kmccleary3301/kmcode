@@ -57,7 +57,6 @@ export function TreeRow(props: TreeRowProps) {
       accessibilityHint={props.accessibilityHint}
       accessibilityState={props.accessibilityState}
       onPress={onPress}
-      className="active:opacity-70"
     >
       {body}
     </RowPressable>

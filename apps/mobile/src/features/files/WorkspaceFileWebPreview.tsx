@@ -102,7 +102,10 @@ function DocumentWebPreview(
       {linkedPdf ? (
         <View className="flex-1" style={{ paddingTop: headerInset }}>
           <PdfPreview key={linkedPdf} uri={linkedPdf} />
-          <SafeAreaView edges={["bottom"]} className="border-t border-border px-4 py-2">
+          <SafeAreaView
+            edges={["bottom"]}
+            className="border-t-hairline border-border-subtle px-4 py-2"
+          >
             <ControlPill
               label={gt`Back to document`}
               variant="pill"
@@ -165,8 +168,8 @@ function DocumentWebPreview(
         <View pointerEvents="box-none" className="absolute inset-x-0" style={{ top: headerInset }}>
           {loadProgress > 0 && loadProgress < 1 ? <LoadingStrip progress={loadProgress} /> : null}
           {loadError ? (
-            <View className="border-b border-border bg-card px-4 py-2">
-              <Text className="text-xs font-t3-bold text-foreground">
+            <View className="border-b-hairline border-border-subtle bg-card px-4 py-2">
+              <Text className="text-xs font-t3-medium text-foreground">
                 <T>Preview failed</T>
               </Text>
               <Text className="mt-0.5 text-xs leading-snug text-foreground-muted">{loadError}</Text>

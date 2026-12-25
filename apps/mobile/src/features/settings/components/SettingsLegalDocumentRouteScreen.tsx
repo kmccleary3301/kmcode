@@ -61,7 +61,7 @@ export function SettingsLegalDocumentRouteScreen({
             weight="regular"
           />
           <View className="items-center gap-2">
-            <Text className="text-center font-t3-bold text-lg text-foreground">
+            <Text className="text-center font-t3-medium text-lg text-foreground">
               {gt`Couldn't load the ${{ document: documentName.toLowerCase() }}`}
             </Text>
             <Text selectable className="text-center text-sm leading-normal text-foreground-muted">

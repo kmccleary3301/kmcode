@@ -1,3 +1,6 @@
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT } from "./ui/Motion";
+import { useListMotion } from "./ui/ListMotion";
 import { useGT, useMessages } from "gt-react-native";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { FilePreviewGallery, useFilePreviewGallery } from "./ui/FilePreviewGallery";
@@ -16,6 +19,7 @@ import { Image, Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "./ui/AppText";
 import { AppActivityIndicator } from "./ui/AppActivityIndicator";
+import { PressScale } from "./ui/PressScale";
 import { MaterializedPreviewKey, materializedPreviewAtom } from "../lib/composerImagePreview";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import {
@@ -320,6 +324,7 @@ function ComposerVideoAttachment(props: {
 
 export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
   const gt = useGT();
+  const move = useListMotion({ horizontal: true });
   const audio = gt`Audio`;
   const gallery = composerImageGallery(props.attachments);
   const size = props.imageSize ?? 72;
@@ -340,62 +345,70 @@ export function ComposerAttachmentStrip(props: ComposerAttachmentStripProps) {
         keyboardShouldPersistTaps="always"
         className="grow-0"
       >
-        <View className="flex-row gap-2.5">
-          {props.attachments.map((attachment) => (
-            <View
-              key={attachment.id}
-              className="relative"
-              style={{
-                paddingTop: removeButtonGutter,
-                paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
-              }}
-            >
-              <ComposerAttachmentThumbnail
-                environmentId={props.environmentId}
-                attachment={attachment}
-                size={size}
-                borderRadius={radius}
-                onPressPreview={props.onPressPreview}
-                onPressVideo={props.onPressVideo}
-                onPressDocument={props.onPressDocument}
-              />
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
-                className="absolute h-[22px] w-[22px] items-center justify-center rounded-[11px] bg-black/55"
+        <LayoutAnimationConfig skipEntering>
+          <View className="flex-row gap-2.5">
+            {props.attachments.map((attachment) => (
+              <Animated.View
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+                layout={move}
+                key={attachment.id}
+                className="relative"
                 style={{
-                  top: removeButtonPlacement === "gutter" ? 0 : 4,
-                  right: removeButtonPlacement === "gutter" ? 0 : 4,
+                  paddingTop: removeButtonGutter,
+                  paddingRight: voiceMessageDuration(attachment) === null ? removeButtonGutter : 28,
                 }}
-                hitSlop={6}
-                onPress={() => props.onRemove(attachment.id)}
               >
-                <SymbolView
-                  name="xmark"
-                  size={9}
-                  tintColor="#ffffff"
-                  type="monochrome"
-                  weight="bold"
+                <ComposerAttachmentThumbnail
+                  environmentId={props.environmentId}
+                  attachment={attachment}
+                  size={size}
+                  borderRadius={radius}
+                  onPressPreview={props.onPressPreview}
+                  onPressVideo={props.onPressVideo}
+                  onPressDocument={props.onPressDocument}
                 />
-              </Pressable>
-            </View>
-          ))}
-          {Array.from({ length: pendingImageCount }, (_, index) => (
-            <View
-              key={`pending-${index}`}
-              accessibilityLabel={gt`Preparing pasted image`}
-              className="items-center justify-center bg-subtle"
-              style={{
-                width: size,
-                height: size,
-                borderRadius: radius,
-                marginTop: removeButtonGutter,
-              }}
-            >
-              <AppActivityIndicator />
-            </View>
-          ))}
-        </View>
+                <PressScale
+                  accessibilityRole="button"
+                  accessibilityLabel={gt`Remove ${{ name: voiceMessageDuration(attachment) === null ? attachment.name : audio }}`}
+                  className="absolute size-12 items-center justify-center"
+                  contentClassName="size-6 items-center justify-center rounded-full bg-black/55"
+                  style={{
+                    top: removeButtonPlacement === "gutter" ? 0 : -8,
+                    right: removeButtonPlacement === "gutter" ? 0 : -8,
+                  }}
+                  onPress={() => props.onRemove(attachment.id)}
+                >
+                  <SymbolView
+                    name="xmark"
+                    size={9}
+                    tintColor="#ffffff"
+                    type="monochrome"
+                    weight="bold"
+                  />
+                </PressScale>
+              </Animated.View>
+            ))}
+            {Array.from({ length: pendingImageCount }, (_, index) => (
+              <Animated.View
+                entering={FADE_IN}
+                exiting={FADE_OUT}
+                layout={move}
+                key={`pending-${index}`}
+                accessibilityLabel={gt`Preparing pasted image`}
+                className="items-center justify-center bg-subtle"
+                style={{
+                  width: size,
+                  height: size,
+                  borderRadius: radius,
+                  marginTop: removeButtonGutter,
+                }}
+              >
+                <AppActivityIndicator />
+              </Animated.View>
+            ))}
+          </View>
+        </LayoutAnimationConfig>
       </ScrollView>
     </FilePreviewGallery>
   );

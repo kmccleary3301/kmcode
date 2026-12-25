@@ -1,6 +1,7 @@
 import { createContext, use, type ComponentProps } from "react";
 import { Platform } from "react-native";
 import { cn } from "../../lib/cn";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import { NativeScrollView as ScrollView } from "../../native/NativeScrollViewMarker";
 
 export const ScreenScrollViewBottomInset = createContext(0);
@@ -15,6 +16,7 @@ export function ScreenScrollView(props: ComponentProps<typeof ScrollView>) {
   const surface = use(ScreenScrollViewSurface);
   return (
     <ScrollView
+      fadingEdgeLength={SCROLL_EDGE_FADE}
       {...props}
       // iOS renders the refresh control as the first child; an empty slot keeps the content
       // from remounting (and interrupting native animations) when a screen toggles refresh.

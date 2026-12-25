@@ -7,7 +7,9 @@ import {
   type ReactNode,
 } from "react";
 import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
+import { BAR_OUT } from "../../components/ui/Motion";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { ThreadDetailScreen, type ThreadDetailScreenProps } from "./ThreadDetailScreen";
 
@@ -117,9 +119,18 @@ function ThreadScreenOutlet() {
   if (content === null) return null;
   const screenProps = "props" in content ? content.props : null;
   const fallback = "fallback" in content ? content.fallback : null;
+  const bar = screenProps === null ? "fallback" : screenProps.draftMode ? "draft" : "thread";
   return (
     <>
-      {content.header}
+      <Animated.View
+        key={bar}
+        exiting={BAR_OUT}
+        needsOffscreenAlphaCompositing
+        // The thread's own bar comes in under the one it replaces.
+        style={{ zIndex: bar === "thread" ? 0 : 1 }}
+      >
+        {content.header}
+      </Animated.View>
       <ScreenContent surface="canvas">
         {screenProps === null ? fallback : <ThreadDetailScreen {...screenProps} />}
       </ScreenContent>

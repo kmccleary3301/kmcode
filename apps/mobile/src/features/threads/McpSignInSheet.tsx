@@ -94,6 +94,7 @@ export function McpSignInSheet(props: {
   const [url, setUrl] = useState<string | null>(null);
   const [callbackUrl, setCallbackUrl] = useState("");
   const [busy, setBusy] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // A result that lands after the sheet closed must not open a browser or report anything.
   const closed = useRef(false);
@@ -117,6 +118,7 @@ export function McpSignInSheet(props: {
   };
   const openSignInPage = async () => {
     setBusy(true);
+    setOpening(true);
     setError(null);
     let page = url;
     if (page === null) {
@@ -126,11 +128,13 @@ export function McpSignInSheet(props: {
       if (closed.current) return;
       if (result._tag === "Failure") {
         setBusy(false);
+        setOpening(false);
         failed(result);
         return;
       }
       if (result.value.authorizationUrl === null) {
         setBusy(false);
+        setOpening(false);
         signedIn();
         return;
       }
@@ -138,6 +142,7 @@ export function McpSignInSheet(props: {
       setUrl(page);
     }
     setBusy(false);
+    setOpening(false);
     if (!(await tryOpenExternalUrl(page, "provider-auth"))) {
       setError(gt`Could not open the sign-in page.`);
     }
@@ -179,7 +184,7 @@ export function McpSignInSheet(props: {
         contentContainerStyle={{ paddingBottom: insets.bottom + 20 }}
         keyboardShouldPersistTaps="handled"
       >
-        <Text className="font-sans text-sm leading-5 text-foreground-muted">
+        <Text className="font-sans text-sm text-foreground-muted">
           <T>
             Approve access in your browser. It then opens a page that may not load: copy that page's
             address and paste it here.
@@ -188,7 +193,8 @@ export function McpSignInSheet(props: {
         <Button
           label={gt`Open sign-in page`}
           icon="globe"
-          tone="secondary"
+          tone="primary"
+          loading={opening}
           disabled={busy}
           onPress={() => void openSignInPage()}
           fullWidth
@@ -276,7 +282,7 @@ export function McpSignInSheet(props: {
             fullWidth
           />
         ) : null}
-        <Button label={gt`Cancel`} tone="secondary" onPress={close} fullWidth />
+        <Button label={gt`Cancel`} tone="quiet" onPress={close} />
       </ScrollView>
     </Sheet>
   );

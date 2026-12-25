@@ -1,15 +1,15 @@
+import * as Haptics from "expo-haptics";
 import { useState } from "react";
-import { I18nManager, Platform, Pressable, View } from "react-native";
-import Animated, {
-  useAnimatedStyle,
-  useDerivedValue,
-  useReducedMotion,
-  withTiming,
-} from "react-native-reanimated";
+import { I18nManager, Platform, View } from "react-native";
+import Animated, { useAnimatedStyle, useDerivedValue, withTiming } from "react-native-reanimated";
 
 import { cn } from "../../lib/cn";
+import { MOBILE_EASING } from "../../lib/easing";
+import { useReduceMotionEnabled } from "../../lib/appState";
+import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { segmentedControlColors } from "./segmentedControlColors";
 import { AppText } from "./AppText";
+import { PressScale } from "./PressScale";
 import { useControlTheme } from "./useControlTheme";
 import type { SegmentedControlProps } from "./SegmentedControl.types";
 
@@ -43,7 +43,7 @@ function computeSegmentWidths(
 export function SegmentedControl<Value extends string | number>(
   props: SegmentedControlProps<Value>,
 ) {
-  const { colorScheme, colors, themeId } = useControlTheme();
+  const { colorScheme, colors } = useControlTheme();
   const [layout, setLayout] = useState({ width: 0, height: 0 });
   const optionsKey = `${props.size ?? "default"}\0${props.options.map((option) => option.label).join("\0")}`;
   const [measured, setMeasured] = useState<{
@@ -52,7 +52,8 @@ export function SegmentedControl<Value extends string | number>(
   }>({ key: optionsKey, widths: {} });
   const { width } = layout;
   const innerWidth = Math.max(0, width - 6);
-  const reduceMotion = useReducedMotion();
+  const reduceMotion = useReduceMotionEnabled();
+  const { duration } = useMobilePresentation();
   const selectedIndex = props.options.findIndex((option) => option.value === props.selected);
   const activeWidths = measured.key === optionsKey ? measured.widths : {};
   const allMeasured =
@@ -72,14 +73,17 @@ export function SegmentedControl<Value extends string | number>(
   const direction = I18nManager.isRTL ? -1 : 1;
   // The index animates, not the offset, so a resize moves the selection without sliding it.
   const selectedPosition = useDerivedValue(() =>
-    withTiming(selectedIndex, { duration: reduceMotion ? 0 : 160 }),
+    withTiming(selectedIndex, {
+      duration: reduceMotion ? 0 : duration,
+      easing: MOBILE_EASING.move,
+    }),
   );
   const selectionStyle = useAnimatedStyle(() => {
     const count = segmentWidths.length;
     if (count === 0) {
       return { width: 0, transform: [{ translateX: 0 }] };
     }
-    const clamped = Math.max(0, Math.min(count - 1, selectedPosition.value));
+    const clamped = Math.max(0, Math.min(count - 1, selectedPosition.get()));
     const lower = Math.floor(clamped);
     const upper = Math.ceil(clamped);
     const progress = clamped - lower;
@@ -98,8 +102,6 @@ export function SegmentedControl<Value extends string | number>(
     colors,
     colorScheme,
     props.variant,
-    Platform.OS,
-    themeId,
   );
   const minHeight = props.size === "compact" ? 32 : Platform.OS === "android" ? 40 : 36;
 
@@ -127,7 +129,7 @@ export function SegmentedControl<Value extends string | number>(
               });
             }}
           >
-            <AppText textRole="footnote" className="font-t3-bold" numberOfLines={1}>
+            <AppText textRole="footnote" className="font-t3-medium" numberOfLines={1}>
               {option.label}
             </AppText>
           </View>
@@ -148,6 +150,7 @@ export function SegmentedControl<Value extends string | number>(
             style={[
               {
                 backgroundColor: selectedColor,
+                boxShadow: `0 1px 2px ${colors["--color-raised-shadow"]}, 0 3px 8px ${colors["--color-raised-shadow"]}`,
               },
               selectionStyle,
             ]}
@@ -157,16 +160,19 @@ export function SegmentedControl<Value extends string | number>(
           const selected = option.value === props.selected;
           const segmentWidth = segmentWidths[index];
           return (
-            <Pressable
+            <PressScale
               key={`${typeof option.value}:${option.value}`}
               accessibilityRole={props.role ?? "button"}
               accessibilityLabel={option.accessibilityLabel ?? option.label}
               accessibilityState={{ selected }}
-              onPress={() => props.onSelect(option.value)}
-              className={cn(
-                segmentWidth === undefined && "flex-1",
-                "items-center justify-center rounded-full px-2 py-1 active:opacity-70",
-              )}
+              onPress={() => {
+                if (option.value !== props.selected) {
+                  void Haptics.selectionAsync().catch(() => undefined);
+                }
+                props.onSelect(option.value);
+              }}
+              className={cn(segmentWidth === undefined && "flex-1", "rounded-full")}
+              contentClassName="flex-1 items-center justify-center rounded-full px-2 py-1"
               style={{
                 minHeight: minHeight - 6,
                 ...(segmentWidth !== undefined ? { width: segmentWidth } : undefined),
@@ -174,14 +180,14 @@ export function SegmentedControl<Value extends string | number>(
             >
               <AppText
                 textRole="footnote"
-                className={cn("text-center", selected ? "font-t3-bold" : "font-t3-medium")}
+                className="text-center font-t3-medium"
                 style={{
                   color: selected ? selectedTextColor : mutedColor,
                 }}
               >
                 {option.label}
               </AppText>
-            </Pressable>
+            </PressScale>
           );
         })}
       </View>

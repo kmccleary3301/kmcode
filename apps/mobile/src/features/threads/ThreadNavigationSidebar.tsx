@@ -27,7 +27,7 @@ import {
 import type { OpenThread } from "../home/HostPressurePill";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { THREAD_LIST_ROW_LAYOUT } from "./threadListAnimations";
+import { ListCell, useListArrivals, useListMotion } from "../../components/ui/ListMotion";
 import { useAtomValue } from "@effect/atom-react";
 import { use, useMemo, useRef, useState } from "react";
 import { Platform, StyleSheet, View } from "react-native";
@@ -98,6 +98,7 @@ import {
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
+  ThreadInboxSectionLabel,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
 } from "./thread-list-items";
@@ -105,7 +106,8 @@ import { useThreadRowProviderInstanceResolver } from "./thread-provider-instance
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
 import { ThreadPrDemandProvider } from "../../state/thread-pr-demand";
 import { showMoreOlderSettled } from "../../state/olderSettledShelf";
-import { isThreadListRowItem, type ThreadListRowItem } from "./threadList";
+import type { ThreadInboxListItem } from "./thread-inbox-sections";
+import { isThreadListRowItem } from "./threadList";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -121,7 +123,7 @@ import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-con
 import { useThreadListSelection } from "./ThreadListSelectionBar";
 
 type SidebarListItem =
-  | ThreadListRowItem
+  | ThreadInboxListItem
   | ThreadListShelfSpacerItem
   | {
       readonly type: "list-show-more";
@@ -431,6 +433,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
         ]
       : threadListItems;
   const listItems: readonly SidebarListItem[] = insertThreadListShelfSpacer(baseListItems);
+  const listMotion = useListMotion({
+    hasRows: listItems.length > 0,
+    searching: searchActive || searching,
+  });
+  const arrivals = useListArrivals(listItems, props.visible && tabActive && !searching);
   const iosListPaddingBottom = Math.max(noticeClearance, Math.max(insets.bottom, 16) + 16);
   const androidListPaddingBottom = Math.max(
     // The list ends this inset above the bottom the notice measures from.
@@ -541,6 +548,9 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
     }
+    if (previous.type === "list-section" && item.type === "list-section") {
+      return previous.kind === item.kind && previous.count === item.count;
+    }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
@@ -552,12 +562,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   const renderListItem = ({ item }: { readonly item: SidebarListItem }) => {
     // Pending rows place their own hint, below the section divider they may start with.
     const jumpHint = item.type === "list-pending" ? undefined : jumpHintByKey?.get(item.key);
-    // Always a fragment, so the hint coming and going never remounts the row under it.
     return (
-      <>
+      <ListCell arrivals={arrivals} id={item.key}>
         {renderListRow(item)}
         {jumpHint ? <ThreadJumpHintBadge label={jumpHint} /> : null}
-      </>
+      </ListCell>
     );
   };
   const renderListRow = (item: SidebarListItem) => {
@@ -591,7 +600,6 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
             }
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
             pane="sidebar"
-            showPendingDivider={item.showPendingDivider}
             jumpHint={jumpHintByKey?.get(item.key)}
             onSelectPendingTask={props.onOpenPendingTask}
             onDeletePendingTask={confirmDeletePendingTask}
@@ -731,6 +739,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           onToggleShowAll: toggleProjectFolderShowAll,
           pane: "sidebar",
         });
+      case "list-section":
+        return <ThreadInboxSectionLabel kind={item.kind} count={item.count} pane="sidebar" />;
       case "list-working-shelf":
         return (
           <ThreadListWorkingShelfHeader
@@ -776,7 +786,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   };
   const header = (
     <WorkspaceListHeader
-      accessibilityLabel={gt`${{ appName: "T3 Code" }}, Threads`}
+      accessibilityLabel={gt`${{ appName: "KM Code" }}, Threads`}
       onOpenEnvironments={props.onOpenEnvironmentSettings}
       onOpenSettings={props.onOpenSettings}
       search={{
@@ -876,7 +886,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
                 renderScrollComponent={NativeScrollView}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={listMotion}
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}
@@ -946,7 +956,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={shelfAnchor.sync}
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={listMotion}
                 data={listItems}
                 drawDistance={500}
                 estimatedItemSize={64}

@@ -5,7 +5,7 @@ import { View } from "react-native";
 import { EmptyState } from "../../components/ui/EmptyState";
 import { useContentTopInset } from "../../components/ui/useBarInset";
 import type { useAttachmentDocument } from "../../lib/attachmentDocument";
-import { HtmlRenderWebView } from "../threads/HtmlRenderWebView";
+import { HtmlRenderWebView, useHtmlRenderAppearance } from "../threads/HtmlRenderWebView";
 import { AudioFilePreview } from "./AudioFilePreview";
 import { DelimitedFilePreview } from "./DelimitedFilePreview";
 import { EpubFilePreview } from "./EpubFilePreview";
@@ -19,6 +19,29 @@ export function nativeViewerKind(kind: ReturnType<typeof useAttachmentDocument>[
   if (kind === "pdf") return "pdf" as const;
   if (kind === "video" || kind === "unsupported") return "document" as const;
   return null;
+}
+
+function ExpandedHtmlRender(props: {
+  readonly uri: string;
+  readonly title: string;
+  readonly attachmentId: string;
+  readonly initialEnhanced: boolean;
+  readonly onCite?: ((text: string) => boolean) | undefined;
+}) {
+  const { enhanced, setEnhanced } = useHtmlRenderAppearance(
+    props.attachmentId,
+    props.initialEnhanced,
+  );
+  return (
+    <HtmlRenderWebView
+      uri={props.uri}
+      title={props.title}
+      onCite={props.onCite}
+      enhanced={enhanced}
+      setEnhanced={setEnhanced}
+      nested={false}
+    />
+  );
 }
 
 export function AttachmentDocumentBody(props: {
@@ -39,6 +62,8 @@ export function AttachmentDocumentBody(props: {
   readonly environmentId: EnvironmentId | null;
   readonly onCite?: ((text: string) => boolean) | undefined;
   readonly htmlRender: boolean;
+  readonly htmlAppearance?: boolean;
+  readonly htmlAppearanceKey?: string;
   readonly nativeViewer: "pending" | "open" | "unavailable" | null;
   readonly nativeError: string | null;
   readonly onOpenNative: () => void;
@@ -113,13 +138,13 @@ export function AttachmentDocumentBody(props: {
   }
   if (document.kind === "html") {
     return props.htmlRender ? (
-      <HtmlRenderWebView
-        onCite={props.onCite}
+      <ExpandedHtmlRender
         key={document.uri}
         uri={document.uri}
         title={props.name}
-        nested={false}
-        {...document.loadEvents}
+        attachmentId={props.htmlAppearanceKey ?? props.name}
+        initialEnhanced={props.htmlAppearance ?? false}
+        onCite={props.onCite}
       />
     ) : (
       <WorkspaceFileWebPreview uri={document.uri} {...document.loadEvents} />

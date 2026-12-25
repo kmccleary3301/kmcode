@@ -47,7 +47,7 @@ function ContextField(props: {
       <Text className="text-xs text-foreground-muted">{props.label}</Text>
       {props.code && props.language ? (
         <View
-          className="overflow-hidden rounded-xl border border-border"
+          className="overflow-hidden rounded-xl bg-subtle"
           style={{ height: Math.min(260, Math.max(100, props.value.split("\n").length * 22 + 36)) }}
         >
           <SourceFileSurface

@@ -147,7 +147,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       {createdLink !== null ? (
         <>
           <View className="gap-2">
-            <View className="rounded-2xl border border-input-border bg-input px-3.5 py-3">
+            <View className="rounded-[14px] bg-subtle px-3.5 py-3">
               <Text selectable numberOfLines={3} className="text-sm text-foreground">
                 {createdLink.url}
               </Text>
@@ -156,30 +156,11 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               <T>Send it to one person. It works once and expires in 24 hours.</T>
             </Text>
           </View>
-          <View className="flex-row gap-3">
-            <View className="flex-1">
-              <Button
-                label={copied ? gt`Copied` : gt`Copy`}
-                icon={copied ? "checkmark" : "doc.on.doc"}
-                fullWidth
-                onPress={() => void copy(createdLink.url)}
-              />
-            </View>
-            <View className="flex-1">
-              <Button
-                label={gt`Share`}
-                icon="square.and.arrow.up"
-                tone="primary"
-                fullWidth
-                onPress={() => share(createdLink.url)}
-              />
-            </View>
-          </View>
         </>
       ) : (
         <>
           <View className="flex-row gap-3">
-            <View className="size-10 items-center justify-center rounded-full border border-border bg-card">
+            <View className="size-10 items-center justify-center rounded-full bg-subtle">
               <SymbolView
                 name="person.badge.plus"
                 size={18}
@@ -216,32 +197,60 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
             ) : null}
-            {state.status === "failed" ? (
-              <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
-                {state.message}
-              </Text>
-            ) : null}
           </View>
-          <Button
-            label={
-              creating
-                ? gt`Creating link…`
-                : state.status === "failed"
-                  ? gt`Try again`
-                  : activeShare !== null
-                    ? gt`Create new link`
-                    : gt`Create link`
-            }
-            tone="primary"
-            fullWidth
-            loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
-            onPress={() => void create()}
-          />
         </>
       )}
     </ScrollView>
   );
+  const footer =
+    createdLink !== null ? (
+      <View
+        className="flex-row gap-3 px-5 pt-3"
+        style={{ paddingBottom: Math.max(insets.bottom, 16) }}
+      >
+        <View className="flex-1">
+          <Button
+            label={copied ? gt`Copied` : gt`Copy`}
+            icon={copied ? "checkmark" : "doc.on.doc"}
+            fullWidth
+            onPress={() => void copy(createdLink.url)}
+          />
+        </View>
+        <View className="flex-1">
+          <Button
+            label={gt`Share`}
+            icon="square.and.arrow.up"
+            tone="primary"
+            fullWidth
+            onPress={() => share(createdLink.url)}
+          />
+        </View>
+      </View>
+    ) : (
+      <View className="gap-3 px-5 pt-3" style={{ paddingBottom: Math.max(insets.bottom, 16) }}>
+        {state.status === "failed" ? (
+          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+            {state.message}
+          </Text>
+        ) : null}
+        <Button
+          label={
+            creating
+              ? gt`Creating link…`
+              : state.status === "failed"
+                ? gt`Try again`
+                : activeShare !== null
+                  ? gt`Create new link`
+                  : gt`Create link`
+          }
+          tone="primary"
+          fullWidth
+          loading={creating}
+          disabled={!canCreate || !threadLoaded || hasPendingMessages}
+          onPress={() => void create()}
+        />
+      </View>
+    );
 
   if (Platform.OS === "ios") {
     return (
@@ -252,7 +261,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
           onClose={close}
           dismissDisabled={creating}
         />
-        {content}
+        <ScreenContent>
+          {content}
+          {footer}
+        </ScreenContent>
       </View>
     );
   }
@@ -261,7 +273,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     <View collapsable={false} className="flex-1 bg-header">
       <NativeStackScreenOptions options={{ sheetCornerRadius: 28 }} />
       <AppBar sheet title={m(TITLE)} hideBottomBorder onBack={close} />
-      <ScreenContent>{content}</ScreenContent>
+      <ScreenContent>
+        {content}
+        {footer}
+      </ScreenContent>
     </View>
   );
 }

@@ -1,3 +1,4 @@
+import { MotionStage, MotionSwap } from "../../components/ui/Motion";
 import { useAtomValue } from "@effect/atom-react";
 import { askedAgo, workflowStartedAgo } from "@t3tools/client-runtime/relative-time";
 import {
@@ -96,10 +97,10 @@ function QuestionCard(props: {
   };
   const thread = question.thread;
   return (
-    <Card tone="input">
+    <Card>
       {props.inline === true ? null : (
         <View className="flex-row items-center gap-2">
-          <Text className="font-t3-medium text-xs text-warning-foreground">
+          <Text className="font-t3-medium text-xs text-primary-text">
             {gt({ context: "workflow run status: it waits on a person" })`Needs you`}
           </Text>
           <Text className="text-xs text-foreground-muted">
@@ -315,10 +316,14 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     >
       <View className="gap-1 px-1">
         <View className="flex-row items-start gap-3">
-          <Text className="min-w-0 flex-1 font-t3-bold text-lg text-foreground">{run.title}</Text>
-          <Text className={cn("font-t3-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
-            {state.word}
-          </Text>
+          <Text className="min-w-0 flex-1 font-t3-medium text-lg text-foreground">{run.title}</Text>
+          <MotionSwap value={state.word} className="items-end justify-center">
+            {(word) => (
+              <Text className={cn("font-t3-medium text-sm", WORKFLOW_TONE_CLASS[state.tone])}>
+                {word}
+              </Text>
+            )}
+          </MotionSwap>
         </View>
         <View className="flex-row items-center gap-2">
           <WorkflowChip name={run.workflow} />
@@ -336,7 +341,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
             <Text
               className={cn(
                 "text-sm",
-                openSubject === null ? "text-foreground-secondary" : "text-primary",
+                openSubject === null ? "text-foreground-secondary" : "text-primary-text",
               )}
               numberOfLines={1}
             >
@@ -345,50 +350,55 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
           </Pressable>
         )}
       </View>
-      {feed === null ? (
-        <>
-          <Text className="px-1 text-sm text-foreground-muted">
-            {detail.error ?? gt`Loading the run's steps…`}
-          </Text>
-          {/* What waits on a person comes with the run, not its steps, so it stays answerable. */}
-          {run.status === "paused" ? pause : null}
-          {node.questions.map((asked) => question(asked))}
-        </>
-      ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
-        // Paused before any step: the pause is all there is to say.
-        pause
-      ) : (
-        <View className="gap-4">
-          <WorkflowTimeline
-            rows={feed}
-            node={node}
-            sessionId={sessionId}
-            question={questionOf}
-            loose={loose}
-            renderQuestion={(asked) => question(asked, true)}
-            pausedAt={pausedAt}
-            pause={pause}
-            onOpenStep={openStep}
-            openedAtMs={openedAtMs}
-          />
-          {ended && run.status === "completed" && resultSaysMore ? (
-            <View className="gap-2 border-t border-border pt-3">
-              <Facts
-                facts={resultLines.flatMap((line) =>
-                  line.label === null ? [] : [{ label: line.label, value: line.value }],
-                )}
-              />
-              {resultLines
-                .filter((line) => line.label === null)
-                .map((line) => (
-                  <Text key={line.value} className="text-sm text-foreground">
-                    {line.value}
-                  </Text>
-                ))}
-            </View>
-          ) : null}
-        </View>
-      )}
+      <MotionStage
+        className="gap-3"
+        phase={feed === null ? (detail.error ? "error" : "loading") : "timeline"}
+      >
+        {feed === null ? (
+          <>
+            <Text className="px-1 text-sm text-foreground-muted">
+              {detail.error ?? gt`Loading the run's steps…`}
+            </Text>
+            {/* What waits on a person comes with the run, not its steps, so it stays answerable. */}
+            {run.status === "paused" ? pause : null}
+            {node.questions.map((asked) => question(asked))}
+          </>
+        ) : feed.length === 0 && run.status === "paused" && loose.length === 0 ? (
+          // Paused before any step: the pause is all there is to say.
+          pause
+        ) : (
+          <View className="gap-4">
+            <WorkflowTimeline
+              rows={feed}
+              node={node}
+              sessionId={sessionId}
+              question={questionOf}
+              loose={loose}
+              renderQuestion={(asked) => question(asked, true)}
+              pausedAt={pausedAt}
+              pause={pause}
+              onOpenStep={openStep}
+              openedAtMs={openedAtMs}
+            />
+            {ended && run.status === "completed" && resultSaysMore ? (
+              <View className="gap-2 border-t-hairline border-border-subtle pt-3">
+                <Facts
+                  facts={resultLines.flatMap((line) =>
+                    line.label === null ? [] : [{ label: line.label, value: line.value }],
+                  )}
+                />
+                {resultLines
+                  .filter((line) => line.label === null)
+                  .map((line) => (
+                    <Text key={line.value} className="text-sm text-foreground">
+                      {line.value}
+                    </Text>
+                  ))}
+              </View>
+            ) : null}
+          </View>
+        )}
+      </MotionStage>
       {!ended && canOperate ? (
         <Button
           tone="text"

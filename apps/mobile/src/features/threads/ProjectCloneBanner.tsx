@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { Button } from "../../components/ui/Button";
 import {
   projectCloneDisplayName,
@@ -23,7 +24,7 @@ export function ProjectCloneBanner(props: {
   const name = projectCloneDisplayName(clone);
   if (clone.phase === "running") {
     return (
-      <View className="flex-row items-center gap-3 rounded-2xl border border-border bg-card px-3.5 py-3">
+      <RaisedSurface className="flex-row items-center gap-3 px-3.5 py-3">
         <AppActivityIndicator size="small" />
         <View className="min-w-0 flex-1">
           <Text className="font-t3-medium text-sm" numberOfLines={1}>
@@ -36,17 +37,12 @@ export function ProjectCloneBanner(props: {
           </Text>
         </View>
         <BannerAction label={gt`Cancel`} onPress={props.onCancel} />
-      </View>
+      </RaisedSurface>
     );
   }
   const cancelled = clone.phase === "cancelled";
   return (
-    <View
-      className={cn(
-        "rounded-2xl border px-3.5 py-3",
-        cancelled ? "border-warning-border bg-warning" : "border-danger-border bg-danger",
-      )}
-    >
+    <View className={cn("rounded-[20px] px-3.5 py-3", cancelled ? "bg-warning" : "bg-danger")}>
       <Text
         className={cn(
           "font-t3-medium text-sm",

@@ -1,14 +1,14 @@
 import { ProgressView } from "@expo/ui/swift-ui";
 import { progressViewStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import { View } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
+import { useMobileMotion } from "./Motion";
 import { NativeThemeHost } from "./NativeThemeHost";
 import { useControlTheme } from "./useControlTheme";
 import { resolveProgress, type ProgressProps } from "./Progress.types";
 
 export function Progress(props: ProgressProps) {
   const progress = resolveProgress(props);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion } = useMobileMotion();
   const { colors } = useControlTheme();
   return (
     <View

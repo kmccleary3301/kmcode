@@ -1,7 +1,7 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { Chip } from "../../components/ui/Chip";
-import { PullRequestSectionHeading } from "./PullRequestSectionHeading";
 import type { PullRequestListEntry, PullRequestSummary } from "@t3tools/contracts/pullRequest";
-import { T, useGT, useMessages } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { View } from "react-native";
 import { PullRequestCardGroup, PullRequestCardRow } from "./PullRequestControls";
 import { PullRequestStackCard } from "./PullRequestStackCard";
@@ -58,7 +58,7 @@ export function PullRequestOverviewLoading({
           }
           tint={
             summary.checksState === "passing"
-              ? "accent-adaptive-emerald-600-400"
+              ? "accent-success"
               : summary.checksState === "failing"
                 ? "accent-danger-foreground"
                 : "accent-icon-muted"
@@ -86,15 +86,10 @@ export function PullRequestOverviewLoading({
           icon={
             conflicting ? PullRequestGlyph.conflicting : clean ? "checkmark.circle" : "arrow.branch"
           }
-          tint={
-            conflicting
-              ? "accent-danger-foreground"
-              : clean
-                ? "accent-adaptive-emerald-600-400"
-                : undefined
-          }
+          tint={conflicting ? "accent-danger-foreground" : clean ? "accent-success" : undefined}
         />
-        <View className="border-t border-border-subtle p-3">
+        <View className="p-3">
+          <RowSeparator />
           <View className="h-11 rounded-xl bg-subtle-strong" />
         </View>
       </PullRequestCardGroup>
@@ -106,9 +101,6 @@ export function PullRequestOverviewLoading({
         </View>
       ) : null}
       <View className="gap-3">
-        <PullRequestSectionHeading>
-          <T>Description</T>
-        </PullRequestSectionHeading>
         <View className="gap-3 py-1">
           <View className="h-4 w-full rounded bg-subtle-strong" />
           <View className="h-4 w-full rounded bg-subtle-strong" />

@@ -44,14 +44,15 @@ export type AppTextInputProps = Omit<RNTextInputProps, "placeholderTextColor"> &
   readonly ref?: React.Ref<TextInputInstance>;
 };
 
+/** One look for every text field: a quiet well with no outline until it has focus. */
+const TEXT_FIELD_CLASS_NAME =
+  "min-h-13 rounded-[14px] border border-transparent bg-subtle px-3.5 py-3 font-sans text-base text-foreground focus:border-focus";
+
 export function AppTextInput({ className, ref, ...props }: AppTextInputProps) {
   return (
     <RNTextInput
       ref={ref}
-      className={cn(
-        "min-h-13.5 rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground",
-        className,
-      )}
+      className={cn(TEXT_FIELD_CLASS_NAME, className)}
       placeholderTextColorClassName="accent-placeholder"
       selectionColorClassName={"accent-focus/32"}
       cursorColorClassName={"accent-focus"}

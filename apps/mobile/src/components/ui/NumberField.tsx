@@ -50,7 +50,7 @@ export function NumberField(props: NumberFieldProps) {
               font({ size: fontSize }),
             ]}
           >
-            <Text>{String(props.value)}</Text>
+            <Text>{props.formatValue?.(props.value) ?? String(props.value)}</Text>
           </Button>
         </Popover.Trigger>
         <Popover.Content>

@@ -1,14 +1,14 @@
 import { LinearProgressIndicator } from "@expo/ui/jetpack-compose";
 import { fillMaxWidth } from "@expo/ui/jetpack-compose/modifiers";
 import { View } from "react-native";
-import { useReducedMotion } from "react-native-reanimated";
+import { useMobileMotion } from "./Motion";
 import { NativeThemeHost } from "./NativeThemeHost.android";
 import { useControlTheme } from "./useControlTheme";
 import { resolveProgress, type ProgressProps } from "./Progress.types";
 
 export function Progress(props: ProgressProps) {
   const progress = resolveProgress(props);
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion } = useMobileMotion();
   const { colors } = useControlTheme();
   return (
     <View

@@ -2,18 +2,17 @@ import { NativeThemeHost } from "./NativeThemeHost.android";
 import {
   AlertDialog,
   Button,
-  OutlinedButton,
-  Icon,
   FlowRow,
   Column,
   OutlinedTextField,
+  Shape,
   Text,
   useNativeState,
 } from "@expo/ui/jetpack-compose";
 import { verticalScroll } from "@expo/ui/jetpack-compose/modifiers";
 
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useNativeTextStyle } from "../../features/settings/appearance/useScaledTextRole";
 
 import { msg, useGT, useMessages } from "gt-react-native";
 import { useSyncExternalStore } from "react";
@@ -170,9 +169,10 @@ export function Host() {
 function DialogPresentation(props: DialogPresentationProps) {
   const gt = useGT();
   const { themeVariables: colors } = useAppearancePreferences();
-  const titleTypography = useScaledTextRole("title");
-  const bodyTypography = useScaledTextRole("footnote");
-  const inputTypography = useScaledTextRole("body");
+  const titleTypography = useNativeTextStyle("headline", "medium");
+  const bodyTypography = useNativeTextStyle("footnote");
+  const actionTypography = useNativeTextStyle("footnote", "medium");
+  const inputTypography = useNativeTextStyle("body");
   const inputState = useNativeState(props.inputInitialValue ?? "");
   const inputSelection = useNativeState({ start: 0, end: props.inputInitialValue?.length ?? 0 });
   const confirm = () => {
@@ -187,15 +187,13 @@ function DialogPresentation(props: DialogPresentationProps) {
       onPress: confirm,
     },
   ];
-  const destructive = actions.some((action) => action.style === "destructive");
   // Error text colors can be pastel in dark themes. Filled actions need a white-label contrast pair.
   const destructiveFill = themeColorWithContrast(colors["--color-danger-foreground"], "#ffffff");
   const renderAction = (action: AlertButton, index: number) => {
     const isDestructive = action.style === "destructive";
     const isPrimary = isDestructive || index === actions.length - 1;
-    const Component = isPrimary ? Button : OutlinedButton;
     return (
-      <Component
+      <Button
         key={index}
         onClick={() => (props.alertActions ? props.onAlertAction?.(action) : action.onPress?.())}
         colors={{
@@ -203,16 +201,16 @@ function DialogPresentation(props: DialogPresentationProps) {
             ? destructiveFill
             : isPrimary
               ? colors["--color-prominent-action"]
-              : "#00000000",
+              : colors["--color-secondary"],
           contentColor: isDestructive
             ? "#ffffff"
             : isPrimary
               ? colors["--color-prominent-action-foreground"]
-              : colors["--color-foreground"],
+              : colors["--color-secondary-foreground"],
         }}
       >
-        <Text style={bodyTypography}>{action.text ?? ""}</Text>
-      </Component>
+        <Text style={actionTypography}>{action.text ?? ""}</Text>
+      </Button>
     );
   };
   return (
@@ -225,22 +223,13 @@ function DialogPresentation(props: DialogPresentationProps) {
         }}
         tonalElevation={0}
         colors={{
-          containerColor: colors["--color-card"],
+          containerColor: colors["--color-raised"],
           titleContentColor: colors["--color-foreground"],
           textContentColor: colors["--color-foreground-secondary"],
         }}
       >
         <AlertDialog.Title>
-          <Column verticalArrangement={{ spacedBy: 16 }}>
-            {destructive ? (
-              <Icon
-                source={require("../../../assets/icons/delete.xml")}
-                tint={colors["--color-danger-foreground"]}
-                size={24}
-              />
-            ) : null}
-            <Text style={titleTypography}>{props.request.title}</Text>
-          </Column>
+          <Text style={titleTypography}>{props.request.title}</Text>
         </AlertDialog.Title>
         {props.inputInitialValue !== undefined ? (
           <AlertDialog.Text>
@@ -254,6 +243,12 @@ function DialogPresentation(props: DialogPresentationProps) {
                 value={inputState}
                 selection={inputSelection}
                 textStyle={inputTypography}
+                shape={
+                  // oxlint-disable-next-line react/capitalized-calls -- Shape.RoundedCorner is an Expo UI shape factory, not a React component.
+                  Shape.RoundedCorner({
+                    cornerRadii: { topStart: 14, topEnd: 14, bottomStart: 14, bottomEnd: 14 },
+                  })
+                }
                 keyboardOptions={{ imeAction: "done" }}
                 keyboardActions={{
                   onDone: confirm,
@@ -261,14 +256,13 @@ function DialogPresentation(props: DialogPresentationProps) {
                 colors={{
                   focusedTextColor: colors["--color-foreground"],
                   unfocusedTextColor: colors["--color-foreground"],
+                  focusedContainerColor: colors["--color-subtle"],
+                  unfocusedContainerColor: colors["--color-subtle"],
                   focusedIndicatorColor: colors["--color-focus"],
-                  unfocusedIndicatorColor: colors["--color-border"],
+                  unfocusedIndicatorColor: "#00000000",
                   cursorColor: colors["--color-focus"],
                 }}
               >
-                <OutlinedTextField.Label>
-                  <Text style={bodyTypography}>{props.request.title}</Text>
-                </OutlinedTextField.Label>
                 {props.inputPlaceholder ? (
                   <OutlinedTextField.Placeholder>
                     <Text style={bodyTypography}>{props.inputPlaceholder}</Text>
@@ -290,7 +284,9 @@ function DialogPresentation(props: DialogPresentationProps) {
         ) : null}
         {!props.choiceList && actions.length > 1 ? (
           <AlertDialog.DismissButton>
-            <FlowRow>{actions.slice(0, -1).map(renderAction)}</FlowRow>
+            <FlowRow horizontalArrangement={{ spacedBy: 8 }}>
+              {actions.slice(0, -1).map(renderAction)}
+            </FlowRow>
           </AlertDialog.DismissButton>
         ) : null}
         {actions.length > 0 ? (

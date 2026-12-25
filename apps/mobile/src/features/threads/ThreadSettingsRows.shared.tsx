@@ -4,6 +4,7 @@ import { Pressable, View } from "react-native";
 import { ProviderIcon, ProviderInstanceIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { cn } from "../../lib/cn";
 import type { ModelOption } from "../../lib/modelOptions";
 
@@ -35,15 +36,12 @@ export function ModelRowContent(
     props.option.isUnavailable === true || (props.option.isHidden === true && !props.selected);
   const providerNameLabel = props.showProvider && badge?.showBadge ? badge.displayName : null;
   const subtitle = [providerNameLabel, props.option.subtitle].filter(Boolean).join(" · ");
-  return (
+  const row = (
     <View
       style={props.minimumHeight === undefined ? undefined : { minHeight: props.minimumHeight }}
-      className={cn(
-        "mx-[8px] mb-[2px] flex-row items-center rounded-xl pl-[12px] pr-[3px]",
-        props.selected && "bg-grouped-card",
-      )}
+      className="flex-row items-center pl-[12px] pr-[3px]"
     >
-      <Pressable
+      <RowPressable
         accessibilityLabel={[
           props.option.label,
           props.showProvider ? props.option.providerLabel : null,
@@ -56,7 +54,7 @@ export function ModelRowContent(
           checked: props.selected,
           disabled,
         }}
-        className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-[8px] pr-2 active:opacity-70"
+        className="min-h-[48px] min-w-0 flex-1 flex-row items-center gap-[8px] pr-2"
         disabled={disabled}
         onPress={props.onPress}
       >
@@ -96,7 +94,7 @@ export function ModelRowContent(
             </Text>
             {props.option.isDefault ? (
               <View className="rounded-md bg-foreground/[0.07] px-1.5 py-0.5">
-                <Text className="text-3xs font-t3-semibold text-foreground-muted">
+                <Text className="text-3xs font-t3-medium text-foreground-muted">
                   {gt({ context: "badge on the default model" })`Default`}
                 </Text>
               </View>
@@ -129,7 +127,7 @@ export function ModelRowContent(
           ) : null}
         </View>
         {props.trailingSelection}
-      </Pressable>
+      </RowPressable>
       <Pressable
         accessibilityLabel={
           props.isFavorite
@@ -149,6 +147,14 @@ export function ModelRowContent(
           type="monochrome"
         />
       </Pressable>
+    </View>
+  );
+
+  return (
+    <View
+      className={cn("mx-[8px] mb-[2px] overflow-hidden rounded-xl", props.selected && "bg-subtle")}
+    >
+      {row}
     </View>
   );
 }

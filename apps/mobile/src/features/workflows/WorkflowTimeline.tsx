@@ -15,11 +15,13 @@ import type { WorkflowQuestion } from "@t3tools/contracts/workflow";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, StyleSheet, View } from "react-native";
-import Animated, { FadeIn } from "react-native-reanimated";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import Svg, { Circle, Path } from "react-native-svg";
 import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { SymbolView } from "../../components/ui/AppSymbol";
+import { FADE_IN } from "../../components/ui/Motion";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { cn } from "../../lib/cn";
 
@@ -48,7 +50,7 @@ const colorOf = (
 function usePalette(): Palette {
   return {
     working: colorOf(useResolveClassNames("text-primary"), "color"),
-    input: colorOf(useResolveClassNames("text-warning-foreground"), "color"),
+    input: colorOf(useResolveClassNames("text-primary-text"), "color"),
     muted: colorOf(useResolveClassNames("text-foreground-muted"), "color"),
     failed: colorOf(useResolveClassNames("text-danger-foreground"), "color"),
     rail: colorOf(useResolveClassNames("bg-border"), "backgroundColor"),
@@ -56,17 +58,18 @@ function usePalette(): Palette {
   };
 }
 
-/** A step's place on the rail: a ring, filled while it works, ticked when it is done. */
+/** A step's place on the rail: the loader while it works, then a ring, ticked when it is done. */
 function StepMark(props: { readonly tone: StepTone; readonly palette: Palette }) {
   const { tone, palette } = props;
+  if (tone === "working") {
+    return (
+      <View style={[styles.workingMark, { backgroundColor: palette.screen }]}>
+        <SymbolView name="agent.working" size={18} tintColor={palette.working} />
+      </View>
+    );
+  }
   const ring =
-    tone === "working"
-      ? palette.working
-      : tone === "input"
-        ? palette.input
-        : tone === "failed"
-          ? palette.failed
-          : palette.muted;
+    tone === "input" ? palette.input : tone === "failed" ? palette.failed : palette.muted;
   return (
     <Svg width={20} height={20} viewBox="0 0 20 20">
       {/* Keyed by state: react-native-svg keeps a dash pattern once the prop is removed. */}
@@ -81,7 +84,7 @@ function StepMark(props: { readonly tone: StepTone; readonly palette: Palette })
         strokeWidth={1.6}
         strokeDasharray={tone === "input" ? "2.6 2.2" : undefined}
       />
-      {tone === "working" || tone === "input" || tone === "quiet" ? (
+      {tone === "input" || tone === "quiet" ? (
         <Circle cx={10} cy={10} r={3.4} fill={ring} fillOpacity={tone === "quiet" ? 0.6 : 1} />
       ) : tone === "done" ? (
         <Path
@@ -107,17 +110,18 @@ function StepMark(props: { readonly tone: StepTone; readonly palette: Palette })
   );
 }
 
-/** A fork's step: a small dot on the branch, filled while it works or once it is done. */
+/** A fork's step on the branch: the loader while it works, then a dot, filled once it is done. */
 function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) {
   const { tone, palette } = props;
+  if (tone === "working") {
+    return (
+      <View style={{ backgroundColor: palette.screen }}>
+        <SymbolView name="agent.working" size={14} tintColor={palette.working} />
+      </View>
+    );
+  }
   const color =
-    tone === "working"
-      ? palette.working
-      : tone === "input"
-        ? palette.input
-        : tone === "failed"
-          ? palette.failed
-          : palette.muted;
+    tone === "input" ? palette.input : tone === "failed" ? palette.failed : palette.muted;
   const filled = tone !== "quiet";
   return (
     <Svg width={10} height={10} viewBox="0 0 10 10">
@@ -136,8 +140,8 @@ function StepDot(props: { readonly tone: StepTone; readonly palette: Palette }) 
 }
 
 const VERB_TONE = {
-  working: "text-primary",
-  input: "text-warning-foreground",
+  working: "text-primary-text",
+  input: "text-primary-text",
   quiet: "text-foreground-muted",
 } as const;
 
@@ -280,6 +284,7 @@ function BranchBack(props: { readonly palette: Palette }) {
 
 const styles = StyleSheet.create({
   absolute: { position: "absolute" },
+  workingMark: { width: 20, height: 20, alignItems: "center", justifyContent: "center" },
   // The dot's slot puts its centre on the branch, 39pt in.
   dotSlot: { width: 20, marginLeft: 29, alignItems: "center", justifyContent: "center" },
 });
@@ -391,8 +396,7 @@ export function WorkflowTimeline(props: {
   // The page has no ticking clock, so a step under way shows no time.
   const timeOf = (beat: WorkflowBeat) =>
     beat.status === "running" ? null : workflowStepTime(beat.endMs - beat.startMs, m, locale);
-  const enters = (startMs: number) =>
-    startMs > props.openedAtMs ? FadeIn.duration(180) : undefined;
+  const enters = (startMs: number) => (startMs > props.openedAtMs ? FADE_IN : undefined);
 
   const beatRow = (beat: WorkflowBeat, sub = false) => (
     <TimelineRow
@@ -597,23 +601,25 @@ export function WorkflowTimeline(props: {
   }
 
   return (
-    <View>
-      {items.map((item, index) => (
-        <Animated.View key={item.key} entering={enters(item.startMs)}>
-          <Rail
-            first={index === 0}
-            last={item.branch === true || (index === items.length - 1 && ended)}
+    <LayoutAnimationConfig skipEntering>
+      <View>
+        {items.map((item, index) => (
+          <Animated.View key={item.key} entering={enters(item.startMs)}>
+            <Rail
+              first={index === 0}
+              last={item.branch === true || (index === items.length - 1 && ended)}
+            />
+            {item.body}
+          </Animated.View>
+        ))}
+        {ended ? null : (
+          <View
+            pointerEvents="none"
+            className="h-5 w-0 border-l-2 border-dashed border-border"
+            style={{ marginLeft: 9 }}
           />
-          {item.body}
-        </Animated.View>
-      ))}
-      {ended ? null : (
-        <View
-          pointerEvents="none"
-          className="h-5 w-0 border-l-2 border-dashed border-border"
-          style={{ marginLeft: 9 }}
-        />
-      )}
-    </View>
+        )}
+      </View>
+    </LayoutAnimationConfig>
   );
 }

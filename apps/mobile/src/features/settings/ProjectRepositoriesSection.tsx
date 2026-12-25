@@ -1,3 +1,4 @@
+import { Button } from "../../components/ui/Button";
 import {
   appendTrackedFolders,
   suggestedTrackedFolders,
@@ -10,9 +11,8 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { AuthFilesystemReadScope, AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import { PROJECT_TRACKED_FOLDERS_MAX, type ProjectTrackedFolder } from "@t3tools/contracts/project";
 import type { WorkspaceFolderState } from "@t3tools/contracts/workspaceFolders";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react-native";
+import { msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { useState } from "react";
-import { Pressable } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
@@ -131,7 +131,7 @@ export function ProjectRepositoriesSection(props: {
   }
 
   return (
-    <SettingsSection title={props.title}>
+    <SettingsSection separated title={props.title}>
       {folders.map((folder) => (
         <ListRowLayout
           key={folder.path}
@@ -153,17 +153,14 @@ export function ProjectRepositoriesSection(props: {
           accessory={
             // A repository inside the project folder is there for as long as it is on disk.
             folder.discovered === true ? undefined : (
-              <Pressable
-                accessibilityRole="button"
+              <Button
+                label={gt({ context: "verb, removes a folder from the project" })`Remove`}
                 accessibilityLabel={gt`Remove ${{ name: folder.name }} from the project`}
+                tone="danger"
+                size="compact"
                 disabled={!canEdit || isBusy}
                 onPress={() => remove(folder)}
-                className="rounded-full border border-border bg-card px-3 py-1.5 disabled:opacity-40"
-              >
-                <Text className="font-t3-medium text-xs text-danger-foreground">
-                  <T context="verb, removes a folder from the project">Remove</T>
-                </Text>
-              </Pressable>
+              />
             )
           }
         />

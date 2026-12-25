@@ -1,3 +1,6 @@
+import { scheduleOnRN } from "react-native-worklets";
+import { MOBILE_EASING } from "../../lib/easing";
+import { useMobileMotion } from "../../components/ui/Motion";
 import { msg, useMessages } from "gt-react-native";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -33,11 +36,9 @@ import ReanimatedSwipeable, {
 } from "react-native-gesture-handler/ReanimatedSwipeable";
 import Animated, {
   cancelAnimation,
-  Easing,
   Extrapolation,
   ReduceMotion,
   interpolate,
-  runOnJS,
   runOnUI,
   type SharedValue,
   useAnimatedReaction,
@@ -328,6 +329,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
   const primaryAction = props.primaryAction;
   const onDelete = props.onDelete;
   const onSwipeableClose = props.onSwipeableClose;
+  const { reduced, exit } = useMobileMotion();
   const listAnimatesLayout = props.listAnimatesLayout === true;
 
   const restoreRow = useCallback(() => {
@@ -399,8 +401,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       if (dismissing.value) return;
       dismissing.set(true);
       const timing = {
-        duration: 220,
-        easing: Easing.out(Easing.cubic),
+        duration: reduced ? 0 : exit,
+        easing: MOBILE_EASING.enter,
         reduceMotion: ReduceMotion.System,
       };
       actionOpacity.set(withTiming(0, timing));
@@ -410,12 +412,12 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
           // LegendList re-measures rows only on React commits, so a UI-thread height animation
           // reaches it in late jumps. Collapse through React and let its transition move rows.
           if (listAnimatesLayout) {
-            runOnJS(collapseInList)(id);
+            scheduleOnRN(collapseInList, id);
             return;
           }
           collapse.set(
-            withTiming(1, { ...timing, duration: 180 }, (collapsed) => {
-              if (collapsed) runOnJS(finishDismiss)(id);
+            withTiming(1, timing, (collapsed) => {
+              if (collapsed) scheduleOnRN(finishDismiss, id);
             }),
           );
         }),
@@ -427,6 +429,8 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       collapseInList,
       dismissing,
       finishDismiss,
+      exit,
+      reduced,
       listAnimatesLayout,
       rowWidth,
     ],
@@ -482,7 +486,7 @@ export function ThreadSwipeable(props: ThreadSwipeableProps) {
       "worklet";
       if (dismissing.value) return true;
       if (fullSwipeAction !== "none" && !canceled && -translation.value >= fullSwipeThreshold) {
-        runOnJS(commitFullSwipe)();
+        scheduleOnRN(commitFullSwipe);
         return true;
       }
       return false;
@@ -918,7 +922,7 @@ function ThreadSwipeActions(props: {
     () => -translation.value >= fullSwipeThreshold,
     (armed, previous) => {
       if (armed !== previous) {
-        runOnJS(onFullSwipeArmedChange)(armed);
+        scheduleOnRN(onFullSwipeArmedChange, armed);
       }
     },
     [fullSwipeThreshold, onFullSwipeArmedChange, translation],

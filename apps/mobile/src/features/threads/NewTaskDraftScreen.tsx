@@ -35,6 +35,7 @@ import {
 } from "@react-navigation/native";
 import { useEffect, useRef, useState } from "react";
 import { Platform, Pressable, View } from "react-native";
+import Animated from "react-native-reanimated";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { KeyboardController, KeyboardStickyView } from "react-native-keyboard-controller";
 
@@ -52,6 +53,7 @@ import {
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { fadeStyle } from "../../components/ui/Motion";
 import { threadContextsOutsideEnvironment } from "@t3tools/shared/composerContextReferences";
 
 import { makeTurnCommandMetadata } from "../../lib/commandMetadata";
@@ -169,6 +171,8 @@ export function NewTaskDraftScreen(props: {
   const gt = useGT();
   const m = useMessages();
   const [creationMetadata] = useState(makeTurnCommandMetadata);
+  // The heading and controls clear the way for the words on their way to the thread.
+  const [leaving, setLeaving] = useState(false);
   const projects = useProjects();
   const flow = useNewTaskFlow();
   const navigation = useNavigation();
@@ -708,17 +712,21 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
 
-    const message = flow.buildPendingTaskMessage(creationMetadata, {
-      currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName,
-    });
+    const message = flow.buildPendingTaskMessage(
+      // The draft has been open since its metadata was made; the message is sent now.
+      { ...creationMetadata, createdAt: new Date().toISOString() },
+      { currentCheckoutBranch: queuesInsteadOfStarting ? null : flow.currentCheckoutBranchName },
+    );
     if (!message) {
       return null;
     }
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
+    setLeaving(true);
     const queued = await settlePromise(() => enqueueThreadOutboxMessage(message));
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {
+      setLeaving(false);
       const error = squashAtomCommandFailure(queued);
       Dialog.alert(
         gt`Could not queue task`,
@@ -800,9 +808,6 @@ export function NewTaskDraftScreen(props: {
   );
   const headingBefore = headingParts[0] ?? "";
   const headingAfter = headingParts[1] ?? "";
-  const headingBreak = headingBefore.trimEnd().lastIndexOf(" ");
-  const headingFirstLine = headingBreak < 0 ? headingBefore : headingBefore.slice(0, headingBreak);
-  const headingLead = headingBreak < 0 ? "" : headingBefore.slice(headingBreak + 1);
   const hero = flow.isScratchDraft ? (
     <View className="items-center gap-2 px-6" testID="new-task-hero">
       <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
@@ -826,19 +831,16 @@ export function NewTaskDraftScreen(props: {
     <View className="items-center gap-6 px-6" testID="new-task-hero">
       <View className="w-full items-center gap-1.5">
         <Text className="text-center text-2xl font-t3-medium tracking-tight text-foreground">
-          {headingFirstLine}
+          {headingBefore.trim()}
         </Text>
         <View className="max-w-full flex-row items-center justify-center">
-          <Text className="text-2xl font-t3-medium tracking-tight text-foreground">
-            {headingLead}
-          </Text>
           <Pressable
             accessibilityHint={gt`Opens the project picker`}
             accessibilityLabel={selectedProjectLabel ?? selectedProject.title}
             accessibilityRole="button"
             disabled={isComposerInteractionLocked}
             onPress={chooseProject}
-            className="min-w-0 max-w-[250px] border-b border-foreground-muted active:opacity-65"
+            className="min-w-0 shrink border-b border-foreground-tertiary active:opacity-65"
           >
             <Text
               className="text-2xl font-t3-medium tracking-tight text-foreground"
@@ -887,7 +889,7 @@ export function NewTaskDraftScreen(props: {
             testID="new-task-hero-scroll"
           >
             <View style={{ flexGrow: 1 }} />
-            {hero}
+            <Animated.View style={fadeStyle(!leaving)}>{hero}</Animated.View>
             <View style={{ flexGrow: 2 }} />
           </ScrollView>
         </View>
@@ -952,7 +954,7 @@ export function NewTaskDraftScreen(props: {
             : gt`Switches to the current checkout`
         }
         accessibilityLabel={workspaceLabel}
-        disabled={isComposerInteractionLocked || !(flow.isGitRepo || flow.tracksGitRepositories)}
+        disabled={isComposerInteractionLocked}
         renderIcon={(size) => (
           <NewTaskWorkspaceIcon
             workspaceMode={flow.workspaceMode}
@@ -1011,7 +1013,7 @@ export function NewTaskDraftScreen(props: {
   );
 
   const draftControls = (viewportHeight: number) => (
-    <View className="pb-1">
+    <Animated.View className="pb-1" style={fadeStyle(!leaving)}>
       {projectClone && projectClone.phase !== "done" && selectedProject ? (
         <View className="px-1 pb-2">
           <ProjectCloneBanner
@@ -1037,8 +1039,11 @@ export function NewTaskDraftScreen(props: {
         </View>
       ) : null}
       {viewportHeight < SHORT_DRAFT_VIEWPORT_HEIGHT ? contextControls : null}
-      {flow.canChooseWorkspace ? workspaceControls : null}
-    </View>
+      {/* A plain folder has no checkout or branch to pick. */}
+      {flow.canChooseWorkspace && (flow.isGitRepo || flow.tracksGitRepositories)
+        ? workspaceControls
+        : null}
+    </Animated.View>
   );
 
   if (!flow.selectedModel) {
@@ -1142,6 +1147,8 @@ export function NewTaskDraftScreen(props: {
         threadCwd={flow.workspaceCwd}
         selectedThreadQueueCount={0}
         queuedMessages={[]}
+        messagesJoiningQueue={[]}
+        queuedCount={0}
         dispatchingMessageId={null}
         serverConfig={selectedEnvironmentServerConfig}
         usesAutomaticContentInsets

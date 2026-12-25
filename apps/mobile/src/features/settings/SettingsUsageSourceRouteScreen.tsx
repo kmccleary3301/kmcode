@@ -74,11 +74,11 @@ export function SettingsUsageSourceRouteScreen({
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {row === undefined ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This usage source no longer exists.`}

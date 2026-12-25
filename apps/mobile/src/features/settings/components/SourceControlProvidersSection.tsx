@@ -13,7 +13,6 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SettingsSecretValue } from "@t3tools/contracts/settingsSecretValue";
-import * as Option from "effect/Option";
 import { useNavigation } from "@react-navigation/native";
 import { type M, msg, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
@@ -30,6 +29,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { ConnectionFormField } from "../../connection/ConnectionFormField";
 import { SourceControlIcon } from "../../projects/SourceControlIcon";
 import type { SettingsTarget } from "../settings-environment-filter";
+import * as Dialog from "../../../components/ui/Dialog";
 import { SettingsProviderRow } from "./SettingsProviderRow";
 import { SettingsSection } from "./SettingsSection";
 
@@ -112,19 +112,20 @@ function EnvironmentProviders(props: {
               />
             }
             label={item.label}
-            detail={Option.getOrNull(item.version)}
             description={sourceControlProviderSummary(item, messages)}
             ready={sourceControlProviderReady(item)}
             separated={index > 0}
-            {...(definition?.credentials || definition?.settings
-              ? {
-                  onPress: () =>
-                    navigation.navigate("SettingsSourceControlProvider", {
-                      environmentId,
-                      kind: item.kind,
-                    }),
-                }
-              : {})}
+            onPress={() => {
+              // A host with nothing to set up here still explains how to make it work.
+              if (!definition?.credentials && !definition?.settings) {
+                Dialog.alert(item.label, sourceControlProviderSummary(item, messages));
+                return;
+              }
+              navigation.navigate("SettingsSourceControlProvider", {
+                environmentId,
+                kind: item.kind,
+              });
+            }}
             toggle={{
               accessibilityLabel: gt`Offer ${{ provider: item.label }} when adding or publishing a project`,
               value: isSourceControlProviderOffered(offered, item.kind),
@@ -326,9 +327,7 @@ export function SourceControlHostFieldsForm(props: {
         <View key={field.key} className="gap-1.5">
           {field.secret ? (
             <>
-              <Text className="text-2xs font-t3-bold tracking-[0.8px] text-foreground-muted">
-                {field.label.toUpperCase()}
-              </Text>
+              <Text className="text-xs font-t3-medium text-foreground-muted">{field.label}</Text>
               <SecretTextInput
                 accessibilityLabel={field.label}
                 placeholder={

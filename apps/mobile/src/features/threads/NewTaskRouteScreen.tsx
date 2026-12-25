@@ -1,9 +1,12 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { isDraftThreadRoute } from "./thread-route-state";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { NavigationRow } from "../../components/ui/NavigationRow";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { AppBar } from "../../components/ui/AppBar";
 import {
   StackActions,
@@ -24,7 +27,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { cn } from "../../lib/cn";
 import { runtimeConnectionErrorText } from "../connection/environmentStatusText";
@@ -398,9 +401,9 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
         >
           {scratchOption !== null && listScopes.length > 0 ? (
             Platform.OS === "android" ? (
-              <View collapsable={false} className="overflow-hidden rounded-[28px] bg-grouped-card">
+              <RaisedSurface collapsable={false} className="overflow-hidden">
                 <NavigationRow
-                  className="bg-grouped-card"
+                  className="bg-raised"
                   title={gt`No project`}
                   subtitle={gt`Start a task without a project`}
                   disabled={!canStartScratch}
@@ -414,10 +417,10 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     />
                   }
                 />
-              </View>
+              </RaisedSurface>
             ) : (
-              <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
-                <Pressable
+              <RaisedSurface collapsable={false} className="overflow-hidden">
+                <RowPressable
                   accessibilityRole="button"
                   accessibilityLabel={gt`No project`}
                   disabled={!canStartScratch}
@@ -436,7 +439,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     />
                   </View>
                   <View className="min-w-0 flex-1">
-                    <Text className="text-base font-t3-bold leading-snug">
+                    <Text className="text-base font-t3-medium leading-snug">
                       <T>No project</T>
                     </Text>
                     <Text className="text-xs leading-snug text-foreground-muted" numberOfLines={1}>
@@ -449,8 +452,8 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                     tintColorClassName="accent-chevron"
                     type="monochrome"
                   />
-                </Pressable>
-              </View>
+                </RowPressable>
+              </RaisedSurface>
             )
           ) : null}
           {listScopes.length === 0 ? (
@@ -464,7 +467,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               {projectEmptyState.loading ? (
                 <AppActivityIndicator colorClassName="accent-icon-muted" />
               ) : null}
-              <Text className="text-center text-lg font-t3-bold text-foreground">
+              <Text className="text-center text-lg font-t3-medium text-foreground">
                 {projectEmptyState.title}
               </Text>
               <Text className="text-center text-sm leading-normal text-foreground-muted">
@@ -526,7 +529,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
             </View>
           ) : visibleScopes.length === 0 ? (
             <View className="items-center gap-2 px-6 py-8">
-              <Text className="text-center text-lg font-t3-bold text-foreground">
+              <Text className="text-center text-lg font-t3-medium text-foreground">
                 <T>No matching projects</T>
               </Text>
               <Text className="text-center text-sm leading-normal text-foreground-muted">
@@ -534,14 +537,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
               </Text>
             </View>
           ) : (
-            <View
-              collapsable={false}
-              className={
-                Platform.OS === "android"
-                  ? "overflow-hidden rounded-[28px] bg-grouped-card"
-                  : "overflow-hidden rounded-[24px] bg-grouped-card"
-              }
-            >
+            <RaisedSurface collapsable={false} className="overflow-hidden">
               {visibleScopes.map((scope, scopeIndex) => {
                 const hasMultipleProjects = scope.projects.length > 1;
                 const selectionTarget = getProjectScopeSelectionTarget(
@@ -552,7 +548,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                 if (Platform.OS === "android") {
                   return (
                     <NavigationRow
-                      className="bg-grouped-card"
+                      className="bg-raised"
                       key={scope.key}
                       title={scope.title}
                       subtitle={
@@ -587,16 +583,14 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                   );
                 }
                 return (
-                  <View
-                    key={scope.key}
-                    className={cn(scopeIndex > 0 && "border-t border-border-subtle")}
-                  >
-                    <Pressable
+                  <View key={scope.key}>
+                    {scopeIndex > 0 ? <RowSeparator /> : null}
+                    <RowPressable
                       accessibilityRole="button"
                       accessibilityLabel={scope.title}
                       disabled={reservedDestinationProject !== null}
                       onPress={() => chooseProject(selectionTarget)}
-                      className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5"
+                      className="flex-row items-center gap-3 bg-raised px-4 py-3.5"
                     >
                       <View className="h-7 w-7 items-center justify-center">
                         <ProjectFavicon
@@ -613,7 +607,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         />
                       </View>
                       <View className="min-w-0 flex-1">
-                        <Text className={cn("text-base leading-snug", "font-t3-bold")}>
+                        <Text className={cn("text-base leading-snug", "font-t3-medium")}>
                           {scope.title}
                         </Text>
                         <Text
@@ -637,11 +631,11 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
                         tintColorClassName="accent-chevron"
                         type="monochrome"
                       />
-                    </Pressable>
+                    </RowPressable>
                   </View>
                 );
               })}
-            </View>
+            </RaisedSurface>
           )}
         </ScrollView>
       </ScreenContent>

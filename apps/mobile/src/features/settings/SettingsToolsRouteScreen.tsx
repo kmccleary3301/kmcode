@@ -57,11 +57,11 @@ export function SettingsToolsRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {online.length === 0 ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {gt`Use the filter above to select a connected environment.`}
           </Text>
         ) : (

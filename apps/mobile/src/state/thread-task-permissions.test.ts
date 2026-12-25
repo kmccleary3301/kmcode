@@ -208,7 +208,11 @@ vi.mock("./threads", async () => {
 });
 vi.mock("./use-thread-outbox", async () => {
   const { Atom } = await import("effect/reactivity");
-  return { dispatchingQueuedMessageIdsAtom: Atom.make({}), useThreadOutboxMessages: () => ({}) };
+  return {
+    dispatchingQueuedMessageIdsAtom: Atom.make({}),
+    retryingQueuedMessageIdsAtom: Atom.make({}),
+    useThreadOutboxMessages: () => ({}),
+  };
 });
 vi.mock("./thread-outbox", () => ({ enqueueThreadOutboxMessage: state.enqueue }));
 vi.mock("./composer-attachment-uploads", async () => {

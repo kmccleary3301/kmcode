@@ -31,8 +31,8 @@ export function issueStatus(state: IssueState): {
     return {
       label,
       icon: "git.issue",
-      tint: "accent-adaptive-emerald-600-400",
-      text: "text-adaptive-emerald-600-400",
+      tint: "accent-success",
+      text: "text-success",
     };
   if (state.closeReason !== undefined && state.closeReason !== "completed")
     return {
@@ -44,8 +44,8 @@ export function issueStatus(state: IssueState): {
   return {
     label,
     icon: "checkmark.circle",
-    tint: "accent-adaptive-violet-600-400",
-    text: "text-adaptive-violet-600-400",
+    tint: "accent-foreground-muted",
+    text: "text-foreground-muted",
   };
 }
 
@@ -81,10 +81,7 @@ export function issueCommandError(
 export function IssueLabelPill({ label }: { readonly label: IssueLabel }) {
   const color = pullRequestLabelColor(label.color);
   return (
-    <View
-      className="max-w-full flex-row items-center gap-1.5 rounded-2xl bg-grouped-card px-3 py-1"
-      style={color ? { backgroundColor: `${color}20` } : undefined}
-    >
+    <View className="max-w-full flex-row items-center gap-1.5 rounded-full bg-subtle px-3 py-1">
       {color ? (
         <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />
       ) : null}

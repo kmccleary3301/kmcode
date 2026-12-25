@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { getMessages, msg, T, useGT, useLocale, useMessages, Var } from "gt-react-native";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { weekdayShortLabel } from "@t3tools/client-runtime/weekday-label";
@@ -221,11 +222,8 @@ function FormField(props: {
   readonly borderTop?: boolean;
 }) {
   return (
-    <View
-      className={
-        props.borderTop ? "gap-2 border-t border-border-subtle px-4 py-3" : "gap-2 px-4 py-3"
-      }
-    >
+    <View className="gap-2 px-4 py-3">
+      {props.borderTop ? <RowSeparator /> : null}
       <Text className="text-sm text-foreground-muted">{props.label}</Text>
       <RNTextInput
         accessibilityLabel={props.label}
@@ -259,7 +257,8 @@ function WebhookFilterRows(props: {
     <>
       {props.filters.map((filter, index) => (
         <View key={filter.id}>
-          <View className="flex-row items-center gap-3 border-t border-border-subtle px-4 pt-3">
+          <View className="flex-row items-center gap-3 px-4 pt-3">
+            <RowSeparator />
             <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
               <T>
                 Filter <Var>{index + 1}</Var>
@@ -321,8 +320,9 @@ function WebhookFilterRows(props: {
                 : filters,
             )
           }
-          className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
+          className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
         >
+          <RowSeparator />
           <Text textRole="body" className="min-w-0 flex-1 text-foreground">
             <T>Add filter</T>
           </Text>
@@ -356,12 +356,9 @@ function PickerRow(props: {
       accessibilityState={{ disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
-      className={
-        props.borderTop
-          ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70 disabled:opacity-50"
-          : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70 disabled:opacity-50"
-      }
+      className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70 disabled:opacity-50"
     >
+      {props.borderTop ? <RowSeparator /> : null}
       <Text textRole="body" className="text-foreground">
         {props.label}
       </Text>
@@ -434,7 +431,7 @@ export function SettingsScheduledTasksRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {visibleEnvironments.length > 0 ? (
@@ -477,7 +474,7 @@ export function SettingsScheduledTasksRouteScreen() {
             />
           ))
         ) : (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {availableTargets.length === 0
               ? gt`Connect an environment to view and create scheduled tasks.`
               : gt`No environments match these filters. Change the filter above.`}
@@ -596,7 +593,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {editor ? (
@@ -660,7 +657,7 @@ function SettingsScheduledTaskEditorScreen({ title }: { readonly title: string }
             }}
           />
         ) : (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {availableTargets.length === 0
               ? gt`Connect an environment to create a scheduled task.`
               : gt`No environments match the current filters. Change the filters to create a task.`}
@@ -918,7 +915,7 @@ function TaskForm({
             <T>This environment is disconnected. Reconnect before saving.</T>
           </Text>
         ) : null}
-        <SettingsSection>
+        <SettingsSection separated>
           <SettingsSelectRow
             label={gt`Runs on`}
             value={environmentLabel}
@@ -1079,6 +1076,7 @@ function TaskForm({
         {draft.threadMode === "continue" &&
         config?.environment.capabilities.scheduledTaskSendMode === true ? (
           <SettingsSection
+            separated
             title={gt`Thread`}
             footer={m(SCHEDULED_TASK_SEND_MODE_COPY[draft.sendMode].description)}
           >
@@ -1218,8 +1216,9 @@ function TaskForm({
                     : gt`Time, ${{ time: formatTime(draft.schedule.timeOfDay) }}`
                 }
                 onPress={() => setTimePickerOpen((open) => !open)}
-                className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
+                className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
               >
+                <RowSeparator />
                 <Text textRole="body" className="text-foreground">
                   {gt({ context: "time of day" })`Time`}
                 </Text>
@@ -1297,9 +1296,12 @@ function TaskForm({
               />
             </>
           ) : draft.schedule.mode === "webhook" && webhookDenial !== undefined && draft.enabled ? (
-            <Text className="border-t border-border-subtle px-4 py-3 text-sm text-foreground-muted">
-              {gt`${{ reason: webhookDenial }} Switch the task to a timer, or turn it off, to save it.`}
-            </Text>
+            <View>
+              <RowSeparator />
+              <Text className="px-4 py-3 text-sm text-foreground-muted">
+                {gt`${{ reason: webhookDenial }} Switch the task to a timer, or turn it off, to save it.`}
+              </Text>
+            </View>
           ) : draft.schedule.mode === "once" ? (
             (["date", "time"] as const).map((field) => {
               const runAt = new Date(draft.schedule.runAt);
@@ -1312,8 +1314,9 @@ function TaskForm({
                       field === "date" ? gt`Date, ${{ date: label }}` : gt`Time, ${{ time: label }}`
                     }
                     onPress={() => setRunAtPicker((open) => (open === field ? null : field))}
-                    className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
+                    className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
                   >
+                    <RowSeparator />
                     <Text textRole="body" className="text-foreground">
                       {field === "date" ? gt`Date` : gt({ context: "time of day" })`Time`}
                     </Text>
@@ -1482,7 +1485,8 @@ function TaskForm({
               </Text>
             </>
           ) : null}
-          <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3">
+          <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+            <RowSeparator />
             <Text textRole="body" className="min-w-0 flex-1 text-foreground">
               {gt({ context: "switch label, whether the task runs" })`Enabled`}
             </Text>
@@ -1494,7 +1498,7 @@ function TaskForm({
           </View>
         </SettingsSection>
         {draft.schedule.mode === "fixed_time" ? (
-          <Text className="px-2 text-sm text-foreground-muted">
+          <Text className="px-4 text-sm text-foreground-muted">
             <T>Time uses the environment's time zone, which may differ from your phone's.</T>
           </Text>
         ) : null}
@@ -1543,7 +1547,8 @@ function WebhookScheduleDetails({
   const webhook = task?.schedule.type === "webhook" ? task.webhook : undefined;
   const resolved = webhook ? webhookAddress(webhook, httpBaseUrl, m) : null;
   return (
-    <View className="gap-2 border-t border-border-subtle px-4 py-3">
+    <View className="gap-2 px-4 py-3">
+      <RowSeparator />
       <Text className="text-sm text-foreground-muted">
         {gt`The prompt can use ${{ body: "{{body.a.b}}" }}, ${{ headers: "{{headers.name}}" }}, ${{ query: "{{query.name}}" }}, ${{ wholeBody: "{{body}}" }} and ${{ request: "{{request}}" }}. The filled-in prompt is all the agent sees.`}
       </Text>
@@ -1704,14 +1709,8 @@ function EnvironmentTasks({
         </>
       ) : (
         visibleTasks?.map((task, index) => (
-          <View
-            key={task.id}
-            className={
-              index === 0
-                ? "flex-row items-start gap-1 px-4 py-3"
-                : "flex-row items-start gap-1 border-t border-border-subtle px-4 py-3"
-            }
-          >
+          <View key={task.id} className="flex-row items-start gap-1 px-4 py-3">
+            {index > 0 ? <RowSeparator /> : null}
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Edit ${{ title: task.title }}`}
@@ -1817,19 +1816,14 @@ function ScheduledTaskTemplates({
   const gt = useGT();
   const m = useMessages();
   return (
-    <View className="border-t border-border-subtle">
+    <View>
+      <RowSeparator />
       <Text className="px-4 pt-3 text-sm font-t3-medium text-foreground-muted">
         <T>Start from an example</T>
       </Text>
       {SCHEDULED_TASK_TEMPLATES.map((template, index) => (
-        <View
-          key={template.id}
-          className={
-            index === 0
-              ? "flex-row items-center gap-2 px-4 py-3"
-              : "flex-row items-center gap-2 border-t border-border-subtle px-4 py-3"
-          }
-        >
+        <View key={template.id} className="flex-row items-center gap-2 px-4 py-3">
+          {index > 0 ? <RowSeparator /> : null}
           <View className="min-w-0 flex-1 gap-1">
             <Text textRole="body" className="text-foreground" numberOfLines={1}>
               {m(template.title)}

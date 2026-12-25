@@ -11,12 +11,12 @@ import { defaultMinSize, height, size, width } from "@expo/ui/jetpack-compose/mo
 import { View } from "react-native";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { useScaledTextRole } from "../../features/settings/appearance/useScaledTextRole";
+import { useNativeTextStyle } from "../../features/settings/appearance/useScaledTextRole";
 import { SymbolView } from "./AppSymbol";
 
 export function FloatingActionButton(props: FloatingActionButtonProps) {
   const { themeVariables: colors } = useAppearancePreferences();
-  const typography = useScaledTextRole("footnote");
+  const typography = useNativeTextStyle("footnote", "medium");
   const { scale, iconSize: standardIconSize, fabSize, largeFabSize } = useAndroidControlSizing();
   const buttonSize = props.variant === "large" ? largeFabSize : fabSize;
   const primary = props.tone === "primary";
@@ -57,7 +57,7 @@ export function FloatingActionButton(props: FloatingActionButtonProps) {
             </Component.Icon>
             {props.variant === "extended" ? (
               <ExtendedFloatingActionButton.Text>
-                <Text color={contentColor} style={{ ...typography, fontWeight: "500" }}>
+                <Text color={contentColor} style={typography}>
                   {props.label}
                 </Text>
               </ExtendedFloatingActionButton.Text>

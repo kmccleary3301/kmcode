@@ -13,7 +13,7 @@ export function FitSheet({
   footer,
   avoidsKeyboard,
   children,
-  contentContainerClassName = "gap-2 p-2",
+  contentContainerClassName = "gap-4 px-5 pt-2",
   contentContainerStyle,
   ...scrollProps
 }: FitSheetProps) {

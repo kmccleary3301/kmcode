@@ -1,3 +1,4 @@
+import { Button } from "../../components/ui/Button";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { isProviderCheckPending } from "@t3tools/client-runtime/state/provider-instance-display";
 import { serverUpdateFailureText, splitMoreInfoLink } from "@t3tools/client-runtime/state/server";
@@ -215,7 +216,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!environment ? (
@@ -224,7 +225,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
           </Text>
         ) : (
           <>
-            <SettingsSection title={gt`Connection`}>
+            <SettingsSection separated title={gt`Connection`}>
               <ConnectionEnvironmentRow
                 environment={environment}
                 expanded={connectionExpanded}
@@ -232,7 +233,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 onReconnect={connections.onReconnectEnvironment}
                 onRemove={connections.onRemoveEnvironmentPress}
                 onSetEnabled={connections.onSetEnvironmentEnabled}
-                onSetPinned={connections.onSetEnvironmentPinned}
                 onUpdate={connections.onUpdateEnvironment}
               />
               <SettingsSwitchRow
@@ -266,11 +266,11 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 label={environment.environmentLabel}
               />
             ) : !connected ? (
-              <Text className="px-2 text-sm text-foreground-muted">
+              <Text className="px-4 text-sm text-foreground-muted">
                 <T>Connect this environment to manage it.</T>
               </Text>
             ) : !allowed ? (
-              <Text className="px-2 text-sm text-foreground-muted">
+              <Text className="px-4 text-sm text-foreground-muted">
                 {AsyncResult.isFailure(sessionResult) || session === null || !session.authenticated
                   ? sessionPermissionsUnavailableMessage(
                       {
@@ -285,7 +285,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
               </Text>
             ) : null}
             {parsedError ? (
-              <Text selectable className="px-2 text-sm text-danger-foreground">
+              <Text selectable className="px-4 text-sm text-danger-foreground">
                 {parsedError.text}
                 {parsedError.moreInfoUrl ? (
                   <>
@@ -301,10 +301,10 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                 ) : null}
               </Text>
             ) : null}
-            {notice ? <Text className="px-2 text-sm text-foreground-muted">{notice}</Text> : null}
+            {notice ? <Text className="px-4 text-sm text-foreground-muted">{notice}</Text> : null}
             {config && !outdated ? (
               <>
-                <SettingsSection title="T3 Code">
+                <SettingsSection separated title="T3 Code">
                   <View className="gap-1 p-4">
                     <Text className="text-base text-foreground">
                       <T>
@@ -392,7 +392,7 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                     />
                   ) : null}
                 </SettingsSection>
-                <SettingsSection title={gt`Providers`}>
+                <SettingsSection separated title={gt`Providers`}>
                   <SettingsActionRow
                     icon="arrow.clockwise"
                     label={gt`Refresh providers`}
@@ -426,6 +426,20 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             <Text className="min-w-0 flex-1 text-base font-t3-medium text-foreground">
                               {provider.displayName ?? provider.driver}
                             </Text>
+                            {canUpdateEnvironmentProvider(provider) ? (
+                              <Button
+                                label={gt({ context: "verb, install an update" })`Update`}
+                                accessibilityLabel={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
+                                size="compact"
+                                disabled={
+                                  providerUpdateBlocked ||
+                                  updatingProviders.has(provider.instanceId) ||
+                                  !canManageProviders
+                                }
+                                loading={updatingProviders.has(provider.instanceId)}
+                                onPress={() => requestProviderUpdate(provider)}
+                              />
+                            ) : null}
                           </View>
                           <Text className="text-sm text-foreground-muted">
                             {provider.versionAdvisory?.latestVersion
@@ -480,19 +494,6 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                             </Text>
                           ) : null}
                         </View>
-                        {canUpdateEnvironmentProvider(provider) ? (
-                          <SettingsActionRow
-                            icon="arrow.up.circle"
-                            label={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
-                            disabled={
-                              providerUpdateBlocked ||
-                              updatingProviders.has(provider.instanceId) ||
-                              !canManageProviders
-                            }
-                            loading={updatingProviders.has(provider.instanceId)}
-                            onPress={() => requestProviderUpdate(provider)}
-                          />
-                        ) : null}
                       </View>
                     ))}
                 </SettingsSection>

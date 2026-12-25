@@ -1,3 +1,6 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { appAtomRegistry } from "../../state/atom-registry";
@@ -91,11 +94,16 @@ function ArrangementRow(props: {
   children: ReactNode;
 }) {
   const { dragging, offset, lifted } = props;
+  const { reduced, enter } = useMobileMotion();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: dragging
-          ? withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System })
+          ? withTiming(offset, {
+              duration: reduced ? 0 : enter,
+              easing: MOBILE_EASING.move,
+              reduceMotion: ReduceMotion.System,
+            })
           : offset,
       },
     ],
@@ -104,7 +112,7 @@ function ArrangementRow(props: {
   return (
     <Reanimated.View
       style={[{ height: props.height }, style]}
-      className="flex-row items-center border-b border-border-subtle px-5"
+      className="flex-row items-center border-b-hairline border-border-subtle px-5"
     >
       {props.children}
     </Reanimated.View>
@@ -619,7 +627,7 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                                 setExpanded((value) => ({ ...value, [section]: !value[section] }));
                             }}
                           >
-                            <Text className="text-sm font-t3-semibold text-foreground-muted">
+                            <Text className="text-sm font-t3-medium text-foreground-muted">
                               {gt`${{ section: m(SECTION_LABELS[item.section]) }} (${{
                                 count:
                                   item.section === "settled"
@@ -636,24 +644,26 @@ function ThreadArrangementSheet(props: { onClose: () => void }) {
                 {visiblePreview ? (
                   <Animated.View
                     pointerEvents="none"
-                    className="absolute left-5 right-5 justify-center rounded-xl border border-border bg-screen px-4"
+                    className="absolute left-5 right-5"
                     style={{ top: 0, height: rowHeight, transform: [{ translateY }] }}
                   >
-                    <Text
-                      numberOfLines={visiblePreview.destination?.section ? 1 : 2}
-                      className="text-base font-t3-medium"
-                    >
-                      {visiblePreview.thread.title}
-                    </Text>
-                    {visiblePreview.destination?.section ? (
-                      <Text className="text-xs text-foreground-muted">
-                        {threadDragAction(
-                          visiblePreview.sourceSection,
-                          visiblePreview.destination.section,
-                          m,
-                        )}
+                    <RaisedSurface floating className="flex-1 justify-center px-4">
+                      <Text
+                        numberOfLines={visiblePreview.destination?.section ? 1 : 2}
+                        className="text-base font-t3-medium"
+                      >
+                        {visiblePreview.thread.title}
                       </Text>
-                    ) : null}
+                      {visiblePreview.destination?.section ? (
+                        <Text className="text-xs text-foreground-muted">
+                          {threadDragAction(
+                            visiblePreview.sourceSection,
+                            visiblePreview.destination.section,
+                            m,
+                          )}
+                        </Text>
+                      ) : null}
+                    </RaisedSurface>
                   </Animated.View>
                 ) : null}
               </View>

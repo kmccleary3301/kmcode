@@ -84,6 +84,10 @@ vi.mock("../../../components/ui/FitSheet", () => ({
     </>
   ),
 }));
+vi.mock("../../../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+}));
+vi.mock("../../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
   AppText: (props: { readonly accessibilityRole?: string; readonly children?: ReactNode }) => {

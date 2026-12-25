@@ -29,6 +29,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { scopedProjectKey, scopedThreadKey } from "../../lib/scopedEntities";
 import { useOlderSettledShelf, useOlderSettledShelfGrowth } from "../../state/olderSettledShelf";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
+import { arrangeInboxSections } from "./thread-inbox-sections";
 import { resolveThreadListSnoozePresetsByEnvironment } from "./threadList";
 import { computeThreadMoveAvailability } from "./threadOrder";
 
@@ -384,7 +385,7 @@ export function useThreadList(input: {
       layout.items,
       visibleReorderMask,
     );
-    return buildThreadListRowItems({
+    const rows = buildThreadListRowItems({
       items: layout.items,
       pendingTasks,
       projectFolders: layout.projectFolders,
@@ -405,8 +406,10 @@ export function useThreadList(input: {
       moveAvailability,
       shelfPreferencesLoading: !input.shelfPreferencesLoaded,
       groupHeadings: layout.groupHeadings,
+      unreadTimes: true,
       resolve: messages,
     });
+    return arrangeInboxSections(rows);
   }, [
     layout,
     pendingTasks,

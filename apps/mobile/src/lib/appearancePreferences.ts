@@ -151,13 +151,15 @@ export function resolveMarkdownFontSizes(baseFontSize: number): ResolvedMarkdown
   return {
     s: Math.max(10, Math.round(14 * scale)),
     m,
-    h1: Math.max(16, Math.round(21 * scale)),
+    h1: Math.max(16, Math.round(22 * scale)),
     h2: Math.max(14, Math.round(19 * scale)),
     h3: Math.max(13, Math.round(17 * scale)),
-    h4: Math.max(12, Math.round(15 * scale)),
-    h5: Math.max(12, Math.round(15 * scale)),
-    h6: Math.max(12, Math.round(15 * scale)),
-    bodyLineHeight: Math.max(18, Math.round(MOBILE_TYPOGRAPHY.body.lineHeight * scale)),
+    // Never smaller than the text they introduce.
+    h4: m,
+    h5: m,
+    h6: m,
+    // Looser than the interface's body role: replies are read, not scanned.
+    bodyLineHeight: Math.max(18, Math.round(m * 1.5)),
     codeBlockFontSize,
     codeBlockLineHeight: codeBlockFontSize + 6,
   };

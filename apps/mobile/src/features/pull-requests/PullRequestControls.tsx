@@ -1,7 +1,9 @@
+import { DisclosureTurn } from "../../components/ui/Motion";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
-import { PR_ROW_LAYOUT } from "./pullRequestAnimations";
+import { useDisclosureLayout } from "../../components/ui/ListMotion";
 import { useNavigation } from "@react-navigation/native";
 import type { PullRequestDetail } from "@t3tools/contracts/pullRequest";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -12,6 +14,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Button } from "../../components/ui/Button";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { IconButton } from "../../components/ui/IconButton";
 import { Toolbar } from "../../components/ui/Toolbar";
 import { Menu } from "../../components/ui/Menu";
@@ -26,12 +29,10 @@ import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestAgentActions } from "./usePullRequestAgentActions";
 
 export function PullRequestCardGroup(props: { readonly children: ReactNode }) {
+  const layout = useDisclosureLayout();
   return (
-    <Animated.View
-      layout={PR_ROW_LAYOUT}
-      className="overflow-hidden rounded-[22px] border border-composer-border border-continuous bg-grouped-card"
-    >
-      {props.children}
+    <Animated.View layout={layout}>
+      <RaisedSurface className="overflow-hidden">{props.children}</RaisedSurface>
     </Animated.View>
   );
 }
@@ -58,7 +59,7 @@ export function PullRequestCardRow(props: {
       accessibilityState={props.expanded === undefined ? undefined : { expanded: props.expanded }}
       onPress={props.onPress}
       disabled={!props.onPress && !props.menu}
-      className={`${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b border-border-subtle"} ${props.onPress ? "active:opacity-70" : ""}`}
+      className={`${props.compact ? "min-h-11 py-2.5" : "min-h-13 py-3"} flex-row items-center gap-3 px-4 ${props.last || props.compact ? "" : "border-b-hairline border-border-subtle"} ${props.onPress ? "active:opacity-70" : ""}`}
     >
       <SymbolView
         name={props.icon}
@@ -93,17 +94,13 @@ export function PullRequestCardRow(props: {
           </Text>
         ) : null)}
       {props.onPress || props.menu ? (
-        <SymbolView
-          name={
-            props.expanded === undefined
-              ? "chevron.right"
-              : props.expanded
-                ? "chevron.up"
-                : "chevron.down"
-          }
-          size={11}
-          tintColorClassName="accent-icon-muted"
-        />
+        <DisclosureTurn expanded={!!props.expanded} to={180}>
+          <SymbolView
+            name={props.expanded === undefined ? "chevron.right" : "chevron.down"}
+            size={11}
+            tintColorClassName="accent-icon-muted"
+          />
+        </DisclosureTurn>
       ) : null}
     </Pressable>
   );
@@ -182,6 +179,11 @@ export function PullRequestActionToolbar(props: {
         style={{ paddingBottom: insets.bottom + 16 }}
         onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
       >
+        {/* Text ends before it reaches the toolbar and the system's buttons, as under the tabs. */}
+        <View pointerEvents="none" className="absolute inset-x-0 -bottom-px -top-4">
+          <EdgeFade edge="bottom" color={colors["--color-screen"]} style={{ height: 52 }} />
+          <View className="flex-1 bg-screen" />
+        </View>
         <Toolbar>
           <View className="flex-row items-center gap-2">
             {showAgentControls ? (

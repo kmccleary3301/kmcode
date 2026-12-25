@@ -1,6 +1,4 @@
 import { Platform, View } from "react-native";
-
-import { useResolveClassNames } from "uniwind";
 import { SymbolView } from "./AppSymbol";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
 import { RadioIndicator } from "./RadioIndicator";
@@ -12,24 +10,24 @@ export function ListRow(
     readonly tone?: "default" | "danger";
     /** Marks the row as the chosen option while it still navigates. */
     readonly selected?: boolean;
+    /** Replaces the label read from the row's own text, for a mark only drawn as an icon. */
+    readonly accessibilityLabel?: string;
   },
 ) {
-  const rippleStyle = useResolveClassNames("bg-subtle-strong");
   return (
     <RowPressable
       accessibilityRole="button"
-      accessibilityLabel={[props.label, props.problem, props.description, props.detail]
-        .filter(Boolean)
-        .join(", ")}
+      accessibilityLabel={
+        props.accessibilityLabel ??
+        [props.label, props.problem, props.description, props.detail].filter(Boolean).join(", ")
+      }
       accessibilityState={{
         disabled: Boolean(props.disabled),
         ...(props.selected === undefined ? {} : { checked: props.selected }),
       }}
       disabled={props.disabled}
       onPress={props.onPress}
-      android_ripple={{ color: rippleStyle.backgroundColor }}
-      unstable_pressDelay={Platform.OS === "android" ? 50 : undefined}
-      className="bg-grouped-card"
+      className="bg-transparent"
     >
       <ListRowLayout
         {...props}

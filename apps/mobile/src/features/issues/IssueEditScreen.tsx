@@ -76,17 +76,12 @@ export function IssueEditScreen({ route }: StaticScreenProps<IssueEditParams>) {
         autoFocus
         accessibilityLabel={isTitle ? gt`Issue title` : gt`Issue description`}
         placeholder={isTitle ? gt({ context: "issue title field" })`Title` : gt`Write in Markdown…`}
-        placeholderTextColorClassName="accent-foreground-muted"
         maxLength={isTitle ? 1024 : 65536}
         value={value}
         onChangeText={setDraft}
         returnKeyType={isTitle ? "done" : undefined}
         onSubmitEditing={isTitle ? () => void save() : undefined}
-        className={
-          isTitle
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
+        className={isTitle ? undefined : "min-h-48"}
         style={isTitle ? undefined : { textAlignVertical: "top" }}
       />
       {detail && !allowed ? (

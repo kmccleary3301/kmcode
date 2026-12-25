@@ -32,6 +32,23 @@ import IconArrowsMinimize from "@tabler/icons-react-native/IconArrowsMinimize";
 import IconBan from "@tabler/icons-react-native/IconBan";
 import IconBellRinging from "@tabler/icons-react-native/IconBellRinging";
 import IconBolt from "@tabler/icons-react-native/IconBolt";
+import IconBoltFilled from "@tabler/icons-react-native/IconBoltFilled";
+import IconBook from "@tabler/icons-react-native/IconBook";
+import IconCircleHalf2 from "@tabler/icons-react-native/IconCircleHalf2";
+import IconFileSearch from "@tabler/icons-react-native/IconFileSearch";
+import IconHandStop from "@tabler/icons-react-native/IconHandStop";
+import IconLogout from "@tabler/icons-react-native/IconLogout";
+import IconMessages from "@tabler/icons-react-native/IconMessages";
+import IconPictureInPicture from "@tabler/icons-react-native/IconPictureInPicture";
+import IconPictureInPictureOff from "@tabler/icons-react-native/IconPictureInPictureOff";
+import IconPlayerStop from "@tabler/icons-react-native/IconPlayerStop";
+import IconRotateClockwise2 from "@tabler/icons-react-native/IconRotateClockwise2";
+import IconSelector from "@tabler/icons-react-native/IconSelector";
+import IconShieldLock from "@tabler/icons-react-native/IconShieldLock";
+import IconViewportWide from "@tabler/icons-react-native/IconViewportWide";
+import IconZoomIn from "@tabler/icons-react-native/IconZoomIn";
+import IconZoomOut from "@tabler/icons-react-native/IconZoomOut";
+import IconZoomReset from "@tabler/icons-react-native/IconZoomReset";
 import IconBox from "@tabler/icons-react-native/IconBox";
 import IconBrain from "@tabler/icons-react-native/IconBrain";
 import IconCamera from "@tabler/icons-react-native/IconCamera";
@@ -163,6 +180,7 @@ import IconX from "@tabler/icons-react-native/IconX";
 import type { AndroidSymbol, SFSymbol, SymbolViewProps } from "expo-symbols";
 import { StyleSheet, View } from "react-native";
 import { withUniwind } from "uniwind";
+import { AsciiLoader } from "./AsciiLoader.android";
 
 const ANDROID_ICON_BY_SF_SYMBOL = {
   plusminus: IconPlusMinus,
@@ -173,6 +191,27 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "arrow.branch": IconGitBranch,
   "arrow.left": IconArrowLeft,
   "arrow.right": IconArrowRight,
+  "1.magnifyingglass": IconZoomReset,
+  "arrow.clockwise.circle": IconRotateClockwise2,
+  "bolt.fill": IconBoltFilled,
+  book: IconBook,
+  "bubble.left.and.text.bubble.right": IconMessages,
+  "chevron.up.chevron.down": IconSelector,
+  "circle.lefthalf.filled": IconCircleHalf2,
+  "doc.on.clipboard": IconClipboard,
+  "doc.text.magnifyingglass": IconFileSearch,
+  "document.on.document": IconCopy,
+  "hand.raised": IconHandStop,
+  "keyboard.chevron.compact.down": IconKeyboardHide,
+  "lock.fill": IconLock,
+  "lock.shield": IconShieldLock,
+  "minus.magnifyingglass": IconZoomOut,
+  "pip.enter": IconPictureInPicture,
+  "pip.exit": IconPictureInPictureOff,
+  "plus.magnifyingglass": IconZoomIn,
+  "rectangle.and.arrow.up.right.and.arrow.down.left": IconViewportWide,
+  "rectangle.portrait.and.arrow.right": IconLogout,
+  stop: IconPlayerStop,
   "arrow.left.arrow.right": IconArrowsLeftRight,
   "arrow.clockwise": IconRefresh,
   "arrow.triangle.2.circlepath": IconRefresh,
@@ -325,6 +364,7 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
   "plus.bubble": IconMessagePlus,
   "ellipsis.bubble": IconMessageDots,
   robot: IconRobot,
+  "agent.working": AsciiLoader,
   "user.exclamation": IconUserExclamation,
   "text.word.spacing": IconLetterSpacing,
   textformat: IconLetterCase,
@@ -349,8 +389,9 @@ const ANDROID_ICON_BY_SF_SYMBOL = {
     | "git.issue"
     | "file.diff"
     | "robot"
+    | "agent.working"
     | "user.exclamation",
-    Icon
+    Icon | typeof AsciiLoader
   >
 >;
 const SF_ICON_LOOKUP: Partial<
@@ -362,8 +403,9 @@ const SF_ICON_LOOKUP: Partial<
     | "git.issue"
     | "file.diff"
     | "robot"
+    | "agent.working"
     | "user.exclamation",
-    Icon
+    Icon | typeof AsciiLoader
   >
 > = ANDROID_ICON_BY_SF_SYMBOL;
 

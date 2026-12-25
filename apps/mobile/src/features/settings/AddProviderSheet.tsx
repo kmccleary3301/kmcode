@@ -582,7 +582,7 @@ function ProviderDetails(props: {
   if (description === undefined) {
     return (
       <SheetFormScrollView>
-        <Text className="px-2 text-base text-foreground-muted">
+        <Text className="px-4 text-base text-foreground-muted">
           {several
             ? gt`None of these environments is connected. What you entered is kept.`
             : gt`The environment is not connected. Reconnect it and try again.`}

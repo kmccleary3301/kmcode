@@ -47,7 +47,10 @@ vi.mock("../../state/session", () => ({
 vi.mock("react-native", () => ({
   View: (props: { children?: ReactNode }) => <div>{props.children}</div>,
   ScrollView: (props: { children?: ReactNode }) => <div>{props.children}</div>,
-  TextInput: ({
+}));
+vi.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
+vi.mock("../../components/ui/AppText", () => ({
+  AppTextInput: ({
     value,
     onChangeText,
     accessibilityLabel,
@@ -62,9 +65,6 @@ vi.mock("react-native", () => ({
       onInput={(event) => onChangeText(event.currentTarget.value)}
     />
   ),
-}));
-vi.mock("expo-speech", () => ({ getAvailableVoicesAsync: async () => [] }));
-vi.mock("../../components/ui/AppText", () => ({
   AppText: ({
     children,
     accessibilityRole,
@@ -73,6 +73,7 @@ vi.mock("../../components/ui/AppText", () => ({
     accessibilityRole?: "alert";
   }) => <p role={accessibilityRole}>{children}</p>,
 }));
+vi.mock("../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
 vi.mock("../../components/ui/ListSection", () => ({
   ListSection: (props: { children?: ReactNode }) => <section>{props.children}</section>,
 }));

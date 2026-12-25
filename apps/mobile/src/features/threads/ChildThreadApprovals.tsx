@@ -16,7 +16,15 @@ import { childThreadApprovalsAtom, threadEnvironment } from "../../state/threads
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PendingApprovalCard } from "./PendingApprovalCard";
 
-function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
+function ChildApproval({
+  entry,
+  index,
+  total,
+}: {
+  readonly entry: ChildThreadApproval;
+  readonly index: number;
+  readonly total: number;
+}) {
   const gt = useGT();
   const canRespond = useEnvironmentScope(entry.thread.environmentId, AuthOrchestrationOperateScope);
   const respond = useAtomCommand(threadEnvironment.respondToApproval, { reportFailure: false });
@@ -24,13 +32,15 @@ function ChildApproval({ entry }: { entry: ChildThreadApproval }) {
   const [error, setError] = useState<string | null>(null);
   return (
     <View className="mx-3.5 my-2 gap-2">
-      <AppText className="font-t3-bold text-sm text-foreground">
+      <AppText className="font-t3-medium text-sm text-foreground">
         <T>
           Approval from <Var>{entry.title}</Var>
         </T>
       </AppText>
       <PendingApprovalCard
         environmentId={entry.thread.environmentId}
+        threadId={entry.thread.threadId}
+        approvalPosition={{ index, total }}
         canOperateThread={canRespond}
         approval={entry.approval}
         respondingApprovalId={responding ? entry.approval.requestId : null}
@@ -78,7 +88,7 @@ export function ChildThreadApprovals({
   return (
     <Animated.View style={heightStyle} className="overflow-hidden">
       <ScrollView keyboardShouldPersistTaps="handled" nestedScrollEnabled style={{ flexShrink: 1 }}>
-        {approvals.map((entry) => (
+        {approvals.map((entry, index) => (
           <ChildApproval
             key={JSON.stringify([
               entry.thread.environmentId,
@@ -86,6 +96,8 @@ export function ChildThreadApprovals({
               entry.approval.requestId,
             ])}
             entry={entry}
+            index={index}
+            total={approvals.length}
           />
         ))}
       </ScrollView>

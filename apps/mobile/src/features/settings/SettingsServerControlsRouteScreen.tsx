@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
 import { ENVIRONMENT_MACHINE_SYMBOLS } from "../../components/EnvironmentMachineSymbol";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
@@ -143,6 +144,11 @@ const STREAMING_CHOICES: ReadonlyArray<{
   readonly label: string;
   readonly description: string;
 }> = [
+  {
+    mode: "live",
+    label: msg("Live"),
+    description: msg("Show text as the agent writes it."),
+  },
   {
     mode: "turn",
     label: msg("After the turn"),
@@ -317,11 +323,11 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!hasConnectedSelection || reference === null ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {scopeConfigPending
               ? gt`Loading…`
               : projectSelected
@@ -486,8 +492,9 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                                 environmentId,
                                 codexMcpToolApprovalKey(approval),
                               ])}
-                              className="min-h-16 flex-row items-center gap-2 border-t border-border-subtle ps-4 pe-1"
+                              className="min-h-16 flex-row items-center gap-2 ps-4 pe-1"
                             >
+                              <RowSeparator />
                               <View className="min-w-0 flex-1 gap-1 py-3">
                                 <Text textRole="body" className="text-foreground">
                                   {approval.tool}
@@ -513,7 +520,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         <Pressable
                           accessibilityRole="button"
                           accessibilityLabel={gt`Reset all`}
-                          className="min-h-[48px] items-center justify-center border-t border-border-subtle px-4 active:opacity-60 disabled:opacity-45"
+                          className="min-h-[48px] items-center justify-center px-4 active:opacity-60 disabled:opacity-45"
                           disabled={
                             !rememberedApprovals.every(({ environmentId }) =>
                               writableEnvironments.has(environmentId),
@@ -526,6 +533,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                             )
                           }
                         >
+                          <RowSeparator />
                           <Text
                             textRole="body"
                             className="text-danger-foreground"
@@ -653,7 +661,7 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                   />
                 ) : null}
                 {!projectSelected ? (
-                  <SettingsSection title={gt`Manage environments`}>
+                  <SettingsSection separated title={gt`Manage environments`}>
                     {selectedTargets.map((target) => (
                       <SettingsRow
                         key={target.environmentId}
@@ -687,7 +695,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                     disabled={disabledFor("enableProviderUpdateChecks")}
                     onValueChange={(value) => write({ enableProviderUpdateChecks: value })}
                   />
-                  <View className="border-t border-border-subtle">
+                  <View>
+                    <RowSeparator />
                     <SettingsSwitchRow
                       icon="arrow.uturn.forward"
                       label={gt`Continue after restart`}
@@ -700,7 +709,8 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                       onValueChange={(value) => write({ continueThreadsAfterServerUpdate: value })}
                     />
                   </View>
-                  <View className="border-t border-border-subtle">
+                  <View>
+                    <RowSeparator />
                     <SettingsSwitchRow
                       icon="bolt.circle"
                       label={gt`Keep awake while agents work`}
@@ -801,7 +811,7 @@ function AgentFeedbackSection({
           </SettingsSection>
         );
       })}
-      <Text className="px-2 text-sm text-foreground-muted">
+      <Text className="px-4 text-sm text-foreground-muted">
         <T>
           Reports go to the T3 team. A report you ask for is shown to you first in a card, with an
           outline of recent turns. Turn on Include the conversation there to add the messages of the
@@ -821,7 +831,7 @@ function MixedValuesLabel(props: { readonly projectSelected: boolean }) {
           ? gt`Selected project checkouts use different values`
           : gt`Selected environments use different values`
       }
-      className="px-2 text-sm text-foreground-muted android:px-4"
+      className="px-4 text-sm text-foreground-muted"
     >
       <T>Mixed</T>
     </Text>
@@ -842,7 +852,7 @@ function ManagedPolicyNotice(props: { readonly targets: readonly ScopedMobileSet
   ];
   if (organizations.length === 0) return null;
   return (
-    <Text className="px-2 text-sm text-foreground-muted android:px-4">
+    <Text className="px-4 text-sm text-foreground-muted">
       <T>
         Some settings are managed by <Var>{organizations.join(", ")}</Var> and cannot be changed
         here.

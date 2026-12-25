@@ -3,8 +3,11 @@ import { useState } from "react";
 import { View } from "react-native";
 import { FormSheet } from "react-native-screens";
 import { useResolveClassNames } from "uniwind";
+import { MOBILE_SHAPE } from "../../lib/designTokens";
+import { MotionStage } from "./Motion";
 import { AppBar } from "./AppBar";
 import { BottomSheetContext } from "./BottomSheetContext";
+import { SheetEdge } from "./SheetEdge";
 import { RoutedFormSheetContext } from "./RoutedFormSheetContext";
 import { ScreenContent } from "./ScreenContent";
 import { SheetOpenContext } from "./SheetOpenContext";
@@ -25,6 +28,7 @@ export function Sheet(props: SheetProps) {
     <FormSheet
       isOpen={isOpen}
       detents={props.fullHeight ? [0.9] : [0.5, 0.9]}
+      preferredCornerRadius={MOBILE_SHAPE.sheet}
       prefersGrabberVisible={false}
       // Back and a swipe leave the pushed page first.
       preventNativeDismiss={
@@ -41,7 +45,11 @@ export function Sheet(props: SheetProps) {
       <BottomSheetContext value>
         <RoutedFormSheetContext value={false}>
           {/* Android FormSheet does not bound flex children. */}
-          <View collapsable={false} className="absolute inset-0 bg-header">
+          <MotionStage
+            phase={page?.key ?? ""}
+            collapsable={false}
+            className="absolute inset-0 bg-header"
+          >
             {page ? (
               <AppBar
                 sheet
@@ -81,7 +89,8 @@ export function Sheet(props: SheetProps) {
               pointerEvents="none"
               className="absolute top-1 h-1 w-8 self-center rounded-full bg-header-foreground/40"
             />
-          </View>
+            <SheetEdge />
+          </MotionStage>
         </RoutedFormSheetContext>
       </BottomSheetContext>
     </FormSheet>

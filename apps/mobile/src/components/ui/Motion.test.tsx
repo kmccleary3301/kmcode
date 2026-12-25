@@ -1,0 +1,172 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- react-native, react-native-reanimated, and react-native-worklets have no test build; these tests verify motion timing and reversals.
+import { act, type ReactNode } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { MOBILE_MOTION } from "../../lib/designTokens";
+import { ListCell, useListArrivals } from "./ListMotion";
+import { MotionSwap, useMobileMotion } from "./Motion";
+
+const motion = vi.hoisted(() => ({
+  duration: 200,
+  reduced: false,
+  timings: [] as number[],
+  exits: [] as (() => void)[],
+}));
+vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
+  useMobilePresentation: () => ({ duration: motion.duration }),
+}));
+vi.mock("../../lib/appState", () => ({ useReduceMotionEnabled: () => motion.reduced }));
+vi.mock("../../lib/easing", () => ({ MOBILE_EASING: {}, MOBILE_TRANSITION: {} }));
+vi.mock("react-native", () => ({ View: "div" }));
+vi.mock("react-native-worklets", () => ({
+  scheduleOnRN: (fn: (id: string) => void, id: string) => fn(id),
+}));
+vi.mock("react-native-reanimated", async () => {
+  const { useState } = await import("react");
+  const fade = {
+    duration: () => fade,
+    delay: () => fade,
+    easing: () => fade,
+    reduceMotion: () => fade,
+  };
+  return {
+    default: {
+      View: ({
+        children,
+        "aria-hidden": hidden,
+      }: {
+        children: ReactNode;
+        "aria-hidden"?: boolean;
+      }) => <div aria-hidden={hidden}>{children}</div>,
+    },
+    FadeIn: fade,
+    FadeOut: fade,
+    ReduceMotion: {},
+    useAnimatedStyle: () => ({}),
+    useSharedValue: (initial: number) =>
+      useState(() => {
+        let value = initial;
+        return {
+          get: () => value,
+          set: (next: number) => {
+            value = next;
+          },
+        };
+      })[0],
+    withDelay: (_delay: number, animation: number) => animation,
+    withTiming: (
+      value: number,
+      config: { duration: number },
+      complete?: (done: boolean) => void,
+    ) => {
+      motion.timings.push(config.duration);
+      if (value === 0 && complete) motion.exits.push(() => complete(true));
+      return value;
+    },
+  };
+});
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  motion.duration = MOBILE_MOTION.enter;
+  motion.reduced = false;
+  motion.timings.length = motion.exits.length = 0;
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+it("fades only a visible insertion, never first paint, recycling, reorder or search restoration", () => {
+  vi.useFakeTimers();
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  function Pooled({ ids, visible, enabled }: { ids: string; visible: string; enabled: boolean }) {
+    const arrivals = useListArrivals(
+      Array.from(ids, (key) => ({ key })),
+      enabled,
+    );
+    return (
+      <ListCell arrivals={arrivals} id={visible}>
+        {visible}
+      </ListCell>
+    );
+  }
+  const render = (ids: string, visible: string, enabled = true) => {
+    act(() => root.render(<Pooled ids={ids} visible={visible} enabled={enabled} />));
+    vi.advanceTimersByTime(500);
+  };
+  render("ab", "a");
+  render("ab", "b");
+  render("cba", "b");
+  render("cba", "c");
+  render("c", "c", false);
+  render("abc", "a");
+  expect(motion.timings).toEqual([]);
+  render("dabc", "d");
+  render("dabc", "a");
+  render("dabc", "d");
+  expect(motion.timings).toEqual([MOBILE_MOTION.adjust]);
+});
+
+it("fades an insertion whose cell the list assigns after the commit", () => {
+  const root = createRoot(document.createElement("div"));
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  function Late({ ids, visible }: { ids: string; visible: string }) {
+    const arrivals = useListArrivals(
+      Array.from(ids, (key) => ({ key })),
+      true,
+    );
+    return (
+      <ListCell arrivals={arrivals} id={visible}>
+        {visible}
+      </ListCell>
+    );
+  }
+  act(() => root.render(<Late ids="ab" visible="a" />));
+  act(() => root.render(<Late ids="abc" visible="a" />));
+  expect(motion.timings).toEqual([]);
+  act(() => root.render(<Late ids="abc" visible="c" />));
+  expect(motion.timings).toEqual([MOBILE_MOTION.adjust]);
+});
+
+it("keeps one accessible value when a late exit callback races a reversal", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const show = (value: string) =>
+    act(() => root.render(<MotionSwap value={value}>{(label) => label}</MotionSwap>));
+  show("A");
+  expect(motion.timings).toEqual([]);
+  show("B");
+  show("A");
+  act(() => motion.exits[0]?.());
+  expect(container.querySelector('[aria-hidden="false"]')?.textContent).toBe("A");
+  act(() => motion.exits[1]?.());
+  expect(container.textContent).toBe("A");
+});
+
+it("keeps short fades in Immediate and system reduced motion", () => {
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _dispose = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  function Probe() {
+    const { reduced, enter, exit } = useMobileMotion();
+    return (
+      <span>
+        {String(reduced)} {enter} {exit}
+      </span>
+    );
+  }
+  for (const [duration, reduced, expected] of [
+    [200, false, "false 200 150"],
+    [150, false, "false 150 120"],
+    [0, false, "true 120 100"],
+    [200, true, "true 120 100"],
+  ] as const) {
+    motion.duration = duration;
+    motion.reduced = reduced;
+    act(() => root.render(<Probe />));
+    expect(container.textContent).toBe(expected);
+  }
+});

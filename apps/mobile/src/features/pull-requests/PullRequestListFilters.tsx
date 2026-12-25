@@ -52,10 +52,9 @@ const resolveOptions = <Key extends string>(
   Object.fromEntries(
     Object.entries<string | Msg>(options).map(([key, title]) => [key, resolve(title)]),
   );
-// A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const ROW_STYLE =
   Platform.OS === "android"
-    ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
+    ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
 const id = (field: string, value: string) => JSON.stringify([field, value]);
 function choices(field: string, options: Readonly<Record<string, string>>, selected: string) {

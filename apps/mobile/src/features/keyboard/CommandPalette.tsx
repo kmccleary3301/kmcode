@@ -99,7 +99,7 @@ const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "palettePrevious",
   ...THREAD_JUMP_KEYBINDING_COMMANDS,
 ];
-const ROW_MIN_HEIGHT = 50;
+const ROW_MIN_HEIGHT = 56;
 
 const ACTION_ICONS: Record<string, AppSymbolName> = {
   newTask: "square.and.pencil",
@@ -131,9 +131,7 @@ function PaletteRow(props: {
   readonly searchQuery: string;
   readonly onSelect: () => void;
 }) {
-  const foregroundClassName = props.selected
-    ? "text-thread-selected-foreground"
-    : "text-foreground";
+  const foregroundClassName = props.selected ? "text-primary-text" : "text-foreground";
   const mutedForegroundClassName = props.selected
     ? "text-thread-selected-foreground-muted"
     : "text-foreground-muted";
@@ -170,7 +168,7 @@ function PaletteRow(props: {
       onPress={props.onSelect}
       className={cn(
         "mx-2 flex-row items-center gap-3 rounded-xl px-3 py-1",
-        props.selected && "bg-thread-selected",
+        props.selected && "bg-primary/[0.08]",
       )}
       style={{ minHeight: ROW_MIN_HEIGHT }}
     >
@@ -788,8 +786,8 @@ export function CommandPalette(props: {
                 borderRadius: 20,
               }}
             >
-              <View className="px-3 pb-2.5 pt-3.5">
-                <View className="min-h-[38px] flex-row items-center gap-1.5 pr-2.5 pl-[11px]">
+              <View className="px-3 pb-3 pt-3.5">
+                <View className="min-h-12 flex-row items-center gap-2 rounded-xl border border-subtle-strong bg-subtle px-3">
                   <SymbolView
                     name="magnifyingglass"
                     size={15}
@@ -804,7 +802,7 @@ export function CommandPalette(props: {
                     autoCorrect={false}
                     autoCapitalize="none"
                     clearButtonMode="while-editing"
-                    className="min-h-[34px] flex-1 px-0 py-0 font-sans text-base text-foreground"
+                    className="min-h-[42px] flex-1 px-0 py-0 font-sans text-base text-foreground"
                     value={query}
                     onChangeText={(value) => {
                       setQuery(value);

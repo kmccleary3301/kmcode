@@ -219,7 +219,6 @@ export function QuestionAttachments(props: {
           placeholder={
             props.question.options.length === 0 ? gt`Type your answer` : gt`Or type a custom answer`
           }
-          className="min-h-[54px] rounded-2xl border border-input-border bg-input px-3.5 py-3 font-sans text-base text-foreground"
         />
       </TextInputWrapper>
     </View>

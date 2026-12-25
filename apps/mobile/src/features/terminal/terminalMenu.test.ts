@@ -94,7 +94,7 @@ describe("buildThreadTerminalMenu", () => {
     ]);
   });
 
-  it("places Open new terminal before the empty project scripts placeholder", () => {
+  it("lists only the terminal when the project has no scripts", () => {
     const menu = buildThreadTerminalMenu({
       canOpenTerminal: true,
       canOperateTerminal: true,
@@ -108,7 +108,6 @@ describe("buildThreadTerminalMenu", () => {
     expect(menu).not.toBeNull();
     expect(menuActionsFromAppBarItems(menu!.items).map((action) => action.id)).toEqual([
       "terminal-new",
-      "script-none",
     ]);
   });
 });

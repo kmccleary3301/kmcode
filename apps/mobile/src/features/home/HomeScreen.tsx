@@ -1,3 +1,5 @@
+import { MotionStage } from "../../components/ui/Motion";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import {
   THREAD_LIST_SETTLED_INITIAL_COUNT,
@@ -16,7 +18,7 @@ import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef, LegendListState } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
-import { THREAD_LIST_ROW_LAYOUT } from "../threads/threadListAnimations";
+import { ListCell, useListArrivals, useListMotion } from "../../components/ui/ListMotion";
 import {
   type EnvironmentProject,
   type EnvironmentThreadShell,
@@ -99,13 +101,15 @@ import {
   ThreadListRow,
   ThreadListSettledShelfHeader,
   ThreadListShowMoreRow,
+  ThreadInboxSectionLabel,
   ThreadListSnoozedShelfHeader,
   ThreadListWorkingShelfHeader,
 } from "../threads/thread-list-items";
 import { useThreadRowProviderInstanceResolver } from "../threads/thread-provider-instance";
 import { useOpenThreadPullRequests } from "../threads/use-open-thread-pull-requests";
 import type { ThreadPrPresentation } from "../../state/thread-pr-presentation";
-import { isThreadListRowItem, type ThreadListRowItem } from "../threads/threadList";
+import type { ThreadInboxListItem } from "../threads/thread-inbox-sections";
+import { isThreadListRowItem } from "../threads/threadList";
 import {
   insertThreadListShelfSpacer,
   ThreadListShelfSpacer,
@@ -200,7 +204,7 @@ interface HomeScreenProps {
 
 const ESTIMATED_THREAD_LIST_ROW_HEIGHT = 72;
 
-type HomeListItem = ThreadListRowItem | ThreadListShelfSpacerItem;
+type HomeListItem = ThreadInboxListItem | ThreadListShelfSpacerItem;
 // Rows away from the viewport skip their swipe actions (see
 // swipe-row-activation), so render further ahead: a fast fling then reaches
 // rows that are already built instead of rows still being rebuilt.
@@ -211,7 +215,7 @@ interface ListScrollTarget {
   readonly viewOffset: number;
 }
 
-const ANDROID_LIST_TOP_SPACER_HEIGHT = 16;
+const ANDROID_LIST_TOP_SPACER_HEIGHT = 4;
 
 /** The row at the top of the list and how far it sits from the viewport's top edge. */
 function createListScrollAnchor() {
@@ -599,6 +603,11 @@ export function HomeScreen(props: HomeScreenProps) {
     onBeforeEnterSelection: () => openSwipeableRef.current?.close(),
   });
   const homeListItems = insertThreadListShelfSpacer(threadListItems);
+  const listMotion = useListMotion({
+    hasRows: homeListItems.length > 0,
+    searching: Boolean(props.searchActive) || hasSearchQuery,
+  });
+  const arrivals = useListArrivals(homeListItems, props.visible && tabActive && !hasSearchQuery);
   const hasAnyThreads =
     props.threads.some((thread) => thread.archivedAt === null) ||
     props.pendingTasks.length > 0 ||
@@ -663,6 +672,9 @@ export function HomeScreen(props: HomeScreenProps) {
     if (previous.type === "list-shelf-spacer" && item.type === "list-shelf-spacer") {
       return true;
     }
+    if (previous.type === "list-section" && item.type === "list-section") {
+      return previous.kind === item.kind && previous.count === item.count;
+    }
     if (isThreadListRowItem(previous) && isThreadListRowItem(item)) {
       return threadListRowsAreEqual(previous, item);
     }
@@ -672,12 +684,11 @@ export function HomeScreen(props: HomeScreenProps) {
   const renderItem = ({ item }: { readonly item: HomeListItem }) => {
     // Pending rows place their own hint, below the section divider they may start with.
     const jumpHint = item.type === "list-pending" ? undefined : jumpHintByKey?.get(item.key);
-    // Always a fragment, so the hint coming and going never remounts the row under it.
     return (
-      <>
+      <ListCell arrivals={arrivals} id={item.key}>
         {renderRow(item)}
         {jumpHint ? <ThreadJumpHintBadge label={jumpHint} /> : null}
-      </>
+      </ListCell>
     );
   };
   const renderRow = (item: HomeListItem) => {
@@ -709,7 +720,6 @@ export function HomeScreen(props: HomeScreenProps) {
               : null
           }
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
-          showPendingDivider={item.showPendingDivider}
           jumpHint={jumpHintByKey?.get(item.key)}
           showTrailingDivider={item.showTrailingDivider}
           onSelectPendingTask={props.onSelectPendingTask}
@@ -760,6 +770,15 @@ export function HomeScreen(props: HomeScreenProps) {
         onToggleShowAll: toggleProjectFolderShowAll,
         pane: sidebarSurface ? "sidebar" : "screen",
       });
+    }
+    if (item.type === "list-section") {
+      return (
+        <ThreadInboxSectionLabel
+          kind={item.kind}
+          count={item.count}
+          pane={sidebarSurface ? "sidebar" : "screen"}
+        />
+      );
     }
     if (item.type === "list-working-shelf") {
       return (
@@ -968,9 +987,20 @@ export function HomeScreen(props: HomeScreenProps) {
     />
   );
 
+  const phase = !hasAnyThreads
+    ? emptyState.loading
+      ? "loading"
+      : "empty"
+    : listMounted
+      ? "rows"
+      : threadSearch.isPending
+        ? "search"
+        : threadSearch.failed
+          ? "failure"
+          : "none";
   if (!hasAnyThreads) {
     return (
-      <View className={containerClassName}>
+      <MotionStage phase={phase} className={containerClassName}>
         <ScreenContent surface={sidebarSurface ? "drawer" : "screen"}>
           <View className="flex-1">
             <View
@@ -1016,7 +1046,7 @@ export function HomeScreen(props: HomeScreenProps) {
           </View>
         </ScreenContent>
         {bottomNotice}
-      </View>
+      </MotionStage>
     );
   }
 
@@ -1096,7 +1126,7 @@ export function HomeScreen(props: HomeScreenProps) {
 
   if (Platform.OS === "android" && threadListItems.length === 0) {
     return (
-      <View className={containerClassName}>
+      <MotionStage phase={phase} className={containerClassName}>
         <ScreenContent surface="screen">
           <View className="flex-1">
             <View
@@ -1109,12 +1139,12 @@ export function HomeScreen(props: HomeScreenProps) {
           </View>
         </ScreenContent>
         {bottomNotice}
-      </View>
+      </MotionStage>
     );
   }
 
   return (
-    <View className={containerClassName}>
+    <MotionStage phase={phase} className={containerClassName}>
       <ScreenContent surface="screen">
         <View
           ref={bindContainer}
@@ -1123,7 +1153,8 @@ export function HomeScreen(props: HomeScreenProps) {
           <SwipeableScrollGateProvider enabled={swipeEnabled} activation={swipeRowActivation}>
             <GestureDetector gesture={homeScrollGesture}>
               <AnimatedLegendList
-                itemLayoutAnimation={THREAD_LIST_ROW_LAYOUT}
+                itemLayoutAnimation={listMotion}
+                fadingEdgeLength={SCROLL_EDGE_FADE}
                 ref={listRef}
                 onLayout={shelfAnchor.sync}
                 onLoad={() => {
@@ -1168,7 +1199,7 @@ export function HomeScreen(props: HomeScreenProps) {
                 }
                 // Rows inset their own content, so the card needs the same inset to clear the edges.
                 ListEmptyComponent={
-                  <View className={sidebarSurface ? "px-3" : "px-5"}>{listEmpty}</View>
+                  <View className={sidebarSurface ? "px-3" : "px-[16px]"}>{listEmpty}</View>
                 }
                 style={{ flex: 1 }}
                 automaticallyAdjustsScrollIndicatorInsets={Platform.OS === "ios"}
@@ -1199,6 +1230,6 @@ export function HomeScreen(props: HomeScreenProps) {
         </View>
       </ScreenContent>
       {bottomNotice}
-    </View>
+    </MotionStage>
   );
 }

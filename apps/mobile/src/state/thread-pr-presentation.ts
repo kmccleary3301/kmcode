@@ -38,9 +38,9 @@ export interface ThreadPrPresentation {
 }
 
 const PR_STATE_TEXT_CLASS: Record<ThreadPr["state"], string> = {
-  open: "text-adaptive-emerald-600-400",
-  merged: "text-adaptive-violet-600-400",
-  closed: "text-adaptive-rose-600-400",
+  open: "text-success",
+  merged: "text-foreground-muted",
+  closed: "text-danger-foreground",
 };
 
 function prStateKey(state: ThreadPr["state"] | "draft" | null) {

@@ -25,6 +25,8 @@ import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -75,15 +77,18 @@ function EnvironmentPickerRow(props: {
     diagnosis?.headline ??
     (connection ? environmentStatusText({ ...connection, error: null }, messages) : gt`Offline`);
   return (
-    <View className={cn("bg-grouped-card", !props.isLast && "border-b border-border-subtle")}>
+    <View className={cn("bg-raised", !props.isLast && "border-b-hairline border-border-subtle")}>
       <View className="flex-row items-center">
-        <Pressable
+        <RowPressable
           accessibilityRole="radio"
           accessibilityLabel={`${props.title}, ${status}`}
           accessibilityState={{ checked: props.selected }}
           disabled={props.disabled}
           onPress={props.onPress}
-          className="min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3 active:bg-subtle"
+          className={cn(
+            "min-h-16 flex-1 flex-row items-center gap-3 px-4 py-3",
+            props.selected && "bg-primary/[0.08]",
+          )}
         >
           <EnvironmentMachineSymbol
             kind={resolveEnvironmentMachineKind(presentation?.serverConfig ?? null)}
@@ -102,9 +107,9 @@ function EnvironmentPickerRow(props: {
             </View>
           </View>
           {props.selected ? (
-            <SymbolView name="checkmark" size={16} tintColorClassName="accent-icon" />
+            <SymbolView name="checkmark" size={16} tintColorClassName="accent-primary-text" />
           ) : null}
-        </Pressable>
+        </RowPressable>
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={
@@ -190,17 +195,7 @@ function ToggleRow(props: {
 }
 
 function PickerSurface(props: { readonly children: ReactNode }) {
-  return (
-    <View
-      className={
-        Platform.OS === "android"
-          ? "overflow-hidden rounded-[28px] bg-grouped-card"
-          : "overflow-hidden rounded-2xl bg-grouped-card"
-      }
-    >
-      {props.children}
-    </View>
-  );
+  return <RaisedSurface className="overflow-hidden">{props.children}</RaisedSurface>;
 }
 
 export function NewTaskEnvironmentPickerRouteScreen() {
@@ -253,17 +248,17 @@ export function NewTaskEnvironmentPickerRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <>
               <View className="gap-2">
-                <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
-                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
+                <Text className="px-1 text-sm font-t3-medium text-foreground-muted">
+                  {gt({ context: "section heading for pinned environments" })`Pinned`}
                 </Text>
                 {renderRows(pinnedEnvironments)}
               </View>
               {otherEnvironments.length > 0 ? (
                 <View className="gap-2">
-                  <Text className="px-1 text-xs font-t3-bold text-foreground-muted">
+                  <Text className="px-1 text-sm font-t3-medium text-foreground-muted">
                     {gt({
                       context: "section heading for unpinned environments",
-                    })`Other environments`.toUpperCase()}
+                    })`Other environments`}
                   </Text>
                   {renderRows(otherEnvironments)}
                 </View>
@@ -551,7 +546,7 @@ export function BranchPickerScreen(props: {
       isLast={index === props.branches.length - 1}
       onPress={() => props.onSelect(item)}
       selected={selectedBranchName === item.name}
-      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m)?.toUpperCase()}
+      subtitle={branchBadgeLabel({ branch: item, project: props.project }, m) ?? undefined}
       title={item.name}
     />
   );
@@ -560,7 +555,7 @@ export function BranchPickerScreen(props: {
     <View
       className={cn(
         "mb-3 overflow-hidden",
-        Platform.OS === "android" ? "rounded-[28px]" : "rounded-2xl",
+        Platform.OS === "android" ? "rounded-[20px]" : "rounded-2xl",
       )}
     >
       <ToggleRow

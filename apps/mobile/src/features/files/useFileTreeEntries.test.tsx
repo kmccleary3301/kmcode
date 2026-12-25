@@ -145,8 +145,14 @@ vi.mock("../../components/ui/useBarInset", () => ({
   useContentTopInset: () => 0,
   useContentBottomInset: () => 0,
 }));
-vi.mock("@legendapp/list/react-native", () => ({
-  LegendList: <T,>(props: {
+vi.mock("../../components/ui/ListMotion", () => ({
+  ListCell: Children,
+  useListArrivals: () => undefined,
+  useListMotion: () => undefined,
+}));
+vi.mock("../../components/ui/Motion", () => ({ DisclosureTurn: Children }));
+vi.mock("@legendapp/list/reanimated", () => ({
+  AnimatedLegendList: <T,>(props: {
     data: ReadonlyArray<T>;
     keyExtractor: (item: T) => string;
     renderItem: (info: { item: T }) => ReactNode;
@@ -163,6 +169,10 @@ vi.mock("@legendapp/list/react-native", () => ({
     </div>
   ),
 }));
+vi.mock("../../components/ui/RowPressable", async () => {
+  const { Pressable } = await import("react-native");
+  return { RowPressable: Pressable };
+});
 vi.mock("../../components/ui/Button", () => ({
   Button: ({
     label,

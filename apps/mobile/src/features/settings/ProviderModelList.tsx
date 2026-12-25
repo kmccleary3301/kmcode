@@ -1,3 +1,5 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import {
   dropIndex,
@@ -354,11 +356,16 @@ function DragRow(props: {
         .onFinalize((event, success) => onEnd(event.translationY, !success));
     return { on: pan(), off: pan().enabled(false) };
   });
+  const { reduced, enter } = useMobileMotion();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: dragging
-          ? withTiming(shift, { duration: 160, reduceMotion: ReduceMotion.System })
+          ? withTiming(shift, {
+              duration: reduced ? 0 : enter,
+              easing: MOBILE_EASING.move,
+              reduceMotion: ReduceMotion.System,
+            })
           : shift,
       },
     ],

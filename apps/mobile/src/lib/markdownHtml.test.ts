@@ -67,6 +67,15 @@ describe("HTML in native Markdown", () => {
     );
   });
 
+  it("converts safe inline HTML emphasis to native Markdown", () => {
+    expect(
+      markdownWithHtml("Use <strong>bold <em>and italic</em></strong> plus <del>old</del>."),
+    ).toBe("Use **bold *and italic*** plus ~~old~~.");
+    expect(markdownWithHtml("Use </strong>literal and `<strong>code</strong>`")).toBe(
+      "Use literal and `<strong>code</strong>`",
+    );
+  });
+
   it("collects HTML and Markdown screenshots while leaving inline and fenced code literal", () => {
     const markdown =
       '```html\n<img src="literal.png">\n```\n\nUse `<img src="inline.png">` here.\n\n<img src="one.png">\n\n![Two](two.png)\n\n<img src="one.png">';

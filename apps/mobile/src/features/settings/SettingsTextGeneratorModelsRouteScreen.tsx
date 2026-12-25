@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { StaticScreenProps } from "@react-navigation/native";
@@ -110,10 +111,11 @@ export function SettingsTextGeneratorModelsRouteScreen({
             <View
               className={cn(
                 "overflow-hidden bg-grouped-card",
-                index === 0 ? "rounded-t-2xl" : "border-t border-border-subtle",
+                index === 0 && "rounded-t-2xl",
                 index === rows.length - 1 && "rounded-b-2xl",
               )}
             >
+              {index > 0 ? <RowSeparator /> : null}
               <ModelRow model={item} />
             </View>
           )}

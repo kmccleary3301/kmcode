@@ -7,8 +7,24 @@ import {
   markdownForNativeRendering,
   markdownWithInlineFileLinks,
 } from "./markdownDocument";
+import { parseEnrichedMarkdown } from "./parseEnrichedMarkdown.test-support";
 const render = (markdown: string) =>
   markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+
+it("keeps math inline next to code and a line break without turning quoted prices into math", async () => {
+  const markdown = render("Hankel $d_* \\le 8$ and `$66.68`<br>delay $\\mathcal{D}=1$.");
+  const inlineTypes = async (latexMath: boolean) => {
+    const tree = await parseEnrichedMarkdown(markdown, { latexMath });
+    return tree.children?.[0]?.children?.map((node) => node.type).filter((type) => type !== "Text");
+  };
+  expect(await inlineTypes(true)).toEqual([
+    "LatexMathInline",
+    "Code",
+    "LineBreak",
+    "LatexMathInline",
+  ]);
+  expect(await inlineTypes(false)).toEqual(["Code", "LineBreak"]);
+});
 
 describe("bare URLs", () => {
   it.each([

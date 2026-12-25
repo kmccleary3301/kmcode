@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { useAtomValue } from "@effect/atom-react";
 import {
   ANOTHER_ADDRESS,
@@ -47,6 +48,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { ListChoiceRow as SettingsChoiceRow } from "../../components/ui/ListChoiceRow";
 import { SettingsSection } from "../settings/components/SettingsSection";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { Sheet } from "../../components/ui/Sheet";
 import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 
@@ -141,15 +143,15 @@ function PendingLinkRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-t3-medium text-lg text-foreground">
           {item.url === undefined
             ? gt`Link a machine to this environment`
             : gt`Link ${{ target: linkDestination(item.url) }} to this environment`}
         </Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">{item.reason}</Text>
+          <Text className="font-sans text-sm text-foreground-muted">{item.reason}</Text>
         ) : null}
       </View>
       {error !== null ? (
@@ -171,18 +173,13 @@ function PendingLinkRequest(props: {
             fullWidth
           />
           <View className="flex-row justify-end">
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ disabled: declining }}
+            <Button
+              label={gt({ context: "verb, refuses the link request" })`Decline`}
+              tone="quiet"
+              loading={declining}
               disabled={declining}
-              hitSlop={8}
-              className="px-1 py-1 active:opacity-60 disabled:opacity-50"
               onPress={() => void decline()}
-            >
-              <Text className="font-sans text-xs text-foreground-muted">
-                {gt({ context: "verb, refuses the link request" })`Decline`}
-              </Text>
-            </Pressable>
+            />
           </View>
         </>
       ) : (
@@ -197,7 +194,7 @@ function PendingLinkRequest(props: {
           onClose={() => setOpen(false)}
         />
       ) : null}
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -335,7 +332,7 @@ function LinkRequestSheet(props: {
         keyboardShouldPersistTaps="handled"
       >
         <View className="gap-1">
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>
               Agents here can then launch, message and wait on threads there. It appears under
               Authorized clients in that machine's Sharing & access, where it can be revoked.
@@ -348,11 +345,8 @@ function LinkRequestSheet(props: {
           ) : null}
         </View>
         {needsAddress && !useExisting && address.trim() ? (
-          <View
-            accessibilityRole="alert"
-            className="gap-1 rounded-xl border border-warning-border bg-warning p-3"
-          >
-            <Text className="font-t3-bold text-sm text-warning-foreground">
+          <View accessibilityRole="alert" className="gap-1 rounded-2xl bg-warning p-3.5">
+            <Text className="font-t3-medium text-sm text-warning-foreground">
               <T>Check this address</T>
             </Text>
             <Text className="font-sans text-xs leading-snug text-warning-foreground">
@@ -418,7 +412,7 @@ function LinkRequestSheet(props: {
           </View>
         ) : null}
         {useExisting ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted">
+          <Text className="font-sans text-sm text-foreground-muted">
             <T>
               This environment is already linked to <Var>{targetName}</Var>. The agent can use that
               link as it is; change its access in Settings → Environments.
@@ -506,6 +500,7 @@ function LinkRequestSheet(props: {
                 : gt({ context: "verb, confirms linking the machine" })`Link`
           }
           disabled={busy || !ready}
+          loading={busy}
           onPress={() => void submit()}
           tone="primary"
           fullWidth
@@ -544,15 +539,15 @@ function LinkPairingWait(props: {
         accessibilityLiveRegion="polite"
         className={
           props.pairing.kind === "unavailable"
-            ? "gap-1 rounded-xl border border-warning-border bg-warning p-3"
-            : "gap-1 rounded-xl border border-border p-3"
+            ? "gap-1 rounded-2xl bg-warning p-3.5"
+            : "gap-1 rounded-2xl bg-subtle p-3.5"
         }
       >
         <Text
           className={
             props.pairing.kind === "unavailable"
-              ? "font-t3-bold text-sm text-warning-foreground"
-              : "font-t3-bold text-sm text-foreground"
+              ? "font-t3-medium text-sm text-warning-foreground"
+              : "font-t3-medium text-sm text-foreground"
           }
         >
           {notice.title}
@@ -612,14 +607,11 @@ function MachineRow(props: {
     <Pressable
       accessibilityRole="radio"
       accessibilityState={{ checked: props.selected, disabled: props.disabled }}
-      className={
-        props.separated
-          ? "flex-row items-center gap-3 border-t border-border-subtle p-4 active:opacity-70"
-          : "flex-row items-center gap-3 p-4 active:opacity-70"
-      }
+      className="flex-row items-center gap-3 p-4 active:opacity-70"
       disabled={props.disabled}
       onPress={props.onPress}
     >
+      {props.separated ? <RowSeparator /> : null}
       <EnvironmentMachineSymbol
         kind={machine.machine}
         size={18}

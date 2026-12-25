@@ -4,6 +4,7 @@ import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { part, plural, useGT } from "gt-react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { LayoutAnimationConfig } from "react-native-reanimated";
 import { Toast } from "../../components/ui/Toast";
 import {
   useDeviceType,
@@ -140,47 +141,49 @@ export function ThreadUndoNotice(props: {
             ? gt`Snoozed thread`
             : gt`Unpinned thread`;
   return (
-    <View
-      key={hasSelectionBar ? "selection-bar" : instance.key}
-      collapsable={false}
-      className="absolute z-[100]"
-      style={{ bottom, ...horizontalInsets }}
-      pointerEvents="box-none"
-      // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
-      onLayout={(event) => {
-        const height = event.nativeEvent.layout.height;
-        if (hasSelectionBar) {
-          reportClearance(height > 0 ? height : undefined);
-          return;
-        }
-        if (height === 0) pillHeight.current = null;
-        reportClearance();
-      }}
-    >
-      {hasSelectionBar ? (
-        props.selectionBar
-      ) : notice === null ? (
-        <HostPressurePill
-          onOpenThread={props.onOpenThread}
-          onCollapsedHeightChange={reportPillHeight}
-          fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
-        />
-      ) : (
-        <Toast
-          message={undoMessage}
-          action={{
-            label: gt`Undo`,
-            onPress: () => {
-              void notice.undo();
-            },
-          }}
-          dismissMode="swipe"
-          onDismiss={() => {
-            // A newer action can replace the notice while the swipe is animating out.
-            if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
-          }}
-        />
-      )}
-    </View>
+    <LayoutAnimationConfig skipEntering>
+      <View
+        key={hasSelectionBar ? "selection-bar" : instance.key}
+        collapsable={false}
+        className="absolute z-[100]"
+        style={{ bottom, ...horizontalInsets }}
+        pointerEvents="box-none"
+        // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
+        onLayout={(event) => {
+          const height = event.nativeEvent.layout.height;
+          if (hasSelectionBar) {
+            reportClearance(height > 0 ? height : undefined);
+            return;
+          }
+          if (height === 0) pillHeight.current = null;
+          reportClearance();
+        }}
+      >
+        {hasSelectionBar ? (
+          props.selectionBar
+        ) : notice === null ? (
+          <HostPressurePill
+            onOpenThread={props.onOpenThread}
+            onCollapsedHeightChange={reportPillHeight}
+            fallback={<StoreUpdateToast onCollapsedHeightChange={reportPillHeight} />}
+          />
+        ) : (
+          <Toast
+            message={undoMessage}
+            action={{
+              label: gt`Undo`,
+              onPress: () => {
+                void notice.undo();
+              },
+            }}
+            dismissMode="swipe"
+            onDismiss={() => {
+              // A newer action can replace the notice while the swipe is animating out.
+              if (readThreadUndoNotice() === notice) dismissThreadUndoNotice();
+            }}
+          />
+        )}
+      </View>
+    </LayoutAnimationConfig>
   );
 }

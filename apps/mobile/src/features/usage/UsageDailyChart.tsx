@@ -1,4 +1,4 @@
-import { View } from "react-native";
+import { StyleSheet, View } from "react-native";
 
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
@@ -18,25 +18,38 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
   const max = chartDays.reduce((peak, day) => Math.max(peak, day.total), 0);
 
   return (
-    <View style={{ height }} className="flex-row items-end gap-px">
-      {/* Use column-reverse: provider values are bottom-first and Hermes lacks toReversed. */}
-      {chartDays.map((day) => (
+    <View style={{ height }} className="relative">
+      {[0.25, 0.5, 0.75].map((fraction) => (
         <View
-          key={day.day}
-          style={{ height: max === 0 ? 0 : (day.total / max) * height }}
-          className="flex-1 flex-col-reverse overflow-hidden rounded-t-sm"
-        >
-          {day.values.map((entry) => (
-            <View
-              key={entry.provider}
-              style={{
-                height: max === 0 ? 0 : (entry.value / max) * height,
-                backgroundColor: colors[entry.provider],
-              }}
-            />
-          ))}
-        </View>
+          key={fraction}
+          pointerEvents="none"
+          className="absolute inset-x-0 bg-border-subtle"
+          style={{
+            top: height * fraction,
+            height: StyleSheet.hairlineWidth,
+          }}
+        />
       ))}
+      <View className="absolute inset-0 flex-row items-end gap-px">
+        {/* Use column-reverse: provider values are bottom-first and Hermes lacks toReversed. */}
+        {chartDays.map((day) => (
+          <View
+            key={day.day}
+            style={{ height: max === 0 ? 0 : (day.total / max) * height }}
+            className="flex-1 flex-col-reverse overflow-hidden rounded-t-sm"
+          >
+            {day.values.map((entry) => (
+              <View
+                key={entry.provider}
+                style={{
+                  height: max === 0 ? 0 : (entry.value / max) * height,
+                  backgroundColor: colors[entry.provider],
+                }}
+              />
+            ))}
+          </View>
+        ))}
+      </View>
     </View>
   );
 }

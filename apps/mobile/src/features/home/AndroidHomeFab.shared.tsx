@@ -7,6 +7,8 @@ export function AndroidHomeFabLayout(props: {
   readonly paneWidth?: number;
   readonly disabled?: boolean;
   readonly reserveSafeAreaBottom?: boolean;
+  /** The next page draws the same button and fade, so these stay until it has faded in. */
+  readonly holdsOnLeave?: boolean;
 }) {
   return <>{props.children}</>;
 }

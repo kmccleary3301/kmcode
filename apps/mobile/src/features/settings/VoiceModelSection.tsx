@@ -22,6 +22,7 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { ListRowLayout } from "../../components/ui/ListRowLayout";
@@ -261,7 +262,8 @@ export function VoiceModelRow(props: {
       : speechModelDownloadPercent(model.downloaded, model.size);
   if (isDownloading(model) || voice.requested === model.id)
     return (
-      <View className={separated ? "border-t border-border-subtle" : ""}>
+      <View>
+        {separated ? <RowSeparator /> : null}
         <ListActionRow
           icon="xmark"
           label={model.name}
@@ -281,7 +283,8 @@ export function VoiceModelRow(props: {
       </View>
     );
   return (
-    <View className={separated ? "border-t border-border-subtle" : ""}>
+    <View>
+      {separated ? <RowSeparator /> : null}
       <ListActionRow
         icon="tray.and.arrow.down"
         label={model.name}

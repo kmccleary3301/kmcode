@@ -231,6 +231,11 @@ export function useSelectedThreadRequests() {
   const userInputResponsesInFlight = useRef(new Set<string>());
   const [respondingApprovalId, setRespondingApprovalId] = useState<RuntimeRequestId | null>(null);
   const [respondingUserInputId, setRespondingUserInputId] = useState<RuntimeRequestId | null>(null);
+  // The server drops the request a moment after it takes the answer. The card shows it until then.
+  const [answeredUserInput, setAnsweredUserInput] = useState<{
+    readonly requestId: RuntimeRequestId;
+    readonly drafts: Record<string, PendingUserInputDraftAnswer>;
+  } | null>(null);
 
   const activePendingApprovals = pendingRequests?.approvals ?? EMPTY_PENDING_REQUESTS.approvals;
   const activePendingApproval = activePendingApprovals[0] ?? null;
@@ -482,6 +487,10 @@ export function useSelectedThreadRequests() {
       current === activePendingUserInput.requestId ? null : current,
     );
     if (result._tag === "Success") {
+      setAnsweredUserInput({
+        requestId: activePendingUserInput.requestId,
+        drafts: activePendingUserInputDrafts,
+      });
       collectAnsweredRequestDrafts(
         selectedThreadShell.environmentId,
         selectedThreadShell.id,
@@ -514,14 +523,19 @@ export function useSelectedThreadRequests() {
     return result;
   };
 
+  const answered =
+    answeredUserInput !== null && answeredUserInput.requestId === activePendingUserInput?.requestId
+      ? answeredUserInput
+      : null;
+
   return {
     activePendingApproval,
     activePendingApprovals,
     activePendingUserInput,
-    activePendingUserInputDrafts,
+    activePendingUserInputDrafts: answered?.drafts ?? activePendingUserInputDrafts,
     activePendingUserInputAnswers,
     respondingApprovalId,
-    respondingUserInputId,
+    respondingUserInputId: answered?.requestId ?? respondingUserInputId,
     onRespondToApproval,
     onSelectUserInputOption,
     onChangeUserInputCustomAnswer,

@@ -24,6 +24,10 @@ vi.mock("../../../components/ui/FormSection", () => ({
 vi.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }));
+vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: () => null,
+}));
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: { label: string; description: string; disabled: boolean }) => (
     <button disabled={props.disabled}>
@@ -90,14 +94,14 @@ it("recognizes both the main checkout and a linked worktree as this thread's che
   try {
     checkout.worktreePath = null;
     expect(rows()).toEqual([
-      { name: "feature/available", subtitle: "Local branch", disabled: false },
+      { name: "feature/available", subtitle: "", disabled: false },
       { name: "feature/linked", subtitle: "Checked out in another worktree", disabled: true },
       { name: "main", subtitle: "Checked out in this thread", disabled: false },
     ]);
 
     checkout.worktreePath = linked;
     expect(rows()).toEqual([
-      { name: "feature/available", subtitle: "Local branch", disabled: false },
+      { name: "feature/available", subtitle: "", disabled: false },
       { name: "feature/linked", subtitle: "Checked out in this thread", disabled: false },
       { name: "main", subtitle: "Checked out in another worktree", disabled: true },
     ]);

@@ -215,7 +215,7 @@ export function ThreadRowLayoutLanes(props: {
             }}
             className={cn(
               "flex-row gap-2.5 py-3 pl-4 pr-3.5",
-              lineIndex > 0 && "border-t border-border-subtle",
+              lineIndex > 0 && "border-t-hairline border-border-subtle",
               target && "bg-primary/10",
               refusesDrag && "opacity-50",
             )}
@@ -342,7 +342,7 @@ export function ThreadRowLayoutLanes(props: {
             <LayoutChip token={dragged} content={props.sample} />
           </View>
           <View className="rounded-full bg-foreground px-2.5 py-1 shadow-md">
-            <Text className="text-xs font-t3-bold text-screen">{itemLabel(dragged)}</Text>
+            <Text className="text-xs font-t3-medium text-screen">{itemLabel(dragged)}</Text>
           </View>
         </Reanimated.View>
       ) : null}

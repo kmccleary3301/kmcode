@@ -168,7 +168,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
       <View
         className={cn(
           "min-w-0 flex-1 gap-1 py-2.5",
-          props.separator && "border-b border-border-subtle",
+          props.separator && "border-b-hairline border-border-subtle",
         )}
       >
         <View className="flex-row items-center gap-1.5">
@@ -215,7 +215,7 @@ export const LinkedPullRequestRow = memo(function LinkedPullRequestRow(props: {
           ) : null}
         </View>
         <Text
-          className="text-base leading-5 font-t3-medium text-foreground"
+          className="text-base font-t3-medium text-foreground"
           numberOfLines={2}
           ellipsizeMode="tail"
         >

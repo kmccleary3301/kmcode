@@ -7,6 +7,7 @@ import { useAuth } from "@clerk/expo";
 import { useNavigation } from "@react-navigation/native";
 import { useState } from "react";
 import { View } from "react-native";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { RefreshControl } from "../../components/ui/RefreshControl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -96,18 +97,18 @@ function ConfiguredConnectOnboardingRouteScreen() {
             showHeader={false}
           />
         ) : (
-          <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
+          <RaisedSurface collapsable={false} className="p-5">
             <Text className="text-sm leading-normal text-foreground-muted">
               {gt`Sign in to your T3 account to set up ${{ product: "T3 Connect" }}.`}
             </Text>
-          </View>
+          </RaisedSurface>
         )}
 
         {isSignedIn && connectionTracesAvailable ? (
           <View collapsable={false} className="gap-2">
-            <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+            <RaisedSurface collapsable={false} className="overflow-hidden">
               <ConnectionTracesSwitch />
-            </View>
+            </RaisedSurface>
             <Text className="px-2 text-sm leading-normal text-foreground-muted">
               {gt`Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.`}
             </Text>

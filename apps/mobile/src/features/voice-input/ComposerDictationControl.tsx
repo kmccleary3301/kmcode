@@ -11,14 +11,9 @@ import {
   View,
   type LayoutChangeEvent,
 } from "react-native";
-import Animated, {
-  Easing,
-  ReduceMotion,
-  useAnimatedStyle,
-  withTiming,
-  type SharedValue,
-} from "react-native-reanimated";
+import Animated, { useAnimatedStyle, withTiming, type SharedValue } from "react-native-reanimated";
 
+import { LEVEL_TIMING, useMobileMotion } from "../../components/ui/Motion";
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -32,29 +27,26 @@ import { voiceInputAtom } from "./VoiceInputProvider";
 const WAVEFORM_BAR_HEIGHT = 32;
 const WAVEFORM_MIN_BAR_HEIGHT = 2;
 const WAVEFORM_BAR_SPACING = 5;
-const WAVEFORM_TIMING = {
-  duration: 100,
-  easing: Easing.out(Easing.quad),
-  reduceMotion: ReduceMotion.System,
-} as const;
-
 const WaveformBar = memo(function WaveformBar(props: {
   readonly audioLevels: SharedValue<ReadonlyArray<number>>;
   readonly sampleIndex: number;
   readonly height?: number;
 }) {
+  const { reduced } = useMobileMotion();
   const { audioLevels, sampleIndex } = props;
   const height = props.height ?? WAVEFORM_BAR_HEIGHT;
   const animatedStyle = useAnimatedStyle(() => {
     const level = audioLevels.value[sampleIndex] ?? 0;
     return {
-      opacity: withTiming(0.22 + level * 0.78, WAVEFORM_TIMING),
+      opacity: withTiming(0.22 + level * 0.78, LEVEL_TIMING),
       transform: [
         {
-          scaleY: withTiming(
-            (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
-            WAVEFORM_TIMING,
-          ),
+          scaleY: reduced
+            ? 0.4
+            : withTiming(
+                (WAVEFORM_MIN_BAR_HEIGHT + level * (height - WAVEFORM_MIN_BAR_HEIGHT)) / height,
+                LEVEL_TIMING,
+              ),
         },
       ],
     };
@@ -241,7 +233,7 @@ export function ComposerDictationError(props: {
     <View
       className={cn(
         "min-w-0 flex-row items-center gap-2 px-4 py-3",
-        props.floating && "rounded-3xl border border-border bg-card",
+        props.floating && "rounded-3xl bg-raised shadow-md shadow-black/10",
       )}
     >
       <Text

@@ -20,6 +20,7 @@ import {
 import { use, type ComponentProps } from "react";
 
 import { BottomSheetContext } from "../../components/ui/BottomSheetContext";
+import { SheetEdge } from "../../components/ui/SheetEdge";
 import { RoutedFormSheetContext } from "../../components/ui/RoutedFormSheetContext";
 
 import {
@@ -139,6 +140,7 @@ function WorkspaceStackNavigator({
                         <BottomSheetContext value>
                           <RoutedFormSheetContext value>
                             {descriptor.render()}
+                            <SheetEdge />
                           </RoutedFormSheetContext>
                         </BottomSheetContext>
                       ),

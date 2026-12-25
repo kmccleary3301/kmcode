@@ -182,6 +182,9 @@ class T3ComposerEditorModule : Module() {
       Prop("contentInsetVertical") { view: T3ComposerEditorView, contentInsetVertical: Double ->
         view.setContentInsetVertical(contentInsetVertical.toInt())
       }
+      Prop("growingLines") { view: T3ComposerEditorView, growingLines: Int ->
+        view.setGrowingLines(growingLines)
+      }
 
       Prop("singleLineCentered") { view: T3ComposerEditorView, singleLineCentered: Boolean ->
         view.setSingleLineCentered(singleLineCentered)
@@ -239,6 +242,10 @@ class T3ComposerEditorModule : Module() {
       AsyncFunction("readState") { view: T3ComposerEditorView ->
         view.readState()
       }
+      AsyncFunction("armSend") { view: T3ComposerEditorView, sentAfter: Double ->
+        view.armSend(sentAfter.toLong())
+      }
+      AsyncFunction("disarmSend") { view: T3ComposerEditorView -> view.disarmSend() }
       AsyncFunction("setSelection") { view: T3ComposerEditorView, start: Int, end: Int ->
         view.setSelection(start, end)
       }

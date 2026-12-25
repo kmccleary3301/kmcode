@@ -47,7 +47,6 @@ export function TreeRow(props: TreeRowProps) {
       {...accessibility}
       accessibilityRole={props.accessibilityRole ?? "link"}
       onPress={onPress}
-      className="active:opacity-70"
     >
       {body}
     </RowPressable>
@@ -63,7 +62,7 @@ function CompactStopButton(props: { readonly stop: TreeRowStop }) {
     <Pressable
       accessible={false}
       onPress={disabled ? undefined : props.stop.onPress}
-      className="size-11 items-center justify-center"
+      className="size-12 items-center justify-center"
     >
       <View
         className={cn(

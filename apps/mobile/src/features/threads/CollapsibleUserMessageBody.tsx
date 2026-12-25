@@ -1,14 +1,8 @@
 import { T } from "gt-react-native";
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Pressable,
-  View,
-  type ColorValue,
-  type LayoutChangeEvent,
-  type ViewInstance,
-} from "react-native";
-import Svg, { Defs, LinearGradient, Rect, Stop } from "react-native-svg";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { Pressable, View, type LayoutChangeEvent, type ViewInstance } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 
 const FOLDED_HEIGHT = 176;
 const MAX_CACHED_FOLD_DECISIONS = 500;
@@ -56,10 +50,9 @@ export function CollapsibleUserMessageBody(props: {
   readonly collapsible: boolean;
   readonly expanded: boolean;
   readonly onToggle: () => void;
-  readonly bubbleColor: ColorValue;
+  readonly bubbleColor: string;
   readonly children: ReactNode;
 }) {
-  const gradientId = `user-message-fade-${useId().replaceAll(":", "")}`;
   const contentRef = useRef<ViewInstance>(null);
   const widthBucket =
     Number.isFinite(props.availableWidth) && props.availableWidth > 0
@@ -92,7 +85,12 @@ export function CollapsibleUserMessageBody(props: {
 
   return (
     <View>
-      <View style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}>
+      {/* A new body clips for one commit. Android can collapse this view between its creation and
+          the next commit, then mount into a view it already deleted. */}
+      <View
+        collapsable={false}
+        style={clipped ? { maxHeight: FOLDED_HEIGHT, overflow: "scroll" } : undefined}
+      >
         <View
           ref={contentRef}
           onLayout={(event: LayoutChangeEvent) => {
@@ -104,17 +102,11 @@ export function CollapsibleUserMessageBody(props: {
           {props.children}
         </View>
         {collapsed ? (
-          <View pointerEvents="none" className="absolute inset-x-0 bottom-0 h-7">
-            <Svg width="100%" height="100%">
-              <Defs>
-                <LinearGradient id={gradientId} x1="0%" x2="0%" y1="0%" y2="100%">
-                  <Stop offset={0} stopColor={props.bubbleColor} stopOpacity={0} />
-                  <Stop offset={1} stopColor={props.bubbleColor} stopOpacity={1} />
-                </LinearGradient>
-              </Defs>
-              <Rect width="100%" height="100%" fill={`url(#${gradientId})`} />
-            </Svg>
-          </View>
+          <EdgeFade
+            edge="bottom"
+            color={props.bubbleColor}
+            className="absolute inset-x-0 bottom-0 h-7"
+          />
         ) : null}
       </View>
       {canCollapse ? (
@@ -122,7 +114,10 @@ export function CollapsibleUserMessageBody(props: {
           accessibilityRole="button"
           accessibilityState={{ expanded: props.expanded }}
           onPress={props.onToggle}
-          className="mt-1.5 min-h-11 items-end justify-center active:opacity-70"
+          // The label sits as far from the bubble's edge as the text above it. The slop keeps the
+          // touch target at 44.
+          hitSlop={8}
+          className="-mb-1 mt-1 min-h-7 items-end justify-center active:opacity-70"
         >
           <Text className="font-t3-medium text-xs text-user-bubble-foreground-muted">
             {props.expanded ? <T>Show less</T> : <T>Show full message</T>}

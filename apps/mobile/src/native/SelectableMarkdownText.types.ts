@@ -15,6 +15,8 @@ export interface NativeMarkdownTextStyle {
   readonly contextChipBorderColor?: string;
   readonly fontSize: number;
   readonly lineHeight: number;
+  /** Space between paragraphs. Half a line when omitted. */
+  readonly paragraphSpacing?: number;
   readonly fontFamily: string;
   readonly headingFontFamily: string;
   readonly boldFontFamily: string;
@@ -73,6 +75,7 @@ export interface MarkdownLinkCustomization {
 
 export interface SelectableMarkdownTextProps {
   readonly markdown: string;
+  readonly streaming?: boolean | undefined;
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;

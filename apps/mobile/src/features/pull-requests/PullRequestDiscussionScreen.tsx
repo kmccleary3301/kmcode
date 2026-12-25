@@ -210,7 +210,7 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
             contentInsetAdjustmentBehavior="automatic"
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{
-              padding: 20,
+              padding: 16,
               paddingBottom: canReply ? composerHeight + bottomInset + 24 : 24,
             }}
           >
@@ -261,12 +261,12 @@ function Discussion({ params }: { params: PullRequestParams & { readonly discuss
                 }}
                 className={
                   anchor !== null && pullRequestAnchorMatchesUrl(anchor, comment.url)
-                    ? "-mx-3 gap-3 rounded-2xl border border-primary bg-primary/10 px-3 py-4"
-                    : "gap-3 border-b border-border-subtle py-4"
+                    ? "-mx-2 gap-3 rounded-2xl bg-primary/10 px-2 py-4"
+                    : "gap-3 border-b-hairline border-border-subtle py-4"
                 }
               >
                 <View className="flex-row items-center gap-2">
-                  <PullRequestAvatar actor={comment.author} size={28} />
+                  <PullRequestAvatar actor={comment.author} size={22} />
                   <Text className="min-w-0 flex-1 text-sm font-t3-medium">
                     {comment.author?.login ?? gt`Unknown author`}
                   </Text>

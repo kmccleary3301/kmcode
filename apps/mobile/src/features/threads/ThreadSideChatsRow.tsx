@@ -4,8 +4,10 @@ import { T, useGT } from "gt-react-native";
 import { Pressable, ScrollView, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
+import { PressScale } from "../../components/ui/PressScale";
 import { cn } from "../../lib/cn";
 import { useThreadListActions } from "../home/useThreadListActions";
 import { useOpenLinkedThread } from "./useOpenLinkedThread";
@@ -24,21 +26,20 @@ export function ThreadSideChatsRow(props: {
   const gt = useGT();
   if (sideChats.length === 0) return null;
   return (
-    <View
-      className={cn(
-        "flex-row items-center gap-2 bg-thread-canvas",
-        props.onClose ? "pl-1" : "py-2 pl-4",
-      )}
+    <RaisedSurface
+      floating
+      className={cn("mx-4 my-2 min-h-12 flex-row items-center gap-2 rounded-2xl px-3 py-1")}
     >
       {props.onClose ? (
-        <Pressable
+        <PressScale
           accessibilityLabel={gt`Close`}
           accessibilityRole="button"
-          className="size-10 items-center justify-center active:opacity-70"
+          className="size-12 items-center justify-center"
+          contentClassName="size-10 items-center justify-center rounded-full"
           onPress={props.onClose}
         >
           <SymbolView name="xmark" size={12} tintColorClassName="accent-foreground-muted" />
-        </Pressable>
+        </PressScale>
       ) : null}
       <SymbolView
         name="bubble.left.and.bubble.right"
@@ -78,7 +79,7 @@ export function ThreadSideChatsRow(props: {
                         ? gt`Open side chat ${{ title: sideChat.title }}, needs approval`
                         : gt`Open side chat ${{ title: sideChat.title }}, needs input`
                   }
-                  className="max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-2.5 py-1"
+                  className="min-h-12 max-w-48 flex-row items-center gap-1.5 rounded-full bg-subtle px-3 py-2"
                   accessibilityActions={[{ name: "delete", label: gt`Delete side chat` }]}
                   onAccessibilityAction={(event) => {
                     if (event.nativeEvent.actionName === "delete") confirmDeleteThread(sideChat);
@@ -92,14 +93,7 @@ export function ThreadSideChatsRow(props: {
                   }}
                 >
                   {needs === null ? null : (
-                    <View
-                      className={cn(
-                        "h-1.5 w-1.5 shrink-0 rounded-full",
-                        needs === "approval"
-                          ? "bg-warning-foreground"
-                          : "bg-adaptive-indigo-600-300",
-                      )}
-                    />
+                    <View className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
                   )}
                   <Text className="shrink text-xs text-foreground" numberOfLines={1}>
                     {sideChat.title}
@@ -110,6 +104,6 @@ export function ThreadSideChatsRow(props: {
           })}
         </View>
       </ScrollView>
-    </View>
+    </RaisedSurface>
   );
 }

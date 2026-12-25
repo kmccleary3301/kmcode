@@ -24,6 +24,7 @@ import { Pressable, View, type ColorValue } from "react-native";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -82,6 +83,7 @@ function PendingFeedbackRequest(props: {
     serverEnvironment.answerFeedbackRequest.permissionAtom(props.environmentId),
   );
   const [submitting, setSubmitting] = useState(false);
+  const [submittingReply, setSubmittingReply] = useState<"send" | "decline" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [includeConversation, setIncludeConversation] = useState(false);
   // Two taps can land before a re-render; this guard is synchronous.
@@ -91,6 +93,7 @@ function PendingFeedbackRequest(props: {
     if (inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
+    setSubmittingReply(reply);
     setError(null);
     const result = await answer({
       environmentId: props.environmentId,
@@ -103,6 +106,7 @@ function PendingFeedbackRequest(props: {
     }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
+      setSubmittingReply(null);
     });
     if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     Function.pipe(
@@ -113,9 +117,9 @@ function PendingFeedbackRequest(props: {
   };
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground">
+        <Text className="font-t3-medium text-lg text-foreground">
           <T>Send this report to the T3 team?</T>
         </Text>
         <Text className="font-sans text-xs text-foreground-muted">
@@ -154,16 +158,18 @@ function PendingFeedbackRequest(props: {
         label={gt`Send`}
         tone="primary"
         fullWidth
+        loading={submittingReply === "send"}
         disabled={submitting || !canAnswer}
         onPress={() => void send("send")}
       />
       <Button
         label={gt`Don't send`}
-        tone="text"
+        tone="quiet"
+        loading={submittingReply === "decline"}
         disabled={submitting || !canAnswer}
         onPress={() => void send("decline")}
       />
-    </View>
+    </RaisedSurface>
   );
 }
 

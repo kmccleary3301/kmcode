@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { useAtomValue } from "@effect/atom-react";
 import { mediaReferenceFileName, mediaUrlReference } from "@t3tools/client-runtime/media-reference";
 import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-request-markdown";
@@ -180,14 +181,14 @@ export function PullRequestImageAttachment(props: {
         className="gap-2 active:opacity-70"
         style={{ width: 176 }}
       >
-        <View className="overflow-hidden rounded-2xl border border-border-subtle bg-grouped-card">
+        <RaisedSurface className="overflow-hidden rounded-2xl">
           <Image
             source={media.uri ? { uri: media.uri, cacheKey: media.cacheKey } : null}
             style={{ width: 174, height: 112 }}
             contentFit="contain"
             cachePolicy="memory-disk"
           />
-        </View>
+        </RaisedSurface>
         <AppText numberOfLines={1} className="text-xs text-foreground-muted">
           {props.caption}
         </AppText>

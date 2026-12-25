@@ -84,7 +84,7 @@ export function useSubagentStop(props: {
       setPhase("confirming");
       Dialog.confirm({
         title: workflow ? gt`Stop workflow?` : gt`Stop agent?`,
-        message: workflow ? gt`Every running agent in ${{ label }} stops.` : gt`Stop ${{ label }}?`,
+        message: workflow ? gt`Every running agent in ${{ label }} stops.` : label,
         confirmText: gt({ context: "verb, confirm button" })`Stop`,
         destructive: true,
         onCancel: () => setPhase("idle"),

@@ -192,10 +192,8 @@ function SourceHighlightStatusView(props: { readonly status: SourceHighlightStat
   }
   if (props.status === "error") {
     return (
-      <View className="border-b border-border bg-card px-4 py-2">
-        <Text className="text-2xs font-t3-medium text-foreground-muted">
-          {gt`Plain text`.toUpperCase()}
-        </Text>
+      <View className="border-b-hairline border-border-subtle bg-card px-4 py-2">
+        <Text className="text-2xs font-t3-medium text-foreground-muted">{gt`Plain text`}</Text>
       </View>
     );
   }
@@ -226,7 +224,7 @@ function NativeSourceFileSurface(
   const columnMetrics = useNativeColumnLayoutMetrics();
   const safeArea = columnMetrics?.safeArea ?? insets;
   const { codeSurface, codeWordBreak, nativeSourceStyle } = useAppearanceCodeSurface();
-  const { themeAppearance, themeId } = useAppearancePreferences();
+  const { themeAppearance } = useAppearancePreferences();
   const appTheme = useUniwindTheme();
   const { width: viewportWidth } = useWindowDimensions();
   const { rowsJson, status, targetIndex, tokens } = useSourceFileModel(props);
@@ -236,14 +234,16 @@ function NativeSourceFileSurface(
   const selectedRowIdsJson = JSON.stringify(
     hasSelection ? selectedRowIds : targetIndex === null ? [] : [nativeSourceRowId(targetIndex)],
   );
-  const themeJson = JSON.stringify(createNativeReviewDiffTheme(themeAppearance, themeId, appTheme));
+  const themeJson = JSON.stringify(
+    createNativeReviewDiffTheme(themeAppearance, appTheme, props.embedded ? "card" : "screen"),
+  );
   const styleJson = JSON.stringify(nativeSourceStyle);
   const contentWidth = codeWordBreak
     ? Math.max(240, viewportWidth - codeSurface.gutterWidth - 24)
     : NATIVE_SOURCE_CONTENT_WIDTH;
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1">
       <SourceHighlightStatusView status={status} />
       <NativeView
         collapsable={false}
@@ -455,7 +455,7 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
   );
 
   return (
-    <View className="relative flex-1 bg-sheet">
+    <View className="relative flex-1">
       {usesWebSelection ? null : <SourceHighlightStatusView status={status} />}
       {usesLineList ? (
         codeWordBreak ? (

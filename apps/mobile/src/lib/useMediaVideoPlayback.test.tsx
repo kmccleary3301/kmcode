@@ -83,6 +83,9 @@ vi.mock("expo-audio", () => ({
 vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
 }));

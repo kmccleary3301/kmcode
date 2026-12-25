@@ -34,7 +34,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts/baseSchemas";
 import { OrchestrationV2ThreadShell } from "@t3tools/contracts/orchestrationV2";
-import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import type { MenuAction } from "@react-native-menu/menu";
 import { mSource } from "gt-react-native";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -42,11 +42,13 @@ import type { MessageResolver } from "../../i18n/messages";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { makeRawThreadShell, makeThreadShellFixture } from "../../test-fixtures";
 import { threadJumpTarget } from "../keyboard/threadKeyboardShortcuts";
+import { createThreadRowProviderInstanceResolver } from "./thread-provider-instance";
 import {
   buildThreadListItems,
   buildThreadListRowItems,
   getThreadListOrderedSection,
   layoutThreadListRowMenuActions,
+  resolveThreadListProviderStack,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
   resolveThreadListWokeAt,
@@ -68,6 +70,42 @@ function makeThread(
 
 const NOW = "2026-06-02T00:00:00.000Z";
 
+it("keeps OMP distinct from its model vendor and earlier drivers in session previews", () => {
+  const omp = ProviderInstanceId.make("omp");
+  const codex = ProviderInstanceId.make("codex");
+  const providers = [omp, codex].map((instanceId) => ({
+    instanceId,
+    driver: ProviderDriverKind.make(instanceId),
+    enabled: true,
+  }));
+  const resolve = createThreadRowProviderInstanceResolver(new Map([[environmentId, providers]]));
+  const thread = makeThread({
+    id: ThreadId.make("switched"),
+    title: "Switched agent",
+    providerInstanceHistory: [codex, omp],
+    modelSelection: { instanceId: codex, model: "gpt-6.3-astra" },
+    runtime: {
+      status: "running",
+      activeRunId: RunId.make("run-omp"),
+      providerInstanceId: omp,
+      providerName: "Oh My Pi",
+      lastError: null,
+      updatedAt: NOW,
+    },
+  });
+  expect(resolve(thread)).toMatchObject({ driverKind: "omp", displayName: "Oh My Pi" });
+  expect(resolveThreadListProviderStack(thread, providers).map((p) => p.driver)).toEqual([
+    "codex",
+    "omp",
+  ]);
+  expect(resolve({ ...thread, runtime: null })?.driverKind).toBe("codex");
+  for (const model of ["openai-codex/gpt-6.3-astra", "anthropic/claude-opus-5-5"]) {
+    expect(
+      resolve({ ...thread, runtime: null, modelSelection: { instanceId: omp, model } })?.driverKind,
+    ).toBe("omp");
+  }
+  expect(resolve({ ...thread, environmentId: EnvironmentId.make("unpaired") })).toBeNull();
+});
 describe("layoutThreadListRowMenuActions", () => {
   const actions = (...ids: string[]): MenuAction[] => ids.map((id) => ({ id, title: id }));
   const leafIds = (items: readonly MenuAction[]): string[] =>

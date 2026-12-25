@@ -1,5 +1,9 @@
 import { useAtom, useAtomValue } from "@effect/atom-react";
-import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
+import { AnimatedLegendList } from "@legendapp/list/reanimated";
+import { MotionStage } from "../../components/ui/Motion";
+import { SCROLL_EDGE_FADE } from "../../lib/designTokens";
+import { useListMotion } from "../../components/ui/ListMotion";
+import type { LegendListRef } from "@legendapp/list/react-native";
 import {
   applyIssueContinuations,
   groupIssues,
@@ -80,10 +84,9 @@ const SORTS = {
   updated: msg("Recently updated"),
   created: msg({ context: "sort order" })`Newest`,
 } as const satisfies Record<IssueListSort, string | Msg>;
-// A 12dp inset keeps 16dp chips concentric with Android's 28dp ScreenContent corner.
 const FILTER_ROW_STYLE =
   Platform.OS === "android"
-    ? { paddingHorizontal: 12, paddingTop: 12, paddingBottom: 8, gap: 8 }
+    ? { paddingHorizontal: 16, paddingTop: 4, paddingBottom: 8, gap: 8 }
     : { paddingHorizontal: 16, paddingTop: 2, paddingBottom: 10, gap: 8 };
 
 function choices<Value extends string>(
@@ -395,9 +398,26 @@ export function IssuesScreen(
         }
       : null;
 
+  const listMotion = useListMotion({
+    hasRows: entries.length > 0,
+    searching: tab.searchMode !== "resting",
+  });
   const content = (
-    <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
-      <LegendList
+    <MotionStage
+      phase={
+        entries.length
+          ? "rows"
+          : list.awaitingFirstAnswer
+            ? "loading"
+            : list.error
+              ? "error"
+              : "empty"
+      }
+      className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}
+    >
+      <AnimatedLegendList
+        itemLayoutAnimation={listMotion}
+        fadingEdgeLength={SCROLL_EDGE_FADE}
         ref={listRef}
         data={entries}
         extraData={selectedKey}
@@ -646,7 +666,7 @@ export function IssuesScreen(
           )
         }
       />
-    </View>
+    </MotionStage>
   );
   return props.renderFrame ? props.renderFrame(headerMenu, content) : content;
 }

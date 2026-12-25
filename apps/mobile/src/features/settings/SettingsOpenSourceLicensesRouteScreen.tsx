@@ -13,6 +13,7 @@ import {
 } from "@t3tools/shared/thirdPartyLicenses";
 import { useMemo, useState } from "react";
 import { Pressable, View } from "react-native";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -39,7 +40,7 @@ function LicenseRow(props: {
   readonly onPress: () => void;
 }) {
   return (
-    <View className="border-b border-border">
+    <View className="border-b-hairline border-border-subtle">
       <ListRow
         label={props.entry.name}
         description={[props.entry.version, props.entry.license].filter(Boolean).join(" · ")}
@@ -145,7 +146,7 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
       <ScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-5 px-5 pt-4"
+        contentContainerClassName="gap-5 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
         showsVerticalScrollIndicator={false}
       >
@@ -177,11 +178,11 @@ export function SettingsOpenSourceLicenseRouteScreen({ route }: LicenseDetailPro
           ) : null}
         </View>
 
-        <View className="overflow-hidden rounded-[24px] border-continuous bg-grouped-card p-4">
+        <RaisedSurface className="overflow-hidden p-4">
           <Text selectable className="font-mono text-base leading-normal text-foreground">
             {entry.noticeText}
           </Text>
-        </View>
+        </RaisedSurface>
       </ScrollView>
     </SettingsScreen>
   );

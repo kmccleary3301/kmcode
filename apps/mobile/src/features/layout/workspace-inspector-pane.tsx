@@ -1,23 +1,19 @@
 import { useGT } from "gt-react-native";
 import { useEffect, useRef, useState } from "react";
 import Animated, {
-  cubicBezier,
-  runOnJS,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 
 import type { WorkspacePaneLayout } from "../../lib/layout";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { scheduleOnRN } from "react-native-worklets";
+import { MOBILE_TRANSITION } from "../../lib/easing";
+import { useWorkspacePaneTiming } from "./workspace-pane-animation";
 import { WorkspacePaneDivider } from "./workspace-pane-divider";
 import { InspectorPanes } from "./inspector-host";
 import type { InspectorContent } from "./inspector-panes";
-
-// CSS form of WORKSPACE_PANE_TIMING's Easing.inOut(Easing.cubic).
-const PANE_EASING = cubicBezier(0.65, 0, 0.35, 1);
 
 /** Pass layout props to avoid an import cycle with AdaptiveWorkspaceLayout. */
 export function WorkspaceInspectorPane(props: {
@@ -40,24 +36,23 @@ export function WorkspaceInspectorPane(props: {
 
   const inspectorProgress = useSharedValue(inspectorVisible ? 1 : 0);
   const { renderedInspectorWidth } = props;
-  const reduceMotion = useReducedMotion();
+  const paneTiming = useWorkspacePaneTiming();
 
   const onClosed = props.onClosed;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated inspector progress and width shared values when visibility or width changes
   useEffect(() => {
     inspectorProgress.set(
-      withTiming(inspectorVisible ? 1 : 0, WORKSPACE_PANE_TIMING, (finished) => {
+      withTiming(inspectorVisible ? 1 : 0, paneTiming, (finished) => {
         if (finished === true && !inspectorVisible && onClosed !== undefined) {
-          runOnJS(onClosed)();
+          scheduleOnRN(onClosed);
         }
       }),
     );
     const targetWidth = inspectorVisible ? (inspectorWidth ?? 0) : 0;
-    renderedInspectorWidth.set(
-      resizing ? targetWidth : withTiming(targetWidth, WORKSPACE_PANE_TIMING),
-    );
+    renderedInspectorWidth.set(resizing ? targetWidth : withTiming(targetWidth, paneTiming));
   }, [
     inspectorProgress,
+    paneTiming,
     inspectorVisible,
     inspectorWidth,
     onClosed,
@@ -77,9 +72,8 @@ export function WorkspaceInspectorPane(props: {
   const inspectorContentStyle = {
     width: inspectorWidth ?? 0,
     transitionProperty: "width",
-    transitionDuration:
-      !inspectorVisible || resizing || reduceMotion ? 0 : WORKSPACE_PANE_TIMING.duration,
-    transitionTimingFunction: PANE_EASING,
+    transitionDuration: !inspectorVisible || resizing ? 0 : paneTiming.duration,
+    transitionTimingFunction: MOBILE_TRANSITION.sheet,
   } as const;
   const beginResize = () => {
     resizeStartWidth.current = inspectorWidth ?? 0;

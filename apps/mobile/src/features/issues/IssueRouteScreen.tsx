@@ -17,7 +17,7 @@ import type {
 } from "@t3tools/contracts/issue";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useContext, useState } from "react";
+import { Fragment, useContext, useState } from "react";
 import { Platform, Pressable, Share, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { KeyboardStickyView } from "react-native-keyboard-controller";
@@ -30,8 +30,11 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
 import { EmptyState } from "../../components/ui/EmptyState";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
 import { Menu } from "../../components/ui/Menu";
 import { RefreshControl } from "../../components/ui/RefreshControl";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 import { useComposerBottomInset } from "../../components/ComposerSurface";
@@ -57,6 +60,7 @@ import { useAdaptiveWorkspaceLayout } from "../layout/AdaptiveWorkspaceLayout";
 import { WorkflowRunsAbout } from "../workflows/WorkflowRunsAbout";
 import { useAndroidWorkspaceBack } from "../layout/workspace/useAndroidWorkspaceNavigation";
 import { PullRequestDescription } from "../pull-requests/PullRequestDescription";
+import { PullRequestEntryRow } from "../pull-requests/PullRequestEntryRow";
 import {
   PullRequestMarkdown,
   PullRequestMarkdownRepository,
@@ -64,6 +68,7 @@ import {
 import { PullRequestAvatar } from "../pull-requests/PullRequestPresentation";
 import { ReactionPills } from "../pull-requests/PullRequestReactions";
 import { PullRequestSectionHeading } from "../pull-requests/PullRequestSectionHeading";
+import { TimelineEvent } from "../pull-requests/PullRequestTimelineEvent";
 import { pullRequestStatus } from "../pull-requests/pullRequestStatus";
 import { usePullRequestConnected } from "../pull-requests/usePullRequestConnected";
 import { IssueCommentComposer } from "./IssueCommentComposer";
@@ -172,7 +177,7 @@ function IssueIdentity(props: {
         busy={props.busy}
         onMove={props.onMove}
       />
-      <Text selectable className="text-xl font-t3-bold leading-7">
+      <Text selectable className="text-xl font-t3-bold">
         {issue.title}
       </Text>
       <View className="flex-row items-center gap-2">
@@ -206,35 +211,34 @@ function IssueIdentity(props: {
           ) : null}
         </View>
       ) : null}
-      <View className="flex-row flex-wrap items-center gap-2">
-        <Text className="text-xs text-foreground-muted">
-          <T>Assignees</T>
-        </Text>
-        {issue.assignees.length === 0 ? (
-          <Text className="text-xs text-foreground-muted">
-            <T context="no assignees">none</T>
-          </Text>
-        ) : null}
-        {issue.assignees.map((actor) => (
-          <View key={actor.login} className="flex-row items-center gap-1.5">
-            <PullRequestAvatar actor={actor} size={18} />
-            <Text className="text-xs font-t3-medium">{actor.login}</Text>
-          </View>
-        ))}
-        {canAssign ? (
-          <Chip
-            label={
-              issue.assignees.length
-                ? gt({ context: "verb, edits assignees" })`Edit`
-                : gt({ context: "verb, assigns people to an issue" })`Assign`
-            }
-            icon="person.badge.plus"
-            size="small"
-            accessibilityLabel={gt`Edit assignees`}
-            onPress={props.onEditAssignees}
-          />
-        ) : null}
-      </View>
+      {issue.assignees.length || canAssign ? (
+        <View className="flex-row flex-wrap items-center gap-2">
+          {issue.assignees.length ? (
+            <Text className="text-xs text-foreground-muted">
+              <T>Assignees</T>
+            </Text>
+          ) : null}
+          {issue.assignees.map((actor) => (
+            <View key={actor.login} className="flex-row items-center gap-1.5">
+              <PullRequestAvatar actor={actor} size={18} />
+              <Text className="text-xs font-t3-medium">{actor.login}</Text>
+            </View>
+          ))}
+          {canAssign ? (
+            <Chip
+              label={
+                issue.assignees.length
+                  ? gt({ context: "verb, edits assignees" })`Edit`
+                  : gt({ context: "verb, assigns people to an issue" })`Assign`
+              }
+              icon="person.badge.plus"
+              size="small"
+              accessibilityLabel={gt`Edit assignees`}
+              onPress={props.onEditAssignees}
+            />
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -253,44 +257,38 @@ function LinkedPullRequests(props: {
       <PullRequestSectionHeading>
         <T>Linked pull requests</T>
       </PullRequestSectionHeading>
-      {props.links.map((link) => {
-        const status = pullRequestStatus(link, m);
-        return (
-          <Pressable
-            key={`${link.repository}#${link.number}`}
-            accessibilityRole="button"
-            accessibilityLabel={gt`${{ status: status.label }} pull request ${{ number: String(link.number) }}, ${{ title: link.title }}`}
-            onPress={() =>
-              sameHost
-                ? navigation.dispatch(
-                    StackActions.push("PullRequest", {
-                      environmentId: props.params.environmentId,
-                      projectId: props.params.projectId,
-                      repository: link.repository,
-                      number: link.number,
-                      ...(props.params.host ? { host: props.params.host } : {}),
-                    }),
-                  )
-                : void tryOpenExternalUrl(link.url)
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <SymbolView name={status.icon} size={15} tintColorClassName={status.tint} />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {link.title}
-              </Text>
-              <Text className="font-mono text-2xs text-foreground-muted" numberOfLines={1}>
-                {link.repository}#{link.number}
-                {link.closesIssue
+      <ListSection separated>
+        {props.links.map((link) => {
+          const status = pullRequestStatus(link, m);
+          return (
+            <ListRow
+              key={`${link.repository}#${link.number}`}
+              leading={<SymbolView name={status.icon} size={18} tintColorClassName={status.tint} />}
+              label={link.title}
+              accessibilityLabel={gt`${{ status: status.label }} pull request ${{ number: String(link.number) }}, ${{ title: link.title }}`}
+              description={`${link.repository}#${link.number}${
+                link.closesIssue
                   ? ` · ${gt({ context: "the pull request closes this issue" })`closes`}`
-                  : ""}
-              </Text>
-            </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+                  : ""
+              }`}
+              oneLine
+              onPress={() =>
+                sameHost
+                  ? navigation.dispatch(
+                      StackActions.push("PullRequest", {
+                        environmentId: props.params.environmentId,
+                        projectId: props.params.projectId,
+                        repository: link.repository,
+                        number: link.number,
+                        ...(props.params.host ? { host: props.params.host } : {}),
+                      }),
+                    )
+                  : void tryOpenExternalUrl(link.url)
+              }
+            />
+          );
+        })}
+      </ListSection>
     </View>
   );
 }
@@ -328,33 +326,25 @@ function LinkedThreads(props: { readonly params: IssueParams; readonly host: str
       <PullRequestSectionHeading>
         <T>Linked threads</T>
       </PullRequestSectionHeading>
-      {threads.map((thread) => {
-        const title = thread.title || gt`Untitled thread`;
-        return (
-          <Pressable
-            key={thread.id}
-            accessibilityRole="button"
-            accessibilityLabel={gt`Open thread ${{ title }}`}
-            onPress={() =>
-              openThread({ environmentId: props.params.environmentId, threadId: thread.id })
-            }
-            className="flex-row items-center gap-2 rounded-2xl bg-grouped-card p-3 active:opacity-70"
-          >
-            <SymbolView name="bubble.left" size={15} tintColorClassName="accent-icon-muted" />
-            <View className="min-w-0 flex-1">
-              <Text className="text-sm" numberOfLines={2}>
-                {title}
-              </Text>
-              {thread.archivedAt !== null ? (
-                <Text className="text-2xs text-foreground-muted" numberOfLines={1}>
-                  <T>Archived thread</T>
-                </Text>
-              ) : null}
-            </View>
-            <SymbolView name="chevron.right" size={12} tintColorClassName="accent-icon-muted" />
-          </Pressable>
-        );
-      })}
+      <ListSection separated>
+        {threads.map((thread) => {
+          const title = thread.title || gt`Untitled thread`;
+          return (
+            <ListRow
+              key={thread.id}
+              leading={
+                <SymbolView name="bubble.left" size={18} tintColorClassName="accent-icon-muted" />
+              }
+              label={title}
+              accessibilityLabel={gt`Open thread ${{ title }}`}
+              {...(thread.archivedAt === null ? {} : { description: gt`Archived thread` })}
+              onPress={() =>
+                openThread({ environmentId: props.params.environmentId, threadId: thread.id })
+              }
+            />
+          );
+        })}
+      </ListSection>
     </View>
   );
 }
@@ -368,12 +358,8 @@ function IssueCommentCard(props: {
   const messages = useMessages();
   const { comment } = props;
   return (
-    <View
-      className={
-        comment.internal
-          ? "gap-3 rounded-2xl border border-warning-border bg-warning p-3"
-          : "gap-3 rounded-2xl bg-grouped-card p-3"
-      }
+    <RaisedSurface
+      className={comment.internal ? "gap-3 border-warning-border bg-warning p-3" : "gap-3 p-3"}
     >
       <View accessible accessibilityRole="header" className="flex-row items-center gap-2">
         <PullRequestAvatar actor={comment.author} size={22} />
@@ -398,7 +384,7 @@ function IssueCommentCard(props: {
           subjectId={comment.id}
         />
       ) : null}
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -445,32 +431,42 @@ function IssueEventRow({
     }
   };
   return (
-    <View className="flex-row items-center gap-2 px-1">
-      <PullRequestAvatar actor={event.actor} size={18} />
-      <Text className="min-w-0 flex-1 text-xs text-foreground-muted">
-        <Text className="text-xs font-t3-medium">
-          {event.actor?.login ?? gt({ context: "an unknown person" })`Someone`}
-        </Text>{" "}
-        {source === undefined || event.detail === null || at < 0 ? (
-          sentence
-        ) : (
-          <>
-            {sentence.slice(0, at)}
-            <Text
-              accessibilityRole="link"
-              className="text-xs font-t3-medium text-primary-text"
-              onPress={() => openSource(source)}
-            >
-              {event.detail}
-            </Text>
-            {sentence.slice(at + event.detail.length)}
-          </>
-        )}
-      </Text>
-      <Text className="text-2xs text-foreground-tertiary">
-        {formatCompactRelativeTime(event.createdAt, messages)}
-      </Text>
-    </View>
+    <PullRequestEntryRow
+      leading={
+        <>
+          <View className="absolute inset-y-0 w-px bg-border-subtle" />
+          <View className="rounded-full bg-screen py-0.5">
+            <PullRequestAvatar actor={event.actor} size={20} />
+          </View>
+        </>
+      }
+    >
+      <View className="flex-row gap-3 pb-4 pt-0.5">
+        <Text className="min-w-0 flex-1 text-sm text-foreground-muted">
+          <Text className="text-sm font-t3-medium">
+            {event.actor?.login ?? gt({ context: "an unknown person" })`Someone`}
+          </Text>{" "}
+          {source === undefined || event.detail === null || at < 0 ? (
+            sentence
+          ) : (
+            <>
+              {sentence.slice(0, at)}
+              <Text
+                accessibilityRole="link"
+                className="text-sm font-t3-medium text-primary-text"
+                onPress={() => openSource(source)}
+              >
+                {event.detail}
+              </Text>
+              {sentence.slice(at + event.detail.length)}
+            </>
+          )}
+        </Text>
+        <Text className="text-sm text-foreground-tertiary">
+          {formatCompactRelativeTime(event.createdAt, messages)}
+        </Text>
+      </View>
+    </PullRequestEntryRow>
   );
 }
 
@@ -483,9 +479,6 @@ function IssueLoadingBody() {
       accessibilityState={{ busy: true }}
     >
       <View className="gap-3">
-        <PullRequestSectionHeading>
-          <T>Description</T>
-        </PullRequestSectionHeading>
         <View className="gap-3 py-1">
           <View className="h-4 w-full rounded bg-subtle-strong" />
           <View className="h-4 w-full rounded bg-subtle-strong" />
@@ -551,7 +544,13 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
           key: `c:${comment.id}`,
           at: comment.createdAt,
           content: (
-            <IssueCommentCard params={params} comment={comment} canReact={access?.react === true} />
+            <TimelineEvent icon="text.bubble">
+              <IssueCommentCard
+                params={params}
+                comment={comment}
+                canReact={access?.react === true}
+              />
+            </TimelineEvent>
           ),
         })),
         ...detail.events.map((event) => ({
@@ -756,18 +755,20 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         detail,
                       )}
                     />
-                    <View className="gap-3">
-                      <PullRequestSectionHeading>
-                        {detail.commentCount > 0
-                          ? gt`${plural(
-                              { count: detail.commentCount },
-                              {
-                                one: part`Activity · ${{ count: detail.commentCount }} comment`,
-                                other: part`Activity · ${{ count: detail.commentCount }} comments`,
-                              },
-                            )}`
-                          : gt`Activity`}
-                      </PullRequestSectionHeading>
+                    <View>
+                      <View className="pb-3">
+                        <PullRequestSectionHeading>
+                          {detail.commentCount > 0
+                            ? gt`${plural(
+                                { count: detail.commentCount },
+                                {
+                                  one: part`Activity · ${{ count: detail.commentCount }} comment`,
+                                  other: part`Activity · ${{ count: detail.commentCount }} comments`,
+                                },
+                              )}`
+                            : gt`Activity`}
+                        </PullRequestSectionHeading>
+                      </View>
                       {nextCursor !== null ? (
                         <Button
                           label={loadingOlder ? gt`Loading…` : gt`Load older comments`}
@@ -785,7 +786,7 @@ function IssueRoute({ params }: { readonly params: IssueParams }) {
                         </Text>
                       ) : null}
                       {timeline.map((item) => (
-                        <View key={item.key}>{item.content}</View>
+                        <Fragment key={item.key}>{item.content}</Fragment>
                       ))}
                     </View>
                   </>

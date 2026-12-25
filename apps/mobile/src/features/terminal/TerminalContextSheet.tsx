@@ -68,12 +68,12 @@ export function TerminalContextSheet(props: {
         nestedScrollEnabled
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 12, paddingBottom: 20 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingTop: 12, paddingBottom: 20 }}
       >
         <Text className="pb-4 text-sm text-foreground-muted">
           <T>Tap the first and last line to select a range.</T>
         </Text>
-        <View className="overflow-hidden rounded-xl bg-card-alt">
+        <View className="overflow-hidden rounded-2xl bg-card-alt">
           {lines.map(
             (line, index) => (
               /* oxlint-disable react/no-array-index-key -- Selection is addressed by line number in this captured terminal snapshot. */ <Pressable
@@ -92,8 +92,8 @@ export function TerminalContextSheet(props: {
                 }}
                 className={
                   index >= range.start && index <= range.end
-                    ? "flex-row gap-3 bg-primary/10 px-3 py-2"
-                    : "flex-row gap-3 px-3 py-2"
+                    ? "min-h-12 flex-row items-center gap-3 bg-primary/10 px-3 py-2"
+                    : "min-h-12 flex-row items-center gap-3 px-3 py-2"
                 }
               >
                 <Text className="w-8 text-right font-mono text-sm text-foreground-muted">
@@ -106,7 +106,7 @@ export function TerminalContextSheet(props: {
         </View>
       </ScrollView>
       <View
-        className="gap-3 border-t border-border px-5 pt-4"
+        className="gap-3 border-t-hairline border-border-subtle px-5 pt-4"
         style={{ paddingBottom: Math.max(16, insets.bottom) }}
       >
         {tooLarge ? (

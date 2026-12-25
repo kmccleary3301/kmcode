@@ -1,6 +1,7 @@
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 
 import type { useMediaActions } from "../state/mediaActions";
+import { PressScale } from "./ui/PressScale";
 import { SymbolView } from "./ui/AppSymbol";
 import { AppText } from "./ui/AppText";
 import { MediaActionsMenu } from "./MediaActionsMenu";
@@ -20,14 +21,15 @@ export function MediaPreviewHeader(props: {
           {props.title}
         </AppText>
         <MediaActionsMenu media={props.media} inModal />
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={props.closeAccessibilityLabel}
           onPress={props.onClose}
-          className="size-12 items-center justify-center"
+          className="size-12 items-center justify-center rounded-full bg-white/10"
+          contentClassName="size-12 items-center justify-center"
         >
           <SymbolView name="xmark" size={20} tintColor="#ffffff" type="monochrome" />
-        </Pressable>
+        </PressScale>
       </View>
       <MediaSourceCaption source={props.media.title} />
     </>

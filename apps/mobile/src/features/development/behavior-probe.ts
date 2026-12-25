@@ -20,6 +20,7 @@ interface ListState {
   readonly scrollLength: number;
   readonly contentLength: number;
   readonly isAtEnd: boolean;
+  readonly isFollowingEnd: boolean;
   readonly start: number;
   readonly end: number;
   readonly data: ReadonlyArray<{ readonly id?: string; readonly key?: string }>;
@@ -29,7 +30,6 @@ interface Feed {
   readonly threadId: string;
   readonly environmentId: string;
   readonly list: { readonly current: { getState?: () => ListState } | null } | undefined;
-  following: boolean | null;
 }
 interface Atom {
   readonly _atom: true;
@@ -132,13 +132,10 @@ function scanTree() {
         threadId: props.threadId,
         environmentId: String(props.environmentId),
         list: props.listRef as Feed["list"],
-        following: null,
       };
       feeds.set(props.threadId, created);
       return created;
     }
-    if (feed && "maintainScrollAtEnd" in props && "maintainVisibleContentPosition" in props)
-      feed.following = props.maintainScrollAtEnd !== false;
     if (typeof props.value === "string" && "chipsInert" in props)
       editors.push({ value: props.value, expanded: props.chipsInert === false });
     if ("status" in props && "showScrollToEnd" in props) {
@@ -196,7 +193,7 @@ function feedState(feed: Feed) {
     content: Math.round(state.contentLength),
     fromEnd: Math.round(state.contentLength - state.scroll - state.scrollLength),
     atEnd: state.isAtEnd,
-    following: feed.following,
+    following: state.isFollowingEnd,
     count: state.data.length,
     /** Screen y of each visible row, keyed by row id. */
     rows,
@@ -302,8 +299,7 @@ let sampled: Feed | null = null;
 // The feed is found once per recording; a tree walk on every frame would itself cause jank.
 function sampleFeed(time: number) {
   if (!sampled) return;
-  const { following: _following, ...state } = feedState(sampled);
-  samples.push({ at: time, ...state });
+  samples.push({ at: time, ...feedState(sampled) });
   requestAnimationFrame(sampleFeed);
 }
 

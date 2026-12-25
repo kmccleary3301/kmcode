@@ -1,8 +1,8 @@
+import * as Haptics from "expo-haptics";
 import { T, useGT } from "gt-react-native";
 import { useState } from "react";
-import { Pressable } from "react-native";
-
 import { AppText } from "./AppText";
+import { PressScale } from "./PressScale";
 import { ListRowLayout, type ListRowContentProps } from "./ListRowLayout";
 import { ThemedSwitch } from "./ThemedSwitch";
 
@@ -30,7 +30,7 @@ export function ListToggleRow(
       disabled={props.disabled}
       accessory={
         props.value === null ? (
-          <Pressable
+          <PressScale
             accessibilityLabel={
               picked
                 ? gt`Set ${{ label: props.label }} off for selected environments`
@@ -40,13 +40,18 @@ export function ListToggleRow(
             accessibilityHint={props.description}
             accessibilityState={{ disabled: Boolean(props.disabled) }}
             disabled={props.disabled}
-            className="rounded-full bg-subtle px-3 py-2 active:opacity-70"
-            onPress={() => pick(!picked)}
+            hitSlop={2}
+            className="rounded-full bg-subtle"
+            contentClassName="min-h-11 items-center justify-center rounded-full px-3 py-2"
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => undefined);
+              pick(!picked);
+            }}
           >
             <AppText className="text-sm font-t3-medium text-foreground">
               {picked ? <T>Mixed · Set off</T> : <T>Mixed · Set on</T>}
             </AppText>
-          </Pressable>
+          </PressScale>
         ) : (
           <ThemedSwitch
             accessibilityLabel={props.label}

@@ -1,3 +1,4 @@
+import { RaisedSurface } from "../../../components/ui/RaisedSurface";
 import { useGT, useMessages, useLocale } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
@@ -53,6 +54,7 @@ export function ReviewGuideExcerpt({
     viewedFileIds: EMPTY_IDS,
     selectedRowIds: EMPTY_IDS,
     canHighlight: true,
+    placement: "card",
   });
   const [measuredHeight, setMeasuredHeight] = useState<{ key: string; height: number } | null>(
     null,
@@ -64,12 +66,12 @@ export function ReviewGuideExcerpt({
       {excerpt.caption.trim() ? (
         <PullRequestMarkdown lineBreaks={false} markdown={excerpt.caption} />
       ) : null}
-      <View className="overflow-hidden rounded-lg border border-border-subtle">
+      <RaisedSurface className="overflow-hidden rounded-2xl">
         <Pressable
           accessibilityRole="button"
           accessibilityLabel={gt`Open ${{ path: excerpt.path }} at line ${{ line: excerpt.start }} in full diff`}
           onPress={onOpen}
-          className="min-h-11 flex-row items-center gap-3 border-b border-border-subtle px-3 py-2 active:opacity-60"
+          className="min-h-11 flex-row items-center gap-3 border-b-hairline border-border-subtle px-3 py-2 active:opacity-60"
         >
           <Text
             className="min-w-0 flex-1 text-xs text-foreground-muted"
@@ -125,7 +127,7 @@ export function ReviewGuideExcerpt({
               : gt`${{ location: `${excerpt.path}:${excerpt.start}–${excerpt.end}` }} is not in the loaded diff.`}
           </Text>
         )}
-      </View>
+      </RaisedSurface>
     </View>
   );
 }

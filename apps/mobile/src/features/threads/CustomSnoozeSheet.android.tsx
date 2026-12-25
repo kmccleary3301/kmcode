@@ -10,7 +10,7 @@ import {
   Shape,
   Surface,
   Text,
-  TextButton,
+  Button,
 } from "@expo/ui/jetpack-compose";
 import {
   padding,
@@ -19,6 +19,7 @@ import {
   fillMaxWidth,
   testID,
   verticalScroll,
+  weight,
 } from "@expo/ui/jetpack-compose/modifiers";
 import {
   localSnoozeDate,
@@ -34,7 +35,7 @@ import { AppState, useWindowDimensions } from "react-native";
 import { OverlayPortal } from "../../components/ui/OverlayPortal";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
-import { useScaledTextRole } from "../settings/appearance/useScaledTextRole";
+import { useNativeTextStyle } from "../settings/appearance/useScaledTextRole";
 import {
   applySnoozePickerDate,
   applySnoozePickerTime,
@@ -76,8 +77,8 @@ export function CustomSnoozeSheet(props: Props) {
     });
     return () => subscription.remove();
   }, []);
-  const titleTypography = useScaledTextRole("title");
-  const bodyTypography = useScaledTextRole("footnote");
+  const titleTypography = useNativeTextStyle("title", "medium");
+  const bodyTypography = useNativeTextStyle("footnote", "medium");
   const { width: windowWidth } = useWindowDimensions();
   const [mode, setMode] = useState<CustomSnoozeInput["mode"]>("date");
   const [date, setDate] = useState(() => new Date(Date.now() + 3_600_000));
@@ -104,7 +105,7 @@ export function CustomSnoozeSheet(props: Props) {
     props.onClose();
   };
   const pickerColors = {
-    containerColor: colors["--color-card-alt"],
+    containerColor: colors["--color-raised"],
     titleContentColor: colors["--color-foreground-secondary"],
     headlineContentColor: colors["--color-foreground"],
     weekdayContentColor: colors["--color-foreground-secondary"],
@@ -142,7 +143,7 @@ export function CustomSnoozeSheet(props: Props) {
           modifiers={[width(Math.min(360, windowWidth - 32))]}
         >
           <Surface
-            color={colors["--color-card-alt"]}
+            color={colors["--color-raised"]}
             contentColor={colors["--color-foreground"]}
             shape={roundedCorner({
               cornerRadii: { topStart: 28, topEnd: 28, bottomStart: 28, bottomEnd: 28 },
@@ -252,21 +253,29 @@ export function CustomSnoozeSheet(props: Props) {
                     {error}
                   </Text>
                 ) : null}
-                <Row horizontalArrangement="end" modifiers={[fillMaxWidth()]}>
-                  <TextButton
+                <Row horizontalArrangement={{ spacedBy: 8 }} modifiers={[fillMaxWidth()]}>
+                  <Button
                     onClick={props.onClose}
-                    colors={{ contentColor: colors["--color-foreground"] }}
+                    modifiers={[weight(1)]}
+                    colors={{
+                      containerColor: colors["--color-subtle"],
+                      contentColor: colors["--color-foreground"],
+                    }}
                   >
                     <Text style={bodyTypography}>{gt`Cancel`}</Text>
-                  </TextButton>
-                  <TextButton
+                  </Button>
+                  <Button
                     onClick={submit}
-                    colors={{ contentColor: colors["--color-foreground"] }}
+                    modifiers={[weight(1)]}
+                    colors={{
+                      containerColor: colors["--color-primary"],
+                      contentColor: colors["--color-primary-foreground"],
+                    }}
                   >
                     <Text style={bodyTypography}>
                       {gt({ context: "verb, confirm button" })`Snooze`}
                     </Text>
-                  </TextButton>
+                  </Button>
                 </Row>
               </Column>
             </Column>

@@ -1,5 +1,8 @@
 package expo.modules.t3composereditor
 
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -259,7 +262,9 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     applyingNativeValue = true
     try {
       if (valueChanged) {
+        if (value.isEmpty()) T3SendFlight.onClear(editor)
         editor.setText(value)
+        editor.revealText()
       }
       tokensJson = nextTokensJson
       tokens = nextTokens
@@ -282,7 +287,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     try {
       val theme = JSONObject(themeJson)
       editor.setTextColor(parseColor(theme.optString("text"), Color.BLACK))
-      editor.setHintTextColor(parseColor(theme.optString("placeholder"), Color.GRAY))
+      editor.setHintColor(parseColor(theme.optString("placeholder"), Color.GRAY))
       if (theme.isNull("selection")) {
         resetSelectionTheme()
       } else {
@@ -291,6 +296,15 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
       applyTokenSpans()
     } catch (_: Exception) {
     }
+  }
+
+  /** The draft is being sent: once it clears, its text travels to the message's bubble. */
+  fun armSend(sentAfter: Long) {
+    T3SendFlight.arm(editor, sentAfter)
+  }
+
+  fun disarmSend() {
+    T3SendFlight.disarm(editor)
   }
 
   fun setPlaceholder(placeholder: String) {
@@ -337,6 +351,10 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     } else {
       Gravity.TOP or Gravity.START
     }
+  }
+
+  fun setGrowingLines(growingLines: Int) {
+    editor.growingLines = growingLines
   }
 
   fun setContentInsetVertical(contentInsetVertical: Int) {
@@ -496,7 +514,7 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     // one line only the height matters. Trailing whitespace hangs past a line without
     // wrapping it, so getLineMax leaves it out.
     val layout = editor.wrappedHintLayout() ?: editor.layout
-    val contentHeight = layout?.height ?: editor.measuredHeight
+    val contentHeight = layout?.let(::roomFor) ?: editor.measuredHeight
     val contentWidth = singleLineContentWidth(layout)
     if (contentHeight == lastContentHeight && contentWidth == lastContentWidth) return
     lastContentHeight = contentHeight
@@ -505,6 +523,17 @@ class T3ComposerEditorView(context: Context, appContext: AppContext) : ExpoView(
     onComposerContentSizeChange(
       mapOf("width" to contentWidth / density, "height" to contentHeight / density),
     )
+  }
+
+  /**
+   * The last line has no spacing below it. A longer draft reports the height of its most lines the
+   * same way, or the field would show a sliver of the line above them.
+   */
+  private fun roomFor(layout: Layout): Int {
+    val lines = editor.growingLines
+    val last = layout.lineCount - 1
+    if (lines <= 0 || last < lines) return layout.height
+    return layout.getLineTop(lines - 1) + layout.getLineBottom(last) - layout.getLineTop(last)
   }
 
   // A chip is one replacement span, so a tap on its right half reports the offset at its end,
@@ -664,6 +693,10 @@ private fun parseTokens(value: String): List<ComposerToken> = try {
   emptyList()
 }
 
+private const val HINT_FADE_DELAY_MS = 120L
+private const val HINT_FADE_MS = 180L
+private const val CONCEAL_LIMIT_MS = 400L
+
 internal class SelectionAwareEditText(
   context: Context,
   private val currentActivity: () -> Activity? = { context as? Activity }
@@ -679,6 +712,9 @@ internal class SelectionAwareEditText(
   var textPasteThresholdBytes = 0
   var maxInputChars = Int.MAX_VALUE
   var clipboardFragment = ""
+
+  /** How many lines the field grows to hold. JavaScript makes the room, a few frames late. */
+  var growingLines = 0
   private var touchDownScrollX = 0
   private var touchDownScrollY = 0
   private var touchDownCaret = -1
@@ -686,6 +722,60 @@ internal class SelectionAwareEditText(
   private var touchDownY = 0f
   private var touchDragged = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+
+  private var hintColor = currentHintTextColor
+  private var hintFade: ValueAnimator? = null
+
+  fun setHintColor(color: Int) {
+    hintColor = color
+    if (hintFade == null) setHintTextColor(color)
+  }
+
+  /** After a send the placeholder and the cursor return once the words above them have left. */
+  fun fadeHintIn() {
+    hintFade?.cancel()
+    setHintTextColor(hintColor.withAlpha(0))
+    isCursorVisible = false
+    hintFade = ValueAnimator.ofFloat(0f, 1f).apply {
+      startDelay = HINT_FADE_DELAY_MS
+      duration = HINT_FADE_MS
+      addUpdateListener {
+        setHintTextColor(
+          hintColor.withAlpha((Color.alpha(hintColor) * it.animatedFraction).toInt())
+        )
+      }
+      addListener(
+        object : AnimatorListenerAdapter() {
+          override fun onAnimationEnd(animation: Animator) {
+            hintFade = null
+            setHintTextColor(hintColor)
+            isCursorVisible = isEnabled && !readOnly
+          }
+        }
+      )
+      start()
+    }
+  }
+
+  /** Scrolling to a new line that is about to get its own room would hide the lines above it. */
+  override fun scrollTo(x: Int, y: Int) {
+    super.scrollTo(x, if (lineCount <= growingLines) 0 else y)
+  }
+
+  private val reveal = Runnable { revealText() }
+
+  /** Hides text that is already on its way to the bubble. A draft that never clears comes back. */
+  fun concealText() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+    transitionAlpha = 0f
+    postDelayed(reveal, CONCEAL_LIMIT_MS)
+  }
+
+  fun revealText() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || transitionAlpha == 1f) return
+    removeCallbacks(reveal)
+    transitionAlpha = 1f
+  }
 
   // Keeps autofill services such as SMS verification codes from writing into the draft.
   override fun getAutofillType(): Int = View.AUTOFILL_TYPE_NONE

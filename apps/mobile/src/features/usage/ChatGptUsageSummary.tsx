@@ -3,9 +3,10 @@ import { CHATGPT_USAGE_URL } from "@t3tools/shared/usageLimits";
 import { collectExternalUsageLinks } from "@t3tools/shared/usageLimitsCopy";
 import { T, useMessages, Var } from "gt-react-native";
 import { use } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RowPressable } from "../../components/ui/RowPressable";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { environmentPresentations } from "../../state/presentation";
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
@@ -38,15 +39,15 @@ export function ChatGptUsageSummary({
             <T>ChatGPT shared usage</T>
           </Text>
         </View>
-        <Pressable
+        <RowPressable
           accessibilityRole="link"
-          className="min-h-11 justify-center"
+          className="min-h-12 justify-center"
           onPress={() => void tryOpenExternalUrl(usage.url)}
         >
-          <Text className="text-sm font-t3-medium text-primary">
+          <Text className="text-sm font-t3-medium text-primary-text">
             <T>Manage usage</T>
           </Text>
-        </Pressable>
+        </RowPressable>
       </View>
       <Text className="text-xs text-foreground-muted">
         <T>

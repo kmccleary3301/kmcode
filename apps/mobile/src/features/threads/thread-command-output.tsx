@@ -30,6 +30,8 @@ export function ThreadCommandOutput(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** Still running, so the first output may be a while and the space for it stays closed. */
+  readonly running?: boolean;
   readonly resizeLabel?: string;
   readonly themeAppearance: "light" | "dark";
 }) {
@@ -44,14 +46,17 @@ export function ThreadCommandOutput(props: {
   const followRef = useRef(true);
   const text = data?.output.text ?? "";
   const spans = useMemo(
-    () => terminalOutputSpans(text, TERMINAL_PALETTES[props.themeAppearance]),
+    // The newline a command ends on would leave an empty line in the block.
+    () => terminalOutputSpans(text.trimEnd(), TERMINAL_PALETTES[props.themeAppearance]),
     [text, props.themeAppearance],
   );
   if (text.length === 0 && data?.savedOutputPath === undefined) {
     const message = error
       ? gt`Couldn't load output: ${{ error }}`
       : data === null
-        ? gt`Loading output…`
+        ? props.running
+          ? null
+          : gt`Loading output…`
         : data.running
           ? null
           : gt`No output.`;
@@ -158,7 +163,7 @@ function ResizableOutput({ label, children }: { label: string; children: React.R
   });
   const style = useAnimatedStyle(() => ({ maxHeight: Math.min(max, height.value) }));
   return (
-    <View className="border-t border-border-subtle pt-1.5">
+    <View className="border-t-hairline border-border-subtle pt-1.5">
       <Animated.View className="pl-3" style={style}>
         {children}
       </Animated.View>

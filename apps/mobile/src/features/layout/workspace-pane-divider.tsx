@@ -2,7 +2,7 @@ import { useGT } from "gt-react-native";
 import { useEffectEvent, useState } from "react";
 import { Platform, Pressable, StyleSheet, View, type AccessibilityActionEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import { runOnJS } from "react-native-reanimated";
+import { scheduleOnRN } from "react-native-worklets";
 import { cn } from "../../lib/cn";
 
 const ACCESSIBILITY_RESIZE_STEP = 24;
@@ -35,13 +35,13 @@ export function WorkspacePaneDivider(props: WorkspacePaneDividerProps) {
       .activeOffsetX([-4, 4])
       .failOffsetY([-24, 24])
       .onStart(() => {
-        runOnJS(handleResizeStart)();
+        scheduleOnRN(handleResizeStart);
       })
       .onUpdate((event) => {
-        runOnJS(handleResize)(event.translationX);
+        scheduleOnRN(handleResize, event.translationX);
       })
       .onFinalize(() => {
-        runOnJS(handleResizeEnd)();
+        scheduleOnRN(handleResizeEnd);
       }),
   );
 

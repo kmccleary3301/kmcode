@@ -66,7 +66,7 @@ export function ConnectionsRouteScreen() {
         className="flex-1"
         contentContainerStyle={{
           paddingBottom: Math.max(insets.bottom, 18) + 18,
-          paddingHorizontal: 20,
+          paddingHorizontal: 16,
           paddingTop: 16,
         }}
       >
@@ -74,8 +74,8 @@ export function ConnectionsRouteScreen() {
           {pinnedEnvironments.length > 0 ? (
             <View collapsable={false} className="gap-3">
               <View className="px-1">
-                <Text className="text-sm font-t3-bold text-foreground-muted">
-                  {gt({ context: "section heading for pinned environments" })`Pinned`.toUpperCase()}
+                <Text className="text-sm font-t3-medium text-foreground-muted">
+                  {gt({ context: "section heading for pinned environments" })`Pinned`}
                 </Text>
               </View>
               <LocalEnvironmentList
@@ -99,10 +99,10 @@ export function ConnectionsRouteScreen() {
             >
               {pinnedEnvironments.length > 0 ? (
                 <View className="px-1">
-                  <Text className="text-sm font-t3-bold text-foreground-muted">
+                  <Text className="text-sm font-t3-medium text-foreground-muted">
                     {gt({
                       context: "section heading for unpinned environments",
-                    })`Other environments`.toUpperCase()}
+                    })`Other environments`}
                   </Text>
                 </View>
               ) : null}

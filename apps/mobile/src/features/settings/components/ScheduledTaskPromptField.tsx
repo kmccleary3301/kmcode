@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../../components/ui/ListRowLayout";
 import { T, useGT, useMessages } from "gt-react-native";
 import { TextInput, View } from "react-native";
 
@@ -36,7 +37,8 @@ export function ScheduledTaskPromptField(props: {
     voice.draftHadText && (phase === "recording" || phase === "transcribing");
 
   return (
-    <View className="gap-2 border-t border-border-subtle px-4 py-3">
+    <View className="gap-2 px-4 py-3">
+      <RowSeparator />
       <Text className="text-sm text-foreground-muted">
         <T>Prompt</T>
       </Text>

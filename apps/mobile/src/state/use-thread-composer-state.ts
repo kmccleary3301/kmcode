@@ -85,7 +85,10 @@ import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
 } from "./acknowledged-thread-messages";
-import { selectPendingAcknowledgedMessages } from "../features/threads/pending-thread-feed";
+import {
+  selectMessagesJoiningQueue,
+  selectPendingAcknowledgedMessages,
+} from "../features/threads/pending-thread-feed";
 import { threadAllowsProviderSwitch } from "./thread-provider-switching";
 import { appAtomRegistry } from "./atom-registry";
 import type { SideChatMessage } from "../features/threads/useStartSideChat";
@@ -148,7 +151,11 @@ import {
 import { useThreadSelection } from "./use-thread-selection";
 import { enqueueThreadOutboxMessage } from "./thread-outbox";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
-import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
+import {
+  dispatchingQueuedMessageIdsAtom,
+  retryingQueuedMessageIdsAtom,
+  useThreadOutboxMessages,
+} from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
 import { useAtomCommand } from "./use-atom-command";
 
@@ -296,6 +303,7 @@ export function useThreadComposerState(input: {
   const acknowledgedMessages = useAtomValue(acknowledgedThreadMessagesAtom);
   const queuedMessagesByThreadKey = useThreadOutboxMessages();
   const dispatchingQueuedMessageIds = useAtomValue(dispatchingQueuedMessageIdsAtom);
+  const retryingMessageIds = useAtomValue(retryingQueuedMessageIdsAtom);
   const [feedbackSubmissionsByThreadKey, setFeedbackSubmissionsByThreadKey] = useState<
     Record<string, ReadonlyArray<CodexFeedbackSubmission>>
   >({});
@@ -505,6 +513,17 @@ export function useThreadComposerState(input: {
   );
 
   const activeThreadBusy = threadRuntimeIsActive(selectedThreadRuntime);
+  const messagesJoiningQueue = selectMessagesJoiningQueue(
+    [...selectedThreadPendingAcknowledgedMessages, ...selectedThreadQueuedMessages],
+    {
+      busy: activeThreadBusy,
+      connected: selectedEnvironmentRuntime?.connectionState === "connected",
+      retryingMessageIds,
+      queuedRuns: queueWorkflow?.queuedRuns ?? [],
+    },
+  );
+  // Both from one snapshot, so a send that reaches the queue is never counted twice.
+  const threadQueuedCount = (queueWorkflow?.queuedRuns.length ?? 0) + messagesJoiningQueue.length;
   const threadIdle =
     !activeThreadBusy &&
     !runlessWorkActive &&
@@ -701,7 +720,7 @@ export function useThreadComposerState(input: {
       text: string,
       hasAttachmentsOrContext: boolean,
     ) => Promise<boolean | "responded">,
-    onWillEnqueue?: () => void,
+    onWillEnqueue?: (joinsQueue: boolean) => void,
   ) => {
     if (
       selectedThreadShell &&
@@ -988,7 +1007,11 @@ export function useThreadComposerState(input: {
       !keptFullHistory &&
       resumeCompactionTokens(modelSelection, text, metadata.createdAt) !== null;
     const messageId = MessageId.make(metadata.messageId);
-    onWillEnqueue?.();
+    onWillEnqueue?.(
+      followUpDispatchMode === "queue" &&
+        activeThreadBusy &&
+        selectedEnvironmentRuntime?.connectionState === "connected",
+    );
     clearThreadComposerError(threadKey);
     const enqueuePromise = enqueueThreadOutboxMessage({
       environmentId: selectedThreadShell.environmentId,
@@ -1151,6 +1174,8 @@ export function useThreadComposerState(input: {
     selectedThreadQueueCount,
     selectedThreadQueuedMessages,
     selectedThreadPendingAcknowledgedMessages,
+    messagesJoiningQueue,
+    threadQueuedCount,
     dispatchingQueuedMessageId,
     activeWorkStartedAt,
     runlessWorkActive,

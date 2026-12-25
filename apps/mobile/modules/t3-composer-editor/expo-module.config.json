@@ -4,6 +4,10 @@
     "modules": ["T3ComposerEditorModule"]
   },
   "android": {
-    "modules": ["expo.modules.t3composereditor.T3ComposerEditorModule"]
+    "modules": [
+      "expo.modules.t3composereditor.T3ComposerEditorModule",
+      "expo.modules.t3composereditor.T3MessageBubbleModule",
+      "expo.modules.t3composereditor.T3ListEaseModule"
+    ]
   }
 }

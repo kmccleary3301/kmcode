@@ -1,3 +1,5 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
 import { BlurView } from "expo-blur";
 import { GlassView, isGlassEffectAPIAvailable } from "expo-glass-effect";
 import { useNavigation } from "@react-navigation/native";
@@ -7,7 +9,6 @@ import Animated, {
   interpolate,
   useAnimatedStyle,
   useDerivedValue,
-  useReducedMotion,
   withTiming,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -117,7 +118,7 @@ function BrowserBar(
   const gt = useGT();
   const [draft, setDraft] = useState<string | null>(null);
   const layout = useBrowserBarLayout(props.inPane);
-  const reduceMotion = useReducedMotion();
+  const { reduced, enter, exit } = useMobileMotion();
   const { themeVariables } = useAppearancePreferences();
   const surface = props.pageColor || themeVariables["--color-sheet-solid"];
   const ink: Ink = isDarkThemeColor(surface) ? "light" : "dark";
@@ -128,7 +129,10 @@ function BrowserBar(
   const compactHeight = pillTop + PILL_ROW_HEIGHT;
   // One bar whose height follows the scroll, so nothing under it jumps between two layouts.
   const progress = useDerivedValue(() =>
-    withTiming(compact ? 1 : 0, { duration: reduceMotion ? 0 : 280 }),
+    withTiming(compact ? 1 : 0, {
+      duration: reduced ? 0 : compact ? exit : enter,
+      easing: MOBILE_EASING.enter,
+    }),
   );
   const barStyle = useAnimatedStyle(() => ({
     height: interpolate(progress.value, [0, 1], [expandedHeight, compactHeight]),

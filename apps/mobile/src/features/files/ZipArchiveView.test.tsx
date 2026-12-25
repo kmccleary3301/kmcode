@@ -133,6 +133,19 @@ vi.mock("../../components/ui/useBarInset", () => ({
   useContentBottomInset: () => 0,
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("react-native-reanimated", async () => {
+  const { View } = await import("react-native");
+  return { default: { View }, LayoutAnimationConfig: View };
+});
+vi.mock("../../components/ui/Motion", () => ({
+  FADE_IN: undefined,
+  FADE_OUT: undefined,
+  fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),
+}));
+vi.mock("../../components/ui/PressScale", async () => {
+  const { Pressable } = await import("react-native");
+  return { PressScale: Pressable };
+});
 vi.mock("../../components/ui/Progress", () => ({ Progress: () => null }));
 vi.mock("../../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null }));
 vi.mock("../../components/ui/FilePreviewModal", () => ({ FilePreviewModal: () => null }));

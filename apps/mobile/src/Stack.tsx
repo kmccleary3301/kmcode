@@ -20,6 +20,8 @@ import { useResolveClassNames } from "uniwind";
 
 import { AppText as Text } from "./components/ui/AppText";
 import { androidWorkspaceDestinationAnimation } from "./lib/android-workspace-navigation";
+import { useReduceMotionEnabled } from "./lib/appState";
+import { useMobilePresentation } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { FILE_PATH_LINK_PARAM } from "./lib/appLinking";
 import { getCompactBrandHeaderOptions } from "./features/layout/workspace/brand-header-options";
 import { WorkspaceConnectionStatusProvider } from "./features/home/WorkspaceConnectionTitle";
@@ -108,7 +110,16 @@ import { newTaskFlowKey } from "./features/threads/new-task-flow-state";
 import { NewTaskRouteScreen } from "./features/threads/NewTaskRouteScreen";
 import { SettingsNavigationRouteScreen } from "./features/settings/SettingsNavigationRouteScreen";
 import { SettingsThreadRowsRouteScreen } from "./features/settings/SettingsThreadRowsRouteScreen";
-import { SettingsAppearanceRouteScreen } from "./features/settings/SettingsAppearanceRouteScreen";
+import {
+  AppearanceCodePage,
+  AppearanceLayoutPage,
+  AppearancePresetsPage,
+  AppearanceTextPage,
+  AppearanceThemesPage,
+  AppearanceTranscriptPage,
+  SettingsAppearanceRouteScreen,
+} from "./features/settings/SettingsAppearanceRouteScreen";
+import { SettingsWidgetPreviewRouteScreen } from "./features/settings/SettingsWidgetPreviewRouteScreen";
 import { SettingsClientStorageRouteScreen } from "./features/settings/SettingsClientStorageRouteScreen";
 import { SettingsDiagnosticsRouteScreen } from "./features/diagnostics/SettingsDiagnosticsRouteScreen";
 import { SettingsProviderEnvironmentsRouteScreen } from "./features/settings/SettingsProviderEnvironmentsRouteScreen";
@@ -226,6 +237,13 @@ const ROUTE_TITLES: Readonly<Record<string, string | Msg>> = {
   SettingsNavigation: msg("Navigation tabs"),
   SettingsThreadRows: msg("Thread rows"),
   SettingsAppearance: msg("Appearance"),
+  SettingsAppearancePresets: msg("Presets"),
+  SettingsAppearanceThemes: msg("Themes"),
+  SettingsAppearanceText: msg("Typography"),
+  SettingsAppearanceTranscript: msg("Transcript"),
+  SettingsAppearanceCode: msg("Code and terminal"),
+  SettingsAppearanceLayout: msg("Layout and motion"),
+  SettingsWidgetPreview: msg("Widget preview"),
   SettingsProjectGrouping: msg("General"),
   SettingsOrganization: msg("General"),
   SettingsLanguage: msg("Language"),
@@ -282,10 +300,7 @@ const SETTINGS_SCREENS = {
   Settings: createNativeStackScreen({
     screen: SettingsRouteScreen,
     linking: "settings",
-    options: {
-      ...pageRoute({ itemStyle: "standard", root: true }),
-      ...(Platform.OS === "android" ? { animation: "none" as const } : {}),
-    },
+    options: pageRoute({ itemStyle: "standard", root: true }),
   }),
   SettingsEnvironments: createNativeStackScreen({
     screen: SettingsEnvironmentsRouteScreen,
@@ -417,9 +432,44 @@ const SETTINGS_SCREENS = {
     linking: "settings/thread-rows",
     options: settingsPage(),
   }),
+  SettingsWidgetPreview: createNativeStackScreen({
+    screen: SettingsWidgetPreviewRouteScreen,
+    linking: "settings/widget-preview",
+    options: settingsPage(),
+  }),
   SettingsAppearance: createNativeStackScreen({
     screen: SettingsAppearanceRouteScreen,
     linking: "settings/appearance",
+    options: settingsPage(),
+  }),
+  SettingsAppearancePresets: createNativeStackScreen({
+    screen: AppearancePresetsPage,
+    linking: "settings/appearance/presets",
+    options: settingsPage(),
+  }),
+  SettingsAppearanceThemes: createNativeStackScreen({
+    screen: AppearanceThemesPage,
+    linking: "settings/appearance/themes",
+    options: settingsPage(),
+  }),
+  SettingsAppearanceText: createNativeStackScreen({
+    screen: AppearanceTextPage,
+    linking: "settings/appearance/typography",
+    options: settingsPage(),
+  }),
+  SettingsAppearanceTranscript: createNativeStackScreen({
+    screen: AppearanceTranscriptPage,
+    linking: "settings/appearance/transcript",
+    options: settingsPage(),
+  }),
+  SettingsAppearanceCode: createNativeStackScreen({
+    screen: AppearanceCodePage,
+    linking: "settings/appearance/code",
+    options: settingsPage(),
+  }),
+  SettingsAppearanceLayout: createNativeStackScreen({
+    screen: AppearanceLayoutPage,
+    linking: "settings/appearance/layout",
     options: settingsPage(),
   }),
   SettingsProjectGrouping: createNativeStackScreen({
@@ -658,7 +708,7 @@ function NotFoundScreen() {
         style={returnHomeButtonStyle}
         onPress={() => navigation.dispatch(StackActions.replace("Home"))}
       >
-        <Text className="text-base font-t3-bold text-primary-foreground">
+        <Text className="text-base font-t3-medium text-primary-foreground">
           <T>Return home</T>
         </Text>
       </Pressable>
@@ -895,7 +945,7 @@ const RootStackConfig = createWorkspaceStackNavigator({
     }),
     ThreadQueue: createNativeStackScreen({
       screen: ThreadQueueSheet,
-      options: sheetRoute({ detent: 0.65, androidMaxDetent: 0.95 }),
+      options: sheetRoute({ detent: 0.5, androidMaxDetent: 0.95 }),
     }),
     WorkflowRun: createNativeStackScreen({
       screen: WorkflowRunRouteScreen,
@@ -1062,6 +1112,8 @@ const FULL_SCREEN_MODAL_ROUTES = new Set(
 );
 
 export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navigator }) {
+  const { motion } = useMobilePresentation();
+  const reduceMotion = useReduceMotionEnabled();
   const { width, height } = useWindowDimensions();
   const nativeMetrics = useNativeLayoutMetrics();
   const usesSplitView = deriveLayout({ width, height, nativeMetrics }).usesSplitView;
@@ -1071,7 +1123,7 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
   return (
     <Navigator
       screenLayout={(props) => <GuardedScreenLayout {...props} />}
-      screenOptions={({ route, navigation, theme }) => {
+      screenOptions={({ route, theme }) => {
         const title =
           route.name === "Home"
             ? getCompactBrandHeaderOptions(undefined, resolve).title
@@ -1085,11 +1137,13 @@ export const RootStack = RootStackConfig.with(function AdaptiveRootStack({ Navig
           ...(Platform.OS === "ios" ? { statusBarStyle: theme.dark ? "light" : "dark" } : {}),
           ...(Platform.OS === "android"
             ? {
-                animation: androidWorkspaceDestinationAnimation(
-                  route,
-                  navigation.getState().routes,
-                  usesSplitView,
-                ),
+                animation:
+                  reduceMotion || motion === "immediate" || route.name === "Settings"
+                    ? "fade"
+                    : (androidWorkspaceDestinationAnimation(route, usesSplitView) ??
+                      (route.name.startsWith("Settings") && motion === "gentle"
+                        ? "fade"
+                        : undefined)),
               }
             : {}),
         };

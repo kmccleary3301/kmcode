@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   branch: null as string | null,
   inputs: new Map<string, InputProps>(),
   actions: new Map<string, ActionProps>(),
+  setInWorktree: (_value: boolean) => {},
   worktrees: [] as Array<{ baseBranch: string; newBranch: string }>,
   focused: true,
   goBackCalls: 0,
@@ -40,6 +41,13 @@ vi.mock("../../../components/ui/FormSection", () => ({
 }));
 vi.mock("../../../components/ui/ListSection", () => ({
   ListSection: ({ children }: { children: ReactNode }) => children,
+}));
+vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: (props: { onValueChange: (value: boolean) => void }) => {
+    state.setInWorktree = props.onValueChange;
+    return null;
+  },
 }));
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: ActionProps) => {
@@ -118,6 +126,9 @@ function setup(branch: string | null = null) {
     press(label: string) {
       act(() => state.actions.get(label)!.onPress());
     },
+    useWorktree() {
+      act(() => state.setInWorktree(true));
+    },
     edit(label: string, value: string) {
       act(() => state.inputs.get(label)!.onChangeText(value));
     },
@@ -131,7 +142,8 @@ it.each(["stale-branch"])(
   "uses the loaded checkout branch when thread metadata is %s",
   (branch) => {
     using screen = setup(branch);
-    screen.edit("Worktree branch name", "feature/new-worktree");
+    screen.useWorktree();
+    screen.edit("New branch name", "feature/new-worktree");
     state.refName = "release/stable";
     screen.render();
     screen.press("Create worktree");
@@ -143,8 +155,9 @@ it.each(["stale-branch"])(
 
 it.each(["custom-base"])("preserves an edited base %j when status arrives", (base) => {
   using screen = setup();
+  screen.useWorktree();
   screen.edit("Worktree base branch", base);
-  screen.edit("Worktree branch name", "feature/new-worktree");
+  screen.edit("New branch name", "feature/new-worktree");
   state.refName = "release/stable";
   screen.render();
   expect(state.inputs.get("Worktree base branch")!.value).toBe(base);

@@ -4,16 +4,14 @@ import { useGT } from "gt-react-native";
 import { memo, useEffect, useSyncExternalStore } from "react";
 import { Pressable, View } from "react-native";
 import Animated, {
-  Easing,
-  FadeInDown,
-  FadeOut,
+  LayoutAnimationConfig,
   useAnimatedStyle,
-  useReducedMotion,
   useSharedValue,
   withTiming,
   type SharedValue,
 } from "react-native-reanimated";
 
+import { FADE_IN, FADE_OUT, useMobileMotion, LEVEL_TIMING } from "../../components/ui/Motion";
 import { ComposerSurface } from "../../components/ComposerSurface";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
@@ -31,7 +29,6 @@ import { getReadAloudAway, scrollToReadAloud, subscribeReadAloudAway } from "./r
 const WAVEFORM_BAR_COUNT = 24;
 const WAVEFORM_HEIGHT = 16;
 const WAVEFORM_REST_SCALE = 0.2;
-const WAVEFORM_TIMING = { duration: 100, easing: Easing.out(Easing.quad) };
 const WAVEFORM_BAR_IDS = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, index) => String(index));
 const SILENT_LEVELS: ReadonlyArray<number> = Array<number>(WAVEFORM_BAR_COUNT).fill(0);
 const BAR_SHAPE = { borderRadius: 22, borderCurve: "circular", overflow: "hidden" } as const;
@@ -49,19 +46,17 @@ export function ReadAloudBar(props: {
     readAloudController.getSnapshot,
   );
   const id = state.id;
-  if (
-    !id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
-    (state.status !== "loading" && state.status !== "playing" && state.status !== "paused")
-  )
-    return null;
   return (
-    <Animated.View
-      className="shrink-0 px-3 pb-2"
-      entering={FadeInDown.duration(180)}
-      exiting={FadeOut.duration(120)}
-    >
-      <ReadAloudBarControls id={id} status={state.status} />
-    </Animated.View>
+    <LayoutAnimationConfig skipEntering>
+      {!id?.startsWith(`${props.environmentId}:${props.threadId}:`) ||
+      (state.status !== "loading" &&
+        state.status !== "playing" &&
+        state.status !== "paused") ? null : (
+        <Animated.View className="shrink-0 px-3 pb-2" entering={FADE_IN} exiting={FADE_OUT}>
+          <ReadAloudBarControls id={id} status={state.status} />
+        </Animated.View>
+      )}
+    </LayoutAnimationConfig>
   );
 }
 
@@ -230,16 +225,16 @@ const WaveformBar = memo(function WaveformBar(props: {
   readonly index: number;
 }) {
   const { levels, index } = props;
-  const reducedMotion = useReducedMotion();
+  const { reduced: reducedMotion } = useMobileMotion();
   const style = useAnimatedStyle(() => {
     const level = levels.value[index] ?? 0;
     return {
-      opacity: withTiming(0.3 + level * 0.55, WAVEFORM_TIMING),
+      opacity: withTiming(0.3 + level * 0.55, LEVEL_TIMING),
       transform: [
         {
           scaleY: reducedMotion
             ? 0.4
-            : withTiming(Math.max(WAVEFORM_REST_SCALE, level), WAVEFORM_TIMING),
+            : withTiming(Math.max(WAVEFORM_REST_SCALE, level), LEVEL_TIMING),
         },
       ],
     };

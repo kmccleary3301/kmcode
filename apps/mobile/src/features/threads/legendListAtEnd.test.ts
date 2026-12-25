@@ -7,7 +7,8 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   THREAD_FEED_MAINTAIN_SCROLL_AT_END,
-  THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
+  shouldCatchUpThreadFeed,
+  threadFeedEndThreshold,
 } from "./threadFeedEndFollow";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -43,7 +44,7 @@ function loadPatchedListInternals(): ListInternals {
   return internals;
 }
 
-const { checkAtBottom } = loadPatchedListInternals();
+const { checkAtBottom, settleUserScroll } = loadPatchedListInternals();
 
 // iPhone 17 Pro thread feed: header inset 116, composer inset 142.5, rows 693.29,
 // so the end rests at -38.21 and the start at -116.
@@ -68,7 +69,7 @@ function createFeedList(scroll: number, rowsLength = contentSize - insetBottom) 
         data: [{}],
         contentInset: { top: insetTop, bottom: insetBottom },
         maintainScrollAtEnd: THREAD_FEED_MAINTAIN_SCROLL_AT_END,
-        maintainScrollAtEndThreshold: THREAD_FEED_MAINTAIN_SCROLL_AT_END_THRESHOLD,
+        maintainScrollAtEndThreshold: threadFeedEndThreshold(scrollLength),
         onEndReachedThreshold: 0.5,
       },
     },
@@ -82,7 +83,32 @@ function isAtEnd(scroll: number, rowsLength?: number) {
   return values.get("isAtEnd");
 }
 
+describe("thread feed burst follow", () => {
+  const burst = { distanceFromEnd: 3390, scrollLength: 801, isFollowingEnd: true };
+
+  it("retargets a clamped burst without interrupting ordinary animated growth", () => {
+    expect(shouldCatchUpThreadFeed(burst, false)).toBe(true);
+    expect(shouldCatchUpThreadFeed({ ...burst, distanceFromEnd: 36 }, false)).toBe(false);
+  });
+
+  it("does not take over a drag or a detached reader", () => {
+    expect(shouldCatchUpThreadFeed(burst, true)).toBe(false);
+    expect(shouldCatchUpThreadFeed({ ...burst, isFollowingEnd: false }, false)).toBe(false);
+  });
+});
+
 describe("patched LegendList end detection in the thread feed", () => {
+  it("follows a fractionally short landing but leaves a reader above the end alone", () => {
+    const atRest = (gap: number) => {
+      const { ctx, values } = createFeedList(contentSize - scrollLength - gap);
+      settleUserScroll({ ...ctx, state: { ...ctx.state, userScrollContentSize: contentSize } });
+      return values.get("isFollowingEnd");
+    };
+    expect(atRest(1.4)).toBe(true);
+    expect(atRest(3)).toBe(false);
+    expect(atRest(77.8)).toBe(false);
+  });
+
   it("does not report the start edge as the end when content overflows below the header inset", () => {
     expect(isAtEnd(contentSize - scrollLength)).toBe(true);
     expect(isAtEnd(-insetTop, 758 - insetBottom), "content that exactly fits").toBe(true);

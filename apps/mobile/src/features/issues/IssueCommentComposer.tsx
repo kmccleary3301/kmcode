@@ -27,7 +27,9 @@ import {
 } from "../../components/ComposerSurface";
 import { ComposerActionButton, ComposerInlineControl } from "../../components/ComposerToolbar";
 import { AppText as Text } from "../../components/ui/AppText";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { Menu } from "../../components/ui/Menu";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { useComposerTextRole } from "../settings/appearance/useScaledTextRole";
 import {
   ComposerDictationButton,
@@ -73,13 +75,10 @@ export function IssueCommentComposer(props: {
   const bodyText = useComposerTextRole();
   const textStyle = useComposerTextStyle(bodyText);
   const chrome = useComposerChrome();
+  const screenColor = useAppearancePreferences().themeVariables["--color-screen"];
   const [focused, setFocused] = useState(false);
   // Animate only while typing, as the thread composer does; a restored draft lands in place.
-  const compactEditor = useCompactComposerEditor(
-    bodyText,
-    draft.length > 0,
-    Platform.OS === "ios" && focused,
-  );
+  const compactEditor = useCompactComposerEditor(bodyText, draft.length > 0, focused);
   const [contentHeight, setContentHeight] = useState(0);
   const twoLineEditorHeight = Math.max(
     bodyText.lineHeight * 2,
@@ -253,17 +252,29 @@ export function IssueCommentComposer(props: {
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange(event.nativeEvent.layout.height)}
-      className={Platform.OS === "android" ? "bg-screen px-[12px]" : "px-[12px]"}
+      className="px-[12px]"
       style={{ paddingTop: 6, paddingBottom: props.bottomInset + COMPOSER_BOTTOM_GUTTER }}
     >
-      <View
-        className={
-          Platform.OS === "android"
-            ? "hidden"
-            : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
-        }
-        pointerEvents="none"
-      />
+      {Platform.OS === "android" ? (
+        <>
+          <EdgeFade
+            edge="bottom"
+            color={screenColor}
+            style={{ position: "absolute", top: -24, left: 0, right: 0, height: 24 }}
+          />
+          {/* Reaches past the gesture bar, so no line of the issue shows under the field. */}
+          <View
+            pointerEvents="none"
+            className="absolute inset-x-0 top-0 bg-screen"
+            style={{ bottom: -64 }}
+          />
+        </>
+      ) : (
+        <View
+          className="absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
+          pointerEvents="none"
+        />
+      )}
       <View className="w-full self-center" style={{ maxWidth: props.contentMaxWidth }}>
         {dictationLevelFloats ? (
           <View pointerEvents="none" className="absolute inset-x-0 bottom-full z-10 pb-2">

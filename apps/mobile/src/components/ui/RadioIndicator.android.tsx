@@ -1,3 +1,5 @@
+import Animated from "react-native-reanimated";
+import { fadeStyle } from "./Motion";
 import { View } from "react-native";
 
 import { cn } from "../../lib/cn";
@@ -18,7 +20,10 @@ export function RadioIndicator({ selected }: { readonly selected: boolean }) {
           selected ? "border-primary-text" : "border-foreground-muted",
         )}
       >
-        {selected ? <View className="size-2.5 rounded-full bg-primary-text" /> : null}
+        <Animated.View
+          className="size-2.5 rounded-full bg-primary-text"
+          style={fadeStyle(selected)}
+        />
       </View>
     </View>
   );

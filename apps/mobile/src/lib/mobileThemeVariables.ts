@@ -2,6 +2,7 @@ import defaultThemeVariables from "../../generated-uniwind-default-theme-variabl
 import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
+  getMobileThemeColors,
   getMobileThemeVariables,
   themeColorWithAlpha,
   themeColorWithContrast,
@@ -60,7 +61,9 @@ function platformThemeVariables(
     ? defaults[appearance]
     : getMobileThemeVariables(themeId, appearance);
   const frame = themeColorWithAlpha(
-    variables[usesDefaultPalette ? "--color-row-hover" : "--color-drawer"],
+    usesDefaultPalette
+      ? getMobileThemeColors(DEFAULT_MOBILE_THEME_ID, appearance).toolbarControlHover
+      : variables["--color-drawer"],
     1,
   );
   if (platform === "ios" && usesDefaultPalette && appearance === "light") {
@@ -74,23 +77,19 @@ function platformThemeVariables(
   }
   if (platform !== "android") return variables;
 
-  // Android paints the drawer as the page inside a lighter frame, so dark cards lift off both.
+  // Android paints bars, drawer and page as one sheet, so dark cards have to lift off it alone.
   const screen = variables["--color-screen"];
   const groupedCard =
     appearance === "dark"
-      ? themeColorWithContrast(
-          variables["--color-grouped-card"],
-          [screen, flattenThemeColor(frame, screen)],
-          1.2,
-        )
+      ? themeColorWithContrast(variables["--color-grouped-card"], screen, 1.2)
       : variables["--color-grouped-card"];
   const readableOnCard = (role: (typeof CARD_TEXT_ROLES)[number]) =>
     [role, themeColorWithContrast(variables[role], groupedCard)] as const;
   return {
     ...variables,
     ...Object.fromEntries(CARD_TEXT_ROLES.map(readableOnCard)),
-    "--color-header": frame,
-    "--color-header-foreground": variables["--color-drawer-foreground"],
+    "--color-header": screen,
+    "--color-header-foreground": variables["--color-foreground"],
     "--color-drawer": screen,
     "--color-grouped-card": groupedCard,
   };

@@ -15,7 +15,10 @@ import {
   type ViewProps,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useResolveClassNames } from "uniwind";
 
+import { EdgeFade } from "../../../components/ui/EdgeFade";
+import { useMobileMotion } from "../../../components/ui/Motion";
 import { useAndroidControlSizing } from "../../../components/ui/useAndroidControlSizing";
 import { useToolbarLayout } from "../../../components/ui/useToolbarLayout";
 import { rootNavigationRef } from "../../../lib/rootNavigation";
@@ -48,8 +51,10 @@ interface NativeNavigationProps extends ViewProps {
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
   readonly selectedTab: AndroidWorkspaceNavigationTab;
+  readonly arrivesFrom: AndroidWorkspaceNavigationTab | undefined;
   readonly dark: boolean;
   readonly textScale: number;
+  readonly fontFamily: string | undefined;
   readonly newEnabled: boolean;
   readonly safeAreaTop: number;
   readonly safeAreaBottom: number;
@@ -60,6 +65,7 @@ interface NativeNavigationProps extends ViewProps {
   readonly unselectedColor: number;
   readonly actionColor: number;
   readonly actionContentColor: number;
+  readonly motionEnabled: boolean;
   readonly onTabSelected: (
     event: NativeSyntheticEvent<{ readonly tab: AndroidWorkspaceNavigationTab }>,
   ) => void;
@@ -87,6 +93,8 @@ export function AndroidWorkspaceNavigation(props: {
   readonly fillWidth?: boolean;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
+  /** This bar takes over from the one under it, so its capsule starts where that one was. */
+  readonly replacesTabBar?: boolean;
   /** The rail needs the whole workspace while it widens over the list. */
   readonly onOverlayChange?: (overlay: boolean) => void;
 }) {
@@ -104,19 +112,17 @@ export function AndroidWorkspaceNavigation(props: {
   const { layout } = useAdaptiveWorkspaceLayout();
   const { themeAppearance, themeVariables: colors } = useAppearancePreferences();
   const { scale, fabSize } = useAndroidControlSizing();
+  const { fontFamily } = useResolveClassNames("font-t3-medium");
+  const { reduced } = useMobileMotion();
   const window = useWindowDimensions();
   const rail = Boolean(props.rail);
   const floating = !rail && Boolean(props.floating);
   const tabs = [...visibleNavigationTabs(order, hidden, rail ? 5 : 4), "settings" as const];
   const { containerColor, indicatorColor, selectedColor, unselectedColor } =
     androidWorkspaceNavigationColors(colors, rail, floating);
-  const selectedTab = selectedNavigationTab(
-    order,
-    workspace.state.selectedTab,
-    root?.settingsOpen ?? false,
-    hidden,
-    rail ? 5 : 4,
-  );
+  const tabFor = (settingsOpen: boolean) =>
+    selectedNavigationTab(order, workspace.state.selectedTab, settingsOpen, hidden, rail ? 5 : 4);
+  const selectedTab = tabFor(root?.settingsOpen ?? false);
   // FloatingWorkspaceTabs starts the bar at the left inset, so a cutout narrows the room.
   const barWidth = floatingTabsBarWidth(props.paneWidth ?? window.width, insets.left);
   const metrics = floatingTabsMetrics(tabs.length, scale, fabSize, barWidth, props.fillWidth);
@@ -134,6 +140,17 @@ export function AndroidWorkspaceNavigation(props: {
             : { backgroundColor: containerColor, paddingBottom: insets.bottom }
       }
     >
+      {floating ? (
+        <View
+          pointerEvents="none"
+          className="absolute rounded-full"
+          style={{
+            inset: FLOATING_TABS.shadow,
+            backgroundColor: containerColor,
+            boxShadow: `0 2px 6px ${colors["--color-raised-shadow"]}, 0 10px 28px ${colors["--color-raised-shadow"]}`,
+          }}
+        />
+      ) : null}
       <NativeNavigation
         rail={rail}
         floating={floating}
@@ -142,8 +159,10 @@ export function AndroidWorkspaceNavigation(props: {
         expandedTabTitles={{ pullRequests: gt`Pull requests` }}
         newThreadTitle={gt`New thread`}
         selectedTab={selectedTab}
+        arrivesFrom={props.replacesTabBar ? tabFor(false) : undefined}
         dark={themeAppearance === "dark"}
         textScale={scale}
+        fontFamily={fontFamily}
         newEnabled={connectionState.hasConnections}
         safeAreaTop={toolbar.paddingTop}
         safeAreaBottom={insets.bottom}
@@ -154,6 +173,7 @@ export function AndroidWorkspaceNavigation(props: {
         unselectedColor={nativeColor(unselectedColor)}
         actionColor={nativeColor(colors["--color-primary"])}
         actionContentColor={nativeColor(colors["--color-primary-foreground"])}
+        motionEnabled={!reduced}
         onTabSelected={(event) => {
           Keyboard.dismiss();
           const tab = event.nativeEvent.tab;
@@ -203,6 +223,7 @@ export function FloatingWorkspaceTabs(props: {
   readonly onNewThread: () => void;
   readonly paneWidth?: number;
   readonly onSelect?: () => void;
+  readonly replacesTabBar?: boolean;
 }) {
   const insets = useSafeAreaInsets();
   return (
@@ -217,6 +238,23 @@ export function FloatingWorkspaceTabs(props: {
       }}
     >
       <AndroidWorkspaceNavigation {...props} floating />
+    </View>
+  );
+}
+
+/** Rows dissolve before they reach the floating bar, so no text shows around its ends. */
+export function FloatingWorkspaceTabsFade() {
+  const insets = useSafeAreaInsets();
+  const { themeVariables: colors } = useAppearancePreferences();
+  const { fabSize } = useAndroidControlSizing();
+  if (useSoftKeyboardShowing()) return null;
+  const screen = colors["--color-screen"];
+  const bar = insets.bottom + FLOATING_TABS.bottom + fabSize / 2 + 1;
+  return (
+    // One extra unit, or rounding leaves a line of text at the very bottom.
+    <View pointerEvents="none" className="absolute inset-x-0" style={{ bottom: -1 }}>
+      <EdgeFade edge="bottom" color={screen} style={{ height: fabSize / 2 + 28 }} />
+      <View style={{ height: bar, backgroundColor: screen }} />
     </View>
   );
 }

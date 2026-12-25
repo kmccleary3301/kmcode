@@ -14,6 +14,7 @@ import {
 import { AppText as Text } from "../../components/ui/AppText";
 import { IconButton } from "../../components/ui/IconButton";
 import { Button } from "../../components/ui/Button";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
@@ -43,99 +44,104 @@ export function SettingsNavigationRouteScreen() {
   const customizable = navigationCustomizationAvailable();
   const ready = AsyncResult.isSuccess(preferences) && !preferences.waiting;
   const save = useAtomCommand(saveMobilePreferences);
+  const toggle = (tab: (typeof order)[number]) =>
+    void save({
+      transform: (current) => ({
+        hiddenNavigationTabs: toggleNavigationTabVisibility(current.hiddenNavigationTabs, tab),
+      }),
+    });
   return (
     <SettingsScreen title={gt`Navigation tabs`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
       >
-        <Text className="px-2 text-sm text-foreground-muted">
+        <Text className="px-4 text-sm text-foreground-muted">
           {customizable
             ? gt`Phones show the first four enabled sections; Android tablet rails show all enabled sections. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.`
             : gt`Choose which links appear in navigation. Settings always stays visible. Saved on this device.`}
         </Text>
-        <SettingsSection title={customizable ? gt`Tab order` : gt`Navigation entries`}>
+        <SettingsSection
+          title={customizable ? gt`Tab order` : gt`Navigation entries`}
+          separated={!customizable}
+        >
           {order
             .filter(
               (tab) => customizable || OPTIONAL_NAVIGATION_ENTRIES.some((entry) => entry === tab),
             )
-            .map((tab, index) => (
-              <View key={tab} className="flex-row items-center gap-3 px-4 py-3">
-                <SymbolView
-                  name={NAVIGATION_TAB_ICONS[tab]}
-                  size={22}
-                  tintColorClassName="accent-icon"
-                />
-                <View className="flex-1">
-                  <Text>{m(WORKSPACE_TAB_LABELS[tab])}</Text>
-                  <Text className="text-xs text-foreground-muted">
-                    {hidden.includes(tab)
-                      ? gt({ context: "navigation tab visibility status" })`Hidden`
-                      : !customizable
-                        ? gt`Enabled`
+            .map((tab, index) =>
+              customizable ? (
+                <View key={tab} className="flex-row items-center gap-3 px-4 py-3">
+                  <SymbolView
+                    name={NAVIGATION_TAB_ICONS[tab]}
+                    size={22}
+                    tintColorClassName="accent-icon"
+                  />
+                  <View className="flex-1">
+                    <Text>{m(WORKSPACE_TAB_LABELS[tab])}</Text>
+                    <Text className="text-xs text-foreground-muted">
+                      {hidden.includes(tab)
+                        ? gt({ context: "navigation tab visibility status" })`Hidden`
                         : enabled.indexOf(tab) >= 0 && enabled.indexOf(tab) < capacity
                           ? gt`Tab ${{ position: enabled.indexOf(tab) + 1 }}`
                           : gt`In Settings`}
-                  </Text>
+                    </Text>
+                  </View>
+                  <IconButton
+                    icon={hidden.includes(tab) ? "eye.slash" : "eye"}
+                    accessibilityLabel={
+                      hidden.includes(tab)
+                        ? gt`Show ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
+                        : gt`Hide ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
+                    }
+                    disabled={!ready}
+                    onPress={() => toggle(tab)}
+                  />
+                  <IconButton
+                    icon="arrow.up"
+                    accessibilityLabel={gt`Move ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} up`}
+                    disabled={!ready || index === 0}
+                    onPress={() => {
+                      void save({
+                        transform: (current) => ({
+                          navigationTabOrder: moveNavigationTab(
+                            resolveWorkspaceTabOrder(current.navigationTabOrder),
+                            tab,
+                            index - 1,
+                          ),
+                        }),
+                      });
+                    }}
+                  />
+                  <IconButton
+                    icon="arrow.down"
+                    accessibilityLabel={gt`Move ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} down`}
+                    disabled={!ready || index === order.length - 1}
+                    onPress={() => {
+                      void save({
+                        transform: (current) => ({
+                          navigationTabOrder: moveNavigationTab(
+                            resolveWorkspaceTabOrder(current.navigationTabOrder),
+                            tab,
+                            index + 1,
+                          ),
+                        }),
+                      });
+                    }}
+                  />
                 </View>
-                <IconButton
-                  icon={hidden.includes(tab) ? "eye.slash" : "eye"}
-                  accessibilityLabel={
-                    hidden.includes(tab)
-                      ? gt`Show ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
-                      : gt`Hide ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }}`
-                  }
+              ) : (
+                <ListToggleRow
+                  key={tab}
+                  icon={NAVIGATION_TAB_ICONS[tab]}
+                  label={m(WORKSPACE_TAB_LABELS[tab])}
                   disabled={!ready}
-                  onPress={() => {
-                    void save({
-                      transform: (current) => ({
-                        hiddenNavigationTabs: toggleNavigationTabVisibility(
-                          current.hiddenNavigationTabs,
-                          tab,
-                        ),
-                      }),
-                    });
-                  }}
+                  value={!hidden.includes(tab)}
+                  onValueChange={() => toggle(tab)}
                 />
-                {customizable ? (
-                  <>
-                    <IconButton
-                      icon="arrow.up"
-                      accessibilityLabel={gt`Move ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} up`}
-                      disabled={!ready || index === 0}
-                      onPress={() => {
-                        void save({
-                          transform: (current) => ({
-                            navigationTabOrder: moveNavigationTab(
-                              resolveWorkspaceTabOrder(current.navigationTabOrder),
-                              tab,
-                              index - 1,
-                            ),
-                          }),
-                        });
-                      }}
-                    />
-                    <IconButton
-                      icon="arrow.down"
-                      accessibilityLabel={gt`Move ${{ tab: m(WORKSPACE_TAB_LABELS[tab]) }} down`}
-                      disabled={!ready || index === order.length - 1}
-                      onPress={() => {
-                        void save({
-                          transform: (current) => ({
-                            navigationTabOrder: moveNavigationTab(
-                              resolveWorkspaceTabOrder(current.navigationTabOrder),
-                              tab,
-                              index + 1,
-                            ),
-                          }),
-                        });
-                      }}
-                    />
-                  </>
-                ) : null}
-              </View>
-            ))}
+              ),
+            )}
         </SettingsSection>
         <Button
           label={gt`Reset tabs`}

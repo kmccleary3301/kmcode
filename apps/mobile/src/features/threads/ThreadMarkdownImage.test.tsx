@@ -55,11 +55,11 @@ vi.mock("react-native-gesture-handler", () => {
     GestureDetector: ({ children }: { children?: ReactNode }) => children,
   };
 });
+vi.mock("react-native-worklets", () => ({ scheduleOnRN: (callback: () => void) => callback() }));
 vi.mock("react-native-reanimated", async () => {
   const { useState } = await import("react");
   return {
     default: { View: ({ children }: { children?: ReactNode }) => <div>{children}</div> },
-    runOnJS: (callback: () => void) => callback,
     // Reads the UI-thread style on demand, as Reanimated would after a gesture frame.
     useAnimatedStyle: (updater: () => { transform?: Transform }) => {
       harness.contentStyle = updater;

@@ -141,12 +141,24 @@ class T3ReviewDiffView(context: Context, appContext: AppContext) : ExpoView(cont
     rebuildVisibleRows()
   }
 
+  // The two arrive in either order, so each applies both. A scheme set last used to put the
+  // fallback colors back over the app's theme.
+  private var appearanceScheme = "light"
+  private var themeJson: String? = null
+
   fun setAppearanceScheme(value: String) {
-    canvasView.theme = DiffTheme.fallback(value)
+    appearanceScheme = value
+    applyTheme()
   }
 
   fun setThemeJson(value: String) {
-    canvasView.theme = DiffTheme.fromJson(value, canvasView.theme)
+    themeJson = value
+    applyTheme()
+  }
+
+  private fun applyTheme() {
+    val fallback = DiffTheme.fallback(appearanceScheme)
+    canvasView.theme = themeJson?.let { DiffTheme.fromJson(it, fallback) } ?: fallback
   }
 
   fun setStyleJson(value: String) {
@@ -1119,10 +1131,18 @@ private class DiffCanvasView(context: Context) : View(context) {
       .coerceIn(0, maxPathOffset)
     canvas.save()
     canvas.clipRect(pathLayout.rect)
+    val pathX = pathLayout.rect.left - pathOffset
+    val pathBaseline = centeredBaseline(top, bottom, boldTextPaint)
+    val nameEnd = pathLayout.nameLength
+    canvas.drawText(pathLayout.displayPath, 0, nameEnd, pathX, pathBaseline, boldTextPaint)
+    val nameWidth = boldTextPaint.measureText(pathLayout.displayPath, 0, nameEnd)
+    boldTextPaint.color = theme.mutedText
     canvas.drawText(
       pathLayout.displayPath,
-      pathLayout.rect.left - pathOffset,
-      centeredBaseline(top, bottom, boldTextPaint),
+      nameEnd,
+      pathLayout.displayPath.length,
+      pathX + nameWidth,
+      pathBaseline,
       boldTextPaint,
     )
     canvas.restore()
@@ -1151,15 +1171,16 @@ private class DiffCanvasView(context: Context) : View(context) {
     val pathX = iconRect.right + 10f * density
     val pathWidth = max(24f * density, countsX - pathX - 12f * density)
     val centerY = (top + bottom) / 2f
-    val displayPath = if (
-      !row.previousPath.isNullOrEmpty() && row.previousPath != row.filePath
-    ) {
-      "${row.previousPath} -> ${row.filePath}"
+    // The name comes first: a deep path would otherwise push it off the end of a phone's header.
+    val name = row.filePath.substringAfterLast('/')
+    val detail = if (!row.previousPath.isNullOrEmpty() && row.previousPath != row.filePath) {
+      "${row.previousPath} → ${row.filePath}"
     } else {
-      row.filePath
+      row.filePath.substringBeforeLast('/', "")
     }
     return FileHeaderPathLayout(
-      displayPath = displayPath,
+      displayPath = if (detail.isEmpty()) name else "$name  $detail",
+      nameLength = name.length,
       rect = RectF(pathX, centerY - 10f * density, pathX + pathWidth, centerY + 10f * density),
     )
   }
@@ -1213,7 +1234,7 @@ private class DiffCanvasView(context: Context) : View(context) {
   private fun drawHunkRow(canvas: Canvas, row: DiffRow, top: Int, bottom: Int) {
     fill(canvas, theme.hunkBackground, 0f, top.toFloat(), width.toFloat(), bottom.toFloat())
     drawing.configureMonospacePaint(
-      color = theme.hunkText,
+      color = theme.mutedText,
       size = style.hunkFontSizePx,
       weight = style.hunkFontWeight,
     )
@@ -1324,12 +1345,13 @@ private class DiffCanvasView(context: Context) : View(context) {
           style.changeBarWidthPx,
           bottom.toFloat()
         )
-        "delete" -> drawing.drawDeleteStripes(
+        "delete" -> fill(
           canvas,
-          top,
-          bottom,
-          style.changeBarWidthPx,
           theme.deleteBar,
+          0f,
+          top.toFloat(),
+          style.changeBarWidthPx,
+          bottom.toFloat()
         )
       }
     }
@@ -1463,6 +1485,7 @@ private class DiffCanvasView(context: Context) : View(context) {
 
   private data class FileHeaderPathLayout(
     val displayPath: String,
+    val nameLength: Int,
     val rect: RectF
   )
 }

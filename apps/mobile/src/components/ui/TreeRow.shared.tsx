@@ -1,3 +1,4 @@
+import { DisclosureTurn } from "./Motion";
 import type { ReactNode } from "react";
 import { type LayoutChangeEvent, useWindowDimensions, View } from "react-native";
 
@@ -32,10 +33,8 @@ export const TREE_DISCLOSURE_SIZE = DISCLOSURE_SIZE;
 /** Where row text starts, for content under a row that aligns with its title. */
 export const TREE_TEXT_INSET = PAD_X + MARK + MARK_GAP;
 
-const lineFill = (active: boolean) =>
-  active ? "bg-adaptive-sky-500-a25-400-a25" : "bg-dot-separator";
-const lineBorder = (active: boolean) =>
-  active ? "border-adaptive-sky-500-a25-400-a25" : "border-dot-separator";
+const lineFill = (active: boolean) => (active ? "bg-primary/25" : "bg-dot-separator");
+const lineBorder = (active: boolean) => (active ? "border-primary/25" : "border-dot-separator");
 
 const indentOf = (level: number) =>
   PAD_X + Math.min(level, WIDE_LEVELS) * INDENT + Math.max(level - WIDE_LEVELS, 0) * DEEP_INDENT;
@@ -109,13 +108,17 @@ export function TreeRowControls(props: { readonly children: ReactNode }) {
 
 export function TreeRowDisclosure(props: Pick<TreeRowProps, "disclosure">) {
   return (
-    <SymbolView
-      name={props.disclosure ?? "chevron.right"}
-      size={DISCLOSURE_SIZE}
-      tintColorClassName="accent-chevron"
-      type="monochrome"
-      weight="semibold"
-    />
+    <DisclosureTurn expanded={props.disclosure === "chevron.up"} to={180}>
+      <SymbolView
+        name={
+          props.disclosure === "chevron.up" ? "chevron.down" : (props.disclosure ?? "chevron.right")
+        }
+        size={DISCLOSURE_SIZE}
+        tintColorClassName="accent-chevron"
+        type="monochrome"
+        weight="semibold"
+      />
+    </DisclosureTurn>
   );
 }
 

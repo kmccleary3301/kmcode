@@ -16,6 +16,7 @@ import { View } from "react-native";
 
 import { Button } from "../../components/ui/Button";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { useEnvironmentScope } from "../../state/session";
@@ -103,8 +104,11 @@ export function ThreadGuestShareBar(props: {
     });
 
   return (
-    <View className="flex-row items-center gap-2 px-4 pb-2">
-      <SymbolView name="person.2" size={12} tintColorClassName="accent-foreground-muted" />
+    <RaisedSurface
+      floating
+      className="mx-4 mb-2 min-h-12 flex-row items-center gap-3 rounded-2xl px-3 py-1.5"
+    >
+      <SymbolView name="person.2" size={15} tintColorClassName="accent-icon-muted" />
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
         {expiredAt === share.expiresAt
           ? gt`Guest link expired`
@@ -113,7 +117,7 @@ export function ThreadGuestShareBar(props: {
             : gt`${{ guestName: share.guestName }} is a guest`}
       </Text>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
-    </View>
+    </RaisedSurface>
   );
 }
 

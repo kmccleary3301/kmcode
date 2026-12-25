@@ -1,5 +1,5 @@
 import { Image } from "expo-image";
-import { Defs, LinearGradient, Path, Stop, Svg } from "react-native-svg";
+import { Defs, LinearGradient, Path, Rect, Stop, Svg } from "react-native-svg";
 import { View } from "react-native";
 import {
   normalizeProviderAccentColor,
@@ -13,6 +13,7 @@ export { providerInstanceNameLabel } from "@t3tools/client-runtime/state/thread-
 import { resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts/acpRegistry";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { AppText as Text } from "./ui/AppText";
+import { SymbolView } from "./ui/AppSymbol";
 import {
   elevenLabsIcon,
   getProviderClient,
@@ -82,6 +83,29 @@ export function ProviderIcon(props: ProviderIconProps) {
   const size = props.size ?? 16;
   const mono = isDarkMode ? "#e5e5e5" : "#171717";
 
+  if (props.provider === "omp") {
+    return (
+      <Svg
+        width={size}
+        height={size}
+        viewBox="0 0 64 64"
+        accessibilityLabel={
+          // oxlint-disable-next-line t3code/no-untranslated-copy -- Oh My Pi is a provider name.
+          "Oh My Pi"
+        }
+      >
+        <Defs>
+          <LinearGradient id={gradientId} x1="0%" y1="0%" x2="100%" y2="100%">
+            <Stop offset="0" stopColor="#ed4abf" />
+            <Stop offset="0.5" stopColor="#9b4dff" />
+            <Stop offset="1" stopColor="#5ad8e6" />
+          </LinearGradient>
+        </Defs>
+        <Rect width="64" height="64" rx="12" fill="#0f0a14" />
+        <Path fill={`url(#${gradientId})`} d="M14 16h36v8H40v32h-8V24h-6v22h-8V24h-4z" />
+      </Svg>
+    );
+  }
   if (props.provider?.trim().toLowerCase() === "antigravity") {
     return (
       <Image
@@ -154,6 +178,9 @@ export function ProviderIcon(props: ProviderIconProps) {
     );
   }
 
+  if (props.provider !== "codex" && props.provider !== "openai") {
+    return <SymbolView name="robot" size={size} tintColor={mono} />;
+  }
   return (
     <Svg width={size} height={size} viewBox="100 100 411 411" fill="none">
       <Path

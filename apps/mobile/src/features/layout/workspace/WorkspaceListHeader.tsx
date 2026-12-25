@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import type { SearchBarCommands } from "react-native-screens";
 
 import { NativeStackScreenOptions } from "../../../native/StackHeader";
+import { mobileDesign } from "../../../lib/mobileDesign";
 import { useHardwareKeyboardCommand } from "../../keyboard/hardwareKeyboardCommands";
 import { getConnectionAwareBrandHeaderOptions } from "./brand-header-options";
 import { createWorkspaceListHeaderItems } from "./workspace-list-header-items";
@@ -63,7 +64,7 @@ function SidebarColumnHeader(
           headerWidth: sidebar.width,
           trailingItemCount: items.length,
           onOpenEnvironments: props.onOpenEnvironments,
-          fallbackTitleStyle: { fontSize: 18, fontWeight: "800" },
+          fallbackTitleStyle: { fontSize: mobileDesign.type.title, fontWeight: "700" },
           resolve: m,
         }),
         headerSearchBarOptions: {

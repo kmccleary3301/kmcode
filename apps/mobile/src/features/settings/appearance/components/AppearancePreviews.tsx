@@ -1,35 +1,146 @@
-import { T } from "gt-react-native";
+import { useGT } from "gt-react-native";
+import { useEffect, useState } from "react";
 import { ScrollView, type StyleProp, type TextStyle, View } from "react-native";
+import { useReduceMotionEnabled } from "../../../../lib/appState";
+import type { TranscriptStyle } from "../../../../lib/transcriptStyle";
 
 import { AppText as Text } from "../../../../components/ui/AppText";
 import {
   resolveMarkdownFontSizes,
   resolveMobileCodeSurface,
 } from "../../../../lib/appearancePreferences";
+
 import { getMobileTerminalTheme } from "../../../terminal/terminalTheme";
 import { useAppearancePreferences } from "../AppearancePreferencesProvider";
 
 export function AppearancePreviewSeparator() {
-  return <View className="h-px bg-separator" />;
+  return <View className="h-hairline bg-separator" />;
 }
 
 export function TextAppearancePreview(props: { readonly fontSize: number }) {
   const sizes = resolveMarkdownFontSizes(props.fontSize);
-
+  const gt = useGT();
+  const { messageFontFamily, monoFontFamily, appearance } = useAppearancePreferences();
   return (
-    <View className="gap-1 p-4">
+    <View className="gap-2 p-4">
+      <AppTextLabel text={gt`What changed?`} size={props.fontSize} />
       <Text
-        className="text-foreground"
-        style={{ fontSize: sizes.m, lineHeight: sizes.bodyLineHeight }}
+        style={{
+          fontSize: sizes.m,
+          lineHeight: sizes.bodyLineHeight,
+          fontFamily: messageFontFamily,
+        }}
       >
-        <T>The quick brown fox jumps over the lazy dog.</T>
+        {gt`The editor now saves your draft when you switch tabs.`}
       </Text>
+      <Text
+        className="text-primary-text"
+        style={{
+          fontFamily: monoFontFamily,
+          fontSize: appearance.isCodeFontSizeCustom
+            ? appearance.codeFontSize
+            : sizes.codeBlockFontSize,
+        }}
+      >
+        {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample code inside an appearance preview, not UI copy. */}
+        await saveDraft(text);
+      </Text>
+    </View>
+  );
+}
+
+function AppTextLabel({ text, size }: { readonly text: string; readonly size: number }) {
+  return (
+    <View className="self-end rounded-xl bg-user-bubble px-3 py-2">
+      <Text className="text-user-bubble-foreground" style={{ fontSize: size }}>
+        {text}
+      </Text>
+    </View>
+  );
+}
+
+export function ConversationAppearancePreview(props: {
+  readonly fontSize: number;
+  readonly messageFontFamily: string;
+  readonly transcriptStyle: TranscriptStyle;
+  readonly replayKey: number;
+}) {
+  const gt = useGT();
+  const reduced = useReduceMotionEnabled();
+  const { monoFontFamily, appearance, motion, density } = useAppearancePreferences();
+  const [stage, setStage] = useState(3);
+  const manual = reduced || motion === "immediate";
+  const play = !manual && props.replayKey > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Replay owns one timer, restarted for mode or replay changes and cancelled on unmount.
+  useEffect(() => {
+    if (!play) return;
+    // oxlint-disable-next-line react/set-state-in-effect -- The preview resets its timed sequence after the new replay commits.
+    setStage(0);
+    let next = 0;
+    const advance = () => {
+      next += 1;
+      setStage(next);
+      if (next < 3) timer = setTimeout(advance, 480);
+    };
+    let timer = setTimeout(advance, 480);
+    return () => clearTimeout(timer);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Replay key and motion mode intentionally restart this timed preview.
+  }, [play, props.replayKey]);
+  const visible = manual ? (props.replayKey + 3) % 4 : play ? stage : 3;
+  const terminal = props.transcriptStyle === "terminal";
+  const body = {
+    fontFamily: props.messageFontFamily,
+    fontSize: props.fontSize,
+    lineHeight: Math.round(props.fontSize * 1.45),
+  };
+  const code = {
+    fontFamily: monoFontFamily,
+    fontSize: appearance.codeFontSize,
+    lineHeight: Math.ceil(appearance.codeFontSize * 1.5),
+  };
+  const open =
+    terminal ||
+    props.transcriptStyle === "minimal-plus" ||
+    (props.transcriptStyle === "km" && visible === 2);
+  return (
+    <View
+      className="p-4"
+      style={{ gap: density === "generous" ? 16 : density === "compact" ? 8 : 12 }}
+    >
+      <AppTextLabel text={gt`Why did the build fail?`} size={props.fontSize} />
       <Text
         className="text-foreground-muted"
-        style={{ fontSize: sizes.s, lineHeight: Math.round(sizes.s * 1.4) }}
+        textRole="footnote"
+        style={{ opacity: visible >= 1 ? 1 : 0 }}
       >
-        <T>Messages, labels, and headings scale with this size.</T>
+        {visible === 1 ? gt`Thinking…` : gt`Checked the build log`}
       </Text>
+      <View
+        style={{ opacity: visible >= 2 ? 1 : 0 }}
+        className={
+          terminal || props.transcriptStyle === "km" ? "gap-1 rounded-xl bg-subtle p-3" : "gap-1"
+        }
+      >
+        <Text className="text-foreground-muted" style={code}>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample command text inside an appearance preview, not UI copy. */}
+          {terminal ? "$ pnpm build" : visible === 2 ? gt`Running pnpm build…` : gt`Ran pnpm build`}
+        </Text>
+        {open ? (
+          <Text style={code} className="text-foreground">
+            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample diagnostic text inside an appearance preview, not UI copy. */}
+            TS2304: Cannot find name 'draft'.
+          </Text>
+        ) : null}
+      </View>
+      <View className="gap-2" style={{ opacity: visible === 3 ? 1 : 0 }}>
+        <Text
+          style={body}
+        >{gt`The editor was missing an import. I added it and the build passed.`}</Text>
+        <Text className="text-primary-text" style={code}>
+          {/* oxlint-disable-next-line t3code/no-untranslated-copy -- This is sample code inside an appearance preview, not UI copy. */}
+          {'import { draft } from "./state";'}
+        </Text>
+      </View>
     </View>
   );
 }

@@ -114,7 +114,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   });
   const gitState = useSelectedThreadGitState(repository);
   const gitActions = useSelectedThreadGitActions(repository);
-  const { canWriteSourceControl, canChangeThreadBranch } = gitActions;
+  const { canWriteSourceControl } = gitActions;
 
   const gitStatus = useEnvironmentQuery(
     selectedThread !== null && selectedThreadCwd !== null
@@ -151,8 +151,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
           ((taskFolder === null ? null : selectedThread?.branch) ??
           selectedThreadProject?.title ??
           gt`Repositories`)
-        : (resolveCheckoutBranch(gitStatus.data, selectedThread?.branch ?? null) ??
-          gt`Detached HEAD`);
+        : isRepo
+          ? (resolveCheckoutBranch(gitStatus.data, selectedThread?.branch ?? null) ??
+            gt`Detached HEAD`)
+          : (selectedThreadProject?.title ?? gt`Repositories`);
   const currentStatusSummary =
     repository !== undefined
       ? gitStatus.data?.isRepo
@@ -181,7 +183,10 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
   const hasPrimaryRemote = gitStatus.data?.hasPrimaryRemote ?? false;
   const isDefaultRef = gitStatus.data?.isDefaultRef ?? false;
 
-  const menuItems = isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : [];
+  const isClean = gitStatus.data?.hasWorkingTreeChanges === false;
+  const menuItems = (
+    isRepo ? buildMenuItems(gitStatus.data, busy, hasPrimaryRemote, m) : []
+  ).filter((item) => !(item.id === "commit" && isClean)); // The header already says Clean.
 
   const sheetMenuItems = menuItems.map((item) => ({
     item: {
@@ -415,6 +420,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
     >
       {repository === undefined && linkedPrLines.length > 0 ? (
         <ListSection
+          separated
           title={gt`${select(
             { term: changeRequestTermKind(linkedPrActions.terminology) },
             {
@@ -438,7 +444,7 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       ) : null}
 
       {sheetMenuItems.length > 0 || behindCount > 0 ? (
-        <ListSection>
+        <ListSection separated>
           {sheetMenuItems.map(({ item, disabledReason }) => (
             <ListRow
               key={`${item.id}-${item.label}`}
@@ -485,47 +491,41 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
       ) : null}
 
       {repository === undefined || isPinnedRepository ? (
-        <ListSection>
+        <ListSection separated>
           {repository === undefined ? (
             <>
-              <ListRow
-                icon="text.bubble"
-                label={gt`Review changes`}
-                description={
-                  trackedRepositoryCount > 0
-                    ? gt`Inspect turn diffs`
-                    : gt`Inspect changes, uncommitted edits, and turn diffs`
-                }
-                disabled={busy || !(isRepo || trackedRepositoryCount > 0)}
-                onPress={() => {
-                  const params = { environmentId, threadId };
-                  if (presentation === "sheet") {
-                    navigation.dispatch(StackActions.replace("ThreadReview", params));
-                  } else {
+              {isRepo || trackedRepositoryCount > 0 ? (
+                <ListRow
+                  icon="text.bubble"
+                  label={gt`Review changes`}
+                  disabled={busy}
+                  onPress={() => {
+                    const params = { environmentId, threadId };
+                    if (presentation === "sheet") {
+                      navigation.dispatch(StackActions.replace("ThreadReview", params));
+                    } else {
+                      presentRoute(() =>
+                        navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
+                      );
+                    }
+                  }}
+                />
+              ) : null}
+              {isRepo ? (
+                <ListRow
+                  icon="point.topleft.down.curvedto.point.bottomright.up"
+                  label={gt`Branches & worktrees`}
+                  disabled={busy}
+                  onPress={() =>
                     presentRoute(() =>
-                      navigation.dispatch(CommonActions.navigate("ThreadReview", params)),
-                    );
+                      navigation.navigate("GitBranches", {
+                        environmentId: String(environmentId),
+                        threadId: String(threadId),
+                      }),
+                    )
                   }
-                }}
-              />
-              <ListRow
-                icon="point.topleft.down.curvedto.point.bottomright.up"
-                label={gt`Branches & worktrees`}
-                description={
-                  canChangeThreadBranch
-                    ? gt`Switch branch, create branch, or move to a worktree`
-                    : gt`View branches and worktrees`
-                }
-                disabled={busy || !isRepo}
-                onPress={() =>
-                  presentRoute(() =>
-                    navigation.navigate("GitBranches", {
-                      environmentId: String(environmentId),
-                      threadId: String(threadId),
-                    }),
-                  )
-                }
-              />
+                />
+              ) : null}
               {linkedPrActions.canLink ? (
                 <ListRow
                   icon="link"
@@ -535,14 +535,6 @@ function GitOverviewSheetContent(props: GitOverviewSheetProps) {
                       mr: "Link merge request",
                       cr: "Link change request",
                       other: "Link pull request",
-                    },
-                  )}`}
-                  description={gt`${select(
-                    { term: changeRequestTermKind(linkedPrActions.terminology) },
-                    {
-                      mr: "Attach a merge request by URL or number",
-                      cr: "Attach a change request by URL or number",
-                      other: "Attach a pull request by URL or number",
                     },
                   )}`}
                   onPress={linkedPrActions.promptLink}

@@ -64,6 +64,9 @@ vi.mock("../../native/StackHeader", () => ({
 }));
 vi.mock("../../components/ui/NavigationRow", () => ({ NavigationRow: "NavigationRow" }));
 vi.mock("../../components/ui/Button", () => ({ Button: "Button" }));
+vi.mock("../../components/ui/ListRowLayout", () => ({ RowSeparator: () => null }));
+vi.mock("../../components/ui/RaisedSurface", () => ({ RaisedSurface: "View" }));
+vi.mock("../../components/ui/RowPressable", () => ({ RowPressable: "Pressable" }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: "ScrollView" }));
 vi.mock("../settings/components/SettingsScreen", () => ({ SettingsScreen: "SettingsScreen" }));
 vi.mock("../../components/ui/ThemedSwitch", () => ({ ThemedSwitch: "Switch" }));

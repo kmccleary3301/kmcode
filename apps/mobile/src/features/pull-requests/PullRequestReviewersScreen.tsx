@@ -285,7 +285,7 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                   onPress={() =>
                     setDraft((current) => toggleSelection(current, id, item, item.isRequested))
                   }
-                  className="min-h-16 flex-row items-center gap-3 border-b border-border-subtle px-4 py-3 active:opacity-70"
+                  className="min-h-16 flex-row items-center gap-3 border-b-hairline border-border-subtle px-4 py-3 active:opacity-70"
                 >
                   <PullRequestAvatar actor={item} size={32} />
                   <View className="min-w-0 flex-1 gap-0.5">
@@ -376,12 +376,10 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
                 <TextInput
                   accessibilityLabel={gt`Reviewer ID`}
                   placeholder={gt`Reviewer login or ID`}
-                  placeholderTextColorClassName="accent-foreground-muted"
                   value={query}
                   onChangeText={search}
                   autoCapitalize="none"
                   autoCorrect={false}
-                  className="min-h-12 rounded-xl bg-grouped-card px-3 text-base"
                 />
                 <Button
                   label={gt`Request review`}

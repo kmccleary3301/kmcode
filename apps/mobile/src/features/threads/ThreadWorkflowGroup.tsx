@@ -20,12 +20,14 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { Chip } from "../../components/ui/Chip";
 import { ListSection } from "../../components/ui/ListSection";
+import { MotionSwap } from "../../components/ui/Motion";
 import { TREE_TEXT_INSET, TreeRow } from "../../components/ui/TreeRow";
 import type { TreeRowProps } from "../../components/ui/TreeRow.types";
 import { cn } from "../../lib/cn";
 import { useThreadShell } from "../../state/entities";
 import { SubagentProviderSegment, useSubagentProvider, type SubagentProvider } from "./SubagentRow";
 import { SUBAGENT_TONE_TEXT_CLASS, SubagentStatusDot } from "./SubagentStatusDot";
+import type { SubagentRowTone } from "./threadAgentsPresentation";
 import {
   nextWorkflowSelection,
   resolveSubagentRowPresentation,
@@ -38,7 +40,7 @@ import { useVisibleElapsedClock } from "./use-visible-second-clock";
 import { useSubagentStop } from "./useSubagentStop";
 
 const RAIL_ICON = {
-  working: "circle.inset.filled",
+  working: "agent.working",
   completed: "checkmark.circle.fill",
   failed: "xmark.circle.fill",
   stopped: "circle",
@@ -89,12 +91,7 @@ export function ThreadWorkflowGroup(props: {
         title={label}
         meta={
           <>
-            <Text
-              textRole="label"
-              className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[tone])}
-            >
-              {statusLabel}
-            </Text>
+            <WorkflowStatus label={statusLabel} tone={tone} />
             <WorkflowElapsed timing={group.workflow} />
           </>
         }
@@ -233,16 +230,11 @@ function WorkflowMemberRow(props: {
     <TreeRow
       level={0}
       stem={props.stem}
-      leading={<SubagentStatusDot tone={presentation.tone} placement="sheet" halo />}
+      leading={<SubagentStatusDot tone={presentation.tone} />}
       title={presentation.title}
       meta={
         <>
-          <Text
-            textRole="label"
-            className={cn("shrink-0 font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[presentation.tone])}
-          >
-            {presentation.statusLabel}
-          </Text>
+          <WorkflowStatus label={presentation.statusLabel} tone={presentation.tone} />
           {cached === null ? (
             <WorkflowElapsed timing={member} />
           ) : (
@@ -265,9 +257,9 @@ function WorkflowMemberRow(props: {
               <SymbolView
                 name={{ ios: "bolt.fill", android: "bolt" }}
                 size={11}
-                tintColorClassName="accent-adaptive-amber-700-300"
+                tintColorClassName="accent-warning-foreground"
               />
-              <Text textRole="label" className="text-adaptive-amber-700-300">
+              <Text textRole="label" className="text-warning-foreground">
                 {metadata.speed}
               </Text>
             </View>
@@ -350,4 +342,19 @@ function useElapsedLabel(timing: ElapsedTiming): string | null {
   return running
     ? formatLiveDuration(elapsedMs, messages, locale)
     : formatDuration(elapsedMs, messages);
+}
+
+function WorkflowStatus(props: { readonly label: string; readonly tone: SubagentRowTone }) {
+  return (
+    <MotionSwap value={props.label} className="shrink-0">
+      {(label) => (
+        <Text
+          textRole="label"
+          className={cn("font-t3-medium", SUBAGENT_TONE_TEXT_CLASS[props.tone])}
+        >
+          {label}
+        </Text>
+      )}
+    </MotionSwap>
+  );
 }

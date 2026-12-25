@@ -13,6 +13,7 @@ import { View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import * as Dialog from "../../components/ui/Dialog";
 import { environmentCatalog } from "../../connection/catalog";
 import { cn } from "../../lib/cn";
@@ -51,8 +52,8 @@ function AdoptMovedThread(props: {
     );
   };
   return (
-    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
-      <Text className="text-sm font-t3-bold text-foreground">
+    <RaisedSurface floating className="mx-3 mb-2 gap-2 p-4">
+      <Text className="text-base font-t3-medium text-foreground">
         {gt`This thread was moved here over a limited link`}
       </Text>
       <Text className="text-sm text-foreground-secondary">
@@ -66,7 +67,7 @@ function AdoptMovedThread(props: {
           onPress={() => void makeNormal()}
         />
       ) : null}
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -183,10 +184,10 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           : null;
 
   return (
-    <View className="mx-3 mb-2 gap-2 rounded-xl border border-border-subtle bg-screen p-3">
+    <RaisedSurface floating className="mx-3 mb-2 gap-2 p-4">
       <Text
         className={cn(
-          "text-sm font-t3-bold",
+          "text-base font-t3-medium",
           handoff.state === "failed" ? "text-danger-foreground" : "text-foreground",
         )}
       >
@@ -225,7 +226,7 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           <Button
             label={gt`Dismiss`}
             size="compact"
-            tone="text"
+            tone="quiet"
             onPress={() => {
               // Hidden here at once; clearing it on the environment closes it on every device.
               setDismissed(handoff.handoffId);
@@ -237,6 +238,6 @@ export function ThreadHandoffCard({ thread }: { readonly thread: EnvironmentThre
           />
         </View>
       ) : null}
-    </View>
+    </RaisedSurface>
   );
 }

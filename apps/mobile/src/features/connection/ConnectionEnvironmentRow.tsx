@@ -1,3 +1,4 @@
+import { DisclosureTurn } from "../../components/ui/Motion";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useGT, useMessages } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -82,7 +83,11 @@ export function ConnectionEnvironmentRow(props: {
   const canRetry = presentation !== null && hasSavedBearerRoute(presentation.entry);
   const { diagnosis } = useConnectionDiagnosis(props.environment.environmentId, presentation);
   const enabled = props.environment.isEnabled && !unsupported;
-  const statusLabel = connectionStatusLabel(props.environment, m);
+  // The green dot already says it is connected.
+  const statusLabel =
+    enabled && props.environment.connectionState === "connected"
+      ? null
+      : connectionStatusLabel(props.environment, m);
   const statusTraceId = enabled ? props.environment.connectionErrorTraceId : null;
   const hasConnectionFailure = enabled && props.environment.connectionError !== null;
   const freeze = enabled
@@ -119,7 +124,7 @@ export function ConnectionEnvironmentRow(props: {
       : gt`Expand details for ${{ environment: props.environment.environmentLabel }}`;
 
   return (
-    <View className="bg-grouped-card">
+    <View>
       <View className="flex-row items-center gap-3 px-4 py-3.5">
         <Pressable
           className="min-w-0 flex-1 gap-0.5 active:opacity-70"
@@ -128,18 +133,21 @@ export function ConnectionEnvironmentRow(props: {
           onPress={props.onToggle}
         >
           <View className="flex-row items-center gap-1.5">
-            <ConnectionStatusDot
-              state={enabled || unsupported ? props.environment.connectionState : "available"}
-              pulse={isRetrying}
-              size={8}
-            />
+            {/* The dot's halo box is 8dp wider than the dot; pull it onto the text edge. */}
+            <View className="-ml-[4px]">
+              <ConnectionStatusDot
+                state={enabled || unsupported ? props.environment.connectionState : "available"}
+                pulse={isRetrying}
+                size={8}
+              />
+            </View>
             <EnvironmentMachineSymbol
               kind={resolveEnvironmentMachineKind(serverConfig)}
               size={14}
               tintColorClassName="accent-foreground-muted"
             />
             <Text
-              className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
+              className="min-w-0 flex-shrink text-base font-t3-medium leading-snug text-foreground"
               numberOfLines={1}
             >
               {props.environment.environmentLabel}
@@ -213,7 +221,6 @@ export function ConnectionEnvironmentRow(props: {
           </Pressable>
         ) : null}
 
-        {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
         <ThemedSwitch
           accessibilityLabel={gt`Enable ${{ environment: props.environment.environmentLabel }}`}
           style={{ alignSelf: "center" }}
@@ -234,13 +241,14 @@ export function ConnectionEnvironmentRow(props: {
               justifyContent: "center",
             }}
           >
-            <SymbolView
-              name="chevron.down"
-              size={12}
-              tintColorClassName="accent-icon-subtle"
-              type="monochrome"
-              style={{ transform: [{ rotate: props.expanded ? "180deg" : "0deg" }] }}
-            />
+            <DisclosureTurn expanded={props.expanded} to={180}>
+              <SymbolView
+                name="chevron.down"
+                size={12}
+                tintColorClassName="accent-icon-subtle"
+                type="monochrome"
+              />
+            </DisclosureTurn>
           </Pressable>
         ) : null}
       </View>
@@ -312,9 +320,7 @@ export function ConnectionEnvironmentRow(props: {
                     tintColorClassName="accent-primary-foreground"
                     type="monochrome"
                   />
-                  <Text className="text-xs font-t3-bold tracking-[0.8px] text-primary-foreground">
-                    {gt`Save`.toUpperCase()}
-                  </Text>
+                  <Text className="text-sm font-t3-medium text-primary-foreground">{gt`Save`}</Text>
                 </Pressable>
               )}
 
@@ -322,7 +328,7 @@ export function ConnectionEnvironmentRow(props: {
                 accessibilityRole="button"
                 accessibilityLabel={gt`Reconnect environment`}
                 accessibilityState={{ disabled: !enabled }}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-input-border bg-input active:opacity-70 disabled:opacity-40"
+                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] bg-subtle active:opacity-70 disabled:opacity-40"
                 disabled={!enabled}
                 onPress={() => props.onReconnect(props.environment.environmentId)}
               >
@@ -337,7 +343,7 @@ export function ConnectionEnvironmentRow(props: {
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={gt`Remove environment`}
-                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] border border-danger-border bg-danger active:opacity-70"
+                className="h-[42px] w-[42px] items-center justify-center rounded-[14px] bg-danger active:opacity-70"
                 onPress={() => props.onRemove(props.environment.environmentId)}
               >
                 <SymbolView

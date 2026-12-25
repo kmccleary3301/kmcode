@@ -17,16 +17,16 @@ const STATES = {
   open: {
     label: msg({ context: "pull request state" })`Open`,
     icon: PullRequestGlyph.pullRequest,
-    tint: "accent-adaptive-emerald-600-400",
-    text: "text-adaptive-emerald-600-400",
-    background: "bg-adaptive-emerald-500-a12-a16",
+    tint: "accent-success",
+    text: "text-success",
+    background: "bg-diff-added-surface",
   },
   merged: {
     label: msg({ context: "pull request state" })`Merged`,
     icon: PullRequestGlyph.merged,
-    tint: "accent-adaptive-violet-600-400",
-    text: "text-adaptive-violet-600-400",
-    background: "bg-adaptive-violet-500-a12-a16",
+    tint: "accent-foreground-muted",
+    text: "text-foreground-muted",
+    background: "bg-subtle",
   },
   closed: {
     label: msg({ context: "pull request state" })`Closed`,
@@ -78,7 +78,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
       return {
         label: resolve(msg({ context: "CI check status" })`Passed`),
         icon: "checkmark.circle",
-        tint: "accent-adaptive-emerald-600-400",
+        tint: "accent-success",
       } as const;
     case "failure":
       return {
@@ -96,7 +96,7 @@ export function checkStatus(check: PullRequestCheck, resolve: MessageResolver = 
       return {
         label: resolve(msg({ context: "CI check status" })`Pending`),
         icon: "clock",
-        tint: "accent-warning-foreground",
+        tint: "accent-icon-muted",
       } as const;
     case "cancelled":
       return {
@@ -197,7 +197,7 @@ export function pullRequestChecksSummary(
         )}`,
       ),
       icon: "clock",
-      tint: "accent-warning-foreground",
+      tint: "accent-icon-muted",
     } as const;
   if (passed)
     return {
@@ -206,7 +206,7 @@ export function pullRequestChecksSummary(
         passed === total ? resolve(msg("All checks passed")) : resolve(msg("Checks completed")),
       count,
       icon: "checkmark.circle",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
     } as const;
   return {
     label: total
@@ -274,7 +274,7 @@ export function pullRequestReviewSummary(
         )}`,
       ),
       icon: "checkmark.circle",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
       reviews,
     } as const;
   const commented = reviews.filter((review) => review.reviewState === "COMMENTED");
@@ -337,9 +337,8 @@ export function pullRequestBranchSummary(
 }
 
 export function pullRequestChecksStatus(state: PullRequestChecksState) {
-  if (state === "passing")
-    return { icon: "checkmark.circle", tint: "accent-adaptive-emerald-600-400" } as const;
+  if (state === "passing") return { icon: "checkmark.circle", tint: "accent-success" } as const;
   if (state === "failing")
     return { icon: "xmark.circle.fill", tint: "accent-danger-foreground" } as const;
-  return { icon: "clock", tint: "accent-warning-foreground" } as const;
+  return { icon: "clock", tint: "accent-icon-muted" } as const;
 }

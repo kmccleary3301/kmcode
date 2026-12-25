@@ -23,14 +23,16 @@ import {
   type Ref,
 } from "react";
 import { type M, getMessages, msg, useGT, useMessages } from "gt-react-native";
-import { Platform, Pressable, TextInput, View } from "react-native";
+import { Platform, Pressable, View } from "react-native";
 import { LegendList } from "@legendapp/list/react-native";
 import { WebView } from "react-native-webview";
 import * as Clipboard from "expo-clipboard";
+import { copyTextWithHaptic } from "../../lib/copyTextWithHaptic";
 
-import { AppText } from "../../components/ui/AppText";
+import { AppText, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { Sheet } from "../../components/ui/Sheet";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { PdfPreview } from "../../components/PdfPreview";
 import { downloadAndShareAttachment } from "../../lib/attachmentDownload";
 import { removeDocumentPickerCacheFiles } from "../../lib/composerImages";
@@ -456,7 +458,7 @@ function PreviewStreamDocumentView({
                 onScrollDirection?.(message.direction);
                 return;
               case "clipboard":
-                void Clipboard.setStringAsync(message.text).catch(() => undefined);
+                copyTextWithHaptic(message.text);
                 return;
               case "download":
                 offerDownload(message, messages);
@@ -495,14 +497,14 @@ function PreviewStreamDocumentView({
         ) : null}
       </View>
       {!compact && fileChooser && control?.controller === "you" ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">
+        <RaisedSurface floating className="absolute inset-x-3 top-16 gap-3 p-4">
+          <AppText className="text-sm text-foreground">
             {fileChooser.multiple ? gt`The page asks for files.` : gt`The page asks for a file.`}
           </AppText>
           <View className="flex-row justify-end gap-3">
             <Button
               label={gt`Cancel`}
-              tone="text"
+              tone="quiet"
               disabled={fileChooserBusy}
               onPress={() => answerFileChooser(false)}
             />
@@ -513,7 +515,7 @@ function PreviewStreamDocumentView({
               onPress={() => answerFileChooser(true)}
             />
           </View>
-        </View>
+        </RaisedSurface>
       ) : null}
       {!compact && selectMenu && control?.controller === "you" ? (
         <Sheet
@@ -550,16 +552,13 @@ function PreviewStreamDocumentView({
         </Sheet>
       ) : null}
       {!compact && control?.dialog ? (
-        <View className="absolute inset-x-3 top-16 gap-3 rounded-xl border border-secondary-border bg-secondary p-4">
-          <AppText className="text-sm text-secondary-foreground">{control.dialog.message}</AppText>
+        <RaisedSurface floating className="absolute inset-x-3 top-16 gap-3 p-4">
+          <AppText className="text-sm text-foreground">{control.dialog.message}</AppText>
           {control.controller === "you" ? (
             <>
               {control.dialog.type === "prompt" ? (
                 <TextInput
                   accessibilityLabel={gt`Dialog response`}
-                  className="rounded-lg border border-input-border bg-input px-3 py-2 text-foreground"
-                  placeholderTextColorClassName="accent-placeholder"
-                  selectionColorClassName="accent-focus/32"
                   value={promptText}
                   onChangeText={setPromptText}
                 />
@@ -570,10 +569,7 @@ function PreviewStreamDocumentView({
                     accessibilityLabel={gt`Username`}
                     autoCapitalize="none"
                     autoCorrect={false}
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
                     placeholder={gt`Username`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
                     value={promptText}
                     onChangeText={setPromptText}
                   />
@@ -582,10 +578,7 @@ function PreviewStreamDocumentView({
                     autoCapitalize="none"
                     autoCorrect={false}
                     secureTextEntry
-                    className="min-h-[48px] rounded-lg border border-input-border bg-input px-3 py-2 text-foreground android:min-h-[50px]"
                     placeholder={gt`Password`}
-                    placeholderTextColorClassName="accent-placeholder"
-                    selectionColorClassName="accent-focus/32"
                     value={password}
                     onChangeText={setPassword}
                   />
@@ -594,7 +587,7 @@ function PreviewStreamDocumentView({
               <View className="flex-row justify-end gap-3">
                 <Button
                   label={gt({ context: "rejects a page dialog" })`Dismiss`}
-                  tone="text"
+                  tone="quiet"
                   onPress={() =>
                     command({
                       type: "dialog",
@@ -628,7 +621,7 @@ function PreviewStreamDocumentView({
               {gt`Take control to respond.`}
             </AppText>
           )}
-        </View>
+        </RaisedSurface>
       ) : null}
       {status !== "streaming" ? (
         <View
@@ -648,12 +641,12 @@ function PreviewStreamDocumentView({
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Copy ${{ command: hostSetup.command }}`}
-              className="w-full flex-row items-center gap-2 rounded-xl border border-secondary-border bg-secondary px-4 py-3"
+              className="w-full flex-row items-center gap-2 rounded-2xl bg-subtle px-4 py-3"
               onPress={() => {
-                void Clipboard.setStringAsync(hostSetup.command).catch(() => undefined);
+                copyTextWithHaptic(hostSetup.command);
               }}
             >
-              <AppText selectable className="flex-1 font-mono text-sm text-secondary-foreground">
+              <AppText selectable className="flex-1 font-mono text-sm text-foreground">
                 {hostSetup.command}
               </AppText>
               <AppText className="text-xs text-foreground-muted">

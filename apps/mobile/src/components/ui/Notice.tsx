@@ -1,15 +1,18 @@
 import { useGT } from "gt-react-native";
 import { useEffect } from "react";
-import { AccessibilityInfo, Platform, Pressable, View } from "react-native";
+import { AccessibilityInfo, Platform, View } from "react-native";
 
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
 import { GlassSurface } from "./GlassSurface";
+import { MotionStage } from "./Motion";
+import { PressScale } from "./PressScale";
+import { RaisedSurface } from "./RaisedSurface";
 
 const TONES = {
   default: {
-    surface: "border-border bg-card",
+    surface: "border-raised-border bg-raised",
     text: "text-foreground",
     icon: "accent-icon-muted",
   },
@@ -19,7 +22,7 @@ const TONES = {
     icon: "accent-warning-foreground",
   },
   danger: {
-    surface: "border-danger-border bg-danger",
+    surface: "border-danger-border bg-diff-removed-surface",
     text: "text-danger-foreground",
     icon: "accent-danger-foreground",
   },
@@ -45,7 +48,7 @@ export function Notice(props: {
   }, [announcement]);
 
   const content = (
-    <View className="flex-row items-start gap-3">
+    <MotionStage phase={announcement} className="flex-row items-start gap-3">
       {props.icon ? (
         <View className="pt-0.5">
           <SymbolView
@@ -57,7 +60,7 @@ export function Notice(props: {
       ) : null}
       <View className="min-w-0 flex-1 gap-0.5">
         {props.title ? (
-          <AppText selectable className={cn("text-base font-t3-semibold", tone.text)}>
+          <AppText selectable className={cn("text-base font-t3-medium", tone.text)}>
             {props.title}
           </AppText>
         ) : null}
@@ -71,17 +74,18 @@ export function Notice(props: {
         </AppText>
       </View>
       {props.onDismiss ? (
-        <Pressable
+        <PressScale
           accessibilityRole="button"
           accessibilityLabel={props.dismissLabel ?? gt`Dismiss message`}
           onPress={props.onDismiss}
-          hitSlop={10}
-          className="min-h-6 min-w-6 items-center justify-center active:opacity-60"
+          hitSlop={12}
+          className="size-6 items-center justify-center rounded-full"
+          contentClassName="size-6 items-center justify-center rounded-full"
         >
           <SymbolView name="xmark" size={14} tintColorClassName={tone.icon} />
-        </Pressable>
+        </PressScale>
       ) : null}
-    </View>
+    </MotionStage>
   );
   if (props.floating && Platform.OS === "ios")
     return (
@@ -90,8 +94,11 @@ export function Notice(props: {
       </GlassSurface>
     );
   return (
-    <View className={cn("rounded-2xl border px-3.5 py-3", tone.surface, props.floating && "p-4")}>
+    <RaisedSurface
+      floating={props.floating === true}
+      className={cn("rounded-2xl px-3.5 py-3", tone.surface, props.floating && "p-4")}
+    >
       {content}
-    </View>
+    </RaisedSurface>
   );
 }

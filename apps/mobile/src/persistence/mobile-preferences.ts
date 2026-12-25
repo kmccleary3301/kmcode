@@ -13,6 +13,16 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { readTranscriptStyle, type TranscriptStyle } from "../lib/transcriptStyle";
+import {
+  Density,
+  InterfaceMotion,
+  MessageFont,
+  decodeLook,
+  decodeSavedLook,
+  type Look,
+  type SavedLook,
+} from "../lib/appearancePresets";
 import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
   PullRequestListControls,
@@ -129,6 +139,7 @@ const ThreadProject = Schema.Struct({
 const isThreadProject = Schema.is(ThreadProject);
 
 export interface Preferences {
+  readonly transcriptStyle?: TranscriptStyle;
   readonly readAloud?: ReadAloudSettings;
   readonly navigationTabOrder?: readonly string[];
   readonly hiddenNavigationTabs?: readonly string[];
@@ -150,6 +161,12 @@ export interface Preferences {
   readonly androidNavigationStyle?: AndroidNavigationStyle;
   readonly baseFontSize?: number;
   readonly fontId?: MobileFontId;
+  readonly serifMessages?: boolean;
+  readonly messageFontId?: MessageFont;
+  readonly density?: Density;
+  readonly motion?: InterfaceMotion;
+  readonly savedLooks?: readonly SavedLook[];
+  readonly previousLook?: Look | null;
   readonly monoFontId?: MobileMonoFontId;
   readonly terminalFontSize?: number | null;
   readonly markdownFontSize?: number;
@@ -258,6 +275,9 @@ export class MobilePreferencesStore extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-preferences/MobilePreferencesStore") {}
 
+const isMessageFont = Schema.is(MessageFont);
+const isDensity = Schema.is(Density);
+const isMotion = Schema.is(InterfaceMotion);
 const isReadAloudSettings = Schema.is(ReadAloudSettings);
 const isToolCallVisibility = Schema.is(ToolCallVisibility);
 const isPullRequestMergeMethod = Schema.is(PullRequestMergeMethod);
@@ -282,6 +302,12 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     androidNavigationStyle?: AndroidNavigationStyle;
     baseFontSize?: number;
     fontId?: MobileFontId;
+    serifMessages?: boolean;
+    messageFontId?: MessageFont;
+    density?: Density;
+    motion?: InterfaceMotion;
+    savedLooks?: readonly SavedLook[];
+    previousLook?: Look | null;
     monoFontId?: MobileMonoFontId;
     terminalFontSize?: number | null;
     markdownFontSize?: number;
@@ -289,6 +315,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     codeWordBreak?: boolean;
     usageLimitsShowUsed?: boolean;
     mathRenderingEnabled?: boolean;
+    transcriptStyle?: TranscriptStyle;
     crashReportsEnabled?: boolean;
     connectionTracesEnabled?: boolean;
     connectOnboardingOptOutAccounts?: ReadonlyArray<string>;
@@ -406,8 +433,32 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.androidNavigationStyle = parsed.androidNavigationStyle;
   }
   if (typeof parsed.baseFontSize === "number") preferences.baseFontSize = parsed.baseFontSize;
-  if (parsed.fontId === "system" || parsed.fontId === "dm-sans") preferences.fontId = parsed.fontId;
-  if (parsed.monoFontId === "system" || parsed.monoFontId === "meslo") {
+  if (
+    parsed.fontId === "system" ||
+    parsed.fontId === "dm-sans" ||
+    parsed.fontId === "anthropic-sans" ||
+    parsed.fontId === "anthropic-serif"
+  ) {
+    preferences.fontId = parsed.fontId;
+  }
+  if (typeof parsed.serifMessages === "boolean") preferences.serifMessages = parsed.serifMessages;
+  if (isMessageFont(parsed.messageFontId)) preferences.messageFontId = parsed.messageFontId;
+  if (isDensity(parsed.density)) preferences.density = parsed.density;
+  if (isMotion(parsed.motion)) preferences.motion = parsed.motion;
+  if (Array.isArray(parsed.savedLooks)) {
+    preferences.savedLooks = parsed.savedLooks.flatMap((item) => {
+      const decoded = decodeSavedLook(item);
+      return Option.isSome(decoded) ? [decoded.value] : [];
+    });
+  }
+  if (parsed.previousLook) {
+    preferences.previousLook = Option.getOrNull(decodeLook(parsed.previousLook));
+  }
+  if (
+    parsed.monoFontId === "system" ||
+    parsed.monoFontId === "meslo" ||
+    parsed.monoFontId === "anthropic-mono"
+  ) {
     preferences.monoFontId = parsed.monoFontId;
   }
   if (typeof parsed.terminalFontSize === "number" || parsed.terminalFontSize === null) {
@@ -424,6 +475,8 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     preferences.usageLimitsShowUsed = parsed.usageLimitsShowUsed;
   if (typeof parsed.mathRenderingEnabled === "boolean")
     preferences.mathRenderingEnabled = parsed.mathRenderingEnabled;
+  const transcriptStyle = readTranscriptStyle(parsed.transcriptStyle);
+  if (transcriptStyle !== undefined) preferences.transcriptStyle = transcriptStyle;
   if (typeof parsed.crashReportsEnabled === "boolean") {
     preferences.crashReportsEnabled = parsed.crashReportsEnabled;
   }

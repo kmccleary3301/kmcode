@@ -303,7 +303,7 @@ export function pullRequestListReviewStatus(
       label: resolve(msg({ context: "review status badge" })`Approved`),
       accessibleLabel: resolve(msg("Reviews approved")),
       icon: "person.fill.checkmark",
-      tint: "accent-adaptive-emerald-600-400",
+      tint: "accent-success",
     } as const;
   if (entry.viewerReviewRequested)
     return {

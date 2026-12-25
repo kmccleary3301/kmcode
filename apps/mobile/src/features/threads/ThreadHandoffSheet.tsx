@@ -7,10 +7,12 @@ import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/base
 import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import { useState } from "react";
-import { Platform, Pressable, ScrollView, View } from "react-native";
+import { Platform, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Button } from "../../components/ui/Button";
+import { ListRow } from "../../components/ui/ListRow";
+import { ListSection } from "../../components/ui/ListSection";
 import { useHandoffProject } from "./useHandoffProject";
 import { AppBar } from "../../components/ui/AppBar";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -81,63 +83,60 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
     <ScrollView
       className="flex-1"
       contentInsetAdjustmentBehavior={Platform.OS === "ios" ? "automatic" : "never"}
-      contentContainerClassName="px-5 pt-4"
+      contentContainerClassName="gap-3 px-[16px] pt-2"
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
-      <Text className="pb-2 text-sm leading-normal text-foreground-secondary">
+      <Text className="text-sm text-foreground-muted">
         <T>
           The thread moves with its conversation and its code, including commits you have not pushed
           and uncommitted changes. This copy becomes read-only.
         </T>
       </Text>
       {outboxWaiting ? (
-        <Text accessibilityRole="alert" className="pt-2 text-sm text-danger-foreground">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           <T>A message is still waiting to send from this device. Send or discard it first.</T>
         </Text>
       ) : null}
       {targets.data === null ? (
-        <Text className="pt-4 text-sm text-foreground-muted">
+        <Text className="text-sm text-foreground-muted">
           {targets.error ?? gt`Asking linked machines…`}
         </Text>
       ) : options.length === 0 ? (
-        <Text className="pt-4 text-sm text-foreground-muted">
+        <Text className="text-sm text-foreground-muted">
           <T>This machine has no linked machines. Link one in Settings on desktop or web.</T>
         </Text>
       ) : (
-        options.map((option) => {
-          const disabled =
-            (option.reason !== null && !option.projectSelectionRequired) ||
-            starting !== null ||
-            outboxWaiting;
-          return (
-            <Pressable
-              key={option.environmentId}
-              accessibilityRole="button"
-              accessibilityState={{ disabled, busy: starting === option.environmentId }}
-              disabled={disabled}
-              onPress={() => {
-                if (option.projectSelectionRequired) setPicked(option.environmentId);
-                else void choose(option.environmentId);
-              }}
-              className="border-b border-border py-3.5 active:opacity-70 disabled:opacity-50"
-            >
-              <Text className="text-base font-t3-bold text-foreground">
-                {starting === option.environmentId
-                  ? gt`Moving to ${{ machine: option.label }}…`
-                  : option.label}
-              </Text>
-              {option.reason === null ? null : (
-                <Text className="text-xs text-foreground-muted">{option.reason}</Text>
-              )}
-            </Pressable>
-          );
-        })
+        <ListSection separated>
+          {options.map((option) => {
+            const disabled =
+              (option.reason !== null && !option.projectSelectionRequired) ||
+              starting !== null ||
+              outboxWaiting;
+            return (
+              <ListRow
+                key={option.environmentId}
+                label={
+                  starting === option.environmentId
+                    ? gt`Moving to ${{ machine: option.label }}…`
+                    : option.label
+                }
+                {...(option.reason === null ? {} : { description: option.reason })}
+                disabled={disabled}
+                onPress={() => {
+                  if (option.projectSelectionRequired) setPicked(option.environmentId);
+                  else void choose(option.environmentId);
+                }}
+              />
+            );
+          })}
+        </ListSection>
       )}
       {project.picker}
       {needsProject && picked !== undefined && (project.clone || project.projectId) ? (
         <Button
           label={project.clone ? gt`Add project and move` : gt`Move`}
           tone="primary"
+          loading={starting !== null}
           disabled={starting !== null || outboxWaiting}
           onPress={() => {
             if (project.clone) project.clone();
@@ -146,7 +145,7 @@ export function ThreadHandoffSheet({ route }: StaticScreenProps<HandoffTarget>) 
         />
       ) : null}
       {error === null ? null : (
-        <Text accessibilityRole="alert" className="pt-3 text-sm text-danger-foreground">
+        <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
           {error}
         </Text>
       )}

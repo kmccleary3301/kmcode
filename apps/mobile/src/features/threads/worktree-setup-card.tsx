@@ -112,7 +112,7 @@ function WorktreeSetupHeaderCard(props: WorktreeSetupCardProps & SetupDetailsCon
 
   return (
     <View accessibilityLabel={gt`Worktree setup`} className="py-1">
-      <View className="min-h-11 flex-row items-center gap-2 border-b border-border px-1">
+      <View className="min-h-11 flex-row items-center gap-2 px-1">
         <HeaderLabel label={label} active={running && !detailsOpen} failed={failed} />
         <Elapsed startedAt={snapshot.startedAt} endedAt={snapshot.endedAt} live={running} />
         <Pressable
@@ -170,7 +170,7 @@ export function WorktreeSetupFoldChip(props: WorktreeSetupCardProps & SetupDetai
       accessibilityLabel={gt`Background setup is still running: ${{ scriptName }}. Show setup progress.`}
       onPress={props.onOpenDetails}
       hitSlop={8}
-      className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full border border-border px-2 py-1 active:opacity-70"
+      className="ml-2 min-w-0 max-w-[55%] flex-row items-center gap-1 rounded-full bg-subtle px-2.5 py-1 active:opacity-70"
     >
       <AppActivityIndicator
         size={Platform.OS === "android" ? 12 : "small"}
@@ -239,7 +239,7 @@ export function WorktreePreparingHeader() {
   const gt = useGT();
   return (
     <View className="py-1">
-      <View className="min-h-11 flex-row items-center border-b border-border px-1">
+      <View className="min-h-11 flex-row items-center px-1">
         <HeaderLabel label={gt`Setting up worktree…`} active />
       </View>
       <View className="pt-1 pb-2">
@@ -324,7 +324,7 @@ export function WorktreeSetupDetails({
           </Text>
         ) : null}
         {canCancel ? (
-          <View className="mt-3 flex-row items-center justify-end gap-4 border-t border-border pt-1">
+          <View className="mt-3 flex-row items-center justify-end gap-2 pt-1">
             <Button
               label={gt`Cancel setup`}
               tone="danger"
@@ -449,8 +449,8 @@ function OutputTail({ lines, failed }: { lines: ReadonlyArray<string>; failed: b
       accessibilityLabel={gt`Setup script output`}
       className={
         failed
-          ? "mb-2 ml-8 rounded-md border border-danger-border bg-danger px-3 py-2"
-          : "mb-2 ml-8 rounded-md border border-border bg-card-alt px-3 py-2"
+          ? "mb-2 ml-8 rounded-xl bg-danger px-3 py-2"
+          : "mb-2 ml-8 rounded-xl bg-subtle px-3 py-2"
       }
     >
       {OUTPUT_TAIL_SLOTS.map((slot) => (

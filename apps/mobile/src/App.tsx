@@ -66,6 +66,7 @@ import {
   environmentThreadShells,
   foregroundReturnsAtom,
   installIdleThreadPages,
+  installThreadRowPreviews,
   threadEnvironment,
 } from "./state/threads";
 import { environmentShell, shellCachesReadAtom } from "./state/shell";
@@ -291,6 +292,7 @@ const appServiceDisposers = [
   installPermissionUpdateNotice(),
   installThreadOutboxDelivery(),
   installIdleThreadPages(),
+  installThreadRowPreviews(),
   installComposerAttachmentUploads(),
   startIncomingShareInbox(),
   installAgentNotificationNavigation(linkToAppPath),

@@ -90,11 +90,11 @@ export function SettingsToolsServerRouteScreen({
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {row === undefined ? (
-          <Text className="px-2 text-base text-foreground-muted">
+          <Text className="px-4 text-base text-foreground-muted">
             {tools.online.length === 0
               ? gt`Connect an environment to change its settings.`
               : gt`This MCP server no longer exists.`}
@@ -395,7 +395,7 @@ function ServerSections(props: {
         </SettingsSection>
       ) : null}
       {removal.cells.length > 0 ? (
-        <SettingsSection>
+        <SettingsSection separated>
           <MatrixListRow
             tone="danger"
             title={gt`Remove server`}

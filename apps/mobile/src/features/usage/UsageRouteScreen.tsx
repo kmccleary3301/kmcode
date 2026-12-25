@@ -46,13 +46,16 @@ import {
 import { use, useRef, useState, type ReactNode } from "react";
 import { View } from "react-native";
 import { RefreshControl } from "../../components/ui/RefreshControl";
-import Animated, { FadeIn, ReduceMotion } from "react-native-reanimated";
+import Animated, { FadeIn, LayoutAnimationConfig, ReduceMotion } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { useReduceMotionEnabled } from "../../lib/appState";
+import { FADE_OUT, MotionStage } from "../../components/ui/Motion";
+import { MOBILE_MOTION } from "../../lib/designTokens";
+import { MOBILE_EASING, MOBILE_TRANSITION } from "../../lib/easing";
 import { AppText as Text } from "../../components/ui/AppText";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { cn } from "../../lib/cn";
 import { useFormattingLocale } from "../../i18n/formattingLocale";
@@ -353,9 +356,8 @@ function UsageScreen(props: {
                 role="tab"
               />
             )}
-            <Animated.View
-              key={showingLimits ? "limits" : "usage"}
-              entering={FadeIn.duration(160).reduceMotion(ReduceMotion.System)}
+            <MotionStage
+              phase={`${view}:${windowDays}:${metric}:${isPending}:${accessPrompts.length > 0}:${canReadDiagnostics}`}
               className="gap-4"
             >
               {accessPrompts.length > 0 ? (
@@ -427,10 +429,10 @@ function UsageScreen(props: {
                       <UsageUpdating dimmed={progress.dimmed} label={progress.label}>
                         {wide ? (
                           <View className="flex-row gap-6">
-                            <View className="w-72 gap-4 rounded-[24px] border-continuous bg-grouped-card p-4">
+                            <RaisedSurface className="w-72 gap-4 p-4">
                               <UsageSummary merged={merged} metric={metric} />
                               <UsageRows entries={merged.providers} metric={metric} />
-                            </View>
+                            </RaisedSurface>
                             <View className="min-w-0 flex-1">
                               <ChartCard
                                 {...chart}
@@ -473,7 +475,7 @@ function UsageScreen(props: {
                   )}
                 </>
               )}
-            </Animated.View>
+            </MotionStage>
           </View>
         </ScrollView>
       )}
@@ -490,13 +492,13 @@ function UsageUpdating({
   readonly label: string | null;
   readonly children: ReactNode;
 }) {
-  const reduceMotion = useReduceMotionEnabled();
   // The delay keeps a quick refresh from flashing the content.
   const dimStyle = {
     opacity: dimmed ? 0.5 : 1,
     transitionProperty: "opacity",
-    transitionDuration: reduceMotion ? 0 : 150,
-    transitionDelay: dimmed ? 150 : 0,
+    transitionDuration: MOBILE_MOTION.adjust,
+    transitionTimingFunction: MOBILE_TRANSITION.enter,
+    transitionDelay: dimmed ? MOBILE_MOTION.exit : 0,
   } as const;
 
   return (
@@ -504,19 +506,25 @@ function UsageUpdating({
       <Animated.View style={dimStyle} className="gap-6" accessibilityState={{ busy: dimmed }}>
         {children}
       </Animated.View>
-      {label !== null ? (
-        <Animated.View
-          entering={FadeIn.delay(150).duration(150).reduceMotion(ReduceMotion.System)}
-          accessibilityLiveRegion="polite"
-          pointerEvents="none"
-          className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
-        >
-          <AppActivityIndicator size="small" colorClassName="accent-adaptive-sky-600-400" />
-          <Text className="shrink text-sm text-adaptive-sky-600-400" numberOfLines={1}>
-            {label}
-          </Text>
-        </Animated.View>
-      ) : null}
+      <LayoutAnimationConfig skipEntering>
+        {label !== null ? (
+          <Animated.View
+            entering={FadeIn.delay(MOBILE_MOTION.exit)
+              .duration(MOBILE_MOTION.adjust)
+              .easing(MOBILE_EASING.enter)
+              .reduceMotion(ReduceMotion.Never)}
+            exiting={FADE_OUT}
+            accessibilityLiveRegion="polite"
+            pointerEvents="none"
+            className="absolute right-4 top-4 h-5 max-w-[55%] flex-row items-center gap-1.5"
+          >
+            <AppActivityIndicator size="small" colorClassName="accent-foreground-muted" />
+            <Text className="shrink text-sm text-foreground-muted" numberOfLines={1}>
+              {label}
+            </Text>
+          </Animated.View>
+        ) : null}
+      </LayoutAnimationConfig>
     </View>
   );
 }
@@ -552,9 +560,7 @@ function ChartCard(props: {
   );
 
   return (
-    <View
-      className={`gap-4 rounded-[24px] border-continuous bg-grouped-card p-4${props.fill ? " flex-1" : ""}`}
-    >
+    <RaisedSurface className={cn("gap-4 p-4", props.fill && "flex-1")}>
       {props.title ? (
         <Text className="text-sm font-t3-medium text-foreground">{props.title}</Text>
       ) : (
@@ -587,7 +593,7 @@ function ChartCard(props: {
         </Text>
       </View>
       {props.title ? null : <UsageRows entries={merged.providers} metric={metric} />}
-    </View>
+    </RaisedSurface>
   );
 }
 
@@ -626,7 +632,7 @@ function UsageSummary({
       className="gap-0.5"
     >
       <Text
-        className="text-4xl font-t3-bold tabular-nums text-foreground"
+        className="text-3xl font-t3-medium tabular-nums text-foreground"
         adjustsFontSizeToFit
         numberOfLines={1}
       >
@@ -901,7 +907,7 @@ function BreakdownSection(props: {
             className={
               props.wide
                 ? "min-w-0 flex-1 border-l border-border-subtle"
-                : "border-t border-border-subtle"
+                : "border-t-hairline border-border-subtle"
             }
           >
             <ShareBar

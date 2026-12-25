@@ -27,30 +27,37 @@ export function materialYouPaletteToMobileThemeVariables(
   base: MobileThemeVariables,
 ): MobileThemeVariables {
   const dark = appearance === "dark";
-  const userBubble = dark ? materialTone(palette.inversePrimary, 30) : palette.primary;
-  const userBubbleForeground = dark ? materialTone(palette.inversePrimary, 90) : palette.onPrimary;
+  // One page tone under every screen and sheet, so white cards stand out in light themes too.
+  const page = dark ? palette.surface : palette.surfaceContainerLow;
+  const userBubble = dark ? materialTone(palette.inversePrimary, 30) : palette.primaryContainer;
+  const userBubbleForeground = dark
+    ? materialTone(palette.inversePrimary, 90)
+    : palette.onPrimaryContainer;
 
   return {
     ...base,
-    "--color-screen": palette.surface,
-    "--color-sheet": withAlpha(palette.surfaceContainerLow, 0.98),
-    "--color-sheet-solid": palette.surfaceContainerLow,
+    "--color-raised": dark ? palette.surfaceContainerHigh : palette.surfaceContainerLowest,
+    "--color-raised-border": withAlpha(palette.outlineVariant, dark ? 0.34 : 0.46),
+    "--color-raised-shadow": withAlpha(palette.scrim, dark ? 0.4 : 0.1),
+    "--color-screen": page,
+    "--color-sheet": withAlpha(page, 0.98),
+    "--color-sheet-solid": page,
     "--color-card": palette.surfaceContainer,
     "--color-grouped-card": palette.surfaceContainer,
     "--color-card-alt": palette.surfaceContainerHigh,
     "--color-card-translucent": withAlpha(palette.surfaceContainer, 0.8),
-    "--color-thread-canvas": palette.surfaceContainerLow,
+    "--color-thread-canvas": page,
     "--color-thread-selected": palette.surfaceContainer,
     "--color-thread-selected-foreground": palette.onSurface,
     "--color-thread-selected-foreground-muted": palette.onSurfaceVariant,
     "--color-thread-hover": palette.surfaceContainerHigh,
     "--color-row-hover": palette.surfaceContainerHigh,
-    "--color-composer-panel": withAlpha(palette.surfaceContainerLow, dark ? 0.92 : 0.88),
+    "--color-composer-panel": withAlpha(page, dark ? 0.92 : 0.88),
     "--color-composer-surface": withAlpha(palette.surfaceContainerHigh, dark ? 0.9 : 0.94),
     "--color-composer-border": withAlpha(palette.outlineVariant, dark ? 0.34 : 0.46),
     "--color-foreground": palette.onSurface,
     "--color-foreground-secondary": palette.onSurfaceVariant,
-    "--color-foreground-muted": palette.onSurfaceVariant,
+    "--color-foreground-muted": materialTone(palette.onSurfaceVariant, dark ? 66 : 45),
     "--color-foreground-tertiary": withAlpha(palette.onSurfaceVariant, 0.58),
     "--color-border": withAlpha(palette.outlineVariant, dark ? 0.5 : 0.65),
     "--color-focus": palette.primary,
@@ -84,13 +91,13 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-icon": palette.onSurface,
     "--color-icon-muted": palette.onSurfaceVariant,
     "--color-icon-subtle": withAlpha(palette.onSurfaceVariant, 0.68),
-    "--color-header": palette.surfaceContainerHigh,
+    "--color-header": page,
     "--color-header-foreground": palette.onSurface,
     "--color-header-border": withAlpha(palette.outlineVariant, dark ? 0.36 : 0.48),
     "--color-glass-surface": withAlpha(palette.surfaceContainerHigh, dark ? 0.78 : 0.72),
     "--color-glass-fallback": withAlpha(palette.surfaceContainerHigh, dark ? 0.9 : 0.94),
     "--color-glass-tint": withAlpha(palette.primaryContainer, dark ? 0.24 : 0.18),
-    "--color-status-bar": palette.surfaceContainerLow,
+    "--color-status-bar": page,
     "--color-md-body": materialTone(palette.onSurfaceVariant, dark ? 90 : 10),
     "--color-md-strong": materialTone(palette.onSurfaceVariant, dark ? 90 : 10),
     "--color-md-link": palette.primary,
@@ -108,7 +115,7 @@ export function materialYouPaletteToMobileThemeVariables(
     "--color-user-bubble-foreground-muted": withAlpha(userBubbleForeground, 0.78),
     "--color-user-bubble-skill-foreground": userBubbleForeground,
     "--color-backdrop": withAlpha(palette.scrim, dark ? 0.48 : 0.22),
-    "--color-drawer": palette.surface,
+    "--color-drawer": page,
     "--color-drawer-foreground": palette.onSurface,
     "--color-drawer-foreground-muted": palette.onSurfaceVariant,
     "--color-drawer-border": withAlpha(palette.outlineVariant, dark ? 0.36 : 0.48),

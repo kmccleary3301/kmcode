@@ -1,8 +1,9 @@
 import { foldSearchText } from "@t3tools/shared/path";
 import { type ReactNode, useState } from "react";
-import { TextInput, View } from "react-native";
-import { AppText as Text } from "../../components/ui/AppText";
+import { View } from "react-native";
+import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
 import { ListActionRow } from "../../components/ui/ListActionRow";
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { ListChoiceRow } from "../../components/ui/ListChoiceRow";
 import { ListSection } from "../../components/ui/ListSection";
 
@@ -73,7 +74,6 @@ export function CatalogPicker<Entry extends CatalogEntry>({
           editable={!disabled}
           value={query}
           onChangeText={setQuery}
-          className="rounded-lg bg-background px-3 py-2 text-foreground"
         />
       </View>
       {selected && !shown.some((entry) => entry.id === selected.id) ? row(selected) : null}
@@ -93,5 +93,10 @@ export function CatalogPicker<Entry extends CatalogEntry>({
 
 /** A hairline above a row that has no `separated` prop of its own. */
 function Separated({ children }: { children: ReactNode }) {
-  return <View className="border-t border-border-subtle">{children}</View>;
+  return (
+    <View>
+      {children}
+      <RowSeparator />
+    </View>
+  );
 }

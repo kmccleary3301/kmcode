@@ -14,7 +14,8 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import * as Haptics from "expo-haptics";
 import { Accelerometer } from "expo-sensors";
 import { Pressable, View } from "react-native";
-import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
@@ -46,9 +47,6 @@ import {
   type ThreadDevicePreview,
 } from "./threadDevicePreviews";
 import { createShakeDetector } from "./shakeDetector";
-
-const OVERLAY_ENTERING = FadeIn.duration(160).reduceMotion(ReduceMotion.System);
-const OVERLAY_EXITING = FadeOut.duration(120).reduceMotion(ReduceMotion.System);
 
 type DevicePreviewRouteScreenProps = StaticScreenProps<{
   readonly environmentId: string;
@@ -318,55 +316,61 @@ export function DevicePreviewScreen({
           ) : null}
         </View>
       )}
-      {embedded ? null : controlsVisible ? (
-        <Animated.View
-          entering={OVERLAY_ENTERING}
-          exiting={OVERLAY_EXITING}
-          pointerEvents="box-none"
-          className="absolute inset-0"
-        >
-          {inputConnected ? (
-            <Pressable
-              accessibilityLabel={gt`Hide device controls`}
-              className="absolute inset-0 bg-black/30"
-              onPress={() => setControlsVisible(false)}
-            />
-          ) : null}
-          <View className="px-3" style={{ paddingTop: Math.max(insets.top, 12) }}>
+      <LayoutAnimationConfig skipEntering>
+        {embedded ? null : controlsVisible ? (
+          <Animated.View
+            key="controls"
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            pointerEvents="box-none"
+            className="absolute inset-0"
+          >
+            {inputConnected ? (
+              <Pressable
+                accessibilityLabel={gt`Hide device controls`}
+                className="absolute inset-0 bg-black/30"
+                onPress={() => setControlsVisible(false)}
+              />
+            ) : null}
+            <View className="px-3" style={{ paddingTop: Math.max(insets.top, 12) }}>
+              <GlassSurface className="flex-row items-center gap-1 p-1">
+                <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
+                <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
+                  {preview?.name ?? gt({ context: "screen title" })`Devices`}
+                </AppText>
+                <ControlPill
+                  accessibilityLabel={gt({ context: "device home button" })`Home`}
+                  icon="house"
+                  disabled={!inputConnected}
+                  onPress={pressHome}
+                />
+                <DeviceOptionsMenu items={menuItems} />
+              </GlassSurface>
+            </View>
+          </Animated.View>
+        ) : (
+          <Animated.View
+            key="handle"
+            entering={FADE_IN}
+            exiting={FADE_OUT}
+            pointerEvents="box-none"
+            className="absolute self-center"
+            style={{
+              top: Math.max(insets.top, 12),
+              transform: [{ translateX: (handleBounds.left - handleBounds.right) / 2 }],
+            }}
+          >
             <GlassSurface className="flex-row items-center gap-1 p-1">
               <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
-              <AppText numberOfLines={1} className="flex-1 text-center font-t3-medium text-base">
-                {preview?.name ?? gt({ context: "screen title" })`Devices`}
-              </AppText>
               <ControlPill
-                accessibilityLabel={gt({ context: "device home button" })`Home`}
-                icon="house"
-                disabled={!inputConnected}
-                onPress={pressHome}
+                accessibilityLabel={gt`Show device controls`}
+                icon="chevron.down"
+                onPress={() => setControlsVisible(true)}
               />
-              <DeviceOptionsMenu items={menuItems} />
             </GlassSurface>
-          </View>
-        </Animated.View>
-      ) : (
-        <View
-          pointerEvents="box-none"
-          className="absolute self-center"
-          style={{
-            top: Math.max(insets.top, 12),
-            transform: [{ translateX: (handleBounds.left - handleBounds.right) / 2 }],
-          }}
-        >
-          <GlassSurface className="flex-row items-center gap-1 p-1">
-            <SheetCloseButton accessibilityLabel={gt`Close device preview`} onClose={onClose} />
-            <ControlPill
-              accessibilityLabel={gt`Show device controls`}
-              icon="chevron.down"
-              onPress={() => setControlsVisible(true)}
-            />
-          </GlassSurface>
-        </View>
-      )}
+          </Animated.View>
+        )}
+      </LayoutAnimationConfig>
     </View>
   );
 }

@@ -26,6 +26,11 @@ import {
   attachProjectFaviconDatabase,
   projectFaviconDatabaseCache,
 } from "../lib/projectFaviconDatabaseCache";
+import {
+  attachThreadRowPreviews,
+  recordThreadRowPreview,
+  removeThreadRowPreview,
+} from "../state/thread-row-previews";
 
 const yieldToScrollIdle = yieldToHostTimer.pipe(Effect.andThen(waitUntilScrollIdle));
 
@@ -141,6 +146,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
 ) {
   const database = yield* MobileDatabase.MobileDatabase;
   attachProjectFaviconDatabase(database);
+  yield* attachThreadRowPreviews(database).pipe(Effect.forkDetach);
   const encodeStoredShellSnapshot = makeStoredShellSnapshotEncoder({
     yieldToHost: yieldToScrollIdle,
   });
@@ -226,6 +232,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         Effect.gen(function* () {
           yield* waitUntilScrollIdle;
           if (!isLatest()) return;
+          yield* recordThreadRowPreview(environmentId, snapshot);
           const payload = yield* encodeStoredThreadSnapshot({
             environmentId,
             threadId,
@@ -281,11 +288,15 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* (
         return true;
       },
     ),
+    noteLatestPage: recordThreadRowPreview,
     removeThread: Effect.fn("MobileEnvironmentCache.removeThread")((environmentId, threadId) => {
       threadWriteOrder.removeThread(environmentId, threadId);
       return database
         .removeCache(environmentId, "thread", threadId)
-        .pipe(Effect.mapError(mapDatabaseError("remove-thread")));
+        .pipe(
+          Effect.mapError(mapDatabaseError("remove-thread")),
+          Effect.andThen(removeThreadRowPreview({ environmentId, threadId })),
+        );
     }),
     loadServerConfig: Effect.fn("MobileEnvironmentCache.loadServerConfig")((environmentId) =>
       loadDecodedCache({

@@ -9,11 +9,13 @@ import type { PullRequestReviewVerdict } from "@t3tools/contracts/pullRequest";
 import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-native";
 import { useRef, useState } from "react";
 import { useFocusEffect } from "@react-navigation/native";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { AppText as Text, AppTextInput as TextInput } from "../../components/ui/AppText";
+import { PressScale } from "../../components/ui/PressScale";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { Button } from "../../components/ui/Button";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { composerPullRequests } from "../../state/pull-requests";
@@ -194,9 +196,6 @@ export function PullRequestReviewSheet({
           size="compact"
         />
       ) : null}
-      <Text className="px-4 text-xs text-foreground-muted">
-        {reviewing ? gt`Summary` : gt({ context: "noun, field label" })`Comment`}
-      </Text>
       <PullRequestCompletionSuggestions completions={completions} />
       <TextInput
         multiline
@@ -213,12 +212,11 @@ export function PullRequestReviewSheet({
               : gt`Summarize your review…`
             : gt`Write a comment…`
         }
-        placeholderTextColorClassName="accent-foreground-muted"
         editable={store.ready && !submission.busy}
         value={body}
         maxLength={65536}
         onChangeText={setBody}
-        className="min-h-36 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
+        className="min-h-36"
         style={{ textAlignVertical: "top" }}
       />
       {reviewing && store.draft.comments.length ? (
@@ -233,7 +231,7 @@ export function PullRequestReviewSheet({
             )}`}
           </Text>
           {store.draft.comments.map((draft) => (
-            <Pressable
+            <PressScale
               key={draft.id}
               accessibilityRole="button"
               disabled={submission.busy}
@@ -256,20 +254,23 @@ export function PullRequestReviewSheet({
                     }),
                   );
               }}
-              className="gap-1 rounded-[20px] bg-grouped-card p-4"
+              className="self-stretch"
+              contentClassName="self-stretch"
             >
-              <Text className="font-mono text-xs text-foreground-muted">
-                {draft.path} · {reviewPositionLabel(draft.position, m)}
-              </Text>
-              <Text numberOfLines={3} className="text-sm">
-                {draft.body}
-              </Text>
-              <Text className="text-2xs text-foreground-muted">
-                {draft.headSha !== result.data?.headSha
-                  ? gt`Branch changed · Tap to choose a new line`
-                  : gt`Tap to edit`}
-              </Text>
-            </Pressable>
+              <RaisedSurface className="gap-1 p-4">
+                <Text className="font-mono text-xs text-foreground-muted">
+                  {draft.path} · {reviewPositionLabel(draft.position, m)}
+                </Text>
+                <Text numberOfLines={3} className="text-sm">
+                  {draft.body}
+                </Text>
+                {draft.headSha !== result.data?.headSha ? (
+                  <Text className="text-xs text-danger-foreground">
+                    {gt`Branch changed · Tap to choose a new line`}
+                  </Text>
+                ) : null}
+              </RaisedSurface>
+            </PressScale>
           ))}
         </View>
       ) : null}

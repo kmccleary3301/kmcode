@@ -1,3 +1,6 @@
+import { useMobileMotion } from "../../components/ui/Motion";
+import { MOBILE_EASING } from "../../lib/easing";
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { ReadAloudSection } from "./ReadAloudSection";
 import { type M, msg, useGT, useMessages, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -12,7 +15,6 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
-import { cn } from "../../lib/cn";
 import { makePermissionStatusAtom } from "../../lib/permissionStatusAtom";
 import {
   isMicrophoneDevice,
@@ -285,7 +287,7 @@ export function SettingsVoiceRouteScreen() {
         contentInsetAdjustmentBehavior="automatic"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         <SettingsSection>
@@ -450,13 +452,13 @@ export function SettingsVoiceAdvancedRouteScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
         className="flex-1"
-        contentContainerClassName="gap-3 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {!hasEnvironmentVoiceCapture ? null : grantEnvironment ? (
           <EnvironmentMethodSections environment={grantEnvironment} grant={grant} />
         ) : environments.length > 0 ? (
-          <Text className="px-2 text-sm text-foreground-muted">
+          <Text className="px-4 text-sm text-foreground-muted">
             {gt`Choose an environment under Transcribe on to manage its models and cloud provider.`}
           </Text>
         ) : null}
@@ -527,12 +529,17 @@ function MicrophoneRow(props: {
   const kind = KINDS[entry.kind];
   const title = isMicrophoneDevice(entry) ? entry.name : m(kind.row);
   const { width: windowWidth } = useWindowDimensions();
+  const { reduced, enter } = useMobileMotion();
   const style = useAnimatedStyle(() => ({
     transform: [
       {
         translateY: lifted
           ? offset
-          : withTiming(offset, { duration: 160, reduceMotion: ReduceMotion.System }),
+          : withTiming(offset, {
+              duration: reduced ? 0 : enter,
+              easing: MOBILE_EASING.move,
+              reduceMotion: ReduceMotion.System,
+            }),
       },
     ],
     zIndex: lifted ? 1 : 0,
@@ -576,11 +583,9 @@ function MicrophoneRow(props: {
     <Reanimated.View
       style={style}
       onLayout={(event) => props.onHeight(event.nativeEvent.layout.height)}
-      className={cn(
-        props.position > 1 && !lifted && "border-t border-border-subtle",
-        lifted && "bg-grouped-card shadow-md",
-      )}
+      className={lifted ? "bg-grouped-card shadow-md" : undefined}
     >
+      {props.position > 1 && !lifted ? <RowSeparator /> : null}
       {onForget ? (
         <ThreadSwipeable
           backgroundColor="transparent"

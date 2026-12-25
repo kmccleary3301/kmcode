@@ -47,6 +47,7 @@ export type AttachmentFileRouteParams = {
   readonly draftKey?: string;
   readonly htmlRender?: "1";
   readonly citeItemId?: string;
+  readonly htmlAppearance?: "1" | "0";
 };
 
 type AttachmentFileScreenProps = StaticScreenProps<AttachmentFileRouteParams>;
@@ -308,6 +309,8 @@ export function AttachmentFileScreen(props: AttachmentFileScreenProps) {
               }
             : undefined
         }
+        htmlAppearance={params.htmlAppearance === "1"}
+        htmlAppearanceKey={params.attachmentId}
         nativeViewer={nativeViewer}
         nativeError={nativeError}
         onOpenNative={() => {

@@ -2,7 +2,6 @@ import type { ComponentProps, ReactNode } from "react";
 import { useCallback, useRef, useState } from "react";
 import {
   Platform,
-  Pressable,
   ScrollView,
   View,
   type LayoutChangeEvent,
@@ -13,17 +12,17 @@ import {
   type ViewStyle,
 } from "react-native";
 
-import Animated, { FadeIn, useReducedMotion } from "react-native-reanimated";
-
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT, MotionSwap } from "./ui/Motion";
 import { cn } from "../lib/cn";
 import { AppText as Text } from "./ui/AppText";
 import { SymbolView } from "./ui/AppSymbol";
+import { PressScale } from "./ui/PressScale";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const COMPOSER_TOOLBAR_GAP = 8;
 const COMPOSER_TOOLBAR_FADE_WIDTH = 18;
 const COMPOSER_TOOLBAR_SCROLL_EPSILON = 4;
-const INLINE_CONTROL_LABEL_ENTERING = FadeIn.duration(160);
 export function ComposerInlineControl(props: {
   readonly size?: "regular" | "large";
   readonly accessibilityHint?: string;
@@ -48,7 +47,7 @@ export function ComposerInlineControl(props: {
   readonly showChevron?: boolean;
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const reducedMotion = useReducedMotion();
+  const [pressed, setPressed] = useState(false);
   // Keep the picker anchored to its parent while the editor changes height.
   const animatesLabel = props.iconOnly !== undefined;
   const iconSize = props.size === "large" ? 20 : smallIconSize;
@@ -59,16 +58,22 @@ export function ComposerInlineControl(props: {
         overflow: animatesLabel ? "hidden" : undefined,
       }}
     >
-      <Pressable
+      <PressScale
         accessibilityLabel={props.accessibilityLabel ?? props.label}
         accessibilityHint={props.accessibilityHint}
         accessibilityRole={props.static ? undefined : "button"}
         accessibilityState={
           props.static ? undefined : { disabled: props.disabled, selected: props.selected }
         }
-        className="h-[44px] flex-row items-center gap-2 rounded-xl px-2 active:bg-subtle"
+        className="min-h-12 justify-center"
+        contentClassName={cn(
+          "min-h-10 flex-row items-center gap-2 rounded-xl px-2",
+          (pressed || props.selected) && "bg-subtle",
+        )}
         disabled={props.disabled || props.static}
         onPress={props.onPress}
+        onPressIn={() => setPressed(true)}
+        onPressOut={() => setPressed(false)}
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (
@@ -93,27 +98,30 @@ export function ComposerInlineControl(props: {
             type="monochrome"
           />
         ) : null}
-        {props.iconOnly ? null : (
-          <Animated.View
-            className="shrink"
-            entering={animatesLabel && !reducedMotion ? INLINE_CONTROL_LABEL_ENTERING : undefined}
-          >
-            <Text
-              className={cn(
-                props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                props.tone === "warning"
-                  ? "text-warning-foreground"
-                  : props.emphasized || props.selected
-                    ? "text-foreground"
-                    : "text-foreground-muted",
-              )}
-              numberOfLines={1}
-              ellipsizeMode={props.labelEllipsizeMode}
+        <LayoutAnimationConfig skipEntering>
+          {props.iconOnly ? null : (
+            <Animated.View
+              className="shrink"
+              entering={animatesLabel ? FADE_IN : undefined}
+              exiting={animatesLabel ? FADE_OUT : undefined}
             >
-              {props.label}
-            </Text>
-          </Animated.View>
-        )}
+              <Text
+                className={cn(
+                  props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
+                  props.tone === "warning"
+                    ? "text-warning-foreground"
+                    : props.emphasized || props.selected
+                      ? "text-foreground"
+                      : "text-foreground-muted",
+                )}
+                numberOfLines={1}
+                ellipsizeMode={props.labelEllipsizeMode}
+              >
+                {props.label}
+              </Text>
+            </Animated.View>
+          )}
+        </LayoutAnimationConfig>
         {!props.iconOnly && props.suffix ? (
           <View
             className={cn("min-w-0", props.suffixWidth === undefined ? "shrink" : "shrink-0")}
@@ -132,7 +140,7 @@ export function ComposerInlineControl(props: {
             type="monochrome"
           />
         )}
-      </Pressable>
+      </PressScale>
     </Animated.View>
   );
 }
@@ -296,15 +304,16 @@ export function ComposerActionButton(props: {
   readonly onTouchStart?: PressableProps["onTouchStart"];
 }) {
   const { scale, smallIconSize } = useAndroidControlSizing();
-  const circleSize = Math.round((props.size === "large" ? 44 : 30) * scale);
+  const circleSize = Math.round((props.size === "large" ? 44 : 37) * scale);
   const fadeIcon = props.disabled === true && props.variant !== "danger";
   return (
-    <Pressable
+    <PressScale
       accessibilityLabel={props.accessibilityLabel}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center active:opacity-70"
-      style={props.size === "large" ? { width: 62 } : undefined}
+      className="size-12 shrink-0 items-center justify-center"
+      // The same 4dp on every side, so the circle sits concentric in the end of the pill.
+      style={{ width: props.size === "large" ? 62 : circleSize + 8 }}
       disabled={props.disabled}
       onPress={props.onPress}
       onLongPress={props.onLongPress}
@@ -314,11 +323,7 @@ export function ComposerActionButton(props: {
         style={{ width: circleSize, height: circleSize }}
         className={cn(
           "items-center justify-center rounded-full",
-          props.variant === "danger"
-            ? "bg-danger"
-            : props.disabled
-              ? "bg-foreground/12"
-              : "bg-primary",
+          props.variant === "danger" ? "bg-danger" : props.disabled ? "bg-subtle" : "bg-primary",
         )}
       >
         {/* Fade the icon as one layer: a translucent tint, or opacity on a Tabler icon (which
@@ -327,22 +332,26 @@ export function ComposerActionButton(props: {
           className={fadeIcon ? "opacity-38" : undefined}
           needsOffscreenAlphaCompositing={fadeIcon}
         >
-          <SymbolView
-            name={props.icon}
-            size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
-            weight="semibold"
-            tintColorClassName={
-              props.variant === "danger"
-                ? "accent-danger-foreground"
-                : props.disabled
-                  ? "accent-foreground"
-                  : "accent-primary-foreground"
-            }
-            type="monochrome"
-          />
+          <MotionSwap value={props.icon} icon className="items-center justify-center">
+            {(icon) => (
+              <SymbolView
+                name={icon}
+                size={props.size === "large" ? Math.round(20 * scale) : smallIconSize}
+                weight="semibold"
+                tintColorClassName={
+                  props.variant === "danger"
+                    ? "accent-danger-foreground"
+                    : props.disabled
+                      ? "accent-foreground"
+                      : "accent-primary-foreground"
+                }
+                type="monochrome"
+              />
+            )}
+          </MotionSwap>
         </View>
       </View>
-    </Pressable>
+    </PressScale>
   );
 }
 
@@ -364,6 +373,7 @@ export function ComposerToolbarButton(props: {
 }) {
   const variant = props.variant ?? "default";
   const isCircle = !props.label && props.showChevron === false;
+  const [pressed, setPressed] = useState(false);
   const iconTintClassName =
     variant === "primary"
       ? props.disabled
@@ -374,44 +384,38 @@ export function ComposerToolbarButton(props: {
         : "accent-icon";
 
   return (
-    <Pressable
+    <PressScale
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
-      accessibilityState={props.active === undefined ? undefined : { selected: props.active }}
+      accessibilityState={{ selected: props.active, disabled: props.disabled }}
       disabled={props.disabled}
       onPress={props.onPress}
-      className={cn(
-        "h-[44px] max-w-[172px] flex-row items-center justify-center rounded-full border active:opacity-70 android:h-[48px]",
-        variant === "primary" && "shadow-lg shadow-adaptive-black-a10-a25 disabled:shadow-none",
-        isCircle ? "w-[44px] android:w-[48px]" : "gap-2 px-3.5 android:min-w-[48px]",
+      onPressIn={() => setPressed(true)}
+      onPressOut={() => setPressed(false)}
+      className="min-h-12 max-w-[172px]"
+      contentClassName={cn(
+        "min-h-10 flex-row items-center justify-center rounded-full",
+        isCircle ? "w-10" : "gap-2 px-3.5",
         variant === "primary"
           ? props.disabled
             ? "bg-subtle-strong"
             : "bg-primary"
           : variant === "danger"
             ? "bg-danger"
-            : props.active
-              ? "bg-primary"
-              : "bg-subtle",
-        variant === "default"
-          ? props.active
-            ? "border-primary"
-            : "border-border-subtle"
-          : variant === "danger"
-            ? "border-danger-border"
-            : props.disabled
-              ? "border-border-subtle"
-              : "border-primary-foreground/20",
+            : props.active || pressed
+              ? "bg-subtle"
+              : "bg-transparent",
+        variant === "primary" && "shadow-md shadow-adaptive-black-a10-a20",
         props.className,
       )}
-      style={({ pressed }) => [
+      style={() => [
         {
           maxWidth: props.maxWidth,
           minWidth:
             Platform.OS === "android" && props.minWidth !== undefined
               ? Math.max(48, props.minWidth)
               : props.minWidth,
-          opacity: props.disabled ? 0.55 : pressed ? 0.72 : 1,
+          opacity: props.disabled ? 0.55 : 1,
         },
         props.style,
       ]}
@@ -429,13 +433,13 @@ export function ComposerToolbarButton(props: {
       {props.label ? (
         <Text
           className={cn(
-            "shrink text-center text-sm font-t3-bold",
+            "shrink text-center text-sm font-t3-medium",
             variant === "primary"
               ? props.disabled
                 ? "text-foreground-muted"
                 : "text-primary-foreground"
-              : props.active
-                ? "text-primary-foreground"
+              : variant === "danger"
+                ? "text-danger-foreground"
                 : "text-foreground",
           )}
           ellipsizeMode="tail"
@@ -453,6 +457,6 @@ export function ComposerToolbarButton(props: {
           type="monochrome"
         />
       )}
-    </Pressable>
+    </PressScale>
   );
 }

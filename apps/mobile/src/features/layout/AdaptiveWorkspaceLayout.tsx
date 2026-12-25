@@ -10,6 +10,7 @@ import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area
 import {
   AdaptiveWorkspaceContext,
   WorkspacePaneStateContext,
+  WorkspaceWindowInsetsContext,
   useAdaptiveWorkspaceLayout,
   useWorkspacePaneState,
   type AdaptiveWorkspaceActions,
@@ -40,11 +41,11 @@ import {
   Keyboard,
   Platform,
   Pressable,
+  StyleSheet,
   useWindowDimensions,
   View,
 } from "react-native";
 import Animated, {
-  runOnJS,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
@@ -105,8 +106,10 @@ import {
   newTaskListEnvironmentId,
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
+import { HOLD_OUT } from "../../components/ui/Motion";
 import { PaneContext } from "../../components/ui/Pane";
-import { WORKSPACE_PANE_TIMING } from "./workspace-pane-animation";
+import { scheduleOnRN } from "react-native-worklets";
+import { useWorkspacePaneTiming } from "./workspace-pane-animation";
 import { WorkspaceInspectorPane } from "./workspace-inspector-pane";
 import { WorkspaceInspectorSheet } from "./workspace-inspector-sheet";
 import type { InspectorContent } from "./inspector-panes";
@@ -807,6 +810,7 @@ function AdaptiveWorkspaceLayoutContent(
     });
   }
 
+  const paneTiming = useWorkspacePaneTiming();
   const renderedSidebarWidth = useSharedValue(
     panes.primarySidebarVisible ? (layout.listPaneWidth ?? 0) + (layout.listPaneGap ?? 0) : 0,
   );
@@ -817,7 +821,7 @@ function AdaptiveWorkspaceLayoutContent(
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated rail and sidebar width shared values toward the layout's targets
   useEffect(() => {
     if (nativeWorkspace) return;
-    renderedRailWidth.set(withTiming(navigationRailWidth, WORKSPACE_PANE_TIMING));
+    renderedRailWidth.set(withTiming(navigationRailWidth, paneTiming));
     // A workspace page hides the sidebar through React instead, in the same commit that mounts
     // the page. Animating it here would hide it a few frames before the page appears.
     if (workspacePage) {
@@ -831,15 +835,16 @@ function AdaptiveWorkspaceLayoutContent(
       : 0;
     // The content beside it already took its final width when the page closed.
     renderedSidebarWidth.set(
-      withTiming(targetWidth, snap ? { duration: 0 } : WORKSPACE_PANE_TIMING, (finished) => {
+      withTiming(targetWidth, snap ? { duration: 0 } : paneTiming, (finished) => {
         // Only a hinge resize widens the list's span; a toggle has nothing to settle.
         if (finished && Platform.OS === "android" && listPaneFloor !== listPaneCeiling) {
-          runOnJS(settleListPane)(listPaneRevision);
+          scheduleOnRN(settleListPane, listPaneRevision);
         }
       }),
     );
   }, [
     nativeWorkspace,
+    paneTiming,
     navigationRailWidth,
     layout.listPaneWidth,
     layout.listPaneGap,
@@ -861,8 +866,8 @@ function AdaptiveWorkspaceLayoutContent(
   const scrimOpacity = useSharedValue(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- animates the Reanimated scrim with the floating sidebar
   useEffect(() => {
-    scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, WORKSPACE_PANE_TIMING));
-  }, [floatingSidebarOpen, scrimOpacity]);
+    scrimOpacity.set(withTiming(floatingSidebarOpen ? 0.32 : 0, paneTiming));
+  }, [floatingSidebarOpen, scrimOpacity, paneTiming]);
   const scrimAnimatedStyle = useAnimatedStyle(() => ({ opacity: scrimOpacity.value }));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Back closes a floating sidebar before it leaves the page
   useEffect(() => {
@@ -1118,36 +1123,53 @@ function AdaptiveWorkspaceLayoutContent(
               value={Platform.OS === "android" && layout.usesSplitView ? contentTargetWidth : null}
             >
               {/* Compact Settings keeps the bottom navigation under all of its pages. */}
-              <SafeAreaInsetsContext
-                value={
-                  compactAndroidSettings && !floatingTabsEnabled
-                    ? { ...safeAreaInsets, bottom: 0 }
-                    : safeAreaInsets
-                }
-              >
-                <AndroidHomeFabLayout
-                  disabled={!(compactAndroidSettings || (layout.usesSplitView && workspacePage))}
-                  sidebar={layout.usesSplitView}
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  reserveSafeAreaBottom={
-                    compactAndroidSettings || (layout.usesSplitView && workspacePage)
+              <WorkspaceWindowInsetsContext value={floatingTabsEnabled ? safeAreaInsets : null}>
+                <SafeAreaInsetsContext
+                  value={
+                    compactAndroidSettings && !floatingTabsEnabled
+                      ? { ...safeAreaInsets, bottom: 0 }
+                      : safeAreaInsets
                   }
-                  onStartNewTask={handleStartNewTask}
                 >
-                  <View className="flex-1">
-                    <PaneContext value="content">
-                      <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
-                    </PaneContext>
-                  </View>
-                </AndroidHomeFabLayout>
-              </SafeAreaInsetsContext>
+                  <AndroidHomeFabLayout
+                    disabled={
+                      !floatingTabsEnabled ||
+                      !(compactAndroidSettings || (layout.usesSplitView && workspacePage))
+                    }
+                    sidebar={layout.usesSplitView}
+                    paneWidth={
+                      layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined
+                    }
+                    holdsOnLeave={compactAndroidSettings}
+                    reserveSafeAreaBottom={
+                      compactAndroidSettings || (layout.usesSplitView && workspacePage)
+                    }
+                    onStartNewTask={handleStartNewTask}
+                  >
+                    <View className="flex-1">
+                      <PaneContext value="content">
+                        <SettingsWorkspaceLayout>{children}</SettingsWorkspaceLayout>
+                      </PaneContext>
+                    </View>
+                  </AndroidHomeFabLayout>
+                </SafeAreaInsetsContext>
+              </WorkspaceWindowInsetsContext>
               {floatingTabsEnabled &&
               (compactAndroidSettings || (layout.usesSplitView && workspacePage)) ? (
-                <FloatingWorkspaceTabs
-                  paneWidth={layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined}
-                  fillWidth={compactAndroidSettings}
-                  onNewThread={handleStartNewTask}
-                />
+                <Animated.View
+                  pointerEvents="box-none"
+                  style={StyleSheet.absoluteFill}
+                  exiting={compactAndroidSettings ? HOLD_OUT : undefined}
+                >
+                  <FloatingWorkspaceTabs
+                    paneWidth={
+                      layout.usesSplitView ? (layout.listPaneWidth ?? undefined) : undefined
+                    }
+                    fillWidth={compactAndroidSettings}
+                    replacesTabBar={compactAndroidSettings}
+                    onNewThread={handleStartNewTask}
+                  />
+                </Animated.View>
               ) : compactAndroidSettings ? (
                 <AndroidWorkspaceNavigation onNewThread={handleStartNewTask} />
               ) : null}

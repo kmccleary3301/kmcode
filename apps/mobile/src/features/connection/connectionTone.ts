@@ -20,8 +20,8 @@ export function connectionTone(
     case "connected":
       return {
         label: resolve(msg({ context: "connection status" })`Connected`),
-        pillClassName: "bg-adaptive-emerald-500-a12-a16",
-        textClassName: "text-adaptive-emerald-700-300",
+        pillClassName: "bg-diff-added-surface",
+        textClassName: "text-success",
       };
     case "reconnecting":
       return {

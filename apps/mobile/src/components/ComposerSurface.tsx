@@ -25,6 +25,9 @@ import {
 import type { ScaledTextRole } from "../features/settings/appearance/useScaledTextRole";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
+import { MOBILE_MOTION } from "../lib/designTokens";
+import { MOBILE_EASING } from "../lib/easing";
+import { useMobileMotion } from "./ui/Motion";
 import { GlassSurface } from "./ui/GlassSurface";
 
 const COLLAPSED_EDITOR_DEFAULT_INSET = 6;
@@ -42,6 +45,7 @@ function collapsedEditorInset(text: ScaledTextRole): number {
 }
 
 const EXPANDED_EDITOR_INSET = 14;
+const EDITOR_LINES = 4;
 // Room under the expanded editor for the toolbar row.
 const EXPANDED_EDITOR_BOTTOM = 52;
 
@@ -49,8 +53,11 @@ const EXPANDED_EDITOR_BOTTOM = 52;
 export function useCompactComposerEditor(
   text: ScaledTextRole,
   hasContent: boolean,
-  animate: boolean,
+  animateLayout: boolean,
 ) {
+  const { reduced } = useMobileMotion();
+  // On Android a sent draft flies out as its bubble, and the row it left closes at once behind it.
+  const animate = animateLayout && !reduced && (hasContent || Platform.OS !== "android");
   const [contentSize, setContentSize] = useState({ width: 0, height: 0 });
   const [compactWidth, setCompactWidth] = useState(0);
   const contentHeight = contentSize.height;
@@ -62,7 +69,7 @@ export function useCompactComposerEditor(
   const minimum = Math.max(INLINE_EDITOR_HEIGHT, Math.ceil(text.lineHeight) + 2 * inset);
   const height = Math.max(
     minimum,
-    Math.min(text.lineHeight * 4 + 2 * inset, contentHeight + 2 * inset),
+    Math.min(text.lineHeight * EDITOR_LINES + 2 * inset, contentHeight + 2 * inset),
   );
   // A line that fits the expanded editor may still overflow its compact slot.
   // Compare its measured width too so widening cannot trigger a collapse loop.
@@ -73,7 +80,23 @@ export function useCompactComposerEditor(
   const compactRowHeight = Math.max(44, minimum);
   const compactBottom = (compactRowHeight - minimum) / 2;
   const isRTL = I18nManager.isRTL;
-  const expandedRowHeight = height + EXPANDED_EDITOR_BOTTOM;
+  const textHeight = useSharedValue(height);
+  useAnimatedReaction(
+    () => height,
+    (next, previous) => {
+      if (previous === null || next === previous) return;
+      textHeight.set(
+        animate
+          ? withTiming(next, {
+              duration: MOBILE_MOTION.adjust,
+              easing: MOBILE_EASING.enter,
+              reduceMotion: ReduceMotion.System,
+            })
+          : next,
+      );
+    },
+    [height, animate],
+  );
   const target = isExpanded ? 1 : 0;
   const expansion = useSharedValue(target);
   const expansionTarget = useSharedValue(target);
@@ -88,6 +111,7 @@ export function useCompactComposerEditor(
         animate
           ? withTiming(next, {
               duration: COMPOSER_TRANSITION_DURATION_MS,
+              easing: MOBILE_EASING.enter,
               reduceMotion: ReduceMotion.System,
             })
           : next,
@@ -119,7 +143,9 @@ export function useCompactComposerEditor(
     };
   });
   const rowHeight = useDerivedValue(
-    () => compactRowHeight + (expandedRowHeight - compactRowHeight) * expansion.value,
+    () =>
+      compactRowHeight +
+      (textHeight.value + EXPANDED_EDITOR_BOTTOM - compactRowHeight) * expansion.value,
   );
   const containerStyle = useAnimatedStyle(() => ({ height: rowHeight.value }));
   return {
@@ -149,8 +175,9 @@ export function useCompactComposerEditor(
     },
     editorProps: {
       singleLineCentered: !isExpanded,
-      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * 4,
+      scrollEnabled: Platform.OS === "android" || contentHeight >= text.lineHeight * EDITOR_LINES,
       contentInsetVertical: inset,
+      growingLines: EDITOR_LINES,
       onContentSizeChange: (size: { width: number; height: number }) => {
         setContentSize(size);
       },
@@ -159,12 +186,13 @@ export function useCompactComposerEditor(
   };
 }
 
-export const COMPOSER_TRANSITION_DURATION_MS = 220;
+export const COMPOSER_TRANSITION_DURATION_MS = MOBILE_MOTION.enter;
 // Side panes animate dock width; nested horizontal transitions would make the surface trail the toolbar.
 const composerHeightTransition: LayoutAnimationFunction = (values) => {
   "worklet";
   const timing = {
     duration: COMPOSER_TRANSITION_DURATION_MS,
+    easing: MOBILE_EASING.enter,
     reduceMotion: ReduceMotion.System,
   };
   return {
@@ -196,13 +224,16 @@ export function ComposerSurface(props: {
   readonly tone?: "warning";
 }) {
   const colors = useUniwindTheme();
+  const shadow = colors["--color-raised-shadow"];
   const targetBorderRadius =
     typeof props.style.borderRadius === "number" ? props.style.borderRadius : 0;
-  const shouldAnimate = props.animateLayout !== false && Platform.OS !== "android";
+  const { reduced } = useMobileMotion();
+  const shouldAnimate = !reduced && props.animateLayout !== false && Platform.OS !== "android";
   const animatedBorderRadius = useDerivedValue(() =>
     shouldAnimate
       ? withTiming(targetBorderRadius, {
           duration: COMPOSER_TRANSITION_DURATION_MS,
+          easing: MOBILE_EASING.enter,
           reduceMotion: ReduceMotion.System,
         })
       : targetBorderRadius,
@@ -217,21 +248,19 @@ export function ComposerSurface(props: {
   // Animate every native frame or glass and content jump to final height inside the clip.
   return (
     <Animated.View
-      className={
-        Platform.OS === "android" ? undefined : "shadow-[0_6px_28px] shadow-adaptive-black-a15-a35"
-      }
       layout={layoutTransition}
       style={[
         animatedShapeStyle,
         {
           overflow: "hidden",
+          boxShadow: `0 2px 6px ${shadow}, 0 10px 28px ${shadow}`,
         },
       ]}
     >
       <AnimatedGlassSurface
         chrome="none"
-        fallbackColor={colors["--color-composer-surface"]}
-        fallbackClassName="border border-composer-border"
+        fallbackColor={colors["--color-raised"]}
+        fallbackClassName="border border-raised-border bg-raised"
         glassEffectStyle="regular"
         pointerEvents="none"
         tintColor="transparent"
@@ -242,7 +271,7 @@ export function ComposerSurface(props: {
       </AnimatedGlassSurface>
       <Animated.View
         collapsable={false}
-        className={props.tone === "warning" ? "bg-warning" : undefined}
+        className={props.tone === "warning" ? "bg-warning" : "bg-raised"}
         layout={layoutTransition}
         style={[props.style, animatedShapeStyle]}
       >

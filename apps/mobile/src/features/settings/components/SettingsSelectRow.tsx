@@ -2,6 +2,7 @@ import type { MenuAction } from "@react-native-menu/menu";
 import { useGT } from "gt-react-native";
 import type { ReactNode } from "react";
 import { Pressable, View } from "react-native";
+import { RowSeparator } from "../../../components/ui/ListRowLayout";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
@@ -31,13 +32,8 @@ export function SettingsSelectRow(props: {
   );
   if (props.actions.length === 0) {
     return (
-      <View
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3"
-        }
-      >
+      <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+        {props.borderTop ? <RowSeparator /> : null}
         <Text textRole="body" className="text-foreground">
           {props.label}
         </Text>
@@ -53,12 +49,9 @@ export function SettingsSelectRow(props: {
       <Pressable
         accessibilityRole="button"
         accessibilityLabel={gt`${{ label: props.label }}, ${{ value: props.value }}`}
-        className={
-          props.borderTop
-            ? "min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-3 active:opacity-70"
-            : "min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
-        }
+        className="min-h-14 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
       >
+        {props.borderTop ? <RowSeparator /> : null}
         <Text textRole="body" className="text-foreground">
           {props.label}
         </Text>

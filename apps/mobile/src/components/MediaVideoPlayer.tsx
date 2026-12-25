@@ -198,7 +198,7 @@ function VideoActionBar(props: {
           onPress={saveToLibrary.run}
           className="mr-1 min-h-[44px] justify-center active:opacity-70 android:min-h-[48px]"
         >
-          <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-secondary px-3 py-1.5">
+          <View className="flex-row items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5">
             {media.saving ? (
               <AppActivityIndicator size="small" colorClassName="accent-secondary-foreground" />
             ) : (
@@ -238,7 +238,7 @@ function VideoActionBar(props: {
           onPress={shareAction.run}
           className="mr-1 min-h-[44px] justify-center active:opacity-70 android:min-h-[48px]"
         >
-          <View className="flex-row items-center gap-1.5 rounded-full border border-border-subtle bg-secondary px-3 py-1.5">
+          <View className="flex-row items-center gap-1.5 rounded-full bg-secondary px-3 py-1.5">
             {media.sharing ? (
               <AppActivityIndicator size="small" colorClassName="accent-secondary-foreground" />
             ) : (

@@ -1,11 +1,28 @@
 import { MOBILE_SHAPE } from "../../lib/designTokens";
 import { Children, Fragment, isValidElement, useEffect, type ReactNode } from "react";
-import { AccessibilityInfo, Platform, StyleSheet, View } from "react-native";
+import { AccessibilityInfo, Platform, View } from "react-native";
 
 import { AppText as Text } from "./AppText";
+import { RaisedSurface } from "./RaisedSurface";
+import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 export const LIST_SECTION_RADIUS =
   Platform.OS === "android" ? MOBILE_SHAPE.group.android : MOBILE_SHAPE.group.ios;
+
+interface SectionRow {
+  readonly key: string;
+  readonly row: ReactNode;
+}
+
+/** Rows grouped in a fragment are still rows of their own. */
+function sectionRows(children: ReactNode, scope = ""): SectionRow[] {
+  return Children.toArray(children).flatMap((row, index) => {
+    const key = `${scope}${isValidElement(row) ? row.key : index}`;
+    return isValidElement<{ readonly children?: ReactNode }>(row) && row.type === Fragment
+      ? sectionRows(row.props.children, `${key}/`)
+      : [{ key, row }];
+  });
+}
 
 export function ListSection(props: {
   readonly title?: string;
@@ -19,6 +36,8 @@ export function ListSection(props: {
   /** Draws a hairline between rows, for forms. */
   readonly separated?: boolean;
 }) {
+  const { radius } = useMobilePresentation();
+  const rows = sectionRows(props.children);
   return (
     <View className="gap-2">
       {props.title ? (
@@ -38,24 +57,18 @@ export function ListSection(props: {
           {props.trailing}
         </View>
       ) : null}
-      <View
-        className="overflow-hidden border-continuous bg-grouped-card"
-        style={{ borderRadius: LIST_SECTION_RADIUS }}
-      >
-        {props.separated
-          ? Children.toArray(props.children).map((row, index) => (
-              <Fragment key={isValidElement(row) ? row.key : index}>
-                {index > 0 ? (
-                  <View
-                    className="ml-4 bg-border-subtle"
-                    style={{ height: StyleSheet.hairlineWidth }}
-                  />
-                ) : null}
-                {row}
-              </Fragment>
-            ))
-          : props.children}
-      </View>
+      {rows.length === 0 ? null : (
+        <RaisedSurface className="overflow-hidden" style={{ borderRadius: radius }}>
+          {props.separated
+            ? rows.map(({ key, row }, index) => (
+                <Fragment key={key}>
+                  {index > 0 ? <View className="ml-4 bg-border-subtle h-hairline" /> : null}
+                  {row}
+                </Fragment>
+              ))
+            : props.children}
+        </RaisedSurface>
+      )}
       {props.problem ? <SectionProblem message={props.problem} /> : null}
       {props.footer ? (
         <Text textRole="footnote" className="px-4 text-foreground-muted">

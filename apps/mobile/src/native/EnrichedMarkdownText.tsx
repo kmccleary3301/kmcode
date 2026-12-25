@@ -3,6 +3,7 @@ import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
+import { useReducedMotion } from "react-native-reanimated";
 import {
   EnrichedMarkdownText,
   type AccessibilityLabels,
@@ -35,6 +36,7 @@ import {
   enrichedModelReference,
   enrichedLinkVariantPattern,
 } from "../lib/enrichedLinkPresentation";
+import { codeLineHeight } from "../lib/typography";
 
 function enrichedStyle(
   style: SelectableMarkdownTextProps["textStyle"],
@@ -44,10 +46,11 @@ function enrichedStyle(
   const monospace = style.monoFontFamily;
   // The system family bolds only by weight, and Android bolds fallback glyphs only at a bold weight (app.config.ts).
   const boldFontWeight = "bold";
+  const paragraphSpacing = style.paragraphSpacing ?? Math.round(style.lineHeight / 2);
   // Keep the radius modest: iOS clips square table-cell borders without stroking the corner arcs.
   const block = {
     marginTop: 4,
-    marginBottom: 12,
+    marginBottom: paragraphSpacing + 4,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: style.dividerColor,
@@ -58,7 +61,7 @@ function enrichedStyle(
     fontSize: style.fontSize,
     lineHeight: style.lineHeight,
     marginTop: 0,
-    marginBottom: 8,
+    marginBottom: paragraphSpacing,
   };
   const heading = (level: number) => {
     const fontSize = style.headingFontSizes?.[level - 1] ?? style.fontSize * (1.6 - level * 0.1);
@@ -69,7 +72,9 @@ function enrichedStyle(
       fontWeight: boldFontWeight,
       fontSize,
       lineHeight: fontSize * 1.35,
-      marginTop: 8,
+      // A heading belongs to the text under it, so most of its space goes above.
+      marginTop: paragraphSpacing + (level < 3 ? 4 : 0),
+      marginBottom: Math.round(paragraphSpacing / 2),
     };
   };
   return {
@@ -80,7 +85,7 @@ function enrichedStyle(
       backgroundColor: "transparent",
       padding: 8,
       marginTop: 4,
-      marginBottom: 12,
+      marginBottom: paragraphSpacing + 4,
     },
     inlineMath: { color: style.color },
     h1: heading(1),
@@ -109,6 +114,7 @@ function enrichedStyle(
       fontFamily: monospace,
       fontSize: style.fontSize * 0.9,
       ...block,
+      lineHeight: codeLineHeight(style.fontSize),
       padding: 12,
       syntaxColors: dark
         ? {
@@ -150,8 +156,14 @@ function enrichedStyle(
       markerColor: style.mutedColor,
       // The bullet is centred on the gap's edge and scales with the system text size; the gap must too.
       gapWidth: 12 * fontScale,
+      itemSpacing: Math.round(paragraphSpacing / 2),
     },
-    thematicBreak: { color: style.dividerColor, height: 1, marginTop: 8, marginBottom: 8 },
+    thematicBreak: {
+      color: style.dividerColor,
+      height: 1,
+      marginTop: Math.round(paragraphSpacing / 2),
+      marginBottom: Math.round(paragraphSpacing * 1.5),
+    },
     table: {
       ...body,
       ...block,
@@ -160,8 +172,8 @@ function enrichedStyle(
       headerBackgroundColor: style.codeBlockBackgroundColor,
       rowEvenBackgroundColor: "transparent",
       rowOddBackgroundColor: "transparent",
-      cellPaddingHorizontal: 10,
-      cellPaddingVertical: 7,
+      cellPaddingHorizontal: 12,
+      cellPaddingVertical: 9,
     },
     taskList: {
       checkedColor: style.linkColor,
@@ -228,7 +240,8 @@ function codeBlockElement(
 export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const { renderImage, resolveImageSource, fileEmbedLabel } = props;
   const gt = useGT();
-  const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
+  const { themeAppearance, mathRenderingEnabled, transcriptStyle } = useAppearancePreferences();
+  const reducedMotion = useReducedMotion();
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -436,6 +449,11 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
       >
         <EnrichedMarkdownText
           markdown={markdown}
+          streaming={props.streaming ?? false}
+          streamingConfig={{
+            smooth: !reducedMotion,
+            animation: reducedMotion || transcriptStyle === "terminal" ? "none" : "fade",
+          }}
           markdownStyle={markdownStyle}
           writingDirection={props.writingDirection}
           onLinksChange={onLinksChange}
@@ -447,6 +465,9 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
               : undefined
           }
           linkRecognition={linkRecognition}
+          // Android's default re-balances a whole paragraph on every new word, so lines the reader
+          // has already passed move while the reply streams.
+          textBreakStrategy="simple"
           containerStyle={{ flexShrink: 1, minWidth: 0 }}
           flavor="github"
           selectable

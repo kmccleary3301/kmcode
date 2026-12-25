@@ -1,10 +1,11 @@
 import { type ComponentProps, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Platform, View } from "react-native";
 import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { AppText as Text } from "./AppText";
 import { IconButton } from "./IconButton";
 import { Button } from "./Button";
+import { PressScale } from "./PressScale";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export function ControlPill(props: {
@@ -16,6 +17,7 @@ export function ControlPill(props: {
   readonly variant?: "circle" | "pill" | "primary" | "danger";
   readonly disabled?: boolean;
   readonly className?: string;
+  readonly hitSlop?: number;
 }) {
   const variant = props.variant ?? "circle";
   const { smallIconSize } = useAndroidControlSizing();
@@ -47,7 +49,7 @@ export function ControlPill(props: {
     props.className,
   );
   const labelClassName = cn(
-    "text-center text-xs font-t3-bold",
+    "text-center text-xs font-t3-medium",
     variant === "primary"
       ? props.disabled
         ? "text-foreground-muted"
@@ -97,12 +99,13 @@ export function ControlPill(props: {
   }
 
   return (
-    <Pressable
+    <PressScale
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
       onPress={props.onPress}
       disabled={props.disabled}
-      className={containerClassName}
+      hitSlop={props.hitSlop}
+      contentClassName={containerClassName}
     >
       {props.iconNode ? (
         <View className="h-4 w-4 items-center justify-center">{props.iconNode}</View>
@@ -115,6 +118,6 @@ export function ControlPill(props: {
         />
       ) : null}
       {props.label ? <Text className={labelClassName}>{props.label}</Text> : null}
-    </Pressable>
+    </PressScale>
   );
 }

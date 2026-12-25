@@ -39,6 +39,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -130,6 +131,7 @@ function PendingSecretRequestForm(props: {
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [sendingReply, setSendingReply] = useState<SecretRequestReply["type"] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
   const inFlight = useRef(false);
@@ -161,6 +163,7 @@ function PendingSecretRequestForm(props: {
     if (input === null || inFlight.current) return;
     inFlight.current = true;
     setSubmitting(true);
+    setSendingReply(reply.type);
     setError(null);
     // iOS offers to save a masked field that leaves the screen with text in it as a login
     // password, so the card is emptied before it closes; a failed answer puts the values back.
@@ -169,6 +172,7 @@ function PendingSecretRequestForm(props: {
     const result = await answer({ environmentId: props.environmentId, input }).finally(() => {
       inFlight.current = false;
       setSubmitting(false);
+      setSendingReply(null);
     });
     if (result._tag === "Success") {
       setReference("");
@@ -195,13 +199,11 @@ function PendingSecretRequestForm(props: {
   const link = secretRequestLink(item);
 
   return (
-    <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
+    <RaisedSurface floating className="mb-3 gap-3 p-5">
       <View className="gap-1">
-        <Text className="font-t3-bold text-base text-foreground" numberOfLines={1}>
-          {item.label}
-        </Text>
+        <Text className="font-t3-medium text-lg text-foreground">{item.label}</Text>
         {item.reason.trim() ? (
-          <Text className="font-sans text-sm leading-5 text-foreground-muted" selectable>
+          <Text className="font-sans text-sm text-foreground-muted" selectable>
             {item.reason}
           </Text>
         ) : null}
@@ -316,13 +318,15 @@ function PendingSecretRequestForm(props: {
         label={gt`Save securely`}
         tone="primary"
         fullWidth
+        loading={sendingReply !== null && sendingReply !== "decline"}
         disabled={submitting || !canSave}
         onPress={() => save(values)}
       />
       <View className="flex-row items-center justify-between gap-2">
         <Pressable
           accessibilityRole="button"
-          className="min-h-11 flex-1 flex-row items-center gap-1.5"
+          className="min-h-12 flex-1 flex-row items-center gap-1.5"
+          hitSlop={4}
           onPress={() => Dialog.alert(item.label, secretRequestPrivacyNote(item, m))}
         >
           <SymbolView
@@ -337,11 +341,12 @@ function PendingSecretRequestForm(props: {
         </Pressable>
         <Button
           label={gt({ context: "verb, refuses the secret request" })`Decline`}
-          tone="text"
+          tone="quiet"
+          loading={sendingReply === "decline"}
           disabled={submitting}
           onPress={() => void send({ type: "decline" })}
         />
       </View>
-    </View>
+    </RaisedSurface>
   );
 }

@@ -138,31 +138,35 @@ export function ThreadHeader(props: {
       onPress: filesVisible ? toggleAuxiliaryPane : props.onOpenFilesInspector,
     });
   }
-  if (props.cwd && serverConfig?.availableEditors.includes("devin")) {
-    actions.push({
-      accessibilityLabel: gt`Open in ${{ editor: "Devin" }}`,
-      icon: "desktopcomputer",
-      subtitle: serverConfig.environment.label,
-      overflowOnly: true,
-      disabled: !canOperate,
-      onPress: async () => {
-        if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
-          return;
-        const result = await openInEditor({
-          environmentId,
-          input: { cwd: props.cwd, editor: "devin" },
-        });
-        if (AsyncResult.isFailure(result)) {
-          Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+  const editorMenuItem: AppBarMenuItem | null =
+    props.cwd && serverConfig?.availableEditors.includes("devin")
+      ? {
+          id: "open-in-devin",
+          title: gt`Open in ${{ editor: "Devin" }}`,
+          icon: "desktopcomputer",
+          subtitle: serverConfig.environment.label,
+          disabled: !canOperate,
+          onPress: async () => {
+            if (!props.cwd || !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope))
+              return;
+            const result = await openInEditor({
+              environmentId,
+              input: { cwd: props.cwd, editor: "devin" },
+            });
+            if (AsyncResult.isFailure(result)) {
+              Dialog.alert(gt`Open in ${{ editor: "Devin" }}`, String(Cause.squash(result.cause)));
+            }
+          },
         }
-      },
-    });
-  }
-  const threadMenu =
-    gitMenu && props.activityMenu
-      ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
-      : (gitMenu ?? props.activityMenu);
-  const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+      : null;
+  const menuItems = [
+    ...(props.activityMenu?.items ?? []),
+    ...(gitMenu?.items ?? []),
+    ...(terminalMenu?.items ?? []),
+    ...(editorMenuItem ? [editorMenuItem] : []),
+  ];
+  const menus: AppBarMenu[] =
+    menuItems.length > 0 ? [{ title: gt`More actions`, icon: "ellipsis", items: menuItems }] : [];
 
   const bar = (
     <AppBar

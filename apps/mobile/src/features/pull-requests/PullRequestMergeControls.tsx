@@ -1,3 +1,4 @@
+import { RowSeparator } from "../../components/ui/ListRowLayout";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
@@ -354,7 +355,8 @@ export function PullRequestMergeControls(props: {
     ]);
   };
   return (
-    <View className="gap-2 border-t border-border-subtle p-3">
+    <View className="gap-2 p-3">
+      <RowSeparator />
       <SplitButton
         label={
           busy || stateAction.busy

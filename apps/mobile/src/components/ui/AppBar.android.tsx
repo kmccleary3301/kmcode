@@ -1,6 +1,6 @@
 import { useGT } from "gt-react-native";
 import { type RefObject, use, useRef, useState } from "react";
-import { Keyboard, type TextInputInstance, View } from "react-native";
+import { Keyboard, type TextInputInstance, useWindowDimensions, View } from "react-native";
 import { useHardwareBack } from "../../lib/backHandler";
 import { useToolbarLayout } from "./useToolbarLayout";
 import { BottomSheetContext } from "./BottomSheetContext";
@@ -10,8 +10,14 @@ import { useSidebarToggle } from "../../features/layout/useSidebarToggle";
 import { useAdaptiveWorkspaceLayout } from "../../features/layout/adaptive-workspace-context";
 import { InspectorCloseContext } from "../../features/layout/inspector-bar-store";
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
-import { AndroidHeaderIconButton, AndroidScreenHeader } from "./AndroidScreenHeader.android";
+import {
+  AndroidHeaderIconButton,
+  AndroidScreenHeader,
+  AppBarEdgeFade,
+} from "./AndroidScreenHeader.android";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
+import { resolveScaledTextRole } from "../../lib/appearancePreferences";
+import { cn } from "../../lib/cn";
 import { SymbolView } from "./AppSymbol";
 import { AppText } from "./AppText";
 import { ScreenHeaderButton } from "./ScreenHeaderButton.android";
@@ -84,14 +90,17 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
 function AppBarView(props: AppBarProps & { readonly searchState?: SearchState }) {
   const gt = useGT();
   const { search, searchState } = props;
+  const { fontScale, width: windowWidth } = useWindowDimensions();
   const inFormSheet = use(RoutedFormSheetContext);
   const { height, paddingTop, paddingBottom } = useToolbarLayout(props.sheet || inFormSheet);
-  const { themeVariables } = useAppearancePreferences();
+  const { appearance, themeVariables } = useAppearancePreferences();
   const inWorkspace = useHasWorkspaceAppBar();
   const sidebarToggle = useSidebarToggle();
   const closeInspector = use(InspectorCloseContext);
   // A bottom sheet owns the pull at its top, so refresh needs a button there.
   const inBottomSheet = use(BottomSheetContext);
+  // Every sheet closes at the same corner. A docked inspector keeps its button at the far edge.
+  const closeInspectorLeads = closeInspector !== null && inBottomSheet && !props.onBack;
   const inline = search?.mode === "inline";
   const searching = searchState?.searching === true;
   const actions = props.refresh
@@ -155,7 +164,41 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     );
   }
 
+  // What fits on one line between the bar's buttons, at about half an em a letter. The two sizes
+  // are a step apart, so moving from thread to thread does not change the look of the bar.
+  const titleSize = resolveScaledTextRole("body", appearance.baseFontSize).fontSize;
+  const titleFitsOneLine = props.title.length * titleSize * 0.52 <= windowWidth - 162;
   const titleMenu = props.titleMenu?.items;
+  // A new thread has no actions until the server knows it. Its title reads the same either way.
+  const threadTitle = titleMenu ? (
+    <>
+      <View className="flex-row items-center gap-1.5">
+        {/* Threads are told apart by the end of their title, so a long one takes a second line.
+            Large system text leaves room for one. */}
+        <AppText
+          numberOfLines={fontScale > 1.15 ? 1 : 2}
+          className={cn(
+            "shrink font-t3-medium text-foreground",
+            titleFitsOneLine ? "text-base" : "text-sm",
+          )}
+        >
+          {props.title}
+        </AppText>
+        {titleMenu.length > 0 ? (
+          <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
+        ) : null}
+      </View>
+      {props.subtitle ? (
+        <AppText
+          textRole="label"
+          numberOfLines={1}
+          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
+        >
+          {props.subtitle}
+        </AppText>
+      ) : null}
+    </>
+  ) : null;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
       // The popup retains its submenu until the available actions or their date change.
@@ -168,24 +211,10 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
     >
-      <View className="flex-row items-center gap-1.5">
-        <AppText textRole="title" numberOfLines={1} className="shrink text-header-foreground">
-          {props.title}
-        </AppText>
-        <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
-      </View>
-      {props.subtitle ? (
-        <AppText
-          textRole="label"
-          numberOfLines={1}
-          className={props.subtitleAccent ? "text-primary-text" : "text-foreground-muted"}
-        >
-          {props.subtitle}
-        </AppText>
-      ) : null}
+      {threadTitle}
     </AndroidAnchoredMenu>
   ) : (
-    props.titleContent
+    (threadTitle ?? props.titleContent)
   );
   const menuView = props.menus?.map((menu) => (
     <AndroidAnchoredMenu
@@ -215,7 +244,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       <NativeStackScreenOptions
         options={{
           ...(props.matchSearchSurface
-            ? { contentStyle: { backgroundColor: themeVariables["--color-header"] } }
+            ? { contentStyle: { backgroundColor: themeVariables["--color-screen"] } }
             : undefined),
           headerShown: false,
           title: props.title,
@@ -236,6 +265,12 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             accessibilityLabel={props.closeAccessibilityLabel ?? gt`Close`}
             icon="xmark"
             onPress={props.onClose}
+          />
+        ) : closeInspectorLeads ? (
+          <AndroidHeaderIconButton
+            accessibilityLabel={gt`Close`}
+            icon="xmark"
+            onPress={closeInspector}
           />
         ) : undefined) ??
         props.leading ??
@@ -263,12 +298,15 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
           : actions
       }
       trailing={
-        menuView?.length || props.trailing || props.confirm || closeInspector ? (
+        menuView?.length ||
+        props.trailing ||
+        props.confirm ||
+        (closeInspector && !closeInspectorLeads) ? (
           <>
             {menuView}
             {props.trailing}
             {confirmButton}
-            {closeInspector ? (
+            {closeInspector && !closeInspectorLeads ? (
               <AndroidHeaderIconButton
                 accessibilityLabel={gt`Close inspector`}
                 icon="xmark"
@@ -297,14 +335,18 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
       {options}
       {searching ? (
         <View
-          className="border-b border-header-border bg-header"
+          className={
+            props.hideBottomBorder === false
+              ? "border-b-hairline border-border-subtle bg-screen"
+              : "bg-screen"
+          }
           // Match Material TopAppBar's 4dp icon inset on sides with an action button; pad bare field sides to 16dp.
           style={{
             paddingTop,
             paddingBottom,
             paddingStart: hasLeadingSearchControl ? 4 : 16,
             paddingEnd: hasTrailingSearchControl ? 4 : 16,
-            borderBottomWidth: props.hideBottomBorder ? 0 : undefined,
+            borderBottomWidth: props.hideBottomBorder === false ? undefined : 0,
           }}
         >
           <View className="flex-row items-center gap-1" style={{ height }}>
@@ -341,6 +383,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
             {menuView}
             {inline ? confirmButton : null}
           </View>
+          <AppBarEdgeFade />
         </View>
       ) : (
         header

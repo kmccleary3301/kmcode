@@ -1,11 +1,15 @@
+import * as Haptics from "expo-haptics";
 import { GlassView } from "expo-glass-effect";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { withUniwind } from "uniwind";
 
+import Animated from "react-native-reanimated";
+import { fadeStyle } from "./Motion";
 import { cn } from "../../lib/cn";
 import { NATIVE_LIQUID_GLASS_SUPPORTED } from "../../native/native-glass";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { PressScale } from "./PressScale";
 
 const ChipGlass = withUniwind(GlassView, {
   style: { fromClassName: "className" },
@@ -26,7 +30,7 @@ export function Chip(props: {
 }) {
   const small = props.size === "small";
   const layout = cn(
-    "flex-row items-center gap-1.5 rounded-2xl px-3",
+    "flex-row items-center gap-1.5 rounded-full px-3",
     small ? "py-1" : "min-h-8 py-1.5",
   );
   const iconColor = props.selected ? "accent-primary-foreground" : "accent-icon-muted";
@@ -63,27 +67,31 @@ export function Chip(props: {
         {content}
       </ChipGlass>
     ) : (
-      <View
-        className={cn(
-          layout,
-          props.selected ? "bg-primary" : small ? "bg-grouped-card" : "bg-subtle",
-        )}
-      >
+      <View className={cn(layout, small ? "bg-grouped-card" : "bg-subtle")}>
+        <Animated.View
+          pointerEvents="none"
+          className="absolute inset-0 rounded-full bg-primary"
+          style={fadeStyle(!!props.selected)}
+        />
         {content}
       </View>
     );
   return props.onPress ? (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityState={{ selected: props.selected, disabled: Boolean(props.disabled) }}
       disabled={props.disabled}
-      onPress={props.onPress}
-      hitSlop={6}
-      className={props.disabled ? "opacity-45" : "active:opacity-70"}
+      onPress={() => {
+        void Haptics.selectionAsync().catch(() => undefined);
+        props.onPress?.();
+      }}
+      hitSlop={13}
+      className={props.disabled ? "opacity-45" : undefined}
+      contentClassName="rounded-full"
     >
       {body}
-    </Pressable>
+    </PressScale>
   ) : (
     body
   );

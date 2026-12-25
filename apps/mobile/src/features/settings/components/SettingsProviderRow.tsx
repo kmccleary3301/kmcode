@@ -4,23 +4,22 @@ import { Pressable, View } from "react-native";
 
 import { SymbolView } from "../../../components/ui/AppSymbol";
 import { AppText as Text } from "../../../components/ui/AppText";
+import { RowSeparator } from "../../../components/ui/ListRowLayout";
 import { ThemedSwitch } from "../../../components/ui/ThemedSwitch";
 import { cn } from "../../../lib/cn";
-import { ConnectionStatusDot } from "../../connection/ConnectionStatusDot";
 
 /**
- * One integration in a settings list: its mark with a status dot, what state it is in, an
- * optional switch, and its own page behind the row. The layout of the Environments list's rows.
+ * One integration in a settings list: its mark, what state it is in, an optional switch, and its
+ * own page behind the row.
  */
 export function SettingsProviderRow(props: {
   readonly icon: ReactNode;
   readonly label: string;
-  readonly detail?: string | null;
   readonly description: string;
   readonly ready: boolean;
   readonly separated: boolean;
-  /** Opens the integration's page; a row without one only reports. */
-  readonly onPress?: () => void;
+  /** Opens the rest: the integration's page, or what to do about its state. */
+  readonly onPress: () => void;
   readonly toggle?: {
     readonly accessibilityLabel: string;
     readonly value: boolean;
@@ -30,58 +29,32 @@ export function SettingsProviderRow(props: {
 }) {
   const gt = useGT();
   const summary = (
-    <View className="min-w-0 flex-1 gap-0.5">
-      <View className="flex-row items-center gap-2 overflow-hidden">
-        <View className="size-5 items-center justify-center">
-          {props.icon}
-          <View className="absolute -top-1 -left-1">
-            <ConnectionStatusDot
-              state={props.ready ? "connected" : "available"}
-              pulse={false}
-              size={7}
-            />
-          </View>
-        </View>
-        <Text className="shrink-0 text-base font-t3-bold leading-snug text-foreground">
+    <View className="min-w-0 flex-1 flex-row items-center gap-3">
+      <View className={cn("size-6 items-center justify-center", !props.ready && "opacity-60")}>
+        {props.icon}
+      </View>
+      <View className="min-w-0 flex-1 gap-0.5">
+        <Text textRole="body" className="text-foreground" numberOfLines={1}>
           {props.label}
         </Text>
-        {props.detail ? (
-          <Text
-            className="min-w-0 shrink font-mono text-xs text-foreground-muted"
-            numberOfLines={1}
-          >
-            {props.detail}
-          </Text>
-        ) : null}
+        <Text textRole="footnote" className="text-foreground-muted" numberOfLines={1}>
+          {props.description}
+        </Text>
       </View>
-      <Text className="text-xs text-foreground-muted" numberOfLines={2}>
-        {props.description}
-      </Text>
     </View>
   );
   return (
-    <View
-      className={cn(
-        "flex-row items-center gap-3 bg-grouped-card px-4 py-3.5",
-        props.separated && "border-t border-border-subtle",
-      )}
-    >
-      {props.onPress ? (
-        <Pressable
-          className="min-w-0 flex-1 active:opacity-70"
-          accessibilityRole="button"
-          accessibilityLabel={gt`Manage ${{ provider: props.label }}`}
-          accessibilityHint={props.description}
-          onPress={props.onPress}
-        >
-          {summary}
-        </Pressable>
-      ) : (
-        summary
-      )}
-      {props.onPress && props.toggle ? (
-        <View className="h-6 w-px bg-icon-muted opacity-60" />
-      ) : null}
+    <View className="flex-row items-center gap-3 px-4 py-3.5">
+      {props.separated ? <RowSeparator /> : null}
+      <Pressable
+        className="min-w-0 flex-1 active:opacity-70"
+        accessibilityRole="button"
+        accessibilityLabel={gt`Manage ${{ provider: props.label }}`}
+        accessibilityHint={props.description}
+        onPress={props.onPress}
+      >
+        {summary}
+      </Pressable>
       {props.toggle ? (
         <ThemedSwitch
           accessibilityLabel={props.toggle.accessibilityLabel}
@@ -91,7 +64,7 @@ export function SettingsProviderRow(props: {
           value={props.toggle.value}
         />
       ) : null}
-      {props.onPress && !props.toggle ? (
+      {!props.toggle ? (
         <Pressable
           accessibilityElementsHidden
           importantForAccessibility="no-hide-descendants"
@@ -100,8 +73,8 @@ export function SettingsProviderRow(props: {
         >
           <SymbolView
             name="chevron.right"
-            size={12}
-            tintColorClassName="accent-icon-subtle"
+            size={16}
+            tintColorClassName="accent-chevron"
             type="monochrome"
           />
         </Pressable>

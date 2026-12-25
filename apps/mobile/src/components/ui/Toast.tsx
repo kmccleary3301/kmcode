@@ -1,32 +1,27 @@
+import { scheduleOnRN } from "react-native-worklets";
+
 import { useGT } from "gt-react-native";
 import { cn } from "../../lib/cn";
+import { MOBILE_EASING } from "../../lib/easing";
 import { MOBILE_MOTION, MOBILE_SHAPE } from "../../lib/designTokens";
 import { type ReactNode, useCallback, useEffect, useLayoutEffect, useState } from "react";
-import {
-  AccessibilityInfo,
-  Platform,
-  Pressable,
-  StyleSheet,
-  View,
-  useWindowDimensions,
-} from "react-native";
+import { AccessibilityInfo, Platform, StyleSheet, View, useWindowDimensions } from "react-native";
 import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import Animated, {
   cancelAnimation,
-  Easing,
-  FadeOut,
   ReduceMotion,
-  runOnJS,
   useAnimatedStyle,
   useDerivedValue,
   useSharedValue,
+  withSpring,
   withTiming,
-  type EntryAnimationsValues,
 } from "react-native-reanimated";
 
 import { AppText } from "./AppText";
 import { Button } from "./Button";
 import { GlassSurface } from "./GlassSurface";
+import { DisclosureTurn, FADE_OUT, MotionStage, useMobileMotion } from "./Motion";
+import { PressScale } from "./PressScale";
 import { useControlTheme } from "./useControlTheme";
 import { IconButton } from "./IconButton";
 import { AppActivityIndicator } from "./AppActivityIndicator";
@@ -91,7 +86,8 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
       className={Platform.OS === "ios" ? "bg-transparent p-2" : "p-3"}
       style={{ borderRadius }}
     >
-      <View
+      <MotionStage
+        phase={props.message}
         onLayout={
           onCollapsedHeightChange &&
           ((event) => {
@@ -125,18 +121,26 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
                   ? "accent-danger-foreground"
                   : props.tone === "warning"
                     ? "accent-warning-foreground"
-                    : "accent-icon"
+                    : props.tone === "success"
+                      ? "accent-success"
+                      : "accent-icon"
               }
             />
           )}
           <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
             <AppText
               textRole="footnote"
-              className="font-t3-semibold"
+              className="font-t3-medium"
               numberOfLines={props.singleLine ? 1 : undefined}
               accessibilityLabel={props.singleLine ? message : undefined}
             >
-              {message}
+              {props.message}
+              {props.singleLine && props.description ? (
+                <AppText className="font-sans text-foreground-muted">
+                  {"  "}
+                  {props.description}
+                </AppText>
+              ) : null}
             </AppText>
             {props.description && !props.singleLine ? (
               <AppText textRole="label" className="text-foreground-muted">
@@ -160,7 +164,7 @@ function ToastContent(props: ToastProps & { readonly glassReady?: boolean }) {
           ) : null}
         </View>
         {action && !inlineAction ? <View className="mt-2 self-end">{action}</View> : null}
-      </View>
+      </MotionStage>
       {props.children ? (
         <ToastExpansion expanded={props.expanded === true}>{props.children}</ToastExpansion>
       ) : null}
@@ -193,61 +197,54 @@ function Disclosure(props: {
 }) {
   const gt = useGT();
   const { expanded } = props;
-  const turn = useDerivedValue(() =>
-    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING),
-  );
-  const chevronStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${turn.value * 180}deg` }],
-  }));
   return (
-    <Pressable
+    <PressScale
       accessibilityRole="button"
       accessibilityLabel={gt`Details`}
       accessibilityState={{ expanded }}
       hitSlop={4}
       onPress={() => props.onExpandedChange(!expanded)}
-      className={cn(
-        "items-center justify-center rounded-full bg-secondary active:opacity-70",
-        Platform.OS === "ios" ? "size-10" : "size-12",
-      )}
+      className={cn("rounded-full bg-secondary", Platform.OS === "ios" ? "size-10" : "size-12")}
+      contentClassName="size-full items-center justify-center rounded-full"
     >
-      <Animated.View style={chevronStyle}>
+      <DisclosureTurn expanded={expanded} to={180}>
         <SymbolView name="chevron.up" size={16} tintColorClassName="accent-secondary-foreground" />
-      </Animated.View>
-    </Pressable>
+      </DisclosureTurn>
+    </PressScale>
   );
 }
 
-const SWIPE_TIMING = { duration: 160, reduceMotion: ReduceMotion.System };
-const ENTER_TIMING = {
-  duration: MOBILE_MOTION.enter,
-  easing: Easing.out(Easing.cubic),
+const SWIPE_SPRING = {
+  duration: MOBILE_MOTION.settle,
+  dampingRatio: 0.8,
   reduceMotion: ReduceMotion.System,
-};
-const TOAST_EXITING = FadeOut.duration(MOBILE_MOTION.exit).reduceMotion(ReduceMotion.System);
-const COLLAPSE_TIMING = {
-  duration: MOBILE_MOTION.exit,
-  easing: Easing.out(Easing.cubic),
-  reduceMotion: ReduceMotion.System,
-};
-
+} as const;
 /**
  * Animates the clip's height every frame so the glass grows with it; a layout transition on the
  * content alone left the glass jumping to its final size. Content stays mounted until collapsed.
  */
 function ToastExpansion(props: { readonly expanded: boolean; readonly children: ReactNode }) {
   const { expanded } = props;
+  const { reduced, enter, exit } = useMobileMotion();
   const [mounted, setMounted] = useState(expanded);
   if (expanded && !mounted) setMounted(true);
   const contentHeight = useSharedValue(0);
   const progress = useDerivedValue(() =>
-    withTiming(expanded ? 1 : 0, expanded ? ENTER_TIMING : COLLAPSE_TIMING, (finished) => {
-      if (finished && !expanded) runOnJS(setMounted)(false);
-    }),
+    withTiming(
+      expanded ? 1 : 0,
+      {
+        duration: expanded ? enter : exit,
+        easing: MOBILE_EASING.enter,
+        reduceMotion: ReduceMotion.Never,
+      },
+      (finished) => {
+        if (finished && !expanded) scheduleOnRN(setMounted, false);
+      },
+    ),
   );
   const clipStyle = useAnimatedStyle(() => ({
-    height: contentHeight.value * progress.value,
-    opacity: progress.value,
+    height: contentHeight.get() * (reduced ? Number(expanded) : progress.get()),
+    opacity: progress.get(),
   }));
   if (!mounted) return null;
   return (
@@ -270,17 +267,27 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const [glassReady, setGlassReady] = useState(Platform.OS !== "ios");
   const finishEntering = useCallback(() => setGlassReady(true), []);
   // UIKit can skip glass on a moving host; remount the surface after entry so its blur installs.
-  const toastEntering = (values: EntryAnimationsValues) => {
+  const { reduced, enter } = useMobileMotion();
+  const toastEntering = () => {
     "worklet";
+    const timing = {
+      duration: enter,
+      easing: MOBILE_EASING.enter,
+      reduceMotion: ReduceMotion.Never,
+    };
     return {
-      initialValues: { originY: values.targetOriginY + values.targetHeight + 12 },
-      animations: { originY: withTiming(values.targetOriginY, ENTER_TIMING) },
+      initialValues: { opacity: 0, transform: [{ translateY: reduced ? 0 : 8 }] },
+      animations: {
+        opacity: withTiming(1, timing),
+        transform: [{ translateY: withTiming(0, timing) }],
+      },
       callback: (finished: boolean) => {
-        if (finished) runOnJS(finishEntering)();
+        if (finished) scheduleOnRN(finishEntering);
       },
     };
   };
   const { onDismiss } = props;
+  const start = useSharedValue(0);
   const translation = useSharedValue(0);
   const width = useSharedValue(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the Reanimated swipe translation animation on unmount
@@ -293,41 +300,59 @@ function SwipeableToast(props: ToastProps & { readonly onDismiss: () => void }) 
   const gesture = usePanGesture({
     activeOffsetX: [-10, 10],
     failOffsetY: [-12, 12],
+    onActivate: () => {
+      cancelAnimation(translation);
+      start.set(translation.get());
+    },
     onUpdate: (event) => {
-      translation.set(event.translationX);
+      translation.set(start.get() + event.translationX);
     },
     onDeactivate: (event) => {
+      const distance = translation.get();
       if (
         !event.canceled &&
-        (Math.abs(event.translationX) > width.value * 0.25 ||
-          (Math.abs(event.velocityX) > 800 && event.translationX * event.velocityX > 0))
+        (Math.abs(distance) > width.get() * 0.25 ||
+          (Math.abs(event.velocityX) > 800 && distance * event.velocityX > 0))
       ) {
-        const direction = Math.sign(event.translationX || event.velocityX);
+        if (reduced) {
+          scheduleOnRN(onDismiss);
+          return;
+        }
+        const direction = Math.sign(distance || event.velocityX);
+        const velocity = event.velocityX * direction > 0 ? event.velocityX : 0;
         translation.set(
-          withTiming(direction * (width.value + 24), SWIPE_TIMING, (finished) => {
-            if (finished) runOnJS(onDismiss)();
-          }),
+          withSpring(
+            direction * (width.get() + 24),
+            { ...SWIPE_SPRING, velocity, overshootClamping: true },
+            (finished) => {
+              if (finished) scheduleOnRN(onDismiss);
+            },
+          ),
         );
       } else {
-        translation.set(withTiming(0, SWIPE_TIMING));
+        translation.set(
+          reduced ? 0 : withSpring(0, { ...SWIPE_SPRING, velocity: event.velocityX }),
+        );
       }
     },
   });
   const animatedStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translation.value }],
+    transform: [{ translateX: translation.get() }],
   }));
   return (
     <Animated.View
       className={Platform.OS === "android" ? "overflow-hidden" : undefined}
       pointerEvents="box-none"
-      exiting={TOAST_EXITING}
+      needsOffscreenAlphaCompositing
+      entering={toastEntering}
+      exiting={FADE_OUT}
       onAccessibilityEscape={onDismiss}
       onLayout={(event) => {
         width.set(event.nativeEvent.layout.width);
       }}
     >
       <GestureDetector gesture={gesture}>
-        <Animated.View collapsable={false} entering={toastEntering} style={animatedStyle}>
+        <Animated.View collapsable={false} style={animatedStyle}>
           {Platform.OS === "android" ? (
             // Keep the dismiss target separate so TalkBack can also focus the action button.
             <View

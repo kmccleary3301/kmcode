@@ -1,9 +1,8 @@
 import type { MenuAction } from "@react-native-menu/menu";
 import { msg, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
-import { Pressable } from "react-native";
-
 import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
+import { PressScale } from "../../components/ui/PressScale";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { Menu } from "../../components/ui/Menu";
 import type { ComposerMediaSource } from "../../lib/composerImages";
@@ -32,11 +31,12 @@ export function ComposerAttachmentButton(props: {
   const { camera, captureMedia } = useComposerCamera();
   const label = props.children ? gt`Add image` : gt`Add attachment`;
   const button = props.children ?? (
-    <Pressable
+    <PressScale
       accessibilityLabel={label}
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled }}
-      className="size-[44px] shrink-0 items-center justify-center rounded-full active:opacity-70 disabled:opacity-50"
+      className="size-12 shrink-0 items-center justify-center"
+      contentClassName="size-10 items-center justify-center rounded-full"
       disabled={props.disabled}
     >
       <SymbolView
@@ -46,7 +46,7 @@ export function ComposerAttachmentButton(props: {
         tintColorClassName="accent-icon"
         type="monochrome"
       />
-    </Pressable>
+    </PressScale>
   );
 
   const actions = [

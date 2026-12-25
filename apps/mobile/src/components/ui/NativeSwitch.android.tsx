@@ -23,12 +23,15 @@ export function NativeSwitch(props: ThemedSwitchProps) {
       accessibilityState={{ checked: Boolean(props.value), disabled: Boolean(props.disabled) }}
       style={props.style}
       testID={props.testID}
+      hitSlop={8}
     >
       {/* Disabled keeps its on/off colours and dims like the web switch (opacity-64); Material's disabled defaults vanish on dark surfaces. */}
       <View
         importantForAccessibility="no-hide-descendants"
         pointerEvents="none"
-        style={props.disabled ? { opacity: 0.64 } : undefined}
+        // Compose reserves 48dp for its own touch target. The Pressable owns touch, so the row
+        // only has to fit the 32dp switch.
+        style={{ marginVertical: -8, opacity: props.disabled ? 0.64 : 1 }}
       >
         <NativeThemeHost ignoreSafeAreaKeyboardInsets style={{ width: 52, height: 48 }}>
           <ComposeSwitch
@@ -40,13 +43,13 @@ export function NativeSwitch(props: ThemedSwitchProps) {
               checkedBorderColor: checkedTrack,
               uncheckedTrackColor: uncheckedTrack,
               uncheckedThumbColor: uncheckedThumb,
-              uncheckedBorderColor: uncheckedThumb,
+              uncheckedBorderColor: uncheckedTrack,
               disabledCheckedTrackColor: checkedTrack,
               disabledCheckedThumbColor: checkedThumb,
               disabledCheckedBorderColor: checkedTrack,
               disabledUncheckedTrackColor: uncheckedTrack,
               disabledUncheckedThumbColor: uncheckedThumb,
-              disabledUncheckedBorderColor: uncheckedThumb,
+              disabledUncheckedBorderColor: uncheckedTrack,
             }}
           />
         </NativeThemeHost>

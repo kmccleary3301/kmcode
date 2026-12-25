@@ -40,7 +40,7 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -51,14 +51,12 @@ import {
 } from "../../state/composer-attachment-uploads";
 import Animated, {
   type AnimatedRef,
-  FadeIn,
-  FadeOut,
-  ReduceMotion,
+  LayoutAnimationConfig,
   type SharedValue,
   useAnimatedReaction,
 } from "react-native-reanimated";
+import { FADE_IN, FADE_OUT } from "../../components/ui/Motion";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
-import { themeColorWithAlpha } from "../../lib/mobileTheme";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -88,6 +86,7 @@ import { useEnvironmentScopeDenied } from "../../state/session";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
+import { EdgeFade } from "../../components/ui/EdgeFade";
 import { AppText as Text } from "../../components/ui/AppText";
 import { ComposerAttachmentButton } from "./ComposerAttachmentButton";
 import { ComposerAddSecretSheet } from "./ComposerAddSecretSheet";
@@ -101,7 +100,6 @@ import { VideoPreviewModal, type VideoPreviewSource } from "../../components/ui/
 import { ComposerEditor, type ComposerEditorHandle } from "../../components/ComposerEditor";
 import {
   COMPOSER_BOTTOM_GUTTER,
-  COMPOSER_TRANSITION_DURATION_MS,
   ComposerSurface,
   INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
@@ -236,11 +234,6 @@ export interface ThreadComposerProps {
   readonly onEditorFocusChange?: (focused: boolean) => void;
 }
 
-const COMPOSER_ATTACHMENT_ENTERING =
-  Platform.OS === "android"
-    ? FadeIn.duration(160)
-    : FadeIn.delay(COMPOSER_TRANSITION_DURATION_MS).duration(160).reduceMotion(ReduceMotion.System);
-
 const FOLLOW_UP_ACTION_LABEL = {
   queue: msg({ context: "verb, send after the current turn" })`Queue`,
   steer: msg("Steer now"),
@@ -258,6 +251,8 @@ function SendActionButton(props: {
   readonly accessibilityLabel: string;
   readonly presentation: ComposerSendPresentation;
   readonly disabled: boolean;
+  readonly stopping?: boolean;
+  readonly onStop?: () => void;
   readonly onSend: (followUp?: ActiveTurnComposerAction) => void;
 }) {
   const { presentation } = props;
@@ -267,13 +262,18 @@ function SendActionButton(props: {
     <ComposerActionButton
       accessibilityLabel={props.accessibilityLabel}
       size={props.size}
-      icon={presentation.icon}
-      variant="primary"
+      icon={props.stopping ? "stop.fill" : presentation.icon}
+      variant={props.stopping ? "danger" : "primary"}
       disabled={props.disabled}
-      onPress={() => props.onSend()}
+      onPress={() => (props.stopping ? props.onStop?.() : props.onSend())}
     />
   );
-  if (!presentation.offersFollowUpChoice || presentation.action === null || props.disabled) {
+  if (
+    props.stopping ||
+    !presentation.offersFollowUpChoice ||
+    presentation.action === null ||
+    props.disabled
+  ) {
     return button;
   }
   const actions = [presentation.action, presentation.alternate].filter(
@@ -303,10 +303,12 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const messages = useMessages();
   const project = useProject(scopeProjectRef(props.environmentId, props.selectedThread.projectId));
   const projects = useProjects();
-  const { themeVariables: materialTheme } = useAppearancePreferences();
+  const { themeVariables: materialTheme, motion } = useAppearancePreferences();
   const composerPanel = materialTheme["--color-composer-panel"];
   const navigation = useNavigation();
-  const foregroundColor = useUniwindTheme()["--color-foreground"];
+  const themeColors = useUniwindTheme();
+  const foregroundColor = themeColors["--color-foreground"];
+  const screenColor = themeColors["--color-screen"];
   const bodyText = useComposerTextRole();
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
@@ -675,7 +677,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const compactEditor = useCompactComposerEditor(
     bodyText,
     draftMessage.length > 0 || offeredPromptSuggestion !== null,
-    Platform.OS === "ios" && isFocused,
+    isFocused,
   );
   useAnimatedReaction(
     () => compactEditor.rowHeight.get(),
@@ -830,13 +832,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         )
       );
     };
+    if (motion !== "immediate") inputRef.current?.armSend?.();
     const sent = await settlePromise(() => onSendMessage(followUp, stillSendable));
     inFlightThreadIdsRef.current.delete(threadKey);
     if (AsyncResult.isFailure(sent)) {
+      inputRef.current?.disarmSend?.();
       console.error("[composer] send failed", squashAtomCommandFailure(sent));
       return;
     }
-    if (sent.value === null) return;
+    if (sent.value === null) {
+      inputRef.current?.disarmSend?.();
+      return;
+    }
     if (isSkillReloadCommand(draftAtSend.text) && props.projectCwd) {
       void refreshProviders({
         environmentId: props.environmentId,
@@ -896,11 +903,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const editingAttachments = hasEditingAttachments ? (
     <>
       {queuedEdit !== null && queuedEditAttachments.length > 0 ? (
-        <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
-          entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
-        >
+        <Animated.View className="px-[14px] pb-2.5 pt-2" entering={FADE_IN} exiting={FADE_OUT}>
           <ComposerQueuedEditAttachments
             environmentId={props.environmentId}
             attachments={queuedEditAttachments}
@@ -910,11 +913,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         </Animated.View>
       ) : null}
       {stripAttachments.length > 0 || pendingNativeImageCount > 0 ? (
-        <Animated.View
-          className="px-[14px] pb-2.5 pt-2"
-          entering={COMPOSER_ATTACHMENT_ENTERING}
-          exiting={FadeOut.duration(120)}
-        >
+        <Animated.View className="px-[14px] pb-2.5 pt-2" entering={FADE_IN} exiting={FADE_OUT}>
           <ComposerAttachmentStrip
             environmentId={props.environmentId}
             attachments={stripAttachments}
@@ -989,18 +988,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       style={{
         paddingTop: 6,
         paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
-        backgroundColor:
-          Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
       }}
     >
-      {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
+      <EdgeFade
+        edge="bottom"
+        color={screenColor}
+        style={{ position: "absolute", top: -18, left: 0, right: 0, height: 24 }}
+      />
+      {/* The transcript ends here, so no line shows beside or under the field. */}
       <View
-        className={
-          Platform.OS === "android"
-            ? "hidden"
-            : "absolute inset-0 bg-linear-to-b from-screen/0 via-screen/60 to-screen/90"
-        }
         pointerEvents="none"
+        className="absolute inset-x-0 bottom-0 bg-screen"
+        style={{ top: 6 }}
       />
       <Animated.View
         className="relative w-full self-center"
@@ -1096,7 +1095,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
           }}
         >
           {showsCommandMenu ? dictationError : null}
-          {showAttachmentStrip ? editingAttachments : null}
+          <LayoutAnimationConfig skipEntering>
+            {showAttachmentStrip ? editingAttachments : null}
+          </LayoutAnimationConfig>
           {attachmentBlockReason !== null ? (
             <View className="flex-row items-center gap-1.5 px-4 py-1.5">
               <SymbolView
@@ -1333,7 +1334,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   ))}
                   {stripAttachments.length > compactAttachmentLimit ? (
                     <View className="size-[30px] items-center justify-center rounded-lg bg-subtle-strong">
-                      <Text className="text-foreground-muted text-2xs font-t3-bold">
+                      <Text className="text-foreground-muted text-2xs font-t3-medium">
                         +{stripAttachments.length - compactAttachmentLimit}
                       </Text>
                     </View>
@@ -1365,16 +1366,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   onStop={voiceInput.stop}
                   onCancel={voiceInput.cancel}
                 />
-                {showStopAction && !dictationOwnsSend ? (
-                  <ComposerActionButton
-                    size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={gt`Stop agent`}
-                    icon="stop.fill"
-                    variant="danger"
-                    disabled={!props.canOperateThread}
-                    onPress={props.onStopThread}
-                  />
-                ) : showResumeAction && !dictationOwnsSend ? (
+                {showResumeAction && !dictationOwnsSend ? (
                   <ComposerActionButton
                     size={usesLargeControls ? "large" : "regular"}
                     accessibilityLabel={gt`Resume thread`}
@@ -1385,9 +1377,17 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ) : (
                   <SendActionButton
                     size={usesLargeControls ? "large" : "regular"}
-                    accessibilityLabel={sendBlockedReason ?? sendLabel}
+                    accessibilityLabel={
+                      showStopAction && !dictationOwnsSend
+                        ? gt`Stop agent`
+                        : (sendBlockedReason ?? sendLabel)
+                    }
                     presentation={sendPresentation}
-                    disabled={!canTapSend}
+                    stopping={showStopAction && !dictationOwnsSend}
+                    onStop={props.onStopThread}
+                    disabled={
+                      showStopAction && !dictationOwnsSend ? !props.canOperateThread : !canTapSend
+                    }
                     onSend={submitDraft}
                   />
                 )}

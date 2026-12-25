@@ -1,0 +1,196 @@
+package expo.modules.t3composereditor
+
+import android.graphics.Rect
+import android.view.View
+import android.view.ViewGroup
+import kotlin.math.abs
+
+/** One message, step or line of the transcript. The list mounts a new view for each. */
+internal class Row {
+  /** Its place in the content, not on screen. */
+  var top = 0
+  var height = 0
+
+  /** How far it went up in the content since the frame before, or null when it was not there. */
+  var move: Int? = null
+  var frame = 0
+
+  /** Where it still is, compared to its place, and since when. */
+  var held = 0f
+  var since = 0L
+}
+
+/** The mounted rows of the transcript, from top to bottom, as they stand in this frame. */
+internal class Rows {
+  private val byView = HashMap<View, Row>()
+  val views = ArrayList<View>()
+  private var frame = 0
+  var scroll = 0
+    private set
+  var scrolled = 0
+    private set
+
+  operator fun get(view: View): Row = byView.getValue(view)
+
+  fun note(content: ViewGroup, scrollY: Int) {
+    frame++
+    scrolled = scrollY - scroll
+    scroll = scrollY
+    views.clear()
+    val area = areaOf(content)
+    val containers = area?.getChildAt(0) as? ViewGroup
+    if (containers != null) {
+      for (index in 0 until containers.childCount) {
+        val view = containers.getChildAt(index)
+        if (view.height == 0) continue
+        val top = area.top + containers.top + view.top
+        val row = byView.getOrPut(view) { Row() }
+        row.move = if (row.frame == frame - 1 && row.frame != 0) row.top - top else null
+        row.top = top
+        row.height = view.height
+        row.frame = frame
+        views += view
+      }
+    }
+    val each = byView.iterator()
+    while (each.hasNext()) {
+      val (view, row) = each.next()
+      if (row.frame == frame) continue
+      place(view, 0f)
+      each.remove()
+    }
+    views.sortBy { this[it].top }
+  }
+
+  /** The rows share one parent, next to a header, a spacer and a footer. */
+  private fun areaOf(content: ViewGroup): ViewGroup? {
+    var area: ViewGroup? = null
+    for (index in 0 until content.childCount) {
+      val child = content.getChildAt(index) as? ViewGroup ?: continue
+      if (child.childCount > 0 && child.height > (area?.height ?: 0)) area = child
+    }
+    return area
+  }
+
+  fun rest() {
+    for (view in byView.keys) place(view, 0f)
+    byView.clear()
+    views.clear()
+  }
+}
+
+private fun place(view: View, offset: Float) {
+  view.translationY = offset
+  if (offset == 0f) view.clipBounds = null
+}
+
+/**
+ * Turns the jumps of the transcript into glides, each row on its own spring. A card over the
+ * composer moves every row. A step that opens or closes moves the rows on one side of it, and they
+ * uncover what it shows as they make way.
+ */
+internal class RowEase(private val rows: Rows) {
+  private var moving = false
+
+  /** How far the list scrolled in the frame before. A fling is not a jump. */
+  private var gliding = 0
+  private val clip = Rect()
+
+  /** Starts new glides only while [watching]. Returns whether a row is still moving. */
+  fun step(height: Int, density: Float, now: Long, watching: Boolean): Boolean {
+    val jumped = watching && lift(height, density, now)
+    gliding = if (jumped) 0 else rows.scrolled
+    if (!moving && !jumped) return false
+    moving = false
+    for (view in rows.views) {
+      val row = rows[view]
+      val left = left(row, now)
+      if (left != 0f) moving = true else row.held = 0f
+      place(view, left)
+    }
+    if (moving) cover()
+    return moving
+  }
+
+  private fun left(row: Row, now: Long) =
+    if (row.held == 0f || now <= row.since) row.held else row.held * (1f - settle(now - row.since))
+
+  /** Holds every row that jumped where it was. Returns whether one did. */
+  private fun lift(height: Int, density: Float, now: Long): Boolean {
+    var first: Int? = null
+    var together = true
+    for (view in rows.views) {
+      val move = rows[view].move ?: continue
+      if (first == null) first = move else if (abs(first - move) > 1) together = false
+    }
+    val shared = (first ?: return false) + rows.scrolled - gliding
+    // All rows went far: the list shows another part of the transcript.
+    if (together && abs(shared) > height * LONGEST_JUMP) return false
+    val held = rows.views.any { rows[it].since > now }
+    val least = density * if (together && !held) LIST_JUMP_DP else ROW_JUMP_DP
+    var jumped = false
+    for (view in rows.views) {
+      val row = rows[view]
+      val jump = (row.move ?: continue) + rows.scrolled - gliding
+      if (abs(jump) <= least) continue
+      row.held = left(row, now) + jump
+      row.since = if (together) maxOf(now, row.since) else now + HOLD_MS
+      jumped = true
+    }
+    if (jumped) lead()
+    return jumped
+  }
+
+  /** A new row comes in with the one above it, or the one below when it is the first. */
+  private fun lead() {
+    val views = rows.views
+    for (index in views.indices) {
+      val row = rows[views[index]]
+      if (row.move != null) continue
+      val guide =
+        (index - 1 downTo 0).firstNotNullOfOrNull { known(views[it]) }
+          ?: (index + 1 until views.size).firstNotNullOfOrNull { known(views[it]) }
+          ?: return
+      row.held = guide.held
+      row.since = guide.since
+    }
+  }
+
+  private fun known(view: View) = rows[view].takeIf { it.move != null }
+
+  /** Cuts a row off where the next one is, for as long as the space between them changes. */
+  private fun cover() {
+    var limit = Float.MAX_VALUE
+    var below: View? = null
+    for (view in rows.views.asReversed()) {
+      val row = rows[view]
+      val top = row.top + view.translationY
+      val opens = below != null && abs(below.translationY - view.translationY) >= 0.5f
+      if (opens || limit < top + row.height - 1f) {
+        clip.set(-OUTSIDE_PX, -OUTSIDE_PX, view.width + OUTSIDE_PX, (limit - top).toInt())
+        if (clip.bottom < clip.top) clip.bottom = clip.top
+        view.clipBounds = clip
+      } else {
+        view.clipBounds = null
+      }
+      limit = minOf(limit, top)
+      below = view
+    }
+  }
+
+  private companion object {
+    /** While it follows a reply the list scrolls this much in a frame. */
+    const val LIST_JUMP_DP = 24f
+    const val ROW_JUMP_DP = 2f
+    const val LONGEST_JUMP = 0.6f
+
+    /**
+     * The list first gives the rows their new place, and sometimes scrolls to match two frames
+     * later. The rows wait for that, so that none sets off in the wrong direction.
+     */
+    const val HOLD_MS = 32L
+
+    /** Leaves what a row draws past its other edges alone. */
+    const val OUTSIDE_PX = 10_000
+  }
+}

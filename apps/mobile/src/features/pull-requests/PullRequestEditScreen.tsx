@@ -187,17 +187,12 @@ export function PullRequestEditScreen({ route }: StaticScreenProps<PullRequestEd
             ? gt({ context: "field placeholder" })`Title`
             : gt`Write in Markdown…`
         }
-        placeholderTextColorClassName="accent-foreground-muted"
         maxLength={params.field === "title" ? 1024 : 65536}
         value={value}
         onChangeText={setDraft}
         returnKeyType={params.field === "title" ? "done" : undefined}
         onSubmitEditing={params.field === "title" ? () => void save() : undefined}
-        className={
-          params.field === "title"
-            ? "min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
-            : "min-h-48 rounded-[20px] bg-grouped-card p-4 text-base text-foreground"
-        }
+        className={params.field === "title" ? undefined : "min-h-48"}
         style={params.field === "title" ? undefined : { textAlignVertical: "top" }}
       />
       {readOnlyReason ? (

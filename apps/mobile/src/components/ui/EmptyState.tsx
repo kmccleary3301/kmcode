@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { AppText as Text } from "./AppText";
 import { Button } from "./Button";
+import { RaisedSurface } from "./RaisedSurface";
 
 export function EmptyState(props: {
   readonly title: string;
@@ -12,7 +13,7 @@ export function EmptyState(props: {
   readonly action?: ReactNode;
   readonly variant?: "card" | "plain";
 }) {
-  if (props.variant === "plain") {
+  if (props.variant !== "card") {
     return (
       <View className="items-center px-8 py-8">
         <Text textRole="title" className="text-center font-t3-bold text-foreground">
@@ -36,8 +37,8 @@ export function EmptyState(props: {
   }
 
   return (
-    <View className="rounded-[22px] border border-border bg-card p-5">
-      <Text textRole="headline" className="font-t3-bold text-foreground">
+    <RaisedSurface className="p-5">
+      <Text textRole="headline" className="font-t3-medium text-foreground">
         {props.title}
       </Text>
       <Text textRole="footnote" className="mt-2 font-sans leading-relaxed text-foreground-muted">
@@ -50,6 +51,6 @@ export function EmptyState(props: {
           <Button tone="primary" label={props.actionLabel} onPress={props.onAction} />
         </View>
       ) : null}
-    </View>
+    </RaisedSurface>
   );
 }

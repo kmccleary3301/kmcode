@@ -121,6 +121,9 @@ vi.mock("../components/PierreEntryIcon", () => ({ PierreEntryIcon: () => null })
 vi.mock("../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => createElement("span", null, children),
 }));
+vi.mock("../components/ui/RaisedSurface", () => ({
+  RaisedSurface: ({ children }: { children?: ReactNode }) => children,
+}));
 vi.mock("../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../components/ui/Button", () => ({
   Button: (props: { label: string; onPress(): void; disabled?: boolean }) =>
@@ -250,6 +253,7 @@ vi.mock("@legendapp/list/keyboard", () => ({
 }));
 vi.mock("react-native-keyboard-controller", () => ({
   KeyboardController: { dismiss: vi.fn() },
+  KeyboardEvents: { addListener: () => ({ remove: () => {} }) },
 }));
 vi.mock("react-native-nitro-modules", () => ({
   NitroModules: { hasHybridObject: () => false },
@@ -262,6 +266,7 @@ vi.mock("react-native-reanimated", () => {
   const transition = { delay: () => transition, duration: () => transition };
   return {
     default: { View: ({ children }: { children?: ReactNode }) => children },
+    LayoutAnimationConfig: ({ children }: { children?: ReactNode }) => children,
     FadeIn: transition,
     FadeInDown: transition,
     FadeInUp: transition,
@@ -275,6 +280,13 @@ vi.mock("expo-image", () => ({ Image: () => null }));
 vi.mock("expo/fetch", () => ({}));
 vi.mock("react-native-svg", () => ({}));
 vi.mock("uniwind", () => ({}));
+vi.mock("./easing", () => ({ MOBILE_EASING: {}, MOBILE_TRANSITION: {} }));
+vi.mock("../components/ui/Motion", () => ({
+  useMobileMotion: () => ({ reduced: true, enter: 0, exit: 0 }),
+  FADE_IN: undefined,
+  FADE_OUT: undefined,
+  fadeStyle: (visible: boolean) => ({ opacity: visible ? 1 : 0 }),
+}));
 vi.mock("../components/ui/Dialog", () => ({}));
 vi.mock("../components/ui/Sheet", () => ({
   Sheet: ({ children }: { children?: ReactNode }) => children,
@@ -331,6 +343,10 @@ vi.mock("../features/settings/appearance/AppearancePreferencesProvider", () => (
     appearance: { baseFontSize: 14 },
     themeAppearance: "dark",
     fontFamilies: { regular: "System", medium: "System", bold: "System" },
+    messageFontFamily: "System",
+    messageBoldFontFamily: "System",
+    transcriptStyle: "minimal",
+    density: "balanced",
     monoFontFamily: "ui-monospace",
   }),
 }));
@@ -355,6 +371,17 @@ vi.mock("../features/threads/CollapsibleUserMessageBody", () => ({
   CollapsibleUserMessageBody: (props: { children: ReactNode }) => props.children,
 }));
 vi.mock("../features/threads/HtmlRenderWebView", () => ({}));
+vi.mock("../features/threads/ThreadApertureEmbed", () => ({}));
+vi.mock("../native/MermaidCodeBlock", () => ({
+  MermaidCodeBlock: () => {
+    throw new Error("Media previews must not render a diagram");
+  },
+}));
+vi.mock("react-native-webview", () => ({
+  WebView: () => {
+    throw new Error("Inline audio and video must not mount a web view");
+  },
+}));
 vi.mock("../features/threads/McpAppWebView", () => ({}));
 vi.mock("../features/layout/AdaptiveWorkspaceLayout", () => ({
   useWorkspacePaneState: () => ({ fileInspector: { supported: false } }),
@@ -654,6 +681,7 @@ describe("ThreadFeed previews", () => {
             latestRun: null,
             activeWorkStartedAt: null,
             listRef: { current: null },
+            followingEnd: true,
             freeze: { value: false } as Parameters<typeof ThreadFeed>[0]["freeze"],
             contentInsetEndAdjustment: { value: 0 } as Parameters<
               typeof ThreadFeed

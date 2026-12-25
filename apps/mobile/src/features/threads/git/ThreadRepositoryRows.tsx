@@ -213,7 +213,7 @@ export function ThreadRepositoryRows(props: {
     (showAll && sections.visible.length > THREAD_REPOSITORY_SECTIONS_VISIBLE);
 
   return (
-    <ListSection title={gt`Repositories`}>
+    <ListSection separated title={gt`Repositories`}>
       {explainsEmpty ? (
         <Text textRole="footnote" className="px-4 py-3 text-foreground-muted">
           {taskFolder === null

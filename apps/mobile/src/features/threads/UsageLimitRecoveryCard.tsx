@@ -14,13 +14,15 @@ import {
   CHATGPT_WORKSPACE_USAGE_LIMIT_CODE,
 } from "@t3tools/shared/usageLimits";
 import * as Clipboard from "expo-clipboard";
-import { useMessages, T, useGT } from "gt-react-native";
+import { useMessages, useGT } from "gt-react-native";
 
 import { useState } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { AppText as Text } from "../../components/ui/AppText";
+import { Button } from "../../components/ui/Button";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { useDeadlinePassed, useNowAfter } from "../../lib/clock";
 import { notifyClipboardWriteStart } from "../../lib/clipboardWriteObserver";
 import { threadEnvironment } from "../../state/threads";
@@ -131,7 +133,6 @@ export function UsageLimitRecoveryCard({
   const action = workspaceLimit
     ? {
         label: gt`Copy request for admin`,
-        role: "button" as const,
         run: () => {
           setError(null);
           setCopied(false);
@@ -147,7 +148,6 @@ export function UsageLimitRecoveryCard({
       }
     : {
         label: gt`Manage usage`,
-        role: "link" as const,
         run: () => {
           setError(null);
           setActionPending(true);
@@ -159,60 +159,47 @@ export function UsageLimitRecoveryCard({
             .finally(() => setActionPending(false));
         },
       };
+  const detail = workspaceLimit
+    ? copied
+      ? gt`Request copied. Send it to your workspace admin.`
+      : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
+    : (resetText ??
+      (chatGptLimit
+        ? gt`Review your usage settings in ChatGPT.`
+        : gt`The provider did not report a reset time. Retry manually when your limit is available.`));
   return (
-    <View
+    <RaisedSurface
+      floating
       accessibilityRole={chatGptLimit ? "alert" : undefined}
-      className="mx-3 mb-2 flex-row gap-2 rounded-xl border border-warning-foreground/25 bg-screen p-3"
+      className="mx-3 mb-2 gap-3 p-4"
     >
-      {chatGptLimit ? (
-        <View className="pt-0.5">
-          <ProviderIcon provider="codex" size={16} />
-        </View>
-      ) : null}
-      <View className="min-w-0 flex-1 gap-1">
-        {chatGptLimit ? (
-          <Text className="text-sm font-t3-medium text-foreground">
-            <T>ChatGPT usage limit reached</T>
+      <View className="gap-1">
+        <View className="flex-row items-center gap-2">
+          {chatGptLimit ? <ProviderIcon provider="codex" size={16} /> : null}
+          <Text className="min-w-0 flex-1 font-t3-medium text-base text-foreground">
+            {chatGptLimit ? gt`ChatGPT usage limit reached` : gt`Usage limit reached`}
           </Text>
-        ) : null}
-        <Text
-          className={
-            chatGptLimit ? "text-sm text-foreground-muted" : "text-sm text-warning-foreground"
-          }
-        >
-          {workspaceLimit
-            ? copied
-              ? gt`Request copied. Send it to your workspace admin.`
-              : gt`You've reached your workspace's limit for using your ChatGPT plan in other apps. Copy a request to ask your workspace admin for increased usage limits.`
-            : chatGptLimit
-              ? (resetText ?? gt`Review your usage settings in ChatGPT.`)
-              : retryPending
-                ? gt`Usage limit reached. Waiting to retry.`
-                : resetDate !== null
-                  ? resumesUpcoming
-                    ? gt`Usage limit reached. Resumes ${{ date: resetDate }}.`
-                    : resetPassed
-                      ? gt`Usage limit reached. Reset ${{ date: resetDate }}.`
-                      : gt`Usage limit reached. Resets ${{ date: resetDate }}.`
-                  : gt`Usage limit reached. The provider did not report a reset time. Retry manually when your limit is available.`}
-        </Text>
+        </View>
+        <Text className="font-sans text-sm text-foreground-muted">{detail}</Text>
         {workspaceLimit && isRetry && resumes && resetText !== null ? (
-          <Text className="text-sm text-foreground-muted">{resetText}</Text>
+          <Text className="font-sans text-sm text-foreground-muted">{resetText}</Text>
         ) : null}
-        {chatGptLimit || canSchedule ? (
-          // The margins cancel the 44pt touch height so the links sit 8pt under the text.
-          <View className="-mb-3 -mt-2 flex-row flex-wrap gap-x-4">
-            {chatGptLimit ? (
-              <RecoveryAction
-                label={action.label}
-                role={action.role}
-                disabled={actionPending}
-                onPress={action.run}
-              />
-            ) : null}
-            {canSchedule ? (
-              <>
-                <RecoveryAction
+      </View>
+      {chatGptLimit || canSchedule ? (
+        <View className="gap-1">
+          {canSchedule ? (
+            <View className="flex-row flex-wrap items-center gap-2">
+              <View className="min-w-0 grow">
+                <Button
+                  tone="secondary"
+                  label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
+                  disabled={pending || (!snoozed && resetPassed)}
+                  onPress={() => void toggle("snooze")}
+                />
+              </View>
+              <View className="min-w-0 grow">
+                <Button
+                  tone={scheduled ? "secondary" : "primary"}
                   label={
                     scheduled
                       ? gt`Cancel auto-resume`
@@ -223,49 +210,24 @@ export function UsageLimitRecoveryCard({
                   disabled={pending}
                   onPress={() => void toggle("resume")}
                 />
-                <RecoveryAction
-                  label={snoozed ? gt`Wake now` : gt`Snooze until reset`}
-                  disabled={pending || (!snoozed && resetPassed)}
-                  onPress={() => void toggle("snooze")}
-                />
-              </>
-            ) : null}
-          </View>
-        ) : null}
-        {error ? (
-          <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
-            {error}
-          </Text>
-        ) : null}
-      </View>
-    </View>
-  );
-}
-
-function RecoveryAction(props: {
-  readonly label: string;
-  readonly role?: "button" | "link";
-  readonly disabled: boolean;
-  readonly onPress: () => void;
-}) {
-  return (
-    <Pressable
-      accessibilityRole={props.role ?? "button"}
-      accessibilityState={{ disabled: props.disabled }}
-      disabled={props.disabled}
-      hitSlop={{ left: 8, right: 8 }}
-      onPress={props.onPress}
-      className="min-h-11 justify-center active:opacity-70"
-    >
-      <Text
-        className={
-          props.disabled
-            ? "text-sm font-t3-medium text-foreground-muted"
-            : "text-sm font-t3-medium text-primary"
-        }
-      >
-        {props.label}
-      </Text>
-    </Pressable>
+              </View>
+            </View>
+          ) : null}
+          {chatGptLimit ? (
+            <Button
+              tone={canSchedule ? "quiet" : "secondary"}
+              label={action.label}
+              disabled={actionPending}
+              onPress={action.run}
+            />
+          ) : null}
+        </View>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" className="font-sans text-sm text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+    </RaisedSurface>
   );
 }

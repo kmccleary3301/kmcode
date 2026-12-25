@@ -22,14 +22,14 @@ export function SliderRow(props: SliderRowProps) {
   // The value of the drag in progress; null until the drag moves.
   const draft = useRef<number | null>(null);
   const editing = useRef(false);
-  const commit = (value: number) => {
+  const commit = (value: number, haptic = true) => {
     if (props.disabled) return;
     const next = Math.min(
       props.max,
       Math.max(props.min, props.min + Math.round((value - props.min) / props.step) * props.step),
     );
     if (next === props.value) return;
-    void Haptics.selectionAsync().catch(() => undefined);
+    if (haptic) void Haptics.selectionAsync().catch(() => undefined);
     props.onChange(next);
   };
   return (
@@ -45,7 +45,7 @@ export function SliderRow(props: SliderRowProps) {
         {props.minimumIcon ? (
           <SymbolView name={props.minimumIcon} size={15} tintColorClassName="accent-icon-muted" />
         ) : null}
-        <NativeThemeHost style={{ flex: 1, height: 44 }}>
+        <NativeThemeHost style={{ flex: 1, height: 48 }}>
           <Slider
             min={props.min}
             max={props.max}
@@ -59,14 +59,20 @@ export function SliderRow(props: SliderRowProps) {
             ]}
             onValueChange={(value) => {
               // Accessibility adjustments do not begin a touch editing session.
-              if (editing.current) draft.current = value;
-              else commit(value);
+              if (editing.current) {
+                const previous = draft.current ?? props.value;
+                if (previous !== value) void Haptics.selectionAsync().catch(() => undefined);
+                draft.current = value;
+                props.onPreview?.(value);
+              } else {
+                commit(value);
+              }
             }}
             onEditingChanged={(isEditing) => {
               editing.current = isEditing;
               const value = draft.current;
               draft.current = null;
-              if (!isEditing && value !== null) commit(value);
+              if (!isEditing && value !== null) commit(value, false);
             }}
           />
         </NativeThemeHost>

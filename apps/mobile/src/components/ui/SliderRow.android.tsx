@@ -14,14 +14,14 @@ export function SliderRow(props: SliderRowProps) {
   const { colors } = useControlTheme();
   // The value of the drag in progress; null between drags.
   const draft = useRef<number | null>(null);
-  const commit = (value: number) => {
+  const commit = (value: number, haptic = true) => {
     if (props.disabled) return;
     const next = Math.min(
       props.max,
       Math.max(props.min, props.min + Math.round((value - props.min) / props.step) * props.step),
     );
     if (next === props.value) return;
-    void Haptics.selectionAsync().catch(() => undefined);
+    if (haptic) void Haptics.selectionAsync().catch(() => undefined);
     props.onChange(next);
   };
   return (
@@ -63,12 +63,16 @@ export function SliderRow(props: SliderRowProps) {
                 inactiveTrackColor: colors["--color-secondary"],
               }}
               onValueChange={(value) => {
-                draft.current = value;
+                const next = props.min + Math.round((value - props.min) / props.step) * props.step;
+                if (draft.current === next) return;
+                draft.current = next;
+                void Haptics.selectionAsync().catch(() => undefined);
+                props.onPreview?.(next);
               }}
               onValueChangeFinished={() => {
                 const value = draft.current;
                 draft.current = null;
-                if (value !== null) commit(value);
+                if (value !== null) commit(value, false);
               }}
             />
           </NativeThemeHost>

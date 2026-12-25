@@ -1,11 +1,14 @@
 import { use, useCallback, useRef, useState, type ComponentProps } from "react";
 import {
+  StyleSheet,
   useWindowDimensions,
   View,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
+import Animated from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
+import { HOLD_OUT } from "../../components/ui/Motion";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
   androidHomeFabPosition,
@@ -25,6 +28,7 @@ import {
   floatingTabsComposePosition,
   floatingTabsMetrics,
 } from "../layout/workspace/floating-workspace-tabs";
+import { FloatingWorkspaceTabsFade } from "../layout/workspace/AndroidWorkspaceNavigation";
 import { useEnabledNavigationTabs } from "../layout/workspace/navigation-tabs";
 import { useSoftKeyboardShowing } from "../keyboard/useSoftKeyboardShowing";
 import {
@@ -36,8 +40,10 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const floatingTabsEnabled = useAndroidFloatingTabs();
   const insets = useSafeAreaInsets();
   const { appearance } = useAppearancePreferences();
-  const { fontScale } = useWindowDimensions();
-  const [layoutWidth, setLayoutWidth] = useState<number | null>(null);
+  const { fontScale, width } = useWindowDimensions();
+  // A page over the whole window has its width already. Waiting for a layout drew the first frame
+  // of a new tab without its button.
+  const [layoutWidth, setLayoutWidth] = useState<number | null>(props.sidebar ? null : width);
   const { state } = useWorkspaceState();
   const [expanded, setExpanded] = useState(true);
   const { scale, fabSize } = useAndroidControlSizing();
@@ -86,6 +92,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
+  const leaving = props.holdsOnLeave ? HOLD_OUT : undefined;
   const context =
     active && (floatingTabsEnabled || fabActive) && workspace
       ? { ...workspace, bottomClearance }
@@ -114,19 +121,27 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
           </FabTopContext>
         </FabScrollContext>
       </WorkspaceTabsContext>
+      {active && floatingTabsEnabled ? (
+        <Animated.View pointerEvents="none" style={StyleSheet.absoluteFill} exiting={leaving}>
+          <FloatingWorkspaceTabsFade />
+        </Animated.View>
+      ) : null}
       {showFab ? (
-        <ScrollComposeButton
-          key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
-          size={size}
-          expanded={floatingTabsEnabled ? false : expanded}
-          onPress={props.onStartNewTask}
-          className="absolute"
-          style={
-            floatingTabsEnabled
-              ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
-              : fabPosition
-          }
-        />
+        <Animated.View pointerEvents="box-none" style={StyleSheet.absoluteFill} exiting={leaving}>
+          <ScrollComposeButton
+            key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
+            size={size}
+            round={floatingTabsEnabled}
+            expanded={expanded}
+            onPress={props.onStartNewTask}
+            className="absolute"
+            style={
+              floatingTabsEnabled
+                ? floatingTabsComposePosition(insets.bottom, size, props.paneWidth)
+                : fabPosition
+            }
+          />
+        </Animated.View>
       ) : null}
     </View>
   );

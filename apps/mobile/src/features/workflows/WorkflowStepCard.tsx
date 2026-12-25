@@ -32,6 +32,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -47,20 +48,13 @@ export function reportFailure(title: string, result: AtomCommandResult<unknown, 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
 export const plain = (text: string) => text.replace(/\*\*|__|`/g, "");
 
-export function Card(props: { readonly tone?: "input" | "failed"; readonly children: ReactNode }) {
+export function Card(props: { readonly tone?: "failed"; readonly children: ReactNode }) {
   return (
-    <View
-      className={cn(
-        "gap-2 rounded-2xl border p-4",
-        props.tone === "input"
-          ? "border-warning-border bg-warning"
-          : props.tone === "failed"
-            ? "border-danger-border bg-danger/5"
-            : "border-border bg-card",
-      )}
+    <RaisedSurface
+      className={cn("gap-2 p-4", props.tone === "failed" && "border-danger-border bg-danger/5")}
     >
       {props.children}
-    </View>
+    </RaisedSurface>
   );
 }
 

@@ -1,7 +1,11 @@
 import { useState, type RefObject } from "react";
-import { Pressable, TextInput, type TextInputInstance, View } from "react-native";
+import { TextInput, type TextInputInstance, View } from "react-native";
+
+import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 
 import { SymbolView } from "./AppSymbol";
+import { FADE_IN, FADE_OUT } from "./Motion";
+import { PressScale } from "./PressScale";
 import { useAndroidControlSizing } from "./useAndroidControlSizing";
 
 export interface SearchFieldProps {
@@ -45,7 +49,7 @@ export function SearchField({
   };
   return (
     <View
-      className="min-w-0 flex-1 flex-row items-center rounded-full border border-input-border bg-input"
+      className="min-w-0 flex-1 flex-row items-center rounded-full bg-subtle"
       style={{
         minHeight: Math.max(48, 42 * scale),
         gap: 7 * scale,
@@ -75,24 +79,31 @@ export function SearchField({
         onChangeText={changeText}
         onSubmitEditing={onSubmit}
       />
-      {field.text.length > 0 ? (
-        <Pressable
-          accessibilityLabel={clearAccessibilityLabel}
-          accessibilityRole="button"
-          hitSlop={10}
-          onPress={() => {
-            onClear?.();
-            changeText("");
-            inputRef.current?.focus();
-          }}
-        >
-          <SymbolView
-            name="xmark.circle.fill"
-            size={mediumIconSize}
-            tintColorClassName="accent-foreground-muted"
-          />
-        </Pressable>
-      ) : null}
+      <LayoutAnimationConfig skipEntering>
+        <View className="size-8 items-center justify-center">
+          {field.text.length > 0 ? (
+            <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+              <PressScale
+                accessibilityLabel={clearAccessibilityLabel}
+                accessibilityRole="button"
+                hitSlop={8}
+                onPress={() => {
+                  onClear?.();
+                  changeText("");
+                  inputRef.current?.focus();
+                }}
+                contentClassName="size-8 items-center justify-center rounded-full"
+              >
+                <SymbolView
+                  name="xmark.circle.fill"
+                  size={mediumIconSize}
+                  tintColorClassName="accent-foreground-muted"
+                />
+              </PressScale>
+            </Animated.View>
+          ) : null}
+        </View>
+      </LayoutAnimationConfig>
     </View>
   );
 }

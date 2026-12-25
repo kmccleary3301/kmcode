@@ -32,6 +32,7 @@ import ReanimatedSwipeable, {
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { cn } from "../../lib/cn";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -67,21 +68,12 @@ import {
 
 const REMOVE_ACTION_WIDTH = 76;
 const THUMBNAIL_LIMIT = 3;
-const EMPTY_QUEUED_COUNT_ATOM = Atom.make(0).pipe(
-  Atom.withLabel("mobile-thread-queue-count:empty"),
-);
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
 function useThreadQueueWorkflow(target: QueueTarget) {
   return useAtomValue(environmentThreadDetails.queueWorkflowAtom(target));
-}
-
-export function useThreadQueuedCount(target: QueueTarget | null) {
-  return useAtomValue(
-    target === null ? EMPTY_QUEUED_COUNT_ATOM : environmentThreadDetails.queuedCountAtom(target),
-  );
 }
 
 type QueuedRunMessage = NonNullable<
@@ -276,7 +268,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 16) + 8 }}
     >
       {workflow?.isHeld && queuedRuns.length > 0 ? (
-        <View className="gap-2 px-5 py-3">
+        <View className="gap-2 px-[16px] py-3">
           <Text className="text-sm text-foreground-muted">
             <T>Queue paused</T>
           </Text>
@@ -316,7 +308,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         </View>
       ) : null}
       {editBlockedReason !== null && queuedRuns.length > 0 ? (
-        <Text className="px-5 py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
+        <Text className="px-[16px] py-3 text-sm text-foreground-muted">{editBlockedReason}</Text>
       ) : null}
       {queuedRuns.length === 0 ? (
         <Text className="px-5 pt-6 text-center text-sm text-foreground-muted">
@@ -347,10 +339,15 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
               enabled={busyRunId === null && controls.canDismiss}
-              background={theme["--color-sheet"]}
+              background={theme["--color-sheet-solid"]}
               onRemove={() => void act(run.id, "remove")}
             >
-              <View className="mx-5 flex-row items-center border-b border-border">
+              <View
+                className={cn(
+                  "mx-[16px] flex-row items-center",
+                  index > 0 && "border-t-hairline border-border-subtle",
+                )}
+              >
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
@@ -384,6 +381,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       id: "remove",
                       title: gt({ context: "verb, menu action" })`Remove`,
                       attributes: { disabled: !controls.canDismiss, destructive: true },
+                      image: "trash",
                     },
                   ]}
                   onPressAction={({ nativeEvent }) =>
@@ -414,13 +412,13 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       <Text
                         className={
                           controls.isEditing
-                            ? "text-sm text-foreground-muted"
-                            : "text-sm text-foreground"
+                            ? "text-base text-foreground-muted"
+                            : "text-base text-foreground"
                         }
-                        numberOfLines={1}
+                        numberOfLines={3}
                       >
                         {context?.guest === undefined ? null : (
-                          <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
+                          <Text className="font-t3-medium text-primary-text">
                             {`${context.guest.name}  `}
                           </Text>
                         )}
@@ -428,10 +426,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       </Text>
                     </View>
                     {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs tracking-wide text-primary">
+                      <Text className="shrink-0 text-2xs font-t3-medium text-primary-text">
                         {gt({
                           context: "status badge on the queued message being edited",
-                        })`Editing`.toUpperCase()}
+                        })`Editing`}
                       </Text>
                     ) : null}
                   </Pressable>
@@ -443,17 +441,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                     accessibilityLabel={gt`Send now, queued message ${{ number: index + 1 }}`}
                     disabled={!controls.canSend}
                     onPress={() => void act(run.id, "steer")}
-                    className="shrink-0 justify-center self-stretch pl-4 active:opacity-70 disabled:opacity-40"
+                    className="shrink-0 justify-center self-stretch pl-3 active:opacity-70 disabled:opacity-40"
                   >
-                    <View className="min-h-9 flex-row items-center gap-1.5 rounded-full bg-primary px-4">
-                      <SymbolView
-                        name="arrow.up"
-                        size={13}
-                        tintColorClassName="accent-primary-foreground"
-                      />
-                      <Text className="font-t3-medium text-sm text-primary-foreground">
-                        <T>Send now</T>
-                      </Text>
+                    <View className="size-[40px] items-center justify-center rounded-full bg-subtle">
+                      <SymbolView name="arrow.up" size={16} tintColorClassName="accent-icon" />
                     </View>
                   </Pressable>
                 ) : null}

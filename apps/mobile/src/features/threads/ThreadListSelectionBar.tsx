@@ -31,6 +31,7 @@ import { AppText } from "../../components/ui/AppText";
 import * as Dialog from "../../components/ui/Dialog";
 import { GlassSurface } from "../../components/ui/GlassSurface";
 import { Menu } from "../../components/ui/Menu";
+import { PressScale } from "../../components/ui/PressScale";
 import { useControlTheme } from "../../components/ui/useControlTheme";
 import { useHardwareBack } from "../../lib/backHandler";
 import { cn } from "../../lib/cn";
@@ -497,24 +498,21 @@ function ThreadListSelectionBar(props: {
   const secondaryButtonFace = (enabled: boolean) => (
     <View
       className={cn(
-        "min-h-[44px] flex-row items-center justify-center gap-1.5 rounded-full px-3.5",
-        enabled ? "border border-secondary-border bg-secondary" : "bg-subtle-strong",
+        "min-h-12 flex-row items-center justify-center gap-1.5 rounded-full px-3.5",
+        enabled ? "bg-subtle" : "bg-subtle opacity-45",
       )}
     >
       <SymbolView
         name="clock"
         size={15}
-        tintColorClassName={enabled ? "accent-secondary-foreground" : "accent-foreground-muted"}
+        tintColorClassName="accent-foreground-secondary"
         type="monochrome"
         weight="semibold"
       />
       <AppText
         textRole="footnote"
         numberOfLines={1}
-        className={cn(
-          "min-w-0 shrink font-t3-medium",
-          enabled ? "text-secondary-foreground" : "text-foreground-muted",
-        )}
+        className="min-w-0 shrink font-t3-medium text-foreground"
       >
         {secondaryLabel}
       </AppText>
@@ -524,14 +522,14 @@ function ThreadListSelectionBar(props: {
   const moreButtonFace = (enabled: boolean) => (
     <View
       className={cn(
-        "h-[44px] w-[44px] items-center justify-center rounded-full",
-        enabled ? "border border-secondary-border bg-secondary" : "bg-subtle-strong",
+        "size-12 items-center justify-center rounded-full",
+        enabled ? "bg-subtle" : "bg-subtle opacity-45",
       )}
     >
       <SymbolView
         name="ellipsis"
         size={18}
-        tintColorClassName={enabled ? "accent-secondary-foreground" : "accent-foreground-muted"}
+        tintColorClassName="accent-foreground-secondary"
         type="monochrome"
         weight="semibold"
       />
@@ -547,15 +545,15 @@ function ThreadListSelectionBar(props: {
     >
       <View className="px-3 pb-3 pt-2">
         <View className="flex-row items-center gap-2">
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={gt`Cancel selection`}
             accessibilityState={{ disabled: busy }}
             disabled={busy}
             hitSlop={4}
             onPress={props.onCancel}
-            className="h-10 w-10 items-center justify-center rounded-full active:bg-subtle"
-            style={{ opacity: busy ? 0.45 : 1 }}
+            contentClassName="size-10 items-center justify-center rounded-full"
+            contentStyle={{ opacity: busy ? 0.45 : 1 }}
           >
             <SymbolView
               name="xmark"
@@ -564,25 +562,25 @@ function ThreadListSelectionBar(props: {
               type="monochrome"
               weight="semibold"
             />
-          </Pressable>
+          </PressScale>
           <View className="min-w-0 flex-1" accessibilityLiveRegion="polite">
             <AppText
               textRole="footnote"
               numberOfLines={1}
-              className="font-t3-semibold text-foreground"
+              className="font-t3-medium text-foreground"
             >
               {countLabel}
             </AppText>
           </View>
-          <Pressable
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={props.allVisibleSelected ? gt`Deselect all` : gt`Select all`}
             accessibilityState={{ disabled: busy || props.visibleCount === 0 }}
             disabled={busy || props.visibleCount === 0}
             hitSlop={4}
             onPress={props.onToggleSelectAll}
-            className="min-h-10 items-center justify-center rounded-full px-2.5 active:bg-subtle"
-            style={{ opacity: busy || props.visibleCount === 0 ? 0.45 : 1 }}
+            contentClassName="min-h-10 items-center justify-center rounded-full px-2.5"
+            contentStyle={{ opacity: busy || props.visibleCount === 0 ? 0.45 : 1 }}
           >
             <AppText
               textRole="footnote"
@@ -591,18 +589,18 @@ function ThreadListSelectionBar(props: {
             >
               {props.allVisibleSelected ? gt`Deselect all` : gt`Select all`}
             </AppText>
-          </Pressable>
+          </PressScale>
         </View>
-        <View className="mb-2.5 mt-1 h-px bg-border-subtle" />
-        <View className="flex-row items-center gap-2">
-          <Pressable
+        <View className="mt-2 flex-row items-center gap-2">
+          <PressScale
             accessibilityRole="button"
             accessibilityLabel={primaryMeta.label}
             accessibilityState={{ disabled: primaryMeta.disabled }}
             disabled={primaryMeta.disabled}
             onPress={primaryMeta.onPress}
-            className={cn(
-              "min-h-[44px] flex-1 flex-row items-center justify-center gap-1.5 rounded-full px-3.5 active:opacity-75",
+            className="flex-1"
+            contentClassName={cn(
+              "min-h-12 flex-row items-center justify-center gap-1.5 rounded-full px-3.5",
               primaryMeta.disabled ? "bg-subtle-strong" : "bg-primary",
             )}
           >
@@ -625,19 +623,19 @@ function ThreadListSelectionBar(props: {
             >
               {primaryMeta.label}
             </AppText>
-          </Pressable>
+          </PressScale>
 
           {secondaryIsWake ? (
-            <Pressable
+            <PressScale
               accessibilityRole="button"
               accessibilityLabel={secondaryLabel}
               accessibilityState={{ disabled: busy || plan.unsnooze.length === 0 }}
               disabled={busy || plan.unsnooze.length === 0}
               onPress={props.onUnsnooze}
-              className="flex-1 active:opacity-75"
+              className="flex-1"
             >
               {secondaryButtonFace(!busy && plan.unsnooze.length > 0)}
-            </Pressable>
+            </PressScale>
           ) : snoozeEnabled ? (
             <Menu
               accessibilityLabel={secondaryLabel}

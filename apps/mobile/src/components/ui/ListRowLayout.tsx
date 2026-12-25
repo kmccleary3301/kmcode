@@ -4,6 +4,7 @@ import { Platform, useWindowDimensions, View } from "react-native";
 import { cn } from "../../lib/cn";
 import { AppText } from "./AppText";
 import { SymbolView, type AppSymbolName } from "./AppSymbol";
+import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 
 export interface ListRowContentProps {
   readonly icon?: AppSymbolName;
@@ -21,6 +22,16 @@ export interface ListRowContentProps {
   readonly oneLine?: boolean;
 }
 
+/** The hairline above a grouped row. It starts where the row's content starts. */
+export function RowSeparator() {
+  return (
+    <View
+      pointerEvents="none"
+      className="absolute left-4 right-0 top-0 z-10 h-hairline bg-border-subtle"
+    />
+  );
+}
+
 export function ListRowLayout({
   icon,
   leading,
@@ -35,6 +46,7 @@ export function ListRowLayout({
   tone = "default",
 }: ListRowContentProps & { readonly accessory?: ReactNode; readonly tone?: "default" | "danger" }) {
   const { fontScale } = useWindowDimensions();
+  const { rowPadding } = useMobilePresentation();
   const stackDetail = fontScale >= 1.5;
   return (
     <View
@@ -43,6 +55,7 @@ export function ListRowLayout({
         (description || problem) && "min-h-18",
         disabled && "opacity-45",
       )}
+      style={{ paddingVertical: rowPadding }}
     >
       {icon ? (
         <View className="size-6 items-center justify-center">
@@ -55,12 +68,13 @@ export function ListRowLayout({
           />
         </View>
       ) : leading ? (
-        <View className="size-6 items-center justify-center">{leading}</View>
+        <View className="min-w-6 items-center justify-center">{leading}</View>
       ) : null}
       <View className="min-w-0 flex-1 gap-1">
         <AppText
           textRole="body"
           className={tone === "danger" ? "text-danger-foreground" : "text-foreground"}
+          numberOfLines={2}
         >
           {label}
         </AppText>
@@ -92,9 +106,9 @@ export function ListRowLayout({
       {detail && !stackDetail ? (
         <AppText
           textRole="footnote"
-          className="max-w-[40%] shrink text-right text-foreground-muted"
-          numberOfLines={1}
-          ellipsizeMode="middle"
+          className="max-w-[46%] shrink text-right text-foreground-muted"
+          numberOfLines={oneLine ? 1 : 2}
+          ellipsizeMode={oneLine ? "middle" : "tail"}
         >
           {detail}
         </AppText>

@@ -11,12 +11,14 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import { createSteadyShellAtoms } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Atom from "effect/reactivity/Atom";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { appAtomRegistry } from "./atom-registry";
+import { makeThreadRowPreviewRefresh } from "./thread-row-previews";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   pendingThreadCreationOutcomesAtom,
@@ -159,16 +161,39 @@ export function startOpeningEnvironmentThread(environmentId: EnvironmentId, thre
   setTimeout(release, OPENING_THREAD_HOLD_MS);
 }
 
+const saveLatestThreadPage = (
+  { environmentId, threadId }: ScopedThreadRef,
+  options?: { readonly refresh: boolean },
+) =>
+  void runAtomCommand(
+    appAtomRegistry,
+    threadEnvironment.saveLatestPage,
+    { environmentId, input: { threadId, ...options } },
+    { reportFailure: false },
+  );
+
 /** Saves each listed thread's latest page as it stops working, whatever screen shows. */
 export const installIdleThreadPages = () =>
   startIdleThreadPageSaver({
     registry: appAtomRegistry,
     threadsAtom: environmentThreadShells.liveNavigationThreadShellsAtom,
-    save: ({ environmentId, threadId }) =>
-      void runAtomCommand(
-        appAtomRegistry,
-        threadEnvironment.saveLatestPage,
-        { environmentId, input: { threadId } },
-        { reportFailure: false },
-      ),
+    save: (ref) => saveLatestThreadPage(ref),
   });
+
+const listedThreadsWhileOnScreenAtom = Atom.make((get) =>
+  get(threadListOnScreen.flag) ? get(steadyNavigationThreadShellsAtom) : null,
+).pipe(Atom.withLabel("mobile-listed-threads-while-on-screen"));
+
+/** While a thread list shows, fetches what each working thread last said, and any missing line. */
+export const installThreadRowPreviews = () => {
+  const refresh = makeThreadRowPreviewRefresh((ref) =>
+    saveLatestThreadPage(ref, { refresh: true }),
+  );
+  return appAtomRegistry.subscribe(
+    listedThreadsWhileOnScreenAtom,
+    (threads) => {
+      if (threads !== null) refresh(threads);
+    },
+    { immediate: true },
+  );
+};

@@ -37,6 +37,7 @@ export function DatabaseStorageNotice({
   if (recommendations.length === 0) return null;
   return (
     <SettingsSection
+      separated
       title={gt`Reclaim database space`}
       footer={
         recommendations.every((recommendation) => recommendation.reclaimable)

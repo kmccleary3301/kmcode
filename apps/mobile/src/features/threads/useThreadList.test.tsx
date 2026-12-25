@@ -19,7 +19,14 @@ import {
   threadListRowsAreEqual,
 } from "@t3tools/client-runtime/state/thread-list";
 import { isSimpleActiveInsertion } from "./thread-list-scroll-anchor";
+import type { ThreadInboxListItem } from "./thread-inbox-sections";
+import { isThreadListRowItem } from "./threadList";
 import { useThreadList, useThreadListSnoozePresets } from "./useThreadList";
+
+const rowsAreEqual = (previous: ThreadInboxListItem, item: ThreadInboxListItem) =>
+  isThreadListRowItem(previous) &&
+  isThreadListRowItem(item) &&
+  threadListRowsAreEqual(previous, item);
 
 vi.mock("../../state/threads", () => ({
   olderSettledThreads: { shelfAtom: vi.fn() },
@@ -108,9 +115,7 @@ it("reuses a large thread list across tab renders and updates when its inputs ch
   expect(seen.at(-1)!.items).not.toBe(initial.items);
   // Rows whose labels hold still compare equal, so the recycler leaves them alone.
   expect(
-    seen
-      .at(-1)!
-      .items.filter((item, index) => !threadListRowsAreEqual(initial.items[index]!, item)),
+    seen.at(-1)!.items.filter((item, index) => !rowsAreEqual(initial.items[index]!, item)),
   ).toEqual([]);
 
   await act(async () => root.render(<Probe input={{ ...input, environmentId }} tab="chats" />));
@@ -676,7 +681,7 @@ it("computes per-row reorderSupported accurately across single pinned, active, s
       </RegistryContext>,
     ),
   );
-  expect(threadListRowsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
+  expect(rowsAreEqual(filteredActiveBefore[0]!, latest!.items[0]!)).toBe(true);
 
   // Search results preserve exact per-row reorderSupported rights.
   await act(async () =>

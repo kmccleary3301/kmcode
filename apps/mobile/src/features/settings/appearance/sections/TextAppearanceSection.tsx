@@ -1,89 +1,33 @@
-import { msg, useGT, useMessages, type Msg } from "gt-react-native";
-import { Platform } from "react-native";
-
-import { Menu } from "../../../../components/ui/Menu";
-import type { MobileFontId, MobileMonoFontId } from "../../../../lib/fontFamilies";
+import * as Haptics from "expo-haptics";
+import { useGT } from "gt-react-native";
+import { useState } from "react";
+import { Platform, View } from "react-native";
+import { AppText } from "../../../../components/ui/AppText";
+import { RadioIndicator } from "../../../../components/ui/RadioIndicator";
+import { SegmentedControl } from "../../../../components/ui/SegmentedControl";
 import {
   BASE_FONT_SIZE_STEP,
   MAX_BASE_FONT_SIZE,
   MIN_BASE_FONT_SIZE,
 } from "../../../../lib/appearancePreferences";
-import { SettingsRow } from "../../components/SettingsRow";
+import {
+  MOBILE_FONT_FAMILIES,
+  MOBILE_MONO_FONT_FAMILIES,
+  messageSerifFamily,
+} from "../../../../lib/fontFamilies";
 import { SettingsSection } from "../../components/SettingsSection";
-import { useAppearancePreferences } from "../AppearancePreferencesProvider";
+import { RowPressable } from "../../../../components/ui/RowPressable";
+import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
+import {
+  hasAnthropicFonts,
+  useAppearancePreferences,
+  useMobilePresentation,
+} from "../AppearancePreferencesProvider";
 import {
   AppearancePreviewSeparator,
   TextAppearancePreview,
 } from "../components/AppearancePreviews";
 import { FontSizeSliderRow } from "../components/FontSizeSliderRow";
-import { SettingsSwitchRow } from "../../components/SettingsSwitchRow";
-
-interface FontChoice<Id extends string> {
-  readonly id: Id;
-  readonly label: string | Msg;
-  /** A typeface name, or a message for detail copy. */
-  readonly detail?: string | Msg;
-}
-
-const FONT_CHOICES: ReadonlyArray<FontChoice<MobileFontId>> = [
-  {
-    id: "system",
-    label: msg({ context: "font choice: the device's own system font" })`System`,
-    // oxlint-disable-next-line t3code/no-untranslated-copy -- typeface names are not translated
-    detail: Platform.OS === "ios" ? "SF Pro" : "Roboto",
-  },
-  { id: "dm-sans", label: msg({ context: "font choice: the DM Sans typeface name" })`DM Sans` },
-];
-
-const MONO_FONT_CHOICES: ReadonlyArray<FontChoice<MobileMonoFontId>> = [
-  {
-    id: "system",
-    label: msg({ context: "font choice: the device's own system font" })`System`,
-    detail: Platform.OS === "ios" ? "SF Mono" : undefined,
-  },
-  {
-    id: "meslo",
-    label: msg({ context: "font choice: the MesloLGS NF typeface name" })`MesloLGS NF`,
-    detail: msg({
-      context: "font choice detail: the font has terminal prompt icons",
-    })`Includes Nerd Font symbols`,
-  },
-];
-
-function FontMenuRow<Id extends string>(props: {
-  readonly disabled: boolean;
-  readonly icon: "textformat" | "chevron.left.forwardslash.chevron.right";
-  readonly label: string;
-  readonly choices: ReadonlyArray<FontChoice<Id>>;
-  readonly selected: Id;
-  readonly onSelect: (id: Id) => void;
-}) {
-  const m = useMessages();
-  const selected = props.choices.find((choice) => choice.id === props.selected);
-  return (
-    <Menu
-      title={props.label}
-      actions={props.choices.map((choice) => ({
-        id: choice.id,
-        title: m(choice.label),
-        subtitle: choice.detail === undefined ? undefined : m(choice.detail),
-        state: choice.id === props.selected ? ("on" as const) : ("off" as const),
-      }))}
-      onPressAction={({ nativeEvent }) => {
-        const choice = props.choices.find((item) => item.id === nativeEvent.event);
-        if (choice) props.onSelect(choice.id);
-      }}
-    >
-      <SettingsRow
-        disabled={props.disabled}
-        icon={props.icon}
-        label={props.label}
-        valuePosition="trailing"
-        value={selected === undefined ? undefined : m(selected.label)}
-      />
-    </Menu>
-  );
-}
 
 export function TextAppearanceSection() {
   const gt = useGT();
@@ -95,50 +39,163 @@ export function TextAppearanceSection() {
     setFontId,
     monoFontId,
     setMonoFontId,
+    messageFontId,
+    setMessageFontId,
     mathRenderingEnabled,
     setMathRenderingEnabled,
   } = useAppearancePreferences();
-
+  const [draft, setDraft] = useState<number | null>(null);
+  const [scope, setScope] = useState<"app" | "messages" | "code">("app");
+  const { rowPadding } = useMobilePresentation();
+  const size = draft ?? appearance.baseFontSize;
+  const faces = MOBILE_FONT_FAMILIES;
+  const mono = MOBILE_MONO_FONT_FAMILIES;
+  const choice = (
+    id: string,
+    label: string,
+    fontFamily: string,
+    selected: boolean,
+    onPress: () => void,
+  ) => (
+    <RowPressable
+      key={id}
+      accessibilityRole="radio"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: selected, disabled: !isReady }}
+      disabled={!isReady}
+      onPress={() => {
+        if (!selected) void Haptics.selectionAsync().catch(() => undefined);
+        onPress();
+      }}
+      className="min-h-12 flex-row items-center gap-3 px-4"
+      style={{ paddingVertical: rowPadding }}
+    >
+      <AppText className="flex-1 text-lg" style={{ fontFamily }}>
+        {label}
+      </AppText>
+      <RadioIndicator selected={selected} />
+    </RowPressable>
+  );
+  const privateFaces = hasAnthropicFonts
+    ? (["anthropic-sans", "anthropic-serif"] as const).map((id) =>
+        choice(
+          id,
+          id === "anthropic-sans" ? "Anthropic Sans" : "Anthropic Serif",
+          faces[id].regular,
+          scope === "app" ? fontId === id : messageFontId === id,
+          () => (scope === "app" ? setFontId(id) : setMessageFontId(id)),
+        ),
+      )
+    : null;
   return (
-    <SettingsSection title={gt({ context: "settings section for text size" })`Text`}>
-      <TextAppearancePreview fontSize={appearance.baseFontSize} />
-      <AppearancePreviewSeparator />
-      <FontSizeSliderRow
-        disabled={!isReady}
-        icon="textformat.size"
-        label={gt`Text size`}
-        max={MAX_BASE_FONT_SIZE}
-        min={MIN_BASE_FONT_SIZE}
-        onChange={setBaseFontSize}
-        step={BASE_FONT_SIZE_STEP}
-        value={appearance.baseFontSize}
-        valueLabel={gt`${{ size: appearance.baseFontSize }} pt`}
-      />
-      <FontMenuRow
-        disabled={!isReady}
-        icon="textformat"
-        label={gt({ context: "settings row for the app typeface" })`Font`}
-        choices={FONT_CHOICES}
-        selected={fontId}
-        onSelect={setFontId}
-      />
-      <FontMenuRow
-        disabled={!isReady}
-        icon="chevron.left.forwardslash.chevron.right"
-        label={gt({
-          context: "settings row for the typeface of code, diffs, and the terminal",
-        })`Monospace font`}
-        choices={MONO_FONT_CHOICES}
-        selected={monoFontId}
-        onSelect={setMonoFontId}
-      />
-      <SettingsSwitchRow
-        disabled={!isReady}
-        icon="plusminus"
-        label={gt`Render math`}
-        value={mathRenderingEnabled}
-        onValueChange={setMathRenderingEnabled}
-      />
-    </SettingsSection>
+    <>
+      <SettingsSection>
+        <TextAppearancePreview fontSize={size} />
+        <AppearancePreviewSeparator />
+        <FontSizeSliderRow
+          disabled={!isReady}
+          icon="textformat.size"
+          label={gt`Text size`}
+          max={MAX_BASE_FONT_SIZE}
+          min={MIN_BASE_FONT_SIZE}
+          step={BASE_FONT_SIZE_STEP}
+          value={appearance.baseFontSize}
+          valueLabel={gt`${{ size }} pt`}
+          onPreview={setDraft}
+          onChange={(value) => {
+            setDraft(null);
+            setBaseFontSize(value);
+          }}
+        />
+      </SettingsSection>
+      <View className="gap-3">
+        <SegmentedControl
+          options={[
+            { value: "app", label: gt`Interface` },
+            { value: "messages", label: gt`Messages` },
+            { value: "code", label: gt`Code` },
+          ]}
+          selected={scope}
+          onSelect={setScope}
+        />
+        <SettingsSection
+          separated
+          footer={
+            scope === "code"
+              ? gt`Used for code, diffs, and the terminal. Meslo includes Nerd Font symbols.`
+              : undefined
+          }
+        >
+          {scope === "app"
+            ? [
+                choice("system", gt`System`, faces.system.regular, fontId === "system", () =>
+                  setFontId("system"),
+                ),
+                choice("dm-sans", "DM Sans", faces["dm-sans"].regular, fontId === "dm-sans", () =>
+                  setFontId("dm-sans"),
+                ),
+                privateFaces,
+              ]
+            : scope === "messages"
+              ? [
+                  choice(
+                    "inherit",
+                    gt`App font`,
+                    faces[fontId].regular,
+                    messageFontId === "inherit",
+                    () => setMessageFontId("inherit"),
+                  ),
+                  choice("code", gt`Code font`, mono[monoFontId], messageFontId === "code", () =>
+                    setMessageFontId("code"),
+                  ),
+                  choice(
+                    "serif",
+                    gt`Serif`,
+                    messageSerifFamily(fontId),
+                    messageFontId === "serif",
+                    () => setMessageFontId("serif"),
+                  ),
+                  privateFaces,
+                  hasAnthropicFonts &&
+                    choice(
+                      "anthropic-mono",
+                      "Anthropic Mono",
+                      mono["anthropic-mono"],
+                      messageFontId === "anthropic-mono",
+                      () => setMessageFontId("anthropic-mono"),
+                    ),
+                ]
+              : [
+                  choice(
+                    "system",
+                    Platform.OS === "ios" ? "SF Mono" : gt`System`,
+                    mono.system,
+                    monoFontId === "system",
+                    () => setMonoFontId("system"),
+                  ),
+                  choice("meslo", "MesloLGS NF", mono.meslo, monoFontId === "meslo", () =>
+                    setMonoFontId("meslo"),
+                  ),
+                  hasAnthropicFonts &&
+                    choice(
+                      "anthropic-mono",
+                      "Anthropic Mono",
+                      mono["anthropic-mono"],
+                      monoFontId === "anthropic-mono",
+                      () => setMonoFontId("anthropic-mono"),
+                    ),
+                ]}
+        </SettingsSection>
+      </View>
+      <SettingsSection>
+        <SettingsSwitchRow
+          disabled={!isReady}
+          icon="plusminus"
+          label={gt`Render math`}
+          value={mathRenderingEnabled}
+          onValueChange={setMathRenderingEnabled}
+        />
+      </SettingsSection>
+    </>
   );
 }

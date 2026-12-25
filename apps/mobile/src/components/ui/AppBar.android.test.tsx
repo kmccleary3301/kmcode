@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 vi.mock("react-native", () => ({
   View: (props: { readonly children?: ReactNode }) => <div>{props.children}</div>,
   Keyboard: { dismiss: () => {} },
+  useWindowDimensions: () => ({ fontScale: 1 }),
   BackHandler: { addEventListener: () => ({ remove: () => {} }) },
 }));
 const useIsFocusedMock = vi.fn<() => boolean>(() => {
@@ -16,6 +17,7 @@ vi.mock("@react-navigation/native", () => ({
 }));
 vi.mock("./AndroidScreenHeader.android", () => ({
   AndroidScreenHeader: (props: { readonly title: string }) => <h1>{props.title}</h1>,
+  AppBarEdgeFade: () => null,
 }));
 vi.mock("./WorkspaceAppBar.android", () => ({
   useHasWorkspaceAppBar: () => false,
@@ -44,7 +46,7 @@ vi.mock("./useToolbarLayout", () => ({
 vi.mock("../../native/StackHeader", () => ({ NativeStackScreenOptions: () => null }));
 vi.mock("../../features/layout/useSidebarToggle", () => ({ useSidebarToggle: () => null }));
 vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () => ({
-  useAppearancePreferences: () => ({ themeVariables: {} }),
+  useAppearancePreferences: () => ({ appearance: { baseFontSize: 15 }, themeVariables: {} }),
 }));
 
 import { AppBar } from "./AppBar.android";

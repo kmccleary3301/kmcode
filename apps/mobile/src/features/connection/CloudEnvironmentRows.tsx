@@ -1,6 +1,8 @@
+import { DisclosureTurn } from "../../components/ui/Motion";
 import { T, useGT, useMessages } from "gt-react-native";
 import { Button } from "../../components/ui/Button";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
+import { RaisedSurface } from "../../components/ui/RaisedSurface";
 import { ConnectionTraceId } from "./ConnectionTraceId";
 import { useAuth } from "@clerk/expo";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -102,65 +104,75 @@ function CloudEnvironmentRowsContent(
     <View collapsable={false} className={cn("gap-3", showHeader && "mt-5")}>
       {showHeader ? (
         <View className="px-1">
-          <Text className="text-sm font-t3-bold uppercase text-foreground-muted">T3 Connect</Text>
+          <Text className="text-xs font-t3-medium text-foreground-muted">T3 Connect</Text>
         </View>
       ) : null}
 
       {hasCloudRows ? (
-        <View collapsable={false} className="overflow-hidden rounded-[24px] bg-grouped-card">
+        <View collapsable={false} className="gap-3">
           {props.connectedCloudEnvironments.map((environment) => (
-            <ConnectedCloudEnvironmentRow
+            <RaisedSurface
               key={environment.environmentId}
-              environment={environment}
-              descriptor={discoveredDescriptors.get(environment.environmentId)}
-              onSetEnabled={(enabled) =>
-                props.onSetEnvironmentEnabled(environment.environmentId, enabled)
-              }
-              onSetPinned={
-                props.onSetEnvironmentPinned
-                  ? (pinned) => props.onSetEnvironmentPinned?.(environment.environmentId, pinned)
-                  : undefined
-              }
-              onRemove={() => props.onRemoveEnvironment(environment.environmentId)}
-              onOpen={
-                props.onOpenEnvironment
-                  ? () => props.onOpenEnvironment?.(environment.environmentId)
-                  : undefined
-              }
-              errorExpanded={expandedErrorId === environment.environmentId}
-              onToggleError={() => handleToggleCloudError(environment.environmentId)}
-            />
+              collapsable={false}
+              className="overflow-hidden"
+            >
+              <ConnectedCloudEnvironmentRow
+                environment={environment}
+                descriptor={discoveredDescriptors.get(environment.environmentId)}
+                onSetEnabled={(enabled) =>
+                  props.onSetEnvironmentEnabled(environment.environmentId, enabled)
+                }
+                onSetPinned={
+                  props.onSetEnvironmentPinned
+                    ? (pinned) => props.onSetEnvironmentPinned?.(environment.environmentId, pinned)
+                    : undefined
+                }
+                onRemove={() => props.onRemoveEnvironment(environment.environmentId)}
+                onOpen={
+                  props.onOpenEnvironment
+                    ? () => props.onOpenEnvironment?.(environment.environmentId)
+                    : undefined
+                }
+                errorExpanded={expandedErrorId === environment.environmentId}
+                onToggleError={() => handleToggleCloudError(environment.environmentId)}
+              />
+            </RaisedSurface>
           ))}
           {availableCloudEnvironments.map((environment) => (
-            <CloudEnvironmentRow
+            <RaisedSurface
               key={environment.environment.environmentId}
-              environment={environment}
-              onConnect={() => handleConnectCloudEnvironment(environment)}
-              errorExpanded={expandedErrorId === environment.environment.environmentId}
-              onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
-            />
+              collapsable={false}
+              className="overflow-hidden"
+            >
+              <CloudEnvironmentRow
+                environment={environment}
+                onConnect={() => handleConnectCloudEnvironment(environment)}
+                errorExpanded={expandedErrorId === environment.environment.environmentId}
+                onToggleError={() => handleToggleCloudError(environment.environment.environmentId)}
+              />
+            </RaisedSurface>
           ))}
         </View>
       ) : controller.relayDiscovery.isRefreshing ? (
-        <View collapsable={false} className="items-center gap-3 rounded-[24px] bg-grouped-card p-6">
+        <RaisedSurface collapsable={false} className="items-center gap-3 p-6">
           <AppActivityIndicator colorClassName={"accent-icon"} />
           <Text className="text-center text-sm leading-normal text-foreground-muted">
             <T>Loading linked cloud environments.</T>
           </Text>
-        </View>
+        </RaisedSurface>
       ) : controller.relayDiscovery.error ? null : (
-        <View collapsable={false} className="rounded-[24px] bg-grouped-card p-5">
+        <RaisedSurface collapsable={false} className="p-5">
           <Text className="text-sm leading-normal text-foreground-muted">
             <T>No additional linked cloud environments.</T>
           </Text>
-        </View>
+        </RaisedSurface>
       )}
 
       {discoveryAvailable &&
       controller.relayDiscovery.error &&
       !controller.relayDiscovery.isRefreshing ? (
-        <View collapsable={false} className="gap-3 rounded-[24px] bg-grouped-card p-5">
-          <Text className="text-base font-t3-bold text-foreground">
+        <RaisedSurface collapsable={false} className="gap-3 p-5">
+          <Text className="text-base font-t3-medium text-foreground">
             {gt`Could not load ${{ product: "T3 Connect" }} environments`}
           </Text>
           <Text className="text-sm text-foreground-muted">{controller.relayDiscovery.error}</Text>
@@ -174,7 +186,7 @@ function CloudEnvironmentRowsContent(
               void controller.refreshRelayEnvironments();
             }}
           />
-        </View>
+        </RaisedSurface>
       ) : null}
     </View>
   );
@@ -357,7 +369,7 @@ function CloudEnvironmentRowShell(props: {
       ? gt`Remove ${{ environment: props.label }} from this device`
       : undefined;
   return (
-    <View collapsable={false} className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5">
+    <View collapsable={false} className="flex-row items-center gap-3 px-4 py-3.5">
       <ContentContainer
         className="min-w-0 flex-1 gap-0.5 active:opacity-70"
         accessibilityHint={props.onRemove ? gt`Long press to remove from this device` : undefined}
@@ -374,7 +386,7 @@ function CloudEnvironmentRowShell(props: {
             tintColorClassName="accent-foreground-muted"
           />
           <Text
-            className="min-w-0 flex-shrink text-base font-t3-bold leading-snug text-foreground"
+            className="min-w-0 flex-shrink text-base font-t3-medium leading-snug text-foreground"
             numberOfLines={1}
           >
             {props.label}
@@ -414,16 +426,15 @@ function CloudEnvironmentRowShell(props: {
             ) : null}
           </Text>
           {errorCanExpand ? (
-            <SymbolView
-              name="chevron.down"
-              size={10}
-              tintColorClassName={"accent-chevron"}
-              type="monochrome"
-              style={{
-                marginTop: 3,
-                transform: [{ rotate: isErrorExpanded ? "180deg" : "0deg" }],
-              }}
-            />
+            <DisclosureTurn expanded={isErrorExpanded} to={180}>
+              <SymbolView
+                name="chevron.down"
+                size={10}
+                tintColorClassName="accent-chevron"
+                type="monochrome"
+                style={{ marginTop: 3 }}
+              />
+            </DisclosureTurn>
           ) : null}
         </StatusContainer>
       </ContentContainer>
@@ -447,7 +458,6 @@ function CloudEnvironmentRowShell(props: {
           />
         </Pressable>
       ) : null}
-      {props.opensDetails ? <View className="h-6 w-px bg-icon-muted opacity-60" /> : null}
       <ThemedSwitch
         accessibilityLabel={gt`Enable ${{ environment: props.label }}`}
         style={{ alignSelf: "center" }}

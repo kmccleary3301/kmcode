@@ -20,10 +20,8 @@ vi.mock("@expo/ui/jetpack-compose", () => {
       ConfirmButton: Slot,
     }),
     Button,
-    OutlinedButton: Button,
     Column: Slot,
     FlowRow: Slot,
-    Icon: () => null,
     OutlinedTextField: Object.assign(Slot, { Label: Slot, Placeholder: Slot }),
     Text: Slot,
     useNativeState: (value: unknown) => ({ get: () => value }),
@@ -36,7 +34,7 @@ vi.mock("../../features/settings/appearance/AppearancePreferencesProvider", () =
   useAppearancePreferences: () => ({ themeVariables: {} }),
 }));
 vi.mock("../../features/settings/appearance/useScaledTextRole", () => ({
-  useScaledTextRole: () => ({}),
+  useNativeTextStyle: () => ({}),
 }));
 vi.mock("../../lib/mobileTheme", () => ({ themeColorWithContrast: () => "#ffffff" }));
 

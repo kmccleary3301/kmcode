@@ -40,6 +40,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { Sheet } from "../../components/ui/Sheet";
@@ -128,12 +129,20 @@ function useSampleChipContent(): ThreadRowItemContent {
       m,
       SAMPLE_NOW,
     ),
+    activity: {
+      kind: "message",
+      text: gt({
+        context: "sample thread activity in row layout settings",
+      })`Checked the latest changes`,
+      subagentCount: 2,
+    },
     metrics,
     tone: {
       text: "text-foreground-tertiary",
       icon: "accent-foreground-tertiary",
       mutedIcon: "accent-foreground-muted",
       time: "text-foreground-tertiary",
+      activity: "text-foreground-secondary",
       providerSurfaceColor: undefined,
     },
   };
@@ -308,7 +317,7 @@ export function SettingsThreadRowsRouteScreen() {
     <SettingsScreen title={gt`Thread rows`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-6 px-5 pt-4"
+        contentContainerClassName="gap-6 px-4 pt-3"
         contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
         scrollEnabled={!dragging}
       >
@@ -335,39 +344,14 @@ export function SettingsThreadRowsRouteScreen() {
               </Text>
             </Pressable>
           </View>
-          <View className="flex-row gap-2 px-0.5">
-            {([false, true] as const).map((value) => {
-              const active = showsEnvironments === value;
-              const label = value ? gt`Multiple environments` : gt`One environment`;
-              return (
-                <Pressable
-                  key={String(value)}
-                  accessibilityRole="button"
-                  accessibilityLabel={label}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => setSeveral(value)}
-                  className={cn(
-                    "flex-1 items-center rounded-full border px-3 py-1.5 active:opacity-70",
-                    active
-                      ? "border-primary bg-grouped-card"
-                      : "border-transparent bg-grouped-card/60",
-                  )}
-                >
-                  <Text
-                    numberOfLines={1}
-                    className={cn(
-                      "text-xs",
-                      active
-                        ? "font-t3-bold text-foreground"
-                        : "font-t3-medium text-foreground-muted",
-                    )}
-                  >
-                    {label}
-                  </Text>
-                </Pressable>
-              );
-            })}
-          </View>
+          <SegmentedControl
+            options={[
+              { value: "one", label: gt`One environment` },
+              { value: "several", label: gt`Multiple environments` },
+            ]}
+            selected={showsEnvironments ? "several" : "one"}
+            onSelect={(value) => setSeveral(value === "several")}
+          />
           <SettingsSection>
             <ScrollView
               nestedScrollEnabled
@@ -509,6 +493,7 @@ export function SettingsThreadRowsRouteScreen() {
           />
         </View>
         <SettingsSection
+          separated
           title={gt`Swipe actions`}
           footer={gt`A full swipe runs the first button. Snooze opens a time picker.`}
         >
@@ -617,7 +602,7 @@ function ItemFormSheet(props: {
     <Sheet title={gt`Show ${{ item: name }} as`} onClose={props.onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
-        contentContainerClassName="gap-4 px-5 pt-2 pb-8"
+        contentContainerClassName="gap-4 px-4 pt-3 pb-8"
       >
         <View className="flex-row gap-2.5">
           {forms.map((form) => (

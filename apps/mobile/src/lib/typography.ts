@@ -31,3 +31,8 @@ export const MOBILE_TEXT_CLASSES = {
   largeTitle: "text-2xl",
   display: "text-3xl",
 } as const satisfies Record<keyof typeof MOBILE_TYPOGRAPHY, string>;
+
+/** Code reads tighter than prose, so it does not take the reply's line height. */
+export function codeLineHeight(fontSize: number): number {
+  return Math.round(fontSize * 0.9 * 1.5);
+}

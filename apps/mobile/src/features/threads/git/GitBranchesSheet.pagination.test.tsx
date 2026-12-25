@@ -50,6 +50,10 @@ vi.mock("../../../components/ui/ListSection", () => ({
     return props.children;
   },
 }));
+vi.mock("react-native", () => ({ View: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../../../components/ui/ListToggleRow", () => ({
+  ListToggleRow: () => null,
+}));
 vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ListChoiceRow: (props: PressProps) => {
     useMounted(harness.rows, props);

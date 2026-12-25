@@ -1,5 +1,5 @@
 import { useGT } from "gt-react-native";
-import { Box, Icon, RNHostView } from "@expo/ui/jetpack-compose";
+import { Box, RNHostView } from "@expo/ui/jetpack-compose";
 import { size } from "@expo/ui/jetpack-compose/modifiers";
 import type { MenuAction } from "@react-native-menu/menu";
 import {
@@ -10,22 +10,22 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Pressable, View } from "react-native";
+import { View } from "react-native";
+import Animated from "react-native-reanimated";
 
 import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
 import { AndroidAnchoredMenu } from "./AndroidAnchoredMenu.android";
-import { AndroidHeaderIconButton } from "./AndroidScreenHeader.android";
+import { AndroidHeaderIconButton, AppBarEdgeFade } from "./AndroidScreenHeader.android";
 import { AppText } from "./AppText";
 import { NativeAppBar } from "./NativeAppBar.android";
-import { useControlTheme } from "./useControlTheme";
+import { FADE_IN, FADE_OUT, MotionStage } from "./Motion";
 import { useToolbarLayout } from "./useToolbarLayout";
 
-const SEARCH_ICON = require("../../../assets/icons/search.xml");
-const FILTER_ICON = require("../../../assets/icons/filter.xml");
-const FILTER_FILLED_ICON = require("../../../assets/icons/filter-filled.xml");
 // Material TopAppBar: 48dp icon buttons, the last one 4dp from the end.
 const ACTION_SIZE = 48;
-const ACTION_END_INSET = 4;
+const ACTION_START_INSET = 4;
+// A 48dp button holds a 40dp circle, so this puts the circle on the 16dp margin of the rows below.
+const ACTION_END_INSET = 12;
 
 export interface WorkspaceAppBarProps {
   readonly title: string;
@@ -127,7 +127,7 @@ export function WorkspaceAppBar(props: WorkspaceAppBarProps) {
 }
 
 /**
- * Every tab draws the same bar, so a switch only changes its contents. The actions are Compose nodes
+ * Every tab draws the same bar, so a switch only changes its contents. The actions sit over the bar
  * and the title host keeps one height: React Native content hosted in Compose lags Compose's layout
  * by a frame whenever its size changes, which showed as the filter jumping between tabs.
  */
@@ -135,46 +135,33 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
   const gt = useGT();
   const { search, filter } = props;
   const searching = search?.active === true;
-  const { colors } = useControlTheme();
-  const tint = colors["--color-header-foreground"];
   const { height, paddingTop, paddingBottom } = useToolbarLayout();
   const filterMenu = filter ? (
     <AndroidAnchoredMenu
       actions={filter.actions}
       onPressAction={({ nativeEvent }) => filter.onSelect(nativeEvent.event)}
     >
-      {(open) =>
-        searching ? (
-          <AndroidHeaderIconButton
-            accessibilityLabel={filter.accessibilityLabel}
-            icon={
-              filter.customized
-                ? "line.3.horizontal.decrease.circle.fill"
-                : "line.3.horizontal.decrease.circle"
-            }
-            onPress={open}
-          />
-        ) : (
-          // The bar draws the icon; this takes the touch so the menu can anchor to the slot.
-          <Pressable
-            accessibilityLabel={filter.accessibilityLabel}
-            accessibilityRole="button"
-            android_ripple={{ borderless: true, radius: 20 }}
-            onPress={open}
-            style={{ width: ACTION_SIZE, height: ACTION_SIZE }}
-          />
-        )
-      }
+      {(open) => (
+        <AndroidHeaderIconButton
+          accessibilityLabel={filter.accessibilityLabel}
+          icon={
+            filter.customized
+              ? "line.3.horizontal.decrease.circle.fill"
+              : "line.3.horizontal.decrease.circle"
+          }
+          onPress={open}
+        />
+      )}
     </AndroidAnchoredMenu>
   ) : null;
   return (
-    <View className="bg-header" style={{ paddingTop, paddingBottom }}>
+    <MotionStage phase={searching} className="bg-screen" style={{ paddingTop, paddingBottom }}>
       {searching ? (
         <View
           className="flex-row items-center gap-1"
           style={{
             height,
-            paddingStart: ACTION_END_INSET,
+            paddingStart: ACTION_START_INSET,
             paddingEnd: filterMenu ? ACTION_END_INSET : 16,
           }}
         >
@@ -191,62 +178,47 @@ function WorkspaceAppBarView(props: WorkspaceAppBarProps) {
           <NativeAppBar
             title={
               <RNHostView matchContents={{ vertical: true }}>
-                <View
+                <MotionStage
+                  phase={props.title}
                   collapsable={false}
                   className="justify-center"
                   style={{ height: ACTION_SIZE }}
                 >
                   {props.titleContent ?? (
-                    <AppText textRole="title" numberOfLines={1} className="text-header-foreground">
+                    <AppText
+                      textRole="title"
+                      numberOfLines={1}
+                      className="font-t3-bold text-foreground"
+                    >
                       {props.title}
                     </AppText>
                   )}
-                </View>
+                </MotionStage>
               </RNHostView>
             }
-            // Both slots always exist: Expo UI applies a child insert or removal a frame before the
-            // other children's new props, so changing the slot count drew the wrong glyph mid-switch.
             nativeActions={
-              <>
-                {/* Not a Compose button: a disabled one would stay in the accessibility tree unnamed. */}
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                  <Icon source={SEARCH_ICON} size={24} tint={search ? tint : "transparent"} />
-                </Box>
-                <Box contentAlignment="center" modifiers={[size(ACTION_SIZE, ACTION_SIZE)]}>
-                  <Icon
-                    source={filter?.customized ? FILTER_FILLED_ICON : FILTER_ICON}
-                    size={24}
-                    tint={filter ? tint : "transparent"}
-                  />
-                </Box>
-              </>
+              <Box modifiers={[size(ACTION_SIZE * 2 + ACTION_END_INSET, ACTION_SIZE)]} />
             }
           />
-          {search ? (
-            <Pressable
-              accessibilityLabel={search.accessibilityLabel}
-              accessibilityRole="button"
-              android_ripple={{ borderless: true, radius: 20 }}
-              onPress={search.onOpen}
-              className="absolute"
-              style={{
-                right: ACTION_END_INSET + ACTION_SIZE,
-                top: (height - ACTION_SIZE) / 2,
-                width: ACTION_SIZE,
-                height: ACTION_SIZE,
-              }}
-            />
-          ) : null}
-          {filter ? (
-            <View
-              className="absolute"
-              style={{ right: ACTION_END_INSET, top: (height - ACTION_SIZE) / 2 }}
-            >
-              {filterMenu}
-            </View>
-          ) : null}
+          <View
+            pointerEvents="box-none"
+            className="absolute flex-row items-center"
+            style={{ right: ACTION_END_INSET, height }}
+          >
+            {search ? (
+              <Animated.View entering={FADE_IN} exiting={FADE_OUT}>
+                <AndroidHeaderIconButton
+                  accessibilityLabel={search.accessibilityLabel}
+                  icon="magnifyingglass"
+                  onPress={search.onOpen}
+                />
+              </Animated.View>
+            ) : null}
+            {filterMenu}
+          </View>
         </View>
       )}
-    </View>
+      <AppBarEdgeFade />
+    </MotionStage>
   );
 }

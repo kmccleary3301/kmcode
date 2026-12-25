@@ -134,14 +134,6 @@ const universalEntityDecoder = NodeModule.createRequire(
 
 const browserTestProject = {
   extends: true,
-  resolve: {
-    alias: [
-      {
-        find: /^decode-named-character-reference$/u,
-        replacement: universalEntityDecoder,
-      },
-    ],
-  },
   // Pre-bundle lazy browser and worker dependencies to avoid mid-run reloads.
   optimizeDeps: {
     include: [
@@ -482,6 +474,7 @@ export default defineConfig(({ command, mode }) => {
         "@pierre/diffs/edit",
         "@pierre/diffs/react",
         "@pierre/diffs/worker/worker.js",
+        "@stream-mdx/worker/engine",
         "@t3tools/client-runtime > @zip.js/zip.js/index-native.cjs",
         "effect/Array",
         "effect/Order",
@@ -515,6 +508,12 @@ export default defineConfig(({ command, mode }) => {
     resolve: {
       tsconfigPaths: true,
       dedupe: ["react", "react-dom"],
+      alias: [
+        {
+          find: /^decode-named-character-reference$/u,
+          replacement: universalEntityDecoder,
+        },
+      ],
     },
     // Dev transforms default to esnext, so Safari gets `using` it cannot parse.
     // Mirror the build's baseline-widely-available list; Oxc lowers `using` for

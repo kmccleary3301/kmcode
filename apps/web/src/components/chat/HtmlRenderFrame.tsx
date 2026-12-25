@@ -7,7 +7,7 @@ import {
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { T, useGT, Var } from "gt-react";
-import { Maximize2Icon } from "lucide-react";
+import { Maximize2Icon, PaletteIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
@@ -22,6 +22,16 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MIN_URL_LIFE_MS = 5 * 60_000;
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
+const enhancedAppearanceByAttachment = new Map<string, boolean>();
+
+function rememberEnhancedAppearance(attachmentId: string, enhanced: boolean) {
+  enhancedAppearanceByAttachment.delete(attachmentId);
+  enhancedAppearanceByAttachment.set(attachmentId, enhanced);
+  if (enhancedAppearanceByAttachment.size > MAX_MEASURED_CONTENT_HEIGHTS) {
+    const oldest = enhancedAppearanceByAttachment.keys().next().value;
+    if (oldest !== undefined) enhancedAppearanceByAttachment.delete(oldest);
+  }
+}
 
 // The height each render's page last reported, so a remounted frame opens at it before its page loads.
 const measuredContentHeights = new Map<string, number>();
@@ -43,6 +53,13 @@ export function HtmlRenderFrame(props: {
 }) {
   const gt = useGT();
   const { attachmentId, title } = props.htmlRender;
+  const [enhancedAppearance, setEnhancedAppearance] = useState(
+    () => enhancedAppearanceByAttachment.get(attachmentId) ?? false,
+  );
+  const changeEnhancedAppearance = (enhanced: boolean) => {
+    rememberEnhancedAppearance(attachmentId, enhanced);
+    setEnhancedAppearance(enhanced);
+  };
   const [width, setWidth] = useState(HTML_RENDER_COLUMN_WIDTH);
   const observeBox = (box: HTMLDivElement) => {
     setWidth(box.clientWidth);
@@ -94,6 +111,7 @@ export function HtmlRenderFrame(props: {
             threadRef={props.threadRef}
             className="block size-full"
             containScroll
+            enhancedAppearance={enhancedAppearance}
             onContentHeight={(height) => {
               rememberContentHeight(attachmentId, height);
               setContentHeight(height);
@@ -101,6 +119,39 @@ export function HtmlRenderFrame(props: {
             onFullscreenChange={onFullscreenChange}
           />
           <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+            <span
+              className={
+                enhancedAppearance
+                  ? "inline-flex rounded-full ring-1 ring-primary/60"
+                  : "inline-flex"
+              }
+            >
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    aria-label={
+                      enhancedAppearance
+                        ? gt`Disable enhanced styling`
+                        : gt`Enable enhanced styling`
+                    }
+                    aria-pressed={enhancedAppearance}
+                    size="icon-xs"
+                    variant="glass"
+                    onClick={() => changeEnhancedAppearance(!enhancedAppearance)}
+                  />
+                }
+                label={
+                  enhancedAppearance ? (
+                    <T>Disable enhanced styling</T>
+                  ) : (
+                    <T>Enable enhanced styling</T>
+                  )
+                }
+                side="left"
+              >
+                <PaletteIcon className="size-3.5" />
+              </SharedTooltipTrigger>
+            </span>
             <SharedTooltipTrigger
               render={
                 <Button
@@ -140,6 +191,8 @@ export function HtmlRenderFrame(props: {
               src={expandedSrc}
               htmlRender={props.htmlRender}
               threadRef={props.threadRef}
+              enhancedAppearance={enhancedAppearance}
+              onEnhancedAppearanceChange={changeEnhancedAppearance}
               onClose={() => setExpandedSrc(null)}
             />
           ) : null}

@@ -46,14 +46,14 @@ describe("bare URL autolinks", () => {
   it("links URLs on single-label hosts, which GFM autolinking skips", async () => {
     expect(
       await linksIn(
-        "Pick: http://localhost:3166/dev/proto-trace-viewer?variant=raw-transcript\n\nTailnet: https://km-dev-kyle:8080/",
+        "Pick: http://localhost:3166/dev/proto-trace-viewer?variant=raw-transcript\n\nTailnet: https://build-host:8080/",
       ),
     ).toEqual([
       {
         href: "http://localhost:3166/dev/proto-trace-viewer?variant=raw-transcript",
         text: "http://localhost:3166/dev/proto-trace-viewer?variant=raw-transcript",
       },
-      { href: "https://km-dev-kyle:8080/", text: "https://km-dev-kyle:8080/" },
+      { href: "https://build-host:8080/", text: "https://build-host:8080/" },
     ]);
   });
 

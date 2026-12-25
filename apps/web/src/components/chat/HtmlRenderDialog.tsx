@@ -5,7 +5,7 @@ import {
   type HtmlRenderReference,
 } from "@t3tools/shared/htmlRender";
 import { useGT } from "gt-react";
-import { MinusIcon, PlusIcon, XIcon } from "lucide-react";
+import { MinusIcon, PaletteIcon, PlusIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
 import { observeResize } from "~/lib/observeResize";
@@ -18,6 +18,8 @@ export function HtmlRenderDialog(props: {
   readonly src: string;
   readonly htmlRender: HtmlRenderReference;
   readonly threadRef?: ScopedThreadRef | undefined;
+  readonly enhancedAppearance: boolean;
+  readonly onEnhancedAppearanceChange: (enhanced: boolean) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -68,6 +70,7 @@ export function HtmlRenderDialog(props: {
                   title={title}
                   threadRef={props.threadRef}
                   className="block size-full outline-none"
+                  enhancedAppearance={props.enhancedAppearance}
                   onContentHeight={setContentHeight}
                   onUnhandledEscape={props.onClose}
                 />
@@ -77,6 +80,27 @@ export function HtmlRenderDialog(props: {
           <div className="mt-2 flex min-w-0 items-center justify-center gap-3 text-xs text-white/80">
             <span className="truncate">{title}</span>
             <div className="flex shrink-0 items-center gap-1">
+              <span
+                className={
+                  props.enhancedAppearance
+                    ? "inline-flex rounded-md ring-1 ring-white/50"
+                    : "inline-flex"
+                }
+              >
+                <Button
+                  aria-label={
+                    props.enhancedAppearance
+                      ? gt`Disable enhanced styling`
+                      : gt`Enable enhanced styling`
+                  }
+                  aria-pressed={props.enhancedAppearance}
+                  size="icon-sm"
+                  variant="overlay"
+                  onClick={() => props.onEnhancedAppearanceChange(!props.enhancedAppearance)}
+                >
+                  <PaletteIcon />
+                </Button>
+              </span>
               <Button
                 aria-label={gt`Zoom out`}
                 size="icon-sm"

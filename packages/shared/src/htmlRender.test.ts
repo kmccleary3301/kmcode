@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vite-plus/test";
+import { widgetCss } from "@stream-mdx/widget-theme";
 
+import { HTML_RENDER_APPEARANCE_MARKUP } from "./htmlRenderAppearance.ts";
 import {
   htmlRenderFrameHeight,
   injectHtmlRenderBootstrap,
   readHtmlRenderImageRequest,
   readHtmlRenderLinkRequest,
+  upgradeHtmlRenderAppearance,
 } from "./htmlRender.ts";
 import { htmlRenderFromToolItem } from "./toolOutput.ts";
 
@@ -39,6 +42,37 @@ describe("injectHtmlRenderBootstrap", () => {
     expect(themeAt).toBeLessThan(injected.indexOf(":root{--background:red}"));
     expect(injected).toContain('<meta charset="utf-8">');
     expect(injected).toContain('name="viewport"');
+    expect(injected).toContain("t3-html-render-appearance:v1:start");
+    expect(injected).toContain("t3-html-render-appearance:v1:end");
+    expect(injected).toContain(HTML_RENDER_APPEARANCE_MARKUP);
+    expect(injected).not.toContain(`<style>${widgetCss}</style>`);
+  });
+
+  it("upgrades only the exact legacy widget bootstrap once", () => {
+    const legacy = `<html><head><style id="t3-theme">:root{--background:#000}</style><style>${widgetCss}</style><script>legacyBridge()</script></head><body>widget</body></html>`;
+    const upgraded = upgradeHtmlRenderAppearance(legacy);
+    expect(upgraded).not.toBe(legacy);
+    expect(upgraded).toContain("t3-html-render-appearance:v1:start");
+    expect(upgraded).toContain("<script>legacyBridge()</script>");
+    expect(upgradeHtmlRenderAppearance(upgraded)).toBe(upgraded);
+    expect(upgradeHtmlRenderAppearance("<style>custom</style><p>not a widget bootstrap</p>")).toBe(
+      "<style>custom</style><p>not a widget bootstrap</p>",
+    );
+  });
+
+  it("recognizes pre-stylesheet pages and leaves their bridge and author rules intact", () => {
+    const theme = '<style id="t3-theme">:root{--background:#000}</style>';
+    const author = "<style>button{color:red}</style><button>Run</button>";
+    const bridge =
+      '<script>(function(){var s=document.getElementById("t3-theme"),n=0,P=/[#&]t3-contain-scroll/.test(location.hash)})();</script>';
+    const upgraded = upgradeHtmlRenderAppearance(theme + bridge + author);
+    expect(upgraded).toContain(HTML_RENDER_APPEARANCE_MARKUP);
+    expect(upgraded.endsWith(bridge + author)).toBe(true);
+    expect(upgradeHtmlRenderAppearance(upgraded)).toBe(upgraded);
+  });
+  it("does not mistake a theme marker without the legacy widget CSS for a widget bootstrap", () => {
+    const custom = '<style id="t3-theme">:root{--background:#000}</style><style>custom</style>';
+    expect(upgradeHtmlRenderAppearance(custom)).toBe(custom);
   });
 
   it("wraps fragments without a head and keeps existing meta tags", () => {

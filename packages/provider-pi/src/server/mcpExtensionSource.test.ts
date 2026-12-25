@@ -14,6 +14,7 @@ import {
   PI_T3_MCP_EXTENSION_SOURCE,
   PI_T3_PREPARED_COMPACTION_COMMAND,
   PI_T3_SERVICE_TIER_COMMAND,
+  T3_OMP_RUNTIME_ENV,
 } from "./mcpExtensionSource.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 
@@ -744,7 +745,10 @@ describe("Pi service tier", () => {
 
 describe("Pi background compaction", () => {
   type Handler = (event: unknown, ctx: unknown) => unknown;
-  const load = async (settings?: Record<string, unknown>) => {
+  const load = async (
+    settings?: Record<string, unknown>,
+    environment: Record<string, string> = {},
+  ) => {
     const handlers = new Map<string, Handler>();
     const commands = new Map<string, CommandHandler>();
     const source = NodeModule.stripTypeScriptTypes(
@@ -754,7 +758,7 @@ describe("Pi background compaction", () => {
       ),
     );
     await NodeVM.runInNewContext(`${source}\nt3McpExtension(pi)`, {
-      process: { env: {} },
+      process: { env: environment },
       Buffer,
       pi: {
         on: (name: string, handler: Handler) => handlers.set(name, handler),
@@ -765,6 +769,13 @@ describe("Pi background compaction", () => {
     });
     return { handlers, commands };
   };
+
+  it("does not register Pi compaction hooks in OMP", async () => {
+    const { handlers, commands } = await load(undefined, { [T3_OMP_RUNTIME_ENV]: "1" });
+    assert.isFalse(handlers.has("session_before_compact"));
+    assert.isFalse(commands.has(PI_T3_PREPARED_COMPACTION_COMMAND));
+    assert.isFalse(commands.has(PI_T3_COMPACTION_POINT_COMMAND));
+  });
 
   it("reports where Pi compacts for the current model", async () => {
     const big = { provider: "openai", id: "big", contextWindow: 500_000 };

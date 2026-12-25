@@ -12,6 +12,7 @@ import * as DateTime from "effect/DateTime";
 /** One message of a conversation that happened before its thread ran here. */
 export interface ImportedHistoryMessage {
   readonly role: "user" | "assistant" | "reasoning";
+  readonly phase?: Extract<OrchestrationV2TurnItem, { type: "assistant_message" }>["phase"];
   readonly text: string;
   readonly createdAt: string;
 }
@@ -90,6 +91,7 @@ export function importedMessageEvents(input: {
           type: "assistant_message",
           messageId,
           text: input.message.text,
+          ...(input.message.phase === undefined ? {} : { phase: input.message.phase }),
           streaming: false,
         };
   return [

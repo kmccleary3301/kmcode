@@ -8,7 +8,7 @@ export {
   type PiAdapterDriverEnv,
 } from "./server/adapter.ts";
 export { OMP_DIALECT, PI_DIALECT, parseOmpVersion, type PiDialect } from "./server/dialect.ts";
-export { isOmpNarration } from "./server/narration.ts";
+export { isOmpNarration, ompTextPhase } from "./server/narration.ts";
 export {
   makePiRpcConnection,
   PiRpcError,

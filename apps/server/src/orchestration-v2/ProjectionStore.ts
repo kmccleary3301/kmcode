@@ -6756,7 +6756,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND json_extract(child.payload_json, '$.lineage.parentThreadId') IS NOT NULL
                   AND json_extract(child.payload_json, '$.forkedFrom.type') = 'node'
                   ELSE 0 END
-                  -- A follow-up can still need a result after the original transfer.
+                  -- The original transfer says nothing about a later task's result or queue hold.
                   AND (EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS requested
                       INDEXED BY orchestration_v2_projection_runs_delegated_task_idx
@@ -6765,7 +6765,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     WHERE requested.thread_id = child.thread_id
                       AND json_valid(requested.payload_json)
                       AND json_extract(requested.payload_json, '$.delegatedTaskId') IS NOT NULL
-                      AND requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+                      AND (
+                        requested.status IN ('completed', 'interrupted', 'failed', 'cancelled', 'rolled_back')
+                        OR (requested.status = 'queued'
+                          AND json_extract(requested.payload_json, '$.queueHeld') IS 1
+                          AND task.status IN ('pending', 'running', 'waiting'))
+                      )
                       AND task.child_thread_id = child.thread_id
                       AND json_extract(task.payload_json, '$.origin') = 'app_owned'
                       AND json_extract(task.payload_json, '$.result') IS NULL

@@ -33,6 +33,9 @@ export interface StoryProviderConfig {
   readonly scriptOpenSession?: boolean;
   readonly scriptResumeThread?: boolean;
   readonly supportsResumeTurn?: boolean;
+  readonly prefersMessageReferences?: boolean;
+  /** Offer preparation without expecting a call in the unwatched-usage story. */
+  readonly prepareCompaction?: true;
   readonly continuationKey?: string;
   readonly planSelectionTransition?: ProviderAdapter.ProviderAdapter["Service"]["planSelectionTransition"];
   readonly needsOwnTurn?: ProviderAdapter.ProviderAdapter["Service"]["needsOwnTurn"];
@@ -182,6 +185,10 @@ export const make = (input: {
           updatedAt: now,
           lastError: null,
         },
+        prefersMessageReferences: input.config.prefersMessageReferences === true,
+        ...(input.config.prepareCompaction === true
+          ? { prepareCompaction: () => Effect.die("unexpected prepareCompaction") }
+          : {}),
         supportsRestartSteerReceipts: () => driver === "codex",
         events: Stream.fromQueue(events),
         ensureThread: ({ threadId }) => Effect.succeed(newProviderThread(threadId, now, null)),

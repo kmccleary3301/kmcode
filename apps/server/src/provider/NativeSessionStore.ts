@@ -10,7 +10,7 @@ import * as NodeReadline from "node:readline";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { isOmpNarration } from "@t3tools/provider-pi/server";
+import { isOmpNarration, ompTextPhase } from "@t3tools/provider-pi/server";
 
 import type {
   ProviderInstanceId,
@@ -42,6 +42,7 @@ export interface NativeSessionFile {
 export type NativeHistoryMessage =
   | {
       readonly role: "user" | "assistant";
+      readonly phase?: ReturnType<typeof ompTextPhase>;
       readonly text: string;
       readonly createdAt: string;
     }
@@ -61,6 +62,7 @@ export type NativeHistoryMessage =
             readonly outputText: string;
             readonly details: unknown;
             readonly isError: boolean;
+            readonly interrupted?: boolean;
             readonly completedAt: string;
           }
         | undefined;
@@ -424,25 +426,36 @@ export async function readNativeHistory(
   const history: Array<NativeHistoryMessage> = [];
   const toolIndexes = new Map<string, number>();
   for (const record of branch) {
-    const message = asRecord(record.message);
+    // OMP appends a custom job_result instead of a second toolResult when
+    // background work finishes. Only apply it to a call on the active branch.
+    const job =
+      runtime === "omp" && record.type === "custom" && record.customType === "job_result"
+        ? asRecord(record.data)
+        : undefined;
+    const message = job ? asRecord(job.result) : asRecord(record.message);
     const createdAt = isoTimestamp(record.timestamp ?? message?.timestamp);
-    if (record.type !== "message" || message === undefined || createdAt === undefined) continue;
+    if ((!job && record.type !== "message") || message === undefined || createdAt === undefined)
+      continue;
     if (message.role === "user") {
       const text = contentText(message.content, false);
       if (text !== undefined) history.push({ role: "user", text, createdAt });
       continue;
     }
-    if (message.role === "toolResult") {
-      const toolCallId = nonEmpty(message.toolCallId);
+    if (job || message.role === "toolResult") {
+      const toolCallId = nonEmpty(job ? job.toolCallId : message.toolCallId);
       const index = toolCallId === undefined ? undefined : toolIndexes.get(toolCallId);
       const call = index === undefined ? undefined : history[index];
       if (index === undefined || call?.role !== "tool") continue;
+      const state =
+        runtime === "omp" ? asRecord(asRecord(message.details)?.async)?.state : undefined;
+      if (state === "running") continue;
       history[index] = {
         ...call,
         result: {
           outputText: contentText(message.content, false) ?? "",
           details: message.details,
-          isError: message.isError === true,
+          isError: message.isError === true || state === "failed",
+          ...(state === "cancelled" && { interrupted: true }),
           completedAt: createdAt,
         },
       };
@@ -455,6 +468,10 @@ export async function readNativeHistory(
       continue;
     }
     if (!Array.isArray(message.content)) continue;
+    const stoppedWithoutTools =
+      runtime === "omp" &&
+      message.stopReason === "stop" &&
+      !message.content.some((part) => asRecord(part)?.type === "toolCall");
     for (const content of message.content) {
       const block = asRecord(content);
       const text =
@@ -465,11 +482,19 @@ export async function readNativeHistory(
           block?.type === "thinking" && !(runtime === "omp" && isOmpNarration(block))
             ? "reasoning"
             : "assistant";
+        const phase =
+          runtime === "omp" && block?.type === "text"
+            ? ompTextPhase(nonEmpty(block.textSignature), stoppedWithoutTools)
+            : undefined;
         const previous = history.at(-1);
-        if (previous?.role === role && previous.createdAt === createdAt) {
+        if (
+          previous?.role === role &&
+          previous.createdAt === createdAt &&
+          (previous.role === "reasoning" || previous.phase === phase)
+        ) {
           history[history.length - 1] = { ...previous, text: `${previous.text}\n\n${text}` };
         } else {
-          history.push({ role, text, createdAt });
+          history.push({ role, text, createdAt, ...(phase === undefined ? {} : { phase }) });
         }
         continue;
       }

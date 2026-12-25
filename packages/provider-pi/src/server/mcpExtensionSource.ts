@@ -16,6 +16,7 @@ export const T3_MCP_BEARER_ENV = "T3_MCP_BEARER_TOKEN";
 export const T3_PI_RUNTIME_MODE_ENV = "T3_PI_RUNTIME_MODE";
 export const T3_PI_RUNTIME_INSTRUCTIONS_ENV = "T3_PI_RUNTIME_INSTRUCTIONS";
 export const T3_PI_MCP_EXTENSION_PATH_ENV = "T3_PI_MCP_EXTENSION_PATH";
+export const T3_OMP_RUNTIME_ENV = "T3_OMP_RUNTIME";
 export const PI_T3_SERVICE_TIER_COMMAND = "t3-service-tier";
 export const PI_T3_PREPARED_COMPACTION_COMMAND = "t3-prepared-compaction";
 // Pi reports no compaction settings over RPC, so the extension reports its model's compaction
@@ -111,6 +112,7 @@ const URL_ENV = ${JSON.stringify(T3_MCP_URL_ENV)};
 const TOKEN_ENV = ${JSON.stringify(T3_MCP_BEARER_ENV)};
 const RUNTIME_MODE_ENV = ${JSON.stringify(T3_PI_RUNTIME_MODE_ENV)};
 const EXTENSION_PATH_ENV = ${JSON.stringify(T3_PI_MCP_EXTENSION_PATH_ENV)};
+const OMP_RUNTIME_ENV = ${JSON.stringify(T3_OMP_RUNTIME_ENV)};
 const RUNTIME_INSTRUCTIONS_ENV = ${JSON.stringify(T3_PI_RUNTIME_INSTRUCTIONS_ENV)};
 const BROWSER_TOOLS_ENV = ${JSON.stringify(T3_MCP_BROWSER_TOOLS_ENV)};
 const BROWSER_INSTRUCTIONS = ${JSON.stringify(T3_CODE_BROWSER_TOOL_INSTRUCTIONS.trim())};
@@ -474,6 +476,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     },
   });
 
+  if (process.env[OMP_RUNTIME_ENV] !== "1") {
   // Off until T3 asks, so the status exists only while background compaction is on.
   let reportsCompactionPoint = false;
   const reportCompactionPoint = (model, ctx, cleared = false) => {
@@ -575,6 +578,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
     };
   });
 
+  }
   // An image whose declared type disagrees with its bytes makes Anthropic reject the request, and it
   // stays in history. Relabel every image from its bytes before each model call, including older ones.
   const imageMimeType = (data: string): string | undefined => {

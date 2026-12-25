@@ -1,9 +1,7 @@
 import { trimUnescapedCliArgEdges } from "@t3tools/contracts";
 import { tokenizeCliArgs } from "@t3tools/shared/cliArgs";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-
 import type { McpProviderSessionConfig } from "@t3tools/provider-core/server/mcpSession";
+import { materializeExtension } from "./materializeExtension.ts";
 import {
   PI_T3_MCP_EXTENSION_FILENAME,
   PI_T3_MCP_EXTENSION_SOURCE,
@@ -13,6 +11,7 @@ import {
   T3_PI_RUNTIME_INSTRUCTIONS_ENV,
   T3_PI_RUNTIME_MODE_ENV,
   T3_PI_MCP_EXTENSION_PATH_ENV,
+  T3_OMP_RUNTIME_ENV,
 } from "./mcpExtensionSource.ts";
 
 const RESERVED_PI_LAUNCH_ARGUMENTS = new Set([
@@ -226,31 +225,8 @@ function withoutToolSelectionArgs(args: ReadonlyArray<string>): ReadonlyArray<st
   return filtered;
 }
 
-function piT3McpExtensionDestPath(cacheDir: string): string {
-  return `${cacheDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
-}
-
-export const materializePiT3McpExtension = Effect.fn("materializePiT3McpExtension")(function* (
-  cacheDir: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  yield* fs.makeDirectory(cacheDir, { recursive: true });
-  const dest = piT3McpExtensionDestPath(cacheDir);
-  const existing = yield* fs.readFileString(dest).pipe(Effect.orElseSucceed(() => ""));
-  if (existing !== PI_T3_MCP_EXTENSION_SOURCE) {
-    // Concurrent pi launches read this file: stage it in a per-call directory
-    // and rename so readers and other writers never see a partial file.
-    yield* Effect.scoped(
-      Effect.gen(function* () {
-        const stagingDir = yield* fs.makeTempDirectoryScoped({ directory: cacheDir });
-        const staging = `${stagingDir.replace(/\\/g, "/")}/${PI_T3_MCP_EXTENSION_FILENAME}`;
-        yield* fs.writeFileString(staging, PI_T3_MCP_EXTENSION_SOURCE);
-        yield* fs.rename(staging, dest).pipe(Effect.retry({ times: 3 }));
-      }),
-    );
-  }
-  return dest;
-});
+export const materializePiT3McpExtension = (cacheDir: string) =>
+  materializeExtension(cacheDir, PI_T3_MCP_EXTENSION_FILENAME, PI_T3_MCP_EXTENSION_SOURCE);
 
 export function buildPiRpcLaunch(input: {
   readonly launchArgs: ReadonlyArray<string>;
@@ -269,11 +245,17 @@ export function buildPiRpcLaunch(input: {
   readonly disableTools?: boolean;
   readonly runtimeMode?: "approval-required" | "auto-accept-edits" | "auto" | "full-access";
   readonly runtimeInstructions?: string;
+  readonly dialect?: "pi" | "omp";
+  readonly ompMemoryExtensionPath?: string;
 }): {
   readonly args: ReadonlyArray<string>;
   readonly env: NodeJS.ProcessEnv;
 } {
-  const hasT3Extension = input.disableExtensions !== true && input.extensionPath !== undefined;
+  const isOmp = input.dialect === "omp";
+  const ompNoTools =
+    isOmp && (input.launchArgs.includes("--no-tools") || input.launchArgs.includes("-nt"));
+  const hasT3Extension =
+    input.disableExtensions !== true && !ompNoTools && input.extensionPath !== undefined;
   const hasT3Mcp = hasT3Extension && input.mcpSession !== undefined;
   const extensionSafeArgs =
     input.disableExtensions === true
@@ -310,6 +292,17 @@ export function buildPiRpcLaunch(input: {
   ) {
     args.push("--extension", input.extensionPath);
   }
+  if (
+    isOmp &&
+    !ompNoTools &&
+    input.disableExtensions !== true &&
+    input.disableTools !== true &&
+    input.shortLived !== true &&
+    input.ompMemoryExtensionPath !== undefined &&
+    !hasExplicitExtension(args, input.ompMemoryExtensionPath)
+  ) {
+    args.push("--extension", input.ompMemoryExtensionPath);
+  }
   const environment = { ...input.environment };
   // MCP credentials belong to this T3 session; discard inherited server/parent credentials.
   delete environment[T3_MCP_URL_ENV];
@@ -317,11 +310,13 @@ export function buildPiRpcLaunch(input: {
   delete environment[T3_MCP_BROWSER_TOOLS_ENV];
   delete environment[T3_PI_MCP_EXTENSION_PATH_ENV];
   delete environment[T3_PI_RUNTIME_INSTRUCTIONS_ENV];
+  delete environment[T3_OMP_RUNTIME_ENV];
 
   return {
     args,
     env: {
       ...environment,
+      ...(isOmp ? { [T3_OMP_RUNTIME_ENV]: "1" } : {}),
       ...(hasT3Extension && input.extensionPath !== undefined
         ? { [T3_PI_MCP_EXTENSION_PATH_ENV]: input.extensionPath }
         : {}),

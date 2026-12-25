@@ -1952,12 +1952,11 @@ it.effect.each([false])("rejects thread.create for an existing id (deleted: %s)"
   }).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("records a new thread and delegates work without reading the parent's history", () =>
+const delegateWithFollowUp = () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const eventSink = yield* EventSink.EventSinkV2;
-    const sql = yield* SqlClient.SqlClient;
     const parentThreadId = ThreadId.make("thread:long-parent");
     const now = yield* DateTime.now;
     yield* orchestrator.dispatch({
@@ -2159,6 +2158,14 @@ it.effect("records a new thread and delegates work without reading the parent's 
       [parentRun.id, providerTurnId],
     );
 
+    assert.isDefined(followUp);
+    return { parentThreadId, parentRun, childThreadId, task, followUp, statements };
+  });
+
+it.effect("records a new thread and delegates work without reading the parent's history", () =>
+  Effect.gen(function* () {
+    const { parentThreadId, statements } = yield* delegateWithFollowUp();
+    const sql = yield* SqlClient.SqlClient;
     // SQLite VM steps must stay flat as parent history grows. Exclude the counts that number
     // the task and its wake, which walk one index.
     const copyPath = "file:/delegated-task-reads?vfs=memdb";
@@ -2208,6 +2215,86 @@ it.effect("records a new thread and delegates work without reading the parent's 
     addHistory("messages", "message_id");
     addHistory("provider_turns", "provider_turn_id", ["run_attempt_id"]);
     assert.isAtMost(readSteps(), shortSteps * 1.1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("recovers a held follow-up without monitoring it, starting it or waking the parent", () =>
+  Effect.gen(function* () {
+    const { parentThreadId, parentRun, childThreadId, task, followUp } =
+      yield* delegateWithFollowUp();
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const now = yield* DateTime.now;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.completion-delivery.acknowledge",
+      commandId: CommandId.make("ack-original"),
+      parentThreadId,
+      taskId: task.id,
+      observedByRunId: parentRun.id,
+    });
+    // Shutdown committed both the cancellation and the hold, but not the parent reaction.
+    const stopped = {
+      ...(yield* projections.getThreadRecords(parentThreadId, ["runs"])).runs[0]!,
+      status: "cancelled" as const,
+      completedAt: now,
+    };
+    yield* projections.apply({
+      id: EventId.make("event:long-parent:cancelled"),
+      type: "run.updated",
+      threadId: parentThreadId,
+      runId: stopped.id,
+      occurredAt: now,
+      payload: stopped,
+    });
+    const followUpRun = (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+      (run) => run.delegatedTaskId === followUp.id,
+    )!;
+    const held = { ...followUpRun, status: "queued" as const, startedAt: null, queueHeld: true };
+    yield* projections.apply({
+      id: EventId.make("event:long-parent:held-follow-up"),
+      type: "run.updated",
+      threadId: childThreadId,
+      runId: held.id,
+      occurredAt: now,
+      payload: held,
+    });
+    // Acknowledging the original result also cancelled its unsent delivery run.
+    const beforeRecovery = yield* projections.getThreadRecords(parentThreadId, ["runs"]);
+    assert.isTrue(beforeRecovery.runs.every((run) => run.status === "cancelled"));
+    const readMonitoring = projections
+      .getThreadShell(parentThreadId)
+      .pipe(Effect.map((shell) => shell?.pendingBackgroundTasks ?? []));
+    assert.isNotEmpty(yield* readMonitoring);
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), [childThreadId]);
+    yield* orchestrator.recoverDelegatedTasks;
+    const recovered = yield* projections.getThreadRecords(parentThreadId, [
+      "subagents",
+      "nodes",
+      "turnItems",
+      "runs",
+    ]);
+    assert.deepInclude(
+      recovered.subagents.find((row) => row.id === followUp.id),
+      {
+        status: "idle",
+        result: null,
+      },
+    );
+    assert.equal(recovered.nodes.find((row) => row.id === followUp.id)?.status, "idle");
+    assert.equal(
+      recovered.turnItems.find((row) => row.type === "subagent" && row.subagentId === followUp.id)
+        ?.status,
+      "idle",
+    );
+    assert.deepEqual(recovered.runs, beforeRecovery.runs);
+    assert.isEmpty(yield* readMonitoring);
+    assert.deepEqual(
+      (yield* projections.getThreadRecords(childThreadId, ["runs"])).runs.find(
+        (row) => row.id === held.id,
+      ),
+      held,
+    );
+    assert.deepEqual(yield* projections.getRecoveryThreadIds("subagent-results"), []);
   }).pipe(Effect.provide(layerTest)),
 );
 

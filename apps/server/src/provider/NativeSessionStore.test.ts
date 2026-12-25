@@ -141,6 +141,91 @@ describe("native session files", () => {
       }),
   );
 
+  it("does not merge OMP commentary into an answer from the same native message", async () => {
+    const createdAt = "2026-08-01T12:00:02.000Z";
+    const filePath = await writeSession(
+      await temporaryDirectory(),
+      "answers.jsonl",
+      jsonl([
+        { type: "session", id: "answers", cwd: "/workspace" },
+        {
+          type: "message",
+          id: "answer",
+          parentId: null,
+          timestamp: createdAt,
+          message: {
+            role: "assistant",
+            stopReason: "stop",
+            content: [
+              {
+                type: "text",
+                text: "Checking",
+                textSignature: JSON.stringify({ v: 1, id: "msg_a", phase: "commentary" }),
+              },
+              { type: "text", text: "Report" },
+            ],
+          },
+        },
+      ]),
+    );
+    expect(await readNativeHistory(filePath, "omp")).toEqual([
+      { role: "assistant", text: "Checking", phase: "commentary", createdAt },
+      { role: "assistant", text: "Report", phase: "final_answer", createdAt },
+    ]);
+  });
+
+  it("imports OMP job results instead of the launch acknowledgement", async () => {
+    const timestamp = "2026-08-01T12:00:00.000Z";
+    const completedAt = "2026-08-01T12:00:01.000Z";
+    const filePath = await writeSession(
+      await temporaryDirectory(),
+      "jobs.jsonl",
+      jsonl([
+        { type: "session", id: "jobs", cwd: "/workspace" },
+        {
+          type: "message",
+          id: "start",
+          parentId: null,
+          timestamp,
+          message: {
+            role: "assistant",
+            content: [{ type: "toolCall", id: "job", name: "task", arguments: {} }],
+          },
+        },
+        {
+          type: "message",
+          id: "launch",
+          parentId: "start",
+          timestamp,
+          message: {
+            role: "toolResult",
+            toolCallId: "job",
+            content: "Started",
+            details: { async: { state: "running" } },
+          },
+        },
+        {
+          type: "custom",
+          customType: "job_result",
+          id: "end",
+          parentId: "launch",
+          timestamp: completedAt,
+          data: {
+            toolCallId: "job",
+            toolName: "task",
+            result: {
+              content: [{ type: "text", text: "Failed to save" }],
+              details: { async: { state: "failed" } },
+            },
+          },
+        },
+      ]),
+    );
+    expect(await readNativeHistory(filePath, "omp")).toMatchObject([
+      { role: "tool", result: { outputText: "Failed to save", isError: true, completedAt } },
+    ]);
+  });
+
   it("imports only the active conversation branch and attaches tool results", async () => {
     const agentDir = await temporaryDirectory();
     const filePath = await writeSession(

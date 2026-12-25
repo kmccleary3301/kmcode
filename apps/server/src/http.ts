@@ -17,6 +17,7 @@ import {
   FILE_PREVIEW_SCROLL_SCRIPT,
   HTML_RENDER_ESCAPE_SCRIPT,
   HTML_RENDER_FULLSCREEN_PARAM,
+  upgradeHtmlRenderAppearance,
 } from "@t3tools/shared/htmlRender";
 import { hostPreviewMimeTypeFromExtension } from "@t3tools/shared/filePreview";
 import {
@@ -341,6 +342,29 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       );
     }
   }
+  if (
+    asset.renderIntent === undefined &&
+    !asset.download &&
+    headers["Content-Type"] === "text/html; charset=utf-8" &&
+    rangeHeader === undefined
+  ) {
+    const bytes = yield* readBoundedFile(asset.path, MCP_APP_MAX_HTML_BYTES);
+    if (bytes !== null) {
+      const html = new TextDecoder().decode(bytes);
+      const upgraded = upgradeHtmlRenderAppearance(html);
+      if (upgraded !== html) {
+        return yield* filePreviewHashedResponse(
+          new TextEncoder().encode(
+            asset.forwardHtmlEscape ? upgraded + HTML_RENDER_ESCAPE_SCRIPT : upgraded,
+          ),
+          headers,
+          method,
+          conditionalHeaders?.ifNoneMatch,
+        );
+      }
+    }
+  }
+
   if (
     asset.forwardHtmlEscape &&
     !asset.download &&

@@ -42,7 +42,11 @@ import {
   DESKTOP_READINESS_PROOF_PATH,
   isValidDesktopReadinessProof,
 } from "@t3tools/shared/desktopReadinessProof";
-import { FILE_PREVIEW_SCROLL_SCRIPT } from "@t3tools/shared/htmlRender";
+import {
+  FILE_PREVIEW_SCROLL_SCRIPT,
+  HTML_RENDER_ESCAPE_SCRIPT,
+  injectHtmlRenderBootstrap,
+} from "@t3tools/shared/htmlRender";
 
 import { openMediaFile } from "./assets/MediaFile.ts";
 import * as EnvironmentAuth from "./auth/EnvironmentAuth.ts";
@@ -113,6 +117,109 @@ describe("MCP app asset responses", () => {
           );
           expect(yield* Effect.promise(() => response.text())).toBe(html);
         }
+      }).pipe(Effect.provide(layerFileResponse)),
+  );
+});
+
+describe("saved HTML widget appearance upgrades", () => {
+  it.effect(
+    "upgrades legacy inline widgets at render time without changing saved or unrelated HTML",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-html-appearance-" });
+        const page = path.join(directory, "widget.html");
+        const original = injectHtmlRenderBootstrap(
+          "<html><head></head><body>widget</body></html>",
+        ).replace(
+          /<!-- t3-html-render-appearance:v1:start -->[\s\S]*?<!-- t3-html-render-appearance:v1:end -->/,
+          "",
+        );
+        yield* fs.writeFileString(page, original);
+
+        const response = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: page, mimeType: "text/html" }),
+        );
+        const rendered = yield* Effect.promise(() => response.text());
+        expect(response.status).toBe(200);
+        expect(rendered).not.toBe(original);
+        expect(rendered.match(/t3-html-render-appearance:v1:start/g)).toHaveLength(1);
+        expect(rendered).toContain("<body>widget</body>");
+        expect(yield* fs.readFileString(page)).toBe(original);
+        const fullscreen = HttpServerResponse.toWeb(
+          yield* assetFileResponse({
+            path: page,
+            mimeType: "text/html",
+            forwardHtmlEscape: true,
+          }),
+        );
+        const fullscreenHtml = yield* Effect.promise(() => fullscreen.text());
+        expect(fullscreenHtml).toContain(HTML_RENDER_ESCAPE_SCRIPT);
+        expect(fullscreenHtml.match(/t3-html-render-appearance:v1:start/g)).toHaveLength(1);
+
+        const head = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, mimeType: "text/html" },
+            undefined,
+            undefined,
+            "HEAD",
+          ),
+        );
+        expect(head.status).toBe(200);
+        expect(head.headers.get("content-length")).toBe(
+          String(new TextEncoder().encode(rendered).byteLength),
+        );
+        expect(yield* Effect.promise(() => head.text())).toBe("");
+
+        const unchanged = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, mimeType: "text/html" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifNoneMatch: response.headers.get("etag") ?? undefined },
+          ),
+        );
+        expect(unchanged.status).toBe(304);
+
+        const download = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: page, mimeType: "text/html", download: true }),
+        );
+        expect(yield* Effect.promise(() => download.text())).toBe(original);
+
+        const unrelated = "<html><body>ordinary attachment</body></html>";
+        const unrelatedPath = path.join(directory, "ordinary.html");
+        yield* fs.writeFileString(unrelatedPath, unrelated);
+        const unrelatedResponse = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: unrelatedPath, mimeType: "text/html" }),
+        );
+        expect(yield* Effect.promise(() => unrelatedResponse.text())).toBe(unrelated);
+
+        const currentPath = path.join(directory, "current.html");
+        const current = injectHtmlRenderBootstrap("<html><head></head><body>current</body></html>");
+        yield* fs.writeFileString(currentPath, current);
+        const currentResponse = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: currentPath, mimeType: "text/html" }),
+        );
+        expect(yield* Effect.promise(() => currentResponse.text())).toBe(current);
+
+        const rangeResponse = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: page, mimeType: "text/html" }, "bytes=0-3"),
+        );
+        expect(rangeResponse.status).toBe(206);
+        expect(yield* Effect.promise(() => rangeResponse.text())).toBe(original.slice(0, 4));
+
+        const preview = path.join(directory, "preview.html");
+        const plain = "<html><body>plain preview</body></html>";
+        yield* fs.writeFileString(preview, plain);
+        const previewResponse = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: preview, renderIntent: "file-preview" }),
+        );
+        expect(yield* Effect.promise(() => previewResponse.text())).toBe(
+          plain + FILE_PREVIEW_SCROLL_SCRIPT,
+        );
       }).pipe(Effect.provide(layerFileResponse)),
   );
 });

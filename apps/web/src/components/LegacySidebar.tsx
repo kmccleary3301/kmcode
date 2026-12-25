@@ -765,13 +765,17 @@ const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThreadRowP
                   />
                 }
               >
-                <span
-                  className={cn(
-                    "size-1.5 rounded-full",
-                    threadStatus.dotClass,
-                    threadStatus.pulse && "motion-safe:animate-status-pulse",
-                  )}
-                />
+                {threadStatus.working ? (
+                  <AsciiLoader tone="info" size="micro" />
+                ) : (
+                  <span
+                    className={cn(
+                      "size-1.5 rounded-full",
+                      threadStatus.dotClass,
+                      threadStatus.pulse && "motion-safe:animate-status-pulse",
+                    )}
+                  />
+                )}
                 <span className="hidden md:inline">{statusLabel}</span>
               </TooltipTrigger>
               <TooltipPopup side="top">{statusLabel}</TooltipPopup>
@@ -2345,9 +2349,13 @@ const SidebarProjectItem = memo(function SidebarProjectItem(props: SidebarProjec
                     role="img"
                     className="inline-flex size-3 shrink-0 items-center justify-center"
                   >
-                    <span
-                      className={`size-1.5 rounded-full ${SIDEBAR_FOLDER_DOT_CLASS_NAME[folderDot]}`}
-                    />
+                    {folderDot === "working" ? (
+                      <AsciiLoader tone="info" size="micro" />
+                    ) : (
+                      <span
+                        className={`size-1.5 rounded-full ${SIDEBAR_FOLDER_DOT_CLASS_NAME[folderDot]}`}
+                      />
+                    )}
                   </span>
                 }
               />

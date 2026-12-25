@@ -53,7 +53,11 @@
   }
   ::selection {
     color: var(--kmt-foreground);
-    background: #f5e6a8;
+    background: color-mix(
+      in srgb,
+      var(--app-theme-accent, var(--kmt-foreground)) 18%,
+      var(--kmt-background)
+    );
   }
   .icon {
     width: 1rem;
@@ -1692,6 +1696,9 @@
   transition: grid-template-rows var(--motion-duration) var(--ease-disclosure);
 }
 
+.activity-disclosure-panel[data-ending-style] {
+  transition-duration: var(--motion-adjust);
+}
 .activity-disclosure-panel[data-open] {
   grid-template-rows: 1fr;
 }

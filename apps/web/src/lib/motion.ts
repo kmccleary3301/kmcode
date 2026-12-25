@@ -2,10 +2,62 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "./observeResize";
 
 /**
- * One length for transcript motion: opening, closing, glides, swaps, rolls.
- * Mirrors `--motion-duration` in index.css for motion that JS drives.
+ * JS counterparts of --motion-duration, --motion-adjust and --motion-exit in index.css.
+ * Full disclosures, small adjustments and quick feedback share the disclosure curve.
  */
-export const MOTION_MS = 250;
+export const MOTION_MS = 180;
+export const ADJUST_MS = 150;
+export const FEEDBACK_MS = 100;
+export const DISCLOSURE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+
+/**
+ * The spring a sent message travels on, shared with the phone app: critically damped, at rest
+ * after GLIDE_MS. As an easing it runs on the compositor.
+ */
+export const GLIDE_MS = 480;
+const GLIDE_RATE = 17 * (GLIDE_MS / 1000);
+const glideAt = (part: number) => 1 - (1 + GLIDE_RATE * part) * Math.exp(-GLIDE_RATE * part);
+export const GLIDE_EASING = `linear(${Array.from({ length: 49 }, (_, index) =>
+  (glideAt(index / 48) / glideAt(1)).toFixed(4),
+).join(", ")})`;
+
+export function motionPreference(element: HTMLElement) {
+  const view = element.ownerDocument.defaultView;
+  if (!view || element.ownerDocument.hidden || !element.animate) return "off";
+  const style = view.getComputedStyle(element.ownerDocument.documentElement);
+  if (style.getPropertyValue("--t3-motion-enabled").trim() === "0") return "off";
+  return style.getPropertyValue("--t3-reduced-motion").trim() === "always-reduce" ||
+    view.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "fade"
+    : "full";
+}
+
+export function resolveSurface(node: HTMLElement | null | undefined) {
+  if (!node || motionPreference(node) === "off") return;
+  const current = node.getAnimations().find((effect) => effect.id === "surface-change");
+  const opacity = current ? getComputedStyle(node).opacity : "0.72";
+  current?.cancel();
+  node.animate([{ opacity }, { opacity: 1 }], {
+    id: "surface-change",
+    duration: FEEDBACK_MS,
+    easing: DISCLOSURE_EASING,
+  });
+}
+
+/** Resolve a changed surface without remounting its controls, virtual list or webview. */
+export function useSurfaceChange<T extends HTMLElement>(identity: unknown, selector?: string) {
+  const ref = useRef<T>(null);
+  const last = useRef(identity);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Resumes an interrupted opacity change from the visible frame.
+  useLayoutEffect(() => {
+    const previous = last.current;
+    last.current = identity;
+    if (Object.is(previous, identity)) return;
+    const node = selector ? ref.current?.querySelector<HTMLElement>(selector) : ref.current;
+    resolveSurface(node);
+  }, [identity, selector]);
+  return ref;
+}
 
 // Critically damped: no overshoot, ~99% settled at MOTION_MS (e^-6.5 * 7.5).
 const SPRING_OMEGA = 6.5 / (MOTION_MS / 1000);

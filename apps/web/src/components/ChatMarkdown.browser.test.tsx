@@ -952,6 +952,26 @@ describe("ChatMarkdown media previews", () => {
   });
 });
 
+it.each([true, false])(
+  "renders a widget alongside a Markdown table in a worker (streaming=%s)",
+  async (isStreaming) => {
+    const table = "| Measure | Value |\n| --- | --- |\n| Rate | 53 |";
+    const widget = '<Widget title="Activity">\n<Metric label="Rate" value={53} />\n</Widget>';
+    const message = (text: string) => (
+      <ChatMarkdown cwd={undefined} text={text} isStreaming={isStreaming} />
+    );
+    await using screen = await renderMarkdown(
+      message(isStreaming ? table : `${table}\n\n${widget}`),
+    );
+    if (isStreaming) await screen.rerender(message(`${table}\n\n${widget}\n\nDone.`));
+    await vi.waitFor(() => {
+      expect(screen.container.querySelector("tbody td")?.textContent).toBe("Rate");
+      const frame = screen.container.querySelector("iframe");
+      expect(frame?.contentDocument?.querySelector(".smx-metric-value")?.textContent).toBe("53");
+    });
+  },
+);
+
 describe("ChatMarkdown model mentions", () => {
   it("renders a model mention in a table cell as a chip, as in a paragraph", async () => {
     setup();

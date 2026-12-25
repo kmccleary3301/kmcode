@@ -1,4 +1,8 @@
-import { MarkdownBlocksRenderer, StreamingMarkdown } from "@stream-mdx/react";
+import {
+  MarkdownBlocksRenderer,
+  StreamingMarkdown,
+  type StreamingMarkdownHandle,
+} from "@stream-mdx/react";
 import type { Block, UrlTransform } from "@stream-mdx/core";
 import {
   useEffect,
@@ -20,6 +24,7 @@ import {
   type KmMarkdownRenderConfig,
   type KmMarkdownRenderOptions,
 } from "./markdownRuntime";
+import { WIDGET_CONTENT_COMPONENTS } from "./widgetContentComponents";
 
 export interface MarkdownHostProps extends KmMarkdownRenderOptions {
   readonly text: string;
@@ -27,9 +32,12 @@ export interface MarkdownHostProps extends KmMarkdownRenderOptions {
   readonly urlTransform?: UrlTransform;
 }
 
+const widgetStart = new RegExp(`<(${Object.keys(WIDGET_CONTENT_COMPONENTS).join("|")})(?=[\\s/>])`);
+
 export function MarkdownHost({ text, urlTransform, fallback, ...options }: MarkdownHostProps) {
   const config = useKmMarkdownRenderConfig({
     ...options,
+    widgets: !!options.widgets && widgetStart.test(text),
     ...(urlTransform === undefined ? {} : { urlTransform }),
   });
   const [streamingAtMount] = useState(options.isStreaming);
@@ -66,12 +74,41 @@ function StreamingMarkdownHost({
   const [storedStream, setStoredStream] = useState(() =>
     createKmMarkdownAppendStream(text, !isStreaming),
   );
+  const renderer = useRef<StreamingMarkdownHandle>(null);
+  const pending = useRef<HTMLDivElement>(null);
+  const [previousBlocks, setPreviousBlocks] = useState<readonly Block[] | null>(null);
   let stream = storedStream;
   if (!text.startsWith(stream.sent) || (stream.closed && text !== stream.sent)) {
     stream = createKmMarkdownAppendStream(text, !isStreaming);
     setStoredStream(stream);
+    if (!text.trim()) setPreviousBlocks(null);
   }
   const wasStreaming = useRef(isStreaming);
+  const lastStream = useRef(stream);
+
+  // A correction restarts the append-only worker. Keep the last rendered blocks
+  // in place until the new ones commit, without re-parsing the reply on the main thread.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture the renderer before its passive stream reset.
+  useLayoutEffect(() => {
+    if (lastStream.current === stream) return;
+    lastStream.current = stream;
+    if (!stream.sent.trim()) return;
+    const blocks = renderer.current?.getState().blocks;
+    if (blocks?.length) setPreviousBlocks(blocks);
+  }, [stream]);
+
+  // The worker reports a flush before React commits the replacement blocks.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Drop the snapshot on the first insertion, not the reset that removes the old blocks.
+  useLayoutEffect(() => {
+    if (!previousBlocks) return;
+    const output = pending.current?.nextElementSibling;
+    if (!output) return;
+    const observer = new MutationObserver(() => {
+      if (output.hasChildNodes()) setPreviousBlocks(null);
+    });
+    observer.observe(output, { childList: true });
+    return () => observer.disconnect();
+  }, [previousBlocks]);
 
   // Keeps the append-only worker stream in sync with text and closes it when streaming ends.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Updates the worker stream resource as Markdown text arrives.
@@ -91,27 +128,43 @@ function StreamingMarkdownHost({
 
   if (failed) return fallback;
   return (
-    <StreamingMarkdown
-      onError={() => setFailed(true)}
-      engine={workerAvailable ? "worker" : "main"}
-      {...(workerAvailable
-        ? { worker: createKmMarkdownWorker }
-        : { engineExtensions: config.engineExtensions })}
-      stream={stream}
-      components={CHAT_MARKDOWN_PRESENTATIONS}
-      features={config.features}
-      mathOptions={config.mathOptions}
-      linkDestinations={config.linkDestinations}
-      html={config.html}
-      themes={config.themes}
-      highlightEngine={config.highlightEngine}
-      extensionId={config.extensionId}
-      {...(config.syntax === undefined ? {} : { syntax: config.syntax })}
-      urlTransform={config.urlTransform}
-      animated={config.animated}
-      engines={config.engines}
-      caret={false}
-    />
+    <>
+      {previousBlocks ? (
+        <div ref={pending} data-markdown-pending="" aria-busy="true" inert>
+          <MarkdownBlocksRenderer
+            blocks={previousBlocks}
+            components={CHAT_MARKDOWN_PRESENTATIONS}
+            {...(config.contentComponents && { contentComponents: WIDGET_CONTENT_COMPONENTS })}
+            urlTransform={config.urlTransform}
+            engines={config.engines}
+          />
+        </div>
+      ) : null}
+      <StreamingMarkdown
+        ref={renderer}
+        {...(previousBlocks ? { style: { display: "none" } } : {})}
+        onError={() => setFailed(true)}
+        engine={workerAvailable ? "worker" : "main"}
+        {...(workerAvailable
+          ? { worker: createKmMarkdownWorker }
+          : { engineExtensions: config.engineExtensions })}
+        stream={stream}
+        components={CHAT_MARKDOWN_PRESENTATIONS}
+        {...(config.contentComponents && { contentComponents: WIDGET_CONTENT_COMPONENTS })}
+        features={config.features}
+        mathOptions={config.mathOptions}
+        linkDestinations={config.linkDestinations}
+        html={config.html}
+        themes={config.themes}
+        highlightEngine={config.highlightEngine}
+        extensionId={config.extensionId}
+        {...(config.syntax === undefined ? {} : { syntax: config.syntax })}
+        urlTransform={config.urlTransform}
+        animated={config.animated}
+        engines={config.engines}
+        caret={false}
+      />
+    </>
   );
 }
 
@@ -167,6 +220,7 @@ function SnapshotMarkdownHost({
     <MarkdownBlocksRenderer
       blocks={blocks}
       components={CHAT_MARKDOWN_PRESENTATIONS}
+      {...(config.contentComponents && { contentComponents: WIDGET_CONTENT_COMPONENTS })}
       urlTransform={config.urlTransform}
       animated={config.animated}
       engines={config.engines}

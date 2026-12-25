@@ -31,7 +31,7 @@ import {
   type MessagesTimelineRow,
 } from "./MessagesTimeline.logic";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Spinner } from "../ui/spinner";
+import { AsciiLoader } from "../ui/ascii-loader";
 import { TerminalSpinner, ThinkingPulse } from "../ui/terminal-spinner";
 import { SpinningGlobe } from "../ui/spinning-globe";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
@@ -47,7 +47,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
+import { TimelineRowTimestamp, ActivityShimmerOverlay, StreamingBlock } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -77,12 +77,14 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
   groupedEntries,
   isExpandedToolGroup,
+  atEnd,
   displayLabel,
   nativeNoticeRepeat,
 }: {
   anchorKey: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
+  atEnd: boolean;
   displayLabel?: string | undefined;
   nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
 }) {
@@ -94,28 +96,33 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   );
 
   if (nonEmptyEntries.length === 0) return null;
-  if (
+  const reasoningOnly =
     (terminal || isExpandedToolGroup) &&
-    nonEmptyEntries.every((entry) => entry.itemType === "reasoning")
-  ) {
-    return (
-      <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
-        <div data-terminal-thinking-trace={terminal || undefined}>
-          <ReasoningTraceContent entries={nonEmptyEntries} />
-        </div>
-      </section>
+    nonEmptyEntries.every((entry) => entry.itemType === "reasoning");
+  if (reasoningOnly || isExpandedToolGroup) {
+    const content = reasoningOnly ? (
+      <div data-terminal-thinking-trace={terminal || undefined}>
+        <ReasoningTraceContent entries={nonEmptyEntries} />
+      </div>
+    ) : (
+      <ExpandedWorkGroupEntries
+        key={`${routeThreadKey}:${anchorKey}`}
+        anchorKey={anchorKey}
+        entries={nonEmptyEntries}
+        groupedEntries={groupedEntries}
+        workspaceRoot={workspaceRoot}
+      />
     );
-  }
-  if (isExpandedToolGroup) {
+    // Keep one height across the trace → tool handoff and the nested list's first measurement.
     return (
       <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
-        <ExpandedWorkGroupEntries
-          key={`${routeThreadKey}:${anchorKey}`}
-          anchorKey={anchorKey}
-          entries={nonEmptyEntries}
-          groupedEntries={groupedEntries}
-          workspaceRoot={workspaceRoot}
-        />
+        {isExpandedToolGroup ? (
+          <StreamingBlock live={atEnd && use(TimelineRowActivityCtx).isWorking}>
+            {content}
+          </StreamingBlock>
+        ) : (
+          content
+        )}
       </section>
     );
   }
@@ -561,7 +568,7 @@ function BackgroundWorktreeSetupChip({ snapshot }: { snapshot: WorktreeSetupSnap
           />
         }
       >
-        <Spinner className="size-3 shrink-0" />
+        <AsciiLoader size="xs" className="shrink-0" />
         <span className="truncate">
           <T>Background setup</T>
         </span>
@@ -849,7 +856,9 @@ export function LiveWorkEntryTimelineRow({
     row.thought && !row.expanded
       ? liveThoughtLine(sliceThoughtPreviewSource(row.thought.detail ?? ""))
       : "";
-  const thoughtIsStatus = thoughtLine !== "" && row.entry === row.thought;
+  const thoughtIsStatus =
+    (row.expanded && row.entry.itemType === "reasoning") ||
+    (thoughtLine !== "" && row.entry === row.thought);
 
   return (
     <button
@@ -882,6 +891,7 @@ export function LiveWorkEntryTimelineRow({
             <span className="line-clamp-4">
               <ChatMarkdown
                 inline
+                className="thinking-trace"
                 text={escapeAsterisksOutsideMath(thoughtLine)}
                 cwd={ctx.markdownCwd}
                 parseRawHtml={false}
@@ -895,14 +905,13 @@ export function LiveWorkEntryTimelineRow({
       <LiveActivityRow
         label={
           thoughtIsStatus ? (
-            row.active ? (
-              gt`Thinking`
-            ) : (
-              gt`Thought`
-            )
+            <span className="cursor-thinking-header">
+              {row.active ? gt`Thinking` : gt`Thought`}
+            </span>
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
               inline
+              className="thinking-trace"
               text={sliceThoughtPreviewSource(row.entry.detail ?? label)}
               cwd={ctx.markdownCwd}
               parseRawHtml={false}

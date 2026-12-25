@@ -1075,12 +1075,14 @@ export function ToolWorkEntryCard(props: {
   );
   const outputOverride =
     streamsCommandOutput && cardBodyOpen && projectedSource !== null ? (
-      <CommandOutputPanel
-        environmentId={projectedSource.environmentId}
-        threadId={projectedSource.projectedItem.sourceThreadId}
-        itemId={projectedSource.projectedItem.sourceItemId}
-        source={props.turnItemSource?.commandOutput}
-      />
+      <div className="omp-pane-output-text empty:hidden">
+        <CommandOutputPanel
+          environmentId={projectedSource.environmentId}
+          threadId={projectedSource.projectedItem.sourceThreadId}
+          itemId={projectedSource.projectedItem.sourceItemId}
+          source={props.turnItemSource?.commandOutput}
+        />
+      </div>
     ) : paneModel.outputHasImages && resolvedDetailSource ? (
       <ToolDetailBody
         source={resolvedDetailSource}
@@ -1356,6 +1358,7 @@ export function ToolWorkEntryCard(props: {
       <div data-t3-part="native-todo-tool">
         <NativeTodoPane
           plan={nativeTodoPlan}
+          runId={detailItem?.runId ?? null}
           {...(props.disclosureCache === undefined
             ? {}
             : { disclosureCache: props.disclosureCache })}

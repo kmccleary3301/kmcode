@@ -1,4 +1,5 @@
 import { Spinner } from "~/components/ui/spinner";
+import { AsciiLoader } from "../ui/ascii-loader";
 import type {
   PullRequestActor,
   PullRequestCheck,
@@ -287,7 +288,9 @@ export function pullRequestCheckStatusLabel(
 
 export function PullRequestCheckStatusIcon({ status }: { status: PullRequestCheckStatus }) {
   const presentation = CHECK_STATUS_PRESENTATION[status];
-  return (
+  return status === "pending" ? (
+    <AsciiLoader tone="warning" size="sm" className="shrink-0" />
+  ) : (
     <presentation.Icon
       aria-hidden
       className={cn("size-3.5 shrink-0", presentation.toneClassName)}

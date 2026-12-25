@@ -4,6 +4,7 @@ import { memo } from "react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
+import { observeScrollFade } from "../../lib/scrollFade";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   FileToolResultPath,
@@ -98,7 +99,14 @@ export function FileReadResult({
         ) : null}
       </div>
       <div
-        ref={attachViewport}
+        ref={(node) => {
+          const stopHighlighting = attachViewport(node);
+          const stopFades = observeScrollFade(node);
+          return () => {
+            stopHighlighting?.();
+            stopFades?.();
+          };
+        }}
         role="region"
         aria-label={gt`File contents`}
         tabIndex={0}

@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { type RuntimeRequestId, type ScopedThreadRef } from "@t3tools/contracts";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useGT } from "gt-react";
@@ -213,6 +214,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     return () => ownerDocument.removeEventListener("keydown", handler);
   }, [activeQuestion, shortcutOptionCount, ownerDocument]);
 
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(activeQuestion?.id);
   if (!activeQuestion) {
     return null;
   }
@@ -232,6 +234,7 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     <Collapsible
       dir={promptDirection}
       open={!isCollapsed}
+      ref={surfaceRef}
       data-pending-user-input-options={shortcutOptionCount > 0 ? shortcutOptionCount : undefined}
       onOpenChange={(open) => {
         setCollapsedQuestionId(open ? null : activeQuestion.id);

@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { workspaceAreaProps } from "../lib/workspaceFocus";
 import { Outlet, createFileRoute, useLocation, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
@@ -154,6 +155,7 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(pathname);
 
   return (
     <AppRouteModal label={gt`Settings`}>
@@ -182,6 +184,7 @@ function SettingsContentLayout() {
             key={`${contentScopeKey}:${restoreSignal}`}
             className="min-h-0 flex flex-1 flex-col"
             data-t3-surface="settings-panel"
+            ref={surfaceRef}
           >
             <SettingsScopeBoundary pathname={pathname}>
               <Outlet />

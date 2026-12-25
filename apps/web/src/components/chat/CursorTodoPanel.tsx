@@ -3,19 +3,37 @@ import type { NativeTodoTask } from "./todoPlan";
 import {
   ChevronDownIcon,
   CircleCheckIcon,
+  CircleDotIcon,
   CircleIcon,
   CircleSlashIcon,
   CircleXIcon,
 } from "lucide-react";
-import { T, Var } from "gt-react";
+import { T, Var, useGT } from "gt-react";
 import { use, useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { AsciiLoader } from "../ui/ascii-loader";
 import { ActivityDisclosurePanel, useActivityDisclosure } from "./ActivityDisclosure";
+import { TodoLabel } from "./TodoLabel";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { nativeTodoPlanTasks, readNativeTodoPlan } from "./todoPlan";
 import { useChangedSinceMount } from "~/lib/motion";
+
+export function useTodoProgress(tasks: readonly NativeTodoTask[]) {
+  const gt = useGT();
+  let completed = 0;
+  let currentTask: NativeTodoTask | null = null;
+  for (const task of tasks) {
+    if (task.status === "completed") completed++;
+    if (task.status === "current" && currentTask?.status !== "current") currentTask = task;
+    if (task.status === "pending" && !currentTask) currentTask = task;
+  }
+  const progressLabel =
+    tasks.length === 1
+      ? gt`${{ completed }} of ${{ total: tasks.length }} to-do`
+      : gt`${{ completed }} of ${{ total: tasks.length }} to-dos`;
+  return { completed, currentTask, progressLabel };
+}
 
 /**
  * The turn's to-dos, docked under its prompt like Cursor's: a header counting
@@ -136,8 +154,10 @@ function CursorTodoRow({
   const mark =
     task.status === "completed"
       ? "done"
-      : task.status === "current" && live
-        ? "working"
+      : task.status === "current"
+        ? live
+          ? "working"
+          : "current"
         : task.status === "abandoned"
           ? "dropped"
           : task.status === "blocked"
@@ -165,6 +185,8 @@ function CursorTodoRow({
           <CircleCheckIcon className="size-3.5" />
         ) : mark === "working" ? (
           <AsciiLoader />
+        ) : mark === "current" ? (
+          <CircleDotIcon className="size-3.5" />
         ) : mark === "dropped" ? (
           <CircleXIcon className="size-3.5" />
         ) : mark === "stopped" ? (
@@ -176,8 +198,13 @@ function CursorTodoRow({
       <span className="min-w-0">
         <span className="sr-only">{task.status}: </span>
         <span className="motion-strike" data-struck={struck ? "" : undefined}>
-          {task.content}
+          <TodoLabel text={task.content} />
         </span>
+        {task.status === "blocked" && task.blocker ? (
+          <span className="mt-0.5 block text-xs leading-4 text-muted-foreground">
+            <TodoLabel text={task.blocker} />
+          </span>
+        ) : null}
       </span>
     </li>
   );

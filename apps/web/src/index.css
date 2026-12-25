@@ -115,6 +115,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
 :root {
   --app-scrollbar-width: 6px;
+  --app-scrollbar-inset: 1px;
   --appearance-contrast-base: 100%;
   --appearance-contrast-boost: 0%;
   --appearance-contrast-border-boost: 0%;
@@ -274,6 +275,11 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --ease-disclosure: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Keep in sync with MOTION_MS in lib/motion.ts. */
+  --motion-duration: 180ms;
+  --motion-adjust: 150ms;
+  --motion-exit: var(--t3-motion-duration-fast, 100ms);
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
   --shadow-composer: 0 1px 2px rgb(0 0 0 / 5%);
@@ -312,7 +318,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-row-alt: stash-pulse-row-alt 1400ms;
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
   /* One-off arrivals in a workflow run's timeline; nothing here loops. */
-  --animate-step-in: step-in 180ms ease-out;
+  --animate-step-in: step-in var(--motion-duration) var(--ease-disclosure);
   --animate-step-ping: step-ping 520ms ease-out;
   --animate-check-draw: check-draw 200ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
@@ -2220,6 +2226,7 @@ code {
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
 :where(:not(iframe))::-webkit-scrollbar {
   width: var(--app-scrollbar-width);
+  height: var(--app-scrollbar-width);
 }
 
 :where(:not(iframe))::-webkit-scrollbar-track {
@@ -2227,12 +2234,20 @@ code {
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb {
-  background: var(--t3-scrollbar, var(--app-scrollbar-thumb));
-  border-radius: var(--t3-radius-sm, 3px);
+  border: var(--app-scrollbar-inset) solid transparent;
+  border-radius: 999px;
+  background-color: var(--t3-scrollbar, var(--app-scrollbar-thumb));
+  background-clip: padding-box;
 }
 
 :where(:not(iframe))::-webkit-scrollbar-thumb:hover {
-  background: var(--t3-scrollbar-hover, var(--app-scrollbar-thumb-hover));
+  background-color: var(--t3-scrollbar-hover, var(--app-scrollbar-thumb-hover));
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  :where(:not(iframe)) {
+    scrollbar-width: thin;
+  }
 }
 
 [data-t3-surface="terminal"] {
@@ -2316,7 +2331,10 @@ code {
 }
 
 [data-t3-part="send-button"],
-[data-t3-part="stop-button"],
+[data-t3-part="stop-button"] {
+  transition-property: opacity, scale;
+}
+
 [data-t3-part="mode-control"],
 [data-t3-part="tab"],
 [data-t3-part="timeline-tool-call"],
@@ -2583,14 +2601,16 @@ code {
   margin: 0.65rem 0;
 }
 
-/* Surface borders can blend into dark message bubbles; rules need a readable color. */
-:is(.chat-markdown, .composer-tiptap) hr {
+.chat-markdown hr {
   @variant dark {
-    border-color: var(--contrast-muted-foreground);
+    border-color: var(--contrast-border);
   }
 }
 
 .composer-tiptap hr {
+  @variant dark {
+    border-color: var(--contrast-muted-foreground);
+  }
   margin: 0.65rem 0;
 }
 
@@ -2665,27 +2685,12 @@ code {
   border-radius: 0.5rem;
   background: var(--muted);
   padding: 0.8rem 0.9rem;
-  scrollbar-width: thin;
-  scrollbar-color: var(--app-scrollbar-thumb) transparent;
 }
 
 .chat-markdown pre code {
   border: none;
   background: transparent;
   padding: 0;
-}
-
-.chat-markdown pre::-webkit-scrollbar {
-  height: var(--app-scrollbar-width);
-}
-
-.chat-markdown pre::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: var(--app-scrollbar-thumb);
-}
-
-.chat-markdown pre::-webkit-scrollbar-thumb:hover {
-  background: var(--app-scrollbar-thumb-hover);
 }
 
 :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblock-header {
@@ -2748,17 +2753,13 @@ code {
   color: var(--contrast-foreground) !important;
 }
 
-/* Paragraphs and code blocks arrive in chunks while a response streams. Fade
-   each new block in so the chunk does not pop. @starting-style only applies
-   when an element is first inserted, and ChatMarkdown leaves data-streaming off
-   a reply it already showed until new text arrives, so remounting it (thread
-   switch, virtualized scroll) never replays the fade. Opacity only, one shot,
-   no layout change. */
+/* Fade individual blocks, never the entire StreamMDX document or the snapshot
+   that holds its place while a corrected stream catches up. */
 @media (prefers-reduced-motion: no-preference) {
-  .chat-markdown[data-streaming] > *,
+  .chat-markdown[data-streaming] > :not([data-stream-mdx], [data-markdown-pending]),
   .chat-markdown[data-streaming] .chat-markdown-shiki,
   .chat-markdown[data-streaming] .chat-markdown-mermaid {
-    transition: opacity 600ms ease-out;
+    transition: opacity var(--motion-exit) var(--ease-disclosure);
 
     @starting-style {
       opacity: 0;
@@ -2780,22 +2781,13 @@ code {
   font-size: 0.875rem;
 }
 
-/* Top-aligned so wrapped rows share a first line, and the outer columns sit
-   flush with the surrounding prose. */
+/* Keep wrapped rows top-aligned and inset text from both outer borders. */
 .chat-markdown th,
 .chat-markdown td {
   padding: 0.45rem 0.75rem;
   text-wrap: pretty;
   text-align: start;
   vertical-align: top;
-}
-
-.chat-markdown :is(th, td):first-child {
-  padding-inline-start: 0;
-}
-
-.chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
 }
 
 .chat-markdown thead th {
@@ -3065,7 +3057,19 @@ code {
    Chromium reshapes edited text from a reused prefix that assumes two
    characters of context, so long contextual runs (Fira Code's dots) vanish.
    Any non-zero word-spacing makes it reshape the whole run instead. */
-.composer-tiptap.ProseMirror {
+.composer-tiptap.ProseMirror,
+[data-queued-message-text],
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+  font-family: var(--font-composer, var(--font-interface, var(--font-sans)));
+  font-size: var(--font-size-prompt, var(--text-sm));
+  font-weight: var(--font-weight-composer, 400);
+  font-variation-settings: var(--font-variation-settings-composer, normal);
+  line-height: var(--leading-relaxed);
+  letter-spacing: normal;
+  text-rendering: optimizeLegibility;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
+  word-break: normal;
   font-variant-ligatures: normal;
   font-feature-settings: normal;
   word-spacing: 0.01px;
@@ -3080,8 +3084,67 @@ code {
   outline: none;
 }
 
-.composer-tiptap :not(pre) > code {
+@media (width < 40rem) and (pointer: coarse) {
+  .composer-tiptap.ProseMirror,
+  .km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+    font-size: var(--font-size-prompt-touch);
+  }
+}
+
+/* The Markdown renderer normally uses the assistant's prose rhythm and code face. */
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown {
+  :is(.markdown-renderer, [data-markdown-pending]) {
+    font: inherit;
+    letter-spacing: inherit;
+    color: inherit;
+  }
+  p,
+  li {
+    margin-block: 0;
+    padding-inline-start: 0;
+  }
+  :is(ul, ol) {
+    margin-block: 0.65rem;
+    padding-inline-start: var(--list-gutter);
+  }
+  ol {
+    --list-gutter: max(1.25rem, 3ch);
+  }
+  ul {
+    --list-gutter: max(1.25rem, 2ch);
+  }
+  strong {
+    font-weight: bold;
+  }
+  :is(strong, em) {
+    color: inherit;
+  }
+  .chat-markdown-file-link:not(:hover, :focus-visible) {
+    text-decoration: none;
+  }
+  :is([data-slot="context-chip"], .chat-markdown-file-link) {
+    --context-chip-message-ink: var(--context-chip-accent);
+    color: var(--context-chip-ink);
+    font-weight: 500;
+    line-height: normal;
+  }
+}
+
+:is(.composer-tiptap, .user-message-markdown .markdown-renderer) > :is(ul, ol):first-child {
+  margin-block-start: 0;
+}
+:is(.composer-tiptap, .user-message-markdown .markdown-renderer) > :is(ul, ol):last-child {
+  margin-block-end: 0;
+}
+
+.composer-tiptap :not(pre) > code,
+.km-transcript:not([data-transcript-style="terminal"]) .user-message-markdown :not(pre) > code {
   font-family: var(--font-mono);
+  color: inherit;
+  font-weight: 400;
+  border: 0;
+  box-decoration-break: clone;
+  line-height: var(--leading-relaxed);
   font-size: 0.92em;
   background: color-mix(in oklab, var(--muted-foreground) 12%, transparent);
   border-radius: 0.3em;

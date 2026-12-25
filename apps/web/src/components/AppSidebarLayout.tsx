@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import { useAtomValue } from "@effect/atom-react";
 import { useGT } from "gt-react";
 import * as Schema from "effect/Schema";
@@ -471,6 +472,10 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(
+    renderedPathname,
+    '[data-slot="sidebar-inset"]:not([inert])',
+  );
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,
     panelAnimationsActive,
@@ -511,6 +516,7 @@ export function AppSidebarLayout({
   return (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
+        ref={surfaceRef}
         className="h-dvh! min-h-0!"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         data-t3-surface="app-shell"

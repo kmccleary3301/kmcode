@@ -4,9 +4,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useGT } from "gt-react";
 
 import { observeResize } from "~/lib/observeResize";
+import { createScrollFade } from "~/lib/scrollFade";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { createSpringChase, MOTION_MS, prefersReducedMotion, useSmoothHeight } from "~/lib/motion";
 import { cn } from "~/lib/utils";
+import { isTimelineScrollTarget } from "../chat/timelineScrollTarget";
 import { Button } from "./button";
 
 /**
@@ -40,7 +42,6 @@ function createBottomStickController(
   let previousTop = viewport.scrollTop;
   let stickFrame: number | null = null;
   let returnFrame: number | null = null;
-  let fadeState: string | null = null;
   const enter = (next: BottomStickMode) => {
     modeRef.current = next;
     setMode(next);
@@ -57,16 +58,8 @@ function createBottomStickController(
     viewport.scrollTop = top;
     lastWrite = { at: performance.now(), top };
   };
-  const updateFades = () => {
-    const { distance, overflowing } = measure();
-    const top = overflowing && viewport.scrollTop > 1;
-    const bottom = overflowing && (roll.running || distance > 1);
-    const next = top && bottom ? "top bottom" : top ? "top" : bottom ? "bottom" : "";
-    if (next === fadeState) return;
-    fadeState = next;
-    viewport.dataset.stickFade = next;
-  };
-  const roll = createSpringChase(write, updateFades);
+  const updateFades = createScrollFade(viewport);
+  const roll = createSpringChase(write, () => updateFades(measure().maxTop));
   const boxGliding = () => viewport.dataset.glide === "grow" || viewport.dataset.glide === "shrink";
   const stick = () => {
     if (stickFrame !== null) return;
@@ -84,7 +77,7 @@ function createBottomStickController(
       } else {
         roll.to(viewport.scrollTop, maxTop);
       }
-      updateFades();
+      updateFades(maxTop);
     });
   };
   const cancelFrames = () => {
@@ -93,6 +86,7 @@ function createBottomStickController(
     stickFrame = null;
     returnFrame = null;
     roll.stop();
+    lastWrite = null;
   };
   const onScroll = () => {
     const metrics = measure();
@@ -101,25 +95,75 @@ function createBottomStickController(
     previousTop = viewport.scrollTop;
     const ownWrite =
       lastWrite !== null &&
+      readerInputAt < lastWrite.at &&
       performance.now() - lastWrite.at < OWN_WRITE_WINDOW_MS &&
       Math.abs(viewport.scrollTop - lastWrite.top) <= 2;
-    const movedUp = !ownWrite && delta < -1;
+    const movedUp = !ownWrite && delta < 0;
     const byReader = readerDragging || performance.now() - readerInputAt < READER_INPUT_WINDOW_MS;
-    if (movedUp && byReader && metrics.distance > BOTTOM_EPSILON_PX) {
+    if (movedUp && byReader && metrics.distance > 0) {
       if (modeRef.current !== "detached") {
         cancelFrames();
         enter("detached");
       }
     } else if (movedUp && modeRef.current === "sticky") {
       stick();
-    } else if (modeRef.current === "detached" && metrics.distance <= BOTTOM_EPSILON_PX) {
+    } else if (
+      modeRef.current === "detached" &&
+      !ownWrite &&
+      delta > 0 &&
+      metrics.distance <= BOTTOM_EPSILON_PX
+    ) {
       enter("sticky");
       stick();
     }
-    updateFades();
+    updateFades(metrics.maxTop);
   };
   const markReaderInput = () => {
     readerInputAt = performance.now();
+  };
+  const onVerticalInput = (event: KeyboardEvent | WheelEvent, deltaY: number) => {
+    if (
+      event.ctrlKey ||
+      !isTimelineScrollTarget(
+        event.target,
+        viewport,
+        deltaY,
+        event instanceof WheelEvent ? event : undefined,
+      )
+    )
+      return;
+    markReaderInput();
+    if (deltaY < 0 && viewport.scrollTop > 0) {
+      // Cancel before the browser moves the viewport, even for a one-pixel
+      // gesture inside the tolerance normally used to recognize our writes.
+      cancelFrames();
+      previousTop = viewport.scrollTop;
+      if (modeRef.current !== "detached") enter("detached");
+    } else if (
+      deltaY > 0 &&
+      modeRef.current === "detached" &&
+      measure().distance <= BOTTOM_EPSILON_PX
+    ) {
+      enter("sticky");
+      stick();
+    }
+  };
+  const onWheel = (event: WheelEvent) => onVerticalInput(event, event.deltaY);
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    if (
+      event.target instanceof Element &&
+      event.target.closest(
+        "input, textarea, select, button, [role='button'], [role='slider'], [contenteditable]:not([contenteditable='false'])",
+      )
+    ) {
+      return;
+    }
+    if (event.key === " ") onVerticalInput(event, event.shiftKey ? -1 : 1);
+    else if (event.key === "ArrowUp" || event.key === "PageUp" || event.key === "Home")
+      onVerticalInput(event, -1);
+    else if (event.key === "ArrowDown" || event.key === "PageDown" || event.key === "End")
+      onVerticalInput(event, 1);
   };
   const startDrag = () => {
     readerDragging = true;
@@ -136,7 +180,7 @@ function createBottomStickController(
     if (start.distance <= BOTTOM_EPSILON_PX || prefersReducedMotion()) {
       enter("sticky");
       write(start.maxTop);
-      updateFades();
+      updateFades(start.maxTop);
       return;
     }
     const startTop = viewport.scrollTop;
@@ -164,15 +208,16 @@ function createBottomStickController(
     returnFrame = requestAnimationFrame(tick);
   };
   const stopObserving = observeResize(content === null ? viewport : [viewport, content], () => {
-    setOverflowing(measure().overflowing);
-    updateFades();
+    const metrics = measure();
+    setOverflowing(metrics.overflowing);
+    updateFades(metrics.maxTop);
     if (modeRef.current === "sticky") stick();
   });
 
   viewport.addEventListener("scroll", onScroll, { passive: true });
-  viewport.addEventListener("wheel", markReaderInput, { passive: true });
+  viewport.addEventListener("wheel", onWheel, { passive: true });
   viewport.addEventListener("touchmove", markReaderInput, { passive: true });
-  viewport.addEventListener("keydown", markReaderInput);
+  viewport.addEventListener("keydown", onKeyDown);
   viewport.addEventListener("pointerdown", startDrag);
   window.addEventListener("pointerup", endDrag);
   window.addEventListener("pointercancel", endDrag);
@@ -180,21 +225,21 @@ function createBottomStickController(
   const initial = measure();
   if (modeRef.current === "sticky") write(initial.maxTop);
   previousTop = viewport.scrollTop;
-  updateFades();
+  updateFades(initial.maxTop);
 
   return {
     jumpToBottom,
     dispose: () => {
       viewport.removeEventListener("scroll", onScroll);
-      viewport.removeEventListener("wheel", markReaderInput);
+      viewport.removeEventListener("wheel", onWheel);
       viewport.removeEventListener("touchmove", markReaderInput);
-      viewport.removeEventListener("keydown", markReaderInput);
+      viewport.removeEventListener("keydown", onKeyDown);
       viewport.removeEventListener("pointerdown", startDrag);
       window.removeEventListener("pointerup", endDrag);
       window.removeEventListener("pointercancel", endDrag);
       stopObserving();
       cancelFrames();
-      delete viewport.dataset.stickFade;
+      updateFades(0);
     },
   };
 }

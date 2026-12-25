@@ -28,7 +28,11 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     item.type === "todo_list" || item.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
   if (todoPlan !== null) {
     return (
-      <NativeTodoPane plan={todoPlan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
+      <NativeTodoPane
+        plan={todoPlan}
+        runId={item.runId}
+        disclosureCache={ctx.workGroupViewState.expandedEntries}
+      />
     );
   }
   if (

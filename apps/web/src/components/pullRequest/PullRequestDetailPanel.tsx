@@ -1,3 +1,4 @@
+import { useSurfaceChange } from "~/lib/motion";
 import {
   parsePullRequestAnchor,
   pullRequestLinkCommit,
@@ -1745,6 +1746,9 @@ export function PullRequestDetailPanel({
   const addCommentToChatStable = useStableCallback(addCommentToChat);
   const refreshFromHostStable = useStableCallback(refreshFromHost);
 
+  const surfaceRef = useSurfaceChange<HTMLDivElement>(
+    detail ? tab : detailQuery.isPending ? "pending" : "error",
+  );
   if (detailQuery.isPending && !detail) {
     return (
       <PullRequestDetailGhost
@@ -1776,6 +1780,7 @@ export function PullRequestDetailPanel({
     <div
       className="relative flex h-full min-h-0 w-full flex-col bg-background"
       data-t3-surface="review"
+      ref={surfaceRef}
     >
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks

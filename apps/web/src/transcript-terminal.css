@@ -45,16 +45,6 @@
   --omp-bash-mode: var(--omp-green);
   --omp-python-mode: var(--omp-yellow);
   color: var(--omp-text);
-  font-family: var(
-    --font-mono,
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Monaco,
-    Consolas,
-    "Liberation Mono",
-    monospace
-  );
   font-size: 0.8125rem;
   line-height: 1.5;
 }
@@ -104,8 +94,9 @@
   --omp-python-mode: var(--omp-yellow);
 }
 
-.km-transcript[data-transcript-style="terminal"] * {
-  font-family: inherit;
+.km-transcript[data-transcript-style="terminal"] [data-t3-part="tool-output"],
+.km-transcript[data-transcript-style="terminal"] .terminal-live-status-glyph {
+  font-family: var(--font-mono);
 }
 
 .km-transcript[data-transcript-style="terminal"] .km-transcript-row {
@@ -117,7 +108,8 @@
   padding-block: 0;
 }
 
-.km-transcript[data-transcript-style="terminal"] .km-transcript-row[data-work-log="end"] {
+.km-transcript[data-transcript-style="terminal"]
+  .km-transcript-row[data-work-log="end"]:not(:where([data-reply-status])) {
   padding-bottom: 1lh;
 }
 
@@ -618,6 +610,17 @@
   border-radius: 0;
 }
 
+/* Between the last token and run completion, keep the timer on the status line. */
+.km-transcript[data-transcript-style="terminal"] [data-reply-status] .terminal-live-work-row {
+  flex-direction: row;
+  align-items: center;
+
+  > .relative {
+    width: auto;
+    min-height: 0;
+  }
+}
+
 .km-transcript[data-transcript-style="terminal"] .terminal-live-elapsed {
   margin-inline-start: 2ch;
   color: var(--omp-dim);
@@ -718,22 +721,18 @@
   color: var(--omp-text);
 }
 
-.km-transcript[data-transcript-style="terminal"] [data-todo-status="completed"] .terminal-todo-done,
 .km-transcript[data-transcript-style="terminal"]
   .cursor-todo-row[data-status="completed"]
   .terminal-todo-done {
   color: var(--omp-success);
 }
 
-.km-transcript[data-transcript-style="terminal"] [data-todo-status="current"] .terminal-todo-open,
 .km-transcript[data-transcript-style="terminal"]
   .cursor-todo-row[data-status="current"]
-  .terminal-todo-open,
-.km-transcript[data-transcript-style="terminal"] .terminal-todo-current {
+  .terminal-todo-open {
   color: var(--omp-accent);
 }
 
-.km-transcript[data-transcript-style="terminal"] [data-todo-status="blocked"] .terminal-todo-open,
 .km-transcript[data-transcript-style="terminal"]
   .cursor-todo-row[data-status="blocked"]
   .terminal-todo-open {

@@ -10,7 +10,9 @@ import { MessageId, type TurnItemId } from "@t3tools/contracts";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
+import { useSurfaceChange } from "~/lib/motion";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { type ChatMessage } from "../../types";
 import ChatMarkdownStream from "../ChatMarkdownStream";
@@ -45,7 +47,13 @@ import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./time
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
-export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
+export function AssistantTimelineRow({
+  row,
+  atEnd,
+}: {
+  row: Extract<TimelineRow, { kind: "message" }>;
+  atEnd: boolean;
+}) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
   // The timeline holds a streaming message's row while only its text grows.
@@ -61,71 +69,79 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       : text;
 
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const terminal = use(TranscriptStyleCtx) === "terminal";
+  const accelerated = (ctx.replaySpeed ?? 1) > 1;
   const visibleText = useStreamingReveal(messageText, {
     identity: row.message.id,
-    streaming: Boolean(row.message.streaming),
+    streaming: Boolean(row.message.streaming) && !ctx.replaySpeed,
     reducedMotion,
   });
   const [recapAtMount] = useState(row.turnRecap !== undefined);
-  return (
-    <>
-      <div className="relative min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
-        <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
-        <div
-          data-thread-find-text="true"
-          ref={readAloudHighlightRoot(readAloudId)}
-          onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
-          onMouseLeave={() => clearReadAloudHover(readAloudId)}
-          onClick={(event) => {
-            const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
-            if (reading)
-              void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
-          }}
+  const metaRef = useSurfaceChange<HTMLDivElement>(row.showAssistantMeta);
+  const content = (
+    <div className="relative min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
+      <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
+      <div
+        data-thread-find-text="true"
+        ref={readAloudHighlightRoot(readAloudId)}
+        onMouseMove={(event) => hoverReadAloudWord(readAloudId, event.nativeEvent)}
+        onMouseLeave={() => clearReadAloudHover(readAloudId)}
+        onClick={(event) => {
+          const reading = jumpReadAloudOnClick(readAloudId, text, event.nativeEvent);
+          if (reading)
+            void reading.then(() => toastReadAloudError(readAloudId, gt`Could not read aloud`));
+        }}
+      >
+        <AssistantCitationSource
+          messageId={row.message.id}
+          {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
+          itemKey={row.id}
+          request={ctx.citationRequest}
+          listRef={ctx.listRef}
         >
-          <AssistantCitationSource
-            messageId={row.message.id}
-            {...(ctx.threadRef ? { threadRef: ctx.threadRef } : {})}
-            itemKey={row.id}
-            request={ctx.citationRequest}
-            listRef={ctx.listRef}
-          >
-            <ChatMarkdownStream
-              text={visibleText}
-              previewMarkdownFences
-              cwd={ctx.markdownCwd}
-              threadRef={ctx.threadRef ?? undefined}
-              isStreaming={Boolean(row.message.streaming)}
-              lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
-              skills={ctx.skills}
-              headingLevelOffset={MESSAGE_HEADING_LEVEL}
-              onUseArtifactTemplate={ctx.onUseArtifactTemplate}
-              onRunShellCommand={ctx.onRunShellCommand}
-              onImageExpand={ctx.onImageExpand}
-            />
-          </AssistantCitationSource>
-          {row.turnRecap ? (
-            <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
-          ) : null}
-        </div>
-        {!row.showAssistantMeta &&
-        !row.assistantMetaBelow &&
-        row.projectedItem?.item.status === "interrupted" ? (
-          <div className="mt-1.5 flex">
-            <AssistantStatusBadge status="interrupted" />
-          </div>
-        ) : null}
-        {row.showAssistantMeta ? (
-          <AssistantMessageMeta
-            className="mt-1.5"
-            projectedItem={row.projectedItem}
-            message={row.message}
-            showCopyButton={row.showAssistantCopyButton}
-            copyStreaming={row.assistantCopyStreaming}
+          <ChatMarkdownStream
+            text={visibleText}
+            previewMarkdownFences
+            cwd={ctx.markdownCwd}
+            threadRef={ctx.threadRef ?? undefined}
+            isStreaming={Boolean(row.message.streaming)}
+            streamWordFade={!terminal && !reducedMotion && !accelerated}
+            lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
+            skills={ctx.skills}
+            headingLevelOffset={MESSAGE_HEADING_LEVEL}
+            onUseArtifactTemplate={ctx.onUseArtifactTemplate}
+            onRunShellCommand={ctx.onRunShellCommand}
+            onImageExpand={ctx.onImageExpand}
           />
+        </AssistantCitationSource>
+        {row.turnRecap ? (
+          <AssistantTurnRecap recap={row.turnRecap} entering={!recapAtMount} />
         ) : null}
       </div>
-    </>
+      {!row.showAssistantMeta &&
+      !row.assistantMetaBelow &&
+      row.projectedItem?.item.status === "interrupted" ? (
+        <div className="mt-1.5 flex">
+          <AssistantStatusBadge status="interrupted" />
+        </div>
+      ) : null}
+      {/* The copy controls arrive after the last token. Keep their slot while the
+          reply owns the live end, including the gap before the run settles. */}
+      {row.showAssistantMeta || (atEnd && row.assistantCopyStreaming) ? (
+        <div ref={metaRef} className="min-h-8 content-center pt-1">
+          {row.showAssistantMeta ? (
+            <AssistantMessageMeta
+              projectedItem={row.projectedItem}
+              message={row.message}
+              showCopyButton={row.showAssistantCopyButton}
+              copyStreaming={row.assistantCopyStreaming}
+            />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
+  return content;
 }
 
 function AssistantTurnRecap({

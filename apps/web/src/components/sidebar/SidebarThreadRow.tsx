@@ -3,6 +3,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import { useSharedThreadPullRequestBadge } from "~/state/pullRequests";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
+import { GlyphSwap } from "../chat/GlyphSwap";
 import { ThreadHoverCard, ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
 import { discardComposerDraft } from "../../lib/discardComposerDraft";
@@ -727,19 +728,22 @@ const TOP_STATUS_GLYPHS = {
 type TopStatusIconName = keyof typeof TOP_STATUS_GLYPHS | "working";
 
 export function TopStatusIcon(props: { icon: TopStatusIconName; className: string }) {
-  if (props.icon === "working") {
-    return <AsciiLoader tone="info" className={props.className} />;
-  }
   return (
-    <span
+    <GlyphSwap
       aria-hidden
       className={cn(
         "inline-flex shrink-0 items-center justify-center font-mono text-xs leading-none",
         props.className,
       )}
-    >
-      {TOP_STATUS_GLYPHS[props.icon]}
-    </span>
+      state={props.icon}
+      render={(icon) =>
+        icon === "working" ? (
+          <AsciiLoader tone="info" className={props.className} />
+        ) : (
+          TOP_STATUS_GLYPHS[icon as keyof typeof TOP_STATUS_GLYPHS]
+        )
+      }
+    />
   );
 }
 

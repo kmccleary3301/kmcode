@@ -41,7 +41,16 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import { createSidebarListMotion } from "../Sidebar.motion";
+import {
+  useId,
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type Ref,
+} from "react";
 
 import { useAssetUrls } from "../../assets/assetUrls";
 import { threadEnvironment } from "../../state/threads";
@@ -270,7 +279,27 @@ export function QueuedRunsControl({
     },
   }));
 
-  if (items.length === 0) return null;
+  const list = useRef<HTMLOListElement>(null);
+  const motion = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
+  const empty = items.length === 0;
+  const order = items.map((item) => item.messageId ?? item.key).join("|");
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The ordered list lives only while this thread has a queue.
+  useLayoutEffect(() => {
+    if (!list.current) return;
+    const controller = createSidebarListMotion(list.current);
+    motion.current = controller;
+    return () => {
+      controller.dispose();
+      motion.current = null;
+    };
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Recreate the motion controller on thread changes even when the list order matches.
+  }, [empty, props.threadId]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture final row positions before paint, including interrupted reorders.
+  useLayoutEffect(() => {
+    motion.current?.update(true);
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Capture the new thread's row positions even when its queue order is unchanged.
+  }, [order, showAll, props.threadId]);
+  if (empty) return null;
 
   const remove = async (runId: RunId) => {
     setBusyRunId(runId);
@@ -323,7 +352,7 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol className="flex flex-col items-end gap-3" id={queueListId}>
+      <ol ref={list} className="relative flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
@@ -339,7 +368,8 @@ export function QueuedRunsControl({
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
           return (
             <li
-              key={item.key}
+              key={item.messageId ?? item.key}
+              data-queued-message-id={item.messageId ?? item.key}
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
@@ -571,7 +601,11 @@ function QueuedMessageText({ text }: { readonly text: string }) {
   parts.push(text.slice(cursor));
   const prose = parts.filter((part) => typeof part === "string").join(" ");
   return (
-    <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
+    <p
+      className="whitespace-pre-wrap wrap-anywhere"
+      data-queued-message-text=""
+      dir={markdownProseDirection(prose)}
+    >
       {parts}
     </p>
   );
@@ -651,6 +685,7 @@ function QueuedMessage(props: {
           fold === null && "px-3 py-2",
           fold !== null && expanded && "w-full",
         )}
+        data-queued-message-bubble=""
       >
         {fold ? (
           <FoldedMessageHeader

@@ -40,6 +40,9 @@ import {
   type KeyboardEvent,
 } from "react";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
+import { BottomStickScrollArea } from "../ui/bottom-stick";
+import { observeScrollFade } from "~/lib/scrollFade";
+import { TranscriptStyleCtx } from "./transcriptStyle";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import {
   workEntryDisplayIndicatesToolFailure,
@@ -56,7 +59,7 @@ import { McpSignInCard } from "./McpSignInCard";
 import { NativeNotice } from "./NativeNotice";
 import { NativeTodoPane } from "./NativeTodoPane";
 import { ToolWorkEntryCard } from "./ToolWorkEntryCard";
-import { readNativeTodoPlan, type NativeTodoPlan } from "./todoPlan";
+import { readNativeTodoPlan } from "./todoPlan";
 import { isNativeWaitTool, isT3ThreadWait } from "./NativeWaitingPane.logic";
 import * as DateTime from "effect/DateTime";
 import {
@@ -95,7 +98,7 @@ import {
   type TimelineRow,
   type TimelineWorkEntry,
 } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
+import { MESSAGE_HEADING_LEVEL, StreamingBlock, TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -331,10 +334,11 @@ function ReasoningTraceEntry({
   const fetchedItem = detail.data?.item;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   const visibleText = useStreamingReveal(text, {
     identity: entry.id,
-    streaming: isStreaming,
+    streaming: isStreaming && !ctx.replaySpeed,
     reducedMotion,
   });
   const pending = fetches && fetchedReasoning === null && detail.isPending;
@@ -344,8 +348,9 @@ function ReasoningTraceEntry({
     <>
       {text ? (
         <ChatMarkdown
-          className="text-foreground"
+          className="thinking-trace"
           text={visibleText}
+          streamWordFade={!terminal && !reducedMotion && (ctx.replaySpeed ?? 1) === 1}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
@@ -366,13 +371,29 @@ function ReasoningTraceEntry({
 
 export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<TimelineWorkEntry> }) {
   const { isWorking, latestRunId } = use(TimelineRowActivityCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
+  const live = entries.some(isStreaming);
+  const accelerated = (use(TimelineRowCtx).replaySpeed ?? 1) > 1;
+  // Keep the reader's scroll position on completion, without attaching observers to history.
+  const [startedLive] = useState(live);
+  const content = entries.map((entry) => (
+    <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
+  ));
   return (
-    <WorkLogDetails followLive={entries.some(isStreaming)}>
-      {entries.map((entry) => (
-        <ReasoningTraceEntry key={entry.id} entry={entry} isStreaming={isStreaming(entry)} />
-      ))}
+    <WorkLogDetails>
+      {live || startedLive ? (
+        terminal ? (
+          <StreamingBlock live={live && !accelerated}>{content}</StreamingBlock>
+        ) : (
+          <div className="cursor-thinking-scroller">
+            <BottomStickScrollArea live={live}>{content}</BottomStickScrollArea>
+          </div>
+        )
+      ) : (
+        content
+      )}
     </WorkLogDetails>
   );
 }
@@ -449,13 +470,15 @@ function TimelineToolWorkEntryCardRow(props: {
         muted
       />
     ) : null;
-  const detailSource = workEntry.projectedItem
-    ? {
-        kind: "projected" as const,
-        projectedItem: workEntry.projectedItem,
-        environmentId: ctx.activeThreadEnvironmentId,
-      }
-    : undefined;
+  // Recorded items already contain their complete bodies and have no server to hydrate from.
+  const detailSource =
+    workEntry.projectedItem && ctx.replaySpeed === undefined
+      ? {
+          kind: "projected" as const,
+          projectedItem: workEntry.projectedItem,
+          environmentId: ctx.activeThreadEnvironmentId,
+        }
+      : undefined;
   const groupAnchorKey = props.groupAnchorKey;
   const onToggleEntry =
     groupView !== null
@@ -531,13 +554,6 @@ export function TimelineNativeWorkflowToolRow({
   );
 }
 
-function TimelineTodoWorkEntryRow(props: { readonly plan: NativeTodoPlan }) {
-  const ctx = use(TimelineRowCtx);
-  return (
-    <NativeTodoPane plan={props.plan} disclosureCache={ctx.workGroupViewState.expandedEntries} />
-  );
-}
-
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
   const item = props.workEntry.projectedItem?.item ?? props.workEntry.structuredPayload;
@@ -571,7 +587,13 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
   const todoPlan =
     item?.type === "todo_list" || item?.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
   if (todoPlan !== null) {
-    return <TimelineTodoWorkEntryRow plan={todoPlan} />;
+    return (
+      <NativeTodoPane
+        plan={todoPlan}
+        runId={item?.runId ?? null}
+        disclosureCache={ctx.workGroupViewState.expandedEntries}
+      />
+    );
   }
   if (isToolWorkEntry(props.workEntry)) {
     return (
@@ -945,7 +967,9 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
           )
       : null;
   const plainBody = expandedBody ? (
-    <pre className={toolCallExpandedBodyClassName}>{expandedBody}</pre>
+    <pre ref={observeScrollFade} className={toolCallExpandedBodyClassName}>
+      <span className="block">{expandedBody}</span>
+    </pre>
   ) : null;
   const showsPlainToolOutput =
     plainOutput !== undefined &&
@@ -1058,12 +1082,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
                 selectableLabel && "select-text!",
-                headingClass,
+                isReasoning ? "cursor-thinking-header" : headingClass,
               )}
             >
               {isReasoning && !expanded ? (
                 <ChatMarkdown
                   inline
+                  className="thinking-trace"
                   text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}

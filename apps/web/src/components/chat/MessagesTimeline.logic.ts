@@ -926,17 +926,50 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
-// Only an explicit final phase proves a reply cut short by steering was an answer.
+// Old OMP persisted setWidget notices are runtime side effects, not user-facing prompts.
+function isLegacyOmpSetWidgetNotice(entry: TimelineEntry): boolean {
+  if (entry.kind !== "work" || entry.entry.itemType !== "system_notice") return false;
+  const fallback = entry.entry.nativeTerminalFallback;
+  return fallback?.runtime === "omp" && fallback.feature === "setWidget";
+}
+
+function isLegacyOmpAnswerBeforeSetWidgetNotice(
+  entry: TimelineEntry,
+  following: TimelineEntry | undefined,
+): boolean {
+  if (
+    entry.kind !== "message" ||
+    entry.message.role !== "assistant" ||
+    entry.message.runId === null ||
+    entry.message.streaming
+  ) {
+    return false;
+  }
+  const item = entry.projectedItem?.item;
+  return (
+    item?.type === "assistant_message" &&
+    item.phase == null &&
+    item.delivery !== "async" &&
+    item.status === "completed" &&
+    following?.kind === "work" &&
+    isLegacyOmpSetWidgetNotice(following) &&
+    following.entry.runId === entry.message.runId
+  );
+}
+
+// Explicit final phases and the adjacent legacy OMP setWidget marker identify replies
+// without interpreting their text.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
   const replyEntryIds = new Set<string>();
   const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
-  for (const entry of timelineEntries) {
+  for (const [index, entry] of timelineEntries.entries()) {
     if (
       entry.kind === "message" &&
-      entry.projectedItem?.item.type === "assistant_message" &&
-      entry.projectedItem.item.phase === "final_answer"
+      ((entry.projectedItem?.item.type === "assistant_message" &&
+        entry.projectedItem.item.phase === "final_answer") ||
+        isLegacyOmpAnswerBeforeSetWidgetNotice(entry, timelineEntries[index + 1]))
     )
       replyEntryIds.add(entry.id);
 
@@ -2371,6 +2404,8 @@ export function deriveMessagesTimelineRows(
     collapsedWorkGroupIds?: ReadonlySet<string>;
     heldOpenEntryIds?: ReadonlySet<string>;
     liveChildEntryIds?: ReadonlySet<string>;
+    /** Keep disclosed results in their own rows when more work arrives. */
+    standaloneWorkEntryIds?: ReadonlySet<string> | undefined;
     isWorking: boolean;
     layout?: "flat" | "grouped";
     activityStatus?: TimelineActivityStatus | undefined;
@@ -2700,6 +2735,7 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
+        input.standaloneWorkEntryIds?.has(entry.id) ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -2949,6 +2985,8 @@ export function deriveMessagesTimelineRows(
       });
     }
 
+    if (isLegacyOmpSetWidgetNotice(timelineEntry)) continue;
+
     // A stopped compaction's own divider already says it stopped.
     if (
       timelineEntry.kind === "event" &&
@@ -3052,6 +3090,7 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "work") {
       if (
         flat ||
+        input.standaloneWorkEntryIds?.has(timelineEntry.id) ||
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
@@ -3094,6 +3133,7 @@ export function deriveMessagesTimelineRows(
             !nextEntry ||
             nextEntry.kind !== "work" ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
+            input.standaloneWorkEntryIds?.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
             (nextEntry.entry.itemType === "error" &&

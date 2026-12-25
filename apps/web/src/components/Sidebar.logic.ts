@@ -887,6 +887,7 @@ export interface ThreadStatusPill {
   colorClass: string;
   dotClass: string;
   pulse: boolean;
+  working?: true;
 }
 
 type ThreadStatusInput = Pick<
@@ -1355,6 +1356,7 @@ export function resolveThreadStatusPill(input: {
       colorClass: "text-sky-600 dark:text-sky-300/80",
       dotClass: "bg-sky-500 dark:bg-sky-300/80",
       pulse: true,
+      working: true,
     };
   }
 

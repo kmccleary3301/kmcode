@@ -121,8 +121,9 @@
   border-radius: 9999px;
   background: var(--background);
   box-sizing: border-box;
-  opacity: 0;
-  animation: favicon-stack-pop 460ms cubic-bezier(0.34, 1.45, 0.64, 1) both;
+}
+.favicon-stack-item[data-arrival] {
+  animation: favicon-stack-pop var(--motion-adjust) var(--ease-disclosure);
 }
 .favicon-stack-item:first-child {
   margin-left: 0;
@@ -146,7 +147,7 @@
 @keyframes favicon-stack-pop {
   from {
     opacity: 0;
-    transform: translateX(-6px) scale(0.55);
+    transform: translateX(-4px) scale(0.95);
   }
   45% {
     opacity: 1;
@@ -154,11 +155,6 @@
   to {
     opacity: 1;
     transform: none;
-  }
-}
-@keyframes favicon-stack-enter {
-  to {
-    opacity: 1;
   }
 }
 @keyframes favicon-stack-breathe {
@@ -196,14 +192,17 @@
   gap: 0.625rem;
 }
 
-/* To-dos: a bordered panel attached under the prompt bubble. */
+/* Only a prompt bubble supplies a shared top edge. Media can stand alone. */
 .cursor-todo-panel {
   margin-inline: 0.75rem;
   overflow: hidden;
   border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--card) 70%, transparent);
+}
+.cursor-todo-dock .cursor-todo-panel {
   border-top: 0;
   border-radius: 0 0 6px 6px;
-  background: color-mix(in srgb, var(--card) 70%, transparent);
 }
 .cursor-todo-header {
   display: flex;
@@ -219,7 +218,7 @@
   line-height: 1rem;
   text-align: left;
   cursor: pointer;
-  transition: color 150ms ease-out;
+  transition: color var(--motion-adjust) var(--ease-disclosure);
 }
 .cursor-todo-header:hover {
   color: var(--foreground);
@@ -292,7 +291,7 @@
   line-height: 1.25rem;
   text-align: left;
   cursor: pointer;
-  transition: color 150ms ease-out;
+  transition: color var(--motion-adjust) var(--ease-disclosure);
 }
 .turn-recap-chevron {
   transition: transform var(--motion-duration) var(--ease-disclosure);
@@ -414,7 +413,7 @@
   gap: 0.125rem;
   padding: 0.375rem 0.5rem;
   border-radius: 6px;
-  transition: background-color 150ms ease-out;
+  transition: background-color var(--motion-adjust) var(--ease-disclosure);
 }
 .cursor-subagent-row:hover {
   background: color-mix(in srgb, var(--foreground) 4%, transparent);
@@ -430,22 +429,20 @@
   font-size: 0.875rem;
   line-height: 1.5rem;
 }
-.cursor-thinking-scroller[data-streaming="true"] [data-bottom-stick-viewport] {
+.cursor-thinking-scroller [data-bottom-stick-viewport] {
   max-height: min(10rem, 40dvh);
 }
 
 /* The thought itself reads in its header's tone, apart from replies and tool
    rows. Transcript prose paints paragraphs, headings and bold at full
    foreground, so they inherit here instead. */
-.cursor-thinking-scroller .chat-markdown {
-  color: var(--muted-foreground);
-}
-.cursor-thinking-scroller .chat-markdown :is(.markdown-renderer, .markdown-v2-output),
-.cursor-thinking-scroller
-  .chat-markdown
-  :is(.markdown-renderer, .markdown-v2-output)
-  :is(h1, h2, h3, h4, h5, h6, strong, em) {
-  color: inherit;
+.chat-markdown.thinking-trace,
+[data-subagent-live-content="reasoning"] .chat-markdown {
+  color: var(--omp-thinking-text, var(--muted-foreground));
+
+  :is(.markdown-renderer, .markdown-v2-output, .prose, p, h1, h2, h3, h4, h5, h6, strong, em) {
+    color: inherit;
+  }
 }
 
 /* Without a banner the tabs sit outside the composer's rounded shell. ScrollArea
@@ -459,6 +456,16 @@
 }
 .cursor-composer-status-bumps:not(:has([data-composer-status-bump])) {
   display: none;
+}
+/* Keep moving transcript text out of the translucent tabs and the gaps between them.
+   The fade follows the strip whether it floats above the input or sits on a dock. */
+.cursor-composer-status-bumps::before {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  inset: calc(-1 * var(--motion-fade-size)) -1.25rem 0;
+  background: linear-gradient(to bottom, transparent, var(--background) var(--motion-fade-size));
 }
 /* An attached dock can grow, collapse or stack several banners. Reserve a row
    above the whole dock, inset past its rounded corners, regardless of height. */
@@ -496,7 +503,7 @@
   animation: cursor-composer-status-bump-enter var(--motion-duration)
     var(--ease-out-quint, cubic-bezier(0.23, 1, 0.32, 1)) both;
   transition:
-    background-color 150ms ease-out,
+    background-color var(--motion-adjust) var(--ease-disclosure),
     opacity var(--motion-duration) var(--ease-disclosure),
     transform var(--motion-duration) var(--ease-disclosure);
 }
@@ -583,6 +590,7 @@
   gap: 0.25rem;
   margin-top: 0.5rem;
 }
+[data-native-todo-pane] .cursor-todo-rows,
 [data-composer-todo-details] .cursor-todo-rows {
   padding-inline: 0;
   padding-bottom: 0;
@@ -626,8 +634,8 @@
   [data-thinking-pulse] > span {
     animation: none;
   }
-  .favicon-stack-item {
-    animation: favicon-stack-enter var(--motion-duration) var(--ease-disclosure) both;
+  .favicon-stack-item[data-arrival] {
+    animation: motion-fade var(--motion-exit) var(--ease-disclosure);
   }
   .favicon-stack[data-active="true"] .favicon-stack-item[data-latest="true"] > img {
     animation: none;

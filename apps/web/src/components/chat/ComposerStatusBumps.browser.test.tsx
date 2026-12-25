@@ -32,7 +32,7 @@ it("shows the active todo list and exposes the current goal action", async () =>
     kind: "flat",
     tasks: [
       { content: "Run the checks", status: "current" },
-      { content: "Merge the result", status: "blocked", blocker: "Waiting for access" },
+      { content: "Merge the result", status: "blocked", blocker: "Waiting for $x^2$" },
     ],
     phases: [],
   };
@@ -79,6 +79,7 @@ it("shows the active todo list and exposes the current goal action", async () =>
   const todoDialog = page.getByRole("dialog", { name: "Active to-dos" });
   await expect.element(todoDialog.getByText("Run the checks", { exact: true })).toBeVisible();
   await expect.element(todoDialog.getByText("Merge the result", { exact: true })).toBeVisible();
+  expect(todoDialog.element().querySelector("msup")?.textContent).toBe("x2");
 
   await page.getByRole("button", { name: /To-dos:/ }).click();
   await page.getByRole("button", { name: /Goal status:/ }).click();

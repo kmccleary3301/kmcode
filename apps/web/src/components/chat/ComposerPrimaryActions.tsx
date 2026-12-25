@@ -9,6 +9,7 @@ import {
 import { msg, useGT, useMessages } from "gt-react";
 import { CheckIcon, ChevronLeftIcon, Minimize2Icon, PlayIcon, TargetIcon } from "lucide-react";
 import { CornerUpRight, ListPlus } from "lucide";
+import { GlyphSwap } from "./GlyphSwap";
 import { MorphIcon } from "../MorphIcon";
 import { useEnvironmentIdentificationMode } from "~/hooks/useSettings";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
@@ -163,7 +164,7 @@ function StopGenerationButton({
         <button
           type="button"
           className={cn(
-            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-colors duration-150 hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
+            "flex shrink-0 cursor-pointer items-center justify-center rounded-full bg-destructive/90 text-white shadow-xs shadow-destructive/24 inset-shadow-control-highlight transition-[opacity,scale] duration-(--motion-adjust) motion-safe:active:scale-[0.97] hover:bg-destructive active:inset-shadow-control-pressed active:shadow-none disabled:cursor-default disabled:opacity-64 disabled:hover:bg-destructive/90 [&_svg]:pointer-events-none",
             insidePendingAction ? "size-8 sm:size-7" : "size-8 sm:h-8 sm:w-8",
           )}
           onPointerDown={preserveComposerFocusOnPointerDown ? preventPointerFocus : undefined}
@@ -452,12 +453,23 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  const glyph = isBusyOrHeld
+    ? "busy"
+    : showResume
+      ? "resume"
+      : isEditingQueuedMessage
+        ? "edit"
+        : goalCommandLabel !== null
+          ? "goal"
+          : isRunning
+            ? "dispatch"
+            : "send";
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}
       data-t3-part="send-button"
       className={cn(
-        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-all duration-150 enabled:cursor-pointer enabled:inset-shadow-control-highlight hover:scale-105 active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
+        "relative isolate flex h-9 w-9 items-center justify-center overflow-hidden rounded-full shadow-xs transition-[opacity,scale] duration-(--motion-adjust) enabled:cursor-pointer enabled:inset-shadow-control-highlight motion-safe:active:scale-[0.97] active:inset-shadow-control-pressed active:shadow-none disabled:pointer-events-none disabled:shadow-none disabled:hover:scale-100 sm:h-8 sm:w-8 [&_svg]:pointer-events-none",
         stageBackdropVariant
           ? "bg-transparent text-white enabled:shadow-black/24 enabled:hover:brightness-110 disabled:opacity-64"
           : "bg-message-action text-message-action-foreground enabled:shadow-message-action/24 hover:bg-message-action-hover disabled:bg-foreground/12 disabled:text-muted-foreground",
@@ -485,31 +497,37 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
-      {isBusyOrHeld ? (
-        <Spinner size="sm" aria-hidden="true" />
-      ) : showResume ? (
-        <PlayIcon className="size-4 fill-current" aria-hidden="true" />
-      ) : isEditingQueuedMessage ? (
-        <CheckIcon className="size-4" aria-hidden="true" />
-      ) : goalCommandLabel !== null ? (
-        <TargetIcon className="size-4" aria-hidden="true" />
-      ) : isRunning ? (
-        <MorphIcon
-          aria-hidden="true"
-          className="size-4"
-          icon={isQueuing ? ListPlus : CornerUpRight}
-        />
-      ) : (
-        <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
-          <path
-            d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
-            stroke="currentColor"
-            strokeWidth="1.8"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      )}
+      <GlyphSwap
+        className="inline-flex items-center justify-center"
+        state={glyph}
+        render={(state) =>
+          state === "busy" ? (
+            <Spinner size="sm" aria-hidden="true" />
+          ) : state === "resume" ? (
+            <PlayIcon className="size-4 fill-current" aria-hidden="true" />
+          ) : state === "edit" ? (
+            <CheckIcon className="size-4" aria-hidden="true" />
+          ) : state === "goal" ? (
+            <TargetIcon className="size-4" aria-hidden="true" />
+          ) : state === "dispatch" ? (
+            <MorphIcon
+              aria-hidden="true"
+              className="size-4"
+              icon={isQueuing ? ListPlus : CornerUpRight}
+            />
+          ) : (
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden="true">
+              <path
+                d="M7 11.5V2.5M7 2.5L3 6.5M7 2.5L11 6.5"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )
+        }
+      />
     </button>
   );
 

@@ -11,6 +11,7 @@ import { LRUCache } from "../../lib/lruCache";
 import { useTheme } from "../../hooks/useTheme";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "~/lib/utils";
+import { observeScrollFade } from "~/lib/scrollFade";
 import { T, useGT } from "gt-react";
 import { Suspense, use, useState, type UIEvent } from "react";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
@@ -254,6 +255,7 @@ function ListingBlock(props: {
         </div>
       ) : null}
       <div
+        ref={observeScrollFade}
         className="tool-listing-rows"
         data-rendered-rows={visibleRows.length}
         data-total-rows={props.block.rows.length}
@@ -307,6 +309,7 @@ function DiffBlock(props: { readonly block: Extract<ActivityDetailBlock, { kind:
   const ariaLabel = props.block.mode === "edit" ? gt`Edit input` : gt`Unified diff`;
   return (
     <div
+      ref={observeScrollFade}
       className={cn("tool-diff", props.block.hashLine && "tool-diff--hashline")}
       role="region"
       aria-label={ariaLabel}
@@ -348,7 +351,7 @@ function CodeBlock(props: {
       {props.title ? <div className="tool-code-title">{props.title}</div> : null}
       <div className="markdown-renderer markdown-v2-output prose tool-source">
         <div className={cn("docs-code-block markdown-code-block", `language-${languageClass}`)}>
-          <div className="docs-code-block__body">
+          <div ref={observeScrollFade} className="docs-code-block__body">
             <pre className="shiki">
               <code>
                 <RenderErrorBoundary fallback={props.code}>
@@ -377,7 +380,7 @@ function StructuredBlock(props: {
   }
   if (props.resultSide) return <CodeBlock code={value} language="json" />;
   return (
-    <pre className="tool-code">
+    <pre ref={observeScrollFade} className="tool-code">
       <code>{value}</code>
     </pre>
   );
@@ -400,7 +403,10 @@ function DetailBlock(props: {
       );
     case "text":
       return (
-        <pre className={props.resultSide ? "tool-result-code" : "tool-code"}>
+        <pre
+          ref={observeScrollFade}
+          className={props.resultSide ? "tool-result-code" : "tool-code"}
+        >
           <code>{props.block.text}</code>
         </pre>
       );
@@ -541,7 +547,7 @@ function InputSection(props: {
           <summary>
             <T>Arguments</T>
           </summary>
-          <pre className="tool-arguments-json">
+          <pre ref={observeScrollFade} className="tool-arguments-json">
             <code>{argumentText}</code>
           </pre>
         </details>

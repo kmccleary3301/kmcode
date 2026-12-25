@@ -5,6 +5,7 @@ import { useGT, plural, part as gtPart } from "gt-react";
 
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { cn } from "../../lib/utils";
+import { observeScrollFade } from "../../lib/scrollFade";
 import {
   FileToolResultPath,
   fileToolResultFrameClassName,
@@ -107,7 +108,7 @@ export function FileSearchResults(props: {
   const groups = groupFileSearchResults(props.results);
   if (props.results.every((result) => result.line === undefined && !result.preview?.trim())) {
     return (
-      <ul className={cn("list-none", resultsClassName)}>
+      <ul ref={observeScrollFade} className={cn("list-none", resultsClassName)}>
         {groups.map(({ fileName }) => (
           <li key={fileName} className="wrap-anywhere">
             <FileToolResultPath path={formatWorkspaceRelativePath(fileName, props.workspaceRoot)} />
@@ -123,6 +124,7 @@ export function FileSearchResults(props: {
   );
   return (
     <div
+      ref={observeScrollFade}
       className={cn("divide-y divide-border/60", fileToolResultFrameClassName, resultsClassName)}
     >
       {groups.map((group) => {

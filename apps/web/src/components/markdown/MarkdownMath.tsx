@@ -80,6 +80,23 @@ function containsKatexError(node: ReactNode): boolean {
   });
 }
 
+/** Compact labels stay inline, including display-delimited math. */
+export function InlineLabelMath({
+  tex,
+  source,
+}: {
+  readonly tex: string;
+  readonly source: string;
+}) {
+  const output = renderKatexOutput(tex, false);
+  if (containsKatexError(output)) return source;
+  return (
+    <span className="inline-label-math" data-markdown-math="inline" data-markdown-copy={source}>
+      {output}
+    </span>
+  );
+}
+
 export function MarkdownMathPresentation({ node, children }: InlineNodeViewProps) {
   const markdownState = useChatMarkdownRendererState();
   if (node.kind !== "math-inline" && node.kind !== "math-display") return children ?? null;

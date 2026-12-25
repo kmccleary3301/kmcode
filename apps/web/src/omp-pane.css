@@ -50,7 +50,7 @@
     align-items: center;
     gap: 0.35rem;
     opacity: 0;
-    transition: opacity 150ms ease-out;
+    transition: opacity 150ms var(--ease-disclosure);
   }
   .omp-pane-input:hover > .omp-pane-actions,
   .omp-pane-output:hover > .omp-pane-actions,

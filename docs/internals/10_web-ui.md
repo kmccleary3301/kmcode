@@ -29,6 +29,28 @@ context chips also use `.group`; selecting every descendant lets full-width styl
 labels and overlap adjacent Markdown. Verify prompt and chip bounds in a real browser because
 jsdom does not lay out inline flex content.
 
+## Motion
+
+Pick the curve by who started the movement. The tokens are in
+[`index.css`](../../apps/web/src/index.css) and, for script, in
+[`lib/motion.ts`](../../apps/web/src/lib/motion.ts).
+
+| What moves                                                                 | Curve             | Duration                                                                     |
+| -------------------------------------------------------------------------- | ----------------- | ---------------------------------------------------------------------------- |
+| The app answers a click or press: enter, exit, disclosure, press, colour   | `ease-disclosure` | `--motion-exit` 100 ms, `--motion-adjust` 150 ms, `--motion-duration` 180 ms |
+| The app moves something from A to B by itself: reflow, autoscroll, a pulse | `ease-move`       | `--motion-move` 220 ms, 270 ms at most                                       |
+| A sheet or drawer slides in from its edge                                  | `ease-drawer`     | its own                                                                      |
+| Time is the message: download progress, a countdown                        | `linear`          | the time it shows                                                            |
+
+- An exit takes about two thirds of its enter.
+- `ease-out` and `ease-in-out` map to these curves. Never use a bare CSS `ease` or an ease-in curve.
+- A change that interrupts a running one starts from where the element is painted.
+- Animate `transform` and `opacity`. A disclosure may animate its height, through
+  `CollapsiblePanel`.
+- What the keyboard starts does not move. Under reduced motion, short fades stay and travel goes.
+- The transcript moves once per change. A card docked to the composer and the text above it share
+  one glide, in [`dockMotion.ts`](../../apps/web/src/components/chat/dockMotion.ts).
+
 ## Composition
 
 The composer banners are the reference.

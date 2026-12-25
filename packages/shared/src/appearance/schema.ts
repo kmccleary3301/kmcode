@@ -632,9 +632,10 @@ export const DEFAULT_APPEARANCE_MOTION: AppearanceMotion = {
   durationsMs: { instant: 0, fast: 100, normal: 200, slow: 350 },
   easing: {
     linear: "linear",
-    standard: "cubic-bezier(0.2, 0, 0, 1)",
-    enter: "cubic-bezier(0, 0, 0.2, 1)",
-    exit: "cubic-bezier(0.4, 0, 1, 1)",
+    // Starts fast: Material's curves and every ease-in read as lag on a press.
+    standard: "cubic-bezier(0.23, 1, 0.32, 1)",
+    enter: "cubic-bezier(0.23, 1, 0.32, 1)",
+    exit: "cubic-bezier(0.23, 1, 0.32, 1)",
   },
   transitions: {
     color: {

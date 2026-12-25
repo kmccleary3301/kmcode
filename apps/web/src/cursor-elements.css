@@ -623,10 +623,10 @@
     transition: none;
   }
   [data-composer-status-bump]:not([data-composer-status-bump-visible]) {
-    animation: cursor-composer-status-bump-fade var(--motion-duration) ease-out both;
+    animation: cursor-composer-status-bump-fade var(--motion-duration) var(--ease-disclosure) both;
   }
   [data-composer-status-bump] {
-    transition: opacity var(--motion-duration) ease-out !important;
+    transition: opacity var(--motion-duration) var(--ease-disclosure) !important;
     transform: none !important;
   }
   [data-ascii-loader]::before,

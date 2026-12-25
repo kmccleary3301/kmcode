@@ -263,7 +263,7 @@ export function startPromptFlight(surface: HTMLElement | null, id: string) {
     target = null;
     travel = layer.animate([{}, { opacity: 0, transform: "translateY(-6px)" }], {
       duration: LEAVE_MS,
-      easing: "ease-out",
+      easing: DISCLOSURE_EASING,
       fill: "forwards",
     });
   };

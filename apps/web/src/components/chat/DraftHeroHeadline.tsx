@@ -255,11 +255,11 @@ export function DraftHeroHeadline({
           render={<div data-draft-hero-mascot className="relative group mb-4 cursor-pointer" />}
         >
           {/* oxlint-disable-next-line shadcn/no-raw-colors -- KM Code brand halo stays fixed across themes. */}
-          <div className="absolute -inset-1.5 rounded-full bg-gradient-to-r from-cyan-500 via-purple-500 to-pink-500 opacity-60 blur-xs transition duration-500 group-hover:opacity-100 group-hover:blur-sm" />
+          <div className="absolute -inset-1.5 rounded-full bg-gradient-to-r from-cyan-500 via-purple-500 to-pink-500 opacity-60 blur-xs transition-opacity duration-(--motion-adjust) ease-disclosure group-hover:opacity-100" />
           <img
             src="/mascot/kyle-mascot-256.png"
             alt={gt`KM Code Mascot`}
-            className="relative h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20 transition-transform duration-300 group-hover:scale-105 group-active:scale-95"
+            className="relative h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20 transition-[scale] duration-(--motion-adjust) ease-disclosure group-hover:scale-105 group-active:scale-97 motion-reduce:transition-none"
             draggable={false}
           />
         </TooltipTrigger>

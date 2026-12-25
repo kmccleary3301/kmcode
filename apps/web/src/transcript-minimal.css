@@ -837,7 +837,7 @@
       .minimal-agent-glyph-in,
       [data-streaming] .stream-word
     ) {
-      animation: motion-fade var(--motion-exit) ease-out !important;
+      animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
     }
     .minimal-agent-leaving {
       display: none;
@@ -857,7 +857,7 @@
     [data-rolling-text]
   ) {
     .roll-in {
-      animation: motion-fade var(--motion-exit) ease-out !important;
+      animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
     }
     .roll-out {
       display: none;

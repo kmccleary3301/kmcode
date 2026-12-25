@@ -50,7 +50,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-new(root) {
 
 html[data-mobile-composer-route-transition="true"]::view-transition-group(t3-mobile-composer) {
   animation-duration: var(--mobile-composer-transition-duration);
-  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+  animation-timing-function: var(--ease-move);
 }
 
 html[data-mobile-composer-route-transition="true"]::view-transition-image-pair(t3-mobile-composer) {
@@ -98,7 +98,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-group(t3-mob
 
 html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobile-draft-headline) {
   animation: t3-mobile-draft-headline-exit var(--mobile-composer-transition-duration)
-    cubic-bezier(0.4, 0, 1, 1) both;
+    var(--ease-disclosure) both;
   mix-blend-mode: normal;
 }
 
@@ -202,9 +202,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --t3-motion-duration-normal: 200ms;
     --t3-motion-duration-slow: 350ms;
     --t3-motion-easing-linear: linear;
-    --t3-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
-    --t3-motion-easing-enter: cubic-bezier(0, 0, 0.2, 1);
-    --t3-motion-easing-exit: cubic-bezier(0.4, 0, 1, 1);
+    --t3-motion-easing-standard: cubic-bezier(0.23, 1, 0.32, 1);
+    --t3-motion-easing-enter: cubic-bezier(0.23, 1, 0.32, 1);
+    --t3-motion-easing-exit: cubic-bezier(0.23, 1, 0.32, 1);
     --t3-space-sm: 8px;
     --t3-space-md: 12px;
     --t3-space-lg: 16px;
@@ -270,15 +270,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --text-4xs--line-height: 1;
   --text-5xs: 0.4375rem;
   --text-5xs--line-height: 1;
-  /* Motion. drawer is the decelerating curve for surfaces that slide or pop in
-     (composer context, pills). */
+  /* Motion. Pick the curve by who started it. disclosure: whatever answers the
+     reader (press, hover, open, close, enter, exit). move: what the app moves
+     across the screen by itself (reflow, autoscroll, pulses). drawer: a surface
+     that slides in from an edge. linear: progress and playback. The CSS keywords
+     start slowly and read as lag, so Tailwind's defaults point here too. */
   --inset-shadow-control-highlight: 0 1px rgb(255 255 255 / 16%);
   --inset-shadow-control-pressed: 0 1px rgb(0 0 0 / 8%);
   --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
   --ease-disclosure: cubic-bezier(0.23, 1, 0.32, 1);
-  /* Keep in sync with MOTION_MS in lib/motion.ts. */
+  --ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
+  /* Keep in sync with lib/motion.ts. */
   --motion-duration: 180ms;
   --motion-adjust: 150ms;
+  --motion-move: 220ms;
   --motion-exit: var(--t3-motion-duration-fast, 100ms);
   /* The composer's elevation: a soft drop pulled in under the surface, shared
      by the composer, its context strip and attached banners. */
@@ -319,8 +327,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
   /* One-off arrivals in a workflow run's timeline; nothing here loops. */
   --animate-step-in: step-in var(--motion-duration) var(--ease-disclosure);
-  --animate-step-ping: step-ping 520ms ease-out;
-  --animate-check-draw: check-draw 200ms ease-out;
+  --animate-step-ping: step-ping 520ms var(--ease-disclosure);
+  --animate-check-draw: check-draw 200ms var(--ease-disclosure);
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -1157,7 +1165,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
 
   [data-settings-page-scroll] div.settings-search-target-pulse,
   [data-settings-page-scroll] section.settings-search-target-pulse > div:first-child {
-    animation: settings-search-target-pulse 650ms ease-in-out 2;
+    animation: settings-search-target-pulse 650ms var(--ease-move) 2;
     border-radius: 0.75rem;
   }
 
@@ -1238,8 +1246,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
     transition:
-      transform 120ms ease,
-      box-shadow 120ms ease;
+      transform 120ms var(--ease-disclosure),
+      box-shadow 120ms var(--ease-disclosure);
   }
 
   .settings-slider::-moz-range-thumb {
@@ -1250,8 +1258,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--background);
     box-shadow: 0 1px 2px color-mix(in srgb, var(--contrast-foreground) 12%, transparent);
     transition:
-      transform 120ms ease,
-      box-shadow 120ms ease;
+      transform 120ms var(--ease-disclosure),
+      box-shadow 120ms var(--ease-disclosure);
   }
 
   .settings-slider:hover::-webkit-slider-thumb {
@@ -2265,7 +2273,7 @@ code {
   min-height: var(--t3-size-tab-min, 32px);
   border-radius: var(--t3-radius-sm, 4px);
   transition-duration: var(--t3-motion-duration-fast, 100ms);
-  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+  transition-timing-function: var(--t3-motion-easing-standard, var(--ease-disclosure));
 }
 
 [data-t3-surface="timeline"],
@@ -2297,7 +2305,7 @@ code {
   border-width: var(--t3-border-thin, 1px);
   border-style: var(--t3-border-style, solid);
   transition-duration: var(--t3-motion-duration-fast, 100ms);
-  transition-timing-function: var(--t3-motion-easing-standard, cubic-bezier(0.2, 0, 0, 1));
+  transition-timing-function: var(--t3-motion-easing-standard, var(--ease-disclosure));
 }
 
 /* Popover, menu and tooltip surfaces mark the Base UI positioner, whose height is
@@ -3010,8 +3018,8 @@ code {
   opacity: 0;
   transform: scaleX(1);
   transition:
-    transform 150ms ease-out,
-    opacity 150ms ease-out 220ms;
+    transform 150ms var(--ease-disclosure),
+    opacity 150ms var(--ease-disclosure) 220ms;
 }
 
 .preview-loading-progress[data-loading="true"] {

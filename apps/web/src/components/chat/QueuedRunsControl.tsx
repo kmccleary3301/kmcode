@@ -574,10 +574,7 @@ export function QueuedRunsControl({
                 )}`}
             <ChevronDownIcon
               aria-hidden
-              className={cn(
-                "size-3.5 transition-transform duration-150 motion-reduce:transition-none",
-                showAll && "rotate-180",
-              )}
+              className={cn("motion-chevron size-3.5", showAll && "rotate-180")}
             />
           </InlineButton>
         </div>

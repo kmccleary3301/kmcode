@@ -1055,7 +1055,7 @@ function SubagentRowItem(props: {
             >
               <ChevronDownIcon
                 aria-hidden
-                className={cn("size-3.5 transition-transform", workflowExpanded && "rotate-180")}
+                className={cn("motion-chevron size-3.5", workflowExpanded && "rotate-180")}
               />
             </Button>
           ) : null
@@ -1140,7 +1140,7 @@ function SubagentRowItem(props: {
                   <span aria-hidden className="-ml-2 h-5 w-px shrink-0 bg-border/70" />
                   <ChevronDownIcon
                     aria-hidden
-                    className={cn("size-3 shrink-0 transition-transform", !isOpen && "-rotate-90")}
+                    className={cn("motion-chevron size-3 shrink-0", !isOpen && "-rotate-90")}
                   />
                   <span className="min-w-0 flex-1 truncate">{phase.title}</span>
                   <span className="shrink-0 tabular-nums">

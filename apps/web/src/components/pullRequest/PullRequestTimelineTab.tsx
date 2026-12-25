@@ -476,27 +476,25 @@ function ConversationGroup({
             <ChevronDownIcon
               aria-hidden
               className={cn(
-                "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                "motion-chevron size-3.5 shrink-0 text-muted-foreground",
                 open && "rotate-180",
               )}
             />
           </CollapsibleTrigger>
           <CollapsiblePanel>
-            {open ? (
-              <div className="mt-1 space-y-1">
-                {events.map((event) => (
-                  <ConversationCard
-                    // Host comment ids can collide across pull requests.
-                    key={`${reactions.reference.projectId}#${reactions.reference.number}:${event.id}`}
-                    event={event}
-                    editable={editable.get(event.id) ?? null}
-                    cwd={cwd}
-                    onOpen={onOpen}
-                    reactions={reactions}
-                  />
-                ))}
-              </div>
-            ) : null}
+            <div className="mt-1 space-y-1">
+              {events.map((event) => (
+                <ConversationCard
+                  // Host comment ids can collide across pull requests.
+                  key={`${reactions.reference.projectId}#${reactions.reference.number}:${event.id}`}
+                  event={event}
+                  editable={editable.get(event.id) ?? null}
+                  cwd={cwd}
+                  onOpen={onOpen}
+                  reactions={reactions}
+                />
+              ))}
+            </div>
           </CollapsiblePanel>
         </div>
       </Collapsible>
@@ -603,11 +601,11 @@ function ReviewThreadEvent({
         )}
         <ChevronDownIcon
           aria-hidden
-          className={cn("ml-auto size-3.5 shrink-0 transition-transform", expanded && "rotate-180")}
+          className={cn("motion-chevron ml-auto size-3.5 shrink-0", expanded && "rotate-180")}
         />
       </button>
-      {expanded ? (
-        <>
+      <Collapsible open={expanded}>
+        <CollapsiblePanel>
           <ConversationCard
             event={event}
             editable={editable.get(event.id) ?? null}
@@ -641,8 +639,8 @@ function ReviewThreadEvent({
               ))}
             </div>
           ) : null}
-        </>
-      ) : null}
+        </CollapsiblePanel>
+      </Collapsible>
       {thread.hasMoreReplies ? (
         <div className="px-2">
           <PullRequestMoreReplies {...thread} threadRef={reactions.threadRef} />

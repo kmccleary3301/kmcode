@@ -219,9 +219,7 @@ function TrackerRow({
           aria-expanded={isExpanded}
           aria-label={gt`Toggle ${{ tracker: tracker.displayName }} details`}
         >
-          <ChevronDownIcon
-            className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
-          />
+          <ChevronDownIcon className={cn("motion-chevron size-3.5", isExpanded && "rotate-180")} />
         </Button>
       </div>
       <Collapsible open={isExpanded} onOpenChange={setIsExpanded}>

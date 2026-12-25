@@ -25,6 +25,7 @@ import {
 } from "~/speech/useTextFieldSpeech";
 
 import { Button } from "../ui/button";
+import { Collapsible, CollapsiblePanel } from "../ui/collapsible";
 import { MorphIcon } from "../MorphIcon";
 import { toastManager } from "../ui/toast";
 import { PullRequestEditButton } from "./PullRequestEditButton";
@@ -438,8 +439,8 @@ export function ReviewThreadCard({
         ) : null}
       </div>
 
-      {expanded ? (
-        <>
+      <Collapsible open={expanded}>
+        <CollapsiblePanel>
           <div className="mt-2 space-y-3">
             {comments.map((comment) => (
               <article key={comment.id} className="group min-w-0">
@@ -563,8 +564,8 @@ export function ReviewThreadCard({
               </Button>
             )
           ) : null}
-        </>
-      ) : null}
+        </CollapsiblePanel>
+      </Collapsible>
     </div>
   );
 }

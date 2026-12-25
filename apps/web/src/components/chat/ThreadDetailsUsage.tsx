@@ -256,7 +256,7 @@ export function ThreadDetailsUsage({
                     aria-hidden
                     className={cn(
                       THREAD_DETAILS_PANEL_CHEVRON_CLASS,
-                      "-rotate-90 transition-transform group-aria-expanded/limits:rotate-0 motion-reduce:transition-none rtl:group-aria-[expanded=false]/limits:rotate-90",
+                      "motion-chevron -rotate-90 group-aria-expanded/limits:rotate-0 rtl:group-aria-[expanded=false]/limits:rotate-90",
                     )}
                   />
                 </span>

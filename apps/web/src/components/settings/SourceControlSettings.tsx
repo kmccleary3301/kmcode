@@ -336,7 +336,7 @@ function DiscoveryItemRow({
                 aria-label={gt`Toggle ${{ label: item.label }} details`}
               >
                 <ChevronDownIcon
-                  className={cn("size-3.5 transition-transform", isExpanded && "rotate-180")}
+                  className={cn("motion-chevron size-3.5", isExpanded && "rotate-180")}
                 />
               </Button>
             ) : null}

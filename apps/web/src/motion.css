@@ -77,7 +77,7 @@
   grid-template-rows: 1fr;
   transition:
     grid-template-rows var(--motion-duration) var(--ease-disclosure),
-    opacity var(--motion-duration) ease-out;
+    opacity var(--motion-duration) var(--ease-disclosure);
 }
 .motion-row > * {
   min-height: 0;
@@ -91,12 +91,17 @@
 
 /* Status-driven text color settles instead of flipping. */
 .motion-tint {
-  transition: color var(--motion-duration) ease;
+  transition: color var(--motion-duration) var(--ease-disclosure);
 }
 
 /* Disclosure chevrons turn on the same curve and length as the panel they open. */
 .motion-chevron {
-  transition: transform var(--motion-duration) var(--ease-disclosure);
+  transition-property: transform, rotate, scale;
+  transition-duration: var(--motion-duration);
+  transition-timing-function: var(--ease-disclosure);
+}
+[aria-expanded="false"] .motion-chevron {
+  transition-duration: var(--motion-adjust);
 }
 
 /* A finished item is struck through by a line drawn left to right. Initial
@@ -114,7 +119,7 @@
   box-decoration-break: clone;
   transition:
     background-size var(--motion-duration) var(--ease-disclosure),
-    color var(--motion-duration) ease;
+    color var(--motion-duration) var(--ease-disclosure);
 }
 .motion-strike[data-struck] {
   background-size: 100% 1px;
@@ -247,10 +252,10 @@
 }
 [data-glide="grow"] {
   --glide-fade: var(--motion-fade-size);
-  animation: glide-fade-in var(--motion-duration) ease-out;
+  animation: glide-fade-in var(--motion-duration) var(--ease-disclosure);
 }
 [data-glide="settle"] {
-  animation: glide-fade-out var(--motion-duration) ease-out;
+  animation: glide-fade-out var(--motion-duration) var(--ease-disclosure);
 }
 @keyframes glide-fade-in {
   from {
@@ -323,10 +328,10 @@
   .motion-enter,
   [data-motion-enter],
   .glyph-swap-in {
-    animation: motion-fade var(--motion-exit) ease-out !important;
+    animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
   }
   .glyph-swap-out {
-    animation: glyph-fade-out var(--motion-exit) ease-out forwards !important;
+    animation: glyph-fade-out var(--motion-exit) var(--ease-disclosure) forwards !important;
   }
   .motion-row {
     transition: none !important;
@@ -395,7 +400,7 @@
     [data-slot="sheet-backdrop"],
     [data-t3-part="toast"]
   ):not([data-instant], [data-slot="command-dialog-popup"]) {
-    transition: opacity var(--motion-exit) ease-out !important;
+    transition: opacity var(--motion-exit) var(--ease-disclosure) !important;
     scale: none !important;
   }
   [data-t3-part="toast"],
@@ -434,7 +439,7 @@
 
 /* The hint waits for the words to be clear of the field. */
 [data-composer-ready] [data-t3-part="prompt-editor"] .text-placeholder {
-  transition: opacity 120ms ease-out;
+  transition: opacity 120ms var(--ease-disclosure);
 }
 [data-prompt-lift] [data-t3-part="prompt-editor"] .text-placeholder {
   opacity: 0;

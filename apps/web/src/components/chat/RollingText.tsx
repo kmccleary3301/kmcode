@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { prefersReducedMotion } from "~/lib/motion";
+import { DISCLOSURE_EASING, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -65,15 +65,14 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
-// The following text glides on the recording's curve (--ease-disclosure) for
-// the length it measured; transforms only, added onto any glide in flight.
+// The following text glides on the recording's curve for the length it
+// measured; transforms only, added onto any glide in flight.
 const GLIDE_MS = 470;
-const GLIDE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
 
 function glide(element: Element, fromX: number) {
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
     duration: GLIDE_MS,
-    easing: GLIDE_EASING,
+    easing: DISCLOSURE_EASING,
     composite: "add",
   });
 }

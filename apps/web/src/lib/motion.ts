@@ -2,13 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "./observeResize";
 
 /**
- * JS counterparts of --motion-duration, --motion-adjust and --motion-exit in index.css.
- * Full disclosures, small adjustments and quick feedback share the disclosure curve.
+ * JS counterparts of --motion-duration, --motion-adjust, --motion-exit and --motion-move in
+ * index.css. Pick the curve by who started the motion: what answers the reader (press, open,
+ * close, enter, exit) starts fast on the disclosure curve; what the app moves across the screen
+ * by itself (reflow, autoscroll) eases both ways on the move curve.
  */
 export const MOTION_MS = 180;
 export const ADJUST_MS = 150;
 export const FEEDBACK_MS = 100;
 export const DISCLOSURE_EASING = "cubic-bezier(0.23, 1, 0.32, 1)";
+export const MOVE_MS = 220;
+export const MOVE_EASING = "cubic-bezier(0.65, 0, 0.35, 1)";
 
 /**
  * The spring a sent message travels on, shared with the phone app: critically damped, at rest
@@ -139,6 +143,16 @@ export function prefersReducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+const LAND_HEIGHT_EVENT = "land-height";
+
+/** Puts every box growing under `root` at its full height, for a caller that moves them as one. */
+export function landGrowingHeights(root: HTMLElement) {
+  for (const box of root.querySelectorAll('[data-arriving], [data-glide="grow"]')) {
+    box.removeAttribute("data-arriving");
+    box.dispatchEvent(new Event(LAND_HEIGHT_EVENT));
+  }
+}
+
 /**
  * Holds the outer height before ResizeObserver delivery so virtualized rows
  * never measure a gap. Callback refs attach content that mounts later.
@@ -223,6 +237,12 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
         delete outer.dataset.glide;
       }, MOTION_MS);
     };
+    const land = () => {
+      if (!chase.running || collapsedRef.current) return;
+      chase.stop();
+      settle();
+    };
+    outer.addEventListener(LAND_HEIGHT_EVENT, land);
     const chase = createSpringChase((height) => {
       outer.style.height = `${height}px`;
     }, settle);
@@ -279,6 +299,7 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
       detach: () => {
         glideRef.current = null;
         restRef.current = null;
+        outer.removeEventListener(LAND_HEIGHT_EVENT, land);
         stopObserving();
         chase.stop();
         release();

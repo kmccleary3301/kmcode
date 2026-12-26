@@ -684,6 +684,8 @@ export const layerWsRpcTestDefaults = Layer.mergeAll(
       health: unusedEffect,
       ready: unusedEffect,
       request: unusedMethod,
+      resolveObjects: unusedMethod,
+      searchObjects: unusedMethod,
     }),
   ),
   Layer.succeed(

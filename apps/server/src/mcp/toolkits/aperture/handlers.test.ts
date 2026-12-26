@@ -9,6 +9,7 @@ import * as Stream from "effect/Stream";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 import { describe, expect, it } from "@effect/vitest";
 
+import type { ApertureObjectCard } from "@t3tools/contracts";
 import * as ApertureConnection from "../../../aperture/ApertureConnection.ts";
 import * as ApertureEmbedToken from "../../../aperture/ApertureEmbedToken.ts";
 import * as AperturePreview from "../../../aperture/AperturePreview.ts";
@@ -21,6 +22,7 @@ import { liveThreadsLayer } from "../../McpToolAccess.testkit.ts";
 import * as ApertureHandlers from "./handlers.ts";
 import {
   ApertureFigureRenderTool,
+  ApertureFindTool,
   ApertureGuideTool,
   ApertureQueryTool,
   ApertureStatusTool,
@@ -43,6 +45,7 @@ const decodeQueryBody = Schema.decodeUnknownSync(
     Schema.Struct({ kind: Schema.String, as_of: Schema.optional(Schema.Number) }),
   ),
 );
+const decodeFindResult = Schema.decodeUnknownEffect(ApertureFindTool.successSchema);
 const decodeQueryResult = Schema.decodeUnknownEffect(ApertureQueryTool.successSchema);
 const decodeFigureRenderResult = Schema.decodeUnknownEffect(ApertureFigureRenderTool.successSchema);
 const decodeStatusResult = Schema.decodeUnknownEffect(ApertureStatusTool.successSchema);
@@ -80,7 +83,28 @@ const historyResponse = {
   ],
 };
 
+const runsResponse = {
+  runs: [{ id: "run-1", name: "baseline", state: "finished", created_at: 1 }],
+  next_cursor: null,
+};
+
+const runCard: ApertureObjectCard = {
+  path: "/admin/demo/runs/run-1",
+  status: "ok",
+  kind: "run",
+  entity: "admin",
+  project: "demo",
+  id: "run-1",
+  title: "baseline",
+  state: "finished",
+  tone: "ok",
+  detail: null,
+  updatedAt: null,
+  live: false,
+};
+
 const makeHarness = (fixture: {
+  readonly queryResponse?: unknown;
   readonly enabled?: boolean;
   readonly embedErrors?: AperturePreview.AperturePreviewResult["embedErrors"];
   readonly dataStatus?: AperturePreview.AperturePreviewResult["dataStatus"];
@@ -88,6 +112,7 @@ const makeHarness = (fixture: {
 }) =>
   Effect.gen(function* () {
     const requests = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureRequestInput>>([]);
+    const searches = yield* Ref.make<ReadonlyArray<ApertureConnection.ApertureObjectSearch>>([]);
     const issued = yield* Ref.make<ReadonlyArray<ApertureEmbedTokenIssueInput>>([]);
     const widgetCalls = yield* Ref.make<ReadonlyArray<string>>([]);
     const previewCalls = yield* Ref.make(0);
@@ -114,12 +139,16 @@ const makeHarness = (fixture: {
         projects: () => Effect.succeed([]),
         health: Effect.succeed(true),
         ready: Effect.succeed(true),
+        resolveObjects: (paths) =>
+          Effect.succeed(paths.map((path) => ({ path, status: "unavailable" }))),
+        searchObjects: (search) =>
+          Ref.update(searches, (all) => [...all, search]).pipe(Effect.as([runCard])),
         request: (input) =>
           Ref.update(requests, (all) => [...all, input]).pipe(
             Effect.as(
               HttpClientResponse.fromWeb(
                 HttpClientRequest.post(input.path),
-                new Response(encodeJson(historyResponse), { status: 200 }),
+                new Response(encodeJson(fixture.queryResponse ?? historyResponse), { status: 200 }),
               ),
             ),
           ),
@@ -181,7 +210,7 @@ const makeHarness = (fixture: {
       McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerFigurePreview),
       McpToolAccess.HandlersLayer.layer(ApertureHandlers.layerWidgetPreview),
     ).pipe(Layer.provideMerge(dependencies));
-    return { layer, requests, issued, widgetCalls, previewCalls };
+    return { layer, requests, searches, issued, widgetCalls, previewCalls };
   });
 
 describe("Aperture MCP tools", () => {
@@ -238,6 +267,32 @@ describe("Aperture MCP tools", () => {
           expect(yield* Ref.get(harness.issued)).toMatchObject([
             { threadId, entity: "admin", project: "demo", asOf },
           ]);
+        }).pipe(Effect.provide(harness.layer)),
+      ),
+    ),
+  );
+
+  it.effect("finds objects with the address that draws them inline, and links queried runs", () =>
+    makeHarness({ queryResponse: runsResponse }).pipe(
+      Effect.flatMap((harness) =>
+        Effect.gen(function* () {
+          const toolkit = yield* ApertureToolkit;
+          const link = "http://aperture.test/admin/demo/runs/run-1";
+          const found = yield* toolkit
+            .handle("aperture_find", { text: "base", kinds: ["run"], project: "demo", limit: 5 })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          expect(yield* decodeFindResult(found.at(-1)?.result)).toEqual({
+            objects: [{ ...runCard, link }],
+          });
+          expect(yield* Ref.get(harness.searches)).toEqual([
+            { text: "base", kinds: ["run"], entity: "admin", project: "demo", limit: 5 },
+          ]);
+
+          const queried = yield* toolkit
+            .handle("aperture_query", { operation: "runs" })
+            .pipe(Stream.unwrap, Stream.runCollect);
+          const query = yield* decodeQueryResult(queried.at(-1)?.result);
+          expect(query.runs?.map((run) => run.link)).toEqual([link]);
         }).pipe(Effect.provide(harness.layer)),
       ),
     ),

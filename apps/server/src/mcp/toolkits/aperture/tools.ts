@@ -1,4 +1,8 @@
-import { OrchestratorMcpFailure } from "@t3tools/contracts";
+import {
+  APERTURE_OBJECTS_MAX,
+  ApertureObjectCard,
+  OrchestratorMcpFailure,
+} from "@t3tools/contracts";
 import { ApertureEmbedReferenceSchema } from "@t3tools/shared/apertureEmbed";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
@@ -35,6 +39,8 @@ const WidgetDiagnosticSchema = Schema.Struct({
 });
 const ACCURACY_RULE =
   "Accuracy rule: every number stated about Aperture data must come from aperture_query or a rendered widget with the same asOf. Pass aperture_query's asOf to render tools.";
+const OBJECT_LINK_RULE =
+  "Write an object in your reply as [title](link) so it draws inline as a live chip.";
 const ThreadDependencies = [
   McpInvocationContext.McpInvocationContext,
   ThreadManagementService.ThreadManagementService,
@@ -62,6 +68,7 @@ const ApertureRunSchema = Schema.Struct({
   name: Schema.String,
   state: Schema.String,
   createdAt: Schema.Finite,
+  link: Schema.optionalKey(Schema.String),
   summary: Schema.optionalKey(
     Schema.Array(Schema.Struct({ field: Schema.String, value: Schema.Unknown })),
   ),
@@ -129,7 +136,7 @@ export const ApertureGuideTool = Tool.make("aperture_guide", {
   .annotate(Tool.OpenWorld, false);
 
 export const ApertureQueryTool = Tool.make("aperture_query", {
-  description: `Query Aperture runs, metric keys, or history summaries. Use it for every number you will state; to show a chart, use aperture_figure_* or aperture_widget_*. Every result includes one server-captured asOf; history is queried with that same pinned cutoff. Runs and keys are bounded, and history accepts at most 20 run IDs and 20 keys. ${ACCURACY_RULE}`,
+  description: `Query Aperture runs, metric keys, or history summaries. Use it for every number you will state; to show a chart, use aperture_figure_* or aperture_widget_*. Every result includes one server-captured asOf; history is queried with that same pinned cutoff. Runs and keys are bounded, and history accepts at most 20 run IDs and 20 keys. Runs carry their link. ${OBJECT_LINK_RULE} ${ACCURACY_RULE}`,
   parameters: Schema.Struct({
     operation: Schema.Literals(["runs", "keys", "history"]),
     entity: Schema.optional(NonEmptyString),
@@ -164,6 +171,49 @@ export const ApertureQueryTool = Tool.make("aperture_query", {
   ],
 })
   .annotate(Tool.Title, "Query Aperture")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false);
+
+export const ApertureFindTool = Tool.make("aperture_find", {
+  description: `Find Aperture projects, runs, sweeps and other objects by name or id, best match first. Returns a card for each (title, state, detail, updated time) with its link, the full web address. ${OBJECT_LINK_RULE} For metrics or filters use aperture_query.`,
+  parameters: Schema.Struct({
+    text: Schema.String.check(Schema.isMaxLength(200)).annotate({
+      description: "Part of a name or id. Empty lists the most recent.",
+    }),
+    kinds: Schema.optional(
+      Schema.Array(NonEmptyString)
+        .check(Schema.isMaxLength(10))
+        .annotate({ description: 'Such as "project", "run" or "sweep". Omit for every kind.' }),
+    ),
+    entity: Schema.optional(NonEmptyString),
+    project: Schema.optional(
+      NonEmptyString.annotate({
+        description:
+          "Omit to search every project. Uses the default entity when entity is omitted.",
+      }),
+    ),
+    limit: Schema.optional(
+      Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: APERTURE_OBJECTS_MAX })).annotate({
+        description: "At most 50. Defaults to 20.",
+      }),
+    ),
+  }),
+  success: Schema.Struct({
+    objects: Schema.Array(
+      Schema.Struct({ ...ApertureObjectCard.fields, link: Schema.optionalKey(Schema.String) }),
+    ),
+  }),
+  failure: ToolFailures,
+  failureMode: "return",
+  dependencies: [
+    ...ThreadDependencies,
+    ServerSettings.ServerSettingsService,
+    ApertureConnection.ApertureConnection,
+  ],
+})
+  .annotate(Tool.Title, "Find Aperture objects")
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
@@ -406,6 +456,7 @@ export const ApertureToolkit = Toolkit.make(
   ApertureStatusTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureGuideTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureFindTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureFigurePreviewTool.annotate(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -440,6 +491,7 @@ export const ApertureStandardToolkit = Toolkit.make(
   ApertureStatusTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureGuideTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureQueryTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
+  ApertureFindTool.annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients),
   ApertureFigureRenderTool.annotate(
     McpSchema.EnabledWhen,
     McpInvocationContext.hiddenFromOutsideClients,
@@ -486,6 +538,7 @@ export const apertureToolkitsWhen = (isEnabled: () => boolean): ApertureToolkitS
   const status = ApertureStatusTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const guide = ApertureGuideTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const query = ApertureQueryTool.annotate(McpSchema.EnabledWhen, enabledWhen);
+  const find = ApertureFindTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const figurePreview = ApertureFigurePreviewTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const figureRender = ApertureFigureRenderTool.annotate(McpSchema.EnabledWhen, enabledWhen);
   const widgetPush = ApertureWidgetPushTool.annotate(McpSchema.EnabledWhen, enabledWhen);
@@ -498,6 +551,7 @@ export const apertureToolkitsWhen = (isEnabled: () => boolean): ApertureToolkitS
       status,
       guide,
       query,
+      find,
       figureRender,
       widgetPush,
       widgetList,

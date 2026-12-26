@@ -7,6 +7,9 @@ import * as Scope from "effect/Scope";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
+  ApertureObjectCard,
+  ApertureObjectUnavailable,
+  type ApertureObjectEntry,
   type ApertureConnectionError as ApertureConnectionErrorType,
   type ApertureConnectionErrorCode,
 } from "@t3tools/contracts";
@@ -37,6 +40,23 @@ const ApertureProjectDto = Schema.Struct({
 });
 export type ApertureProject = typeof ApertureProjectDto.Type;
 
+const ApertureObjectDto = ApertureObjectCard.pipe(Schema.encodeKeys({ updatedAt: "updated_at" }));
+const ResolveObjectsResponse = Schema.Struct({
+  objects: Schema.Array(Schema.Union([ApertureObjectDto, ApertureObjectUnavailable])),
+});
+const SearchObjectsResponse = Schema.Struct({ objects: Schema.Array(ApertureObjectDto) });
+const encodePaths = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ paths: Schema.Array(Schema.String) })),
+);
+
+export interface ApertureObjectSearch {
+  readonly text: string;
+  readonly kinds?: ReadonlyArray<string> | undefined;
+  readonly entity?: string | undefined;
+  readonly project?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
 const HealthResponse = Schema.Struct({ status: Schema.String });
 
 export interface ApertureRequestInput {
@@ -55,6 +75,13 @@ export class ApertureConnection extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<ApertureProject>, ApertureConnectionErrorType>;
     readonly health: Effect.Effect<boolean, ApertureConnectionErrorType>;
     readonly ready: Effect.Effect<boolean, ApertureConnectionErrorType>;
+    /** One entry per path, in order. Anything that keeps Aperture from answering is "unavailable". */
+    readonly resolveObjects: (
+      paths: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyArray<ApertureObjectEntry>>;
+    readonly searchObjects: (
+      search: ApertureObjectSearch,
+    ) => Effect.Effect<ReadonlyArray<ApertureObjectCard>, ApertureConnectionErrorType>;
     readonly request: (
       input: ApertureRequestInput,
     ) => Effect.Effect<
@@ -187,10 +214,17 @@ const make = Effect.gen(function* () {
       ),
     );
 
-  const readJson = <A, I>(input: ApertureRequestInput, schema: Schema.Codec<A, I>) =>
+  const readJson = <A, I>(
+    input: ApertureRequestInput,
+    schema: Schema.Codec<A, I>,
+    missingMessage?: string,
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const response = yield* request(input);
+        if (response.status === 404 && missingMessage !== undefined) {
+          return yield* Effect.fail(connectionError("bad_response", missingMessage));
+        }
         if (response.status < 200 || response.status >= 300) {
           return yield* Effect.fail(
             connectionError("bad_response", `Aperture returned HTTP ${response.status}.`),
@@ -235,8 +269,60 @@ const make = Effect.gen(function* () {
     }),
   );
 
+  const resolveObjects = Effect.fn("ApertureConnection.resolveObjects")(
+    (paths: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        const { aperture } = yield* serverSettings.getSettings;
+        if (!aperture.enabled) return [];
+        const { objects } = yield* readJson(
+          {
+            method: "POST",
+            path: "/api/v1/objects/resolve",
+            body: encodePaths({ paths }),
+            accept: "application/json",
+          },
+          ResolveObjectsResponse,
+        );
+        return objects;
+      }).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<ApertureObjectEntry> => []),
+        Effect.map((objects) => {
+          const byPath = new Map(objects.map((object) => [object.path, object]));
+          return paths.map(
+            (path): ApertureObjectEntry => byPath.get(path) ?? { path, status: "unavailable" },
+          );
+        }),
+      ),
+  );
+
+  const searchObjects = Effect.fn("ApertureConnection.searchObjects")((
+    search: ApertureObjectSearch,
+  ) => {
+    const query = new URLSearchParams({
+      q: search.text,
+      limit: String(search.limit ?? 20),
+    });
+    if (search.kinds !== undefined && search.kinds.length > 0) {
+      query.set("kinds", search.kinds.join(","));
+    }
+    if (search.entity !== undefined) query.set("entity", search.entity);
+    if (search.project !== undefined) query.set("project", search.project);
+    return readJson(
+      {
+        method: "GET",
+        path: `/api/v1/objects/search?${query}`,
+        body: null,
+        accept: "application/json",
+      },
+      SearchObjectsResponse,
+      "Nothing found: the entity or project does not exist, or this Aperture server is too old to search for objects.",
+    ).pipe(Effect.map(({ objects }) => objects));
+  });
+
   return ApertureConnection.of({
     request,
+    resolveObjects,
+    searchObjects,
     viewer: readJson(
       { method: "GET", path: "/api/v1/viewer", body: null, accept: "application/json" },
       ApertureViewerDto,

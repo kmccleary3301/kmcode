@@ -3,6 +3,7 @@ import {
   ApertureEmbedReferenceSchema,
   type ApertureEmbedTokenPayload,
 } from "@t3tools/shared/apertureEmbed";
+import { apertureObjectHref, apertureRunPath } from "@t3tools/shared/apertureLinks";
 import * as Clock from "effect/Clock";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import * as DateTime from "effect/DateTime";
@@ -160,6 +161,12 @@ const resolveScope = (
         ),
       )
     : Effect.succeed({ entity, project });
+};
+
+/** Without a configured web URL there is no address to give. */
+const objectLink = (path: string, webUrl: string) => {
+  const link = apertureObjectHref(path, webUrl);
+  return link === null ? {} : { link };
 };
 
 /**
@@ -506,6 +513,10 @@ const handlers = {
               name: run.name,
               state: run.state,
               createdAt: run.created_at,
+              ...objectLink(
+                apertureRunPath(scope.entity, scope.project, run.id),
+                apertureSettings.webUrl,
+              ),
               ...(summary.length === 0 ? {} : { summary }),
             };
           }),
@@ -561,6 +572,32 @@ const handlers = {
           ),
         ),
         truncated: false,
+      };
+    }),
+  ),
+  aperture_find: McpToolAccess.readsAsCaller((input) =>
+    Effect.gen(function* () {
+      const apertureSettings = yield* readEnabledApertureSettings;
+      yield* callerThreadId("aperture_find");
+      // Aperture reads a project only within its entity.
+      const entity =
+        input.entity ??
+        (input.project === undefined ? undefined : apertureSettings.defaultEntity.trim());
+      if (entity === "") {
+        return yield* failure(
+          "Supply the project's entity, or set Aperture's default entity.",
+          "invalid_request",
+        );
+      }
+      const connection = yield* ApertureConnection.ApertureConnection;
+      const objects = yield* connection
+        .searchObjects({ ...input, entity })
+        .pipe(Effect.mapError((error) => failure(error.message)));
+      return {
+        objects: objects.map((object) => ({
+          ...object,
+          ...objectLink(object.path, apertureSettings.webUrl),
+        })),
       };
     }),
   ),
@@ -633,6 +670,7 @@ export const layerStandard = McpToolAccess.toLayer(ApertureStandardToolkit, {
   aperture_status: handlers.aperture_status,
   aperture_guide: handlers.aperture_guide,
   aperture_query: handlers.aperture_query,
+  aperture_find: handlers.aperture_find,
   aperture_figure_render: handlers.aperture_figure_render,
   aperture_widget_push: handlers.aperture_widget_push,
   aperture_widget_list: handlers.aperture_widget_list,

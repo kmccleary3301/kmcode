@@ -154,6 +154,8 @@ import {
   ApertureFetchError,
   ApertureFetchInput,
   ApertureFetchStreamEvent,
+  ApertureResolveObjectsInput,
+  ApertureResolveObjectsResult,
   ApertureTestConnectionInput,
   ApertureTestConnectionResult,
 } from "./aperture.ts";
@@ -586,6 +588,7 @@ export const WS_METHODS = {
   mcpAppsUpdateModelContext: "mcpApps.updateModelContext",
   apertureTestConnection: "aperture.testConnection",
   apertureFetch: "aperture.fetch",
+  apertureResolveObjects: "aperture.resolveObjects",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -2071,6 +2074,12 @@ const WsApertureFetchRpc = Rpc.make(WS_METHODS.apertureFetch, {
   stream: true,
 });
 
+const WsApertureResolveObjectsRpc = Rpc.make(WS_METHODS.apertureResolveObjects, {
+  payload: ApertureResolveObjectsInput,
+  success: ApertureResolveObjectsResult,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsProviderUploadFeedbackRpc = Rpc.make(WS_METHODS.providerUploadFeedback, {
   payload: ProviderUploadFeedbackInput,
   success: ProviderUploadFeedbackResult,
@@ -3045,6 +3054,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsMcpAppsUpdateModelContextRpc,
   WsApertureTestConnectionRpc,
   WsApertureFetchRpc,
+  WsApertureResolveObjectsRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

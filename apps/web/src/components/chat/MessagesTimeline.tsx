@@ -2508,6 +2508,7 @@ const TimelineRowContent = memo(function TimelineRowContent({
                 isExpandedToolGroup={row.isExpandedToolGroup}
                 displayLabel={row.displayLabel}
                 nativeNoticeRepeat={row.nativeNoticeRepeat}
+                settled={first?.settled}
               />
             ) : null}
             {row.kind === "work-live" ? (

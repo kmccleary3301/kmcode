@@ -555,6 +555,7 @@ export function TimelineNativeWorkflowToolRow({
 
 export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEntryRowProps) {
   const ctx = use(TimelineRowCtx);
+  const terminal = use(TranscriptStyleCtx) === "terminal";
   const item = props.workEntry.projectedItem?.item ?? props.workEntry.structuredPayload;
   if (item?.type === "subagent") {
     return (
@@ -583,8 +584,11 @@ export const SimpleWorkEntryRow = memo(function SimpleWorkEntryRow(props: WorkEn
       />
     );
   }
+  // A harness's own to-do tool says what it changed, so it stays a step like any other.
   const todoPlan =
-    item?.type === "todo_list" || item?.type === "dynamic_tool" ? readNativeTodoPlan(item) : null;
+    item?.type === "todo_list" || (terminal && item?.type === "dynamic_tool")
+      ? readNativeTodoPlan(item)
+      : null;
   if (todoPlan !== null) {
     return (
       <NativeTodoPane

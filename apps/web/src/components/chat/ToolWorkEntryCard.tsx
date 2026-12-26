@@ -1381,6 +1381,7 @@ export function ToolWorkEntryCard(props: {
         <NativeTodoPane
           plan={nativeTodoPlan}
           runId={detailItem?.runId ?? null}
+          bare={!isTerminal}
           {...(props.disclosureCache === undefined
             ? {}
             : { disclosureCache: props.disclosureCache })}

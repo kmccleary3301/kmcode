@@ -1,6 +1,6 @@
 import { T, Var } from "gt-react";
 import { use, useId, useState } from "react";
-import { ChevronRightIcon, ListTodoIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ListTodoIcon } from "lucide-react";
 import type { RunId } from "@t3tools/contracts";
 
 import { cn } from "~/lib/utils";
@@ -52,9 +52,12 @@ export function NativeTodoPane({
   plan,
   runId,
   disclosureCache,
+  bare = false,
 }: {
   readonly plan: NativeTodoPlan;
   readonly runId: RunId | null;
+  /** The list alone, inside a step that already names it. */
+  readonly bare?: boolean;
   readonly disclosureCache?: Set<string>;
 }) {
   const paneId = useId();
@@ -66,7 +69,8 @@ export function NativeTodoPane({
     disclosureKey: `native-todo-tree-expanded:${plan.key}`,
     defaultOpen: false,
   });
-  const treeExpanded = isTerminal || tree.open;
+  const unfoldable = isTerminal || bare;
+  const treeExpanded = unfoldable || tree.open;
   const tasks = nativeTodoPlanTasks(plan);
   const { completed, currentTask, progressLabel } = useTodoProgress(tasks);
   const [mountedTaskCount] = useState(tasks.length);
@@ -79,7 +83,12 @@ export function NativeTodoPane({
   return (
     <section
       aria-labelledby={`${paneId}-heading`}
-      className="relative my-1 min-w-0 overflow-hidden rounded-md border border-border bg-popover font-sans text-popover-foreground wrap-anywhere"
+      className={cn(
+        "min-w-0 font-sans wrap-anywhere",
+        isTerminal
+          ? "relative my-1 overflow-hidden rounded-md border border-border bg-popover text-popover-foreground"
+          : !bare && "tool-io-pane assistant-trace borderless-step-row",
+      )}
       data-native-todo-pane
       data-terminal-native-todo={isTerminal ? "true" : undefined}
     >
@@ -89,39 +98,56 @@ export function NativeTodoPane({
             Plan <Var>{completed}</Var> / <Var>{tasks.length}</Var>
           </T>
         </div>
+      ) : bare ? (
+        <span id={`${paneId}-heading`} className="sr-only">
+          {progressLabel}
+        </span>
       ) : (
-        <button
-          type="button"
-          onClick={tree.toggle}
-          aria-expanded={tree.open}
-          aria-controls={`${paneId}-tree`}
-          className="flex min-h-9 w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-xs hover:bg-accent/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
-        >
-          <ListTodoIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden />
-          <span id={`${paneId}-heading`} className="shrink-0 font-semibold tabular-nums">
-            {tasks.length ? progressLabel : <T>No tasks</T>}
-          </span>
-          {!tree.open && currentTask ? (
-            <span className="min-w-0 truncate text-muted-foreground">
-              <TodoLabel text={currentTask.content} />
-            </span>
-          ) : null}
-          <ChevronRightIcon
-            aria-hidden
-            className={cn(
-              "motion-chevron ml-auto size-3.5 shrink-0 text-muted-foreground",
-              tree.open && "rotate-90",
-            )}
-          />
-        </button>
+        <div className="tool-header">
+          <button
+            type="button"
+            className="tool-header-disclosure"
+            onClick={tree.toggle}
+            aria-expanded={tree.open}
+            aria-controls={`${paneId}-tree`}
+          >
+            <div className="tool-header-left flex min-w-0 items-start gap-2">
+              <span
+                className="tool-status-gutter step-glyph mt-0.5 flex size-4 shrink-0 items-center justify-center text-muted-foreground"
+                aria-hidden="true"
+              >
+                <ListTodoIcon className="size-3.5" />
+              </span>
+              <div className="tool-heading flex min-w-0 flex-1 items-baseline gap-1.5 text-sm">
+                <span
+                  id={`${paneId}-heading`}
+                  className="shrink-0 font-medium text-foreground/90 tabular-nums"
+                >
+                  {tasks.length ? progressLabel : <T>No tasks</T>}
+                </span>
+                {!tree.open && currentTask ? (
+                  <span data-tool-object className="min-w-0 truncate">
+                    <TodoLabel text={currentTask.content} />
+                  </span>
+                ) : null}
+              </div>
+            </div>
+            <div className="tool-header-right flex shrink-0 items-center gap-2 text-xs">
+              <ChevronDownIcon
+                aria-hidden
+                className="tool-disclosure-chevron size-3.5 text-muted-foreground/60"
+              />
+            </div>
+          </button>
+        </div>
       )}
 
       <ActivityDisclosurePanel
         open={treeExpanded}
-        instant={tree.instant || isTerminal}
+        instant={tree.instant || unfoldable}
         id={`${paneId}-tree`}
       >
-        <div className="px-3 pb-2.5">
+        <div className={isTerminal ? "px-3 pb-2.5" : "pt-1 pb-1.5 pl-6"}>
           {explanation?.trim() ? (
             <p className="mb-2 text-xs leading-5 text-secondary-label">
               <TodoLabel text={explanation} />

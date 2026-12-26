@@ -1,99 +1,125 @@
-import { MOVE_EASING } from "~/lib/motion";
+import { useId } from "react";
+
 import { cn } from "~/lib/utils";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 
-/** Where the eye looks, in viewBox units from its center, and how long it stays there. */
-type Look = readonly [x: number, y: number, holdMs: number];
+/** Where the eye looks, from its center, and how high its lids stand, in viewBox units. */
+interface Pose {
+  readonly x: number;
+  readonly y: number;
+  readonly upper: number;
+  readonly lower: number;
+}
+type Move = readonly [to: Pose, moveMs: number, holdMs: number];
 
-const GLANCES: ReadonlyArray<ReadonlyArray<Look>> = [
-  [[0, 1.4, 900]],
-  [
-    [-2.5, 0, 620],
-    [2.5, 0, 780],
-  ],
-  [
-    [0, 1.4, 640],
-    [2.3, 0.8, 560],
-  ],
-  [
-    [2.5, 0, 520],
-    [-2.5, 0, 700],
-  ],
+const REST: Pose = { x: 0, y: 0, upper: 5, lower: 19 };
+/** Both lids on one line, so a closed eye keeps the weight of an open one. */
+const SHUT: Pose = { x: 0, y: 0, upper: 15, lower: 15 };
+const DOWN: Pose = { x: 0, y: 2, upper: 7, lower: 19 };
+const DOWN_RIGHT: Pose = { x: 3.2, y: 1.4, upper: 6.2, lower: 19 };
+const LEFT: Pose = { ...REST, x: -3.4 };
+const RIGHT: Pose = { ...REST, x: 3.4 };
+
+const TURN_MS = 170;
+const BLINK: ReadonlyArray<Move> = [
+  [SHUT, 90, 30],
+  [REST, 150, 0],
 ];
-const TURN_MS = 190;
-const BLINK_MS = 180;
-const FIRST_GLANCE_MS = 700;
-const REST_MS = [2_600, 6_200] as const;
-/** The lid follows the eye down. */
-const lid = (y: number) => 1 - y * 0.1;
+const ROUNDS: ReadonlyArray<ReadonlyArray<Move>> = [
+  BLINK,
+  [[DOWN, TURN_MS, 900], ...BLINK],
+  [...BLINK, ...BLINK],
+  [[LEFT, TURN_MS, 620], [RIGHT, TURN_MS, 780], ...BLINK],
+  [[DOWN, TURN_MS, 640], [DOWN_RIGHT, TURN_MS, 560], ...BLINK],
+  [[RIGHT, TURN_MS, 520], [LEFT, TURN_MS, 700], ...BLINK],
+];
+const FIRST_ROUND_MS = 700;
+const PAUSE_MS = [2_000, 5_000] as const;
 
-function glance(eye: Element, iris: Element, looks: ReadonlyArray<Look>) {
-  const moves = [...looks, [0, 0, 0] as const];
-  const duration = moves.reduce((sum, [, , hold]) => sum + TURN_MS + hold, BLINK_MS);
-  const irisFrames: Keyframe[] = [{ offset: 0, transform: "translate(0px, 0px)" }];
-  const lidFrames: Keyframe[] = [{ offset: 0, transform: "scaleY(1)" }];
-  let at = 0;
-  for (const [x, y, hold] of moves) {
-    for (const wait of [TURN_MS, hold]) {
-      at += wait;
-      const offset = at / duration;
-      irisFrames.push({ offset, transform: `translate(${x}px, ${y}px)` });
-      lidFrames.push({ offset, transform: `scaleY(${lid(y)})` });
-    }
-  }
-  lidFrames.push(
-    { offset: (at + BLINK_MS * 0.45) / duration, transform: "scaleY(0.16)" },
-    { offset: 1, transform: "scaleY(1)" },
-  );
-  irisFrames.push({ offset: 1, transform: "translate(0px, 0px)" });
-  const eased = (frames: Keyframe[]) => frames.map((frame) => ({ ...frame, easing: MOVE_EASING }));
-  return [
-    eye.animate(eased(lidFrames), { duration }),
-    iris.animate(eased(irisFrames), { duration }),
-  ];
+function lids({ upper, lower }: Pose) {
+  const bend = (lid: number) => 12 + (lid - 12) * 0.62;
+  return `M2.1 12C3.75 ${bend(upper)} 7.65 ${upper} 12 ${upper}S20.25 ${bend(upper)} 21.9 12C20.25 ${bend(lower)} 16.35 ${lower} 12 ${lower}S3.75 ${bend(lower)} 2.1 12Z`;
 }
 
-/** Glances now and then while on screen. Between glances nothing runs. */
-function watch(svg: SVGSVGElement | null) {
-  const eye = svg?.firstElementChild;
-  const iris = eye?.lastElementChild;
-  if (!svg || !eye || !iris) return;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let playing: Animation[] = [];
-  let last = -1;
-  const look = () => {
-    last = (last + 1 + Math.floor(Math.random() * (GLANCES.length - 1))) % GLANCES.length;
-    playing = glance(eye, iris, GLANCES[last]!);
-    const [least, most] = REST_MS;
-    const length = Number(playing[0]!.effect?.getComputedTiming().duration);
-    timer = setTimeout(look, length + least + Math.random() * (most - least));
+function between(from: Pose, to: Pose, part: number): Pose {
+  const eased = part * part * (3 - 2 * part);
+  const mix = (a: number, b: number) => a + (b - a) * eased;
+  return {
+    x: mix(from.x, to.x),
+    y: mix(from.y, to.y),
+    upper: mix(from.upper, to.upper),
+    lower: mix(from.lower, to.lower),
   };
+}
+
+/** Looks around and blinks while on screen. Frames run only while it moves, never while it rests. */
+function watch(svg: SVGSVGElement | null) {
+  const iris = svg?.querySelector("circle");
+  if (!svg || !iris) return;
+  const outlines = svg.querySelectorAll("path");
+  let pose = REST;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let frame = 0;
+  let last = -1;
+
+  const draw = (next: Pose) => {
+    pose = next;
+    for (const outline of outlines) outline.setAttribute("d", lids(next));
+    iris.setAttribute("transform", `translate(${next.x} ${next.y})`);
+  };
+  const play = (moves: ReadonlyArray<Move>, index: number) => {
+    const move = moves[index];
+    if (!move) {
+      const [least, most] = PAUSE_MS;
+      timer = setTimeout(startRound, least + Math.random() * (most - least));
+      return;
+    }
+    const [to, moveMs, holdMs] = move;
+    const from = pose;
+    const startedAt = performance.now();
+    const step = (now: number) => {
+      const part = Math.min(1, Math.max(0, (now - startedAt) / moveMs));
+      draw(between(from, to, part));
+      if (part < 1) frame = requestAnimationFrame(step);
+      else if (holdMs > 0) timer = setTimeout(play, holdMs, moves, index + 1);
+      else play(moves, index + 1);
+    };
+    frame = requestAnimationFrame(step);
+  };
+  const startRound = () => {
+    last = (last + 1 + Math.floor(Math.random() * (ROUNDS.length - 1))) % ROUNDS.length;
+    play(ROUNDS[last]!, 0);
+  };
+
   return observeVisibleAnimation(svg, (running) => {
     clearTimeout(timer);
-    if (running) timer = setTimeout(look, FIRST_GLANCE_MS + Math.random() * REST_MS[0]);
-    else for (const animation of playing.splice(0)) animation.cancel();
+    cancelAnimationFrame(frame);
+    if (running) timer = setTimeout(startRound, FIRST_ROUND_MS + Math.random() * PAUSE_MS[0]);
+    else draw(REST);
   });
 }
 
-/** The Monitoring mark: an eye that keeps watch. It looks straight ahead under reduced motion. */
+/** The Monitoring mark: the view icon, awake. It looks straight ahead under reduced motion. */
 export function MonitoringEye({ className }: { readonly className?: string | undefined }) {
+  const clipId = useId();
   return (
     <svg
       ref={watch}
       aria-hidden="true"
       data-monitoring-eye=""
-      viewBox="0 0 16 16"
+      viewBox="0 0 24 24"
       fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinejoin="round"
       className={cn("shrink-0", className)}
     >
-      <g className="origin-center">
-        <path
-          d="M1.4 8C3.1 5 5.3 3.5 8 3.5S12.9 5 14.6 8C12.9 11 10.7 12.5 8 12.5S3.1 11 1.4 8Z"
-          stroke="currentColor"
-          strokeWidth="1.3"
-          strokeLinejoin="round"
-        />
-        <circle cx="8" cy="8" r="2.1" fill="currentColor" />
+      <clipPath id={clipId}>
+        <path d={lids(REST)} />
+      </clipPath>
+      <path d={lids(REST)} />
+      <g clipPath={`url(#${clipId})`}>
+        <circle cx="12" cy="12" r="3" />
       </g>
     </svg>
   );

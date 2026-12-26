@@ -1679,6 +1679,12 @@ function ThreadRouteContent(
         onOpenAgentsInspector={props.inspectorPresentation ? undefined : handleOpenAgentsInspector}
         contentPresentation={contentPresentation}
         syncing={syncingMessages}
+        catchingUp={
+          creationState === null &&
+          (props.detailStatus !== "live" ||
+            routeConnectionState !== "connected" ||
+            environmentUnconfirmed)
+        }
         screenTone={connectionTone(
           routeConnectionState,
           routeEnvironmentRuntime?.connectionAwaitingApproval === true,

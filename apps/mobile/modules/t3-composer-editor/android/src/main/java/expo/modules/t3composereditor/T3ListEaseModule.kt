@@ -177,6 +177,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   fun setCue(value: String?) {
     val changed = value != cue && value != null && cue != null
+    if (value == null) spaceEase.reset(list?.getChildAt(0))
     cue = value
     if (changed && isAttachedToWindow && ValueAnimator.areAnimatorsEnabled()) watch()
   }
@@ -190,6 +191,11 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
       clearPrevious()
+      if (!dragging) {
+        held?.release()
+        held = null
+        list?.let { spaceEase.takeOver(it) }
+      }
       dragging = true
       reading = true
       watchedUntil = 0L
@@ -235,7 +241,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     if (!keepTail) {
       if (followed < 0) spaceEase.giveBack(-followed) else spaceEase.hold(followed.toFloat())
     }
-    if (room.step(list, content, now, busy)) moving = true
+    if (room.step(list, content, now, busy || dragging)) moving = true
     if (list.heldAtTop() || watching) lostEnd.release()
     val short = lostEnd.step(list, content, now, busy)
     if (short != 0) {

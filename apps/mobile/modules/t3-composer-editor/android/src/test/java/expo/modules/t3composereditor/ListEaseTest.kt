@@ -61,6 +61,10 @@ class ListEaseTest {
 
   @Test
   fun burstRetargetsOneBoundedGlideAndStopsWithoutReversing() {
+    ScrollView(context).apply {
+      addView(content)
+      layout(0, 0, 1080, 2200)
+    }
     rows.note(content, 0)
     var scroll = 1708
     var shown = 0f
@@ -86,6 +90,53 @@ class ListEaseTest {
     assertTrue(steps.last() < 1f)
     assertEquals(scroll.toFloat(), shown)
     assertFalse(moving)
+  }
+
+  @Test
+  fun catchingUpOnHistoryShowsTheEndInTheFirstFrame() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 800)
+    rows.note(content, 0)
+    content.layout(0, 0, 300, 8800)
+    list.scrollTo(0, 8000)
+    rows.note(content, list.scrollY)
+    val moving = space.step(content, 2.625f, watching = true, following = true)
+    assertEquals(8000f, list.scrollY - content.translationY)
+    assertFalse(moving)
+  }
+
+  @Test
+  fun aBurstThatOutrunsTheViewportDropsTheRemainingGlide() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 800)
+    content.layout(0, 0, 300, 1800)
+    rows.note(content, 0)
+    rows.note(content, 450)
+    assertTrue(space.step(content, 1f, watching = true, following = true))
+    rows.note(content, 900)
+    assertFalse(space.step(content, 1f, watching = true, following = true))
+    assertEquals(0f, content.translationY)
+  }
+
+  @Test
+  fun aDragTakesOverAnUnfinishedGlideWhereItIsDrawn() {
+    val list = ScrollView(context)
+    list.addView(content)
+    list.layout(0, 0, 300, 400)
+    content.layout(0, 0, 300, 800)
+    rows.note(content, 250)
+    list.scrollTo(0, 400)
+    rows.note(content, list.scrollY)
+    assertTrue(space.step(content, 1f, watching = true, following = true))
+    space.takeOver(list)
+    assertEquals(250, list.scrollY)
+    assertEquals(0f, content.translationY)
+    list.scrollBy(0, -50)
+    rows.note(content, list.scrollY)
+    assertFalse(space.step(content, 1f, watching = false, following = false))
+    assertEquals(200f, list.scrollY - content.translationY)
   }
 
   @Test

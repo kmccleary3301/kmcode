@@ -44,10 +44,23 @@ internal class SpaceEase(private val rows: Rows) {
     room = 0
   }
 
-  fun reset() {
+  fun reset(content: View? = null) {
+    if (placed) content?.translationY = 0f
     room = 0
     offset = 0f
     placed = false
+  }
+
+  /** A drag starts at the pixels the reader sees, even halfway through a follow. */
+  fun takeOver(list: ScrollView) {
+    if (!placed || offset == 0f) return
+    val content = list.getChildAt(0) ?: return
+    val before = list.scrollY
+    list.scrollBy(0, -offset.roundToInt())
+    rows.exchanged(list.scrollY - before)
+    offset = 0f
+    content.translationY = offset - room
+    placed = room != 0
   }
 
   fun glideFrom(distance: Float) {
@@ -100,6 +113,14 @@ internal class SpaceEase(private val rows: Rows) {
       }
     } else if (abs(jump + rows.scrolled) * 2 < abs(jump)) {
       jump = 0
+    }
+    // The list has already landed. Never translate a new viewport back over
+    // recycled history, even when several smaller updates built up the gap.
+    val list = content.parent as? ScrollView
+    if (list != null &&
+        abs(offset + jump - room) >= list.height - list.paddingBottom - list.paddingTop) {
+      reset(content)
+      return false
     }
     if (offset != 0f) glide(density)
     if (abs(jump) > 1) hold(jump.toFloat())

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 /** A reply that has not drawn its end by then holds nothing back any longer. */
-const HOLD_MS = 250;
+export const TURN_END_HOLD_MS = 800;
 
 type Rows = MessagesTimelineRow[];
 type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
@@ -50,6 +50,14 @@ export function createTurnEndHold() {
       const live = source.findLast((row) => isMessage(row, "assistant"));
       if (live?.kind === "message" && live.message.streaming)
         settling = messageRow(rows, live.message.id)?.message.streaming ? null : live.message.id;
+      // A complete reply can still be revealing its first words when the turn ends.
+      const latest = rows.findLast((row) => isMessage(row, "assistant"));
+      if (
+        latest?.kind === "message" &&
+        latest.id !== live?.id &&
+        rows.some((row) => row.kind === "working")
+      )
+        settling = latest.message.streaming ? null : latest.message.id;
       if (settling !== null && base === null && turnEnded(source, rows)) base = held.rows;
     }
     if (settling === drawn) settling = null;
@@ -84,8 +92,8 @@ export function useTurnEndHold(rows: Rows, identity: string) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for the reply's renderer in time.
   useEffect(() => {
     if (held.waitsFor === null) return;
-    const timer = window.setTimeout(onReplyDrawn, HOLD_MS, held.waitsFor);
+    const timer = window.setTimeout(onReplyDrawn, TURN_END_HOLD_MS, held.waitsFor);
     return () => window.clearTimeout(timer);
   }, [held.waitsFor]);
-  return { rows: held.rows, onReplyDrawn };
+  return { rows: held.rows, onReplyDrawn, holding: held.waitsFor !== null };
 }

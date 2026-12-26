@@ -3,7 +3,8 @@ import {
   DISCLOSURE_EASING,
   FEEDBACK_MS,
   landGrowingHeights,
-  MOTION_MS,
+  ARRIVE_MS,
+  ARRIVE_EASING,
   MOVE_EASING,
   MOVE_MS,
   motionPreference,
@@ -264,9 +265,9 @@ export function createDockMotion(overlay: HTMLElement): DockMotion {
     const moves = mode === "full";
     for (const node of left) sink(node, before, moves ? visibleHeight(before.placed, node) : 0);
     for (const node of arrived)
-      node.animate([{ opacity: 0 }, { opacity: 1 }], {
-        duration: moves ? MOTION_MS : FEEDBACK_MS,
-        easing: DISCLOSURE_EASING,
+      node.animate([moves ? { opacity: 0, filter: "blur(2px)" } : { opacity: 0 }, { opacity: 1 }], {
+        duration: moves ? ARRIVE_MS : FEEDBACK_MS,
+        easing: ARRIVE_EASING,
       });
     if (!moves) return;
     const timing = arrived.length > 0 ? ARRIVE : LEAVE;

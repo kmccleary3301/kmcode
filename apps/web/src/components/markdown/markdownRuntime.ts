@@ -372,7 +372,15 @@ export function useKmMarkdownRenderConfig(
   const linkDestinations: LinkDestinationOptions = { windowsDrivePaths: "preserve" };
   const mathOptions = initOptions.mathOptions;
   const animated: AnimatedOptions | false =
-    streamWordFade && isStreaming ? { scope: "last-block", className: "stream-word" } : false;
+    streamWordFade && isStreaming
+      ? {
+          scope: "last-block",
+          className: "stream-word",
+          animateWhitespace: false,
+          stagger: 16,
+          maxBacklogMs: 48,
+        }
+      : false;
   const syntax = createSyntaxDescriptor(skillNames);
   return {
     features,

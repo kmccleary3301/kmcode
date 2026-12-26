@@ -543,26 +543,13 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
-  /* A step comes in where it stays; createRowGlide does the travelling. */
-  .tool-io-pane.step-row-enter {
-    animation: motion-fade var(--motion-exit) var(--ease-disclosure);
-  }
+  .step-row-enter,
   .motion-enter {
-    animation: minimal-enter var(--motion-duration) var(--ease-disclosure);
-  }
-  /* Status and line changes resolve in place, without shifting nearby content. */
-  :is(.motion-swap, .motion-swap-text) {
-    animation: motion-fade var(--motion-adjust) var(--ease-disclosure);
+    animation: motion-enter var(--motion-arrive) var(--ease-arrive) backwards;
   }
   [data-streaming] .stream-word {
-    animation: motion-fade var(--motion-exit) var(--ease-disclosure);
-  }
-  /* StreamMDX replaces provisional blocks on finalization. A fresh word span
-     in that final paragraph is old text, not a new word to animate again. */
-  [data-streaming]
-    :is(.markdown-paragraph:not(.streaming-partial), .markdown-blockquote:not(.streaming-partial))
-    .stream-word {
-    animation: none;
+    animation: stream-word-in var(--motion-arrive) var(--ease-arrive) var(--sm-anim-delay, 0ms)
+      backwards;
   }
 
   /* The card fades and lifts as its disclosure height closes. */
@@ -615,9 +602,18 @@
   :is(.roll-word, .roll-suffix) {
     white-space: pre;
   }
-  /* One word stands where another was: the old one is gone, the new one was never blank. */
   .minimal-word-in {
-    animation: minimal-word-in var(--motion-exit) var(--ease-disclosure);
+    animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
+  }
+  .roll-out {
+    position: absolute;
+    inset-inline-start: 0;
+    pointer-events: none;
+    user-select: none;
+    animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
+  }
+  .roll-out::before {
+    content: attr(data-from);
   }
   /* Their own boxes, so they can glide by the width a roll changed: inline
      spans ignore transforms. */
@@ -717,15 +713,13 @@
     color: var(--foreground);
   }
 }
-@keyframes minimal-enter {
+@keyframes stream-word-in {
   from {
     opacity: 0;
-    transform: translateY(2px);
   }
-}
-@keyframes minimal-word-in {
-  from {
-    opacity: 0.4;
+  0%,
+  12% {
+    filter: blur(0.23em);
   }
 }
 @keyframes minimal-digit-up {
@@ -766,7 +760,7 @@
     [data-transcript-style="minimal-plus"],
     [data-transcript-style="km"]
   ) {
-    .tool-io-pane.step-row-enter,
+    .step-row-enter,
     :is(.motion-enter, .motion-swap, .motion-swap-text, [data-streaming] .stream-word) {
       animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
     }
@@ -784,6 +778,12 @@
     ),
     [data-rolling-text]
   ) {
+    .minimal-word-in {
+      animation: motion-fade var(--motion-exit) var(--ease-arrive) !important;
+    }
+    .roll-out {
+      display: none;
+    }
     .digit-roll-column {
       animation: none !important;
     }

@@ -1,51 +1,7 @@
-import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
-
-const REVEAL_INTERVAL_MS = 1000 / 30;
-const MIN_CATCH_UP_GRAPHEMES = 3;
-const MAX_REVEAL_BACKLOG = 8;
-function graphemeStartIndex(characters: readonly string[], end: number): number {
-  let start = graphemeCutIndex(characters, end);
-  while (start > 0) {
-    const previous = characters[start - 1] ?? "";
-    if (previous.trimEnd() !== previous) break;
-    if (trimCutPrefix(previous, characters[start] ?? "").length === previous.length) break;
-    start -= 1;
-  }
-  return start;
-}
-
-function appendGraphemeBoundaries(text: string, offset: number, boundaries: number[]): void {
-  const characters = Array.from(text);
-  const codeUnitEnds = [0];
-  let codeUnitOffset = 0;
-  for (const character of characters) {
-    codeUnitOffset += character.length;
-    codeUnitEnds.push(codeUnitOffset);
-  }
-
-  const firstNewBoundary = boundaries.length;
-  let end = characters.length;
-  while (end > 0) {
-    boundaries.push(offset + (codeUnitEnds[end] ?? 0));
-    end = graphemeStartIndex(characters, end - 1);
-  }
-  for (let left = firstNewBoundary, right = boundaries.length - 1; left < right; left++, right--) {
-    const previous = boundaries[left] ?? 0;
-    boundaries[left] = boundaries[right] ?? 0;
-    boundaries[right] = previous;
-  }
-}
-
-export function revealGraphemeCatchUp(backlog: number): number {
-  return Math.max(MIN_CATCH_UP_GRAPHEMES, Math.ceil(Math.max(0, backlog) / MAX_REVEAL_BACKLOG));
-}
-
-export function revealGraphemePrefix(text: string, graphemeCount: number): string {
-  if (graphemeCount <= 0 || text.length === 0) return "";
-  const boundaries: number[] = [];
-  appendGraphemeBoundaries(text, 0, boundaries);
-  return text.slice(0, boundaries[Math.ceil(graphemeCount) - 1] ?? text.length);
-}
+export const REVEAL_INTERVAL_MS = 50;
+const WORD_MS = 65;
+const STREAM_LAG_MS = 600;
+const FINISH_LAG_MS = 400;
 
 interface MarkdownFence {
   readonly marker: "`" | "~";
@@ -177,9 +133,6 @@ function matchesAt(pattern: RegExp, text: string, at: number): boolean {
 }
 
 const URL = /https?:\/\/[^\s<>"]*/y;
-/** The renderer styles an unclosed mark by itself in a paragraph, but not in these lines. */
-const MARKED_LINE = /[ \t]|(?:[-+*>]|#{1,6}|\d{1,9}[.)])[ \t]/y;
-
 /** Where the run of one mark that starts here ends. */
 function runEnd(text: string, at: number): number {
   let end = at + 1;
@@ -205,7 +158,7 @@ function closingRunEnd(text: string, at: number, opened: number): number | null 
  * Where the code span, link or address that starts here ends: Infinity while the rest of it has yet
  * to arrive. For any other text, where to look next.
  */
-function nameEnd(text: string, at: number, marked: boolean): number {
+function nameEnd(text: string, at: number): number {
   const mark = text[at];
   if (mark === "\\") return at + 2;
   if (mark === "[" || (mark === "!" && text[at + 1] === "[")) {
@@ -224,52 +177,28 @@ function nameEnd(text: string, at: number, marked: boolean): number {
       ? Number.POSITIVE_INFINITY
       : opened;
   }
-  if (marked && (mark === "*" || mark === "_" || mark === "~")) {
+  if (mark === "*" || mark === "_" || mark === "~") {
     const opened = runEnd(text, at);
     const opens =
       /\S/.test(text[opened] ?? " ") &&
       !/[\p{L}\p{N}]/u.test(text[at - 1] ?? " ") &&
       (mark !== "~" || opened - at === 2);
-    return (opens ? closingRunEnd(text, at, opened) : null) ?? opened;
+    if (!opens) return opened;
+    const end = closingRunEnd(text, at, opened);
+    if (end !== null) return end;
+    return opened - at >= 2 && !text.includes("\n", at) ? Number.POSITIVE_INFINITY : opened;
   }
   return at + 1;
 }
 
 /** What a line, read up to `end`, stops in the middle of. */
-function nameAt(text: string, start: number, end: number, marked = false) {
+function nameAt(text: string, start: number, end: number) {
   for (let from = start; from < end;) {
-    const to = nameEnd(text, from, marked);
+    const to = nameEnd(text, from);
     if (to > end) return { from, to };
     from = to;
   }
   return null;
-}
-
-/**
- * Where the name or table that `end` stops in the middle of is whole. Typing a name out shows its
- * marks, or stops the text for as long as an address nobody sees takes. A table typed out moves its
- * columns with every cell.
- */
-function wholeEnd(text: string, end: number): number {
-  const lineStart = text.lastIndexOf("\n", end - 1) + 1;
-  let whole = end;
-  for (let start = lineStart; start < text.length;) {
-    const newline = text.indexOf("\n", start);
-    const lineEnd = newline === -1 ? text.length : newline;
-    if (!startsMarkdownTableLine(text, start, lineEnd)) break;
-    whole = Math.max(end, lineEnd);
-    start = lineEnd + 1;
-  }
-  if (whole === end)
-    whole = nameAt(text, lineStart, end, matchesAt(MARKED_LINE, text, lineStart))?.to ?? end;
-  if (whole === end || whole > text.length) return end;
-  let fence: MarkdownFence | null = null;
-  for (let start = 0; start < lineStart;) {
-    const newline = text.indexOf("\n", start);
-    fence = advanceMarkdownFence(text, start, newline, fence);
-    start = newline + 1;
-  }
-  return fence === null ? whole : end;
 }
 
 export function holdIncompleteMarkdownTail(text: string, streaming: boolean): string {
@@ -311,6 +240,7 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
 
         if (tableActive) {
           if (!containsMarkdownPipe(text, start, end)) tableActive = false;
+          else if (newline === -1) tableHeadStart = start;
         } else if (tableHeadStart !== null) {
           // Until its line ends, "| --- |" can still lack columns the head has.
           if (newline !== -1 && isMarkdownTableDelimiter(text, start, end)) {
@@ -337,93 +267,125 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
   return holdStart === text.length ? text : text.slice(0, holdStart);
 }
 
+/** A transport chunk can stop in the middle of a word, or even a surrogate pair. */
+export function streamingPrefix(text: string): string {
+  let end = text.length;
+  while (end > 0 && !/\s/u.test(text[end - 1]!)) end--;
+  return holdIncompleteMarkdownTail(text.slice(0, end), true);
+}
+
 export interface StreamingRevealSnapshot {
   readonly text: string;
   readonly complete: boolean;
 }
 
-export interface StreamingRevealController {
-  readonly snapshot: StreamingRevealSnapshot;
-  updateTarget(target: string): StreamingRevealSnapshot;
-  tick(): StreamingRevealSnapshot;
-  complete(target?: string): StreamingRevealSnapshot;
-  cancel(): void;
-  reset(): void;
+// Keep list marks with their content, a table heading with its rule, and code on whole lines.
+const MARKER = /^\s*(?:[-+*]|\d+[.)]|#{1,6}|>)(?:\s+\[[ xX]\])?\s*$/u;
+function wordEnds(text: string, visible: number): number[] {
+  const ends: number[] = [];
+  let fence: MarkdownFence | null = null;
+  for (let start = 0; start < text.length;) {
+    const newline = text.indexOf("\n", start);
+    const end = newline === -1 ? text.length : newline;
+    const inCode = fence !== null;
+    fence = advanceMarkdownFence(text, start, end, fence);
+    if (end <= visible) {
+      start = end + 1;
+      continue;
+    }
+    if (inCode || fence !== null || startsMarkdownTableLine(text, start, end)) {
+      if (!inCode && isMarkdownTableDelimiter(text, start, end) && ends.length) {
+        const previousEnd = ends.at(-1)!;
+        if (startsMarkdownTableLine(text, text.lastIndexOf("\n", previousEnd - 1) + 1, previousEnd))
+          ends.pop();
+      }
+      ends.push(end);
+    } else {
+      let first = start >= visible;
+      for (let at = Math.max(start, visible); at < end;) {
+        if (/\s/u.test(text[at]!)) {
+          at++;
+          continue;
+        }
+        while (at < end && !/\s/u.test(text[at]!)) {
+          const next = nameEnd(text, at);
+          at = next > end ? at + 1 : next;
+        }
+        if (first && at < end && MARKER.test(text.slice(start, at))) continue;
+        ends.push(at);
+        first = false;
+      }
+    }
+    start = end + 1;
+  }
+  if (text.length > visible) ends[Math.max(0, ends.length - 1)] = text.length;
+  return ends;
 }
 
-/** Reconcile authoritative snapshots; only re-segment the last cluster and appended suffix. */
-export function createStreamingRevealController(): StreamingRevealController {
+/** A batch keeps its pace to the end. Only new input or a finish can change it. */
+export function createStreamingRevealController() {
   let target = "";
-  const boundaries: number[] = [];
-  let visibleCount = 0;
-  let cancelled = false;
+  let ends: number[] = [];
+  let count = 0;
+  let pace = WORD_MS;
+  let credit = 0;
   let snapshot: StreamingRevealSnapshot = { text: "", complete: true };
 
-  const read = (): StreamingRevealSnapshot => {
-    const end = boundaries[visibleCount - 1] ?? 0;
-    const complete = visibleCount >= boundaries.length;
-    if (end !== snapshot.text.length) snapshot = { text: target.slice(0, end), complete };
-    else if (complete !== snapshot.complete) snapshot = { text: snapshot.text, complete };
+  const read = () => {
+    const end = ends[count - 1] ?? 0;
+    snapshot = { text: target.slice(0, end), complete: count === ends.length };
     return snapshot;
   };
-
-  const reconcile = (nextTarget: string): void => {
-    cancelled = false;
-    if (nextTarget === target) return;
-    let commonVisibleEnd = boundaries[visibleCount - 1] ?? 0;
-    let offset = 0;
-    if (nextTarget.startsWith(target)) {
-      offset = boundaries[boundaries.length - 2] ?? 0;
-      if (boundaries.length > 0) boundaries.pop();
-    } else {
-      let common = 0;
-      while (common < commonVisibleEnd && target[common] === nextTarget[common]) common++;
-      commonVisibleEnd = common;
-      boundaries.length = 0;
-    }
-    appendGraphemeBoundaries(nextTarget.slice(offset), offset, boundaries);
-    target = nextTarget;
-    visibleCount = Math.min(visibleCount, boundaries.length);
-    while (visibleCount > 0 && (boundaries[visibleCount - 1] ?? 0) > commonVisibleEnd)
-      visibleCount--;
-    read();
-  };
-
   return {
+    get nextTickMs() {
+      return Math.max(REVEAL_INTERVAL_MS, pace * (1 - credit));
+    },
     get snapshot() {
-      return read();
+      return snapshot;
     },
-    updateTarget(nextTarget) {
-      reconcile(nextTarget);
-      return read();
-    },
-    tick() {
-      if (!cancelled && visibleCount < boundaries.length) {
-        visibleCount = Math.min(
-          boundaries.length,
-          visibleCount + revealGraphemeCatchUp(boundaries.length - visibleCount),
-        );
-        const end = wholeEnd(target, boundaries[visibleCount - 1] ?? 0);
-        while ((boundaries[visibleCount - 1] ?? end) < end) visibleCount += 1;
+    updateTarget(next: string, finished = false, speed = 1) {
+      if (target !== next) {
+        const visible = snapshot.text;
+        target = next;
+        const appending = next.startsWith(visible);
+        ends = wordEnds(next, appending ? visible.length : 0);
+        count = 0;
+        if (!appending) {
+          let common = 0;
+          while (common < visible.length && visible[common] === next[common]) common++;
+          count = ends.findLastIndex((end) => end <= common) + 1;
+          read();
+        }
       }
+      const remaining = ends.length - count;
+      const lag = (finished ? FINISH_LAG_MS : STREAM_LAG_MS) / Math.sqrt(speed);
+      const required = lag / Math.max(remaining, 1);
+      const normal = WORD_MS / Math.sqrt(speed);
+      // Ease back toward reading speed when the source slows, never brake at the last word.
+      pace = Math.min(
+        required,
+        snapshot.complete ? normal : finished ? pace : pace + (normal - pace) / 4,
+      );
+      snapshot = { text: snapshot.text, complete: remaining === 0 };
+      return snapshot;
+    },
+    tick(elapsedMs = REVEAL_INTERVAL_MS) {
+      if (snapshot.complete) return snapshot;
+      credit += elapsedMs / pace;
+      const words = Math.floor(credit);
+      if (!words) return snapshot;
+      credit -= words;
+      count = Math.min(count + words, ends.length);
+      if (count === ends.length) credit = 0;
       return read();
     },
-    complete(nextTarget = target) {
-      reconcile(nextTarget);
-      visibleCount = boundaries.length;
-      return read();
-    },
-    cancel() {
-      cancelled = true;
-    },
-    reset() {
-      target = "";
-      boundaries.length = 0;
-      visibleCount = 0;
-      cancelled = false;
-      snapshot = { text: "", complete: true };
+    seed(next: string) {
+      target = next;
+      ends = [];
+      count = 0;
+      credit = 0;
+      snapshot = { text: next, complete: true };
+      return snapshot;
     },
   };
 }
-
-export { REVEAL_INTERVAL_MS };

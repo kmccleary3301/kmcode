@@ -2603,11 +2603,10 @@ export function deriveMessagesTimelineRows(
     collapsedWorkGroupIds?: ReadonlySet<string>;
     heldOpenEntryIds?: ReadonlySet<string>;
     liveChildEntryIds?: ReadonlySet<string>;
-    /** Keep disclosed results in their own rows when more work arrives. */
-    standaloneWorkEntryIds?: ReadonlySet<string> | undefined;
     isWorking: boolean;
     layout?: "flat" | "grouped";
     activityStatus?: TimelineActivityStatus | undefined;
+    workingRowId?: string | undefined;
     workCompletedAt?: string | null | undefined;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -2949,7 +2948,6 @@ export function deriveMessagesTimelineRows(
       const entry = timelineEntries[index]!;
       if (
         entry.kind !== "work" ||
-        input.standaloneWorkEntryIds?.has(entry.id) ||
         isHiddenDeferredTurnAnchor(entry.entry) ||
         entry.entry.tone === "error" ||
         entry.entry.sourceActivityKind === "runtime.error" ||
@@ -3124,7 +3122,7 @@ export function deriveMessagesTimelineRows(
     if (workingRowSuppressed) return;
     nextRows.push({
       kind: "working",
-      id: "working-indicator-row",
+      id: input.workingRowId ?? "working-indicator-row",
       ...(workingAgents ? { agents: workingAgents } : {}),
       ...(input.activityStatus ? { status: input.activityStatus } : {}),
       ...(input.workCompletedAt ? { workCompletedAt: input.workCompletedAt } : {}),
@@ -3348,7 +3346,6 @@ export function deriveMessagesTimelineRows(
     if (timelineEntry.kind === "work") {
       if (
         flat ||
-        input.standaloneWorkEntryIds?.has(timelineEntry.id) ||
         isPendingApproval(timelineEntry.entry) ||
         (timelineEntry.entry.itemType === "error" &&
           timelineEntry.entry.toolLifecycleStatus === "failed") ||
@@ -3395,7 +3392,6 @@ export function deriveMessagesTimelineRows(
             !nextEntry ||
             nextEntry.kind !== "work" ||
             standaloneTrailingWorkEntryIds.has(nextEntry.id) ||
-            input.standaloneWorkEntryIds?.has(nextEntry.id) ||
             isHiddenDeferredTurnAnchor(nextEntry.entry) ||
             nextEntry.entry.sourceActivityKind === "context-compaction" ||
             (nextEntry.entry.itemType === "error" &&
@@ -3783,7 +3779,7 @@ export function deriveMessagesTimelineRows(
           ? [
               {
                 kind: "working",
-                id: "working-indicator-row",
+                id: input.workingRowId ?? "working-indicator-row",
                 createdAt: input.worktreeSetup.startedAt,
               } as const,
               setupRow,

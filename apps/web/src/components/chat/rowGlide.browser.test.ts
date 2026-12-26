@@ -6,7 +6,7 @@ const ROW = 40;
 const VIEW = 200;
 
 /** A list that places its rows the way the transcript's does: absolute cells in a sized box. */
-function list(ids: string[], live = true) {
+function list(ids: string[], live = true, replay = false) {
   const viewport = document.createElement("div");
   viewport.style.cssText = `position:relative;height:${VIEW}px;width:300px;overflow:auto`;
   const rows = document.createElement("div");
@@ -35,7 +35,7 @@ function list(ids: string[], live = true) {
     viewport.scrollTop = viewport.scrollHeight;
   };
   show(ids);
-  const stop = createRowGlide(viewport, () => live);
+  const stop = createRowGlide(viewport, () => live, replay);
   return {
     viewport,
     rows,
@@ -86,6 +86,30 @@ const covered = (cell: HTMLElement) =>
 const five = ["a", "b", "c", "d", "e"];
 
 describe("row glide", () => {
+  it("lets replay follow growth but keeps the reply still when a fold clamps the scroll", async () => {
+    using glided = list(five, true, true);
+    await seen();
+    glided.show([...five, "f"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+    glided.show([...five.slice(1), "f"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("keeps the line above a new reply readable through successive arrivals", async () => {
+    using glided = list(five);
+    await seen();
+    glided.show([...five, "step"]);
+    await seen();
+    glided.show([...five, "step", "reply"]);
+    await seen();
+    const step = glided.cells.get("step")!;
+    const reply = glided.cells.get("reply")!;
+    expect(covered(step)).toBe(0);
+    expect(reply.getBoundingClientRect().top).toBeCloseTo(step.getBoundingClientRect().bottom, 0);
+  });
+
   it("carries the rows a new step pushed up, from where they were", async () => {
     using glided = list(five);
     await seen();

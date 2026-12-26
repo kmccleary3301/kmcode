@@ -101,12 +101,9 @@ const TOOL_STEP_ICON_BY_KIND: Record<string, LucideIcon> = {
   write: PencilIcon,
 };
 
-// Bound remount history so old work entries cannot accumulate for the session lifetime.
-const MAX_SHOWN_TOOL_WORK_ENTRY_IDS = 512;
 const OUTPUT_WAIT_MS = 100;
 const TOOL_INPUT_CLIPBOARD_TARGET = namedClipboardTarget("input");
 const TOOL_OUTPUT_CLIPBOARD_TARGET = namedClipboardTarget("output");
-const shownToolWorkEntryIds = new Set<string>();
 const parsedActivityDetailCache = new WeakMap<
   object,
   Partial<Record<ActivityDetailCacheKey, ParsedActivityDetail>>
@@ -491,9 +488,6 @@ export function ToolWorkEntryCard(props: {
   readonly autoExpanded?: boolean | undefined;
   readonly onToggleEntry?: ((collapsed: boolean) => void) | undefined;
   readonly threadReadTitle?: ReactNode;
-  /** Defined when the step just joined an open group (it may arrive already
-   * settled): it rolls in after this delay. */
-  readonly enterDelayMs?: number | undefined;
 }) {
   const { entry } = props;
   const gt = useGT();
@@ -869,25 +863,6 @@ export function ToolWorkEntryCard(props: {
   const { failed, target: headerSummary, subagentLiveContent } = summaryData;
   const presentation = summaryData;
   const cardId = useId();
-  // Animate a live step once; the timeline's explicit delay also marks new group arrivals.
-  const [enteredLive] = useState(
-    () =>
-      props.enterDelayMs !== undefined ||
-      ((summaryData.isRunning || summaryData.isQueued) && !shownToolWorkEntryIds.has(entry.id)),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Keeps the session-wide remount registry in sync with mounted work entries and bounds retained ids.
-  useEffect(() => {
-    shownToolWorkEntryIds.delete(entry.id);
-    shownToolWorkEntryIds.add(entry.id);
-    if (shownToolWorkEntryIds.size > MAX_SHOWN_TOOL_WORK_ENTRY_IDS) {
-      const oldest = shownToolWorkEntryIds.values().next().value;
-      if (oldest !== undefined) shownToolWorkEntryIds.delete(oldest);
-    }
-  }, [entry.id]);
-  const enterStyle =
-    enteredLive && props.enterDelayMs
-      ? { animationDelay: `${props.enterDelayMs}ms`, animationFillMode: "backwards" as const }
-      : undefined;
   const cardBodyId = `tool-${cardId}-body`;
   const detailItem = resolvedItem ?? nativeItem;
   // While a newer revision loads, keep drawing the last fetched body so a
@@ -1478,11 +1453,9 @@ export function ToolWorkEntryCard(props: {
     <div
       className={cn(
         "tool-io-pane assistant-trace borderless-step-row",
-        enteredLive && readForm.reformedFrom === null && "step-row-enter",
         failed && "tool-output-error",
       )}
       id={`tool-${cardId}`}
-      style={enterStyle}
       data-t3-part="tool-output"
       data-v2-item-type={entry.projectedItem?.item.type}
       data-v2-item-visibility={entry.projectedItem?.visibility}

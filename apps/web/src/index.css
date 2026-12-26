@@ -284,6 +284,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
   --default-transition-timing-function: cubic-bezier(0.23, 1, 0.32, 1);
   /* Keep in sync with lib/motion.ts. */
+  --ease-arrive: cubic-bezier(0.33, 1, 0.68, 1);
+  --motion-arrive: 240ms;
   --motion-duration: 180ms;
   --motion-adjust: 150ms;
   --motion-move: 220ms;
@@ -2768,12 +2770,17 @@ code {
    that holds its place while a corrected stream catches up. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-markdown[data-streaming] > :not([data-stream-mdx], [data-markdown-pending]),
-  .chat-markdown[data-streaming] .chat-markdown-shiki,
-  .chat-markdown[data-streaming] .chat-markdown-mermaid {
-    transition: opacity var(--motion-exit) var(--ease-disclosure);
+  .chat-markdown[data-streaming] :is(.chat-markdown-shiki, .chat-markdown-mermaid),
+  .km-transcript:not([data-transcript-style="terminal"])
+    .chat-markdown[data-streaming]
+    :is(.chat-markdown-codeblock, img, tr, a:not(:has(.stream-word)), :not(pre) > code) {
+    transition:
+      opacity var(--motion-arrive) var(--ease-arrive),
+      filter var(--motion-arrive) var(--ease-arrive);
 
     @starting-style {
       opacity: 0;
+      filter: blur(2px);
     }
   }
 }

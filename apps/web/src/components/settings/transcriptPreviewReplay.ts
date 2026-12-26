@@ -1,5 +1,6 @@
 import type { OrchestrationV2ProjectedTurnItem, OrchestrationV2TurnItem } from "@t3tools/contracts";
 import type { TimelineLatestRun } from "../chat/MessagesTimeline.logic";
+import { FEEDBACK_MS } from "../../lib/motion";
 import { previewSession } from "./transcriptPreviewSession";
 
 function project(
@@ -50,7 +51,7 @@ const pendingTools = previewSession.map(({ item }, index) =>
 );
 
 // Only the active row changes identity. Seeking backwards also discards later turns.
-export function replayAt(positionMs: number) {
+export function replayAt(positionMs: number, speed = 1) {
   let elapsed = 0;
   for (const [index, event] of previewSession.entries()) {
     const remaining = positionMs - elapsed;
@@ -58,8 +59,12 @@ export function replayAt(positionMs: number) {
       const visibleTurnItems = completedItems.slice(0, index);
       const item = event.item;
       if (remaining > 0 || item.type === "user_message") {
+        const tool = pendingTools[index];
+        // A tool can finish before its running label is legible. Mount the result once.
         visibleTurnItems.push(
-          pendingTools[index] ?? project(streamItem(item, remaining / event.durationMs), index),
+          tool && event.durationMs / speed < FEEDBACK_MS
+            ? completedItems[index]!
+            : (tool ?? project(streamItem(item, remaining / event.durationMs), index)),
         );
       }
       // The recording has its own clock. Don't start a wall-clock timer from the capture date.

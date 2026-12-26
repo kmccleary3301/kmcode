@@ -92,10 +92,6 @@
     box-shadow: none;
     min-height: 1.75rem;
   }
-  /* Only rows that mount while live animate; history and virtualized remounts stay still. */
-  .tool-io-pane.step-row-enter {
-    animation: motion-enter var(--motion-duration) var(--ease-disclosure);
-  }
   .tool-io-pane.borderless-step-row .tool-header {
     min-height: 1.75rem;
     padding: 0;
@@ -307,9 +303,6 @@
   }
   /* Reduced motion keeps the fade and drops all travel; it outranks the blanket rule below. */
   @media (prefers-reduced-motion: reduce) {
-    .tool-io-pane.step-row-enter {
-      animation: motion-fade var(--motion-duration) var(--ease-disclosure) !important;
-    }
     button.tool-header-disclosure:active {
       transform: none;
     }

@@ -48,6 +48,7 @@ export interface TurnItemSource {
 
 export interface TimelineRowSharedState {
   replaySpeed?: number | undefined;
+  instantText?: boolean;
   pendingApprovals: ReadonlyMap<RuntimeRequestId, PendingApproval>;
   respondingRequestIds: ReadonlyArray<RuntimeRequestId>;
   canOperateThread: boolean;

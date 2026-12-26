@@ -37,6 +37,15 @@ describe("turn-end hold", () => {
     expect(project(settled, "thread", reply)).toEqual({ rows: settled, waitsFor: null });
   });
 
+  it("keeps the steps in place while a reply received in full is still appearing", () => {
+    const project = createTurnEndHold();
+    const steps = live.slice(0, 2);
+    project([...steps, row("working")], "thread", null);
+    project([...steps, message("reply", "assistant"), row("working")], "thread", null);
+    expect(project(settled, "thread", null).waitsFor).toBe(reply);
+    expect(project(settled, "thread", reply).rows).toBe(settled);
+  });
+
   it("holds a reply that finished before its turn did", () => {
     const project = createTurnEndHold();
     project(live, "thread", null);

@@ -2,11 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { observeResize } from "./observeResize";
 
 /**
- * JS counterparts of --motion-duration, --motion-adjust, --motion-exit and --motion-move in
- * index.css. Pick the curve by who started the motion: what answers the reader (press, open,
- * close, enter, exit) starts fast on the disclosure curve; what the app moves across the screen
- * by itself (reflow, autoscroll) eases both ways on the move curve.
+ * Mirrors the motion tokens in index.css. New content resolves on the arrival curve,
+ * taps respond on the disclosure curve, and reflow eases both ways on the move curve.
  */
+export const ARRIVE_MS = 240;
+export const ARRIVE_EASING = "cubic-bezier(0.33, 1, 0.68, 1)";
 export const MOTION_MS = 180;
 export const ADJUST_MS = 150;
 export const FEEDBACK_MS = 100;

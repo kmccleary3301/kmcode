@@ -1,4 +1,11 @@
-import { ADJUST_MS, DISCLOSURE_EASING, FEEDBACK_MS, motionPreference } from "~/lib/motion";
+import {
+  ARRIVE_MS,
+  ARRIVE_EASING,
+  ADJUST_MS,
+  DISCLOSURE_EASING,
+  FEEDBACK_MS,
+  motionPreference,
+} from "~/lib/motion";
 
 const motionTiming = { duration: ADJUST_MS, easing: DISCLOSURE_EASING };
 const exitTiming = { ...motionTiming, duration: FEEDBACK_MS };
@@ -288,10 +295,14 @@ export function createSidebarListMotion(parent: HTMLUListElement | HTMLOListElem
                 mode === "fade" ? 0 : delta === undefined ? -rowTravel(position.height) : delta;
               const animation = node.animate(
                 [
-                  { opacity: 0, transform: `translateY(${travel}px)` },
+                  {
+                    opacity: 0,
+                    filter: mode === "fade" ? "none" : "blur(2px)",
+                    transform: `translateY(${travel}px)`,
+                  },
                   { opacity: 1, transform: "translateY(0px)" },
                 ],
-                mode === "fade" ? exitTiming : motionTiming,
+                mode === "fade" ? exitTiming : { duration: ARRIVE_MS, easing: ARRIVE_EASING },
               );
               entering.set(node, { animation, travel });
               animation.addEventListener(

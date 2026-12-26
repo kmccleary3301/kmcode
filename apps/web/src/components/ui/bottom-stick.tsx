@@ -308,13 +308,18 @@ export function BottomStickJumpButton(props: { visible: boolean; onJump: () => v
 }
 
 /** A live region that follows its own growth; `live` chooses whether it starts pinned. */
-export function BottomStickScrollArea(props: { children: ReactNode; live: boolean }) {
+export function BottomStickScrollArea(props: {
+  children: ReactNode;
+  live: boolean;
+  carried?: boolean;
+}) {
   const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [content, setContent] = useState<HTMLDivElement | null>(null);
   const { outerRef, contentRef } = useSmoothHeight<HTMLDivElement, HTMLDivElement>(false);
   const viewportRef = useStableCallback((node: HTMLDivElement | null) => {
     setViewport(node);
-    outerRef.current = node;
+    // One height change should have only one owner.
+    outerRef.current = props.carried ? null : node;
   });
   const contentNodeRef = useStableCallback((node: HTMLDivElement | null) => {
     setContent(node);

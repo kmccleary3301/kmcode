@@ -10,13 +10,14 @@
 }
 
 /* A status glyph that just changed re-enters in place; keyed per status. */
-.motion-swap {
-  animation: motion-swap-in var(--motion-duration) var(--ease-disclosure);
+.motion-swap,
+.motion-swap-text {
+  animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
 }
 @keyframes motion-swap-in {
   from {
     opacity: 0;
-    transform: scale(0.9);
+    filter: blur(2px);
   }
 }
 
@@ -32,47 +33,38 @@
   justify-content: center;
 }
 .glyph-swap-in {
-  animation: glyph-swap-in var(--motion-adjust) var(--ease-disclosure);
+  animation: motion-swap-in var(--motion-duration) var(--ease-arrive);
 }
 .glyph-swap-out {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  animation: glyph-swap-out var(--motion-exit) var(--ease-disclosure) forwards;
+  animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
 }
-@keyframes glyph-swap-in {
-  from {
-    opacity: 0;
-    transform: scale(0.8);
-  }
-}
-@keyframes glyph-swap-out {
+@keyframes motion-swap-out {
   to {
     opacity: 0;
-    transform: scale(0.8);
+    filter: blur(2px);
   }
-}
-
-.motion-swap-text {
-  animation: motion-fade var(--motion-adjust) var(--ease-disclosure);
 }
 
 /* Rows that mount while live rise into place instead of appearing. */
 .motion-enter,
 [data-motion-enter] {
-  animation: motion-enter var(--motion-duration) var(--ease-disclosure);
+  animation: motion-enter var(--motion-arrive) var(--ease-arrive);
 }
 @keyframes motion-enter {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(2px);
+    filter: blur(2px);
   }
 }
 
 /* What stands in for something on its way ("Thinking" after a step, "Loading output…") waits a
  * moment itself, so steps that run back to back and output that is already here never flash it. */
 [data-waits] {
-  animation: motion-fade var(--motion-adjust) var(--ease-disclosure) 240ms backwards;
+  animation: motion-enter var(--motion-arrive) var(--ease-arrive) 240ms backwards;
 }
 /* A model takes longer than a query to answer. */
 [data-timeline-row-kind="thinking"][data-waits] {
@@ -307,6 +299,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-waits],
   .motion-swap,
   .motion-swap-text,
   .motion-enter,

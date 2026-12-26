@@ -37,7 +37,7 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
     position: replayDuration,
     playing: false,
   });
-  const { visibleTurnItems, latestRun } = replayAt(position);
+  const { visibleTurnItems, latestRun } = replayAt(position, speed);
   const entries = useIncrementalTimelineEntries(PREVIEW_THREAD_KEY, {
     visibleTurnItems,
     optimisticMessages: [],
@@ -161,6 +161,7 @@ function TranscriptReplay({ style }: { readonly style: TranscriptStyle }) {
           liveFollowEnabled={!viewport.detached}
           onViewportAttach={viewport.attach}
           replaySpeed={speed}
+          seekingReplay={!playing && !atEnd}
           announceTurnStatus={false}
           emptyPlaceholderInset={0}
         />

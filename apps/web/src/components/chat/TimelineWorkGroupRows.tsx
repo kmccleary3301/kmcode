@@ -102,7 +102,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   if (reasoningOnly || isExpandedToolGroup) {
     const content = reasoningOnly ? (
       <div data-terminal-thinking-trace={terminal || undefined}>
-        <ReasoningTraceContent entries={nonEmptyEntries} />
+        <ReasoningTraceContent entries={nonEmptyEntries} inTurn />
       </div>
     ) : (
       <ExpandedWorkGroupEntries

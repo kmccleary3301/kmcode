@@ -938,6 +938,97 @@ describe("deriveMessagesTimelineRows", () => {
     ]);
   });
 
+  it("keeps the last thought open, as the turn's status until a step follows it", () => {
+    const runId = RunId.make("thinking");
+    const work = (id: string, status: "inProgress" | "completed", thought: boolean) => ({
+      id,
+      kind: "work" as const,
+      createdAt: "2026-01-01T00:00:01Z",
+      entry: {
+        id,
+        createdAt: "2026-01-01T00:00:01Z",
+        runId,
+        label: thought ? "Thought" : "Ran tests",
+        tone: thought ? ("thinking" as const) : ("tool" as const),
+        toolLifecycleStatus: status,
+        ...(thought
+          ? { itemType: "reasoning" as const, detail: `All of ${id}` }
+          : { command: "vp test", requestKind: "command" as const }),
+      },
+    });
+    const reply = (streaming: boolean): TimelineEntry => ({
+      id: "reply",
+      kind: "message",
+      createdAt: "2026-01-01T00:00:02Z",
+      message: {
+        id: MessageId.make("reply"),
+        role: "assistant",
+        text: "Reading",
+        runId,
+        streaming,
+        createdAt: "2026-01-01T00:00:02Z",
+        updatedAt: "2026-01-01T00:00:02Z",
+      },
+    });
+    const shape = (
+      timelineEntries: TimelineEntry[],
+      collapsedWorkGroupIds = new Set<string>(),
+      activityStatus?: "finishing",
+    ) =>
+      deriveMessagesTimelineRows({
+        activityStatus,
+        timelineEntries,
+        heldOpenEntryIds: new Set(timelineEntries.map(({ id }) => id)),
+        collapsedWorkGroupIds,
+        latestRun: { runId, status: "running", startedAt: null, completedAt: null },
+        runningRunId: runId,
+        isWorking: true,
+        activeTurnStartedAt: "2026-01-01T00:00:00Z",
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      }).flatMap((row) =>
+        row.kind === "working"
+          ? []
+          : row.kind === "work-live"
+            ? [`${row.id}${row.active ? " active" : ""}`]
+            : [row.id],
+      );
+    const first = work("first", "completed", true);
+    const arriving = shape([work("first", "inProgress", true)]);
+    expect(arriving).toEqual(["live-activity-row active", "work-group:first:details"]);
+    expect(shape([first])).toEqual(arriving);
+    expect(shape([first, work("step", "completed", false)])).toEqual([
+      "work-live:first",
+      "work-group:first:details",
+      "step",
+      "live-activity-row",
+    ]);
+    expect(shape([first, reply(true)])).toEqual([
+      "work-live:first",
+      "work-group:first:details",
+      "reply",
+    ]);
+    expect(shape([first, reply(false)], new Set(), "finishing")).toEqual([
+      "work-live:first",
+      "work-group:first:details",
+      "reply",
+    ]);
+    const closed = new Set(["work-group:first"]);
+    expect(shape([first, reply(true)], closed)).toEqual(["work-live:first", "reply"]);
+    expect(shape([first, reply(false), work("second", "inProgress", true)])).toEqual([
+      "first",
+      "reply",
+      "live-activity-row active",
+      "work-group:second:details",
+    ]);
+    expect(shape([first, work("second", "inProgress", true)])).toEqual([
+      "first",
+      "live-activity-row active",
+      "work-group:second:details",
+    ]);
+    expect(shape([first], closed)).toEqual(["live-activity-row active"]);
+  });
+
   it("keeps answered questions in their own row outside tool groups and turn folds", () => {
     const threadId = ThreadId.make("answered-question-thread");
     const runId = RunId.make("answered-question-run");
@@ -2938,6 +3029,7 @@ describe("linked timeline resources", () => {
         status,
         origin: "provider_native",
         subagentId: id,
+        title: id,
         providerTurnId: "turn",
         nativeItemRef: { nativeId: `launch:subagent:${id}` },
         prompt: id,
@@ -3012,17 +3104,38 @@ describe("linked timeline resources", () => {
     expect(card(agentRows([...done, agent("c", "failed")], false))).toEqual([["a", "b", "c"]]);
   });
 
-  it("names the agents a delegation has yet to start, and waits only on ones it waits for", () => {
-    const rows = agentRows([launch("running"), agent("a", "running")], true);
-    expect(rows.find((row) => row.kind === "event")).toMatchObject({
-      awaitedAgents: ["Tests", "Docs"],
-    });
+  it("lists a delegation's agents in its own order, however they arrive", () => {
+    const names = (entries: TimelineEntry[], isWorking = true) =>
+      agentRows([launch("running"), ...entries], isWorking).flatMap((row) =>
+        row.kind === "event" ? [row.agentNames] : [],
+      );
+    expect(names([agent("Docs", "running")])).toEqual([["Reader", "Tests", "Docs"]]);
+    expect(names([agent("Docs", "running"), agent("Reader", "running")])).toEqual([
+      ["Reader", "Tests", "Docs"],
+    ]);
+    // A numbered agent stands at its place in the list, one without either for the first free one.
+    expect(names([agent("1", "running"), agent("other", "running")])).toEqual([
+      ["other", "1", "Docs"],
+    ]);
+    // Nobody is awaited once the turn is over.
+    expect(names([agent("Docs", "failed"), agent("Reader", "completed")], false)).toEqual([
+      ["Reader", "Docs"],
+    ]);
+  });
+
+  it("waits only on agents the parent waits for", () => {
     const thinking = (status: "running" | "completed") =>
       agentRows([launch(status), agent("a", "running")], true).find(
         (row) => row.kind === "thinking",
       );
     expect(thinking("running")).toMatchObject({ label: expect.stringContaining("Waiting on") });
     expect(thinking("completed")).not.toHaveProperty("label");
+    // OMP keeps the call open while the parent works on.
+    const omp = agent("a", "running");
+    if (omp.kind === "event") Object.assign(omp.projectedItem.item, { driver: "omp" });
+    expect(
+      agentRows([launch("running"), omp], true).find((row) => row.kind === "thinking"),
+    ).not.toHaveProperty("label");
   });
 
   it("keeps created-chat summaries after the final answer and folds only their timeline rows", () => {

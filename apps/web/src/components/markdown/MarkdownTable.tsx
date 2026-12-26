@@ -15,6 +15,8 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ScrollArea } from "../ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { ARRIVE_EASING, MOTION_MS, motionPreference } from "~/lib/motion";
+import { observeResize } from "~/lib/observeResize";
 import { reportMarkdownActionFailure } from "./markdownContext";
 
 export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
@@ -59,6 +61,58 @@ function MarkdownTable({
       }
     }
   }, [alignments]);
+
+  // Preserve the text edge, including when the last row and finalization arrive together.
+  const previousColumns = useRef<{
+    table: HTMLTableElement;
+    anchors: number[];
+    rows: number;
+    width: number;
+  } | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Carry measured column offsets before paint, only while the table grows.
+  useLayoutEffect(() => {
+    const table = containerRef.current?.querySelector("table");
+    if (
+      !table ||
+      (!previousColumns.current && (finalized || !table.closest("[data-revealing]"))) ||
+      motionPreference(table) !== "full"
+    )
+      return;
+    const measure = () => {
+      const previous = previousColumns.current;
+      // offsetLeft and offsetWidth round independently. Sum fractional widths
+      // so a fixed right edge doesn't move by a pixel when columns redistribute.
+      const rtl = getComputedStyle(table).direction === "rtl";
+      let width = 0;
+      const anchors = Array.from(table.rows[0]?.cells ?? [], (cell) => {
+        const alignment = cell.style.textAlign;
+        const cellWidth = cell.getBoundingClientRect().width;
+        const start = width;
+        width += cellWidth;
+        if (alignment === "center") return (start + width) / 2;
+        return alignment === (rtl ? "left" : "right") ? width : start;
+      });
+      previousColumns.current = { table, anchors, rows: table.rows.length, width };
+      if (previous?.table !== table || previous.width !== width) return;
+      anchors.forEach((x, column) => {
+        const by = ((previous.anchors[column] ?? x) - x) * (rtl ? -1 : 1);
+        if (Math.abs(by) < 1) return;
+        for (let i = 0; i < Math.min(previous.rows, table.rows.length); i++) {
+          table.rows[i]?.cells[column]?.animate([{ translate: `${by}px` }, { translate: "0px" }], {
+            duration: MOTION_MS,
+            easing: ARRIVE_EASING,
+            composite: "add",
+          });
+        }
+      });
+    };
+    measure();
+    if (finalized) {
+      previousColumns.current = null;
+      return;
+    }
+    return observeResize([table, ...Array.from(table.rows[0]?.cells ?? [])], measure);
+  }, [finalized]);
 
   const markCopied = () => {
     clearTimeout(copiedTimerRef.current ?? undefined);

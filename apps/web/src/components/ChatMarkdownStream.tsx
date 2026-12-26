@@ -234,6 +234,7 @@ function ChatMarkdown({
       data-t3-part="markdown"
       data-markdown-inline={inline ? "" : undefined}
       data-streaming={isStreaming ? "" : undefined}
+      data-revealing={streamWordFade && isStreaming ? "" : undefined}
       onCopy={handleCopy}
       onClick={selectMarkdownLineOnTripleClick}
     >

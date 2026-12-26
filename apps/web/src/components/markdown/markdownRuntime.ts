@@ -374,7 +374,7 @@ export function useKmMarkdownRenderConfig(
   const animated: AnimatedOptions | false =
     streamWordFade && isStreaming
       ? {
-          scope: "last-block",
+          scope: "all-blocks",
           className: "stream-word",
           animateWhitespace: false,
           stagger: 16,

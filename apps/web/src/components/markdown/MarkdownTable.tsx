@@ -19,7 +19,10 @@ import { reportMarkdownActionFailure } from "./markdownContext";
 
 export function MarkdownTablePresentation({ children, metadata }: NodeViewProps) {
   return (
-    <MarkdownTable {...(metadata.align === undefined ? {} : { alignments: metadata.align })}>
+    <MarkdownTable
+      finalized={metadata.isFinalized}
+      {...(metadata.align === undefined ? {} : { alignments: metadata.align })}
+    >
       {children}
     </MarkdownTable>
   );
@@ -28,7 +31,9 @@ export function MarkdownTablePresentation({ children, metadata }: NodeViewProps)
 function MarkdownTable({
   children,
   alignments,
+  finalized,
 }: {
+  readonly finalized: boolean;
   readonly children: ReactNode;
   readonly alignments?: ReadonlyArray<"left" | "center" | "right" | null>;
 }) {
@@ -125,7 +130,10 @@ function MarkdownTable({
       <ScrollArea radius="none" chainVerticalScroll scrollFade className="w-full max-w-full">
         {children}
       </ScrollArea>
-      <div className="mt-0.5 flex items-center justify-end select-none">
+      <div
+        data-table-copy={finalized ? "ready" : "pending"}
+        className="mt-0.5 flex items-center justify-end select-none"
+      >
         <Menu>
           <Tooltip>
             <TooltipTrigger

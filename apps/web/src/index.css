@@ -286,6 +286,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* Keep in sync with lib/motion.ts. */
   --ease-arrive: cubic-bezier(0.33, 1, 0.68, 1);
   --motion-arrive: 240ms;
+  --motion-row-stagger: 36ms;
+  --motion-row-delay-limit: calc(4 * var(--motion-row-stagger));
   --motion-duration: 180ms;
   --motion-adjust: 150ms;
   --motion-move: 220ms;
@@ -2773,7 +2775,13 @@ code {
   .chat-markdown[data-streaming] :is(.chat-markdown-shiki, .chat-markdown-mermaid),
   .km-transcript:not([data-transcript-style="terminal"])
     .chat-markdown[data-streaming]
-    :is(.chat-markdown-codeblock, img, tr, a:not(:has(.stream-word)), :not(pre) > code) {
+    :is(
+      .chat-markdown-codeblock,
+      img,
+      a:not(:has(.stream-word)),
+      :not(pre) > code,
+      [data-markdown-math]
+    ) {
     transition:
       opacity var(--motion-arrive) var(--ease-arrive),
       filter var(--motion-arrive) var(--ease-arrive);
@@ -2782,6 +2790,10 @@ code {
       opacity: 0;
       filter: blur(2px);
     }
+  }
+  /* The words around it start up to 48ms apart, so inline code and math do not lead them. */
+  .chat-markdown[data-streaming] :is(:not(pre) > code, [data-markdown-math="inline"]) {
+    transition-delay: 32ms;
   }
 }
 

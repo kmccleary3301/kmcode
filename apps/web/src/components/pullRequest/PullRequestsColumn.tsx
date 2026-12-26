@@ -178,7 +178,7 @@ export function PullRequestsColumn({
       {...contentArea}
       inert={maximizedAway}
       className={cn(
-        "@container/pr-list flex min-h-0 min-w-0 flex-col overflow-x-hidden bg-background",
+        "@container/pr-list flex min-h-0 min-w-0 flex-col overflow-clip bg-background",
         maximizedAway ? "w-0 flex-none" : "flex-1",
       )}
     >

@@ -1,0 +1,27 @@
+diff --git a/dist/index.mjs b/dist/index.mjs
+index e8a9b53dcbcf07ab597932b22a3144d9720e8874..ee106eee9a6639e6a611efd3553e8a04c0edb3ed 100644
+--- a/dist/index.mjs
++++ b/dist/index.mjs
+@@ -9479,12 +9479,21 @@ function nativeCodeTokenStyle(span) {
+     style[property.startsWith("--") ? property : property.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = value;
+   return style;
+ }
++// New text reaches a line before its tokens do. Keep the colors already on screen and add the
++// rest plain, so a streaming line does not flash to plain text on every update.
++function extendCommittedDecoration(committed, line, generation) {
++  let decoration = committed?.decoration;
++  if (!decoration || decoration.exactness === "unavailable" || committed.id !== line.id || committed.generation !== generation || !line.text.startsWith(committed.text)) return;
++  if (line.text.length === committed.text.length) return decoration;
++  let spans = [...decoration.tokens.spans, { t: line.text.slice(committed.text.length) }];
++  return { ...decoration, tokens: { ...decoration.tokens, spans } };
++}
+ var NativeCodeLineGroup = React13.memo(function({
+   line,
+   generation,
+   selectedForNativeSelection
+ }) {
+-  let committedPresentationRef = React13.useRef(null), committedPresentation = committedPresentationRef.current, preserveCommittedDecoration = selectedForNativeSelection && committedPresentation !== null && committedPresentation.id === line.id && committedPresentation.sourceRevision === line.sourceRevision && committedPresentation.generation === generation && committedPresentation.text === line.text, decoration = preserveCommittedDecoration ? committedPresentation.decoration : line.decoration;
++  let committedPresentationRef = React13.useRef(null), committedPresentation = committedPresentationRef.current, preserveCommittedDecoration = selectedForNativeSelection && committedPresentation !== null && committedPresentation.id === line.id && committedPresentation.sourceRevision === line.sourceRevision && committedPresentation.generation === generation && committedPresentation.text === line.text, decoration = preserveCommittedDecoration ? committedPresentation.decoration : line.decoration ?? extendCommittedDecoration(committedPresentation, line, generation);
+   return React13.useLayoutEffect(() => {
+     if (preserveCommittedDecoration) return;
+     let committed = committedPresentationRef.current;

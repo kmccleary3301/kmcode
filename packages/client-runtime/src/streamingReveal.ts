@@ -164,6 +164,31 @@ function containsMarkdownPipe(text: string, start: number, end: number): boolean
   return false;
 }
 
+/** A longer run without its closing mark is a stray backtick, not a name still being typed. */
+const HELD_CODE_LENGTH = 80;
+
+/** Where an inline code span starts that the line has not closed yet. */
+function openCodeSpan(text: string, start: number): number | null {
+  let open: { readonly at: number; readonly marks: number } | null = null;
+  for (let index = start; index < text.length;) {
+    if (open === null && text[index] === "\\") {
+      index += 2;
+      continue;
+    }
+    if (text[index] !== "`") {
+      index += 1;
+      continue;
+    }
+    let end = index + 1;
+    while (text[end] === "`") end += 1;
+    const marks = end - index;
+    if (open === null) open = { at: index, marks };
+    else if (open.marks === marks) open = null;
+    index = end;
+  }
+  return open !== null && text.length - open.at <= HELD_CODE_LENGTH ? open.at : null;
+}
+
 export function holdIncompleteMarkdownTail(text: string, streaming: boolean): string {
   if (!streaming || text.length === 0) return text;
 
@@ -171,6 +196,7 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
   let tableHeadStart: number | null = null;
   let tableActive = false;
   let emptyListStart: number | null = null;
+  let codeStart: number | null = null;
 
   for (let start = 0; start <= text.length;) {
     const newline = text.indexOf("\n", start);
@@ -215,11 +241,18 @@ export function holdIncompleteMarkdownTail(text: string, streaming: boolean): st
       }
     }
 
-    if (newline === -1) break;
+    if (newline === -1) {
+      if (fence === null) codeStart = openCodeSpan(text, start);
+      break;
+    }
     start = newline + 1;
   }
 
-  const holdStart = Math.min(tableHeadStart ?? text.length, emptyListStart ?? text.length);
+  const holdStart = Math.min(
+    tableHeadStart ?? text.length,
+    emptyListStart ?? text.length,
+    codeStart ?? text.length,
+  );
   return holdStart === text.length ? text : text.slice(0, holdStart);
 }
 

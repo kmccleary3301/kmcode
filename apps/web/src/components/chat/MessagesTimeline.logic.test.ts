@@ -1817,6 +1817,7 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
     expect(liveAnswerPreview([user, step, passed])).toBe("step");
+    expect(liveAnswerPreview([user, step, passed, steer])).toBeNull();
     expect(rows(turn, "zen", ended)).toEqual(["user", "final"]);
     const followUp = message("follow-up", "user", 30);
     expect(rows([...turn, followUp], "zen", ended)).toEqual([
@@ -2060,6 +2061,118 @@ describe("v2 run and attempt history", () => {
       })),
     });
     expect(deferredTailRows.some((row) => row.kind === "attempt-fold")).toBe(true);
+  });
+
+  describe("to-dos under the messages of one turn", () => {
+    const runId = RunId.make("run-todos");
+    const at = (second: number) => `2026-01-01T00:00:${String(second).padStart(2, "0")}Z`;
+    const says = (id: string, second: number, role: "user" | "assistant"): TimelineEntry => ({
+      id,
+      kind: "message",
+      createdAt: at(second),
+      message: {
+        id: MessageId.make(id),
+        role,
+        text: id,
+        runId,
+        inputIntent: id === "ask" ? "turn_start" : "steer",
+        createdAt: at(second),
+        updatedAt: at(second),
+        streaming: false,
+      },
+    });
+    const todos = (
+      id: string,
+      second: number,
+      done: number,
+      status = "completed",
+    ): TimelineEntry => ({
+      id,
+      kind: "event",
+      createdAt: at(second),
+      projectedItem: {
+        item: {
+          type: "todo_list",
+          id: TurnItemId.make(id),
+          threadId: ThreadId.make("thread-todos"),
+          runId,
+          planId: "plan",
+          status,
+          steps: ["read", "plan", "write"].map((text, index) => ({
+            id: text,
+            text,
+            status: index < done ? "completed" : "pending",
+          })),
+        },
+      } as never,
+    });
+    const rowsOf = (timelineEntries: ReadonlyArray<TimelineEntry>, running: boolean) =>
+      deriveMessagesTimelineRows({
+        timelineEntries,
+        latestRun: {
+          runId,
+          status: running ? "running" : "completed",
+          startedAt: at(0),
+          completedAt: running ? null : at(40),
+        },
+        isWorking: running,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+      });
+    const shown = (timelineEntries: ReadonlyArray<TimelineEntry>, running: boolean) =>
+      rowsOf(timelineEntries, running).flatMap((row) =>
+        row.kind === "message" && row.message.role === "user"
+          ? [[row.id, row.plan?.item.id ?? null, row.planRunLive ?? false]]
+          : [],
+      );
+
+    it("leaves each message its own last list and follows only under the newest", () => {
+      const first = [says("ask", 0, "user"), todos("todo-1", 1, 0), todos("todo-2", 5, 1)];
+      const second = [says("steer", 10, "user"), todos("todo-3", 12, 2)];
+      expect(shown(first, true)).toEqual([["ask", "todo-2", true]]);
+      expect(shown([...first, ...second], true)).toEqual([
+        ["ask", "todo-2", false],
+        ["steer", "todo-3", true],
+      ]);
+      // An update still under way does not replace the last list that is known.
+      expect(shown([...first, todos("todo-4", 6, 3, "running")], true)).toEqual([
+        ["ask", "todo-2", true],
+      ]);
+      // Once the turn ends each message keeps its own, and the answer does not list them again.
+      const ended = [...first, ...second, says("answer", 20, "assistant")];
+      expect(shown(ended, false)).toEqual([
+        ["ask", "todo-2", false],
+        ["steer", "todo-3", false],
+      ]);
+      expect(rowsOf(ended, false).some((row) => row.kind === "message" && row.turnRecap)).toBe(
+        false,
+      );
+    });
+
+    it("draws a message again when the list under it moves on", () => {
+      const ask = says("ask", 0, "user");
+      const before = computeStableMessagesTimelineRows(rowsOf([ask, todos("todo-1", 1, 0)], true), {
+        byId: new Map(),
+        result: [],
+      });
+      const after = computeStableMessagesTimelineRows(
+        rowsOf([ask, todos("todo-1", 1, 0), todos("todo-2", 5, 1)], true),
+        before,
+      );
+      expect(after.byId.get("ask")).toMatchObject({ plan: { item: { id: "todo-2" } } });
+    });
+
+    it("moves an open list to a message sent mid-turn, and leaves a finished one behind", () => {
+      const steer = says("steer", 10, "user");
+      expect(shown([says("ask", 0, "user"), todos("todo-1", 1, 1), steer], true)).toEqual([
+        ["ask", "todo-1", false],
+        ["steer", "todo-1", true],
+      ]);
+      expect(shown([says("ask", 0, "user"), todos("todo-1", 1, 3), steer], true)).toEqual([
+        ["ask", "todo-1", false],
+        ["steer", null, false],
+      ]);
+    });
   });
 
   describe("a steer that supersedes an attempt", () => {

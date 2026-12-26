@@ -216,7 +216,7 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
       <img
         src="/mascot/kyle-head.png"
         alt={gt`Kyle`}
-        className="h-[18px] w-auto shrink-0 object-contain select-none transition-transform duration-200 hover:scale-115 active:scale-95"
+        className="h-[18px] w-auto shrink-0 object-contain select-none motion-press"
         draggable={false}
       />
     </span>

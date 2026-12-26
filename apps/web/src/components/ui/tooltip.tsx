@@ -97,11 +97,12 @@ function TooltipTrigger(props: TooltipPrimitive.Trigger.Props) {
   const tracker = useTooltipScrollTracker();
   const actionsRef = use(TooltipHoverContext);
   if (!tracker || !actionsRef) {
-    return <TooltipPrimitive.Trigger data-slot="tooltip-trigger" {...props} />;
+    return <TooltipPrimitive.Trigger delay={300} data-slot="tooltip-trigger" {...props} />;
   }
   return (
     <TooltipPrimitive.Trigger
       data-slot="tooltip-trigger"
+      delay={300}
       {...props}
       onMouseEnter={(event) => {
         props.onMouseEnter?.(event);
@@ -196,6 +197,7 @@ function TooltipPopup({
               "max-w-[min(30rem,var(--available-width))] data-open:pointer-events-auto",
             className,
           )}
+          data-instant={instantPosition || undefined}
           data-slot="tooltip-popup"
           data-t3-part="tooltip"
           {...props}

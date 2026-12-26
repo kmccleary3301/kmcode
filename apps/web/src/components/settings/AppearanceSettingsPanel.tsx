@@ -1,3 +1,4 @@
+import { SegmentIndicator } from "../ui/toggle-group";
 import type { CSSProperties } from "react";
 import { lazy, Suspense, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
@@ -152,12 +153,14 @@ function PageTransitionsRow() {
             <div
               role="radiogroup"
               aria-label={gt`Page transitions`}
-              className="flex gap-0.5 rounded-lg bg-input/40 p-0.5"
+              className="relative isolate flex gap-0.5 rounded-lg bg-input/40 p-0.5"
             >
+              <SegmentIndicator />
               {(["smooth", "instant"] as const).map((choice) => (
                 <label
                   key={choice}
-                  className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring dark:has-checked:bg-input/72"
+                  data-segment-selected={choice === pageTransitions || undefined}
+                  className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground has-checked:text-foreground has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring"
                 >
                   <input
                     className="sr-only"

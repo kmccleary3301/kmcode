@@ -42,6 +42,36 @@ export function motionPreference(element: HTMLElement) {
     : "full";
 }
 
+// Keep the input state on the body. A pop-out mirrors the main root's attributes,
+// but keyboard use in one window must not change motion in the other.
+export function installInteractionMotion(doc: Document) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const clear = () => {
+    clearTimeout(timer);
+    doc.body.removeAttribute("data-keyboard-action");
+  };
+  const key = (event: KeyboardEvent) => {
+    if (["Shift", "Control", "Alt", "Meta"].includes(event.key)) return;
+    clearTimeout(timer);
+    doc.body.toggleAttribute("data-keyboard-action", true);
+    timer = setTimeout(clear, 500);
+  };
+  doc.addEventListener("keydown", key, true);
+  doc.addEventListener("pointerdown", clear, true);
+  return () => {
+    clear();
+    doc.removeEventListener("keydown", key, true);
+    doc.removeEventListener("pointerdown", clear, true);
+  };
+}
+
+export function allowsInteractionMotion(node: HTMLElement) {
+  return (
+    !node.ownerDocument.body.hasAttribute("data-keyboard-action") &&
+    motionPreference(node) === "full"
+  );
+}
+
 const pageEffects = new WeakMap<Document, Animation>();
 
 export function cancelPageEffect(doc: Document) {
@@ -83,8 +113,12 @@ export function settlePage(node: HTMLElement, distance: number) {
 }
 
 export function resolveSurface(node: HTMLElement | null | undefined) {
-  if (!node || motionPreference(node) === "off") return;
+  if (!node) return;
   const current = node.getAnimations().find((effect) => effect.id === "surface-change");
+  if (!allowsInteractionMotion(node)) {
+    current?.cancel();
+    return;
+  }
   const opacity = current ? getComputedStyle(node).opacity : "0.72";
   current?.cancel();
   node.animate([{ opacity }, { opacity: 1 }], {

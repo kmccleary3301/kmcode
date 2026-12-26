@@ -646,7 +646,7 @@ function Toasts({ position }: { position: ToastPosition }) {
           return (
             <Toast.Root
               className={cn(
-                "dropdown-glass absolute z-[calc(9999-var(--toast-index))] w-full overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 transition-[transform,opacity,filter] duration-(--motion-arrive) ease-arrive motion-safe:data-starting-style:blur-[2px] data-ending-style:duration-(--motion-adjust) data-swiping:transition-none data-starting-style:opacity-0 motion-reduce:transition-opacity",
+                "dropdown-glass absolute z-[calc(9999-var(--toast-index))] w-full overflow-visible select-none rounded-lg text-popover-foreground shadow-xl shadow-black/25 transition-[transform,opacity] duration-260 ease-disclosure data-ending-style:duration-200 data-swiping:transition-none data-starting-style:opacity-0 motion-reduce:transition-none",
                 "data-[position*=right]:right-0 data-[position*=right]:left-auto",
                 "data-[position*=left]:right-auto data-[position*=left]:left-0",
                 "data-[position*=center]:right-0 data-[position*=center]:left-0",

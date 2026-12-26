@@ -51,6 +51,7 @@ import { StandalonePage, StandalonePageHeader } from "../components/ui/standalon
 import { SharedTooltipProvider } from "../components/ui/shared-tooltip";
 import { AnchoredToastProvider, ToastProvider } from "../components/ui/toast";
 import { isElectron } from "../env";
+import { installInteractionMotion } from "../lib/motion";
 import { useClientSettings } from "../hooks/useSettings";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -156,6 +157,8 @@ function RootRouteNotFoundView() {
 }
 
 function RootRouteView() {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks pointer and keyboard input for controls and their portals
+  useEffect(() => installInteractionMotion(document), []);
   // Above every branch: app services raise toasts for the whole page, so the surface they write to
   // must not unmount when the root switches branches (for example /welcome to the app shell).
   return (

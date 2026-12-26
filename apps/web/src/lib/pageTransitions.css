@@ -23,13 +23,14 @@
   }
 }
 
-/* A route dialog mounts already open, without Base UI's starting attribute. */
+/* Route dialogs and media previews mount already open. */
 @starting-style {
+  :root[data-page-motion] [data-slot="dialog-backdrop"],
   :root[data-page-motion] [data-app-modal-backdrop],
-  :root[data-page-motion] [data-app-modal] {
+  :root[data-page-motion] :is([data-app-modal], [data-slot="dialog-popup"]) {
     opacity: 0;
   }
-  :root[data-page-motion] [data-app-modal] {
+  :root[data-page-motion] :is([data-app-modal], [data-slot="dialog-popup"]) {
     scale: 0.985;
   }
 }

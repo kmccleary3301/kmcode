@@ -259,7 +259,7 @@ export function DraftHeroHeadline({
           <img
             src="/mascot/kyle-mascot-256.png"
             alt={gt`KM Code Mascot`}
-            className="relative h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20 transition-[scale] duration-(--motion-adjust) ease-disclosure group-hover:scale-105 group-active:scale-97 motion-reduce:transition-none"
+            className="relative h-20 w-20 rounded-full border-2 border-background object-cover shadow-lg ring-2 ring-primary/20 motion-press"
             draggable={false}
           />
         </TooltipTrigger>

@@ -6,7 +6,6 @@ import {
   type ReactNode,
   useLayoutEffect,
   useRef,
-  useState,
 } from "react";
 import {
   type PreviewPanelInlineSize,
@@ -94,29 +93,6 @@ function PreviewPanelShellFrame(
   const lastBlurred = useRef<EventTarget | null>(null);
   const pressedToggle = useRef<HTMLElement | null>(null);
   const { width, handlers, observeRow } = props.inlineSize;
-  // Width animates only for an open or close. Any other width change disables
-  // the transition in the same commit that changes the width, so the browser
-  // never starts one; the next open or close re-enables it in its own commit,
-  // so nothing waits for a paint.
-  const [widthTransition, setWidthTransition] = useState(() => ({
-    open,
-    width,
-    maximized,
-    enabled: true,
-  }));
-  if (
-    widthTransition.open !== open ||
-    widthTransition.width !== width ||
-    widthTransition.maximized !== maximized
-  ) {
-    setWidthTransition({
-      open,
-      width,
-      maximized,
-      enabled: widthTransition.open !== open,
-    });
-  }
-  const suppressWidthTransition = collapsible && !widthTransition.enabled;
   const attachHost = (host: HTMLDivElement) => {
     hostRef.current = host;
     const stopObservingRow = observeRow(host);
@@ -195,21 +171,22 @@ function PreviewPanelShellFrame(
               "flex-1"
             : "shrink-0 border-l border-border"
           : "w-full",
-        collapsible &&
-          "[[data-panel-animations=true]_&]:transition-[width] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
-        collapsible && open && "[[data-panel-animations=true]_&]:starting:w-0!",
-        collapsible && !open && "pointer-events-none",
+        collapsible && !open && "pointer-events-none translate-x-full",
       )}
+      data-panel-slide={collapsible ? "right" : undefined}
+      data-panel-open={collapsible && open ? "" : undefined}
       style={
         isInline
           ? ({
               [RESIZABLE_WIDTH_PROPERTY]: `${width}px`,
-              width: maximized
-                ? "100%"
-                : collapsible && !open
-                  ? "0px"
-                  : `var(${RESIZABLE_WIDTH_PROPERTY})`,
-              transitionDuration: suppressWidthTransition ? "0ms" : undefined,
+              width: maximized ? "100%" : `var(${RESIZABLE_WIDTH_PROPERTY})`,
+              // Release layout in one commit while the retained panel slides over the wider chat.
+              marginLeft:
+                collapsible && !open
+                  ? maximized
+                    ? "-100%"
+                    : `calc(-1 * var(${RESIZABLE_WIDTH_PROPERTY}))`
+                  : undefined,
             } as CSSProperties)
           : undefined
       }
@@ -217,29 +194,8 @@ function PreviewPanelShellFrame(
       data-preview-panel-maximized={maximized ? "true" : "false"}
     >
       {isInline && !maximized ? <RightPanelResizeHandle handlers={handlers} /> : null}
-      {/* Content stays pinned to the right edge, so closing uncovers the chat
-          instead of sliding the tab bar under the title bar controls. The width
-          is passed through explicitly because the property does not inherit. */}
-      <div
-        className={cn(
-          "h-full min-h-0 w-full",
-          collapsible && "overflow-clip",
-          collapsible && !maximized && "flex justify-end [--resizable-width:inherit]",
-        )}
-      >
-        <div
-          className={cn(
-            "flex h-full min-h-0 min-w-0 flex-col",
-            collapsible && !maximized && "shrink-0 [--resizable-width:inherit]",
-          )}
-          style={
-            collapsible && !maximized
-              ? { width: `calc(var(${RESIZABLE_WIDTH_PROPERTY}) - 1px)` }
-              : undefined
-          }
-        >
-          {props.children}
-        </div>
+      <div className={cn("h-full min-h-0 w-full", collapsible && "overflow-clip")}>
+        <div className="flex h-full min-h-0 min-w-0 flex-col">{props.children}</div>
       </div>
     </div>
   );

@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { lazy, Suspense, useState } from "react";
+import { lazy, Suspense, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { InfoIcon } from "lucide-react";
 import {
@@ -26,6 +26,8 @@ import {
 } from "../SidebarStageBackdrop";
 import { useCustomThemes } from "../../hooks/useCustomThemes";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
+import { motionPreference, settlePage } from "../../lib/motion";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useTheme } from "../../hooks/useTheme";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -116,6 +118,117 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
   label: msg({ context: "show effort as a word" })`Word`,
   bars: msg({ context: "show effort as bars" })`Bars`,
 };
+
+function PageTransitionsRow() {
+  const gt = useGT();
+  const id = useId();
+  const searchableSetting = useSearchableSetting();
+  const { pageTransitions } = useScopedSettings();
+  const update = useUpdateScopedSettings();
+  const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [second, setSecond] = useState(false);
+  const body = useRef<HTMLDivElement>(null);
+  const pages = [gt`General`, gt`Appearance`];
+  return (
+    <SettingsRow
+      {...searchableSetting("page-transitions")}
+      devicePreference
+      description={
+        reduced
+          ? gt`Reduced motion is on. Pages switch instantly.`
+          : gt`Smooth softens page changes and slides sheets into place. Keyboard shortcuts are always instant.`
+      }
+      resetAction={
+        pageTransitions !== DEFAULT_UNIFIED_SETTINGS.pageTransitions ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset page transitions to default`}
+            onClick={() => update({ pageTransitions: DEFAULT_UNIFIED_SETTINGS.pageTransitions })}
+          />
+        ) : null
+      }
+      control={
+        <div className="flex w-60 max-w-full flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-1">
+            <div
+              role="radiogroup"
+              aria-label={gt`Page transitions`}
+              className="flex gap-0.5 rounded-lg bg-input/40 p-0.5"
+            >
+              {(["smooth", "instant"] as const).map((choice) => (
+                <label
+                  key={choice}
+                  className="cursor-pointer rounded-md px-2.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground has-checked:bg-background has-checked:text-foreground has-checked:shadow-xs has-focus-visible:ring-2 has-focus-visible:ring-inset has-focus-visible:ring-ring dark:has-checked:bg-input/72"
+                >
+                  <input
+                    className="sr-only"
+                    type="radio"
+                    name={id}
+                    value={choice}
+                    checked={pageTransitions === choice}
+                    onChange={() => update({ pageTransitions: choice })}
+                  />
+                  {choice === "smooth" ? gt`Smooth` : gt`Instant`}
+                </label>
+              ))}
+            </div>
+            <Button
+              size="xs"
+              variant="outline"
+              onClick={() => {
+                setSecond(!second);
+                if (
+                  pageTransitions === "smooth" &&
+                  body.current &&
+                  motionPreference(body.current) === "full"
+                ) {
+                  settlePage(body.current, 6);
+                }
+              }}
+            >
+              <T>Preview</T>
+            </Button>
+          </div>
+          <div
+            aria-hidden
+            className="grid h-26 grid-cols-[42%_1fr] overflow-hidden rounded-lg border bg-background text-3xs"
+          >
+            <div className="space-y-1 border-e bg-sidebar p-2 text-sidebar-foreground">
+              {pages.map((page, index) => (
+                <div
+                  key={page}
+                  data-active={index === Number(second)}
+                  className="truncate rounded px-1.5 py-1 data-[active=true]:bg-sidebar-row-active"
+                >
+                  {page}
+                </div>
+              ))}
+            </div>
+            <div className="min-w-0">
+              <div className="truncate border-b px-3 py-2 font-medium">{pages[Number(second)]}</div>
+              <div ref={body} className="space-y-2 p-3">
+                <div
+                  className={
+                    second
+                      ? "h-1.5 w-2/3 rounded bg-foreground/40"
+                      : "h-1.5 w-4/5 rounded bg-foreground/40"
+                  }
+                />
+                <div className="h-1.5 rounded bg-foreground/15" />
+                <div
+                  className={
+                    second
+                      ? "h-1.5 w-4/5 rounded bg-foreground/15"
+                      : "h-1.5 w-1/2 rounded bg-foreground/15"
+                  }
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+    />
+  );
+}
 
 export function AppearanceSettingsPanel() {
   const searchableSetting = useSearchableSetting();
@@ -709,6 +822,7 @@ export function AppearanceSettingsPanel() {
       </SettingsSection>
 
       <SettingsSection id="motion" title={gt`Motion`}>
+        <PageTransitionsRow />
         <SettingsRow
           {...searchableSetting("panel-animations")}
           description={gt`Set how fast panels open and close.`}

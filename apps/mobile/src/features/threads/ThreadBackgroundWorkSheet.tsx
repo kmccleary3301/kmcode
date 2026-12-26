@@ -13,6 +13,10 @@ import {
   type SubagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import {
+  backgroundStatusLabel,
+  outputTail,
+} from "@t3tools/client-runtime/work-log/background-work";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -24,7 +28,7 @@ import {
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as Haptics from "expo-haptics";
 import { T, useGT, useMessages, plural, part } from "gt-react-native";
-import { useState, type ReactNode } from "react";
+import { useState } from "react";
 import { Pressable, ScrollView, View } from "react-native";
 import Animated, { LayoutAnimationConfig } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -234,7 +238,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                   command && (!pending?.description || command === item.label) ? null : item.label;
                 const actionLabel =
                   title ?? gt({ context: "noun, a running shell command" })`Command`;
-                const elapsed = execution?.startedAt ? <AgentElapsed subagent={execution} /> : null;
+                const elapsed = turnItem?.startedAt ? <AgentElapsed subagent={turnItem} /> : null;
                 const showStop = execution?.status === "running";
                 return (
                   <RaisedSurface key={item.taskId} className="gap-3 overflow-hidden p-3.5">
@@ -255,7 +259,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             item.needsUserAction ? "text-primary-text" : "text-foreground-muted",
                           )}
                         >
-                          {item.needsUserAction ? gt`Waiting on you` : gt`Running`}
+                          {backgroundStatusLabel(turnItem, pending, m)}
                         </Text>
                       </View>
                       {elapsed}
@@ -263,11 +267,7 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                     {command || execution ? (
                       <View className="overflow-hidden rounded-xl bg-subtle">
                         {command ? (
-                          <BackgroundCommand
-                            command={command}
-                            theme={themeAppearance}
-                            elapsed={title ? null : elapsed}
-                          />
+                          <BackgroundCommand command={command} theme={themeAppearance} />
                         ) : null}
                         {streams && execution?.status === "running" ? (
                           <ThreadCommandOutput
@@ -277,6 +277,13 @@ export function ThreadBackgroundWorkSheet({ route }: StaticScreenProps<Backgroun
                             themeAppearance={themeAppearance}
                             resizeLabel={title ?? command.slice(0, 100)}
                           />
+                        ) : execution?.output ? (
+                          <Text
+                            selectable
+                            className="px-3 py-2 font-mono text-2xs text-foreground-muted"
+                          >
+                            {outputTail(execution.output)}
+                          </Text>
                         ) : null}
                       </View>
                     ) : null}
@@ -458,15 +465,7 @@ function BackgroundWorkStopButton(props: {
   );
 }
 
-function BackgroundCommand({
-  command,
-  theme,
-  elapsed,
-}: {
-  command: string;
-  theme: "light" | "dark";
-  elapsed: ReactNode;
-}) {
+function BackgroundCommand({ command, theme }: { command: string; theme: "light" | "dark" }) {
   const gt = useGT();
   const [expanded, setExpanded] = useState(false);
   const [clipped, setClipped] = useState(false);
@@ -498,7 +497,6 @@ function BackgroundCommand({
           ) : null}
         </View>
       </Pressable>
-      {elapsed}
     </View>
   );
 }

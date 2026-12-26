@@ -21,6 +21,7 @@ import {
   subagentThreadTarget,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import { pullRequestAuthorPriority } from "@t3tools/client-runtime/thread-pull-requests";
+import { backgroundStatusLabel } from "@t3tools/client-runtime/work-log/background-work";
 import { commandDisplayText } from "@t3tools/client-runtime/work-log/command-label";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
@@ -328,7 +329,14 @@ function WorkRow(props: {
   const command = commandDisplayText(pending?.command ?? execution?.input ?? "");
   const title = command && (!pending?.description || command === item.label) ? null : item.label;
   const showHeader = title !== null || item.needsUserAction;
-  const elapsed = execution ? <Elapsed timing={execution} /> : null;
+  const status = (
+    <>
+      <Text fontSize={12} color={theme.muted}>
+        {backgroundStatusLabel(turnItem, pending, m)}
+      </Text>
+      {turnItem ? <Elapsed timing={turnItem} /> : null}
+    </>
+  );
   const clipped =
     command.length > COMMAND_CHARS || command.split("\n", COMMAND_LINES + 1).length > COMMAND_LINES;
   const mono = monoFont === undefined ? {} : { font: monoFont };
@@ -346,13 +354,9 @@ function WorkRow(props: {
             numberOfLines={2}
             layout={{ flex: 1 }}
           >
-            {item.needsUserAction
-              ? m(
-                  msg`Waiting on you · ${{ kind: title ?? m(msg({ context: "noun, a running shell command" })`Command`) }}`,
-                )
-              : (title ?? "")}
+            {title ?? m(msg({ context: "noun, a running shell command" })`Command`)}
           </Text>
-          {elapsed}
+          {status}
         </View>
       ) : null}
       {command || execution ? (
@@ -393,7 +397,7 @@ function WorkRow(props: {
                   </Text>
                 ) : null}
               </View>
-              {showHeader ? null : elapsed}
+              {showHeader ? null : status}
             </Pressable>
           ) : null}
           {props.streams && execution?.status === "running" ? (

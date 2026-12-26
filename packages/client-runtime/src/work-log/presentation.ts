@@ -430,7 +430,7 @@ export function resolveWorkEntryToolPresentation(
   return outcomeLabel === undefined ? presentation : { ...presentation, displayName: outcomeLabel };
 }
 
-function asRecord(value: unknown): Record<string, unknown> | null {
+export function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
@@ -1188,7 +1188,7 @@ export function toolGroupSummaryKind(
     entries.map((entry): ToolGroupSummaryKind => {
       if (entry.itemType === "dynamic_tool") return "dynamic-tool";
       if (entry.itemType === "subagent") return "agent-tool";
-      if (entry.tone === "thinking") return "agent-tool";
+      if (entry.tone === "thinking") return "reasoning";
       if (entry.tone === "tool") return "tone-tool";
       return "other";
     }),
@@ -1285,17 +1285,50 @@ function stripBoldMarkers(text: string): string {
 const unlinkedText = (markdown: string) =>
   markdown
     .replace(
-      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*\))?)/g,
+      /!?\[([^\]]*)(?:$|\](\((?:\\.|[^\\()]|\((?:\\.|[^\\()])*\))*(?:\)|$))?)/g,
       (match, label: string, destination?: string) => (destination === undefined ? match : label),
     )
-    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "");
+    .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+[.)])(?:[ \t]+|$)(?:\[[ xX]\][ \t]+)?/gm, "");
 
-const plainText = (unlinked: string) =>
-  stripBoldMarkers(unlinked)
-    .replace(/`+|~~/g, "")
-    .replace(/(^|[^\w*])\*(?!\s)([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
-    .replace(/(^|\W)_(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])_(?!\w)/g, "$1$2")
-    .replace(/\s+/g, " ");
+// Keep literal spans out of every pass, including links and single-star emphasis.
+// Closing markers may arrive one character at a time.
+export function thoughtPreviewText(source: string, streaming = false): string {
+  const literals: string[] = [];
+  const protect = (value: string) => "\u0000" + (literals.push(value) - 1) + "\u0000";
+  let text = source
+    .slice(0, 8192)
+    .replace(/\0/g, "")
+    .replace(
+      /(\x60+)([^\x60]*)(?:\1|$)|(\$\$?)([^\n$]+)\3|\\\((.*?)\\\)|\\\[(.*?)\\\]/g,
+      (
+        _match,
+        code: string | undefined,
+        body: string,
+        _dollars,
+        formula: string | undefined,
+        inline: string | undefined,
+        display: string | undefined,
+      ) => protect(code ? body : (formula ?? inline ?? display ?? "")),
+    );
+  if (streaming) {
+    text = text
+      .replace(/!?\[([^\]\n]*)\]?$/u, "$1")
+      .replace(/(?:^|\s)[*_~]{1,3}$|(?:^|\n)[ \t]*(?:#{1,6}|[+-]|\d+[.)])$/u, "")
+      .replace(/(\*{2,3})([^*\n]+)\*$/u, "$1$2")
+      .replace(/(__)([^_\n]+)_$|(~{2})([^~\n]+)~$/u, "$1$2$3$4");
+  }
+  text = stripBoldMarkers(unlinkedText(text))
+    .replace(/\x60+|~~/g, "")
+    .replace(/(^|[^\w*\\/])\*(?![\s*])([^*\n]+)(?<!\s)\*(?![\w*])/g, "$1$2")
+    .replace(/(^|\W)(__?)(?![\s_])((?:[^_\n]|(?<=\w)_(?=\w))+)(?<![\s_])\2(?!\w)/g, "$1$3");
+  if (streaming) {
+    text = text.replace(/(^|\s)(?:\*{1,3}|_{1,2}|~)(?=[\p{L}\p{N}\0])/gu, "$1");
+  }
+  return text
+    .replace(/\0(\d+)\0/g, (_, index: string) => literals[Number(index)]!)
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 const maxThoughtPrefix = 1024;
 
@@ -1346,7 +1379,7 @@ export function liveThoughtLine(detail: string, sliceSource?: (text: string) => 
   const heading = latestThoughtHeading(detail);
   const source = heading ?? detail;
   const markdown = sliceSource ? sliceSource(source) : source;
-  if (heading !== undefined) return plainText(unlinkedText(markdown)).trim();
+  if (heading !== undefined) return thoughtPreviewText(markdown, true);
   // Streaming thoughts grow without bound, so read prefixes ending at a blank line, doubling in
   // length, until one shows the first sentence. Only links and code spans reach across a blank
   // line, so a prefix with none left open reads the same as the whole text up to its end. A prefix
@@ -1364,9 +1397,9 @@ export function liveThoughtLine(detail: string, sliceSource?: (text: string) => 
     if (unlinked.includes("[")) continue;
     // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
     if (unlinked.includes("**") && unlinked.replace(codeSpanPattern, "").includes("`")) continue;
-    const sentence = firstSentence(plainText(unlinked).trimStart());
+    const sentence = firstSentence(thoughtPreviewText(prefix, true));
     if (sentence !== undefined) return sentence;
   }
-  const text = plainText(unlinkedText(markdown)).trim();
+  const text = thoughtPreviewText(markdown, true);
   return firstSentence(text) ?? text;
 }

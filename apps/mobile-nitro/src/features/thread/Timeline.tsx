@@ -1,3 +1,12 @@
+import {
+  readWorkJobs,
+  jobStatusLabel,
+  workElapsedMs,
+  isWaitTool,
+  needsWorkReport,
+  type WorkJobs,
+} from "@t3tools/client-runtime/work-log/background-work";
+import { toServerClock } from "@t3tools/client-runtime/clock";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -22,7 +31,7 @@ import {
 } from "@t3tools/client-runtime/user-message";
 import {
   isJsonToolText,
-  threadReadTarget,
+  stepThreadTarget,
   toolCallLines,
   turnItemDetailRevision,
   turnItemOutputText,
@@ -36,6 +45,7 @@ import {
   type ThreadFeedEntry,
   type WorkRowCopyRequest,
   workEntryRowLabel,
+  workEntryStep,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   getQuestionAnswerHistory,
@@ -216,6 +226,10 @@ const ACTIVITY_SYMBOL: Record<ThreadFeedActivity["icon"], string> = {
   browser: "safari",
   check: "checkmark",
   command: "terminal",
+  clock: "clock",
+  document: "doc.text",
+  image: "photo",
+  plan: "list.number",
   computer: "browser.app",
   code: "chevron.left.forwardslash.chevron.right",
   edit: "square.and.pencil",
@@ -961,6 +975,7 @@ const UserMessage = memo(function UserMessage(props: {
 });
 
 const noStreamingText = Atom.make<string | null>(null);
+const noWork = Atom.make(null);
 
 const AssistantMessage = memo(function AssistantMessage(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "message" }>;
@@ -1357,19 +1372,65 @@ function DetailText(props: {
   );
 }
 
+function JobTime({
+  work,
+  job,
+}: {
+  readonly work: WorkJobs;
+  readonly job?: WorkJobs["jobs"][number];
+}) {
+  const { threadRef } = useActions();
+  const m = useMessages();
+  const theme = useTheme();
+  const tick = useSecondClock(work.live && (!job || job.status === "running"));
+  const ms = workElapsedMs(work, toServerClock(threadRef.environmentId, tick), job);
+  return ms >= 1000 ? (
+    <Text fontSize={12} color={theme.muted}>
+      · {formatDuration(ms, m)}
+    </Text>
+  ) : null;
+}
+
+function JobDetails({ work: snapshot }: { readonly work: WorkJobs }) {
+  const m = useMessages();
+  const theme = useTheme();
+  return (
+    <View layout={{ gap: 6 }}>
+      {snapshot.jobs.map((job) => (
+        <View key={job.id} layout={{ gap: 2 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Text fontSize={13} color={theme.foreground} layout={FLEX_ONE}>
+              {job.label ?? job.id}
+            </Text>
+            <Text fontSize={12} color={job.status === "failed" ? theme.danger : theme.muted}>
+              {jobStatusLabel(job.status, m)}
+            </Text>
+            <JobTime work={snapshot} job={job} />
+          </View>
+          {job.output ? <DetailText text={job.output} /> : null}
+        </View>
+      ))}
+    </View>
+  );
+}
+
 type DetailResult = ReturnType<typeof detailTarget> extends Atom.Atom<infer R> ? R : never;
 
 /** Reads the row's settled detail from the server while it is open. */
-function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
+function FetchedWorkRowDetail(props: {
+  readonly row: ThreadFeedActivity;
+  readonly work: WorkJobs | null;
+}) {
   const { threadRef } = useActions();
   const fetched = useAtomValue(detailTarget(threadRef.environmentId, props.row.projectedItem));
-  return <WorkRowDetail row={props.row} fetched={fetched} />;
+  return <WorkRowDetail row={props.row} work={props.work} fetched={fetched} />;
 }
 
 /** A work row's expanded body: the call, then its full detail or fetched output (apps/mobile's). */
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
+  readonly work: WorkJobs | null;
   readonly liveReasoningText?: string | null;
 }) {
   const { row } = props;
@@ -1438,6 +1499,14 @@ function WorkRowDetail(props: {
   }
   const isRead = toolGroupAction(row.workEntry) === "read";
   const shown = fetchedItem ?? row.projectedItem.item;
+  const jobs = props.work ?? readWorkJobs(shown);
+  if (jobs?.jobs.length && jobs.kind !== "background") {
+    return (
+      <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4 }}>
+        <JobDetails work={jobs} />
+      </View>
+    );
+  }
   const call =
     !isRead && shown.type === "command_execution"
       ? toolCallLines({ command: shown.input })
@@ -1484,6 +1553,7 @@ function WorkRowDetail(props: {
     : [];
   return (
     <View layout={{ paddingLeft: 28, paddingTop: 2, paddingBottom: 4, gap: 6 }}>
+      {jobs ? <JobDetails work={jobs} /> : null}
       {lines.map((line) => (
         <DetailText key={line} text={line} tone="foreground" />
       ))}
@@ -1620,7 +1690,7 @@ const WorkRow = memo(function WorkRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const { copyWorkRow, toggleRow, threadRef } = useActions();
+  const { copyWorkRow, toggleRow, threadRef, workspaceRoot } = useActions();
   const { row, expanded } = props;
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null);
   const copyFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -1642,6 +1712,22 @@ const WorkRow = memo(function WorkRow(props: {
       ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
       : noStreamingText,
   );
+  const report = useAtomValue(
+    needsWorkReport(item) ? detailTarget(threadRef.environmentId, row.projectedItem) : noWork,
+  );
+  const source = report && AsyncResult.isSuccess(report) ? (report.value?.item ?? item) : item;
+  const pending = useAtomValue(
+    row.lifecycleStatus === "inProgress" && (item.type === "command_execution" || isWaitTool(item))
+      ? environmentThreadShells.quietThreadShellAtom(threadRef)
+      : noWork,
+    (shell) => shell?.pendingBackgroundTasks,
+  );
+  const snapshot = readWorkJobs(source, undefined, pending);
+  const lifecycle = useAtomValue(
+    snapshot?.jobs.length ? environmentThreadDetails.threadAtom(threadRef) : noWork,
+    (thread) => thread?.projection.turnItems,
+  );
+  const work = lifecycle ? readWorkJobs(source, lifecycle, pending) : snapshot;
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
@@ -1651,7 +1737,7 @@ const WorkRow = memo(function WorkRow(props: {
       : row.workEntry;
   const tool = resolveWorkEntryToolPresentation(workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
-  const readTarget = threadReadTarget(item, threadRef.environmentId);
+  const readTarget = stepThreadTarget(item, threadRef.environmentId);
   const readTitle =
     readTarget === null
       ? null
@@ -1665,7 +1751,12 @@ const WorkRow = memo(function WorkRow(props: {
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const step = workEntryStep(workEntry, m, { threadTitle: readTitle, work, workspaceRoot });
+  const label =
+    step?.label ??
+    readTitle ??
+    row.groupStandIn?.label ??
+    workEntryRowLabel(workEntry, expanded, m);
   const commandNotice =
     !expanded && item.type === "notification" && item.summary === label
       ? commandNotificationLabel(item)
@@ -1676,9 +1767,15 @@ const WorkRow = memo(function WorkRow(props: {
     item.type !== "system_notice" &&
     !usageLimit &&
     (row.icon === "alert" || row.icon === "warning");
-  const failed = row.status === "failure";
+  const failed = step?.failed ?? row.status === "failure";
   const toolIcon = tool?.icon;
-  const icon = item.type === "reasoning" ? "brain" : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
+  const icon = step?.failed
+    ? "xmark"
+    : item.type === "reasoning"
+      ? "brain"
+      : step?.work
+        ? ACTIVITY_SYMBOL[row.icon]
+        : (toolIcon ?? ACTIVITY_SYMBOL[row.icon]);
   const tone = usageLimit ? theme.warningForeground : destructive ? theme.closed : undefined;
   // A sign-in notice opens its sheet instead; signed in or turned off, it is an ordinary row again.
   const opensMcpSignIn = mcpSignIn !== null && !mcpSignIn.signedIn && !mcpSignIn.turnedOff;
@@ -1801,7 +1898,8 @@ const WorkRow = memo(function WorkRow(props: {
               : m(msg("Sign in"))}
         </Text>
       ) : null}
-      {failed ? (
+      {work ? <JobTime work={work} /> : null}
+      {failed && !step ? (
         <Icon name="xmark" size={11} color={colorWithAlpha(theme.danger, 0x66 / 255)} />
       ) : null}
       <View layout={CHEVRON_SLOT}>
@@ -1821,9 +1919,9 @@ const WorkRow = memo(function WorkRow(props: {
         header
       )}
       {!expanded ? null : row.fetchesDetail ? (
-        <FetchedWorkRowDetail row={row} />
+        <FetchedWorkRowDetail row={row} work={work} />
       ) : (
-        <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
+        <WorkRowDetail row={row} work={work} fetched={null} liveReasoningText={liveReasoningText} />
       )}
     </View>
   );

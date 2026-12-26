@@ -504,6 +504,42 @@ describe("background work kinds from older or newer servers", () => {
     source,
   });
 
+  it("retains native wait snapshots and asynchronous results through the wire codec", () => {
+    const base = storedNotification({ kind: "background_task" });
+    const job = {
+      id: "bg_32",
+      type: "bash",
+      status: "running",
+      durationMs: 77238,
+      widget: { stage: "running tests" },
+    };
+    const details = { op: "wait", jobs: [job] };
+    const jobCompletion = { jobId: "bg_32", type: "bash", status: "completed", durationMs: 169128 };
+    const wire = Schema.toCodecJson(OrchestrationV2TurnItem);
+    const roundTrip = (item: unknown) =>
+      Schema.decodeSync(wire)(Schema.encodeSync(wire)(decodeOrchestrationV2TurnItemJson(item)));
+    expect(
+      roundTrip({ ...base, type: "dynamic_tool", toolName: "wait", input: {}, details }),
+    ).toMatchObject({ details });
+    expect(
+      roundTrip({
+        ...base,
+        type: "system_notice",
+        message: "Background job completed",
+        jobCompletion,
+      }),
+    ).toMatchObject({ jobCompletion });
+    expect(
+      roundTrip({
+        ...base,
+        type: "dynamic_tool",
+        toolName: "read",
+        input: {},
+        details: { displayContent: "file body" },
+      }),
+    ).toHaveProperty("details", {});
+  });
+
   it("decodes notification sources stored before specific kinds existed", () => {
     const sourceOf = (source: unknown) => {
       const item = decodeOrchestrationV2TurnItemJson(storedNotification(source));

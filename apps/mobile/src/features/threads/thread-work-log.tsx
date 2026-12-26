@@ -1,3 +1,14 @@
+import {
+  readWorkJobs,
+  isWaitTool,
+  needsWorkReport,
+  workElapsedMs,
+  jobStatusLabel,
+  type WorkJobs,
+} from "@t3tools/client-runtime/work-log/background-work";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import { useVisibleSecondClock } from "./use-visible-second-clock";
 import { ProviderIcon } from "../../components/ProviderIcon";
 import { Button } from "../../components/ui/Button";
 import { ProposedPlanCard } from "./ProposedPlanCard";
@@ -89,12 +100,12 @@ import {
   type ThreadFeedActivity,
   type ThreadFeedStreamingTextSource,
   type WorkRowCopyRequest,
-  workEntryCommandFolder,
+  workEntryStep,
   workEntryRowLabel,
 } from "@t3tools/client-runtime/work-log/thread-feed";
 import {
   isJsonToolText,
-  threadReadTarget,
+  stepThreadTarget,
   toolArgumentLanguage,
   toolCallLines,
   turnItemOutputImages,
@@ -108,7 +119,6 @@ import {
 import {
   resolveWorkEntryToolPresentation,
   toolGroupAction,
-  workEntryCommandDescription,
   workEntryFileRow,
   type ToolGroupSummaryKind,
   workEntryViewedImageDimensions,
@@ -347,6 +357,14 @@ function workRowSymbolName(icon: ThreadFeedActivity["icon"]): WorkContentIcon {
       return { ios: "safari", android: "public" };
     case "check":
       return { ios: "checkmark", android: "check" };
+    case "clock":
+      return "clock";
+    case "plan":
+      return "list.number";
+    case "document":
+      return "doc.text";
+    case "image":
+      return "photo";
     case "command":
       return { ios: "terminal", android: "terminal" };
     case "computer":
@@ -481,7 +499,7 @@ export function ThreadWorkLog(props: ThreadWorkLogProps) {
       key={row.id}
       row={row}
       file={fileRows.get(row.id)}
-      commandFolder={workEntryCommandFolder(row.workEntry, props.workspaceRoot)}
+      workspaceRoot={props.workspaceRoot}
       railAbove={!terminal && row.id !== props.activities[0]?.id}
       railBelow={!terminal && row.id !== props.activities.at(-1)?.id}
       anchorKey={props.anchorKey}
@@ -983,7 +1001,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     readonly file:
       | { readonly verb: string; readonly path: string; readonly folder: string }
       | undefined;
-    readonly commandFolder: string | undefined;
     readonly copied: boolean;
     readonly expanded: boolean;
     readonly onCopyRow: (request: Omit<WorkRowCopyRequest, "fetchTurnItem">) => void;
@@ -996,7 +1013,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const messages = useMessages();
   const serverIcon = useMcpServerIcon(row.workEntry.toolSource?.key);
   const openLinkedThread = useOpenLinkedThread();
-  const readTarget = threadReadTarget(row.projectedItem.item, props.environmentId);
+  const readTarget = stepThreadTarget(row.projectedItem.item, props.environmentId);
   const readRef = readTarget?.ref ?? null;
   const remoteRead = readRef !== null && readRef.environmentId !== props.environmentId;
   const targetConnectionPhase = useAtomValue(
@@ -1079,10 +1096,28 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.type === "file_change" &&
     !hasThreadFileChangeContent(row.projectedItem.item);
   const fetchedDetail = useTurnItemDetail(
-    expanded && (row.fetchesDetail || fetchesChange) && !streamsOutput
+    (expanded && (row.fetchesDetail || fetchesChange) && !streamsOutput) || needsWorkReport(item)
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
+  const fetchedItem = fetchedDetail.data?.item ?? null;
+  const shownItem = fetchedItem ?? row.projectedItem.item;
+  const pending = useAtomValue(
+    row.lifecycleStatus === "inProgress" && (item.type === "command_execution" || isWaitTool(item))
+      ? environmentThreadShells.quietThreadShellAtom(
+          scopeThreadRef(props.environmentId, item.threadId),
+        )
+      : NO_TARGET,
+    (shell) => shell?.pendingBackgroundTasks,
+  );
+  const snapshot = readWorkJobs(shownItem, undefined, pending);
+  const lifecycle = useAtomValue(
+    snapshot?.jobs.length && props.detailRef
+      ? environmentThreadDetails.threadAtom(props.detailRef)
+      : NO_TARGET,
+    (thread) => thread?.projection.turnItems,
+  );
+  const work = lifecycle ? readWorkJobs(shownItem, lifecycle, pending) : snapshot;
   const previousLabel = useContext(PreviousThinkingLabel);
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const liveReasoningText = useAtomValue(
@@ -1203,7 +1238,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const opensMcpSignIn = mcpSignInTarget !== null && !mcpSignedIn && !mcpTurnedOff;
   // A sign-in notice opens its sheet instead; a nested button would be out of VoiceOver's reach.
   const canExpand = row.canExpand && notifiedSubagentThreadId === undefined && !opensMcpSignIn;
-  const fetchedItem = fetchedDetail.data?.item ?? null;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const reasoningText = reasoning
     ? fetchedReasoning !== null
@@ -1223,7 +1257,6 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           ? gt`Output is no longer available.`
           : gt`Loading output…`;
   const isRead = toolGroupAction(row.workEntry) === "read";
-  const shownItem = fetchedItem ?? row.projectedItem.item;
   const call =
     expanded && !isRead && shownItem.type === "command_execution"
       ? toolCallLines({ command: shownItem.input })
@@ -1242,6 +1275,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const fullDetail =
     expanded &&
     !reasoning &&
+    !work &&
     !call &&
     shownItem.type !== "file_change" &&
     !row.workEntry.questionAnswer &&
@@ -1267,13 +1301,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 : fullDetail || outputImages.length > 0 || viewedImagePath
                   ? null
                   : gt`No output.`))
-            : fetchedDetail.error
-              ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
-              : row.fetchesDetail
-                ? fetchedDetail.data
-                  ? gt`Output is no longer available.`
-                  : gt`Loading output…`
-                : null;
+            : !row.fetchesDetail &&
+                (shownItem.type === "dynamic_tool" || shownItem.type === "command_execution")
+              ? (turnItemOutputText(shownItem)?.trimEnd() ?? null)
+              : fetchedDetail.error
+                ? gt`Couldn't load output: ${{ error: fetchedDetail.error }}`
+                : row.fetchesDetail
+                  ? fetchedDetail.data
+                    ? gt`Output is no longer available.`
+                    : gt`Loading output…`
+                  : null;
   const exitLine =
     failedExitCode === null ? null : (
       <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
@@ -1285,12 +1322,20 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     !terminal &&
     fileChange === null &&
     reasoning === null &&
-    Boolean(call || fullDetail || fetchedOutput || streamsOutput);
+    Boolean(work || call || fullDetail || fetchedOutput || streamsOutput);
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);
   const answer = workEntry.questionAnswer;
+  const step = workEntryStep(
+    fetchedItem && workEntry.itemType === "dynamic_tool"
+      ? { ...workEntry, structuredPayload: fetchedItem }
+      : workEntry,
+    messages,
+    { workspaceRoot: props.workspaceRoot, threadTitle: readTitle, work },
+  );
   const file = props.file;
   const previewText =
     agentLabel ??
+    step?.label ??
     readTitle ??
     row.groupStandIn?.label ??
     workEntryRowLabel(workEntry, false, messages);
@@ -1301,19 +1346,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
   const displayText =
     terminal && workEntry.command
       ? `$ ${workEntry.command.trim()}`
-      : expanded
-        ? (readTitle ??
-          row.groupStandIn?.label ??
-          // The open row shows the whole command below, so its title does not repeat the start of it.
-          (call?.command && !workEntryCommandDescription(workEntry, messages)
-            ? gt({ context: "title of an open shell command" })`Command`
-            : workEntryRowLabel(workEntry, true, messages)))
+      : expanded && !step
+        ? (readTitle ?? row.groupStandIn?.label ?? workEntryRowLabel(workEntry, true, messages))
         : previewText;
   const expandedRetry = expanded && notice.type === "error" && notice.retry !== undefined;
-  const accessiblePreview = [
-    previewText,
-    expandedRetry ? displayText : (answerPreview ?? props.commandFolder),
-  ]
+  const accessiblePreview = [previewText, expandedRetry ? displayText : answerPreview]
     .filter(Boolean)
     .join(": ");
   const commandNotice =
@@ -1327,9 +1364,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
     row.projectedItem.item.status !== "completed";
   const iconIsDestructive =
     !isSystemNotice && !isUsageLimit && (row.icon === "alert" || row.icon === "warning");
-  const failed = row.status === "failure";
+  const failed = step?.failed ?? row.status === "failure";
   const toolIcon = row.workEntry.toolIcon ?? row.workEntry.toolSource?.icon ?? serverIcon;
-  const icon = reasoning ? "brain" : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
+  const icon =
+    failed && step
+      ? "xmark"
+      : reasoning
+        ? "brain"
+        : work
+          ? workRowSymbolName(row.icon)
+          : (toolPresentation?.icon ?? workRowSymbolName(row.icon));
 
   return (
     <LayoutAnimationConfig skipEntering>
@@ -1371,7 +1415,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 : undefined
           }
           accessibilityLabel={
-            failed
+            failed && !step
               ? gt`${{ preview: accessiblePreview }}, tool call failed`
               : mcpSignInTarget !== null && mcpSignedIn
                 ? gt`${{ preview: accessiblePreview }}, signed in`
@@ -1425,7 +1469,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
         >
           {terminal ? null : (
             <WorkLogIconSlot>
-              {toolIcon ? (
+              {toolIcon && !step?.failed ? (
                 <ToolActivityIconView
                   environmentId={props.environmentId}
                   icon={toolIcon}
@@ -1443,7 +1487,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       : iconIsDestructive
                         ? "accent-danger-foreground"
                         : failed
-                          ? "accent-danger-foreground/40"
+                          ? "accent-danger-foreground"
                           : undefined
                   }
                 />
@@ -1459,29 +1503,31 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 {commandNotice.suffix}
               </Text>
             </View>
-          ) : file && !terminal ? (
-            <MotionSwap value={file.verb} style={{ flex: 1, minWidth: 0 }}>
+          ) : step && !terminal ? (
+            <MotionSwap value={step.verb} style={{ flex: 1, minWidth: 0 }}>
               {(verb) => (
                 <View className="min-w-0 flex-row items-baseline gap-1.5">
                   <Text
                     numberOfLines={1}
                     className={cn(
-                      "shrink-0 text-sm",
-                      failed ? "text-danger-foreground" : "text-foreground-muted",
+                      "font-t3-medium text-sm text-foreground-secondary",
+                      step.object ? "max-w-[65%]" : "shrink",
                     )}
                   >
                     {verb}
                   </Text>
-                  <Text
-                    numberOfLines={1}
-                    ellipsizeMode="middle"
-                    className="shrink text-sm text-foreground-secondary"
-                  >
-                    {fileBaseName(file.path)}
-                  </Text>
-                  {file.folder ? (
+                  {step.object ? (
+                    <Text
+                      numberOfLines={1}
+                      ellipsizeMode={step.path ? "middle" : "tail"}
+                      className="min-w-0 shrink text-sm text-foreground-muted"
+                    >
+                      {step.path ? fileBaseName(step.path) : step.object}
+                    </Text>
+                  ) : null}
+                  {file?.folder || step.folder ? (
                     <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
-                      {file.folder}
+                      · {file?.folder || step.folder}
                     </Text>
                   ) : null}
                 </View>
@@ -1533,17 +1579,18 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       {label}
                     </WorkLogLabel>
                   </View>
-                  {props.commandFolder && !expanded ? (
-                    <Text numberOfLines={1} className="shrink-[100] text-xs text-foreground-muted">
-                      {props.commandFolder}
-                    </Text>
-                  ) : null}
                 </View>
               )}
             </MotionSwap>
           )}
 
           <View className="shrink-0 flex-row items-center gap-1">
+            {step?.outcome ? (
+              <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                · {step.outcome}
+              </Text>
+            ) : null}
+            {work ? <WorkElapsed work={work} environmentId={props.environmentId} /> : null}
             {fileChange ? <DiffCounts {...threadFileChangeCounts(fileChange)} /> : null}
             {props.copied ? (
               <Text className="pr-1 font-t3-medium text-3xs text-success">
@@ -1563,7 +1610,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 {mcpSignedIn ? <T>Signed in</T> : mcpTurnedOff ? <T>Turned off</T> : <T>Sign in</T>}
               </Text>
             ) : null}
-            {failed && toolIcon !== undefined ? (
+            {failed && !step && toolIcon !== undefined ? (
               <View
                 className="h-4 w-4 items-center justify-center"
                 accessibilityElementsHidden
@@ -1599,6 +1646,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
 
         {expanded &&
         (reasoning ||
+          work ||
           fullDetail ||
           call ||
           fileChange ||
@@ -1669,7 +1717,19 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                   className="max-h-60"
                   contentContainerStyle={{ paddingRight: 8 }}
                 >
-                  {reasoningText !== null ? (
+                  {work ? (
+                    <JobList
+                      work={work}
+                      environmentId={props.environmentId}
+                      iconColor={props.iconSubtleColor}
+                    />
+                  ) : null}
+                  {step?.intent ? (
+                    <Text className="mb-1 text-xs text-foreground-muted">{step.intent}</Text>
+                  ) : null}
+                  {work?.kind === "completion" ||
+                  (work?.kind === "wait" && work.jobs.length > 0) ? null : reasoningText !==
+                    null ? (
                     <>
                       {reasoningText
                         ? props.renderReasoning(reasoningText, {
@@ -1765,7 +1825,8 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                       )}
                     </Text>
                   ) : null}
-                  {fetchedOutput ? (
+                  {fetchedOutput &&
+                  !(work?.kind === "wait" && work.jobs.length > 0 && !fetchedDetail.error) ? (
                     <Text
                       selectable
                       className={cn(
@@ -2139,4 +2200,93 @@ function toolGroupSummarySymbolName(kind: ToolGroupSummaryKind): AppSymbolName {
     case "mixed":
       return { ios: "hammer", android: "construction" };
   }
+}
+
+function WorkElapsed({
+  work,
+  environmentId,
+  job,
+}: {
+  readonly work: WorkJobs;
+  readonly environmentId: EnvironmentId;
+  readonly job?: WorkJobs["jobs"][number];
+}) {
+  const m = useMessages();
+  const live = work.live && (!job || job.status === "running");
+  const now = toServerClock(environmentId, useVisibleSecondClock(live));
+  const elapsed = workElapsedMs(work, now, job);
+  return elapsed >= 1000 ? (
+    <Text className="shrink-0 text-xs tabular-nums text-foreground-muted">
+      · {formatDuration(elapsed, m)}
+    </Text>
+  ) : null;
+}
+
+function JobList({
+  work,
+  environmentId,
+  iconColor,
+}: {
+  readonly work: WorkJobs;
+  readonly environmentId: EnvironmentId;
+  readonly iconColor: ColorValue;
+}) {
+  const m = useMessages();
+  if (!work.jobs.length) return null;
+  return (
+    <View className="gap-2 py-1">
+      {work.jobs.map((job) => (
+        <View key={job.id} className="gap-0.5">
+          <View className="flex-row items-center gap-1.5">
+            <WorkLogIcon
+              icon={
+                job.status === "running"
+                  ? "clock"
+                  : job.status === "completed"
+                    ? "checkmark"
+                    : job.status === "failed"
+                      ? "xmark"
+                      : job.status === "stopped"
+                        ? "stop.fill"
+                        : "circle.dashed"
+              }
+              color={iconColor}
+              colorClassName={job.status === "failed" ? "accent-danger-foreground" : undefined}
+            />
+            <Text selectable numberOfLines={2} className="min-w-0 flex-1 text-xs text-foreground">
+              {job.label ?? job.id}
+            </Text>
+            <Text
+              className={cn(
+                "text-xs",
+                job.status === "failed" ? "text-danger-foreground" : "text-foreground-muted",
+              )}
+            >
+              {jobStatusLabel(job.status, m)}
+              {job.progress !== null && job.status === "running" ? ` · ${job.progress}%` : ""}
+            </Text>
+            <WorkElapsed environmentId={environmentId} work={work} job={job} />
+          </View>
+          {job.type || (job.label && job.label !== job.id) ? (
+            <Text selectable className="ml-5 font-mono text-2xs text-foreground-muted">
+              {[
+                job.type,
+                job.label && job.label !== job.id && job.type !== "thread" ? job.id : null,
+              ]
+                .filter(Boolean)
+                .join(" · ")}
+            </Text>
+          ) : null}
+          {job.output ? (
+            <Text
+              selectable
+              className="ml-5 font-mono text-2xs leading-normal text-foreground-muted"
+            >
+              {job.output}
+            </Text>
+          ) : null}
+        </View>
+      ))}
+    </View>
+  );
 }

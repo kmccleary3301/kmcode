@@ -26,6 +26,31 @@ import * as DateTime from "effect/DateTime";
 
 const MAX_TEXT_BLOCK_DEPTH = 4;
 
+/** Thread-targeted steps can share the read row's title and navigation. */
+export function stepThreadTarget(item: OrchestrationV2TurnItem, environmentId: EnvironmentId) {
+  if (item.type !== "dynamic_tool") return null;
+  switch (resolveT3McpToolId(item.toolName)) {
+    case "t3_thread_wait":
+    case "t3_thread_send":
+    case "t3_thread_interrupt": {
+      const input = isRecord(item.input) ? item.input : undefined;
+      const args = isRecord(input?.args) ? input.args : input;
+      const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
+      if (!id) return null;
+      const remote = typeof args?.environmentId === "string" ? args.environmentId.trim() : "";
+      return {
+        ref: {
+          environmentId: remote ? EnvironmentId.make(remote) : environmentId,
+          threadId: ThreadId.make(id),
+        },
+        title: null,
+      };
+    }
+    default:
+      return threadReadTarget(item, environmentId);
+  }
+}
+
 export function threadReadTarget(
   item: OrchestrationV2TurnItem | undefined,
   sourceEnvironmentId: EnvironmentId,

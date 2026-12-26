@@ -20,6 +20,12 @@ import type {
 import { ProviderInstanceId, ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { v2Projection } from "../state/orchestrationV2TestFixtures.ts";
 import { mergeOlderHistoryIntoProjection } from "../state/threadHistoryMerge.ts";
+import {
+  backgroundStatusLabel,
+  readWorkJobs,
+  needsWorkReport,
+  workElapsedMs,
+} from "./backgroundWork.ts";
 import { summarizeToolGroup } from "./presentation.ts";
 import { threadMessageJumpStep } from "../threadMessageJump.ts";
 import { getQuestionAnswerHistory } from "./userInput.ts";
@@ -32,6 +38,8 @@ import {
   formatItemCopyText,
   resolveWorkRowCopyText,
   workEntryRowLabel,
+  workEntryStep,
+  formatLiveThoughtPreview,
   threadFeedCompactionLabels,
   createThreadFeedCache,
   feedReplyIsInProgress,
@@ -1195,7 +1203,7 @@ describe("buildThreadFeed", () => {
     const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
       entry.type === "activity-group" ? entry.activities : [],
     )[0]!;
-    expect(workEntryRowLabel(activity.workEntry)).toBe("src/a.ts +2 more");
+    expect(workEntryRowLabel(activity.workEntry)).toBe("Edited src/a.ts +2");
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
   });
 
@@ -4396,4 +4404,352 @@ it("holds back a run-less reply's footer only while run-less work is active", ()
     false,
   );
   expect(feedReplyIsInProgress(imported, { ...idle, runlessWorkActive: true })).toBe(true);
+});
+
+describe("compact transcript steps", () => {
+  const at = "2026-12-26T19:43:02.501Z";
+  const tool = (toolName: string, input: unknown) => ({
+    ...base("call", at, 1),
+    type: "dynamic_tool" as const,
+    toolName,
+    title: toolName,
+    input,
+  });
+  const activity = (item: OrchestrationV2TurnItem) =>
+    buildThreadFeed([projected(item, 0)]).flatMap((row) =>
+      row.type === "activity-group" ? row.activities : [],
+    )[0]!;
+  const label = (item: OrchestrationV2TurnItem) => workEntryRowLabel(activity(item).workEntry);
+
+  it.each([
+    ["**Checking retry schedule**", "Checking retry schedule"],
+    ["- [x] **Review** and *test*", "Review and test"],
+    ["Review \\(x*y*z\\) in *.ts and *.js", "Review x*y*z in *.ts and *.js"],
+    ["## *Review* [docs](https://docs.test/a)", "Review docs"],
+    ["- `**literal**` and _italics_", "**literal** and italics"],
+    ["1. Check __inputs__ and `file_name`", "Check inputs and file_name"],
+    ["Check $a*b*c$ and `*glob*` in src/**/*.ts", "Check a*b*c and *glob* in src/**/*.ts"],
+    [
+      "Compare **/*.ts, **/foo/**, dist/** and 2**3",
+      "Compare **/*.ts, **/foo/**, dist/** and 2**3",
+    ],
+  ])("cleans %s in rows, group headers and live labels without changing copy", (text, expected) => {
+    const thought = {
+      ...base("thought", at, 1),
+      type: "reasoning" as const,
+      text,
+      streaming: false,
+    };
+    const row = activity(thought);
+    expect(workEntryRowLabel(row.workEntry)).toBe(expected);
+    expect(formatLiveThoughtPreview(text)).toBe(expected);
+    expect(row.getCopyText()).toContain(text);
+    const rows = deriveThreadFeedPresentation(
+      buildThreadFeed([
+        projected(userMessage(at), 0),
+        projected(thought, 1),
+        projected(assistantMessage(at), 2),
+      ]),
+      { runId, status: "completed", startedAt: at, completedAt: at },
+      new Set([runId]),
+      new Set(),
+      at,
+    );
+    expect(rows.find((entry) => entry.type === "work-toggle")?.summary).toBe(expected);
+  });
+
+  it("never flashes an incomplete marker", () => {
+    for (const marker of ["**", "*", "_", "__", "`", "~~"]) {
+      const source = marker + "Checking retry schedule" + marker;
+      for (let index = 1; index <= source.length; index++) {
+        const partial = source.slice(0, index);
+        const expected = "Checking retry schedule"
+          .slice(0, Math.max(0, index - marker.length))
+          .trim();
+        expect(formatLiveThoughtPreview(partial), partial).toBe(expected);
+        expect(
+          label({
+            ...base("thought", at, 1),
+            type: "reasoning",
+            text: partial,
+            streaming: true,
+            status: "running",
+          }),
+          partial,
+        ).toBe(expected || "Thinking");
+      }
+    }
+    expect(formatLiveThoughtPreview("**Checking _retry_ schedule*")).toBe(
+      "Checking retry schedule",
+    );
+    for (const partial of ["[Read", "[Read]", "[Read](", "[Read](url"])
+      expect(formatLiveThoughtPreview(partial)).toBe("Read");
+  });
+
+  it("separates commands, folders, and outcomes", () => {
+    const input = "cd /repo/apps/mobile && sendto inf";
+    const row = activity({ ...command(), input, exitCode: 127, status: "failed" });
+    expect(workEntryRowLabel(row.workEntry)).toBe(
+      "Ran sendto inf · apps/mobile · Failed (exit 127)",
+    );
+    expect(
+      workEntryStep(row.workEntry, undefined, { workspaceRoot: "/repo/apps/mobile" })?.folder,
+    ).toBeUndefined();
+    expect(label({ ...command(), input: "holdap2", status: "cancelled" })).toBe(
+      "Ran holdap2 · Stopped",
+    );
+    expect(label({ ...command(), status: "running" })).toBe("Running vp check");
+    expect(label({ ...command(), status: "pending" })).toBe("Queued vp check");
+  });
+
+  it("uses the action, target and tense of the tool", () => {
+    expect(label(tool("read", { path: "src/a.ts" }))).toBe("Read src/a.ts");
+    expect(label(tool("edit", { path: "src/a.ts" }))).toBe("Edited src/a.ts");
+    expect(label(tool("todo", { op: "append", items: ["Relay priority", "Deploy"] }))).toBe(
+      "Added to plan Relay priority +1",
+    );
+    expect(label(tool("todo", { op: "done", task: ["Relay priority", "Deploy"] }))).toBe(
+      "Checked off Relay priority +1",
+    );
+    expect(label(tool("view_image", { path: "image.png" }))).toBe("Viewed image.png");
+    expect(label(tool("eval", { language: "py", title: "Count jobs" }))).toBe(
+      "Ran Python · Count jobs",
+    );
+    expect(label(tool("web_search", { query: "retry schedule" }))).toBe(
+      "Searched the web for retry schedule",
+    );
+    expect(
+      label({
+        ...tool("grep", { pattern: "retry", path: "src" }),
+        status: "failed",
+        output: "No matches found",
+      }),
+    ).toBe("Searched retry in src · No matches");
+    expect(
+      label({ ...tool("mcp__t3-code__t3_thread_read", { threadId: "target" }), status: "failed" }),
+    ).toBe("Failed to read a T3 thread");
+    expect(label(tool("mcp__t3-code__t3_thread_read", { threadId: "target" }))).toBe(
+      "Read a T3 thread",
+    );
+    expect(label(tool("t3-code.t3_thread_send", { threadId: "target", message: "Go" }))).toBe(
+      "Sent to a T3 thread Go",
+    );
+    expect(
+      workEntryStep(
+        activity(tool("t3-code.t3_thread_read", { threadId: "target" })).workEntry,
+        undefined,
+        { threadTitle: "Monitor" },
+      )?.label,
+    ).toBe("Read thread Monitor");
+  });
+
+  it("reconciles live hub jobs with progress, terminal notices and frozen snapshots", () => {
+    const first = {
+      id: "CoreOwner",
+      type: "task",
+      status: "running",
+      label: "CoreOwner",
+      durationMs: 6519,
+    };
+    const second = {
+      id: "bg_32",
+      type: "bash",
+      status: "completed",
+      label: "pytest",
+      durationMs: 169128,
+      resultText: "151 files\npassed",
+    };
+    const hub = {
+      ...tool("hub", { op: "wait" }),
+      status: "running" as const,
+      completedAt: null,
+      details: { op: "wait", jobs: [first, second] },
+    };
+    expect(label(hub)).toBe("Waiting for 1 of 2 jobs");
+    expect(activity(hub).icon).toBe("clock");
+    expect(readWorkJobs(hub)).toMatchObject({
+      live: true,
+      jobs: [{ durationMs: 6519 }, { output: "151 files\npassed" }],
+    });
+    const notice = {
+      ...base("done", at, 2),
+      type: "system_notice" as const,
+      message: "Background job completed [task] CoreOwner",
+      jobCompletion: {
+        jobId: first.id,
+        type: "task",
+        status: "completed",
+        durationMs: 9123,
+        label: first.id,
+      },
+    };
+    expect(readWorkJobs(hub, [notice])).toMatchObject({
+      live: false,
+      jobs: [{ status: "completed", durationMs: 9123 }, { status: "completed" }],
+    });
+    expect(label(notice)).toBe("Background job CoreOwner · Completed");
+    expect(readWorkJobs({ ...hub, status: "completed" })?.live).toBe(false);
+    expect(label({ ...tool("wait", {}), status: "cancelled" })).toBe(
+      "Waited for background jobs · Stopped",
+    );
+    expect(label({ ...tool("wait", {}), output: "Wait interrupted by message." })).toBe(
+      "Waited for background jobs · Stopped",
+    );
+  });
+
+  it("tracks the right child, freezes completed waits and preserves the last reply", () => {
+    const child = {
+      ...base("child-call", at, 0),
+      type: "subagent" as const,
+      status: "running" as const,
+      subagentId: NodeId.make("node"),
+      nativeAgentId: "CoreOwner",
+      completionPercent: 45,
+      title: "Audit",
+      origin: "provider_native" as const,
+      driver: ProviderDriverKind.make("omp"),
+      providerInstanceId: ProviderInstanceId.make("omp"),
+      childThreadId: ThreadId.make("child"),
+      startedAt: DateTime.makeUnsafe("2026-12-26T19:42:52.501Z"),
+      completedAt: null,
+      prompt: "Review",
+      progress: "checking",
+      result: null,
+    };
+    const item = {
+      ...tool("t3-code.t3_thread_wait", { threadId: "child" }),
+      status: "running" as const,
+      completedAt: null,
+    };
+    const state = readWorkJobs(item, [child])!;
+    expect(state).toMatchObject({
+      live: true,
+      jobs: [{ id: "child", label: "Audit", progress: 45, durationMs: 10000, output: "checking" }],
+    });
+    expect(workElapsedMs(state, state.snapshotAtMs + 2500, state.jobs[0])).toBe(12500);
+    const done = {
+      ...child,
+      status: "completed" as const,
+      completedAt: DateTime.makeUnsafe(at),
+      result: "finished",
+    };
+    const frozen = readWorkJobs(item, [done])!;
+    expect(frozen.live).toBe(false);
+    expect(workElapsedMs(frozen, frozen.snapshotAtMs + 2500, frozen.jobs[0])).toBe(10000);
+    expect(frozen.jobs[0]?.output).toBe("finished");
+    const wait = {
+      ...tool("wait", {}),
+      details: { op: "wait", jobs: [{ id: "CoreOwner", type: "task", status: "running" }] },
+    };
+    expect(
+      readWorkJobs(wait, [{ ...child, updatedAt: child.startedAt }, wait])?.jobs[0],
+    ).toMatchObject({ progress: 45, output: "checking" });
+    expect(readWorkJobs(wait, [done])?.jobs[0]?.status).toBe("completed");
+    expect(readWorkJobs(wait, [{ ...done, threadId: sourceThreadId }])?.jobs[0]?.status).toBe(
+      "running",
+    );
+    const reply = {
+      ...tool("wait", {}),
+      details: { op: "wait", waited: [{ from: "CoreOwner", to: "Main", body: "job ready" }] },
+    };
+    expect(readWorkJobs(reply)?.jobs[0]).toMatchObject({
+      id: "CoreOwner",
+      output: "job ready",
+      status: "completed",
+    });
+    expect(needsWorkReport({ ...tool("wait", {}), outputOmitted: true })).toBe(true);
+    expect(needsWorkReport({ ...wait, outputOmitted: true })).toBe(false);
+    expect(needsWorkReport({ ...tool("read", {}), outputOmitted: true })).toBe(false);
+  });
+
+  it("matches ongoing work by command id and only uses explicitly awaited jobs for an unnamed wait", () => {
+    const ongoing = { ...command(at), status: "running" as const, completedAt: null };
+    const task = {
+      kind: "command" as const,
+      taskId: "build-3",
+      itemId: ongoing.id,
+      command: "vp check",
+      awaited: true as const,
+    };
+    const other = {
+      ...task,
+      taskId: "unrelated",
+      itemId: TurnItemId.make("other"),
+      awaited: undefined,
+    };
+    expect(readWorkJobs(ongoing, [], [other])).toBeNull();
+    expect(readWorkJobs(ongoing, [], [other, task])).toMatchObject({
+      live: true,
+      kind: "background",
+      jobs: [{ id: "build-3", label: "vp check" }],
+    });
+    expect(
+      readWorkJobs({ ...tool("wait", {}), status: "running" }, [], [task, other])?.jobs.map(
+        (job) => job.id,
+      ),
+    ).toEqual(["build-3"]);
+    expect(readWorkJobs({ ...ongoing, status: "completed" }, [], [task])).toBeNull();
+  });
+
+  it("reads legacy output-only snapshots, thread waits and detached commands", () => {
+    const wait = {
+      ...tool("wait", {}),
+      output:
+        '## Still Running (1)\n\n- `holdrun-local` [bash] — holdrun — up 19m30s; no deadline\n<tail src="proc://holdrun-local/streams/0" offset=1>\nwaiting\n</tail>',
+    };
+    expect(activity(wait).canExpand).toBe(true);
+    expect(label(wait)).toBe("Waited for holdrun · Still running");
+    expect(readWorkJobs(wait)).toMatchObject({
+      live: false,
+      jobs: [{ durationMs: 1170000, output: "waiting" }],
+    });
+    const finished = {
+      ...tool("wait", {}),
+      output:
+        "## Completed (1)\n\n### holdrun-local [bash] — failed\nLabel: holdrun\nError: exit 1",
+    };
+    expect(label(finished)).toBe("Waited for holdrun · Failed");
+    const launched = {
+      ...command(at),
+      input: "holdrun",
+      output:
+        "[backgrounded as holdrun-local, no deadline; result arrives as follow-up; never poll]",
+    };
+    expect(label(launched)).toBe("Ran holdrun · Background");
+    const omitted = { ...command(at), outputOmitted: true, exitCode: undefined, output: undefined };
+    expect(needsWorkReport({ ...omitted, input: "holdrun &" })).toBe(true);
+    expect(needsWorkReport({ ...omitted, input: "cd /repo && build" })).toBe(false);
+    expect(label({ ...command(), completionWake: "always" })).toBe("Ran vp check");
+    expect(
+      label({
+        ...command(),
+        output: "Backgrounded as job bg_17 (killed once it has run 900s in total)",
+      }),
+    ).toBe("Ran vp check · Background");
+    expect(
+      readWorkJobs({
+        ...command(),
+        output:
+          "Background jobs from this command:\n- `proc://srvlook-3` — ( srvLook && kmbuild ); deadline in 18m19s",
+      })?.jobs[0],
+    ).toMatchObject({ id: "srvlook-3", label: "( srvLook && kmbuild )" });
+    expect(readWorkJobs(launched, [finished])?.jobs[0]).toMatchObject({
+      status: "failed",
+      output: "exit 1",
+    });
+    expect(label({ ...launched, status: "cancelled" })).toBe("Ran holdrun · Stopped");
+    const thread = {
+      ...tool("mcp__t3-code__t3_thread_wait", { threadId: "child" }),
+      output: '{"threadId":"child","status":"running","timedOut":true}',
+    };
+    expect(label(thread)).toBe("Waited for child · Timed out");
+    expect(readWorkJobs(thread)?.live).toBe(false);
+    expect(
+      backgroundStatusLabel(undefined, { taskId: "task1", kind: "command", awaited: true }),
+    ).toBe("Waiting");
+    expect(backgroundStatusLabel({ ...command(), status: "failed" }, undefined)).toBe("Failed");
+    expect(backgroundStatusLabel({ ...command(), status: "interrupted" }, undefined)).toBe(
+      "Stopped",
+    );
+  });
 });

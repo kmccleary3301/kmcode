@@ -26,6 +26,9 @@ import {
   turnItemHasDetail,
   turnItemNeedsDetailFetch,
 } from "./itemDetail.ts";
+import { isWaitTool, readWorkJobs } from "./backgroundWork.ts";
+import { workEntryStep } from "./toolStep.ts";
+export { workEntryStep } from "./toolStep.ts";
 import { commandHeadline, commandProgramName } from "./commandLabel.ts";
 import {
   commandlessCommandLabel,
@@ -34,6 +37,7 @@ import {
   isCommandCompletion,
   providerErrorPresentation,
   liveThoughtLine,
+  thoughtPreviewText,
   toolItemForDisplay,
   workEntryDisplayIndicatesToolFailure,
   workEntryIsFoldableTrailingActivity,
@@ -134,6 +138,10 @@ export interface ThreadFeedActivity {
     | "code"
     | "check"
     | "command"
+    | "clock"
+    | "plan"
+    | "document"
+    | "image"
     | "edit"
     | "eye"
     | "globe"
@@ -378,19 +386,6 @@ export function formatLiveThoughtPreview(markdown: string): string {
   return compactWorkEntryText(liveThoughtLine(markdown));
 }
 
-/** The end of the folder a command changed to first, when that is not the workspace itself. */
-export function workEntryCommandFolder(
-  entry: WorkLogPresentationEntry,
-  workspaceRoot: string | null | undefined,
-): string | undefined {
-  if (!entry.command?.trim() || workEntryCommandDescription(entry, mSource)) return undefined;
-  const path = commandHeadline(entry.command).folder?.replace(/[\\/]+$/u, "");
-  const root = workspaceRoot?.replace(/[\\/]+$/u, "");
-  if (!path || path === "." || path === root) return undefined;
-  const inside = root && /^[\\/]/u.test(path.slice(root.length)) && path.startsWith(root);
-  return (inside ? path.slice(root.length + 1) : path).split(/[\\/]/u).slice(-2).join("/");
-}
-
 export function workEntryRowLabel(
   entry: WorkLogPresentationEntry,
   expanded = false,
@@ -405,10 +400,13 @@ export function workEntryRowLabel(
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
   }
-  if (expanded && entry.itemType === "reasoning")
-    return entry.toolLifecycleStatus === "inProgress"
-      ? resolve(msg("Thinking"))
-      : resolve(msg("Thought"));
+  if (entry.itemType === "reasoning") {
+    const active = entry.toolLifecycleStatus === "inProgress";
+    const preview = expanded ? "" : thoughtPreviewText(entry.detail ?? "", active);
+    return compactWorkEntryText(preview) || resolve(active ? msg("Thinking") : msg("Thought"));
+  }
+  const step = workEntryStep(entry, resolve);
+  if (step) return step.label;
   const presentation = resolveWorkEntryToolPresentation(entry, undefined, resolve);
   if (presentation) return presentation.displayName;
   const description = workEntryCommandDescription(entry, resolve);
@@ -682,6 +680,8 @@ function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntr
 }
 
 function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
+  if (isWaitTool(item)) return "clock";
+  if (item.type === "todo_list") return "plan";
   if (item.type === "notification") {
     const source = item.source;
     switch (source.kind) {
@@ -705,8 +705,35 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
       itemType: "dynamic_tool_call",
       data: { toolName: item.toolName ?? undefined, input: item.input },
     });
+    switch (item.toolName?.toLowerCase()) {
+      case "todo":
+        return "plan";
+      case "task":
+        return "agent";
+      case "eval":
+        return "code";
+      case "web_search":
+      case "websearch":
+      case "browser":
+        return "globe";
+      case "bash":
+      case "shell":
+        return "command";
+      case "edit":
+      case "ast_edit":
+      case "write":
+        return "edit";
+      case "view_image":
+        return "image";
+      case "grep":
+      case "rg":
+      case "find":
+      case "glob":
+      case "ast_grep":
+        return "search";
+    }
     if (classified === "read") {
-      return "eye";
+      return /^https?:/iu.test(collectToolFilePaths(item)[0] ?? "") ? "globe" : "document";
     }
     if (classified === "search") return "search";
   }
@@ -744,7 +771,6 @@ function itemIcon(item: OrchestrationV2TurnItem): ThreadFeedActivity["icon"] {
         : "alert";
     case "checkpoint":
     case "proposed_plan":
-    case "todo_list":
       return "check";
     case "compaction":
     case "handoff":
@@ -1252,7 +1278,9 @@ function toFeedActivity(
       !(item.type === "error" && item.status === "failed") &&
       (readPaths
         ? readPaths.length > 0 || turnItemNeedsDetailFetch(item)
-        : turnItemHasDetail(item) || workEntry.questionAnswer !== undefined),
+        : turnItemHasDetail(item) ||
+          workEntry.questionAnswer !== undefined ||
+          readWorkJobs(item) !== null),
     fetchesDetail: turnItemNeedsDetailFetch(item),
     getFullDetail,
     getCopyText,
@@ -1276,7 +1304,9 @@ function singleToolCallLabel(activity: ThreadFeedActivity, expanded: boolean, re
   if (activity.workEntry.itemType === "reasoning")
     return expanded
       ? resolve(msg("Thought"))
-      : compactWorkEntryText(activity.workEntry.detail ?? "") || resolve(msg("Thought"));
+      : workEntryRowLabel(activity.workEntry, false, resolve);
+  const step = workEntryStep(activity.workEntry, resolve);
+  if (step) return step.label;
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);
   const presentation = resolveWorkEntryToolPresentation(activity.workEntry, "completed", resolve);
@@ -3431,9 +3461,17 @@ function liveToolActivitySummary(
   const status = liveActivityToolStatus(activity.lifecycleStatus, presentTense);
   if (activity.workEntry.itemType === "reasoning") {
     return compactWorkEntryText(
-      activity.workEntry.detail?.trim() ||
+      formatLiveThoughtPreview(activity.workEntry.detail ?? "") ||
         (status === "inProgress" ? resolve(msg("Thinking")) : resolve(msg("Thought"))),
     );
+  }
+  if (
+    activity.workEntry.itemType === "dynamic_tool" ||
+    activity.workEntry.itemType === "web_search" ||
+    activity.workEntry.itemType === "file_search"
+  ) {
+    const step = workEntryStep(activity.workEntry, resolve);
+    if (step) return compactWorkEntryText(step.label);
   }
   const fileLabel = workEntryFileLabel(activity.workEntry, resolve);
   if (fileLabel) return compactWorkEntryText(fileLabel);

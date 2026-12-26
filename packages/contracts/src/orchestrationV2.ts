@@ -2260,6 +2260,20 @@ const OrchestrationV2FeedbackRequestFields = {
   feedbackStatus: AgentFeedbackRequestStatus,
 } as const;
 
+// Only the fields needed in the transcript survive decoding. Provider details
+// can also contain entire file bodies, diffs and execution logs.
+const NativeToolDetails = Schema.NullOr(
+  Schema.Struct({
+    op: Schema.optional(Schema.String),
+    phases: Schema.optional(Schema.Array(Schema.Unknown)),
+    jobs: Schema.optional(Schema.Array(Schema.Unknown)),
+    waited: Schema.optional(Schema.Array(Schema.Unknown)),
+    interrupted: Schema.optional(Schema.Boolean),
+    matchCount: Schema.optional(Schema.Number),
+    fileCount: Schema.optional(Schema.Number),
+  }),
+).pipe(Schema.catchDecoding(() => Effect.succeedSome(null)));
+
 // Cached previews need the same omission markers as live items to fetch the full body.
 function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromString>(timestamp: T) {
   const base = {
@@ -2422,6 +2436,7 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       type: Schema.Literal("system_notice"),
       message: Schema.String,
       level: Schema.optional(OrchestrationV2SystemNoticeLevel),
+      jobCompletion: Schema.optional(Schema.Unknown),
       mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
     }),
     Schema.Struct({
@@ -2505,6 +2520,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       providerInstanceId: ProviderInstanceId,
       childThreadId: Schema.NullOr(ThreadId),
       remoteChild: Schema.optional(OrchestrationV2RemoteTaskChild),
+      nativeAgentId: Schema.optional(Schema.String),
+      completionPercent: Schema.optional(Schema.Number),
       prompt: Schema.String,
       progress: Schema.optional(Schema.String),
       result: Schema.NullOr(Schema.String),
@@ -2516,6 +2533,8 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
       ...base,
       type: Schema.Literal("dynamic_tool"),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
+      // A native wait can carry a job snapshot even when the tool output is omitted.
+      details: Schema.optional(NativeToolDetails),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       /** Read when the tool finished, so clients reserve the image's space before it loads. */
       viewedImageDimensions: Schema.optional(AssetImageDimensions),

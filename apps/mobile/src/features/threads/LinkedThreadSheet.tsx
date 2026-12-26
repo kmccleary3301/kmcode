@@ -37,6 +37,7 @@ import {
   buildThreadFeed,
   createThreadFeedCache,
   formatItemFullDetail,
+  workEntryRowLabel,
   type ThreadFeedActivity,
   type ThreadFeedEntry,
 } from "@t3tools/client-runtime/work-log/thread-feed";
@@ -55,6 +56,7 @@ function ActivityRow(props: {
   readonly target: LinkedThreadTarget;
 }) {
   const { activity, target } = props;
+  const m = useMessages();
   const gt = useGT();
   const [open, setOpen] = useState(false);
   const row = activity.projectedItem;
@@ -125,7 +127,7 @@ function ActivityRow(props: {
           numberOfLines={open ? undefined : 1}
           className={`font-mono text-xs ${activity.status === "failure" ? "text-danger-foreground" : "text-foreground-muted"}`}
         >
-          {activity.summary}
+          {activity.toolLike ? workEntryRowLabel(activity.workEntry, open, m) : activity.summary}
         </Text>
       </Pressable>
       {body ? (

@@ -1,24 +1,11 @@
 import { useMessages } from "gt-react";
 import { type ReactNode } from "react";
-import { useSmoothHeight } from "~/lib/motion";
 import { cn } from "~/lib/utils";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import { formatChatTimestampTooltip, formatDayAwareTimestamp } from "../../timestampFormat";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export const MESSAGE_HEADING_LEVEL = 3;
-
-/** Keep the content mounted when a row stops tracking live height changes. */
-export function StreamingBlock({ live, children }: { live: boolean; children: ReactNode }) {
-  const { outerRef, contentRef } = useSmoothHeight<HTMLDivElement, HTMLDivElement>(!live);
-  return (
-    <div ref={live ? outerRef : undefined} className="data-glide:overflow-clip">
-      <div ref={live ? contentRef : undefined} className="flow-root">
-        {children}
-      </div>
-    </div>
-  );
-}
 
 export function MessageAuthorHeading({ children }: { children: string }) {
   return <h3 className="sr-only select-none">{children}</h3>;

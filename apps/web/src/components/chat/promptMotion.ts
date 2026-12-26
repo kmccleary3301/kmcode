@@ -219,7 +219,13 @@ export function startPromptFlight(surface: HTMLElement | null, id: string) {
       bubble.dataset.promptLanding = "";
       for (const sibling of bubble.parentElement?.children ?? []) {
         if (sibling === bubble) continue;
-        const fade = sibling.animate([{ opacity: 0 }, {}], { duration: ADJUST_MS });
+        // The words come up through what stands under their bubble.
+        const under = bubble.compareDocumentPosition(sibling) & bubble.DOCUMENT_POSITION_FOLLOWING;
+        const fade = sibling.animate([{ opacity: 0 }, {}], {
+          duration: ADJUST_MS,
+          delay: under ? GLIDE_MS / 2 : 0,
+          fill: "backwards",
+        });
         fade.pause();
         beside.push([sibling, fade]);
       }

@@ -1,4 +1,4 @@
-import { use, useId, useState, type ReactNode } from "react";
+import { use, useId, type ReactNode } from "react";
 import { ShimmerLayers } from "../ui/shimmer";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { useGT, T, part, plural } from "gt-react";
@@ -12,6 +12,7 @@ import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { OrchestrationV2TurnItem, ScopedThreadRef } from "@t3tools/contracts";
 import { useSideThreadTrigger } from "../../hooks/useSideThreadTrigger";
 import { LiveViewPausedNote, useSubagentLiveContent } from "../../hooks/useSubagentLiveContent";
+import { useChangedSinceMount } from "~/lib/motion";
 import { cn } from "~/lib/utils";
 import { ThreadHoverCardPopup } from "../ThreadHoverCard";
 import { Tooltip, TooltipTrigger } from "../ui/tooltip";
@@ -29,9 +30,11 @@ type Task = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 
 export function SubagentTaskTracker({
   members,
+  awaited = [],
   children,
 }: {
   readonly members: readonly Task[];
+  readonly awaited?: readonly string[] | undefined;
   readonly children: ReactNode;
 }) {
   const gt = useGT();
@@ -50,8 +53,11 @@ export function SubagentTaskTracker({
   const disclosure = useActivityDisclosure({
     cache: ctx.workGroupViewState.expandedEntries,
     disclosureKey: `subagent-group:${first?.id}`,
+    // A failure stays in view after the work ends, until the reader folds it away.
     defaultOpen:
-      running > 0 || members.some((member) => ctx.autoExpandedSubagentItemIds?.has(member.id)),
+      running > 0 ||
+      failed > 0 ||
+      members.some((member) => ctx.autoExpandedSubagentItemIds?.has(member.id)),
   });
   if (!first) return null;
   if (terminal)
@@ -61,9 +67,10 @@ export function SubagentTaskTracker({
         {children}
       </section>
     );
-  const names = members
-    .map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`))
-    .join(", ");
+  const names = [
+    ...members.map((member) => formatSubagentDisplayTitle(member.title || gt`Subagent`)),
+    ...awaited,
+  ].join(", ");
   return (
     <section data-subagent-task-tracker>
       <button
@@ -71,6 +78,7 @@ export function SubagentTaskTracker({
         className="minimal-agents-header"
         aria-expanded={disclosure.open}
         aria-controls={id}
+        data-instant={disclosure.instant || undefined}
         onClick={disclosure.toggle}
       >
         <span className="step-glyph minimal-agents-glyph" aria-hidden>
@@ -85,6 +93,12 @@ export function SubagentTaskTracker({
           />
           <span className="minimal-agents-names">{names}</span>
         </span>
+        {failed > 0 ? (
+          <span className="tool-row-meta">
+            <span aria-hidden>·</span>
+            {gt`${{ failed }} failed`}
+          </span>
+        ) : null}
         <ChevronDownIcon
           aria-hidden
           className={cn("motion-chevron size-3 shrink-0", !disclosure.open && "-rotate-90")}
@@ -122,14 +136,8 @@ export function SubagentTaskRow(props: {
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const trigger = useSideThreadTrigger();
   const active = isActiveSubagentStatus(props.status);
-  const [previous, setPrevious] = useState({ id: props.itemId, active, leaving: false });
-  if (previous.id !== props.itemId || previous.active !== active) {
-    setPrevious({
-      id: props.itemId,
-      active,
-      leaving: previous.id === props.itemId && previous.active && !terminal,
-    });
-  }
+  // The mark, what the agent did and the count change together, in place.
+  const settling = useChangedSinceMount(active) && !active && !terminal;
   const failed = props.status === "failed";
   const completed = props.status === "completed";
   const detailsId = useId();
@@ -189,7 +197,7 @@ export function SubagentTaskRow(props: {
             <span
               className={cn(
                 "minimal-agent-glyph",
-                previous.leaving && "minimal-agent-glyph-in",
+                settling && "minimal-word-in",
                 terminal &&
                   (failed
                     ? "terminal-subagent-failed"
@@ -228,7 +236,7 @@ export function SubagentTaskRow(props: {
               ref={active && !terminal ? observeVisibleAnimation : undefined}
               className={cn(
                 "minimal-agent-text flex min-w-0 items-baseline gap-2",
-                previous.leaving && "minimal-agent-roll-in",
+                settling && "minimal-word-in",
                 active && !terminal && "cursor-subagent-shimmer",
               )}
             >
@@ -242,31 +250,11 @@ export function SubagentTaskRow(props: {
                       props.attention && "text-warning",
                     )}
                   >
-                    {active && !terminal ? <RollingText text={activity} /> : activity}
+                    {activity}
                   </span>
                 </span>
               </ShimmerLayers>
             </span>
-            {previous.leaving ? (
-              <span className="minimal-agent-leaving" aria-hidden>
-                <span className="minimal-agent-glyph">
-                  <AsciiLoader />
-                </span>
-                {props.provider ? (
-                  <span className="minimal-agent-provider">{props.provider}</span>
-                ) : null}
-                <span
-                  className="minimal-agent-text"
-                  onAnimationEnd={(event) => {
-                    if (event.animationName === "minimal-line-out")
-                      setPrevious({ id: props.itemId, active, leaving: false });
-                  }}
-                >
-                  <span className="minimal-agent-title">{props.title}</span>
-                  <span className="minimal-agent-activity">{held}</span>
-                </span>
-              </span>
-            ) : null}
           </TooltipTrigger>
           <ThreadHoverCardPopup>{props.tooltip}</ThreadHoverCardPopup>
         </Tooltip>
@@ -279,9 +267,10 @@ export function SubagentTaskRow(props: {
           aria-label={toggleLabel}
           aria-expanded={disclosure.open}
           aria-controls={detailsId}
+          data-instant={disclosure.instant || undefined}
           onClick={disclosure.toggle}
         >
-          <ChevronDownIcon aria-hidden className="size-3.5" />
+          <ChevronDownIcon aria-hidden className="motion-chevron size-3.5" />
         </button>
       </div>
       <ActivityDisclosurePanel

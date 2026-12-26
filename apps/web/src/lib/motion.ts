@@ -48,18 +48,25 @@ export function resolveSurface(node: HTMLElement | null | undefined) {
   });
 }
 
-/** Resolve a changed surface without remounting its controls, virtual list or webview. */
-export function useSurfaceChange<T extends HTMLElement>(identity: unknown, selector?: string) {
+/**
+ * Resolve a changed surface without remounting its controls, virtual list or webview. `continues`
+ * tells when a new identity still names what is on screen.
+ */
+export function useSurfaceChange<T extends HTMLElement, Identity = unknown>(
+  identity: Identity,
+  selector?: string,
+  continues?: (previous: Identity, next: Identity) => boolean,
+) {
   const ref = useRef<T>(null);
   const last = useRef(identity);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Resumes an interrupted opacity change from the visible frame.
   useLayoutEffect(() => {
     const previous = last.current;
     last.current = identity;
-    if (Object.is(previous, identity)) return;
+    if (Object.is(previous, identity) || continues?.(previous, identity)) return;
     const node = selector ? ref.current?.querySelector<HTMLElement>(selector) : ref.current;
     resolveSurface(node);
-  }, [identity, selector]);
+  }, [identity, selector, continues]);
   return ref;
 }
 
@@ -147,8 +154,7 @@ const LAND_HEIGHT_EVENT = "land-height";
 
 /** Puts every box growing under `root` at its full height, for a caller that moves them as one. */
 export function landGrowingHeights(root: HTMLElement) {
-  for (const box of root.querySelectorAll('[data-arriving], [data-glide="grow"]')) {
-    box.removeAttribute("data-arriving");
+  for (const box of root.querySelectorAll('[data-glide="grow"]')) {
     box.dispatchEvent(new Event(LAND_HEIGHT_EVENT));
   }
 }
@@ -191,10 +197,7 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
     if (attached !== null && attached.outer === outer && attached.content === content) return;
     attached?.detach();
     attachedRef.current = null;
-    if (outer === null || content === null || typeof ResizeObserver === "undefined") {
-      outer?.removeAttribute("data-arriving");
-      return;
-    }
+    if (outer === null || content === null || typeof ResizeObserver === "undefined") return;
     const style = getComputedStyle(outer);
     const chrome =
       parseFloat(style.paddingTop) +
@@ -209,7 +212,12 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
       const height = (contentHeight ?? content.offsetHeight) + chrome;
       return Number.isFinite(max) ? Math.min(height, max) : height;
     };
-    const still = () => disabledRef.current || document.hidden || prefersReducedMotion();
+    // What a key press opened takes its size at once, also when its content comes later.
+    const still = () =>
+      disabledRef.current ||
+      document.hidden ||
+      prefersReducedMotion() ||
+      outer.closest(".activity-disclosure-panel[data-instant]") !== null;
     const followingDescendant = () =>
       content.querySelector('[data-glide="grow"], [data-glide="shrink"]') !== null;
     let settleTimer: number | undefined;
@@ -264,10 +272,6 @@ export function useSmoothHeight<Outer extends HTMLElement, Content extends HTMLE
       chase.to(fromHeight, nextHeight);
     };
     outer.dataset.smoothHeight = "";
-    if (outer.hasAttribute("data-arriving")) {
-      outer.removeAttribute("data-arriving");
-      if (!still()) glideTo(0, settledHeight);
-    }
     rest();
 
     // Runs inside the ResizeObserver callback, so it must not change the box's

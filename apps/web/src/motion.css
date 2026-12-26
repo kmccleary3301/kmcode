@@ -69,24 +69,20 @@
   }
 }
 
-/* A list row that leaves collapses its own height while it fades, so the rows
- * below close up smoothly instead of jumping when it unmounts. The row's one
- * child clips; spacing between rows belongs inside that child. */
-.motion-row {
-  display: grid;
-  grid-template-rows: 1fr;
-  transition:
-    grid-template-rows var(--motion-duration) var(--ease-disclosure),
-    opacity var(--motion-duration) var(--ease-disclosure);
+/* What stands in for something on its way ("Thinking" after a step, "Loading output…") waits a
+ * moment itself, so steps that run back to back and output that is already here never flash it. */
+[data-waits] {
+  animation: motion-fade var(--motion-adjust) var(--ease-disclosure) 240ms backwards;
 }
-.motion-row > * {
-  min-height: 0;
-  overflow: hidden;
+/* A model takes longer than a query to answer. */
+[data-timeline-row-kind="thinking"][data-waits] {
+  animation-delay: 400ms;
 }
-.motion-row[data-exiting] {
-  transition-duration: var(--motion-adjust), var(--motion-exit);
-  grid-template-rows: 0fr;
-  opacity: 0;
+
+/* A row the transcript took out fades where it was (createRowGlide). Its own arrival
+ * animations would play again when it is put back for that. */
+[data-leaving] * {
+  animation: none !important;
 }
 
 /* Status-driven text color settles instead of flipping. */
@@ -102,6 +98,11 @@
 }
 [aria-expanded="false"] .motion-chevron {
   transition-duration: var(--motion-adjust);
+}
+/* A key press opens its panel at once, so the chevron turns at once too. */
+:where(button, summary, [role="button"]):focus-visible .motion-chevron,
+[data-instant] > .motion-chevron {
+  transition: none;
 }
 
 /* A finished item is struck through by a line drawn left to right. Initial
@@ -293,23 +294,6 @@
   scrollbar-width: none;
 }
 
-/* Timeline slots (MessagesTimeline's TimelineRowFrame). A live arrival mounts
- * collapsed until its glide takes over; a slot mid-glide or leaving clips to
- * its moving edge; a leaving slot fades as it collapses. */
-.messages-timeline-row-frame[data-arriving] {
-  height: 0;
-}
-.messages-timeline-row-frame[data-arriving],
-.messages-timeline-row-frame[data-glide],
-.messages-timeline-row-frame[data-exiting] {
-  overflow: clip;
-}
-.messages-timeline-row-frame[data-exiting] {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity var(--motion-exit) var(--ease-disclosure);
-}
-
 .bottom-stick-jump {
   transition:
     opacity var(--motion-duration) var(--ease-disclosure),
@@ -333,10 +317,8 @@
   .glyph-swap-out {
     animation: glyph-fade-out var(--motion-exit) var(--ease-disclosure) forwards !important;
   }
-  .motion-row {
-    transition: none !important;
-  }
-  .messages-timeline-row-frame[data-exiting] {
+  .motion-chevron,
+  .motion-strike {
     transition: none !important;
   }
   .motion-tint {

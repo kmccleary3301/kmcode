@@ -149,8 +149,8 @@ function ComposerWorkingHubPanel({
   const first = entries[0];
   const workingSummary =
     entries.length === 1 && first
-      ? gt`Waiting on ${{ name: subagentName(first) || gt`Subagent` }}`
-      : gt`Waiting on ${{ count: entries.length }} agents`;
+      ? gt`${{ name: subagentName(first) || gt`Subagent` }} running`
+      : gt`${{ count: entries.length }} agents running`;
   let oldest = first?.startedAt;
   for (const { startedAt } of entries) {
     if (startedAt && (!oldest || DateTime.isLessThan(startedAt, oldest))) oldest = startedAt;

@@ -11,6 +11,7 @@ import { resolveWorkGroupScrollAnchor } from "@t3tools/client-runtime/work-log/s
 import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
+import { elapsedSecondTick, toServerClock } from "@t3tools/client-runtime/clock";
 import { tickTextContent } from "~/lib/tickTextContent";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
@@ -20,7 +21,7 @@ import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "..
 import ChatMarkdown from "../ChatMarkdown";
 import { escapeAsterisksOutsideMath } from "~/markdown/wordsHast";
 import { assetMediaActionsSource } from "./ChatMarkdownMedia";
-import { ChevronDownIcon, ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
+import { ChevronRightIcon, Minimize2Icon, XIcon } from "lucide-react";
 import { Button } from "../ui/button";
 import { getVirtualizedScrollFadeClassName } from "../ui/scroll-area";
 import {
@@ -47,7 +48,7 @@ import {
   type TimelineRow,
 } from "./timelineRowContext";
 import { ProviderStartingIcon } from "./ProviderStartingIcon";
-import { TimelineRowTimestamp, ActivityShimmerOverlay, StreamingBlock } from "./TimelineRowParts";
+import { TimelineRowTimestamp, ActivityShimmerOverlay } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -69,6 +70,7 @@ import {
 } from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
+import { useDebouncedValue } from "../../state/queries";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 import { workEntryPresentation } from "./toolWorkEntryCompactSummary";
 import { ToolIntentTag } from "./ToolIntentTag";
@@ -77,14 +79,12 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   anchorKey,
   groupedEntries,
   isExpandedToolGroup,
-  atEnd,
   displayLabel,
   nativeNoticeRepeat,
 }: {
   anchorKey: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
-  atEnd: boolean;
   displayLabel?: string | undefined;
   nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
 }) {
@@ -113,16 +113,9 @@ export const WorkGroupSection = memo(function WorkGroupSection({
         workspaceRoot={workspaceRoot}
       />
     );
-    // Keep one height across the trace → tool handoff and the nested list's first measurement.
     return (
       <section aria-label={gt`Activity`} data-t3-part="timeline-tool-call">
-        {isExpandedToolGroup ? (
-          <StreamingBlock live={atEnd && use(TimelineRowActivityCtx).isWorking}>
-            {content}
-          </StreamingBlock>
-        ) : (
-          content
-        )}
+        {content}
       </section>
     );
   }
@@ -151,11 +144,14 @@ function WorkingTimer({
   workCompletedAt?: string | null | undefined;
 }) {
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
+  // Counts whole seconds of the turn, not of the wall clock, so none is held longer than the next.
+  const startedAt = Date.parse(createdAt) - toServerClock(activeThreadEnvironmentId, 0);
   return (
     <span
       ref={tickTextContent(
         () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, workCompletedAt),
         workCompletedAt == null,
+        elapsedSecondTick(startedAt),
       )}
       className="tabular-nums"
     />
@@ -403,7 +399,6 @@ export function WorkDisclosure({
 }) {
   const gt = useGT();
   const count = agents?.running ?? 0;
-  const Chevron = expanded ? ChevronDownIcon : ChevronRightIcon;
   return (
     <button
       type="button"
@@ -423,10 +418,14 @@ export function WorkDisclosure({
           </>
         ) : null}
       </span>
-      <Chevron className="size-3.5 shrink-0" />
+      <ChevronRightIcon
+        className={cn("motion-chevron size-3.5 shrink-0", expanded && "rotate-90")}
+      />
     </button>
   );
 }
+
+const FINISHING_DELAY_MS = 400;
 
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
@@ -434,7 +433,9 @@ export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const terminal = use(TranscriptStyleCtx) === "terminal";
-  const status = row.status ?? "working";
+  // Most turns finish within a frame or two; the word only helps when it stays.
+  const finishing = useDebouncedValue(row.status === "finishing", FINISHING_DELAY_MS);
+  const status = row.status === "finishing" && !finishing ? "working" : (row.status ?? "working");
   const shimmer = !terminal && status === "working" && (isPreparingWorktree || compacting);
   const timer = row.createdAt ? (
     <WorkingTimer createdAt={row.createdAt} workCompletedAt={row.workCompletedAt} />
@@ -951,7 +952,7 @@ export function WorkGroupToggleTimelineRow({
       label={row.summary}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
       toolIcon={row.toolIcon ?? serverIcon}
-      failed={row.hasFailure}
+      failedCount={row.failedCount}
       expanded={row.expanded}
       createdAt={row.createdAt}
       timestampFormat={ctx.timestampFormat}
@@ -966,17 +967,18 @@ function WorkGroupHeader(props: {
   iconName: WorkEntryIconName;
   toolIcon?: ToolActivityIcon | undefined;
   intent?: string | undefined;
-  failed?: boolean | undefined;
+  failedCount: number;
   expanded: boolean;
   createdAt: string;
   timestampFormat: TimestampFormat;
   onToggle: () => void;
 }) {
   const gt = useGT();
+  const failures = props.failedCount > 0 ? gt`${{ failed: props.failedCount }} failed` : null;
   return (
     <WorkLogButton
       data-t3-part="timeline-tool-call"
-      aria-label={props.failed ? gt`${{ label: props.label }}, tool call failed` : props.label}
+      aria-label={failures === null ? props.label : `${props.label}, ${failures}`}
       aria-expanded={props.expanded}
       onClick={props.onToggle}
       icon={
@@ -990,6 +992,12 @@ function WorkGroupHeader(props: {
       label={
         <span className="terminal-work-group-label flex min-w-0 items-baseline gap-1.5">
           <span className="block truncate">{props.label}</span>
+          {failures === null ? null : (
+            <span className="tool-row-meta">
+              <span aria-hidden>·</span>
+              {failures}
+            </span>
+          )}
           {props.intent === undefined ? null : <ToolIntentTag intent={props.intent} />}
         </span>
       }

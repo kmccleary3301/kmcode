@@ -1,0 +1,496 @@
+import {
+  ADJUST_MS,
+  DISCLOSURE_EASING,
+  FEEDBACK_MS,
+  MOTION_MS,
+  MOVE_EASING,
+  MOVE_MS,
+  motionPreference,
+} from "~/lib/motion";
+import { LIVE_ACTIVITY_ROW_ID } from "./MessagesTimeline.logic";
+
+const GLIDE_ID = "row-glide";
+/** The list can scroll a frame or two after it grew. A later scroll belongs to something else. */
+const PIN_WAIT_MS = 120;
+/** Frames watched after the list last changed. */
+const WATCHED_FRAMES = 3;
+/** What a press opens can load its content a moment later. */
+const TOGGLE_MS = 1200;
+const READER_SCROLL_MS = 200;
+const SCROLL_KEYS = new Set([
+  "ArrowUp",
+  "ArrowDown",
+  "PageUp",
+  "PageDown",
+  "Home",
+  "End",
+  " ",
+  "Spacebar",
+]);
+
+const FRAME_MS = 17;
+const PROBE_DEPTH = 64;
+/** Room a row keeps under what it holds. */
+const ROW_PADDING = 24;
+/** Rows start below the list's header, so one can still be in view a little above zero. */
+const LIST_HEADER_ROOM = 120;
+
+/** The list parks containers it does not use far above the first row. */
+const PARKED_TOP = -1_000_000;
+
+interface Placed {
+  readonly id: string;
+  readonly cell: HTMLElement;
+  readonly top: number;
+}
+
+/** Cuts off the foot of a cell. The other sides leave room for focus rings and menus. */
+const coveredBy = (height: number) => `inset(-200px -200px ${height}px)`;
+
+const bubbleTop = (node: Element) =>
+  (
+    node.querySelector("[data-user-message-bubble], [data-queued-message-bubble]") ?? node
+  ).getBoundingClientRect().top;
+
+/** Where a message that waited under the list was, once it is one of its rows. */
+function sentFrom({ id, cell }: Placed, waited: ReadonlyMap<string, number>) {
+  const from = waited.get(id);
+  return from === undefined
+    ? undefined
+    : from - (bubbleTop(cell) - cell.getBoundingClientRect().top);
+}
+
+/** Says that something else carries the transcript for a while, so the rows hold still in it. */
+export function carryTranscript(scrollNode: HTMLElement, until: number) {
+  scrollNode.dataset.carriedUntil = String(until);
+}
+
+/**
+ * Carries transcript rows from where they were seen to where the list has put them, which it does
+ * once and at once. What arrives while rows still move bends that motion. A reader's own scrolling,
+ * an opening thread and anything started from the keyboard land where they are.
+ */
+export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): () => void {
+  const doc = viewport.ownerDocument;
+  const view = doc.defaultView!;
+  let tops = new Map<string, number>();
+  let queued: ReadonlyMap<string, number> = new Map();
+  const shown = new WeakMap<HTMLElement, string>();
+  const glides = new WeakMap<Animation, number>();
+  let height = 0;
+  let frame = "";
+  let scroll = viewport.scrollTop;
+  // Growth the list has not scrolled for yet.
+  let owed = 0;
+  let owedUntil = 0;
+  let sentUntil = 0;
+  let readerUntil = 0;
+  let toggle = { until: 0, instant: false, row: "" };
+  let pressedCell: HTMLElement | null = null;
+  let pressedTimer: number | undefined;
+  // What the list took out, still as it was drawn.
+  let left: { readonly row: HTMLElement; readonly cell: HTMLElement }[] = [];
+  let watched = 0;
+  let laidOut = false;
+  let rechecking = false;
+  let cuts: Animation[] = [];
+
+  const read = () => {
+    const rows: Placed[] = [];
+    for (const row of viewport.querySelectorAll<HTMLElement>("[data-timeline-row-id]")) {
+      const cell = row.closest(".messages-timeline-row-frame")?.parentElement;
+      const top = cell ? Number.parseFloat(cell.style.top) : Number.NaN;
+      if (cell && top > PARKED_TOP) rows.push({ id: row.dataset.timelineRowId!, cell, top });
+    }
+    return rows.sort((a, b) => a.top - b.top);
+  };
+
+  /** The messages waiting under the last row, by the id their row will have. */
+  const readQueue = (list: Element | null | undefined) => {
+    const messages = viewport.querySelectorAll<HTMLElement>("[data-queued-message-id]");
+    const listTop = messages.length > 0 && list ? list.getBoundingClientRect().top : 0;
+    return new Map(
+      Array.from(messages, (message) => [
+        message.dataset.queuedMessageId!,
+        bubbleTop(message) - listTop,
+      ]),
+    );
+  };
+
+  /** How far earlier glides still hold a cell from its place. */
+  const underway = (cell: HTMLElement) => {
+    let by = 0;
+    for (const glide of cell.getAnimations())
+      by += (glides.get(glide) ?? 0) * (1 - (glide.effect?.getComputedTiming().progress ?? 1));
+    return by;
+  };
+
+  /**
+   * Lets the panel of the pressed row take its new height at once, for the rows to travel over. The
+   * list hears of it a frame later, so the row shows no more than the list has made room for.
+   */
+  const carryPanel = (cell: HTMLElement | null) => {
+    view.clearTimeout(pressedTimer);
+    if (pressedCell) delete pressedCell.dataset.carries;
+    pressedCell = cell;
+    if (!cell) return;
+    cell.style.setProperty("--row-room", `${cell.getBoundingClientRect().height}px`);
+    cell.dataset.carries = "";
+    pressedTimer = view.setTimeout(() => carryPanel(null), TOGGLE_MS);
+  };
+
+  /** What opens at once is drawn a frame before the list makes room for it. */
+  const cutToRoom = (rows: readonly Placed[]) => {
+    rows.forEach(({ cell, top }, index) => {
+      const next = rows[index + 1];
+      const over = next ? cell.getBoundingClientRect().height - (next.top - top) : 0;
+      if (over < 1) return;
+      const clipPath = coveredBy(over);
+      cuts.push(cell.animate([{ clipPath }, { clipPath }], PIN_WAIT_MS));
+    });
+  };
+
+  const settle = () => {
+    const now = view.performance.now();
+    const rows = read();
+    for (const cut of cuts) cut.cancel();
+    cuts = [];
+    const nextHeight = Number.parseFloat(rows[0]?.cell.parentElement?.style.height ?? "0") || 0;
+    const nextScroll = viewport.scrollTop;
+    const grown = nextHeight - height;
+    const scrolled = nextScroll - scroll;
+    const nextFrame = `${viewport.clientWidth} ${viewport.clientHeight}`;
+    const resized = nextFrame !== frame;
+    const before = tops;
+    const seenHeight = height;
+    const gone = left;
+    left = [];
+    frame = nextFrame;
+    tops = new Map(rows.map(({ id, top }) => [id, top]));
+    const waited = queued;
+    queued = readQueue(rows[0]?.cell.parentElement);
+    height = nextHeight;
+    scroll = nextScroll;
+
+    const toggled = now < toggle.until;
+    if (
+      before.size === 0 ||
+      resized ||
+      now < readerUntil ||
+      now < Number(viewport.dataset.carriedUntil ?? 0) ||
+      !(toggled ? !toggle.instant : isLive()) ||
+      // A box that grows on its own clock already moves the rows below it.
+      viewport.querySelector(
+        ':is([data-glide="grow"], [data-glide="shrink"]):not([data-carries] .activity-disclosure-panel)',
+      ) ||
+      motionPreference(viewport) !== "full"
+    ) {
+      owed = 0;
+      if (grown) carryPanel(null);
+      if (toggled) cutToRoom(rows);
+      return;
+    }
+    owed = (now < owedUntil ? owed : 0) + grown;
+    if (grown) owedUntil = now + PIN_WAIT_MS;
+    if ([...waited.keys()].some((id) => !queued.has(id))) sentUntil = now + PIN_WAIT_MS;
+    // The composer's space scrolls the list too, and moves on its own. The space a queued message
+    // leaves takes the list a second scroll to close.
+    const sent = now < sentUntil;
+    const follow = sent
+      ? scrolled
+      : Math.sign(scrolled) === Math.sign(owed)
+        ? Math.sign(owed) * Math.min(Math.abs(scrolled), Math.abs(owed))
+        : 0;
+    owed = sent ? 0 : owed - follow;
+    // The list scrolls right after it grew, which nothing here would hear of before the paint.
+    if (Math.abs(owed) >= 1 && !rechecking) {
+      rechecking = true;
+      queueMicrotask(() =>
+        queueMicrotask(() => {
+          settle();
+          rechecking = false;
+        }),
+      );
+    }
+
+    const viewHeight = viewport.clientHeight;
+    const travelled = (row: Placed) => {
+      const from = before.get(row.id) ?? sentFrom(row, waited);
+      const by = from === undefined ? undefined : from - row.top + follow;
+      // Further than a screen there is nothing to follow with the eye.
+      return by === undefined || Math.abs(by) > viewHeight ? undefined : by;
+    };
+    // The row that was pressed stays under the pointer; the others open and close around it.
+    const pressed = toggled ? rows.find((row) => row.id === toggle.row) : undefined;
+    const held = (pressed && travelled(pressed)) ?? 0;
+    const ways = rows.map((row) => {
+      const by = travelled(row);
+      return by === undefined ? undefined : by - held;
+    });
+    // The status line under the last row fades in again below what took its place.
+    if (rows.at(-1)?.id === LIVE_ACTIVITY_ROW_ID && ways.at(-2) === undefined)
+      ways[rows.length - 1] = undefined;
+    // When what stood between folds, a row that was out of sight above shows up where it belongs
+    // now. It would only race down past its place while the rows below it come up.
+    for (let index = rows.length - 2; index >= 0; index--) {
+      const own = ways[index];
+      if (own === undefined || rows[index + 1]!.top - nextScroll + own > -LIST_HEADER_ROOM)
+        continue;
+      if (Math.abs(own - (ways[index + 1] ?? Number.POSITIVE_INFINITY)) >= 1)
+        ways[index] = undefined;
+    }
+    const lastSeen = ways.findLastIndex((own) => own !== undefined);
+    // A row that was not there yet travels with the one above it.
+    let by = 0;
+    const lanes = rows.map((row, index) => {
+      const own = ways[index];
+      by = own ?? by;
+      const end = (rows[index + 1]?.top ?? nextHeight) - nextScroll;
+      return { row, own, by, start: row.top - nextScroll, end, covered: 0, clear: 0 };
+    });
+    const moves = lanes.some((lane) => Math.abs(lane.by) >= 1);
+    // A row never paints over the ones below: what they still cover shows as they clear it.
+    let floor = Math.min(...queued.values()) - nextScroll;
+    let floorRest = floor;
+    // A row can also come in while the ones below it are still on their way.
+    if (moves || ways.includes(undefined))
+      for (const lane of lanes.toReversed()) {
+        const from = lane.by + underway(lane.row.cell);
+        lane.covered = lane.end + from - floor;
+        lane.clear = Math.min(0, lane.end - floorRest);
+        if (lane.start + from >= floor) continue;
+        floor = lane.start + from;
+        floorRest = lane.start;
+      }
+
+    const timing = toggled
+      ? { duration: grown > 0 ? MOTION_MS : ADJUST_MS, easing: DISCLOSURE_EASING }
+      : { duration: MOVE_MS, easing: MOVE_EASING };
+    const reveals: Animation[] = [];
+    let lead: Animation | undefined;
+    const uncover = (cell: HTMLElement, from: string, to?: string) =>
+      cell.animate([{ clipPath: from }, to === undefined ? {} : { clipPath: to }], {
+        ...timing,
+        id: GLIDE_ID,
+        fill: "backwards",
+      });
+    lanes.forEach(({ row, own, by, start, end, covered, clear }, index) => {
+      if (shown.get(row.cell) !== row.id) {
+        for (const animation of row.cell.getAnimations())
+          if (animation.id === GLIDE_ID) animation.cancel();
+        shown.set(row.cell, row.id);
+      }
+      const inView =
+        Math.min(start, start + by) < viewHeight && Math.max(end, end + by) > -LIST_HEADER_ROOM;
+      if (!inView) return;
+      if (row.cell === pressedCell) {
+        if (Math.abs(grown) >= 1) {
+          const from = view.getComputedStyle(row.cell).clipPath;
+          row.cell.style.setProperty("--row-room", `${end - start}px`);
+          const clip = uncover(row.cell, from);
+          if (grown > 0) reveals.push(clip);
+        }
+      } else if (covered >= 1 && (moves || own === undefined))
+        reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
+      const replaces = gone.some(
+        ({ row: { dataset } }) => before.get(dataset.timelineRowId ?? "") === row.top - scrolled,
+      );
+      if (own === undefined && !replaces && (toggled || index < lastSeen)) {
+        row.cell.animate([{ opacity: 0 }, {}], {
+          id: GLIDE_ID,
+          duration: FEEDBACK_MS,
+          easing: DISCLOSURE_EASING,
+        });
+      }
+      if (Math.abs(by) < 1) return;
+      const glide = row.cell.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
+        ...timing,
+        id: GLIDE_ID,
+        composite: "add",
+      });
+      glides.set(glide, by);
+      lead ??= glide;
+    });
+
+    // What folds stays where it was while the rows below close over it. Steps that fold on their
+    // own let go of the eye as well, before the reply takes their place.
+    const list = rows[0]?.cell.parentElement;
+    if (!list) return;
+    // Those still leaving keep their place when the list scrolls again.
+    if (Math.abs(scrolled - held) >= 1)
+      for (const cell of list.querySelectorAll<HTMLElement>("[data-leaving]"))
+        cell.style.top = `${Number.parseFloat(cell.style.top) + scrolled - held}px`;
+    const seen = [...before.values()].toSorted((first, second) => first - second);
+    for (const { row, cell } of gone) {
+      const id = row.dataset.timelineRowId;
+      const top = id === undefined ? undefined : before.get(id);
+      if (top === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
+      const place = top + scrolled - held;
+      const start = place - nextScroll;
+      const end = (seen.find((other) => other > top) ?? seenHeight) + start - top;
+      if (end < 0 || start > viewHeight) continue;
+      const inWay = lanes.some(
+        (lane) =>
+          lane.own === undefined &&
+          lane.start + lane.by < end &&
+          lane.end + lane.by > start &&
+          // Nothing of it shows before it has waited.
+          !lane.row.cell.querySelector("[data-timeline-row-id][data-waits]"),
+      );
+      const below = lanes.find((lane) => lane.own !== undefined && lane.start + lane.by >= end - 1);
+      const closes = below !== undefined && below.by >= 1;
+      if (inWay || (toggled && !closes)) continue;
+      delete row.dataset.timelineRowId;
+      cell.dataset.leaving = "";
+      cell.ariaHidden = "true";
+      cell.inert = true;
+      cell.style.top = `${place}px`;
+      list.append(cell);
+      const leaves = closes
+        ? uncover(
+            cell,
+            coveredBy(end - below.start - underway(below.row.cell)),
+            coveredBy(end - below.start),
+          )
+        : undefined;
+      const fades = toggled
+        ? undefined
+        : cell.animate([{ opacity: 1 }, { opacity: 0 }], {
+            duration: FEEDBACK_MS,
+            easing: DISCLOSURE_EASING,
+            fill: "forwards",
+          });
+      (fades ?? leaves)!.onfinish = () => cell.remove();
+    }
+
+    // The compositor starts a glide a frame or more after the page starts a clip, and a row would
+    // show through the one that is still leaving it. A frame late it only shows a little later.
+    // What closes is best a frame early instead.
+    const glide = lead;
+    if (!glide) return;
+    for (const clip of reveals) clip.pause();
+    const start = () => {
+      for (const clip of reveals)
+        if (clip.playState === "paused") clip.startTime = Number(glide.startTime ?? now) + FRAME_MS;
+    };
+    glide.ready.then(start, start);
+  };
+
+  // The list measures and scrolls in animation frames and resize callbacks. An observed box that
+  // changes size reports back after the frames ran and before that frame is painted. A change made
+  // by another resize callback only reaches boxes deeper in the page than that callback's own.
+  const probeRoot = doc.createElement("div");
+  probeRoot.ariaHidden = "true";
+  probeRoot.style.cssText =
+    "position:fixed;top:0;left:0;visibility:hidden;pointer-events:none;contain:strict";
+  let probe = probeRoot;
+  for (let depth = 0; depth < PROBE_DEPTH; depth++)
+    probe = probe.appendChild(doc.createElement("div"));
+  probe.style.width = "1px";
+  let asked = false;
+  const watch = () => {
+    if (asked) return;
+    asked = true;
+    probe.style.width = probe.style.width === "1px" ? "2px" : "1px";
+  };
+  // oxlint-disable-next-line t3code/no-raw-resize-observer -- Native per-frame delivery places the rows before paint.
+  const frames = new ResizeObserver(() => {
+    asked = false;
+    laidOut = true;
+    view.setTimeout(() => {
+      laidOut = false;
+    });
+    settle();
+    if (watched-- > 0) view.requestAnimationFrame(watch);
+  });
+  // Hears what the list writes in resize callbacks that run after the probe's.
+  const changes = new MutationObserver((records) => {
+    if (view.performance.now() >= toggle.until && !isLive()) {
+      tops.clear();
+      return;
+    }
+    for (const { removedNodes } of records)
+      for (const cell of removedNodes) {
+        const row =
+          cell instanceof HTMLElement && cell.querySelector<HTMLElement>("[data-timeline-row-id]");
+        if (row) left.push({ row, cell });
+      }
+    watched = WATCHED_FRAMES;
+    if (laidOut) settle();
+    else watch();
+  });
+
+  const readerScrolls = (ms = READER_SCROLL_MS) => {
+    readerUntil = view.performance.now() + ms;
+  };
+  const listeners = new AbortController();
+  const on = <Type extends keyof HTMLElementEventMap>(
+    type: Type,
+    listener: (event: HTMLElementEventMap[Type]) => void,
+  ) =>
+    viewport.addEventListener(type, listener, {
+      capture: true,
+      passive: true,
+      signal: listeners.signal,
+    });
+  on("wheel", () => readerScrolls());
+  on("touchmove", () => readerScrolls());
+  on("keydown", (event) => {
+    if (SCROLL_KEYS.has(event.key) && event.target === viewport) readerScrolls();
+    // A native button answers a key with a click.
+    if ((event.key === "Enter" || event.key === " ") && event.target instanceof Element)
+      if (event.target.matches('[role="button"][aria-expanded]:not(button)'))
+        press(event.target, true);
+  });
+  on("pointerdown", (event) => {
+    if (event.target !== viewport) return;
+    // The scrollbar, until it is let go.
+    readerScrolls(Number.POSITIVE_INFINITY);
+    view.addEventListener("pointerup", () => readerScrolls(), {
+      once: true,
+      signal: listeners.signal,
+    });
+  });
+  on("scroll", () => {
+    if (watched <= 0) scroll = viewport.scrollTop;
+  });
+  const press = (trigger: Element, instant: boolean) => {
+    if (tops.size === 0) settle();
+    for (const cell of viewport.querySelectorAll("[data-leaving]")) cell.remove();
+    const now = view.performance.now();
+    const row = trigger.closest<HTMLElement>("[data-timeline-row-id]");
+    toggle = {
+      until: now + (instant ? READER_SCROLL_MS : TOGGLE_MS),
+      instant,
+      row: row?.dataset.timelineRowId ?? "",
+    };
+    const cell = row?.closest(".messages-timeline-row-frame")?.parentElement;
+    const panel = doc.getElementById(trigger.getAttribute("aria-controls") ?? "") ?? trigger;
+    // Anything in the row under the panel would jump, so there the panel keeps its own clock.
+    const last =
+      cell &&
+      cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
+    const still = instant || now < readerUntil || motionPreference(viewport) !== "full";
+    carryPanel(last && !still ? cell : null);
+  };
+  on("click", (event) => {
+    const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");
+    if (trigger) press(trigger, event.detail === 0);
+  });
+
+  doc.body.append(probeRoot);
+  frames.observe(probe);
+  changes.observe(viewport, {
+    attributes: true,
+    attributeFilter: ["style"],
+    childList: true,
+    subtree: true,
+  });
+  return () => {
+    listeners.abort();
+    carryPanel(null);
+    changes.disconnect();
+    frames.disconnect();
+    probeRoot.remove();
+  };
+}

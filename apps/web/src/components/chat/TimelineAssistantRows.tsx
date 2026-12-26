@@ -105,6 +105,7 @@ export function AssistantTimelineRow({
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
             isStreaming={Boolean(row.message.streaming)}
+            onDrawn={() => ctx.onReplyDrawn(row.message.id)}
             streamWordFade={!terminal && !reducedMotion && !accelerated}
             lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
             skills={ctx.skills}

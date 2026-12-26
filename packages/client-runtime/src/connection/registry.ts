@@ -257,6 +257,7 @@ export const make = Effect.gen(function* () {
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+  const mobile = (yield* ClientCapabilities.ClientPresentation).metadata.surface === "mobile";
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const persistedTargets = yield* storage.list;
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
@@ -442,6 +443,7 @@ export const make = Effect.gen(function* () {
             (yield* Ref.get(lastConnectedRoutes)).get(environmentId),
           );
           const supervisor = yield* EnvironmentSupervisor.make(entry, {
+            mobile,
             // Seed the intent to avoid publishing a false switched-off state
             // before an enabled, compatible environment starts connecting.
             initiallyDesired: entry.enabled && entry.unsupportedReason === undefined,

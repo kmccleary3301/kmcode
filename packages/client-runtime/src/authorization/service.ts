@@ -186,10 +186,14 @@ const fetchDescriptor = Effect.fn("clientRuntime.connection.remote.fetchDescript
   httpBaseUrl: string,
   connectionMethod: ClientConnectionMethod,
   timeoutMs?: number,
+  mobile = false,
 ) {
   return yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl,
     ...(timeoutMs === undefined ? {} : { timeoutMs }),
+    // A phone VPN can come up after both the initial GET and its 2s hedge,
+    // without changing the network type. Keep the original timeout for busy hosts.
+    hedge: mobile && timeoutMs === undefined ? "twice" : true,
   }).pipe(Effect.mapError((error) => mapRemoteEnvironmentError(error, connectionMethod)));
 });
 
@@ -258,6 +262,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               input.connectionMethod === "direct" && isNearbyAddress(input.httpBaseUrl)
                 ? NEARBY_DESCRIPTOR_TIMEOUT_MS
                 : undefined,
+              presentation.metadata.surface === "mobile" && input.connectionMethod === "direct",
             ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
       if (descriptor.environmentId !== input.expectedEnvironmentId) {
         return yield* environmentMismatchError({

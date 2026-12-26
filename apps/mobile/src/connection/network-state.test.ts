@@ -8,6 +8,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type * as Network from "expo-network";
 import type { AppStateStatus } from "react-native";
+import { vi } from "vite-plus/test";
 
 import { createMobileNetworkState, type MobileNetworkAdapter } from "./network-state";
 
@@ -143,6 +144,52 @@ function collectStream<A>(stream: Stream.Stream<A>) {
 }
 
 describe("createMobileNetworkState", () => {
+  it.effect("recovers a missed online event with bounded shared reads only in the foreground", () =>
+    Effect.gen(function* () {
+      const fake = makeFakeNetworkAdapter();
+      const mobileNetwork = createMobileNetworkState(fake.adapter);
+      const connectivity = yield* Connectivity.Connectivity.pipe(
+        Effect.provide(mobileNetwork.layerConnectivity),
+      );
+      const a = yield* collectStream(connectivity.changes);
+      const b = yield* collectStream(connectivity.changes);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        fake.emitNetworkState({ isConnected: false, type: NONE });
+        expect(yield* Queue.take(a.queue)).toBe("offline");
+        expect(yield* Queue.take(b.queue)).toBe("offline");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+        expect(fake.readCalls).toBe(1);
+        fake.reads[0]!.resolve({ isConnected: false, type: NONE });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_500));
+        expect(fake.readCalls).toBe(2);
+        fake.reads[1]!.resolve({ isConnected: true, type: CELLULAR });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+        expect(yield* Queue.take(a.queue)).toBe("online");
+        expect(yield* Queue.take(b.queue)).toBe("online");
+        fake.emitNetworkState({ isConnected: false, type: NONE });
+        fake.emitAppState("background");
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(fake.readCalls).toBe(2);
+        fake.emitAppState("active");
+        expect(fake.readCalls).toBe(3);
+        fake.reads[2]!.resolve({ isConnected: false, type: NONE });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_000));
+        expect(fake.readCalls).toBe(4);
+        fake.reads[3]!.resolve({ isConnected: false, type: NONE });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_500));
+        expect(fake.readCalls).toBe(5);
+        fake.reads[4]!.resolve({ isConnected: false, type: NONE });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(60_000));
+        expect(fake.readCalls).toBe(5);
+      } finally {
+        vi.useRealTimers();
+        yield* a.close;
+        yield* b.close;
+      }
+    }),
+  );
+
   it.effect("coalesces simultaneous status reads and fetches fresh state after settle", () =>
     Effect.gen(function* () {
       const fake = makeFakeNetworkAdapter();

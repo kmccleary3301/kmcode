@@ -5,7 +5,163 @@ import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection } = Story;
 
+const phone = {
+  clientMetadata: { surface: "mobile", deviceType: "mobile", os: "Android", label: "Phone" },
+  connection: { routeOrder: "saved", pingInterval: "10 seconds" },
+} as const;
+
 describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
+  it.effect("recovers quietly when a phone's VPN comes up late without a network event", () => {
+    const box = Story.Host.define("env-phone", {
+      label: "Remote",
+      httpBaseUrl: "http://100.101.102.60:3773",
+    });
+    const pathDown = (down: boolean) =>
+      Story.Host.configure(box, "change VPN availability", (host) => {
+        host.endpointBehavior().httpNetworkError = down;
+      });
+    const saved = { connectionId: "phone", token: "test-credential" };
+    return Story.make({ ...phone, name: "late-vpn", hosts: [box] })(
+      pathDown(true),
+      Story.Client.registerBearer(box, {
+        connectionId: saved.connectionId,
+        bearerToken: saved.token,
+      }),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: { error: null } }),
+      Story.advance("250 millis"),
+      Story.settle(),
+      Story.advance("500 millis"),
+      Story.settle(),
+      Story.advance("1 second"),
+      Story.settle(),
+      Connection.expectState(box, { phase: "backoff", minAttempt: 4, presented: { error: null } }),
+      Story.advance("1250 millis"),
+      pathDown(false),
+      Story.advance("1 second"),
+      Story.settle(),
+      Story.Client.expectConnected(box),
+      Connection.expectStorage(box, { hasTargets: true, bearerCredential: saved }),
+      Connection.expectTransport(box, { socketCount: 1 }),
+    );
+  });
+
+  it.effect(
+    "replaces stalled phone setup when the path changes without disturbing the other host",
+    () => {
+      const mac = Story.Host.define("env-phone-mac", {
+        label: "Mac",
+        httpBaseUrl: "http://100.101.102.61:3773",
+      });
+      const vps = Story.Host.define("env-phone-vps", {
+        label: "VPS",
+        httpBaseUrl: "http://100.101.102.62:3773",
+      });
+      return Story.make({ ...phone, name: "switch-during-setup", hosts: [mac, vps] })(
+        Story.Host.setHttpSilent(mac, true),
+        Story.Client.registerBearer(mac),
+        Story.Client.registerBearer(vps),
+        Story.Client.awaitConnected(vps),
+        // Both discovery requests are still on Wi-Fi when cellular takes over.
+        Story.advance("2500 millis"),
+        Story.settle(),
+        Connection.expectTransport(mac, {
+          httpRequests: { pathname: "/.well-known/t3/environment", count: 2 },
+        }),
+        Story.Host.setHttpSilent(mac, false),
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.advance("500 millis"),
+        Story.settle(),
+        Story.Client.expectConnected(mac),
+        Story.Client.expectConnected(vps, { generation: 1 }),
+        Connection.expectTransport(vps, { socketCount: 1 }),
+      );
+    },
+  );
+
+  it.effect("reaches a phone VPN that silently dropped both initial discovery requests", () => {
+    const box = Story.Host.define("env-phone-silent", {
+      label: "Remote",
+      httpBaseUrl: "http://100.101.102.63:3773",
+    });
+    return Story.make({ ...phone, name: "silent-vpn", hosts: [box] })(
+      Story.Host.setHttpSilent(box, true),
+      Story.Client.registerBearer(box),
+      Story.settle(),
+      Story.advance("3 seconds"),
+      Story.settle(),
+      Story.Host.setHttpSilent(box, false),
+      Story.advance("1500 millis"),
+      Story.settle(),
+      Story.Client.expectConnected(box),
+      Connection.expectTransport(box, {
+        socketCount: 1,
+        httpRequests: { pathname: "/api/auth/websocket-ticket/rpc", count: 1 },
+      }),
+    );
+  });
+
+  it.effect("forgets an old phone backoff when the same radio returns before its VPN", () => {
+    const box = Story.Host.define("env-phone-offline", {
+      label: "Remote",
+      httpBaseUrl: "http://100.101.102.64:3773",
+    });
+    return Story.make({ ...phone, name: "same-radio-return", hosts: [box] })(
+      Story.Host.configure(box, "VPN unavailable", (host) => {
+        host.endpointBehavior().httpNetworkError = true;
+      }),
+      Story.Client.registerBearer(box),
+      Story.Client.awaitPhase(box, "backoff"),
+      Story.advance("4 seconds"),
+      Story.settle(),
+      Connection.expectState(box, { phase: "backoff", failure: { reason: "network" } }),
+      Story.Network.setStatus("offline"),
+      Story.Client.awaitPhase(box, "offline"),
+      Story.Network.setStatus("online"),
+      Story.Client.awaitPhase(box, "backoff"),
+      Connection.expectState(box, { presented: { error: null } }),
+      Story.Host.configure(box, "VPN ready", (host) => {
+        host.endpointBehavior().httpNetworkError = false;
+      }),
+      Story.advance("250 millis"),
+      Story.settle(),
+      Story.Client.expectConnected(box),
+    );
+  });
+
+  it.effect(
+    "keeps a slow live phone socket but replaces a silent one after a network switch",
+    () => {
+      const box = Story.Host.define("env-phone-live", {
+        label: "Remote",
+        httpBaseUrl: "http://100.101.102.65:3773",
+      });
+      return Story.make({ ...phone, name: "phone-live-switch", hosts: [box] })(
+        Story.Client.registerBearer(box),
+        Story.Client.awaitConnected(box),
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "350 millis" }),
+        Story.Network.wakeup("application-active-long"),
+        Story.settle(),
+        Story.advance("200 millis"),
+        Story.settle(),
+        Story.advance("300 millis"),
+        Story.settle(),
+        Connection.expectState(box, { phase: "connected", generation: 1, minConfirmedResumes: 1 }),
+        Connection.expectTransport(box, { socketCount: 1 }),
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.advance("1 second"),
+        Story.settle(),
+        Story.advance("1 second"),
+        Story.settle(),
+        Story.Client.expectConnected(box, { generation: 2 }),
+        Connection.expectTransport(box, { socketCount: 2 }),
+      );
+    },
+  );
+
   it.effect(
     "ignores offline for primary, gates relay while offline, honors retryNow, and prioritizes disconnect over wakeups",
     () => {

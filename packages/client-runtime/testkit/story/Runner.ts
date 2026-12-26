@@ -1,3 +1,4 @@
+import type { AuthClientPresentationMetadata } from "@t3tools/contracts/auth";
 import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { ServerConfig } from "@t3tools/contracts/server";
 import * as Clock from "effect/Clock";
@@ -89,6 +90,7 @@ export interface HostRef {
 export interface ClientStoryOptions {
   readonly name: string;
   readonly connection?: ConnectionLayer.ConnectionLayerOptions;
+  readonly clientMetadata?: AuthClientPresentationMetadata;
   readonly initialNetworkStatus?: NetworkStatus;
   readonly initialCloudAccount?: { readonly accountId: string; readonly clerkToken?: string };
   readonly withDpopSigner?: boolean;
@@ -222,6 +224,7 @@ const runStory = Effect.fn("ClientStory.run")(function* (
   options.seedStorage?.(storage);
 
   const platform = yield* makeFakePlatform({
+    ...(options.clientMetadata === undefined ? {} : { clientMetadata: options.clientMetadata }),
     ...(options.initialNetworkStatus === undefined
       ? {}
       : { initialNetworkStatus: options.initialNetworkStatus }),

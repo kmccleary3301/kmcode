@@ -55,6 +55,8 @@ const RETRY_BASE_DELAY_MS = 1_000;
 const LEARNED_ROUTE_SAVE_RETRY_DELAY_MS = 1_000;
 const RETRY_MAX_DELAY_MS = 300_000;
 const SESSION_LOSS_RETRY_DELAY_MS = 250;
+const MOBILE_FIRST_RETRY_MS = 250;
+const MOBILE_RETRY_GRACE_MS = 3_000;
 // Someone is approving this device on the host; check back soon rather than climbing the ladder.
 const APPROVAL_PENDING_RETRY_DELAY_MS = 4_000;
 // A request lives 10 minutes; past that nobody is approving, so a forgotten device backs off.
@@ -77,6 +79,10 @@ const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // is still unanswered this long connects a replacement beside the socket, and
 // whichever answers first wins. A healthy LAN or tailnet socket answers sooner.
 const RESUME_REPLACEMENT_AFTER = "150 millis";
+// A phone coming off an idle radio can take a few hundred milliseconds to
+// deliver a healthy VPN reply. Leave the host check its full second before
+// the long-resume deadline without opening a second socket on every wake.
+const MOBILE_REMOTE_REPLACEMENT_AFTER = "400 millis";
 // Pooled HTTP connections usually died with the socket, and a request on one
 // stalls until it times out. Before a replacement connects, host checks start
 // this far apart, each taking one such connection. The first answer drops the
@@ -220,6 +226,7 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
+  readonly mobile?: boolean;
   /** Route that connected last session; tried first on cold start. */
   readonly initialPreferredRouteId?: Option.Option<string>;
   readonly learnRoutes?: (input: {
@@ -237,9 +244,19 @@ export interface EnvironmentSupervisorOptions {
   readonly rememberConnectedRoute?: (routeId: string) => Effect.Effect<void>;
 }
 
-function retryDelayMs(failureCount: number, random: number): number {
-  const ceiling = Math.min(RETRY_MAX_DELAY_MS, RETRY_BASE_DELAY_MS * 2 ** (failureCount + 1));
-  return Math.round(ceiling / 2 + (ceiling / 2) * random);
+function isPathFailure(error: ConnectionAttemptError): boolean {
+  return (
+    error.httpStatus === undefined &&
+    (error.reason === "network" || error.reason === "transport" || error.reason === "timeout")
+  );
+}
+
+function retryDelayMs(failureCount: number, random: number, fastStart = false): number {
+  const first = fastStart ? MOBILE_FIRST_RETRY_MS : RETRY_BASE_DELAY_MS * 2;
+  const ceiling = Math.min(RETRY_MAX_DELAY_MS, first * 2 ** failureCount);
+  // Keep the fourth mobile retry just past a three-second radio or VPN startup.
+  const jitter = fastStart && failureCount < 4 ? 0.125 : 0.5;
+  return Math.round(ceiling * (1 - jitter + jitter * random));
 }
 
 interface SilentRoute {
@@ -371,6 +388,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   | ConnectionWakeups.ConnectionWakeups
 > {
   const target = entry.target;
+  const mobile = options?.mobile === true;
   const usesRelay = connectionRoutes(entry).some(
     (route) => route.target._tag === "RelayConnectionTarget",
   );
@@ -1109,10 +1127,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   };
 
   let wokeDuringSetup = false;
+  const mobilePathChanged = (signal: ConnectedLeaseSignal) =>
+    mobile && signal._tag === "Wakeup" && signal.reason === "network-changed";
+
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
-    let deviceOffline = (yield* connectivity.status) === "offline";
+    let deviceOffline =
+      target._tag === "PrimaryConnectionTarget" && (yield* connectivity.status) === "offline";
     for (;;) {
       const next = yield* Queue.take(signals);
       switch (next._tag) {
@@ -1140,8 +1162,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         case "BetterRouteAvailable":
           break;
         case "Wakeup":
-          // An attempt that ran into a long suspension is likely stuck.
-          if (next.reason === "application-active-long") {
+          // A suspended attempt or a phone request bound to the old interface can
+          // stay stuck even when the new path already works.
+          if (next.reason === "application-active-long" || mobilePathChanged(next)) {
             return true;
           }
           // Let a slow setup finish. If it fails on the old path, remember the wake it consumed.
@@ -1382,8 +1405,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let replacementDue: Fiber.Fiber<void> | undefined;
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (replacement !== undefined || replacementDue !== undefined) return;
-        if (!isResume(signal)) return;
-        replacementDue = yield* Effect.forkChild(Effect.sleep(RESUME_REPLACEMENT_AFTER));
+        if (!isResume(signal) && !mobilePathChanged(signal)) return;
+        const delay =
+          mobile && !answersQuickly(routeKind)
+            ? MOBILE_REMOTE_REPLACEMENT_AFTER
+            : RESUME_REPLACEMENT_AFTER;
+        replacementDue = yield* Effect.forkChild(Effect.sleep(delay));
       });
       yield* armReplacement(next);
       const stopSilentSocketCheck = Effect.suspend(() =>
@@ -1733,37 +1760,24 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     return outcome;
   }, Effect.ensuring(keepOrClearLease));
 
+  // The same Wi-Fi or cellular service can return before the VPN. It emits
+  // online without a path change, so the next failure needs a fresh retry budget.
+  const takeRetrySignal = Queue.take(signals).pipe(
+    Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
+    Effect.map(
+      (next) =>
+        (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) ||
+        (mobile && next._tag === "NetworkChanged" && next.network === "online"),
+    ),
+  );
+
   const waitForRetrySignal = Effect.fnUntraced(function* (delayMs: number) {
     yield* dropReplacement;
     // oxlint-disable-next-line effecttsgo/race-first-with-sleep-to-timeout -- the sleep is the retry delay (false), not a timeout around the signal loop
-    return yield* Effect.raceFirst(
-      Effect.sleep(delayMs).pipe(Effect.as(false)),
-      Effect.gen(function* () {
-        for (;;) {
-          const next = yield* Queue.take(signals);
-          switch (next._tag) {
-            case "Wakeup":
-              return ConnectionWakeups.resetsRetryBackoff(next.reason);
-            case "ConnectRequested":
-            case "DisconnectRequested":
-            case "RetryRequested":
-            case "NetworkChanged":
-              return false;
-            case "BetterRouteAvailable":
-              break;
-          }
-        }
-      }),
-    );
+    return yield* Effect.raceFirst(Effect.sleep(delayMs).pipe(Effect.as(false)), takeRetrySignal);
   });
 
-  const waitForSignal = dropReplacement.pipe(
-    Effect.andThen(Queue.take(signals)),
-    Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
-    Effect.map(
-      (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
-    ),
-  );
+  const waitForSignal = dropReplacement.pipe(Effect.andThen(takeRetrySignal));
 
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
@@ -1772,12 +1786,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     let retryAfterWake = false;
     let approvalWaits = 0;
     let latestFailure: ConnectionAttemptError | null = null;
+    let tryingSince: number | undefined;
     let pendingRetry = Option.none<PendingRetryTrace>();
     const resetRetryLadder = () => {
       failureCount = 0;
       backoffFailures = 0;
       retryAfterWake = false;
       approvalWaits = 0;
+      tryingSince = undefined;
       pendingRetry = Option.none();
     };
     let replacing = false;
@@ -1812,6 +1828,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attempt = failureCount + 1;
       const nextGeneration = generation + 1;
+      if (mobile && tryingSince === undefined) {
+        tryingSince = yield* Clock.currentTimeMillis;
+        if (latestFailure !== null && isPathFailure(latestFailure)) {
+          latestFailure = null;
+        }
+      }
       wokeDuringSetup = false;
       const outcome: AttemptOutcome = yield* Effect.acquireUseRelease(
         Scope.make(),
@@ -1843,6 +1865,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         // a socket the OS killed while the app was suspended: its replacement
         // reports no failure until it fails itself.
         latestFailure = null;
+        tryingSince = undefined;
         if (outcome.stable) {
           resetRetryLadder();
         }
@@ -1857,10 +1880,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
       const attemptSpan: Option.Option<Tracer.Span> = outcome.failure.attemptSpan;
       const error: ConnectionAttemptError = outcome.failure.error;
-      if (!outcome.established) {
-        latestFailure = error;
-      }
       if (error._tag === "ConnectionBlockedError") {
+        latestFailure = error;
         const blockedIntent = yield* Ref.get(intent);
         yield* setState({
           desired: blockedIntent.desired,
@@ -1894,6 +1915,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       const awaitingApproval =
         error.reason === "approval-pending" && approvalWaits <= APPROVAL_PENDING_FAST_RETRIES;
       if (!awaitingApproval) backoffFailures += 1;
+      const pathFailure = isPathFailure(error);
+      const fastStart = mobile && !outcome.established && pathFailure;
+      const now = yield* Clock.currentTimeMillis;
+      if (!outcome.established) {
+        // Uncached queries also read lastFailure. Keep them pending while the
+        // phone retries, but never hide a rejection or a request for approval.
+        latestFailure =
+          fastStart && tryingSince !== undefined && now - tryingSince < MOBILE_RETRY_GRACE_MS
+            ? null
+            : error;
+      }
       // Use the first jittered delay once without resetting the ladder. Even a wake during
       // every failed attempt must leave a full backoff between accelerated retries.
       retryAfterWake =
@@ -1901,8 +1933,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         !outcome.established &&
         !retryAfterWake &&
         backoffFailures > 1 &&
-        error.httpStatus === undefined &&
-        (error.reason === "network" || error.reason === "transport" || error.reason === "timeout");
+        pathFailure;
       const delayMs = awaitingApproval
         ? APPROVAL_PENDING_RETRY_DELAY_MS
         : firstLoss
@@ -1912,7 +1943,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                 APPROVAL_PENDING_RETRY_DELAY_MS,
                 retryDelayMs(backoffFailures - 1, yield* Random.next),
               )
-            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next);
+            : retryDelayMs(retryAfterWake ? 0 : backoffFailures - 1, yield* Random.next, fastStart);
       pendingRetry = Option.map(attemptSpan, (previousAttempt) => ({
         previousAttempt,
         failureCount,
@@ -1928,7 +1959,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         attempt,
         generation,
         lastFailure: latestFailure,
-        retryAt: (yield* Clock.currentTimeMillis) + delayMs,
+        retryAt: now + delayMs,
         refusedRouteIds: NO_REFUSED_ROUTES,
       });
       const applicationActivated = yield* waitForRetrySignal(delayMs);

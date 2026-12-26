@@ -71,7 +71,8 @@ import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
-import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
+import { FoldedMessageCard, foldedMessageSummary } from "./FoldedMessageCard";
+import { useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
 
 export interface EditQueuedRunRequest {
@@ -629,7 +630,6 @@ function QueuedMessage(props: {
   const senderRef =
     props.message?.linkedSender ??
     (senderThreadId === undefined ? null : scopeThreadRef(props.environmentId, senderThreadId));
-  const [expanded, setExpanded] = useState(false);
   const taskTitle = useScheduledTaskTitle(props.environmentId, scheduledTaskId);
   const senderShell = useQuietThreadShell(attribution === "agent" ? senderRef : null);
   const linkedSenderEnvironment = useEnvironment(
@@ -646,7 +646,8 @@ function QueuedMessage(props: {
           icon: CalendarClockIcon,
           label: gt`Automation`,
           fitLabel: true,
-          summary: taskTitle ?? summaryText.split(/\r?\n/, 1)[0] ?? "",
+          summary: taskTitle ?? foldedMessageSummary(summaryText),
+          titled: taskTitle !== undefined,
         }
       : attribution === "agent"
         ? {
@@ -655,85 +656,80 @@ function QueuedMessage(props: {
               senderTitle ||
               gt({ context: "fallback name of the agent that sent a message" })`Agent`,
             fitLabel: !senderTitle,
-            summary: summaryText.split(/\r?\n/).find((line) => line.trim()) ?? "",
+            summary: foldedMessageSummary(summaryText),
           }
         : null;
-  const bodyVisible = fold === null || expanded;
+
+  const content = (
+    <>
+      {props.thumbnails.length > 0 ? (
+        <span className="flex flex-wrap items-center gap-1">
+          {props.thumbnails.map((thumbnail) => (
+            <button
+              key={thumbnail.id}
+              type="button"
+              aria-label={gt`Preview ${{ name: thumbnail.name }}`}
+              disabled={!thumbnail.previewUrl}
+              className="size-8 overflow-hidden rounded-md border border-border/70 bg-background enabled:cursor-zoom-in"
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => {
+                const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
+                if (preview) props.onImageExpand(preview);
+              }}
+            >
+              {thumbnail.previewUrl ? (
+                <img
+                  src={thumbnail.previewUrl}
+                  alt={thumbnail.name}
+                  className="size-full object-cover"
+                />
+              ) : (
+                <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
+              )}
+            </button>
+          ))}
+        </span>
+      ) : null}
+      {/* In full, like a sent turn: a queued message is read before it is sent. */}
+      {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+    </>
+  );
 
   return (
     <>
       {attribution === "t3code" ? (
         <p className="me-1 text-2xs text-muted-foreground/70">
-          <T>Sent by T3 Code</T>
+          <T>Sent by KM Code</T>
         </p>
       ) : null}
       {presentation?.guestName === undefined ? null : (
         <GuestMessageName name={presentation.guestName} />
       )}
-      {/* Dashed and unfilled: a turn that has not been sent yet. */}
-      <div
-        className={cn(
-          "flex min-w-0 max-w-[80%] flex-col rounded-2xl border border-dashed text-sm",
-          props.isEditing
-            ? "border-primary/60 text-foreground"
-            : attribution === "guest"
-              ? "border-guest/50 text-muted-foreground"
-              : "border-muted-foreground/40 text-muted-foreground",
-          fold === null && "px-3 py-2",
-          fold !== null && expanded && "w-full",
-        )}
-        data-queued-message-bubble=""
-      >
-        {fold ? (
-          <FoldedMessageHeader
-            icon={fold.icon}
-            label={fold.label}
-            fitLabel={fold.fitLabel}
-            summary={fold.summary}
-            expanded={expanded}
-            onToggle={() => setExpanded((value) => !value)}
-          />
-        ) : null}
-        {bodyVisible ? (
-          <div
-            className={cn(
-              "flex flex-col gap-2",
-              fold !== null && "max-h-96 overflow-auto px-3 pb-2",
-            )}
-          >
-            {props.thumbnails.length > 0 ? (
-              <span className="flex flex-wrap items-center gap-1">
-                {props.thumbnails.map((thumbnail) => (
-                  <button
-                    key={thumbnail.id}
-                    type="button"
-                    aria-label={gt`Preview ${{ name: thumbnail.name }}`}
-                    disabled={!thumbnail.previewUrl}
-                    className="size-8 overflow-hidden rounded-md border border-border/70 bg-background enabled:cursor-zoom-in"
-                    onPointerDown={(event) => event.preventDefault()}
-                    onClick={() => {
-                      const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
-                      if (preview) props.onImageExpand(preview);
-                    }}
-                  >
-                    {thumbnail.previewUrl ? (
-                      <img
-                        src={thumbnail.previewUrl}
-                        alt={thumbnail.name}
-                        className="size-full object-cover"
-                      />
-                    ) : (
-                      <span aria-label={thumbnail.name} className="block size-full bg-muted/60" />
-                    )}
-                  </button>
-                ))}
-              </span>
-            ) : null}
-            {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
-          </div>
-        ) : null}
-      </div>
+      {fold ? (
+        <FoldedMessageCard
+          {...fold}
+          queued
+          disclosureKey="queued"
+          {...(props.isEditing ? { className: "border-primary/60" } : {})}
+        >
+          <div className="flex flex-col gap-2">{content}</div>
+        </FoldedMessageCard>
+      ) : (
+        // Dashed and unfilled: a turn that has not been sent yet.
+        <div
+          className={cn(
+            "flex min-w-0 max-w-[80%] flex-col gap-2 rounded-2xl border border-dashed px-3 py-2 text-sm",
+            props.isEditing
+              ? "border-primary/60 text-foreground"
+              : attribution === "guest"
+                ? "border-guest/50 text-muted-foreground"
+                : "border-muted-foreground/40 text-muted-foreground",
+          )}
+          data-queued-message-bubble=""
+        >
+          {content}
+        </div>
+      )}
       <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">

@@ -1686,11 +1686,11 @@
 .activity-disclosure-panel {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-duration) var(--ease-disclosure);
+  transition: grid-template-rows var(--motion-open) var(--ease-disclosure);
 }
 
 .activity-disclosure-panel[data-ending-style] {
-  transition-duration: var(--motion-exit);
+  transition-duration: var(--motion-close);
 }
 .activity-disclosure-panel[data-open] {
   grid-template-rows: 1fr;
@@ -1709,6 +1709,14 @@
 /* The measured box for content glides: flow-root keeps child margins inside it. */
 .activity-disclosure-content {
   display: flow-root;
+  transition: opacity 140ms var(--ease-disclosure) 40ms;
+}
+/* Text shows once there is room for it, and goes before the rows close over it. */
+.activity-disclosure-panel:is(:not([data-open]), [data-starting-style])
+  > .activity-disclosure-inner
+  > .activity-disclosure-content {
+  opacity: 0;
+  transition: opacity var(--motion-exit) var(--ease-disclosure);
 }
 
 /* The transcript's rows travel over a panel at the foot of a row (rowGlide), so it takes its new
@@ -1724,20 +1732,24 @@
 }
 [data-carries] .activity-disclosure-panel {
   transition-timing-function: step-start;
-  transition-duration: calc(var(--motion-duration) + var(--motion-exit));
+  transition-duration: calc(var(--motion-open) + var(--motion-close));
 }
 [data-carries] .activity-disclosure-panel:not([data-open]) > .activity-disclosure-inner {
   overflow: visible;
 }
 
 /* Keyboard toggles and instant overrides skip disclosure transition without affecting child animations */
-.activity-disclosure-panel[data-instant] {
+.activity-disclosure-panel[data-instant],
+.activity-disclosure-panel[data-instant]
+  > .activity-disclosure-inner
+  > .activity-disclosure-content {
   transition: none !important;
 }
 
 /* Reduced motion guard: instant state change with zero travel */
 @media (prefers-reduced-motion: reduce) {
-  .activity-disclosure-panel {
+  .activity-disclosure-panel,
+  .activity-disclosure-content {
     transition: none !important;
   }
 }

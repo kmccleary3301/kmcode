@@ -189,6 +189,7 @@
   gap: 1ch;
   width: 100%;
   min-width: 0;
+  height: auto;
   padding: 0 1ch;
   border: 0;
   background: transparent;
@@ -196,6 +197,17 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.km-transcript[data-transcript-style="terminal"] .folded-message {
+  width: 100%;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+.km-transcript[data-transcript-style="terminal"] .folded-message-body {
+  padding: 0 1ch;
 }
 
 .km-transcript[data-transcript-style="terminal"] [data-terminal-user-folded-header]::before {
@@ -208,6 +220,8 @@
   display: inline-flex;
   flex: 0 0 2ch;
   align-items: center;
+  height: auto;
+  background: transparent;
   color: var(--omp-muted);
 }
 
@@ -219,15 +233,17 @@
 .km-transcript[data-transcript-style="terminal"] .user-message-folded-label {
   min-width: 0;
   max-width: 28ch;
+  margin: 0;
   overflow: hidden;
   flex: 0 1 auto;
   color: var(--omp-text);
+  font-weight: inherit;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.km-transcript[data-transcript-style="terminal"] .user-message-folded-separator,
-.km-transcript[data-transcript-style="terminal"] .user-message-folded-summary {
+.km-transcript[data-transcript-style="terminal"]
+  :is(.user-message-folded-summary, .user-message-folded-time) {
   color: var(--omp-muted);
 }
 

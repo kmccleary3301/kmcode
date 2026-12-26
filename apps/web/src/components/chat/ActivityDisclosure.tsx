@@ -9,7 +9,7 @@ import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
 import { cn } from "~/lib/utils";
-import { FEEDBACK_MS, MOTION_MS, useSmoothHeight } from "~/lib/motion";
+import { CLOSE_MS, OPEN_MS, useSmoothHeight } from "~/lib/motion";
 /**
  * Derives the explicit collapsed cache key from a given disclosure key.
  * Follows the dual-key convention used across KM Code (e.g. `tool-collapsed:${id}`, `tool-output-collapsed:${id}`).
@@ -146,7 +146,7 @@ export interface ActivityDisclosurePanelProps extends React.HTMLAttributes<HTMLD
 
 /**
  * Animated collapsible panel using cross-browser grid-template-rows: 0fr ↔ 1fr
- * over --motion-duration in both directions, instant keyboard toggles, reduced-motion
+ * over --motion-open and --motion-close, instant keyboard toggles, reduced-motion
  * bypass, immediate closed/closing inertness, and a glide for content that changes
  * while open.
  */
@@ -173,8 +173,7 @@ export const ActivityDisclosurePanel = React.forwardRef<
   }, []);
 
   const effectiveInstant = instant || !isVisible;
-  // The open/close itself is a glide: opening reveals through the bottom fade,
-  // and enclosing glide boxes follow the track instead of chasing it.
+  // The open/close itself is a glide, so enclosing glide boxes follow the track instead of chasing it.
   const [glide, setGlide] = useState<{
     readonly open: boolean;
     readonly phase: "grow" | "shrink" | "settle" | null;
@@ -191,7 +190,7 @@ export const ActivityDisclosurePanel = React.forwardRef<
     if (glide.phase === null) return;
     const timer = setTimeout(
       () => setGlide({ open: glide.open, phase: glide.phase === "settle" ? null : "settle" }),
-      glide.open ? MOTION_MS : FEEDBACK_MS,
+      glide.open ? OPEN_MS : CLOSE_MS,
     );
     return () => clearTimeout(timer);
   }, [glide]);

@@ -89,11 +89,11 @@
 /* Disclosure chevrons turn on the same curve and length as the panel they open. */
 .motion-chevron {
   transition-property: transform, rotate, scale;
-  transition-duration: var(--motion-duration);
+  transition-duration: var(--motion-open);
   transition-timing-function: var(--ease-disclosure);
 }
 [aria-expanded="false"] .motion-chevron {
-  transition-duration: var(--motion-exit);
+  transition-duration: var(--motion-close);
 }
 /* A key press opens its panel at once, so the chevron turns at once too. */
 :where(button, summary, [role="button"]):focus-visible .motion-chevron,
@@ -238,12 +238,12 @@
   }
 }
 
-/* A box gliding taller (useSmoothHeight, an opening disclosure) fades its
- * bottom edge, so new lines come up through the fade; once it lands the fade
- * eases out and the last line settles to full contrast. Animations, not
- * transitions: these boxes already transition their own geometry. */
-[data-glide="grow"],
-[data-glide="settle"] {
+/* A box gliding taller (useSmoothHeight) fades its bottom edge, so new lines come up through the
+ * fade; once it lands the fade eases out and the last line settles to full contrast. Animations,
+ * not transitions: these boxes already transition their own geometry. A disclosure fades all it
+ * holds instead. */
+[data-glide="grow"]:not(.activity-disclosure-panel),
+[data-glide="settle"]:not(.activity-disclosure-panel) {
   -webkit-mask-image: linear-gradient(to bottom, black calc(100% - var(--glide-fade)), transparent);
   mask-image: linear-gradient(to bottom, black calc(100% - var(--glide-fade)), transparent);
 }
@@ -392,6 +392,54 @@
 [data-slot="composer-host"]::before,
 [data-slot="composer-shell"]::before {
   transform-origin: bottom;
+}
+
+/* Only while the card resizes, divide its glass at a straight stretch of the side.
+   The upper part slides behind that cut. Both pairs of corners keep their radius. */
+[data-composer-edge] {
+  display: none;
+}
+[data-slot="composer-shell"]:has([data-composer-gliding])::before,
+[data-slot="composer-host"]:has([data-composer-gliding])::before,
+[data-slot="composer-host"]:has([data-composer-gliding])::after {
+  visibility: hidden;
+}
+[data-chat-composer-main-surface][data-composer-gliding] {
+  background: transparent !important;
+  backdrop-filter: none !important;
+}
+[data-composer-gliding] > [data-composer-edge] {
+  pointer-events: none;
+  display: block;
+  position: absolute;
+  inset: 0 0 2rem;
+  overflow: clip;
+  z-index: -1;
+}
+[data-composer-gliding] > [data-composer-edge] > div,
+[data-chat-composer-main-surface][data-composer-gliding]::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: auto 0 0;
+  height: 2rem;
+  z-index: -1;
+  border: 1px solid var(--chat-composer-contrast-outline);
+  border-top: 0;
+  border-radius: 0 0 var(--radius-2xl) var(--radius-2xl);
+  background: color-mix(
+    in oklab,
+    var(--chat-composer-glass-surface) var(--glass-opacity),
+    transparent
+  );
+  backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
+}
+[data-composer-gliding] > [data-composer-edge] > div {
+  inset: 0;
+  height: auto;
+  border-top: 1px solid var(--chat-composer-contrast-outline);
+  border-bottom: 0;
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
 }
 
 /* The first paint and restored drafts have no starting style. A snapshot has its own source. */

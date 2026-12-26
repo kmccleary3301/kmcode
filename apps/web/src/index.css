@@ -289,6 +289,9 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --motion-row-stagger: 36ms;
   --motion-row-delay-limit: calc(4 * var(--motion-row-stagger));
   --motion-duration: 180ms;
+  /* What a press unfolds and folds: the panel, the rows around it and its chevron share a clock. */
+  --motion-open: 240ms;
+  --motion-close: 160ms;
   --motion-adjust: 150ms;
   --motion-move: 220ms;
   --motion-exit: var(--t3-motion-duration-fast, 100ms);

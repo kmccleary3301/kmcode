@@ -13,7 +13,9 @@
 ) {
   /* The bubble's edge lines up with the composer's, and its text takes the composer's measure:
    * a sent message keeps its line breaks, so it can travel without being set again. */
-  [data-message-role="user"]:has(> .group > [data-user-message-bubble] [data-user-message-body]) {
+  [data-message-role="user"]:has(
+    > .group > :is([data-folded-message], [data-user-message-bubble] [data-user-message-body])
+  ) {
     padding-inline: 0;
   }
   [data-message-role="user"] > .group > .bg-message:has([data-user-message-body]) {
@@ -133,10 +135,10 @@
     opacity: 0;
     transition:
       opacity var(--motion-adjust) var(--ease-disclosure),
-      transform var(--motion-exit) var(--ease-disclosure);
+      transform var(--motion-close) var(--ease-disclosure);
   }
   .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron {
-    transition-duration: var(--motion-adjust), var(--motion-duration);
+    transition-duration: var(--motion-adjust), var(--motion-open);
   }
   .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron,
   .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible .tool-disclosure-chevron {
@@ -472,70 +474,6 @@
      step, or its tag has no room to reach the edge and ellipsizes early. */
   [data-live-activity-intent] {
     width: 100%;
-  }
-}
-
-.km-transcript:is(
-  [data-transcript-style="minimal"],
-  [data-transcript-style="minimal-plus"],
-  [data-transcript-style="km"]
-) {
-  [data-user-message-folded-header] {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    width: 100%;
-    min-width: 0;
-    min-height: 1.75rem;
-    padding: 0 0.125rem;
-    border: 0;
-    background: transparent;
-    color: var(--muted-foreground);
-    font-size: 0.875rem;
-    font-weight: 400;
-    text-align: left;
-  }
-  [data-user-message-folded-header]:hover {
-    background: transparent;
-  }
-  .user-message-folded-icon {
-    display: inline-flex;
-    width: 1rem;
-    height: 1rem;
-    flex-shrink: 0;
-    align-items: center;
-    color: var(--muted-foreground);
-  }
-  .user-message-folded-icon svg {
-    width: 0.875rem;
-    height: 0.875rem;
-    opacity: 0.7;
-  }
-  .user-message-folded-label {
-    min-width: 0;
-    max-width: 36%;
-    overflow: hidden;
-    flex-shrink: 1;
-    color: color-mix(in srgb, var(--muted-foreground) 62%, transparent);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .user-message-folded-separator {
-    flex-shrink: 0;
-    color: color-mix(in srgb, var(--muted-foreground) 62%, transparent);
-  }
-  .user-message-folded-summary {
-    min-width: 0;
-    overflow: hidden;
-    flex: 1;
-    color: var(--muted-foreground);
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .user-message-folded-chevron {
-    flex-shrink: 0;
-    color: var(--muted-foreground);
-    opacity: 0.7;
   }
 }
 

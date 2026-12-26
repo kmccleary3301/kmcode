@@ -2,11 +2,12 @@ import {
   ARRIVE_EASING,
   ARRIVE_MS,
   ADJUST_MS,
+  CLOSE_MS,
   DISCLOSURE_EASING,
   FEEDBACK_MS,
   GLIDE_EASING,
   GLIDE_MS,
-  MOTION_MS,
+  OPEN_MS,
   MOVE_EASING,
   MOVE_MS,
   motionPreference,
@@ -30,6 +31,9 @@ export function advanceReplayScroll(viewport: HTMLElement, distance: number) {
 const PIN_WAIT_MS = 120;
 /** Frames watched after the list last changed. */
 const WATCHED_FRAMES = 3;
+/** Text a press unfolds shows once there is room for it. As in transcript.css. */
+const UNFOLD_TEXT_MS = 140;
+const UNFOLD_TEXT_DELAY_MS = 40;
 /** What a press opens can load its content a moment later. */
 const TOGGLE_MS = 1200;
 const READER_SCROLL_MS = 200;
@@ -497,7 +501,7 @@ export function createRowGlide(
     // A large fold can span most of the viewport. Give it the same soft tail as a send.
     const largeFold = grown < 0 && lanes.some(({ by }) => by > viewHeight / 4);
     const timing = toggled
-      ? { duration: grown > 0 ? MOTION_MS : FEEDBACK_MS, easing: DISCLOSURE_EASING }
+      ? { duration: grown > 0 ? OPEN_MS : CLOSE_MS, easing: DISCLOSURE_EASING }
       : chasing || largeFold
         ? { duration: GLIDE_MS, easing: GLIDE_EASING }
         : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
@@ -544,8 +548,10 @@ export function createRowGlide(
       ) {
         row.cell.animate([{ opacity: 0 }, {}], {
           id: GLIDE_ID,
-          duration: ARRIVE_MS,
-          easing: ARRIVE_EASING,
+          ...(toggled
+            ? { duration: UNFOLD_TEXT_MS, delay: UNFOLD_TEXT_DELAY_MS, easing: DISCLOSURE_EASING }
+            : { duration: ARRIVE_MS, easing: ARRIVE_EASING }),
+          fill: "backwards",
         });
       }
       if (Math.abs(by) < 1) return;
@@ -614,21 +620,18 @@ export function createRowGlide(
       list.append(cell);
       for (const box of cell.querySelectorAll("[data-bottom-stick-viewport]"))
         box.scrollTop = innerScroll.get(box) ?? 0;
-      const leaves = closes
-        ? uncover(
-            cell,
-            coveredBy(end - below.start - underway(below.row.cell)),
-            coveredBy(end - below.start),
-          )
-        : undefined;
-      const fades = toggled
-        ? undefined
-        : cell.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: ADJUST_MS,
-            easing: ARRIVE_EASING,
-            fill: "forwards",
-          });
-      (fades ?? leaves)!.onfinish = () => cell.remove();
+      if (closes)
+        uncover(
+          cell,
+          coveredBy(end - below.start - underway(below.row.cell)),
+          coveredBy(end - below.start),
+        );
+      const fades = cell.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: toggled ? FEEDBACK_MS : ADJUST_MS,
+        easing: toggled ? DISCLOSURE_EASING : ARRIVE_EASING,
+        fill: "forwards",
+      });
+      fades.onfinish = () => cell.remove();
     }
 
     // The compositor starts a glide a frame or more after the page starts a clip, and a row would
@@ -756,7 +759,9 @@ export function createRowGlide(
     const last =
       cell &&
       cell.getBoundingClientRect().bottom - panel.getBoundingClientRect().bottom < ROW_PADDING;
-    carryPanel(last && !still && now >= readerUntil ? cell : null);
+    // A card draws its foot, which has to move with what it holds.
+    const drawsFoot = trigger.closest("[data-draws-foot]") !== null;
+    carryPanel(last && !drawsFoot && !still && now >= readerUntil ? cell : null);
   };
   on("click", (event) => {
     const trigger = event.target instanceof Element && event.target.closest("[aria-expanded]");

@@ -543,13 +543,55 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
-  .step-row-enter,
+  /* The worker mounts an empty document before it has the first line. */
+  .step-row-enter > .timeline-reply-wait,
+  .timeline-reply-wait:has(
+    ~ [data-t3-part="timeline-markdown"]
+      :is([data-stream-mdx]:not(:empty), .chat-markdown:not([data-streaming]))
+  ) {
+    animation: motion-swap-out var(--motion-adjust) var(--ease-arrive) forwards;
+  }
+  .step-row-enter:not(.after-wait),
+  .step-row-enter.after-wait > [data-work-log-block],
   .motion-enter {
     animation: motion-enter var(--motion-arrive) var(--ease-arrive) backwards;
   }
-  [data-streaming] .stream-word {
+  [data-revealing] :is(.stream-word, tr, hr) {
     animation: stream-word-in var(--motion-arrive) var(--ease-arrive) var(--sm-anim-delay, 0ms)
       backwards;
+  }
+  /* Each row is one unit, including its borders and inline formatting. */
+  [data-revealing] tr .stream-word {
+    animation: none;
+  }
+  [data-revealing] tbody tr {
+    --sm-anim-delay: min(
+      calc(sibling-index() * var(--motion-row-stagger)),
+      var(--motion-row-delay-limit)
+    );
+  }
+  /* Keep the control's slot while the table grows underneath the last visible row. */
+  @media (prefers-reduced-motion: no-preference) {
+    [data-table-copy] {
+      transition:
+        opacity var(--motion-arrive) var(--ease-arrive),
+        filter var(--motion-arrive) var(--ease-arrive);
+    }
+    [data-revealing] [data-table-copy="pending"] {
+      opacity: 0;
+      filter: blur(2px);
+      visibility: hidden;
+    }
+    [data-revealing] [data-table-copy="ready"] {
+      transition-delay: var(--motion-row-stagger);
+      @starting-style {
+        opacity: 0;
+        filter: blur(2px);
+      }
+    }
+  }
+  [data-revealing] li::marker {
+    animation: stream-marker-in var(--motion-arrive) var(--ease-arrive);
   }
 
   /* The card fades and lifts as its disclosure height closes. */
@@ -713,6 +755,11 @@
     color: var(--foreground);
   }
 }
+@keyframes stream-marker-in {
+  from {
+    color: transparent;
+  }
+}
 @keyframes stream-word-in {
   from {
     opacity: 0;
@@ -761,7 +808,8 @@
     [data-transcript-style="km"]
   ) {
     .step-row-enter,
-    :is(.motion-enter, .motion-swap, .motion-swap-text, [data-streaming] .stream-word) {
+    :is(.motion-enter, .motion-swap, .motion-swap-text, [data-revealing] :is(.stream-word, tr, hr)),
+    [data-revealing] li::marker {
       animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
     }
     .minimal-agents-card {

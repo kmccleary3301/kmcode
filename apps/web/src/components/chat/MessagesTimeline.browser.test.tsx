@@ -373,6 +373,60 @@ it.each([false, true])("reveals only new replies at 16× (reduced motion %s)", a
   expect([...animated]).toEqual([]);
 });
 
+it("shows a fleeting thought once as a closed step, even as the next one starts", async () => {
+  const runId = RunId.make("brief-reasoning");
+  const props = {
+    ...baseProps(),
+    isWorking: true,
+    transcriptStyle: "minimal" as const,
+    latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
+  };
+  const prompt = message("Check the list", { runId });
+  const thought = (toolLifecycleStatus: "inProgress" | "completed") =>
+    work("brief", {
+      runId,
+      itemType: "reasoning",
+      tone: "thinking",
+      label: "Thought",
+      detail: "Compare row heights.",
+      toolLifecycleStatus,
+    });
+  const timeline = (...steps: Entry[]) => (
+    <MessagesTimeline {...props} timelineEntries={[prompt, ...steps]} />
+  );
+  await using screen = await renderElement(timeline());
+  await expect.element(screen.getByText("Check the list")).toBeVisible();
+  await screen.rerender(timeline(thought("inProgress")));
+  expect(screen.container.querySelector(".cursor-thinking-scroller")).toBeNull();
+  const read = work("read", {
+    runId,
+    itemType: "command_execution",
+    label: "Ran command",
+    command: "ls",
+    toolLifecycleStatus: "inProgress",
+  });
+  await screen.rerender(timeline(thought("completed"), read));
+  const summary = screen.getByRole("button", { name: "Compare row heights." });
+  await expect.element(summary).toBeVisible();
+  const line = summary.element();
+  await screen.rerender(
+    timeline(
+      thought("completed"),
+      read,
+      work("next", {
+        runId,
+        itemType: "reasoning",
+        tone: "thinking",
+        label: "Thought",
+        detail: "Check widths.",
+        toolLifecycleStatus: "inProgress",
+      }),
+    ),
+  );
+  expect(summary.element()).toBe(line);
+  expect(screen.container.querySelector(".cursor-thinking-scroller")).toBeNull();
+});
+
 it("keeps a thought on screen as it ends and folds", async () => {
   const runId = RunId.make("run-thinking");
   const props = {

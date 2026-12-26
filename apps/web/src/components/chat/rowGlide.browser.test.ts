@@ -1,6 +1,7 @@
+import "~/motion.css";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { carryTranscript, createRowGlide } from "./rowGlide";
+import { advanceReplayScroll, carryTranscript, createRowGlide } from "./rowGlide";
 
 const ROW = 40;
 const VIEW = 200;
@@ -8,7 +9,7 @@ const VIEW = 200;
 /** A list that places its rows the way the transcript's does: absolute cells in a sized box. */
 function list(ids: string[], live = true, replay = false) {
   const viewport = document.createElement("div");
-  viewport.style.cssText = `position:relative;height:${VIEW}px;width:300px;overflow:auto`;
+  viewport.style.cssText = `position:relative;height:${VIEW}px;width:300px;overflow:auto;overflow-anchor:none`;
   const rows = document.createElement("div");
   rows.style.position = "relative";
   viewport.append(rows);
@@ -95,6 +96,69 @@ describe("row glide", () => {
     glided.show([...five.slice(1), "f"]);
     await seen();
     expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it.each([false, true])(
+    "uses space left by a live fold before pushing earlier rows up (replay %s)",
+    async (replay) => {
+      using glided = list([...five, "reply"], true, replay);
+      const end = glided.viewport.appendChild(document.createElement("div"));
+      end.dataset.timelineEndSpace = "";
+      await seen();
+      const line = glided.cells.get("b")!;
+      const top = line.getBoundingClientRect().top;
+      glided.show([...five.slice(0, -1), "reply"]);
+      await seen();
+      expect(end.offsetHeight).toBe(ROW);
+      expect(glided.viewport.scrollTop).toBe(ROW);
+      expect(starts(line, "translate")).toBeUndefined();
+      expect(line.getBoundingClientRect().top).toBe(top);
+      expect(starts(glided.cells.get("reply")!, "translate")).toBeDefined();
+
+      glided.show([...five.slice(0, -1), "reply", "tool"]);
+      await seen();
+      expect(end.offsetHeight).toBe(0);
+      expect(glided.viewport.scrollTop).toBe(ROW);
+      expect(line.getBoundingClientRect().top).toBe(top);
+    },
+  );
+
+  it("keeps a replay advance even when a fold clamps it before the scroll event", async () => {
+    using glided = list([...five, "step"], true, true);
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    glided.viewport.scrollTop = 0;
+    await seen();
+    advanceReplayScroll(glided.viewport, ROW);
+    glided.show(five);
+    await seen();
+    expect(glided.viewport.scrollTop).toBe(ROW);
+    expect(end.offsetHeight).toBe(ROW);
+  });
+
+  it("carries a replay row that will enter view before a fold lands", async () => {
+    using glided = list([...five, "fold", "below"], true, true);
+    glided.viewport.scrollTop = 0;
+    await seen();
+    glided.show([...five, "below"]);
+    glided.viewport.scrollTop = 0;
+    await seen();
+    expect(starts(glided.cells.get("below")!, "translate")).toBeDefined();
+  });
+
+  it("releases unused space without moving a reader who scrolled up", async () => {
+    using glided = list([...five, "reply"]);
+    const end = glided.viewport.appendChild(document.createElement("div"));
+    end.dataset.timelineEndSpace = "";
+    await seen();
+    glided.show([...five.slice(0, -1), "reply"]);
+    await seen();
+    expect(end.offsetHeight).toBe(ROW);
+    glided.viewport.dispatchEvent(new WheelEvent("wheel"));
+    glided.viewport.scrollTop = 0;
+    await vi.waitFor(() => expect(end.offsetHeight).toBe(0));
+    expect(glided.viewport.scrollTop).toBe(0);
+    expect(starts(glided.cells.get("b")!, "translate")).toBeUndefined();
   });
 
   it("keeps the line above a new reply readable through successive arrivals", async () => {
@@ -313,6 +377,26 @@ describe("row glide", () => {
     expect(leaving()[0]!.inert).toBe(true);
     expect(leaving()[0]!.querySelector("[data-timeline-row-id]")).toBeNull();
     await vi.waitFor(() => expect(leaving()).toEqual([]));
+  });
+
+  it("holds the fade of a word when a thought leaves mid-reveal", async () => {
+    using glided = list(["ask", "heading", "thought", "reply"]);
+    const thought = glided.cells.get("thought")!.querySelector("button")!;
+    thought.innerHTML = '<span data-revealing><span class="stream-word">Done</span></span>';
+    const word = thought.querySelector<HTMLElement>(".stream-word")!;
+    await seen();
+    word.dispatchEvent(
+      new AnimationEvent("animationstart", {
+        animationName: "stream-word-in",
+        elapsedTime: 0.1,
+      }),
+    );
+    glided.show(["ask", "line", "reply"]);
+    await vi.waitFor(() => {
+      expect(word.closest("[data-leaving]")).not.toBeNull();
+      expect(getComputedStyle(word).animationPlayState).toBe("paused");
+      expect(Number.parseFloat(getComputedStyle(word).animationDelay)).toBeLessThanOrEqual(-0.1);
+    });
   });
 
   it("fades a folded thought as it was scrolled, also next to a taller line", async () => {

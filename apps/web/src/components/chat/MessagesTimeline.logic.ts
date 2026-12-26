@@ -2607,6 +2607,7 @@ export function deriveMessagesTimelineRows(
     layout?: "flat" | "grouped";
     activityStatus?: TimelineActivityStatus | undefined;
     workingRowId?: string | undefined;
+    holdThoughtClosed?: boolean;
     workCompletedAt?: string | null | undefined;
     /** Native subagent work has no app run; runless entries form the live response. */
     runlessWorkActive?: boolean;
@@ -3143,7 +3144,7 @@ export function deriveMessagesTimelineRows(
         entry.entry.itemType === "reasoning" &&
         Boolean(entry.entry.detail?.trim()),
     );
-    if (index >= activeTurnHeaderIndex)
+    if (index >= activeTurnHeaderIndex && !input.holdThoughtClosed)
       keptThought = {
         id: timelineEntries[index]!.id,
         last:

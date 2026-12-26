@@ -8,15 +8,17 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isActiveSubagentStatus } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts/orchestrationV2";
-import { useState } from "react";
-import Animated from "react-native-reanimated";
-import {
-  FADE_IN,
-  FADE_OUT,
-  MotionSwap,
-  SHORT_FADE_IN,
-  useMobileMotion,
-} from "../../components/ui/Motion";
+import Animated, {
+  FadeIn,
+  FadeOut,
+  LayoutAnimationConfig,
+  withDelay,
+  withTiming,
+  type LayoutAnimationFunction,
+} from "react-native-reanimated";
+import { MOBILE_MOTION } from "../../lib/designTokens";
+import { MOBILE_EASING } from "../../lib/easing";
+import { FADE_IN, MotionSwap, SHORT_FADE_IN, useMobileMotion } from "../../components/ui/Motion";
 import { AppText as Text } from "../../components/ui/AppText";
 import type { ThreadFeedEntry } from "@t3tools/client-runtime/work-log/thread-feed";
 import { environmentThreadDetails } from "../../state/threads";
@@ -31,6 +33,34 @@ import { WorkLogBlock, WorkLogIconSlot, WorkLogPressable } from "./work-log-layo
 
 import { useOpenThreadInspector } from "./thread-inspector-navigation";
 import { useOpenLinkedThreadRead } from "./useOpenLinkedThread";
+
+// The group shows a changing subset in launch order. The rows set off as the disclosure
+// fades and reach its place once it is gone, then the newly visible agent fades in.
+const MAKE_ROOM = MOBILE_MOTION.press / 2;
+const LEAVE_GROUP = FadeOut.duration(MOBILE_MOTION.press).easing(MOBILE_EASING.arrive);
+const JOIN_GROUP = FadeIn.duration(MOBILE_MOTION.swap)
+  .delay(MAKE_ROOM + MOBILE_MOTION.adjust)
+  .easing(MOBILE_EASING.arrive);
+const MOVE_AGENT: LayoutAnimationFunction = (values) => {
+  "worklet";
+  const offset = values.currentOriginY - values.targetOriginY;
+  return {
+    initialValues: { transform: [{ translateY: offset }] },
+    animations: {
+      transform: [
+        {
+          translateY: withDelay(
+            MAKE_ROOM,
+            withTiming(0, {
+              duration: MOBILE_MOTION.swap,
+              easing: MOBILE_EASING.move,
+            }),
+          ),
+        },
+      ],
+    },
+  };
+};
 
 type SubagentItem = Extract<OrchestrationV2TurnItem, { type: "subagent" }>;
 function AgentMark({ environmentId, item }: { environmentId: EnvironmentId; item: SubagentItem }) {
@@ -82,107 +112,115 @@ export function ThreadSubagentGroup(props: {
       progress: live?.progress ?? item.progress,
     };
   });
-  const [initialCount] = useState(agents.length);
-  const [hadToggle] = useState(!!toggle);
   const { reduced } = useMobileMotion();
-  const enter = reduced ? SHORT_FADE_IN : FADE_IN;
+  const enter = reduced ? SHORT_FADE_IN : JOIN_GROUP;
   const reach = useLinkedThreadReach(props.environmentId, agents);
   return (
     <WorkLogBlock continues={props.entry.continuesWorkLog}>
-      {agents.map((agent, index) => {
-        const presentation = resolveSubagentRowPresentation(agent, false, messages);
-        // A task in a linked environment opens there, if this app is connected to it.
-        const target = subagentThreadTarget(
-          agent,
-          props.environmentId,
-          reach.ownConnection,
-          reach.isLinked,
-        );
-        return (
-          // A different agent can take over this slot when one finishes.
-          // oxlint-disable-next-line react/no-array-index-key -- The slot stays in place as its name and clock crossfade.
-          <Animated.View key={index} entering={index >= initialCount ? enter : undefined}>
-            <WorkLogPressable
-              accessible
-              accessibilityRole={target === null ? undefined : "link"}
-              accessibilityHint={
-                target === null
-                  ? gt`Provider-managed agent`
-                  : target.linked === undefined
-                    ? gt`Opens this agent's thread`
-                    : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
-              }
-              disabled={target === null}
-              onPress={() => {
-                if (target === null) return;
-                if (target.linked !== undefined) {
-                  openLinkedRead(target, target.linked, agent.title, {
-                    source: {
-                      environmentId: props.environmentId,
-                      threadId: members[0]!.threadId,
-                    },
-                  });
-                  return;
-                }
-                if (
-                  openInspector(
-                    { environmentId: props.environmentId, threadId: members[0]!.threadId },
-                    {
-                      type: "thread",
-                      environmentId: target.environmentId,
-                      threadId: target.threadId,
-                    },
-                  )
-                )
-                  return;
-                navigation.dispatch(
-                  StackActions.push("Thread", {
-                    environmentId: String(target.environmentId),
-                    threadId: String(target.threadId),
-                  }),
-                );
-              }}
+      <LayoutAnimationConfig skipEntering>
+        {agents.map((agent) => {
+          const presentation = resolveSubagentRowPresentation(agent, false, messages);
+          // A task in a linked environment opens there, if this app is connected to it.
+          const target = subagentThreadTarget(
+            agent,
+            props.environmentId,
+            reach.ownConnection,
+            reach.isLinked,
+          );
+          return (
+            <Animated.View
+              key={agent.subagentId}
+              layout={reduced ? undefined : MOVE_AGENT}
+              entering={enter}
+              exiting={reduced ? undefined : LEAVE_GROUP}
             >
-              <WorkLogIconSlot>
-                <AgentMark item={agent} environmentId={props.environmentId} />
-              </WorkLogIconSlot>
-              <MotionSwap value={presentation.title} style={{ minWidth: 0, flex: 1 }}>
-                {(title) => (
-                  <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
-                    {title}
-                  </Text>
-                )}
-              </MotionSwap>
-              <AgentElapsed agent={agent} />
-              <MotionSwap value={presentation.statusLabel}>
-                {(label) => (
-                  <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                    {label}
-                  </Text>
-                )}
-              </MotionSwap>
-              <SubagentStatusDot tone={presentation.tone} />
-            </WorkLogPressable>
-          </Animated.View>
-        );
-      })}
-      {toggle ? (
-        <Animated.View entering={hadToggle ? undefined : enter} exiting={FADE_OUT}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityState={{ expanded: toggle.expanded }}
-            accessibilityValue={{ text: toggle.summary }}
-            onPress={() => props.onToggle(toggle.groupId, props.entry.id)}
-            className="min-h-[44px] justify-center pl-8 active:opacity-70"
+              <WorkLogPressable
+                accessible
+                accessibilityRole={target === null ? undefined : "link"}
+                accessibilityHint={
+                  target === null
+                    ? gt`Provider-managed agent`
+                    : target.linked === undefined
+                      ? gt`Opens this agent's thread`
+                      : gt`Opens a read-only view of this agent's thread on ${{ label: target.linked.label }}`
+                }
+                disabled={target === null}
+                onPress={() => {
+                  if (target === null) return;
+                  if (target.linked !== undefined) {
+                    openLinkedRead(target, target.linked, agent.title, {
+                      source: {
+                        environmentId: props.environmentId,
+                        threadId: members[0]!.threadId,
+                      },
+                    });
+                    return;
+                  }
+                  if (
+                    openInspector(
+                      { environmentId: props.environmentId, threadId: members[0]!.threadId },
+                      {
+                        type: "thread",
+                        environmentId: target.environmentId,
+                        threadId: target.threadId,
+                      },
+                    )
+                  )
+                    return;
+                  navigation.dispatch(
+                    StackActions.push("Thread", {
+                      environmentId: String(target.environmentId),
+                      threadId: String(target.threadId),
+                    }),
+                  );
+                }}
+              >
+                <WorkLogIconSlot>
+                  <AgentMark item={agent} environmentId={props.environmentId} />
+                </WorkLogIconSlot>
+                <MotionSwap value={presentation.title} style={{ minWidth: 0, flex: 1 }}>
+                  {(title) => (
+                    <Text numberOfLines={1} className="font-t3-medium text-sm text-foreground">
+                      {title}
+                    </Text>
+                  )}
+                </MotionSwap>
+                <AgentElapsed agent={agent} />
+                <MotionSwap value={presentation.statusLabel}>
+                  {(label) => (
+                    <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                      {label}
+                    </Text>
+                  )}
+                </MotionSwap>
+                <SubagentStatusDot tone={presentation.tone} />
+              </WorkLogPressable>
+            </Animated.View>
+          );
+        })}
+        {toggle ? (
+          <Animated.View
+            key="disclosure"
+            entering={reduced ? SHORT_FADE_IN : FADE_IN}
+            exiting={reduced ? undefined : LEAVE_GROUP}
+            layout={reduced ? undefined : MOVE_AGENT}
           >
-            <Text className="text-sm text-foreground-muted">
-              {toggle.expanded
-                ? gt`Show less`
-                : gt`${plural({ count: toggle.count }, { one: part`Show ${{ count: toggle.count }} more`, other: part`Show ${{ count: toggle.count }} more` })}`}
-            </Text>
-          </Pressable>
-        </Animated.View>
-      ) : null}
+            <Pressable
+              accessibilityRole="button"
+              accessibilityState={{ expanded: toggle.expanded }}
+              accessibilityValue={{ text: toggle.summary }}
+              onPress={() => props.onToggle(toggle.groupId, props.entry.id)}
+              className="min-h-[44px] justify-center pl-8 active:opacity-70"
+            >
+              <Text className="text-sm text-foreground-muted">
+                {toggle.expanded
+                  ? gt`Show less`
+                  : gt`${plural({ count: toggle.count }, { one: part`Show ${{ count: toggle.count }} more`, other: part`Show ${{ count: toggle.count }} more` })}`}
+              </Text>
+            </Pressable>
+          </Animated.View>
+        ) : null}
+      </LayoutAnimationConfig>
     </WorkLogBlock>
   );
 }

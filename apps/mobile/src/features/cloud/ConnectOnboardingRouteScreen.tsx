@@ -110,7 +110,7 @@ function ConfiguredConnectOnboardingRouteScreen() {
               <ConnectionTracesSwitch />
             </RaisedSurface>
             <Text className="px-2 text-sm leading-normal text-foreground-muted">
-              {gt`Helps the T3 Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About T3 Code > Diagnostics.`}
+              {gt`Helps the KM Code team fix connection problems. Traces hold timings, error types, an ID for this app session, and the app version, never your threads, prompts, or code. You can change this in Settings > About KM Code > Diagnostics.`}
             </Text>
           </View>
         ) : null}

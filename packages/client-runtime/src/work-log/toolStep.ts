@@ -34,6 +34,7 @@ const TOOL_VERBS: Record<string, readonly [active: string | Msg, settled: string
   eval: [msg("Running"), msg("Ran")],
   todo: [msg("Updating plan"), msg("Updated plan")],
   task: [msg("Delegating"), msg("Delegated")],
+  manage_task: [msg("Managing task"), msg("Managed task")],
   browser: [msg("Browsing"), msg("Browsed")],
   fetch: [msg("Fetching"), msg("Fetched")],
   view_image: [msg("Viewing"), msg("Viewed")],
@@ -72,6 +73,14 @@ function firstOfMany(values: ReadonlyArray<string>): string {
 function stringList(value: unknown): string[] {
   return (Array.isArray(value) ? value : [value]).filter(
     (entry): entry is string => typeof entry === "string" && entry.trim().length > 0,
+  );
+}
+
+// Providers also send unregistered tools as mcp__server__name or mcp_server_name.
+// Keep the wire name in details and copies, never in the step headline.
+function readableToolName(value: string): string {
+  return value.replace(/\bmcp_(?:_\S+?__|[^_\s]+_)?([\w.-]+)/giu, (_, action: string) =>
+    action.replace(/[_-]+/gu, " "),
   );
 }
 
@@ -270,6 +279,9 @@ function deriveToolVerbObject(
         resolve(msg("plan"));
       break;
     }
+    case "manage_task":
+      object = text("title") ?? text("name") ?? "";
+      break;
     case "task": {
       const tasks = Array.isArray(args.tasks) ? args.tasks : [];
       const first = asRecord(tasks.at(0));
@@ -518,8 +530,8 @@ export function workEntryStep(
             : (jobs?.outcome ?? null);
   const clean = (value: string) => truncate(value.replace(/\s+/gu, " ").trim(), 200);
   if (intent) intent = clean(intent);
-  object = clean(object);
-  verb = clean(verb);
+  object = path ? clean(object) : readableToolName(clean(object));
+  verb = readableToolName(clean(verb));
   if (folder) folder = truncate(clean(folder), 75);
   const suffix = [folder, outcome].filter(Boolean).join(" · ");
   const headline = [verb, object].filter(Boolean).join(" ");

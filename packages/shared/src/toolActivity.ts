@@ -110,7 +110,43 @@ export type DynamicToolTitle =
   | { readonly kind: "title"; readonly title: string }
   | { readonly kind: "computer-use" }
   | { readonly kind: "run-javascript" }
+  | { readonly kind: "task-stop" | "task-check" | "task-list" | "task-manage" }
+  | { readonly kind: "timer"; readonly minutes: number | undefined }
+  | { readonly kind: "steps-update" | "question" }
   | { readonly kind: "skill"; readonly name: string };
+
+/** Antigravity names its own tools "Run manage_task"; say what the call did instead. */
+function antigravityToolTitle(
+  toolName: string | null | undefined,
+  input: unknown,
+): DynamicToolTitle | undefined {
+  switch (toolName) {
+    case "Run manage_task":
+      switch (asRecord(input)?.Action) {
+        case "kill":
+          return { kind: "task-stop" };
+        case "status":
+          return { kind: "task-check" };
+        case "list":
+          return { kind: "task-list" };
+        default:
+          return { kind: "task-manage" };
+      }
+    case "Run schedule": {
+      const seconds = asRecord(input)?.DurationSeconds;
+      return {
+        kind: "timer",
+        minutes: typeof seconds === "number" ? Math.max(1, Math.round(seconds / 60)) : undefined,
+      };
+    }
+    case "Run update_steps":
+      return { kind: "steps-update" };
+    case "Run ask_question":
+      return { kind: "question" };
+    default:
+      return undefined;
+  }
+}
 
 export function describeDynamicToolTitle(
   toolName: string | null | undefined,
@@ -130,7 +166,9 @@ export function describeDynamicToolTitle(
       : { kind: "run-javascript" };
   }
   const skill = claudeSkillInvocation(toolName, input);
-  return skill === undefined ? undefined : { kind: "skill", name: skill.name };
+  return skill === undefined
+    ? antigravityToolTitle(toolName, input)
+    : { kind: "skill", name: skill.name };
 }
 
 export function dynamicToolTitle(
@@ -148,6 +186,20 @@ export function dynamicToolTitle(
       return "Computer use";
     case "run-javascript":
       return "Run JavaScript";
+    case "task-stop":
+      return "Stopped a background task";
+    case "task-check":
+      return "Checked a background task";
+    case "task-list":
+      return "Listed background tasks";
+    case "task-manage":
+      return "Managed a background task";
+    case "timer":
+      return title.minutes === undefined ? "Set a timer" : `Set a timer for ${title.minutes} min`;
+    case "steps-update":
+      return "Updated to-dos";
+    case "question":
+      return "Asked a question";
     case "skill":
       return `Skill: ${title.name}`;
   }

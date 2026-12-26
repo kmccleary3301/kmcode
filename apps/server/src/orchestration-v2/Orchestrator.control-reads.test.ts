@@ -19,6 +19,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  type ThreadToolOverrides,
   TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -476,18 +477,36 @@ it.effect("a change to a thread's tool overrides waits for its work and replaces
           resolvedAt: status === "resolved" ? now : null,
         },
       });
-    const setOverrides = (commandId: CommandId) =>
+    const setOverrides = (
+      commandId: CommandId,
+      toolOverrides: ThreadToolOverrides = { mcpServers: { github: true } },
+    ) =>
       orchestrator.dispatch({
         type: "thread.tool-overrides.set",
         commandId,
         threadId,
-        toolOverrides: { mcpServers: { github: true } },
+        toolOverrides,
       });
+    const aperture = { entity: "research", project: "llm" };
 
     yield* request("pending");
     const busy = CommandId.make("tool-overrides:busy");
     assert.isTrue(Result.isFailure(yield* setOverrides(busy).pipe(Effect.result)));
     assert.deepEqual(yield* outbox.listByCommandId(busy), []);
+    // The Aperture tools read their project on each call, so it changes mid-run and ends nothing.
+    const attached = CommandId.make("tool-overrides:attached");
+    yield* setOverrides(attached, { aperture });
+    assert.deepEqual((yield* projections.getThreadProjection(threadId)).thread.toolOverrides, {
+      aperture,
+    });
+    assert.deepEqual(yield* outbox.listByCommandId(attached), []);
+    // A switch beside it still waits.
+    const mixed = CommandId.make("tool-overrides:mixed");
+    assert.isTrue(
+      Result.isFailure(
+        yield* setOverrides(mixed, { aperture, mcpServers: { github: true } }).pipe(Effect.result),
+      ),
+    );
 
     yield* request("resolved");
     const changed = CommandId.make("tool-overrides:changed");

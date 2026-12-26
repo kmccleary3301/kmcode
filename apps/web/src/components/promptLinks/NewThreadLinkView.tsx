@@ -151,6 +151,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
       return;
     }
     setState({ status: "opened" });
+    useComposerDraftStore.getState().setDraftThreadContext(opened.draftId, {
+      aperture: (link.kind === "new" && link.aperture) || null,
+    });
     const notes: Array<string> = [];
     if (link.kind === "new" && link.provider !== null) {
       const providers =

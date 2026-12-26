@@ -4584,6 +4584,8 @@ export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
   ]),
   /** The group a new thread starts in. Ignored for an existing thread or while Thread groups is off. */
   group: Schema.optional(ThreadGroup),
+  /** A new thread's tool switches. Ignored for an existing thread. */
+  toolOverrides: Schema.optional(ThreadToolOverrides),
   initialMessage: Schema.optional(
     Schema.Struct({
       messageId: Schema.optional(MessageId),

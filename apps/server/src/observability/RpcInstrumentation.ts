@@ -48,6 +48,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.apertureTestConnection]: "provider",
   [WS_METHODS.apertureFetch]: "provider",
   [WS_METHODS.apertureResolveObjects]: "provider",
+  [WS_METHODS.apertureListProjects]: "provider",
   [WS_METHODS.providerAuthStart]: "provider",
   [WS_METHODS.providerConsumeResetCredit]: "provider",
   [WS_METHODS.providerAuthComplete]: "provider",

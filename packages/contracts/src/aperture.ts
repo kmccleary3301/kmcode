@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { ApertureProjectRef } from "./agentTools.ts";
 import { ThreadId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const ApertureConnectionErrorCode = Schema.Literals([
@@ -122,3 +123,11 @@ export const ApertureResolveObjectsResult = Schema.Struct({
   objects: Schema.Array(ApertureObjectEntry),
 });
 export type ApertureResolveObjectsResult = typeof ApertureResolveObjectsResult.Type;
+
+export const ApertureListProjectsInput = Schema.Struct({});
+
+/** The projects the configured key can read. */
+export const ApertureListProjectsResult = Schema.Struct({
+  projects: Schema.Array(ApertureProjectRef),
+});
+export type ApertureListProjectsResult = typeof ApertureListProjectsResult.Type;

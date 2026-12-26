@@ -9,6 +9,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import {
   ApertureObjectCard,
   ApertureObjectUnavailable,
+  type ApertureProjectRef,
   type ApertureObjectEntry,
   type ApertureConnectionError as ApertureConnectionErrorType,
   type ApertureConnectionErrorCode,
@@ -73,6 +74,11 @@ export class ApertureConnection extends Context.Service<
     readonly projects: (
       entity: string,
     ) => Effect.Effect<ReadonlyArray<ApertureProject>, ApertureConnectionErrorType>;
+    /** Every project the key can read, across the entities it belongs to. */
+    readonly readableProjects: Effect.Effect<
+      ReadonlyArray<ApertureProjectRef>,
+      ApertureConnectionErrorType
+    >;
     readonly health: Effect.Effect<boolean, ApertureConnectionErrorType>;
     readonly ready: Effect.Effect<boolean, ApertureConnectionErrorType>;
     /** One entry per path, in order. Anything that keeps Aperture from answering is "unavailable". */
@@ -319,25 +325,59 @@ const make = Effect.gen(function* () {
     ).pipe(Effect.map(({ objects }) => objects));
   });
 
+  const viewer = readJson(
+    { method: "GET", path: "/api/v1/viewer", body: null, accept: "application/json" },
+    ApertureViewerDto,
+  );
+
+  const projects = Effect.fn("ApertureConnection.projects")((entity: string) =>
+    readJson(
+      {
+        method: "GET",
+        path: `/api/v1/entities/${encodeURIComponent(entity)}/projects`,
+        body: null,
+        accept: "application/json",
+      },
+      Schema.Array(ApertureProjectDto),
+    ),
+  );
+
+  const readableProjects = Effect.gen(function* () {
+    const { aperture } = yield* serverSettings.getSettings.pipe(
+      Effect.mapError(() => connectionError("unreachable", "Aperture settings could not be read.")),
+    );
+    if (!aperture.enabled) {
+      return yield* Effect.fail(connectionError("unreachable", "Aperture is off."));
+    }
+    const { memberships } = yield* viewer;
+    const entities = new Set(
+      [aperture.defaultEntity.trim(), ...memberships.map(({ entity }) => entity.name)].filter(
+        (entity) => entity !== "",
+      ),
+    );
+    const found = yield* Effect.forEach(
+      entities,
+      (entity) =>
+        projects(entity).pipe(
+          Effect.map((list) => list.map(({ name }) => ({ entity, project: name }))),
+          // A default entity that no longer exists hides nothing else.
+          Effect.catchIf(
+            (error) => error.code === "bad_response",
+            () => Effect.succeed([]),
+          ),
+        ),
+      { concurrency: 4 },
+    );
+    return found.flat();
+  });
+
   return ApertureConnection.of({
     request,
+    readableProjects,
     resolveObjects,
     searchObjects,
-    viewer: readJson(
-      { method: "GET", path: "/api/v1/viewer", body: null, accept: "application/json" },
-      ApertureViewerDto,
-    ),
-    projects: Effect.fn("ApertureConnection.projects")((entity) =>
-      readJson(
-        {
-          method: "GET",
-          path: `/api/v1/entities/${encodeURIComponent(entity)}/projects`,
-          body: null,
-          accept: "application/json",
-        },
-        Schema.Array(ApertureProjectDto),
-      ),
-    ),
+    viewer,
+    projects,
     health,
     ready,
   });

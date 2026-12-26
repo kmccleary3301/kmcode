@@ -30,6 +30,12 @@ A link to an Aperture project, run or sweep draws as a small chip in the thread,
 
 The address must be under your **Web URL**. If Aperture is off or cannot be reached, or the API key cannot read the object, you see an ordinary link.
 
+## Attach a thread to a project
+
+When Aperture is on, a button beside the thread's title picks the project that thread is about. Its agents then use that project instead of **Default project** whenever you name none, and so do threads it starts. You can change it while an agent works, or tell the agent to do it. **Default** returns to the project in settings.
+
+A new-thread link can carry it: add `&aperture=entity/project` to a `/new?prompt=…` address.
+
 ## Themes
 
 Charts follow the active KM Code theme and its light or dark mode, and repaint when you switch. For themes Aperture does not have, KM Code sends its own colours. An agent can pick a specific Aperture theme for a row, and that choice wins over yours.

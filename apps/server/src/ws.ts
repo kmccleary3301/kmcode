@@ -1292,6 +1292,7 @@ const ServerWsCoreRpcGroup = ServerWsRpcGroup.omit(
   WS_METHODS.apertureTestConnection,
   WS_METHODS.apertureFetch,
   WS_METHODS.apertureResolveObjects,
+  WS_METHODS.apertureListProjects,
 );
 
 // RpcGroup.toLayer derives each handler's requirements by scanning every RPC in
@@ -3193,6 +3194,9 @@ export const layerWsRpc = (
                       interactionMode: input.interactionMode,
                       workspaceStrategy,
                       ...(input.group === undefined ? {} : { group: input.group }),
+                      ...(input.toolOverrides === undefined
+                        ? {}
+                        : { toolOverrides: input.toolOverrides }),
                       ...(input.initialMessage === undefined
                         ? {}
                         : {
@@ -5034,6 +5038,14 @@ const layerApertureRpc = Layer.mergeAll(
       const apertureConnection = yield* ApertureConnection.ApertureConnection;
       return ({ paths }: ApertureResolveObjectsInput) =>
         apertureConnection.resolveObjects(paths).pipe(Effect.map((objects) => ({ objects })));
+    }),
+  ),
+  ServerWsRpcGroup.toLayerHandler(
+    WS_METHODS.apertureListProjects,
+    Effect.gen(function* () {
+      const apertureConnection = yield* ApertureConnection.ApertureConnection;
+      return () =>
+        apertureConnection.readableProjects.pipe(Effect.map((projects) => ({ projects })));
     }),
   ),
 );

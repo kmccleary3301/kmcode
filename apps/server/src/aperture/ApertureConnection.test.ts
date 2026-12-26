@@ -43,11 +43,11 @@ interface Sent {
 }
 
 /** `respond` returns null when nothing answers. */
-const connect = (respond: () => Response | null, enabled = true) => {
+const connect = (respond: (url: URL) => Response | null, enabled = true) => {
   const sent: Sent[] = [];
   const client = HttpClient.make((request, url) => {
     sent.push({ url: url.toString(), authorization: request.headers.authorization });
-    const response = respond();
+    const response = respond(url);
     return response === null
       ? Effect.fail(
           new HttpClientError.HttpClientError({
@@ -105,6 +105,32 @@ describe("Aperture objects", () => {
         { path: GONE, status: "unavailable" },
       ]);
       expect(sent).toHaveLength(enabled ? 1 : 0);
+    }),
+  );
+
+  it.effect("lists the projects of every entity the key belongs to", () =>
+    Effect.gen(function* () {
+      const respond = (url: URL) =>
+        url.pathname.endsWith("/viewer")
+          ? Response.json({
+              user: { id: "u", username: "kyle" },
+              memberships: [{ entity: { name: "research" } }, { entity: { name: "gone" } }],
+            })
+          : url.pathname.includes("/gone/")
+            ? new Response("", { status: 404 })
+            : Response.json([{ name: "llm" }, { name: "vision" }]);
+      const readable = ApertureConnection.ApertureConnection.pipe(
+        Effect.flatMap((connection) => connection.readableProjects),
+      );
+      expect(yield* readable.pipe(Effect.provide(connect(respond).layer))).toEqual([
+        { entity: "research", project: "llm" },
+        { entity: "research", project: "vision" },
+      ]);
+      const off = connect(respond, false);
+      expect(yield* readable.pipe(Effect.provide(off.layer), Effect.flip)).toMatchObject({
+        code: "unreachable",
+      });
+      expect(off.sent).toEqual([]);
     }),
   );
 

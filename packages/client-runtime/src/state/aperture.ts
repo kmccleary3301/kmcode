@@ -26,7 +26,11 @@ import {
   runStreamGuarded,
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import { createEnvironmentCommand, createEnvironmentQueryAtomFamily } from "./runtime.ts";
+import {
+  createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
+  createEnvironmentRpcQueryAtomFamily,
+} from "./runtime.ts";
 
 const OBJECT_REFRESH_MS = 15_000;
 const OBJECT_CACHE_MS = 5 * 60_000;
@@ -158,6 +162,11 @@ export function createApertureEnvironmentAtoms<R, E>(
 ) {
   return {
     ...createApertureObjectAtoms(runtime, options.isHidden ?? (() => false)),
+    /** The projects a thread can be attached to. */
+    projects: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:aperture:projects",
+      tag: WS_METHODS.apertureListProjects,
+    }),
     fetch: createEnvironmentCommand(runtime, {
       label: "aperture.fetch",
       execute: (input: {

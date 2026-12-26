@@ -65,6 +65,7 @@ const unauthorizedConnection: ApertureConnection.ApertureConnection["Service"] =
   projects: () => Effect.fail(upstreamUnauthorized),
   health: Effect.succeed(false),
   ready: Effect.succeed(false),
+  readableProjects: Effect.fail(upstreamUnauthorized),
   resolveObjects: (paths) => Effect.succeed(paths.map((path) => ({ path, status: "unavailable" }))),
   searchObjects: () => Effect.fail(upstreamUnauthorized),
   request: () => Effect.fail(upstreamUnauthorized),

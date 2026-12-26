@@ -93,9 +93,9 @@ describe("RPC authorization scopes", () => {
       AuthSettingsWriteScope,
     );
     expect(requiredScopeForRpcMethod(WS_METHODS.apertureFetch)).toBe(AuthOrchestrationReadScope);
-    expect(requiredScopeForRpcMethod(WS_METHODS.apertureResolveObjects)).toBe(
-      AuthOrchestrationReadScope,
-    );
+    for (const method of [WS_METHODS.apertureResolveObjects, WS_METHODS.apertureListProjects]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
   });
 });
 

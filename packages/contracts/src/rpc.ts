@@ -154,6 +154,8 @@ import {
   ApertureFetchError,
   ApertureFetchInput,
   ApertureFetchStreamEvent,
+  ApertureListProjectsInput,
+  ApertureListProjectsResult,
   ApertureResolveObjectsInput,
   ApertureResolveObjectsResult,
   ApertureTestConnectionInput,
@@ -589,6 +591,7 @@ export const WS_METHODS = {
   apertureTestConnection: "aperture.testConnection",
   apertureFetch: "aperture.fetch",
   apertureResolveObjects: "aperture.resolveObjects",
+  apertureListProjects: "aperture.listProjects",
 
   providerUploadFeedback: "provider.uploadFeedback",
   providerMcpSignInStart: "provider.mcpSignIn.start",
@@ -2074,6 +2077,12 @@ const WsApertureFetchRpc = Rpc.make(WS_METHODS.apertureFetch, {
   stream: true,
 });
 
+const WsApertureListProjectsRpc = Rpc.make(WS_METHODS.apertureListProjects, {
+  payload: ApertureListProjectsInput,
+  success: ApertureListProjectsResult,
+  error: Schema.Union([ApertureConnectionError, EnvironmentAuthorizationError]),
+});
+
 const WsApertureResolveObjectsRpc = Rpc.make(WS_METHODS.apertureResolveObjects, {
   payload: ApertureResolveObjectsInput,
   success: ApertureResolveObjectsResult,
@@ -3055,6 +3064,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsApertureTestConnectionRpc,
   WsApertureFetchRpc,
   WsApertureResolveObjectsRpc,
+  WsApertureListProjectsRpc,
   WsProviderUploadFeedbackRpc,
   WsProviderMcpSignInStartRpc,
   WsProviderMcpSignInCompleteRpc,

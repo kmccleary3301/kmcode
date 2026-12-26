@@ -1,4 +1,5 @@
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
+import { useMarkdownReveal } from "./markdownReveal";
 import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
@@ -243,6 +244,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const gt = useGT();
   const { themeAppearance, mathRenderingEnabled } = useAppearancePreferences();
   const { reduced: reducedMotion } = useMobileMotion();
+  const onStreamingEnd = useMarkdownReveal(!!props.streaming);
   const mathEnabled = mathRenderingEnabled && !props.userMessage;
   // The library fills in {n}, {content} and {speech} itself when VoiceOver or TalkBack speaks.
   const accessibilityLabels = useMemo<AccessibilityLabels>(
@@ -451,6 +453,7 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         <EnrichedMarkdownText
           markdown={markdown}
           streaming={props.streaming ?? false}
+          onStreamingEnd={onStreamingEnd}
           streamingConfig={{
             smooth: !reducedMotion,
             animation: reducedMotion ? "none" : { type: "fade", duration: MOBILE_MOTION.enter },

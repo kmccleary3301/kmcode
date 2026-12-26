@@ -759,6 +759,7 @@ function ThreadDetailBody(
     return () => cancelAnimationFrame(frame);
   }, [editingRunId, composerEditorRef]);
   const listRef = useRef<LegendListRef>(null);
+  const crossToEnd = useRef<(() => Promise<boolean>) | null>(null);
   const feedTouchStartRef = useRef<{ pageX: number; pageY: number; timestamp: number } | null>(
     null,
   );
@@ -1771,14 +1772,29 @@ function ThreadDetailBody(
       // The closing keyboard holds the list's old end in place, which would keep the sent row under
       // the composer until it finished. Bring the row up first, then close. A message sent while
       // reading further up brings the reader to it, since its bubble needs somewhere to land.
-      requestAnimationFrame(() => {
-        if (scope.aborted) return;
-        void Promise.race([
-          listRef.current?.scrollToEnd({ animated: false }),
+      const land = async () => {
+        const list = listRef.current;
+        if (!list || scope.aborted) return;
+        const state = list.getState();
+        const returning = !isAtEnd && !reduceMotion;
+        // Scroll through nearby rows. Beyond a viewport LegendList can recycle the entire
+        // starting window, so the native list keeps that frame over the new one instead.
+        const crossed =
+          returning &&
+          state.distanceFromEnd > state.scrollLength &&
+          (await crossToEnd.current?.().catch(() => false));
+        if (scope.aborted || list !== listRef.current) return;
+        await Promise.race([
+          list.scrollToEnd({ animated: returning && !crossed }),
           new Promise((resolve) => setTimeout(resolve, SENT_ROW_LANDING_LIMIT_MS)),
-        ]).then(() => {
-          if (!scope.aborted) collapseComposer();
-        });
+        ]);
+      };
+      requestAnimationFrame(() => {
+        void land()
+          .catch(() => undefined)
+          .finally(() => {
+            if (!scope.aborted) collapseComposer();
+          });
       });
     } else if (!dismissingKeyboard) {
       collapseComposer();
@@ -1982,6 +1998,7 @@ function ThreadDetailBody(
     activeWorkStartedAt: props.activeWorkStartedAt,
     runlessWorkActive: props.runlessWorkActive ?? false,
     listRef,
+    crossToEnd,
     freeze,
     anchorMessageId,
     openAtLastUserMessage,

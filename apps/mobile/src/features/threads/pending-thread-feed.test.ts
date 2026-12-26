@@ -1,3 +1,4 @@
+import { MarkdownReveals } from "../../native/markdownReveal";
 import { describe, expect, it } from "vite-plus/test";
 import {
   CommandId,
@@ -84,6 +85,75 @@ describe("transcript insertions", () => {
     expect(feed.index(next, 3)).toBeNull();
   });
 
+  it("hands off a visible wait once, even if the list mounts the step a commit later", () => {
+    const feed = new TranscriptArrivals();
+    const runId = RunId.make("run");
+    const [wait] = group([{ type: "thinking", id: "wait", runId, createdAt: "" }], {});
+    if (wait?.type !== "thinking") throw new Error("Missing wait");
+    const messages = appendPendingThreadMessages([], [], [pending("a"), pending("b")]);
+    const answer = group(
+      messages.map((row) => {
+        if (row.type !== "message") throw new Error("Missing message");
+        return { ...row, message: { ...row.message, role: "assistant" as const, runId } };
+      }),
+      {},
+    );
+    feed.commit([wait], true);
+    expect(feed.replacesWait(answer[0]!, 0)).toBeNull();
+    feed.showWait(0, wait);
+    expect(feed.replacesWait(answer[0]!, 0)).toBe(wait);
+    expect(feed.replacesWait(answer[1]!, 1)).toBeNull();
+    feed.commit(answer, false);
+    expect(feed.replacesWait(answer[0]!, 0)).toBe(wait);
+    feed.mounted("a");
+    expect(feed.replacesWait(answer[0]!, 0)).toBeNull();
+  });
+
+  it("opens a new wait below prose without reusing the cell that covers its first line", () => {
+    const options = { separateWaitSlots: true };
+    const runId = RunId.make("run");
+    const thinking = { type: "thinking" as const, id: "wait", runId, createdAt: "" };
+    const [message] = appendPendingThreadMessages([], [], [pending("reply")]);
+    if (message?.type !== "message") throw new Error("Missing message");
+    const prose = {
+      ...message,
+      message: { ...message.message, role: "assistant" as const, runId },
+    };
+    const [wait] = group([thinking], options);
+    if (wait?.type !== "thinking") throw new Error("Missing wait");
+    const feed = new TranscriptArrivals();
+    feed.commit([wait], true);
+    feed.showWait(0, wait);
+    const next = group([prose, thinking], options);
+    feed.commit(next, true);
+    expect(feed.replacesWait(next[0]!, 0)).toBe(wait);
+    expect(next[1]?.id).not.toBe(wait.id);
+    expect(group([...rows(1), prose, thinking], options)[2]).toBe(next[1]);
+  });
+
+  it("does not carry a previous turn's wait through history", () => {
+    const feed = new TranscriptArrivals();
+    const [wait] = group(
+      [{ type: "thinking", id: "wait", runId: RunId.make("old"), createdAt: "" }],
+      {},
+    );
+    if (wait?.type !== "thinking") throw new Error("Missing wait");
+    feed.commit([wait], true);
+    feed.showWait(0, wait);
+    const [row] = appendPendingThreadMessages([], [], [pending("answer")]);
+    if (row?.type !== "message") throw new Error("Missing message");
+    const next = group(
+      [
+        {
+          ...row,
+          message: { ...row.message, role: "assistant" as const, runId: RunId.make("new") },
+        },
+      ],
+      {},
+    );
+    expect(feed.replacesWait(next[0]!, 0)).toBeNull();
+  });
+
   it("reveals a final packet arriving with the end of a run exactly once", () => {
     const feed = new TranscriptArrivals();
     feed.commit(rows(1), true);
@@ -94,6 +164,25 @@ describe("transcript insertions", () => {
     expect(feed.index(finished, 1)).toBeNull();
     feed.commit(rows(1, 2, 3), false);
     expect(feed.index(rows(1, 2, 3), 2)).toBeNull();
+  });
+});
+
+describe("reply completion", () => {
+  it("waits for every native document in a turn, retiring each just once on end or unmount", () => {
+    const reveals = new MarkdownReveals();
+    const run = RunId.make("a");
+    const states: boolean[] = [];
+    const unsubscribe = reveals.subscribe(() => states.push(reveals.active(run)));
+    const finish = reveals.begin(run);
+    const unmount = reveals.begin(run);
+    expect(reveals.active(RunId.make("b"))).toBe(false);
+    unmount();
+    unmount();
+    expect(reveals.active(run)).toBe(true);
+    finish();
+    unsubscribe();
+    reveals.begin(null)();
+    expect(states).toEqual([true, false]);
   });
 });
 

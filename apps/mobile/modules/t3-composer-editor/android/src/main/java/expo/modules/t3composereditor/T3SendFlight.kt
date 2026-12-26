@@ -39,12 +39,9 @@ internal object T3SendFlight {
   private var armed: Armed? = null
   private var flight: SendFlightDrawable? = null
 
-  /** A flight eases the list itself. */
+  /** The list follows the send while the bubble travels to its row. */
   val flying
     get() = flight != null
-
-  /** The keyboard then moves the list a lot in each frame, which is no jump. */
-  var keyboardMoves = false
 
   /** [sentAfter] is the clock time of the send; only bubbles created since then can take the text. */
   fun arm(editor: SelectionAwareEditText, sentAfter: Long) {
@@ -223,8 +220,6 @@ private class SendFlightDrawable(
   private var markup = emptyList<RectF>()
   private var finished = false
 
-  private var list: ListEase? = null
-
   // A flight ends from its own frames. A window that closes, or draws nothing more, has none.
   private val timeUp = Runnable { finish() }
   private val windowClosed =
@@ -254,7 +249,6 @@ private class SendFlightDrawable(
     orphanedAt = 0L
     if (!candidate.absorbs) {
       candidate.setCarried(true)
-      if (list == null) list = ListEase.around(candidate, root)
     }
     invalidateSelf()
   }
@@ -271,7 +265,6 @@ private class SendFlightDrawable(
     finished = true
     bubble?.setCarried(false)
     bubble = null
-    list?.release()
     root.removeCallbacks(timeUp)
     root.removeOnAttachStateChangeListener(windowClosed)
     root.overlay.remove(this)
@@ -282,7 +275,6 @@ private class SendFlightDrawable(
     if (finished || !canvas.isHardwareAccelerated) return
     val now = AnimationUtils.currentAnimationTimeMillis()
     val target = bubble
-    list?.step(now, T3SendFlight.keyboardMoves)
     val position = target?.takeIf { it.width > 0 && it.height > 0 }?.positionIn(root)
     val running =
       if (target != null && position != null && ready(target, position, now)) {
@@ -391,7 +383,7 @@ private class SendFlightDrawable(
       drawAt(canvas, content, rect.left, rect.top)
     }
     canvas.restoreToCount(checkpoint)
-    return elapsed < SETTLE_MS || (visible > 0f && !settled(position[1] <= lowest, now, elapsed))
+    return elapsed < SETTLE_MS || (position[1] > lowest && visible > 0f)
   }
 
   /**
@@ -458,9 +450,6 @@ private class SendFlightDrawable(
     canvas.drawRenderNode(node)
     canvas.restoreToCount(checkpoint)
   }
-
-  private fun settled(landed: Boolean, now: Long, elapsed: Long) =
-    elapsed > LIMIT_MS || (landed && list?.settled(now) != false)
 
   /** A new row can lay its text out twice, so the first frames take the later layout. */
   private fun anchorIn(target: T3MessageBubbleView, elapsed: Long): BubbleAnchor {
@@ -540,7 +529,6 @@ private class SendFlightDrawable(
   override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 
   private companion object {
-    const val LIMIT_MS = 1200L
     const val TIME_UP_MS = 2500L
     const val TINT_MS = 110L
     const val SWAP_MS = 130L

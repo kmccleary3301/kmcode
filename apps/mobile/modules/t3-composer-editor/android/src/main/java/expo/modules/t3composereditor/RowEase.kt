@@ -10,6 +10,7 @@ internal class Row {
   /** Its place in the content, not on screen. */
   var top = 0
   var height = 0
+  var previousHeight = 0
 
   /** How far it went up in the content since the frame before, or null when it was not there. */
   var move: Int? = null
@@ -36,7 +37,8 @@ internal class Rows {
 
   fun note(content: ViewGroup, scrollY: Int) {
     frame++
-    scrolled = scrollY - scroll
+    // Opening a thread at its end establishes the origin, not a fling.
+    scrolled = if (frame == 1) 0 else scrollY - scroll
     scroll = scrollY
     views.clear()
     val area = areaOf(content)
@@ -49,6 +51,7 @@ internal class Rows {
         val row = byView.getOrPut(view) { Row() }
         row.move = if (row.frame == frame - 1 && row.frame != 0) row.top - top else null
         row.top = top
+        row.previousHeight = row.height
         row.height = view.height
         row.frame = frame
         views += view
@@ -58,6 +61,18 @@ internal class Rows {
     while (each.hasNext()) {
       val (view, row) = each.next()
       if (row.frame == frame) continue
+      // The next step can take a waiting row's place while a line above is
+      // still opening. Its new view must start at the old view's drawn Y.
+      if (row.held != 0f) {
+        val next = views.firstOrNull {
+          val candidate = this[it]
+          candidate.move == null && candidate.top == row.top && candidate.held == 0f
+        }
+        if (next != null) {
+          this[next].held = row.held
+          this[next].since = row.since
+        }
+      }
       place(view, 0f)
       each.remove()
     }
@@ -75,6 +90,7 @@ internal class Rows {
   }
 
   fun rest() {
+    frame = 0
     for (view in byView.keys) place(view, 0f)
     byView.clear()
     views.clear()
@@ -101,9 +117,12 @@ internal class RowEase(private val rows: Rows) {
   /** The rows from top to bottom as they were when they began to move, with the new ones between. */
   private val order = ArrayList<View>()
 
-  /** Starts new glides only while [watching]. Returns whether a row is still moving. */
-  fun step(height: Int, density: Float, now: Long, watching: Boolean): Boolean {
-    val jumped = watching && lift(height, density, now)
+  /** A fold owns the whole movement. During a live follow, SpaceEase already
+   * carries the anchor, so only the layout change relative to it belongs here.
+   */
+  fun step(height: Int, density: Float, now: Long, watching: Boolean, anchor: Int? = null): Boolean {
+    val jumped = if (anchor == null) watching && lift(height, density, now)
+      else reflow(height, density, now, anchor)
     gliding = if (jumped) 0 else rows.scrolled
     if (!moving && !jumped) {
       order.clear()
@@ -112,7 +131,10 @@ internal class RowEase(private val rows: Rows) {
       cover()
       return false
     }
-    keepOrder()
+    if (anchor == null) keepOrder() else {
+      order.clear()
+      order.addAll(rows.views)
+    }
     moving = false
     for (view in rows.views) {
       val row = rows[view]
@@ -126,6 +148,25 @@ internal class RowEase(private val rows: Rows) {
 
   private fun left(row: Row, now: Long) =
     if (row.held == 0f || now <= row.since) row.held else row.held * (1f - settle(now - row.since))
+
+  // A paragraph can gain a line after the tool below it has already mounted.
+  // Hold only those neighbours that were visible before and are still nearby.
+  private fun reflow(height: Int, density: Float, now: Long, anchor: Int): Boolean {
+    var jumped = false
+    for (view in rows.views) {
+      val row = rows[view]
+      val move = row.move ?: continue
+      val jump = move - anchor
+      if (abs(jump) <= ROW_JUMP_DP * density || abs(jump) > height * LONGEST_JUMP) continue
+      val before = row.top + move - rows.scroll + rows.scrolled
+      if (before + row.previousHeight < 0 || before >= height) continue
+      row.held = left(row, now) + jump
+      row.since = now
+      jumped = true
+    }
+    if (jumped) lead()
+    return jumped
+  }
 
   /** Holds every row that jumped where it was. Returns whether one did. */
   private fun lift(height: Int, density: Float, now: Long): Boolean {
@@ -158,7 +199,7 @@ internal class RowEase(private val rows: Rows) {
     val views = rows.views
     for (index in views.indices) {
       val row = rows[views[index]]
-      if (row.move != null) continue
+      if (row.move != null || row.held != 0f) continue
       val guide =
         (index - 1 downTo 0).firstNotNullOfOrNull { known(views[it]) }
           ?: (index + 1 until views.size).firstNotNullOfOrNull { known(views[it]) }

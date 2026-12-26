@@ -9,6 +9,7 @@ import androidx.core.view.WindowInsetsCompat
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.withSign
+import kotlin.math.roundToInt
 
 /**
  * A list shorter than the screen sits on its bottom edge, under empty space. A new line or the
@@ -27,6 +28,27 @@ internal class SpaceEase(private val rows: Rows) {
   /** The content is drawn away from its place. */
   private var placed = false
 
+  // Lost height that was already on screen. Keep it below the rows until growth
+  // fills it. It is a resting position, not a spring pulling the reader down.
+  private var room = 0
+
+  fun releaseRoom(list: ScrollView) {
+    if (room == 0) return
+    // Once the real end is out of view we can exchange the translation for an
+    // equal scroll offset, leaving every visible pixel in place.
+    val available = list.fromEnd() ?: return
+    if (available < room) return
+    list.scrollBy(0, room)
+    list.invalidate()
+    room = 0
+  }
+
+  fun reset() {
+    room = 0
+    offset = 0f
+    placed = false
+  }
+
   fun glideFrom(distance: Float) {
     offset = 0f
     hold(distance)
@@ -34,6 +56,7 @@ internal class SpaceEase(private val rows: Rows) {
 
   /** Keeps the rows where they are although their place went up by [distance]. */
   fun hold(distance: Float) {
+    if (distance == 0f) return
     if (offset == 0f) {
       speed = 0f
       steppedAt = AnimationUtils.currentAnimationTimeMillis()
@@ -47,22 +70,48 @@ internal class SpaceEase(private val rows: Rows) {
   }
 
   /** Starts a new glide only while [watching]. Returns whether it is still moving. */
-  fun step(content: ViewGroup, density: Float, watching: Boolean): Boolean {
-    var jump = if (watching) sharedJump() else 0
-    // The list scrolled by as much, so the rows stayed where they were.
-    if (abs(jump + rows.scrolled) * 2 < abs(jump)) jump = 0
+  fun step(
+    content: ViewGroup,
+    density: Float,
+    watching: Boolean,
+    following: Boolean,
+    scrolling: Boolean = false,
+    anchor: Int = if (following) visibleJump(content) else 0
+  ): Boolean {
+    var jump = if (following) anchor else if (watching) sharedJump() else 0
+    if (following) {
+      // A short list spends its top spacer, a long one scrolls. At the boundary
+      // they can do both in one frame. Account for their net movement just once.
+      jump += rows.scrolled
+      val consumed = minOf(room, maxOf(jump, 0))
+      room -= consumed
+      jump -= consumed
+      // A smooth return from history is already moving the viewport. Still
+      // carry any concurrent layout correction, including a clamped scroll.
+      if (scrolling && jump > 0) jump -= minOf(jump, maxOf(0, rows.scrolled))
+      if (jump < 0) {
+        // First shorten a glide that hasn't reached the screen. Only its excess
+        // leaves a gap. A spring with residual speed must not overshoot zero.
+        val left = offset + jump
+        offset = maxOf(0f, left)
+        room += maxOf(0, (-left).roundToInt())
+        jump = 0
+      }
+    } else if (abs(jump + rows.scrolled) * 2 < abs(jump)) {
+      jump = 0
+    }
     if (offset != 0f) glide(density)
     if (abs(jump) > 1) hold(jump.toFloat())
-    // Set it every time: a change of insets puts the content back where it was.
-    if (placed || offset != 0f) content.translationY = offset
-    placed = offset != 0f
-    return placed
+    if (placed || offset != 0f || room != 0) content.translationY = offset - room
+    placed = offset != 0f || room != 0
+    return offset != 0f
   }
 
   private fun glide(density: Float) {
     val now = AnimationUtils.currentAnimationTimeMillis()
     val seconds = minOf(now - steppedAt, LONGEST_FRAME_MS) / 1000f
     steppedAt = now
+    val before = offset
     val decay = exp(-SPRING * seconds)
     val pull = speed + SPRING * offset
     val wanted = (speed - SPRING * pull * seconds) * decay
@@ -74,7 +123,27 @@ internal class SpaceEase(private val rows: Rows) {
       speed = wanted
       offset = (offset + pull * seconds) * decay
     }
-    if (abs(offset) < REST_PX) offset = 0f
+    if (before * offset <= 0f || abs(offset) < REST_PX) offset = 0f
+  }
+
+  // Use the previous viewport, in its previous order. A recycled cell can
+  // move from anywhere in the list to the first position in the new window.
+  // It was never on screen there and cannot tell us how the transcript moved.
+  fun visibleJump(content: ViewGroup): Int {
+    val top = rows.scroll - rows.scrolled - content.translationY
+    val height = (content.parent as? ScrollView)?.height ?: content.height
+    var first = Int.MAX_VALUE
+    var jump = 0
+    for (view in rows.views) {
+      val row = rows[view]
+      val move = row.move ?: continue
+      val before = row.top + move
+      if (before >= first || before + row.previousHeight <= top || before >= top + height) continue
+      if (abs(move) >= height) continue
+      first = before
+      jump = move
+    }
+    return jump
   }
 
   /** How far every row went up since the last frame. If one stayed, a block opened above it. */

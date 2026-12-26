@@ -107,12 +107,16 @@ export type GroupedThreadFeedRow = ThreadFeedRow & {
   readonly interruptsReply: boolean;
 };
 
+type WaitRow = Extract<GroupedThreadFeedRow, { type: "thinking" }>;
+
 // LegendList can mount an inserted cell either in the data commit or just after it.
 // A cell consumes its arrival once. Scrolling, a fold reopening or a thread switch
 // must never restart a reply that is already on screen.
 export class TranscriptArrivals {
   private readonly known = new Set<string>();
   private readonly pending = new Map<string, { index: number; at: number }>();
+  private waiting: { index: number; row: WaitRow } | null = null;
+  private successor: { id: string; wait: WaitRow; at: number } | null = null;
   private live = false;
   private initialized = false;
   private lastOrdinal = -1;
@@ -128,8 +132,45 @@ export class TranscriptArrivals {
     return !this.known.has(row.id) && (ordinal === undefined || ordinal > this.lastOrdinal);
   }
 
+  showWait(index: number, row: WaitRow) {
+    this.waiting = { index, row };
+  }
+
+  // The replacement can mount either before or after the list commits the new data.
+  // A second step in the same batch gets its own entrance.
+  replacesWait(row: GroupedThreadFeedRow, index: number) {
+    if (
+      this.successor?.id === row.id &&
+      performance.now() - this.successor.at <= MOBILE_MOTION.enter
+    )
+      return this.successor.wait;
+    const wait = this.waiting;
+    if (!this.live || !wait || index !== wait.index) return null;
+    if (
+      row.type !== "activity-group" &&
+      row.type !== "work-toggle" &&
+      !(row.type === "message" && row.message.role === "assistant")
+    )
+      return null;
+    const runId = row.type === "message" ? row.message.runId : row.runId;
+    return (wait.row.runId === null || wait.row.runId === runId) &&
+      (!this.known.has(row.id) || row.id === wait.row.id || row.id === LIVE_ACTIVITY_ROW_ID)
+      ? wait.row
+      : null;
+  }
+
   commit(rows: readonly GroupedThreadFeedRow[], live: boolean) {
     const now = performance.now();
+    if (this.waiting) {
+      const slot = this.waiting.index;
+      const next = rows[slot];
+      if (next?.type !== "thinking") {
+        const wait = next && this.replacesWait(next, slot);
+        if (wait) this.successor = { id: next.id, wait, at: now };
+        this.waiting = null;
+      }
+    }
+    if (!live && !this.live) this.successor = null;
     let index = 0;
     let lastOrdinal = this.lastOrdinal;
     for (const row of rows) {
@@ -161,6 +202,7 @@ export class TranscriptArrivals {
   }
 
   mounted(id: string) {
+    if (this.successor?.id === id) this.successor = null;
     this.known.add(id);
     this.pending.delete(id);
   }
@@ -172,6 +214,7 @@ export function createThreadFeedGrouping() {
   return (
     feed: ReadonlyArray<ThreadFeedRow>,
     options: {
+      readonly separateWaitSlots?: boolean;
       readonly workflowOpeningMessageId?: string;
       readonly setupAnchorIndex?: number;
       readonly unfoldedFeed?: ReadonlyArray<ThreadFeedEntry>;
@@ -214,9 +257,17 @@ export function createThreadFeedGrouping() {
         above !== undefined &&
         !grouping.groupedWithPrevious &&
         !(above.type === "message" && terminalAnswers.has(above.message.id));
+      // When prose takes over a wait, another wait can appear below it in the
+      // same commit. Reusing the old native cell there would hold it over the
+      // replacement and clip the crossfade. Paging above keeps the slot intact.
+      const id =
+        options.separateWaitSlots && entry.type === "thinking"
+          ? `${entry.id}:${above?.id ?? ""}`
+          : entry.id;
       const previous = rows.get(entry);
       if (
-        previous?.terminalAssistant === terminalAssistant &&
+        previous?.id === id &&
+        previous.terminalAssistant === terminalAssistant &&
         previous.failedRun === failedRun &&
         previous.interruptsReply === interruptsReply &&
         previous.userMessageGrouping.groupedWithPrevious === grouping.groupedWithPrevious &&
@@ -226,6 +277,7 @@ export function createThreadFeedGrouping() {
         return previous;
       const row = {
         ...entry,
+        id,
         userMessageGrouping: grouping,
         terminalAssistant,
         failedRun,

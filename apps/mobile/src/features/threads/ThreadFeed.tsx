@@ -367,6 +367,7 @@ import {
   ThreadDisclosureChevron,
   THREAD_DISCLOSURE_TRANSITION_MS,
   ThreadWorkGroupToggle,
+  PreviousThinkingLabel,
   ThreadThinkingRow,
   ThreadWorkLog,
   type RenderReasoning,
@@ -374,6 +375,7 @@ import {
   WORK_GROUP_TOGGLE_HEIGHT,
 } from "./thread-work-log";
 import { ThreadSubagentGroup } from "./thread-subagent-group";
+import { MarkdownReveal, MarkdownReveals } from "../../native/markdownReveal";
 import { AfterSend } from "./AfterSend";
 import { ListEase } from "./ListEase";
 import { MessageBubble } from "./MessageBubble";
@@ -554,6 +556,7 @@ export interface ThreadFeedProps {
   readonly latestRun: ThreadFeedLatestRun | null;
   readonly activeWorkStartedAt: string | null;
   readonly runlessWorkActive?: boolean;
+  readonly crossToEnd?: RefObject<(() => Promise<boolean>) | null>;
   readonly listRef: RefObject<LegendListRef | null>;
   readonly freeze: SharedValue<boolean>;
   readonly anchorMessageId: MessageId | null;
@@ -2195,6 +2198,7 @@ function RunFoldWorking(props: {
 
 function RunFoldButton({
   entry,
+  draining,
   environmentId,
   threadId,
   onToggle,
@@ -2202,6 +2206,7 @@ function RunFoldButton({
   iconColor,
 }: {
   entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
+  draining: boolean;
   environmentId: EnvironmentId;
   threadId: ThreadId;
   onToggle: (runId: RunId) => void;
@@ -2213,7 +2218,8 @@ function RunFoldButton({
   const anchorsKey = entry.deferredWorkItemIds?.join("\n") ?? "";
   const [failed, setFailed] = useState(false);
   const [wasWorking] = useState(entry.workingSince);
-  const passive = !!entry.workingSince && !entry.agents;
+  const workingSince = entry.workingSince ?? (draining ? wasWorking : undefined);
+  const passive = !!workingSince && !entry.agents;
   const load = () => {
     if (!anchorsKey) return;
     void Promise.all(
@@ -2268,7 +2274,7 @@ function RunFoldButton({
     <View className="min-w-0 flex-1">
       <Pressable
         accessible={!passive}
-        accessibilityLabel={entry.workingSince ? undefined : settled}
+        accessibilityLabel={workingSince ? undefined : settled}
         accessibilityRole={passive ? "text" : "button"}
         accessibilityState={passive ? undefined : { expanded: entry.expanded, busy: loading }}
         disabled={passive}
@@ -2284,7 +2290,7 @@ function RunFoldButton({
       >
         {/* A shorter past tense must not ellipsize the outgoing clock. */}
         {wasWorking ? (
-          <MotionSwap value={entry.workingSince ?? ""} style={{ minWidth: 0 }}>
+          <MotionSwap value={workingSince ?? ""} style={{ minWidth: 0 }}>
             {content}
           </MotionSwap>
         ) : (
@@ -2322,6 +2328,7 @@ type AssistantMessageRowProps = {
   readonly threadTitle: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly showAssistantMeta: boolean;
+  readonly reveals: MarkdownReveals | null;
   readonly failedRun: boolean;
   readonly markdownContentWidth: number;
   readonly markdownStyles: MarkdownStyleSet;
@@ -2356,6 +2363,11 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
   );
   const renderedText = liveText ?? message.text;
   const bornLive = useContext(LiveReply);
+  const { reveals } = props;
+  const begin = useCallback(
+    () => reveals?.begin(message.runId) ?? unsubscribeNothing,
+    [reveals, message.runId],
+  );
   // A packet can contain a whole message. Give the native pacer a stream to drain even
   // in that case. An existing stream opened mid-answer starts at its current text.
   const [initialText] = useState(() =>
@@ -2390,23 +2402,25 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
       )}
     >
       {renderedText.trim().length > 0 ? (
-        <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-          <AssistantMarkdownContent
-            markdown={shownMarkdown}
-            streaming={streaming}
-            environmentId={props.environmentId}
-            citationSource={{ threadId: props.threadId, messageId: message.id }}
-            onCiteAssistantText={props.onCiteAssistantText}
-            markdownStyles={props.markdownStyles}
-            linkHandlers={props.markdownLinkHandlers}
-            reply={message.projectedItem}
-            onUseArtifactTemplate={props.onUseArtifactTemplate}
-            renderImage={props.renderMarkdownImage}
-            skills={props.skills}
-            readAloudId={readAloudId}
-            readAloudReadable={showAssistantMeta}
-          />
-        </MarkdownImageAvailableWidthContext>
+        <MarkdownReveal value={reveals ? begin : undefined}>
+          <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
+            <AssistantMarkdownContent
+              markdown={shownMarkdown}
+              streaming={streaming}
+              environmentId={props.environmentId}
+              citationSource={{ threadId: props.threadId, messageId: message.id }}
+              onCiteAssistantText={props.onCiteAssistantText}
+              markdownStyles={props.markdownStyles}
+              linkHandlers={props.markdownLinkHandlers}
+              reply={message.projectedItem}
+              onUseArtifactTemplate={props.onUseArtifactTemplate}
+              renderImage={props.renderMarkdownImage}
+              skills={props.skills}
+              readAloudId={readAloudId}
+              readAloudReadable={showAssistantMeta}
+            />
+          </MarkdownImageAvailableWidthContext>
+        </MarkdownReveal>
       ) : null}
       <MessageAttachmentList
         attachments={attachments}
@@ -2414,7 +2428,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         onPressPreview={props.onPressPreview}
         onPlaybackStart={props.onPlaybackStart}
       />
-      {showAssistantMeta ? (
+      {showAssistantMeta && !streaming ? (
         <Animated.View
           entering={mountedWithMeta && !bornLive ? undefined : FADE_IN}
           className="mt-1 flex-row items-center"
@@ -2494,6 +2508,8 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "worktreeSetup"
   > & {
+    readonly arrivals: TranscriptArrivals;
+    readonly reveals: MarkdownReveals | null;
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
     readonly setupDetailsOpen: boolean;
@@ -2604,6 +2620,7 @@ function renderFeedEntry(
           <RunFoldButton
             key={entry.id}
             entry={entry}
+            draining={entry.runId === props.unsettledTurnId}
             environmentId={props.environmentId}
             threadId={props.threadId}
             onToggle={props.onToggleTurnFold}
@@ -2642,7 +2659,11 @@ function renderFeedEntry(
 
   if (entry.type === "thinking") {
     return (
-      <AfterSend sentAt={entry.createdAt} wait>
+      <AfterSend
+        sentAt={entry.createdAt}
+        wait
+        {...(EASES_ROWS ? { onShown: () => props.arrivals.showWait(info.index, entry) } : {})}
+      >
         <ThreadThinkingRow
           detailRef={props.detailRef}
           rowSizing={props.workRowSizing}
@@ -3363,6 +3384,7 @@ function renderFeedEntry(
         threadTitle={props.threadTitle}
         attachments={attachments}
         showAssistantMeta={showAssistantMeta}
+        reveals={props.reveals}
         failedRun={entry.failedRun}
         markdownContentWidth={props.markdownContentWidth}
         markdownStyles={styles}
@@ -3803,6 +3825,8 @@ const LiveReply = createContext(false);
 
 function DisclosureRow(props: {
   arrivals: TranscriptArrivals;
+  workRowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
+  iconSubtleColor: ColorValue;
   rows: readonly GroupedThreadFeedRow[];
   kind: "reply" | "step" | "thinking" | "other";
   foldMotion: "open" | "close" | undefined;
@@ -3814,6 +3838,9 @@ function DisclosureRow(props: {
   children: ReactNode;
 }) {
   const { itemKey, layout, arrivals } = props;
+  const gt = useGT();
+  const row = props.rows[props.index]!;
+  const [wait] = useState(() => arrivals.replacesWait(row, props.index));
   const [insertion] = useState(() =>
     props.kind === "other" || props.kind === "thinking"
       ? null
@@ -3858,6 +3885,18 @@ function DisclosureRow(props: {
   };
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
   const entering = !!layout && previous === undefined;
+  const body =
+    props.kind === "reply" && !props.reduced && (insertion !== null || wait) ? (
+      <LiveReply value={true}>{props.children}</LiveReply>
+    ) : (
+      props.children
+    );
+  const keepsBrain =
+    row.type === "activity-group" &&
+    row.activities[0]?.projectedItem.item.type === "reasoning" &&
+    !wait?.providerStartingDriver &&
+    !wait?.waitingOnSubagents;
+
   return (
     // Only a fold gesture arms row exits. A cell recycled by scrolling never leaves a ghost.
     <LayoutAnimationConfig skipExiting={props.kind !== "thinking" && props.foldMotion !== "close"}>
@@ -3883,12 +3922,36 @@ function DisclosureRow(props: {
               : undefined
         }
       >
-        {insertion === null ? (
-          props.children
-        ) : props.kind === "reply" && !props.reduced ? (
-          <LiveReply value={true}>{props.children}</LiveReply>
+        {wait && keepsBrain ? (
+          <PreviousThinkingLabel value={wait.providerStartingLabel ?? wait.label ?? gt`Thinking`}>
+            {body}
+          </PreviousThinkingLabel>
+        ) : wait ? (
+          <MotionSwap
+            from="wait"
+            value="next"
+            waitForLayout
+            style={{ minHeight: props.workRowSizing.estimatedRowHeight }}
+          >
+            {(value) =>
+              value === "next" ? (
+                body
+              ) : (
+                <ThreadThinkingRow
+                  rowSizing={props.workRowSizing}
+                  iconSubtleColor={props.iconSubtleColor}
+                  label={wait.label}
+                  waitingOnSubagents={wait.waitingOnSubagents}
+                  providerStartingLabel={wait.providerStartingLabel}
+                  providerStartingDriver={wait.providerStartingDriver}
+                />
+              )
+            }
+          </MotionSwap>
+        ) : insertion === null || (props.kind === "reply" && !props.reduced) ? (
+          body
         ) : (
-          <Arrive index={insertion}>{props.children}</Arrive>
+          <Arrive index={insertion}>{body}</Arrive>
         )}
       </Animated.View>
     </LayoutAnimationConfig>
@@ -4814,8 +4877,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     />
   );
   const reviewCommentColors = useReviewCommentColors();
-  const unsettledTurnId = threadFeedRunIsUnsettled(props.latestRun) ? props.latestRun.runId : null;
-  const runlessWorkActive = props.runlessWorkActive ?? false;
+  const [reveals] = useState(() => new MarkdownReveals());
+  const latestId = props.latestRun?.runId ?? null;
+  // The server can finish a run with a full paragraph still in the native pacer.
+  // Trade reading space for the actions and stop the clock together, once.
+  const draining = useSyncExternalStore(
+    reveals.subscribe,
+    () => !threadFeedRunIsUnsettled(props.latestRun) && reveals.active(latestId),
+  );
+  const activeRunId = threadFeedRunIsUnsettled(props.latestRun) ? latestId : null;
+  const unsettledTurnId = draining ? latestId : activeRunId;
+  const runlessWorkActive = (props.runlessWorkActive ?? false) || (draining && latestId === null);
   const { presentation: basePresentedFeed, failedRunIds } = useThreadFeedPresentation(
     props,
     expandedTurnIds,
@@ -4981,6 +5053,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   // hides its rows for a moment to take in a footer that appears later.
   const runShown =
     unsettledTurnId !== null ||
+    draining ||
     lastRow?.type === "thinking" ||
     (lastRow?.type === "message" && lastRow.pendingMessage !== undefined);
   // A run without steps takes its "Working" row with it when it ends, above the reply.
@@ -5023,6 +5096,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const groupedFeed = useMemo(
     () =>
       groupFeed(presentedFeed, {
+        separateWaitSlots: EASES_ROWS,
         workflowOpeningMessageId: workflowOpening?.messageId,
         setupAnchorIndex,
         unfoldedFeed: props.feed,
@@ -5367,14 +5441,25 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     }
   }
 
-  // Keep the run the user just watched visible when it settles; history still opens folded.
-  const [watchedRun, setWatchedRun] = useState(unsettledTurnId);
-  if (watchedRun !== unsettledTurnId) {
-    setWatchedRun(unsettledTurnId);
-    if (watchedRun !== null && !expandedTurnIds.has(watchedRun)) {
+  // Watch the live work before an agent makes its header collapsible. Otherwise
+  // the first agent hides earlier steps and completion inserts them all again.
+  // Preserve the reader's explicit collapse and leave history folded.
+  const agentFold =
+    EASES_ROWS &&
+    activeRunId !== null &&
+    basePresentedFeed.some(
+      (entry) => entry.type === "run-fold" && entry.runId === activeRunId && !!entry.agents,
+    );
+  const [watched, setWatched] = useState({ id: activeRunId, agentFold });
+  if (watched.id !== activeRunId || watched.agentFold !== agentFold) {
+    setWatched({ id: activeRunId, agentFold });
+    // The server folds a completed run before its last words have drained.
+    // Keep the fold open on that commit, independently of visual completion.
+    const keepOpen = agentFold ? activeRunId : watched.agentFold ? null : watched.id;
+    if (keepOpen !== null && !expandedTurnIds.has(keepOpen)) {
       setInteractionState((current) => ({
         ...current,
-        runFolds: expandRunFold(current.runFolds, watchedRun),
+        runFolds: expandRunFold(current.runFolds, keepOpen),
       }));
     }
   }
@@ -5797,6 +5882,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       key={info.item.id}
       itemKey={info.item.id}
       arrivals={arrivals}
+      workRowSizing={workRowSizing}
+      iconSubtleColor={iconSubtleColor}
       rows={groupedFeed}
       foldMotion={
         foldMotion &&
@@ -5847,6 +5934,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             />
           ) : null}
           {renderFeedEntry(info, {
+            arrivals,
+            reveals: EASES_ROWS && !reduceMotion ? reveals : null,
             m,
             detailRef: props.detailRef,
             formatMessageTime,
@@ -5956,6 +6045,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                 : `${props.overlayCard ?? "none"}:${disclosureMoves}:${toggles}:${runEnds.count}`
             }
             pinned={anchoredEndSpace !== undefined}
+            crossToEnd={props.crossToEnd}
+            topInset={anchorTopInset}
+            following={props.followingEnd && !jumpReady}
+            live={runShown}
           >
             {/* oxlint-disable-next-line t3code/require-registered-list-scroll -- ThreadFeedScrollView is passed through the iOS-only spread below; the prop rejects undefined. */}
             <KeyboardAwareLegendList

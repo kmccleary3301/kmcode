@@ -2,17 +2,24 @@ package expo.modules.t3composereditor
 
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Build
+import android.view.PixelCopy
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AnimationUtils
+import android.view.animation.DecelerateInterpolator
+import android.widget.ImageView
 import android.widget.ScrollView
 import androidx.core.view.ViewCompat
 import com.facebook.react.views.scroll.ReactScrollViewHelper.HasFlingAnimator
 import com.facebook.react.views.scroll.ReactScrollViewHelper.HasScrollState
 import expo.modules.kotlin.AppContext
+import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.views.ExpoView
@@ -25,6 +32,11 @@ class T3ListEaseModule : Module() {
     View(T3ListEaseView::class) {
       Prop("cue") { view: T3ListEaseView, value: String? -> view.setCue(value) }
       Prop("pinned") { view: T3ListEaseView, value: Boolean -> view.pinned = value }
+      Prop("live") { view: T3ListEaseView, value: Boolean -> view.live = value }
+      Prop("following") { view: T3ListEaseView, value: Boolean -> view.following = value }
+      AsyncFunction("crossToEnd") { view: T3ListEaseView, inset: Double, duration: Int, travel: Double, promise: Promise ->
+        view.crossToEnd(inset.toFloat(), duration.toLong(), travel.toFloat(), promise)
+      }
       AsyncFunction("holdEnd") { view: T3ListEaseView, block: Int, duration: Int ->
         view.holdEnd(block, duration)
       }
@@ -54,6 +66,13 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   /** The first message has its own space below it, so that it can sit at the top of the screen. */
   var pinned = false
+  var live = false
+  var following = false
+  private var previous: ImageView? = null
+  private var generation = 0
+  private var dragging = false
+  private var reading = false
+  private var flying = false
   private val rows = Rows()
   private val rowEase = RowEase(rows)
   private val spaceEase = SpaceEase(rows)
@@ -88,7 +107,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
 
   override fun dispatchDraw(canvas: Canvas) {
     // The list mounts after this view, and again for another thread.
-    if (list?.isAttachedToWindow != true) follow(ListEase.firstScrollView(this))
+    if (list?.isAttachedToWindow != true) follow(firstScrollView(this))
     super.dispatchDraw(canvas)
   }
 
@@ -96,6 +115,55 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     list?.removeOnLayoutChangeListener(listResized)
     list = next
     next?.addOnLayoutChangeListener(listResized)
+    rows.rest()
+    spaceEase.reset()
+    reading = false
+    dragging = false
+  }
+
+  // Once all the cells in the old viewport have been recycled there is nothing
+  // to translate. Keep only that viewport, never the full thread or the composer.
+  fun crossToEnd(inset: Float, duration: Long, travel: Float, promise: Promise) {
+    val list = list
+    val window = appContext.currentActivity?.window
+    val density = resources.displayMetrics.density
+    val top = (inset * density).toInt()
+    val bottom = height - (list?.paddingBottom ?: 0)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || !glides() || window == null ||
+        list == null || !isAttachedToWindow || width <= 0 || bottom <= top) {
+      return promise.resolve(false)
+    }
+    clearPrevious()
+    val token = generation
+    val location = IntArray(2)
+    getLocationInWindow(location)
+    val bounds = Rect(0, top, width, bottom).apply { offset(location[0], location[1]) }
+    val snapshot = Bitmap.createBitmap(width, bottom - top, Bitmap.Config.ARGB_8888)
+    PixelCopy.request(window, bounds, snapshot, { result ->
+      if (result != PixelCopy.SUCCESS || token != generation || !isAttachedToWindow || list !== this.list) {
+        promise.resolve(false)
+      } else {
+        val image = ImageView(context)
+        image.setImageBitmap(snapshot)
+        image.layout(0, top, width, bottom)
+        previous = image
+        overlay.add(image)
+        list.toEnd()
+        image.animate().alpha(0f).translationY(-travel * density)
+          .setInterpolator(DecelerateInterpolator(1.5f)).setDuration(duration)
+          .withEndAction { if (previous === image) clearPrevious() }.start()
+        promise.resolve(true)
+      }
+    }, handler)
+  }
+
+  private fun clearPrevious() {
+    generation++
+    val image = previous ?: return
+    previous = null
+    image.animate().cancel()
+    overlay.remove(image)
+    image.setImageDrawable(null)
   }
 
   fun setCue(value: String?) {
@@ -112,10 +180,16 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   /** The reader moves the list now, and a fast finger looks like a jump. */
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     if (event.actionMasked == MotionEvent.ACTION_MOVE) {
+      clearPrevious()
+      dragging = true
+      reading = true
       watchedUntil = 0L
       keptUntil = 0L
       room.release()
       lostEnd.leave()
+    }
+    if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+      dragging = false
     }
     return super.dispatchTouchEvent(event)
   }
@@ -137,17 +211,25 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
     val watching = now < watchedUntil
     var moving = watching || now < keptUntil
     if (now < keptUntil) list.toEnd()
-    T3SendFlight.keyboardMoves = keyboard.running
-    val busy = keyboard.running || T3SendFlight.flying
+    // A send starts following again. A drag during the flight can still take over.
+    if (T3SendFlight.flying && !flying) reading = false
+    flying = T3SendFlight.flying
+    val busy = keyboard.running || flying
     val follows = !busy && !watching && held == null && glides()
-    val followed = endFollow.step(list, content, follows)
-    if (followed < 0) spaceEase.giveBack(-followed) else spaceEase.hold(followed.toFloat())
+    if (reading && !dragging && (list.fromEnd() ?: 0) <= AT_END_PX) reading = false
+    val keepTail = (live && following || flying) && !reading && !keyboard.running &&
+      !watching && held == null && glides() && previous == null
+    if (!following || reading) spaceEase.releaseRoom(list)
+    val followed = endFollow.step(list, content, follows && !reading, keepTail && !list.heldAtTop())
+    if (!keepTail) {
+      if (followed < 0) spaceEase.giveBack(-followed) else spaceEase.hold(followed.toFloat())
+    }
     if (room.step(list, content, now, busy)) moving = true
     if (list.heldAtTop() || watching) lostEnd.release()
     val short = lostEnd.step(list, content, now, busy)
     if (short != 0) {
       list.toEnd()
-      if (glides()) spaceEase.glideFrom(short.toFloat())
+      if (glides() && !keepTail) spaceEase.hold(short.toFloat())
     }
     if (lostEnd.pending) moving = true
     held?.let {
@@ -160,11 +242,18 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
       moving = true
     }
     rows.note(content, list.scrollY)
-    if (rowEase.step(list.height, resources.displayMetrics.density, now, watching)) moving = true
+    val anchor = if (keepTail) spaceEase.visibleJump(content) else null
+    if (rowEase.step(list.height, resources.displayMetrics.density, now, watching, anchor)) moving = true
     if (keyboard.step(list, content)) {
       if (!keyboard.follows) spaceEase.glideFrom(content.translationY)
       moving = true
-    } else if (spaceEase.step(content, resources.displayMetrics.density, free())) {
+    } else if (
+      spaceEase.step(
+        content, resources.displayMetrics.density, free() && !reading, keepTail,
+        scrolling = flying && list.smoothScrollTarget() != null,
+        anchor = anchor ?: 0
+      )
+    ) {
       moving = true
     }
     if (moving) postInvalidateOnAnimation()
@@ -191,7 +280,7 @@ class T3ListEaseView(context: Context, appContext: AppContext) : ExpoView(contex
   override fun onDetachedFromWindow() {
     observed?.takeIf { it.isAlive }?.removeOnPreDrawListener(beforeDraw)
     observed = null
-    rows.rest()
+    clearPrevious()
     held?.release()
     held = null
     keptUntil = 0L
@@ -305,13 +394,16 @@ private class EndFollow {
    * be too tall for a frame or two, until it is measured. The list then falls back by itself, and
    * this returns by how much, below 0.
    */
-  fun step(list: ScrollView, content: View, follows: Boolean): Int {
+  fun step(list: ScrollView, content: View, follows: Boolean, live: Boolean): Int {
     val left = list.fromEnd() ?: return 0
     val target = list.smoothScrollTarget()
     if (target == null && list.scrollY != scroll) atEnd = false
     var taken = 0
-    if (follows && atEnd && target != null && left in 1..list.height / 2) {
-      if (abs(target - list.scrollY - left) <= ROUNDING_PX) {
+    if (follows && atEnd && left in 1..list.height / 2) {
+      // Layout can precede the scroll command by the entire final paragraph.
+      // Start on the height change while we still have the previous viewport.
+      val grew = live && content.height > height && scroll == list.scrollY
+      if (grew || (target != null && abs(target - list.scrollY - left) <= ROUNDING_PX)) {
         list.toEnd()
         taken = left
       }

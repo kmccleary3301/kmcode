@@ -27,6 +27,8 @@ import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
 import { useIsFocused } from "@react-navigation/native";
 import {
+  createContext,
+  useContext,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -962,6 +964,8 @@ function ThreadReadWorkLogLink(props: {
   );
 }
 
+export const PreviousThinkingLabel = createContext<string | undefined>(undefined);
+
 const ThreadWorkLogRow = function ThreadWorkLogRow(
   props: Omit<
     ThreadWorkLogProps,
@@ -1079,6 +1083,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
       ? { environmentId: props.environmentId, row: row.projectedItem }
       : null,
   );
+  const previousLabel = useContext(PreviousThinkingLabel);
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   const liveReasoningText = useAtomValue(
     row.lifecycleStatus === "inProgress" && reasoning?.streaming && props.detailRef != null
@@ -1512,7 +1517,11 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
               {displayText}
             </Text>
           ) : (
-            <MotionSwap value={displayText} style={{ flex: 1, minWidth: 0 }}>
+            <MotionSwap
+              from={reasoning ? previousLabel : undefined}
+              value={displayText}
+              style={{ flex: 1, minWidth: 0 }}
+            >
               {(label) => (
                 <View className="min-w-0 flex-row items-baseline gap-1.5">
                   <View className="min-w-0 shrink">

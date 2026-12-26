@@ -12,10 +12,20 @@ import { useAssetUrls } from "~/assets/assetUrls";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { observeResize } from "~/lib/observeResize";
 import { elapsedSecondTick, toServerClock } from "@t3tools/client-runtime/clock";
-import { tickTextContent } from "~/lib/tickTextContent";
+import { RollingText } from "./RollingText";
+import type { LiveStepRow } from "./timelineArrival";
+import { TURN_END_HOLD_MS } from "./useTurnEndHold";
 import { observeVisibleAnimation } from "../../lib/visibleAnimation";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
-import { memo, use, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  memo,
+  use,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { workEntryDisplayIndicatesToolFailure, workLogEntryIsToolLike } from "../../session-logic";
 import ChatMarkdown from "../ChatMarkdown";
@@ -146,16 +156,12 @@ function WorkingTimer({
   const { activeThreadEnvironmentId } = use(TimelineRowCtx);
   // Counts whole seconds of the turn, not of the wall clock, so none is held longer than the next.
   const startedAt = Date.parse(createdAt) - toServerClock(activeThreadEnvironmentId, 0);
-  return (
-    <span
-      ref={tickTextContent(
-        () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, workCompletedAt),
-        workCompletedAt == null,
-        elapsedSecondTick(startedAt),
-      )}
-      className="tabular-nums"
-    />
+  const clock = elapsedSecondTick(startedAt);
+  const text = useSyncExternalStore(
+    workCompletedAt == null ? clock.subscribe : () => () => {},
+    () => formatWorkingTimerNow(createdAt, activeThreadEnvironmentId, workCompletedAt),
   );
+  return <RollingText text={text} className="tabular-nums" />;
 }
 
 const groupedWorkEntryHeight = 28;
@@ -425,16 +431,14 @@ export function WorkDisclosure({
   );
 }
 
-const FINISHING_DELAY_MS = 400;
-
 export function WorkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "working" }> }) {
   const { onToggleWorkGroup } = use(TimelineRowCtx);
   const { isCompacting, isPreparingWorktree, backgroundWorktreeSetup } =
     use(TimelineRowActivityCtx);
   const compacting = row.compacting === true || isCompacting;
   const terminal = use(TranscriptStyleCtx) === "terminal";
-  // Most turns finish within a frame or two; the word only helps when it stays.
-  const finishing = useDebouncedValue(row.status === "finishing", FINISHING_DELAY_MS);
+  // Don't flash a new status while the reply is still resolving.
+  const finishing = useDebouncedValue(row.status === "finishing", TURN_END_HOLD_MS);
   const status = row.status === "finishing" && !finishing ? "working" : (row.status ?? "working");
   const shimmer = !terminal && status === "working" && (isPreparingWorktree || compacting);
   const timer = row.createdAt ? (
@@ -657,6 +661,7 @@ export function ThinkingTimelineRow({ row }: { row: Extract<TimelineRow, { kind:
 
 function LiveActivityRow({
   label,
+  from,
   iconName,
   iconNode,
   toolIcon,
@@ -667,6 +672,7 @@ function LiveActivityRow({
   createdAt,
 }: {
   label: ReactNode;
+  from?: string | undefined;
   iconName?: WorkEntryIconName;
   /** Replaces the named icon. */
   iconNode?: ReactNode;
@@ -712,6 +718,7 @@ function LiveActivityRow({
     >
       <LiveActivityContent
         label={label}
+        from={from}
         iconName={iconName}
         iconNode={iconNode}
         toolIcon={toolIcon}
@@ -738,6 +745,7 @@ function LiveActivityRow({
 
 function LiveActivityContent({
   label,
+  from,
   iconName,
   iconNode,
   toolIcon,
@@ -748,6 +756,7 @@ function LiveActivityContent({
   intent,
 }: {
   label: ReactNode;
+  from?: string | undefined;
   iconName: WorkEntryIconName | undefined;
   iconNode?: ReactNode;
   toolIcon?: ToolActivityIcon | undefined;
@@ -802,7 +811,11 @@ function LiveActivityContent({
             )}
           >
             <ShimmerLayers active={active} underlay>
-              <span className="block truncate">{label}</span>
+              {typeof label === "string" ? (
+                <RollingText className="block truncate" text={label} from={from} />
+              ) : (
+                <span className="block truncate">{label}</span>
+              )}
             </ShimmerLayers>
           </span>
           {intent === undefined ? null : <ToolIntentTag intent={intent} />}
@@ -817,10 +830,23 @@ function LiveActivityContent({
   );
 }
 
+/** What the live step's row said when another row took over from it. */
+function useSettledLabel(step: LiveStepRow | undefined) {
+  const { workspaceRoot, windowsHost } = use(TimelineRowCtx);
+  const gt = useGT();
+  const m = useMessages();
+  if (step === undefined) return undefined;
+  return step.expanded && step.entry.itemType === "reasoning"
+    ? gt`Thinking`
+    : liveWorkEntryLabel(step.entry, workspaceRoot, step.active, m, windowsHost);
+}
+
 export function LiveWorkEntryTimelineRow({
   row,
+  settled,
 }: {
-  row: Extract<TimelineRow, { kind: "work-live" }>;
+  row: LiveStepRow;
+  settled: LiveStepRow | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const transcriptStyle = use(TranscriptStyleCtx);
@@ -832,6 +858,7 @@ export function LiveWorkEntryTimelineRow({
     ctx.activeThreadEnvironmentId,
     ctx.threadRef !== null,
   );
+  const from = useSettledLabel(settled);
   const label = liveWorkEntryLabel(row.entry, ctx.workspaceRoot, row.active, m, ctx.windowsHost);
   const threadLabel = threadReadLabel(label, row.entry, threadTarget, m);
   const intent =
@@ -904,10 +931,11 @@ export function LiveWorkEntryTimelineRow({
         />
       ) : null}
       <LiveActivityRow
+        from={from}
         label={
           thoughtIsStatus ? (
             <span className="cursor-thinking-header">
-              {row.active ? gt`Thinking` : gt`Thought`}
+              <RollingText text={row.active ? gt`Thinking` : gt`Thought`} from={from} />
             </span>
           ) : row.entry.itemType === "reasoning" ? (
             <ChatMarkdown
@@ -941,8 +969,10 @@ export function LiveWorkEntryTimelineRow({
 
 export function WorkGroupToggleTimelineRow({
   row,
+  settled,
 }: {
   row: Extract<TimelineRow, { kind: "work-toggle" }>;
+  settled: LiveStepRow | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
   const transcriptStyle = use(TranscriptStyleCtx);
@@ -950,6 +980,7 @@ export function WorkGroupToggleTimelineRow({
   return (
     <WorkGroupHeader
       label={row.summary}
+      from={useSettledLabel(settled)}
       iconName={row.toolSurface ?? toolGroupSummaryIconName(row.summaryKind)}
       toolIcon={row.toolIcon ?? serverIcon}
       failedCount={row.failedCount}
@@ -964,6 +995,7 @@ export function WorkGroupToggleTimelineRow({
 
 function WorkGroupHeader(props: {
   label: string;
+  from: string | undefined;
   iconName: WorkEntryIconName;
   toolIcon?: ToolActivityIcon | undefined;
   intent?: string | undefined;
@@ -991,7 +1023,7 @@ function WorkGroupHeader(props: {
       }
       label={
         <span className="terminal-work-group-label flex min-w-0 items-baseline gap-1.5">
-          <span className="block truncate">{props.label}</span>
+          <RollingText className="block truncate" text={props.label} from={props.from} />
           {failures === null ? null : (
             <span className="tool-row-meta">
               <span aria-hidden>·</span>

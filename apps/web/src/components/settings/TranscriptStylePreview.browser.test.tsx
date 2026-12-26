@@ -22,6 +22,7 @@ it("reveals tool output and exit status together, while prose streams", () => {
     if (item.type === "command_execution" || item.type === "dynamic_tool") {
       if (mid?.type !== item.type) throw new Error(`Missing running ${item.type}`);
       expect(mid.status).toBe("running");
+      expect(replayAt(start + durationMs / 2, 16).visibleTurnItems[index]?.item).toEqual(item);
       expect(mid.output).toBeUndefined();
       if (mid.type === "command_execution") expect(mid.exitCode).toBeUndefined();
       expect(replayAt(finish).visibleTurnItems[index]?.item).toEqual(item);
@@ -30,6 +31,7 @@ it("reveals tool output and exit status together, while prose streams", () => {
       expect(mid.text).toBeTruthy();
       expect(mid.text).not.toBe(item.text);
       expect(item.text.startsWith(mid.text)).toBe(true);
+      expect(replayAt(start + durationMs / 2, 16).visibleTurnItems[index]?.item).toEqual(mid);
     }
     start = finish;
   }

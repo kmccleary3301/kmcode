@@ -25,8 +25,8 @@ export interface DeriveTimelineActivityDecisionsInput {
   readonly timelineEntries: ReadonlyArray<TimelineEntry>;
   readonly liveSubagentEntryIds?: ReadonlySet<string> | undefined;
   readonly autoOpen?: TimelineAutoOpen | undefined;
-  /** Fast replay: open finished results once instead of mounting ephemeral live panels. */
-  readonly revealOnCompletion?: boolean;
+  /** A recorded step may already show its result while the playhead is still on it. */
+  readonly replaying?: boolean;
   /** Excerpts that settled a moment ago: they stay open until the fold delay passes. */
   readonly settlingExcerptIds?: ReadonlySet<string> | undefined;
   /** Latest excerpts in the current turn to keep open after they settle. */
@@ -337,16 +337,10 @@ export function deriveTimelineActivityDecisions(
     const isExcerpt =
       autoOpen === "live-excerpts" &&
       ((isSubagent && nativeItemId !== null) || (isForeground && showsLiveExcerpt(entry)));
-    // At accelerated speeds the enter transition can outlast a whole command.
-    // Disclose the result once, without pulling it out from under later rows.
-    if (input.revealOnCompletion) {
-      if (isExcerpt && !isLive) {
-        addEntryIds(autoExpandedEntryIds, entry, nativeItemId);
-        addEntryIds(heldOpenEntryIds, entry, nativeItemId);
-      }
-      continue;
-    }
-    const keptOpen = isExcerpt && !pastCurrentTurn && recentExcerptCount < excerptsKeptOpen;
+    const keptOpen =
+      isExcerpt &&
+      !pastCurrentTurn &&
+      (recentExcerptCount < excerptsKeptOpen || (input.replaying && !workflowHasAdvanced));
     if (isExcerpt) recentExcerptCount += 1;
 
     if (isExcerpt && (isLive || isSettling || keptOpen)) {

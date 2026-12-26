@@ -1,4 +1,7 @@
 import {
+  ARRIVE_EASING,
+  ARRIVE_MS,
+  ADJUST_MS,
   DISCLOSURE_EASING,
   FEEDBACK_MS,
   MOTION_MS,
@@ -71,13 +74,26 @@ export function carryTranscript(scrollNode: HTMLElement, until: number) {
  * once and at once. What arrives while rows still move bends that motion. A reader's own scrolling,
  * an opening thread and anything started from the keyboard land where they are.
  */
-export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): () => void {
+export function createRowGlide(
+  viewport: HTMLElement,
+  isLive: () => boolean,
+  replay = false,
+): () => void {
   const doc = viewport.ownerDocument;
   const view = doc.defaultView!;
   let tops = new Map<string, number>();
   let queued: ReadonlyMap<string, number> = new Map();
   const shown = new WeakMap<HTMLElement, string>();
-  const glides = new WeakMap<Animation, number>();
+  // Querying every cell's animations between writes forces layout on long tool panels.
+  const glides = new WeakMap<HTMLElement, Map<Animation, number>>();
+  const track = (cell: HTMLElement, glide: Animation, distance: number) => {
+    const active = glides.get(cell) ?? new Map<Animation, number>();
+    active.set(glide, distance);
+    glides.set(cell, active);
+    const remove = () => active.delete(glide);
+    glide.oncancel = remove;
+    glide.onfinish = remove;
+  };
   let height = 0;
   let frame = "";
   let scroll = viewport.scrollTop;
@@ -123,8 +139,10 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
   /** How far earlier glides still hold a cell from its place. */
   const underway = (cell: HTMLElement) => {
     let by = 0;
-    for (const glide of cell.getAnimations())
-      by += (glides.get(glide) ?? 0) * (1 - (glide.effect?.getComputedTiming().progress ?? 1));
+    const active = glides.get(cell);
+    if (!active) return 0;
+    for (const [glide, distance] of active)
+      by += distance * (1 - (glide.effect?.getComputedTiming().progress ?? 1));
     return by;
   };
 
@@ -193,7 +211,11 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       if (toggled) cutToRoom(rows);
       return;
     }
+    // Replay already chases its own scroll target. Carry only reflows within the list.
+    const chasing = replay && !toggled;
     owed = (now < owedUntil ? owed : 0) + grown;
+    // A fold can still clamp the viewport upward in a single frame.
+    if (chasing) owed = Math.min(owed, 0);
     if (grown) owedUntil = now + PIN_WAIT_MS;
     if ([...waited.keys()].some((id) => !queued.has(id))) sentUntil = now + PIN_WAIT_MS;
     // The composer's space scrolls the list too, and moves on its own. The space a queued message
@@ -245,8 +267,32 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
     const lastSeen = ways.findLastIndex((own) => own !== undefined);
     // A row that was not there yet travels with the one above it.
     let by = 0;
+    let previous: HTMLElement | undefined;
     const lanes = rows.map((row, index) => {
+      if (shown.get(row.cell) !== row.id) {
+        if (shown.has(row.cell)) {
+          for (const animation of row.cell.getAnimations())
+            if (animation.id === GLIDE_ID) animation.cancel();
+          glides.delete(row.cell);
+        }
+        shown.set(row.cell, row.id);
+      }
       const own = ways[index];
+      if (own !== undefined) previous = row.cell;
+      else if (previous && !before.has(row.id) && !toggled) {
+        // An arrival shares earlier glides too, or it clips the line above until they land.
+        for (const [glide, distance] of glides.get(previous) ?? []) {
+          const effect = glide.effect;
+          if (!(effect instanceof KeyframeEffect) || glide.playState === "idle") continue;
+          const carried = row.cell.animate(effect.getKeyframes(), {
+            ...effect.getTiming(),
+            id: GLIDE_ID,
+            composite: "add",
+          });
+          if (glide.startTime !== null) carried.startTime = glide.startTime;
+          track(row.cell, carried, distance);
+        }
+      }
       by = own ?? by;
       const end = (rows[index + 1]?.top ?? nextHeight) - nextScroll;
       return { row, own, by, start: row.top - nextScroll, end, covered: 0, clear: 0 };
@@ -268,7 +314,7 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
 
     const timing = toggled
       ? { duration: grown > 0 ? MOTION_MS : FEEDBACK_MS, easing: DISCLOSURE_EASING }
-      : { duration: MOVE_MS, easing: MOVE_EASING };
+      : { duration: grown < 0 ? ARRIVE_MS : MOVE_MS, easing: MOVE_EASING };
     // What a row can stand in for: those that left, and the status line, which moves on below.
     const vacated = [LIVE_ACTIVITY_ROW_ID, ...gone.map(({ row }) => row.dataset.timelineRowId!)]
       .map((id) => before.get(id))
@@ -282,11 +328,6 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
         fill: "backwards",
       });
     lanes.forEach(({ row, own, by, start, end, covered, clear }, index) => {
-      if (shown.get(row.cell) !== row.id) {
-        for (const animation of row.cell.getAnimations())
-          if (animation.id === GLIDE_ID) animation.cancel();
-        shown.set(row.cell, row.id);
-      }
       const inView =
         Math.min(start, start + by) < viewHeight && Math.max(end, end + by) > -LIST_HEADER_ROOM;
       if (!inView) return;
@@ -300,11 +341,16 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       } else if (covered >= 1 && (moves || own === undefined))
         reveals.push(uncover(row.cell, coveredBy(covered), coveredBy(clear)));
       const replaces = vacated.some((top) => top === row.top || top === row.top - scrolled);
-      if (own === undefined && !replaces && (toggled || index < lastSeen)) {
+      if (
+        own === undefined &&
+        !replaces &&
+        (toggled || index < lastSeen) &&
+        !row.cell.querySelector(".step-row-enter, .chat-markdown[data-streaming]")
+      ) {
         row.cell.animate([{ opacity: 0 }, {}], {
           id: GLIDE_ID,
-          duration: FEEDBACK_MS,
-          easing: DISCLOSURE_EASING,
+          duration: ARRIVE_MS,
+          easing: ARRIVE_EASING,
         });
       }
       if (Math.abs(by) < 1) return;
@@ -313,7 +359,7 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
         id: GLIDE_ID,
         composite: "add",
       });
-      glides.set(glide, by);
+      track(row.cell, glide, by);
       lead ??= glide;
     });
 
@@ -322,19 +368,20 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
     const list = rows[0]?.cell.parentElement;
     if (!list) return;
     // Those still leaving keep their place when the list scrolls again.
-    if (Math.abs(scrolled - held) >= 1)
+    const shift = chasing ? follow : scrolled - held;
+    if (Math.abs(shift) >= 1)
       for (const cell of list.querySelectorAll<HTMLElement>("[data-leaving]"))
-        cell.style.top = `${Number.parseFloat(cell.style.top) + scrolled - held}px`;
+        cell.style.top = `${Number.parseFloat(cell.style.top) + shift}px`;
     const seen = [...before.values()].toSorted((first, second) => first - second);
     for (const { row, cell } of gone) {
       const id = row.dataset.timelineRowId;
       const top = id === undefined ? undefined : before.get(id);
       if (top === undefined || tops.has(id!) || id === LIVE_ACTIVITY_ROW_ID) continue;
-      const place = top + scrolled - held;
+      const place = top + shift;
       const start = place - nextScroll;
       const end = (seen.find((other) => other > top) ?? seenHeight) + start - top;
       if (end < 0 || start > viewHeight) continue;
-      const inWay = lanes.some(
+      const inWay = lanes.find(
         (lane) =>
           lane.own === undefined &&
           lane.start + lane.by < end - ROW_SEAM &&
@@ -344,7 +391,10 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
       );
       const below = lanes.find((lane) => lane.own !== undefined && lane.start + lane.by >= end - 1);
       const closes = below !== undefined && below.by >= 1;
-      if (inWay || (toggled && !closes)) continue;
+      const closingHeader =
+        row.dataset.timelineRowKind === "working" &&
+        inWay?.row.cell.querySelector('[data-timeline-row-kind="turn-fold"].step-row-enter');
+      if ((inWay && !closingHeader) || (toggled && !closes)) continue;
       delete row.dataset.timelineRowId;
       cell.dataset.leaving = "";
       cell.ariaHidden = "true";
@@ -362,11 +412,14 @@ export function createRowGlide(viewport: HTMLElement, isLive: () => boolean): ()
         : undefined;
       const fades = toggled
         ? undefined
-        : cell.animate([{ opacity: 1 }, { opacity: 0 }], {
-            duration: FEEDBACK_MS,
-            easing: DISCLOSURE_EASING,
-            fill: "forwards",
-          });
+        : cell.animate(
+            [{ opacity: 1 }, closingHeader ? { opacity: 0, filter: "blur(2px)" } : { opacity: 0 }],
+            {
+              duration: ADJUST_MS,
+              easing: ARRIVE_EASING,
+              fill: "forwards",
+            },
+          );
       (fades ?? leaves)!.onfinish = () => cell.remove();
     }
 

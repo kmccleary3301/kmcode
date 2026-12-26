@@ -11,9 +11,7 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import { T, useGT, useMessages } from "gt-react";
 import { use, useState } from "react";
 import { useSurfaceChange } from "~/lib/motion";
-import { useStreamingReveal } from "~/lib/useStreamingReveal";
-import { TranscriptStyleCtx } from "./transcriptStyle";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { useTranscriptReveal } from "./timelineArrival";
 import { type ChatMessage } from "../../types";
 import ChatMarkdownStream from "../ChatMarkdownStream";
 import { GitForkIcon, ReplyIcon } from "lucide-react";
@@ -68,14 +66,7 @@ export function AssistantTimelineRow({
       ? gt`(empty response)`
       : text;
 
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const terminal = use(TranscriptStyleCtx) === "terminal";
-  const accelerated = (ctx.replaySpeed ?? 1) > 1;
-  const visibleText = useStreamingReveal(messageText, {
-    identity: row.message.id,
-    streaming: Boolean(row.message.streaming) && !ctx.replaySpeed,
-    reducedMotion,
-  });
+  const reveal = useTranscriptReveal(messageText, Boolean(row.message.streaming));
   const [recapAtMount] = useState(row.turnRecap !== undefined);
   const metaRef = useSurfaceChange<HTMLDivElement>(row.showAssistantMeta);
   const content = (
@@ -100,13 +91,12 @@ export function AssistantTimelineRow({
           listRef={ctx.listRef}
         >
           <ChatMarkdownStream
-            text={visibleText}
+            {...reveal}
+            className={reveal.isStreaming ? "min-h-lh" : ""}
             previewMarkdownFences
             cwd={ctx.markdownCwd}
             threadRef={ctx.threadRef ?? undefined}
-            isStreaming={Boolean(row.message.streaming)}
             onDrawn={() => ctx.onReplyDrawn(row.message.id)}
-            streamWordFade={!terminal && !reducedMotion && !accelerated}
             lineBreaks={shouldPreserveAssistantLineBreaks(messageText)}
             skills={ctx.skills}
             headingLevelOffset={MESSAGE_HEADING_LEVEL}
@@ -198,7 +188,7 @@ export function SentMessageTimelineRow({
 }) {
   const ctx = use(TimelineRowCtx);
   const gt = useGT();
-
+  const reveal = useTranscriptReveal(row.text, false);
   return (
     <div className="min-w-0 px-1 py-0.5" data-t3-part="timeline-markdown">
       <MessageAuthorHeading>{gt`KM Code`}</MessageAuthorHeading>
@@ -211,7 +201,7 @@ export function SentMessageTimelineRow({
         listRef={ctx.listRef}
       >
         <ChatMarkdownStream
-          text={row.text}
+          {...reveal}
           previewMarkdownFences
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}

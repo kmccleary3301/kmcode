@@ -104,6 +104,7 @@ export function DiffPanelLoadingState(props: { label: string }) {
   return (
     <div
       className="min-h-0 flex-1 overflow-hidden bg-background"
+      data-waits=""
       role="status"
       aria-live="polite"
       aria-label={props.label}

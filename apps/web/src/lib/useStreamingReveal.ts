@@ -1,103 +1,85 @@
-import { useEffect, useRef, useState } from "react";
-
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   createStreamingRevealController,
   holdIncompleteMarkdownTail,
+  streamingPrefix,
   REVEAL_INTERVAL_MS,
-  type StreamingRevealController,
-  type StreamingRevealSnapshot,
 } from "@t3tools/client-runtime/streaming-reveal";
+import { ARRIVE_MS } from "./motion";
 
 interface StreamingRevealOptions {
-  readonly identity: string;
   readonly streaming: boolean;
-  readonly boundaryKey?: string;
-  readonly reducedMotion?: boolean;
+  readonly arriving: boolean;
+  readonly plain: boolean;
+  readonly speed?: number | undefined;
 }
 
-export function useStreamingReveal(target: string, options: StreamingRevealOptions): string {
-  const [controller] = useState<StreamingRevealController>(createStreamingRevealController);
-  const revealTarget = holdIncompleteMarkdownTail(target, options.streaming);
-  const identityRef = useRef<string | null>(null);
-  const boundaryRef = useRef(options.boundaryKey);
-  const frameRef = useRef<number | null>(null);
-  const [state, setState] = useState({
-    identity: options.identity,
-    boundaryKey: options.boundaryKey,
-    snapshot: { text: revealTarget, complete: true },
-  });
+export function useStreamingReveal(target: string, options: StreamingRevealOptions) {
+  const { streaming, arriving, speed = 1 } = options;
+  const [live] = useState(arriving || streaming);
+  const plain = !live || options.plain;
+  const ready =
+    streaming && !plain ? streamingPrefix(target) : holdIncompleteMarkdownTail(target, streaming);
+  const [controller] = useState(createStreamingRevealController);
+  const [initial] = useState(arriving && !plain ? "" : ready);
+  const [text, setText] = useState(initial);
+  const [resolving, setResolving] = useState(arriving && !plain);
+  const clock = useRef({ frame: 0, last: 0 });
+  if (plain && live && (resolving || text !== ready)) {
+    setText(ready);
+    setResolving(false);
+  }
 
-  // This effect synchronizes revealed text with the external animation-frame clock.
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes snapshots from the reveal animation loop
-  useEffect(() => {
-    const identityChanged = identityRef.current !== options.identity;
-    const boundaryChanged = boundaryRef.current !== options.boundaryKey;
-    identityRef.current = options.identity;
-    boundaryRef.current = options.boundaryKey;
-    const publish = (snapshot: StreamingRevealSnapshot) => {
-      const visibleSnapshot = {
-        ...snapshot,
-        text: holdIncompleteMarkdownTail(snapshot.text, options.streaming),
-      };
-      setState((previous) =>
-        previous.identity === options.identity &&
-        previous.boundaryKey === options.boundaryKey &&
-        previous.snapshot.text === visibleSnapshot.text &&
-        previous.snapshot.complete === visibleSnapshot.complete
-          ? previous
-          : {
-              identity: options.identity,
-              boundaryKey: options.boundaryKey,
-              snapshot: visibleSnapshot,
-            },
-      );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Seed restored content before the first frame.
+  useLayoutEffect(() => {
+    controller.seed(initial);
+    const timer = clock.current;
+    return () => {
+      cancelAnimationFrame(timer.frame);
+      timer.frame = 0;
     };
-    if (identityChanged) controller.reset();
-    controller.updateTarget(revealTarget);
-    if (identityChanged || boundaryChanged || options.reducedMotion || !options.streaming) {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-      publish(controller.complete(revealTarget));
+  }, [controller, initial]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Appends change the pace without postponing the next paint.
+  useLayoutEffect(() => {
+    const timer = clock.current;
+    if (plain) {
+      cancelAnimationFrame(timer.frame);
+      timer.frame = 0;
+      controller.seed(ready);
       return;
     }
-    publish(controller.snapshot);
-    // Growing targets update the controller without postponing an already scheduled tick.
-    if (frameRef.current !== null || controller.snapshot.complete) return;
-    let lastTick = performance.now();
-    const tick = (timestamp: number) => {
-      frameRef.current = null;
-      const elapsed = timestamp - lastTick;
-      if (elapsed >= REVEAL_INTERVAL_MS) {
-        lastTick = timestamp - (elapsed % REVEAL_INTERVAL_MS);
-        const next = controller.tick();
-        publish(next);
-        if (next.complete) return;
+    const previous = controller.snapshot.text;
+    const next = controller.updateTarget(ready, !streaming, speed);
+    if (timer.frame || (next.complete && next.text === previous)) return;
+    timer.last = performance.now() - controller.nextTickMs;
+    const tick = (now: number) => {
+      const elapsed = now - timer.last;
+      if (elapsed >= controller.nextTickMs - 1) {
+        timer.last = now;
+        const snapshot = controller.tick(Math.min(elapsed, REVEAL_INTERVAL_MS * 1.5));
+        setResolving(true);
+        setText(snapshot.text);
+        if (snapshot.complete) {
+          timer.frame = 0;
+          return;
+        }
       }
-      frameRef.current = requestAnimationFrame(tick);
+      timer.frame = requestAnimationFrame(tick);
     };
-    frameRef.current = requestAnimationFrame(tick);
-  }, [
-    controller,
-    options.boundaryKey,
-    options.identity,
-    options.reducedMotion,
-    options.streaming,
-    revealTarget,
-  ]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the external animation frame and controller on unmount
-  useEffect(
-    () => () => {
-      if (frameRef.current !== null) cancelAnimationFrame(frameRef.current);
-      frameRef.current = null;
-      controller.cancel();
-    },
-    [controller],
-  );
+    timer.frame = requestAnimationFrame(tick);
+  }, [controller, plain, ready, speed, streaming]);
 
-  return state.identity !== options.identity ||
-    state.boundaryKey !== options.boundaryKey ||
-    !options.streaming ||
-    options.reducedMotion
-    ? revealTarget
-    : state.snapshot.text;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Finalizing a block replaces its spans. Let the last fade finish first.
+  useLayoutEffect(() => {
+    if (streaming || !resolving || text !== ready) return;
+    const timer = window.setTimeout(() => setResolving(false), ARRIVE_MS + REVEAL_INTERVAL_MS);
+    return () => window.clearTimeout(timer);
+  }, [ready, resolving, streaming, text]);
+
+  return {
+    text: plain ? ready : text,
+    isStreaming: streaming || (!plain && (resolving || text !== ready)),
+    streamWordFade: !plain && resolving,
+  };
 }

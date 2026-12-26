@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { MOVE_EASING, MOVE_MS, prefersReducedMotion } from "~/lib/motion";
+import { ARRIVE_EASING, MOTION_MS, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -72,8 +72,8 @@ export function splitRoll(previous: string, next: string): RollSplit {
 function glide(element: Element, fromX: number) {
   if (fromX <= 0) return;
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    duration: MOVE_MS,
-    easing: MOVE_EASING,
+    duration: MOTION_MS,
+    easing: ARRIVE_EASING,
     composite: "add",
   });
 }
@@ -110,14 +110,19 @@ interface RollState {
 /** Changes words in place, rolls digits, and glides adjacent text when the line fits. */
 export function RollingText({
   text,
+  from = text,
   className,
   ...props
-}: { readonly text: string } & Omit<ComponentProps<"span">, "children" | "ref">) {
+}: {
+  readonly text: string;
+  /** What the line this one takes over from said. */
+  readonly from?: string | undefined;
+} & Omit<ComponentProps<"span">, "children" | "ref">) {
   const enabled = use(TranscriptStyleCtx) !== "terminal";
   const rootRef = useRef<HTMLSpanElement>(null);
   const suffixRef = useRef<HTMLSpanElement>(null);
   const [roll, setRoll] = useState<RollState>({
-    text,
+    text: from,
     split: null,
     version: 0,
     fromLeft: 0,
@@ -128,7 +133,15 @@ export function RollingText({
     const root = rootRef.current;
     if (root === null) return;
     if (roll.text !== text) {
-      const before = enabled && !prefersReducedMotion() ? measureText(root) : undefined;
+      const entering = root
+        .closest(".step-row-enter")
+        ?.getAnimations()
+        .some(
+          (animation) =>
+            Number(animation.currentTime) - Number(animation.effect?.getTiming().delay ?? 0) < 80,
+        );
+      const before =
+        enabled && !entering && !prefersReducedMotion() ? measureText(root) : undefined;
       const split = before === undefined ? null : splitRoll(roll.text, text);
       setRoll({
         text,
@@ -153,6 +166,9 @@ export function RollingText({
     }
     const widthDelta = roll.fromWidth - after.width;
     if (Math.abs(widthDelta) >= 0.5) {
+      // The right edge of a shorter verb travels with its object.
+      const incoming = root.querySelector(".minimal-word-in");
+      if (incoming) glide(incoming, widthDelta);
       if (suffixRef.current) glide(suffixRef.current, widthDelta);
       // The rest of the line starts where the old words left it, wherever the
       // changed text is nested.
@@ -206,8 +222,9 @@ export function RollingText({
       {split.numeric ? (
         <DigitRoll key={roll.version} from={split.from} to={split.to} />
       ) : (
-        <span key={roll.version} className="roll-word minimal-word-in">
-          {split.to}
+        <span key={roll.version} className="roll-word relative">
+          <span aria-hidden="true" className="roll-out" data-from={split.from} />
+          <span className="roll-word minimal-word-in">{split.to}</span>
         </span>
       )}
       {split.suffix.length > 0 ? (

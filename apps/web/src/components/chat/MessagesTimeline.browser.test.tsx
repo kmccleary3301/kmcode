@@ -322,6 +322,96 @@ it.each(["minimal", "minimal-plus", "km", "terminal"] as const)(
   },
 );
 
+it.each([false, true])("reveals only new replies at 16× (reduced motion %s)", async (reduced) => {
+  const match = window.matchMedia.bind(window);
+  using _motion = vi
+    .spyOn(window, "matchMedia")
+    .mockImplementation((query) =>
+      query === "(prefers-reduced-motion: reduce)"
+        ? match(reduced ? "all" : "not all")
+        : match(query),
+    );
+  const props = { ...baseProps(), isWorking: true, replaySpeed: 16 };
+  const history = [
+    message("Earlier reply", { role: "assistant" }, "old"),
+    message("Next question"),
+  ];
+  const timeline = (items: Entry[]) => (
+    <MessagesTimeline {...props} timelineEntries={items} transcriptStyle="minimal" />
+  );
+  await using screen = await renderElement(timeline(history));
+  await expect.element(screen.getByText("Earlier reply")).toBeVisible();
+  const animated = new Set<string>();
+  const observer = new MutationObserver(() => {
+    for (const word of screen.container.querySelectorAll(".stream-word")) {
+      const id = word.closest<HTMLElement>("[data-message-id]")?.dataset.messageId;
+      if (id) animated.add(id);
+    }
+  });
+  observer.observe(screen.container, { childList: true, subtree: true });
+  const text = "The new reply arrives whole and stays visible.";
+  const items = [...history, message(text, { role: "assistant" }, "new")];
+  await screen.rerender(timeline(items));
+  await vi.waitFor(() =>
+    expect(
+      screen.container.querySelector('[data-message-id="new"] .chat-markdown:not([data-streaming])')
+        ?.textContent,
+    ).toContain(text),
+  );
+  expect([...animated]).toEqual(reduced ? [] : ["new"]);
+  animated.clear();
+  await screen.rerender(
+    <MessagesTimeline
+      key="reopened"
+      {...props}
+      timelineEntries={items}
+      transcriptStyle="minimal"
+    />,
+  );
+  await expect.element(screen.getByText(text)).toBeVisible();
+  observer.disconnect();
+  expect([...animated]).toEqual([]);
+});
+
+it("keeps a thought's heading on screen when the thought ends", async () => {
+  const runId = RunId.make("run-thinking");
+  const props = {
+    ...baseProps(),
+    isWorking: true,
+    transcriptStyle: "minimal" as const,
+    latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
+  };
+  const thought = (toolLifecycleStatus: "inProgress" | "completed") => [
+    message("Look into it", { runId }),
+    work("thought-1", {
+      runId,
+      itemType: "reasoning",
+      tone: "thinking",
+      label: "Thought",
+      detail: "The rows stutter when long messages stream.",
+      toolLifecycleStatus,
+    }),
+  ];
+  await using screen = await renderElement(
+    <MessagesTimeline {...props} timelineEntries={thought("inProgress")} />,
+  );
+  await expect.element(screen.getByRole("button", { name: "Thinking" })).toBeVisible();
+  const next = work("command-1", {
+    runId,
+    itemType: "command_execution",
+    label: "Ran command",
+    command: "pnpm test",
+    toolLifecycleStatus: "inProgress",
+  });
+  await screen.rerender(
+    <MessagesTimeline {...props} timelineEntries={[...thought("completed"), next]} />,
+  );
+  const heading = screen.getByRole("button", { name: "Thought" });
+  await expect.element(heading).toBeInTheDocument();
+  expect(heading.element().closest(".step-row-enter")).toBeNull();
+  expect(heading.element().querySelector(".roll-out")?.getAttribute("data-from")).toBe("Thinking");
+});
+
 it("keeps historical OMP answers and hides adjacent setWidget terminal prompts", async () => {
   const runId = RunId.make("omp-historical-run");
   const updatedAt = DateTime.makeUnsafe(CREATED_AT);

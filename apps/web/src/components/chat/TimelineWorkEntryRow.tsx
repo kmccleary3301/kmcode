@@ -39,11 +39,10 @@ import {
   type ComponentProps,
   type KeyboardEvent,
 } from "react";
-import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { BottomStickScrollArea } from "../ui/bottom-stick";
 import { observeScrollFade } from "~/lib/scrollFade";
+import { useTranscriptReveal } from "./timelineArrival";
 import { TranscriptStyleCtx } from "./transcriptStyle";
-import { useMediaQuery } from "~/hooks/useMediaQuery";
 import {
   workEntryDisplayIndicatesToolFailure,
   workEntrySignalsSevereFailure,
@@ -334,13 +333,7 @@ function ReasoningTraceEntry({
   const fetchedItem = detail.data?.item;
   const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
   const text = fetchedReasoning !== null ? fetchedReasoning.text : (entry.detail ?? "");
-  const terminal = use(TranscriptStyleCtx) === "terminal";
-  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const visibleText = useStreamingReveal(text, {
-    identity: entry.id,
-    streaming: isStreaming && !ctx.replaySpeed,
-    reducedMotion,
-  });
+  const reveal = useTranscriptReveal(text, isStreaming, fetches);
   const pending = fetches && fetchedReasoning === null && detail.isPending;
   const unavailable = fetches && fetchedReasoning === null && detail.data?.item === null;
   const error = fetches && fetchedReasoning === null && !unavailable ? detail.error : null;
@@ -349,12 +342,10 @@ function ReasoningTraceEntry({
       {text ? (
         <ChatMarkdown
           className="thinking-trace"
-          text={visibleText}
-          streamWordFade={!terminal && !reducedMotion && (ctx.replaySpeed ?? 1) === 1}
+          {...reveal}
           cwd={ctx.markdownCwd}
           threadRef={ctx.threadRef ?? undefined}
           skills={ctx.skills}
-          isStreaming={isStreaming}
           streamingId={entry.id}
           headingLevelOffset={MESSAGE_HEADING_LEVEL}
           onUseArtifactTemplate={ctx.onUseArtifactTemplate}
@@ -393,7 +384,9 @@ export function ReasoningTraceContent({
     <WorkLogDetails>
       {(live || startedLive) && !terminal ? (
         <div className="cursor-thinking-scroller">
-          <BottomStickScrollArea live={live}>{content}</BottomStickScrollArea>
+          <BottomStickScrollArea live carried>
+            {content}
+          </BottomStickScrollArea>
         </div>
       ) : (
         content

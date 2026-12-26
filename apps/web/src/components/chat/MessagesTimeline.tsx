@@ -32,6 +32,12 @@ import {
   EXCERPT_FOLD_DELAY_MS,
   type TimelineAutoOpen,
 } from "./timelineActivityPolicy";
+import {
+  type Arrival,
+  createTimelineArrivals,
+  TimelineArrivalCtx,
+  useRowArrival,
+} from "./timelineArrival";
 import { createRowGlide } from "./rowGlide";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
@@ -181,7 +187,9 @@ import {
 import { useThreadFindPositionReader } from "./useThreadFindPositionReader";
 import { ThreadActivityAnnouncer } from "./ThreadActivityAnnouncer";
 import { useStableHandoffRuns, useIncrementalTimelineRows, useStableRows } from "./useTimelineRows";
-import { useTurnEndHold } from "./useTurnEndHold";
+import { ARRIVE_MS } from "~/lib/motion";
+import { useMediaQuery } from "~/hooks/useMediaQuery";
+import { TURN_END_HOLD_MS, useTurnEndHold } from "./useTurnEndHold";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
@@ -264,7 +272,7 @@ const TIMELINE_MAINTAIN_SCROLL_AT_END = {
 const EMPTY_RUN_IDS: ReadonlySet<RunId> = new Set();
 const EMPTY_TIMELINE_ENTRIES: ReadonlyArray<TimelineEntry> = [];
 /** A turn's last changes still travel after it ends. */
-const ROWS_SETTLE_MS = 600;
+const ROWS_SETTLE_MS = TURN_END_HOLD_MS + ARRIVE_MS;
 
 /** About two screens of steps: a group this far back folds out of sight. */
 const STEPS_KEPT_IN_PLACE = 40;
@@ -388,8 +396,9 @@ interface MessagesTimelineProps {
   onIsAtEndChange: (isAtEnd: boolean) => void;
   /** Disable while reading history to prevent LegendList re-pinning near the bottom. */
   liveFollowEnabled: boolean;
-  /** Recorded streams are already paced and can advance several turns per second. */
+  /** A recording can advance several turns per second. */
   replaySpeed?: number;
+  seekingReplay?: boolean;
   /** Receives the list's viewport when it mounts; the returned cleanup runs when it goes away. */
   onViewportAttach?: (viewport: TimelineViewport) => () => void;
   /** The footer's content grew, such as a new queued turn or status line. */
@@ -513,6 +522,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   onIsAtEndChange,
   liveFollowEnabled,
   replaySpeed,
+  seekingReplay = false,
   onViewportAttach,
   onFooterGrow,
   hideEmptyPlaceholder = false,
@@ -723,7 +733,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const activityDecisions = deriveTimelineActivityDecisions({
     timelineEntries,
     autoOpen,
-    revealOnCompletion: accelerated && transcriptStyle !== "terminal",
+    replaying: replaySpeed !== undefined && isWorking,
     settlingExcerptIds: currentExcerptFold.settling,
     excerptsKeptOpen,
     stepsKeptInPlace: isWorking ? STEPS_KEPT_IN_PLACE : 0,
@@ -906,6 +916,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     runningRunId,
     layout: transcriptStyle === "terminal" ? "flat" : "grouped",
     activityStatus: inlineActivity ? undefined : activity?.status,
+    // A replay can cross a turn boundary without a frame between the two headers.
+    workingRowId: replaySpeed && latestRun ? `working:${latestRun.runId}` : undefined,
     workCompletedAt: activity?.workCompletedAt,
     expandedRunIds: visibleExpandedRunIds,
     subagentRequests,
@@ -913,8 +925,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     collapsedWorkGroupIds: paintedCollapsedWorkGroupIds,
     heldOpenEntryIds: activityDecisions.heldOpenEntryIds,
     liveChildEntryIds: activityDecisions.liveChildEntryIds,
-    standaloneWorkEntryIds:
-      accelerated && !inlineActivity ? activityDecisions.autoExpandedEntryIds : undefined,
     expandedWorkGroupIds: paintedExpandedWorkGroupIds,
     isWorking: isWorking && !inlineActivity,
     runlessWorkActive,
@@ -928,9 +938,23 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
-  const { rows, onReplyDrawn } = useTurnEndHold(
+  const { rows, onReplyDrawn, holding } = useTurnEndHold(
     useStableRows(rawRows, listIdentityKey),
     listIdentityKey,
+  );
+  const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
+  const [projectArrivals] = useState(createTimelineArrivals);
+  const arrivals = projectArrivals(
+    rows,
+    listIdentityKey,
+    isWorking || holding,
+    transcriptStyle !== "terminal" &&
+      liveFollowEnabled &&
+      !syncing &&
+      !findActive &&
+      !restoringThreadPosition &&
+      !seekingReplay,
+    timelineEntries.at(-1)?.id,
   );
   const [drawPredecessor, setDrawPredecessor] = useState<{
     readonly data: ReadonlyArray<MessagesTimelineRow>;
@@ -1555,7 +1579,8 @@ const ConversationTimeline = memo(function ConversationTimeline({
     () =>
       performance.now() < rowsLiveUntilRef.current &&
       settlingListIdentity === null &&
-      replaySpeed === undefined &&
+      liveFollowEnabled &&
+      !seekingReplay &&
       fullscreenAppRowId === null &&
       !citationPositioning &&
       !restoringThreadPosition &&
@@ -1664,6 +1689,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const sharedState: TimelineRowSharedState = {
     replaySpeed,
+    instantText: reducedMotion || seekingReplay || transcriptStyle === "terminal" || findActive,
     pendingApprovals: pendingApprovalsByRequestId,
     respondingRequestIds,
     canOperateThread,
@@ -1826,7 +1852,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : null;
     viewportRef.current = viewport;
     setAttachedViewport(viewport);
-    const stopRowGlide = scrollNode ? createRowGlide(scrollNode, rowsGlide) : undefined;
+    const stopRowGlide = scrollNode
+      ? createRowGlide(scrollNode, rowsGlide, replaySpeed !== undefined)
+      : undefined;
     const stopPreservingReadingPosition = scrollNode
       ? preserveReadingPosition(scrollNode, shouldPreserveReadingPosition)
       : undefined;
@@ -2016,6 +2044,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
               // Each wait after a step starts over, also in the container the last one had.
               key={item.kind === "thinking" ? rows[index - 1]?.id : undefined}
               row={item}
+              arrival={arrivals.get(item.id)}
               atEnd={index === rows.length - 1}
               replyStatus={
                 item.kind === "thinking" &&
@@ -2378,13 +2407,23 @@ function isLiveReply(row: TimelineRow | undefined) {
 
 const TimelineRowContent = memo(function TimelineRowContent({
   row,
+  arrival,
   atEnd,
   replyStatus,
 }: {
   row: TimelineRow;
+  arrival: Arrival | undefined;
   atEnd: boolean;
   replyStatus: boolean;
 }) {
+  const first = useRowArrival(arrival);
+  const prose =
+    row.kind === "message" ||
+    row.kind === "sent-message" ||
+    (row.kind === "work" &&
+      row.isExpandedToolGroup &&
+      row.groupedEntries[0]?.itemType === "reasoning");
+  const entering = first !== undefined && !first.settled && !prose;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2400,98 +2439,108 @@ const TimelineRowContent = memo(function TimelineRowContent({
     row.expanded === true;
 
   return (
-    <div
-      className={cn(
-        "km-transcript-row",
-        replyStatus && "min-h-8 content-center",
-        (row.kind === "message" && row.message.role === "assistant") ||
-          row.kind === "assistant-meta"
-          ? "group/assistant"
-          : null,
-      )}
-      data-timeline-row-id={row.id}
-      data-timeline-row-kind={row.kind}
-      data-t3-part="timeline-message"
-      data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
-      data-reply-status={replyStatus || undefined}
-      data-waits={(row.kind === "thinking" && row.waits) || undefined}
-      data-work-log={
-        isWorkLogRow || isWorkLogEvent ? (row.continuesWorkLog ? "continues" : "end") : undefined
-      }
-      data-message-id={
-        row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
-      }
-      data-message-role={row.kind === "message" ? row.message.role : undefined}
-      data-row-gap={
-        row.kind === "turn-fold" ||
-        row.kind === "background-runs-fold" ||
-        row.kind === "working" ||
-        (row.kind === "message" && row.groupedWithNext)
-          ? "tight"
-          : (row.kind === "message" &&
-                row.message.role === "assistant" &&
-                (atEnd || !row.showAssistantMeta)) ||
-              (row.kind === "event" && !isWorkLogEvent) ||
-              row.kind === "worktree-setup" ||
-              row.kind === "context-compaction" ||
-              row.kind === "attempt-fold" ||
-              row.kind === "html-render" ||
-              row.kind === "sent-message" ||
-              row.kind === "mcp-app" ||
-              row.kind === "aperture-embed" ||
-              row.kind === "viewed-images"
-            ? "close"
-            : undefined
-      }
-      data-open-group-header={isExpandedToolGroupHeader ? "true" : undefined}
-      data-subagent-group={
-        row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
-      }
-    >
-      {isWorkLogRow ? (
-        <WorkLogBlock
-          continues={row.continuesWorkLog}
-          layout={
-            isExpandedToolGroup
-              ? "group-content"
-              : isExpandedToolGroupHeader
-                ? "group-header"
-                : "standalone"
-          }
-        >
-          {row.kind === "work" ? (
-            <WorkGroupSection
-              anchorKey={row.id}
-              groupedEntries={row.groupedEntries}
-              isExpandedToolGroup={row.isExpandedToolGroup}
-              displayLabel={row.displayLabel}
-              nativeNoticeRepeat={row.nativeNoticeRepeat}
-            />
-          ) : null}
-          {row.kind === "work-live" ? <LiveWorkEntryTimelineRow row={row} /> : null}
-          {row.kind === "work-toggle" ? <WorkGroupToggleTimelineRow row={row} /> : null}
-          {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
-        </WorkLogBlock>
-      ) : null}
-      {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
-      {row.kind === "background-runs-fold" ? <BackgroundRunsFoldTimelineRow row={row} /> : null}
-      {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
-      {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
-      {row.kind === "message" && row.message.role === "user" ? <UserMessageRow row={row} /> : null}
-      {row.kind === "message" && row.message.role === "assistant" ? (
-        <AssistantTimelineRow row={row} atEnd={atEnd} />
-      ) : null}
-      {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
-      {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
-      {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
-      {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
-      {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
-      {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
-      {row.kind === "aperture-embed" ? <ApertureEmbedTimelineRow row={row} /> : null}
-      {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
-      {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
-      {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
-    </div>
+    <TimelineArrivalCtx value={first !== undefined && first === arrival}>
+      <div
+        style={entering && first.delay ? { animationDelay: `${first.delay}ms` } : undefined}
+        className={cn(
+          "km-transcript-row",
+          entering && "step-row-enter",
+          replyStatus && "min-h-8 content-center",
+          (row.kind === "message" && row.message.role === "assistant") ||
+            row.kind === "assistant-meta"
+            ? "group/assistant"
+            : null,
+        )}
+        data-timeline-row-id={row.id}
+        data-timeline-row-kind={row.kind}
+        data-t3-part="timeline-message"
+        data-streaming={row.kind === "message" && row.message.streaming ? "true" : undefined}
+        data-reply-status={replyStatus || undefined}
+        data-waits={(row.kind === "thinking" && row.waits) || undefined}
+        data-work-log={
+          isWorkLogRow || isWorkLogEvent ? (row.continuesWorkLog ? "continues" : "end") : undefined
+        }
+        data-message-id={
+          row.kind === "message" || row.kind === "assistant-meta" ? row.message.id : undefined
+        }
+        data-message-role={row.kind === "message" ? row.message.role : undefined}
+        data-row-gap={
+          row.kind === "turn-fold" ||
+          row.kind === "background-runs-fold" ||
+          row.kind === "working" ||
+          (row.kind === "message" && row.groupedWithNext)
+            ? "tight"
+            : (row.kind === "message" &&
+                  row.message.role === "assistant" &&
+                  (atEnd || !row.showAssistantMeta)) ||
+                (row.kind === "event" && !isWorkLogEvent) ||
+                row.kind === "worktree-setup" ||
+                row.kind === "context-compaction" ||
+                row.kind === "attempt-fold" ||
+                row.kind === "html-render" ||
+                row.kind === "sent-message" ||
+                row.kind === "mcp-app" ||
+                row.kind === "aperture-embed" ||
+                row.kind === "viewed-images"
+              ? "close"
+              : undefined
+        }
+        data-open-group-header={isExpandedToolGroupHeader ? "true" : undefined}
+        data-subagent-group={
+          row.kind === "event" && row.projectedItem.item.type === "subagent" ? "true" : undefined
+        }
+      >
+        {isWorkLogRow ? (
+          <WorkLogBlock
+            continues={row.continuesWorkLog}
+            layout={
+              isExpandedToolGroup
+                ? "group-content"
+                : isExpandedToolGroupHeader
+                  ? "group-header"
+                  : "standalone"
+            }
+          >
+            {row.kind === "work" ? (
+              <WorkGroupSection
+                anchorKey={row.id}
+                groupedEntries={row.groupedEntries}
+                isExpandedToolGroup={row.isExpandedToolGroup}
+                displayLabel={row.displayLabel}
+                nativeNoticeRepeat={row.nativeNoticeRepeat}
+              />
+            ) : null}
+            {row.kind === "work-live" ? (
+              <LiveWorkEntryTimelineRow row={row} settled={first?.settled} />
+            ) : null}
+            {row.kind === "work-toggle" ? (
+              <WorkGroupToggleTimelineRow row={row} settled={first?.settled} />
+            ) : null}
+            {row.kind === "thinking" ? <ThinkingTimelineRow row={row} /> : null}
+          </WorkLogBlock>
+        ) : null}
+        {row.kind === "turn-fold" ? <TurnFoldTimelineRow key={row.id} row={row} /> : null}
+        {row.kind === "background-runs-fold" ? <BackgroundRunsFoldTimelineRow row={row} /> : null}
+        {row.kind === "attempt-fold" ? <AttemptFoldTimelineRow row={row} /> : null}
+        {row.kind === "context-compaction" ? <ContextCompactionTimelineRow row={row} /> : null}
+        {row.kind === "message" && row.message.role === "user" ? (
+          <UserMessageRow row={row} />
+        ) : null}
+        {row.kind === "message" && row.message.role === "assistant" ? (
+          <AssistantTimelineRow row={row} atEnd={atEnd} />
+        ) : null}
+        {row.kind === "assistant-meta" ? <AssistantMetaTimelineRow row={row} /> : null}
+        {row.kind === "proposed-plan" ? <ProposedPlanTimelineRow row={row} /> : null}
+        {row.kind === "html-render" ? <HtmlRenderTimelineRow row={row} /> : null}
+        {row.kind === "sent-message" ? <SentMessageTimelineRow row={row} /> : null}
+        {row.kind === "viewed-images" ? <ViewedImagesTimelineRow row={row} /> : null}
+        {row.kind === "mcp-app" ? <McpAppTimelineRow row={row} /> : null}
+        {row.kind === "aperture-embed" ? <ApertureEmbedTimelineRow row={row} /> : null}
+        {row.kind === "working" ? <WorkingTimelineRow row={row} /> : null}
+        {row.kind === "worktree-setup" ? <WorktreeSetupTimelineRow row={row} /> : null}
+        {row.kind === "event" ? <V2EventTimelineRow row={row} /> : null}
+      </div>
+    </TimelineArrivalCtx>
   );
 });
 

@@ -98,7 +98,7 @@ import {
   type TimelineRow,
   type TimelineWorkEntry,
 } from "./timelineRowContext";
-import { MESSAGE_HEADING_LEVEL, StreamingBlock, TimelineRowTimestamp } from "./TimelineRowParts";
+import { MESSAGE_HEADING_LEVEL, TimelineRowTimestamp } from "./TimelineRowParts";
 import {
   failedToolIconClassName,
   toolIconAcceptsTint,
@@ -375,7 +375,6 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   const isStreaming = (entry: TimelineWorkEntry) =>
     isWorking && entry.runId === latestRunId && entry.toolLifecycleStatus === "inProgress";
   const live = entries.some(isStreaming);
-  const accelerated = (use(TimelineRowCtx).replaySpeed ?? 1) > 1;
   // Keep the reader's scroll position on completion, without attaching observers to history.
   const [startedLive] = useState(live);
   const content = entries.map((entry) => (
@@ -383,14 +382,10 @@ export function ReasoningTraceContent({ entries }: { entries: ReadonlyArray<Time
   ));
   return (
     <WorkLogDetails>
-      {live || startedLive ? (
-        terminal ? (
-          <StreamingBlock live={live && !accelerated}>{content}</StreamingBlock>
-        ) : (
-          <div className="cursor-thinking-scroller">
-            <BottomStickScrollArea live={live}>{content}</BottomStickScrollArea>
-          </div>
-        )
+      {(live || startedLive) && !terminal ? (
+        <div className="cursor-thinking-scroller">
+          <BottomStickScrollArea live={live}>{content}</BottomStickScrollArea>
+        </div>
       ) : (
         content
       )}
@@ -1088,7 +1083,7 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
               {isReasoning && !expanded ? (
                 <ChatMarkdown
                   inline
-                  className="thinking-trace"
+                  className="thinking-trace truncate"
                   text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}

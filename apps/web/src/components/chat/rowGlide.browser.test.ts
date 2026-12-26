@@ -1,0 +1,258 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { carryTranscript, createRowGlide } from "./rowGlide";
+
+const ROW = 40;
+const VIEW = 200;
+
+/** A list that places its rows the way the transcript's does: absolute cells in a sized box. */
+function list(ids: string[], live = true) {
+  const viewport = document.createElement("div");
+  viewport.style.cssText = `position:relative;height:${VIEW}px;width:300px;overflow:auto`;
+  const rows = document.createElement("div");
+  rows.style.position = "relative";
+  viewport.append(rows);
+  document.body.append(viewport);
+  const cells = new Map<string, HTMLElement>();
+  const show = (next: string[]) => {
+    for (const [id, cell] of cells)
+      if (!next.includes(id)) {
+        cell.remove();
+        cells.delete(id);
+      }
+    next.forEach((id, index) => {
+      let cell = cells.get(id);
+      if (!cell) {
+        cell = document.createElement("div");
+        cell.style.cssText = `position:absolute;left:0;right:0;height:${ROW}px`;
+        cell.innerHTML = `<div class="messages-timeline-row-frame"><button aria-expanded="false" data-timeline-row-id="${id}">${id}</button></div>`;
+        rows.append(cell);
+        cells.set(id, cell);
+      }
+      cell.style.top = `${index * ROW}px`;
+    });
+    rows.style.height = `${next.length * ROW}px`;
+    viewport.scrollTop = viewport.scrollHeight;
+  };
+  show(ids);
+  const stop = createRowGlide(viewport, () => live);
+  return {
+    viewport,
+    rows,
+    cells,
+    show,
+    press: (id: string, detail = 1) =>
+      cells
+        .get(id)!
+        .querySelector("button")!
+        .dispatchEvent(new MouseEvent("click", { bubbles: true, detail })),
+    [Symbol.dispose]: () => {
+      stop();
+      viewport.remove();
+      document.documentElement.style.removeProperty("--t3-reduced-motion");
+    },
+  };
+}
+
+/** The browser has laid the last change out and told the glide, which observes from before. */
+const seen = async () => {
+  for (let turn = 0; turn < 2; turn++)
+    await new Promise<void>((resolve) => {
+      const observer = new ResizeObserver(() => {
+        observer.disconnect();
+        resolve();
+      });
+      observer.observe(document.body);
+    });
+};
+const starts = (cell: HTMLElement, property: "translate" | "clipPath") =>
+  cell
+    .getAnimations()
+    .filter((animation) => animation.id === "row-glide")
+    .flatMap((animation) => {
+      const value = (animation.effect as KeyframeEffect).getKeyframes()[0]?.[property];
+      return typeof value === "string" ? [value] : [];
+    })
+    .at(-1);
+/** How far from its place each moving row set off. */
+const carried = (cells: ReadonlyMap<string, HTMLElement>) =>
+  [...cells].flatMap(([id, cell]) => {
+    const from = starts(cell, "translate");
+    return from === undefined ? [] : [[id, Number.parseFloat(from.split(" ")[1] ?? "0")] as const];
+  });
+/** How much of a row's foot the rows over it hide as they set off. */
+const covered = (cell: HTMLElement) =>
+  Number(/([\d.]+)px\)$/.exec(starts(cell, "clipPath") ?? "")?.[1] ?? 0);
+const five = ["a", "b", "c", "d", "e"];
+
+describe("row glide", () => {
+  it("carries the rows a new step pushed up, from where they were", async () => {
+    using glided = list(five);
+    await seen();
+    glided.show([...five, "f"]);
+    await vi.waitFor(() =>
+      expect(carried(glided.cells)).toEqual([...five, "f"].map((id) => [id, ROW])),
+    );
+  });
+
+  it.each([
+    [
+      "the reader scrolls",
+      (viewport: HTMLElement) => viewport.dispatchEvent(new WheelEvent("wheel")),
+    ],
+    [
+      "motion is reduced",
+      () => document.documentElement.style.setProperty("--t3-reduced-motion", "always-reduce"),
+    ],
+    [
+      "the composer already carries the transcript",
+      (viewport: HTMLElement) => carryTranscript(viewport, Number.POSITIVE_INFINITY),
+    ],
+  ])("holds still while %s", async (_, act) => {
+    using glided = list(five);
+    await seen();
+    act(glided.viewport);
+    glided.show([...five, "f"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("opens around the row that was pressed", async () => {
+    using glided = list(["a", "b", "c"], false);
+    await seen();
+    glided.press("a");
+    glided.show(["a", "a1", "b", "c"]);
+    await vi.waitFor(() =>
+      expect(carried(glided.cells)).toEqual([
+        ["b", -ROW],
+        ["c", -ROW],
+      ]),
+    );
+  });
+
+  it("opens at once from the keyboard", async () => {
+    using glided = list(["a", "b", "c"], false);
+    await seen();
+    glided.press("a", 0);
+    glided.show(["a", "a1", "b", "c"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("opens a thought at once from the keyboard", async () => {
+    using glided = list(["a", "b", "c"], false);
+    const thought = glided.cells.get("a")!.querySelector("button")!;
+    thought.outerHTML = '<div role="button" tabindex="0" aria-expanded="false">a</div>';
+    await seen();
+    glided.cells
+      .get("a")!
+      .querySelector("[role=button]")!
+      .dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    glided.show(["a", "a1", "b", "c"]);
+    await seen();
+    expect(carried(glided.cells)).toEqual([]);
+  });
+
+  it("closes over no more than is open when it is pressed again on the way", async () => {
+    using glided = list(["a", "b"], false);
+    const { cells } = glided;
+    await seen();
+    glided.press("a");
+    glided.show(["a", "a1", "b"]);
+    await vi.waitFor(() => expect(new Map(carried(cells)).get("b")).toBe(-ROW));
+    // Still under way: "b" has not left its place, so nothing of "a1" is showing.
+    for (const animation of cells.get("b")!.getAnimations()) {
+      animation.pause();
+      animation.currentTime = 0;
+    }
+    glided.press("a");
+    const opened = cells.get("a1")!;
+    glided.show(["a", "b"]);
+    await vi.waitFor(() => expect(covered(opened)).toBe(ROW));
+  });
+
+  it("shows what comes back from above in its place while the reply comes up", async () => {
+    const steps = Array.from({ length: 12 }, (_, index) => `step ${index}`);
+    using glided = list(["ask", ...steps, "reply"]);
+    await seen();
+    glided.show(["ask", "fold", "reply"]);
+    await vi.waitFor(() => expect(carried(glided.cells)).toEqual([["reply", expect.any(Number)]]));
+    expect(carried(glided.cells)[0]![1]).toBeGreaterThan(0);
+  });
+
+  it("uncovers a row that grew as the ones under it make room", async () => {
+    using glided = list(["a", "b", "c"], false);
+    await seen();
+    glided.press("a");
+    glided.show(["a", "a1", "a2", "b", "c"]);
+    await vi.waitFor(() => expect(new Map(carried(glided.cells)).get("b")).toBe(-2 * ROW));
+    // "b" sets off from right under "a", over all of the new rows.
+    expect(covered(glided.cells.get("a1")!)).toBe(ROW);
+    expect(covered(glided.cells.get("a2")!)).toBe(2 * ROW);
+  });
+
+  it("shows no more of an opened step than the list has made room for", async () => {
+    using glided = list(["a", "b"], false);
+    const { viewport, rows, cells } = glided;
+    await seen();
+    const cell = cells.get("a")!;
+    const room = () => cell.style.getPropertyValue("--row-room");
+    glided.press("a");
+    expect(cell.dataset.carries).toBe("");
+    cell.style.height = "100px";
+    await seen();
+    expect(room()).toBe(`${ROW}px`);
+    cells.get("b")!.style.top = "100px";
+    rows.style.height = `${100 + ROW}px`;
+    await vi.waitFor(() => expect(room()).toBe("100px"));
+    expect(new Map(carried(cells)).get("b")).toBe(ROW - 100);
+
+    // Without the rows travelling over it, a closing step would lie on them.
+    viewport.dispatchEvent(new WheelEvent("wheel"));
+    cell.style.height = `${ROW}px`;
+    cells.get("b")!.style.top = `${ROW}px`;
+    rows.style.height = `${2 * ROW}px`;
+    await vi.waitFor(() => expect(cell.dataset.carries).toBeUndefined());
+  });
+
+  it("takes a sent message up from the queue it waited in, also as the queue's space closes", async () => {
+    using glided = list(five);
+    const { viewport, cells } = glided;
+    const queue = document.createElement("div");
+    queue.style.height = "30px";
+    queue.dataset.queuedMessageId = "sent";
+    const space = document.createElement("div");
+    space.style.height = "60px";
+    viewport.append(queue, space);
+    viewport.scrollTop = viewport.scrollHeight;
+    await seen();
+    glided.show(["a", "b", "c", "d", "e", "e1"]);
+    await seen();
+    await vi.waitFor(() => expect(carried(cells)).toEqual([]));
+    const from = queue.getBoundingClientRect().top;
+    queue.remove();
+    glided.show(["a", "b", "c", "d", "e", "e1", "sent"]);
+    await vi.waitFor(() => expect(new Map(carried(cells)).has("sent")).toBe(true));
+    space.remove();
+    await seen();
+    const [sent] = cells.get("sent")!.getAnimations();
+    expect(sent).toBeDefined();
+    for (const move of cells.get("sent")!.getAnimations()) {
+      move.pause();
+      move.currentTime = 0;
+    }
+    expect(Math.abs(cells.get("sent")!.getBoundingClientRect().top - from)).toBeLessThan(ROW / 2);
+  });
+
+  it("fades out the steps a finished turn folds, and leaves nothing of them behind", async () => {
+    using glided = list(["ask", "step 1", "step 2", "reply"]);
+    await seen();
+    glided.show(["ask", "fold", "reply"]);
+    const leaving = () => [...glided.rows.querySelectorAll<HTMLElement>("[data-leaving]")];
+    // The fold took the first step's place, so only the second one fades there.
+    await vi.waitFor(() => expect(leaving().map((cell) => cell.textContent)).toEqual(["step 2"]));
+    expect(leaving()[0]!.inert).toBe(true);
+    expect(leaving()[0]!.querySelector("[data-timeline-row-id]")).toBeNull();
+    await vi.waitFor(() => expect(leaving()).toEqual([]));
+  });
+});

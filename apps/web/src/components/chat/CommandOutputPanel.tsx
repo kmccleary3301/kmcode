@@ -1,5 +1,6 @@
 import type { CommandOutputView } from "@t3tools/client-runtime/state/command-output";
 import type { EnvironmentId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import type { AsyncResult, Atom } from "effect/reactivity";
 import { TERMINAL_PALETTES, terminalOutputSpans } from "@t3tools/shared/terminalOutput";
 import { T, Var, useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
@@ -21,6 +22,16 @@ export function useCommandOutputStreaming(environmentId: EnvironmentId): boolean
   );
 }
 
+export function commandOutputAtom(
+  environmentId: EnvironmentId,
+  input: { readonly threadId: ThreadId; readonly itemId: TurnItemId },
+  source: TurnItemSource["commandOutput"] | undefined,
+): Atom.Atom<AsyncResult.AsyncResult<CommandOutputView, unknown>> {
+  return source
+    ? source(input)
+    : orchestrationEnvironment.v2.commandOutput({ environmentId, input });
+}
+
 /**
  * Output of one expanded command row: streams while the command runs, then
  * shows its final output. Mount it only when `useCommandOutputStreaming` holds
@@ -31,14 +42,17 @@ export function CommandOutputPanel(props: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly itemId: TurnItemId;
+  /** The command has not finished, so it may well have printed nothing yet. */
+  readonly running?: boolean;
   readonly resizable?: "compact" | "full";
   readonly source?: TurnItemSource["commandOutput"] | undefined;
 }) {
-  const input = { threadId: props.threadId, itemId: props.itemId };
-  const { data, error } = useEnvironmentQuery<CommandOutputView, unknown>(
-    props.source
-      ? props.source(input)
-      : orchestrationEnvironment.v2.commandOutput({ environmentId: props.environmentId, input }),
+  const { data, error } = useEnvironmentQuery(
+    commandOutputAtom(
+      props.environmentId,
+      { threadId: props.threadId, itemId: props.itemId },
+      props.source,
+    ),
   );
   const [height, setHeight] = useState<number>();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -63,8 +77,8 @@ export function CommandOutputPanel(props: {
       );
     }
     if (data === null) {
-      return (
-        <div className="text-muted-foreground italic">
+      return props.running ? null : (
+        <div className="text-muted-foreground italic" data-waits>
           <T>Loading output…</T>
         </div>
       );

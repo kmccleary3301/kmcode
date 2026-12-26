@@ -9,6 +9,8 @@ import {
   motionPreference,
 } from "~/lib/motion";
 
+import { carryTranscript } from "./rowGlide";
+
 export type DockTiming = Pick<KeyframeAnimationOptions, "duration" | "easing">;
 
 /** The app put a card there, so everything above it eases into its new place. */
@@ -109,6 +111,7 @@ export function glideTimeline(
     (Number.parseFloat(getComputedStyle(moved).translate.split(" ")[1] ?? "0") || 0);
   let top = place() + scrollNode.scrollTop - seenTop;
   const until = performance.now() + Number(timing.duration);
+  carryTranscript(scrollNode, until);
   const follow = () => {
     if (!anchor.isConnected || !isFollowing() || performance.now() > until) return stop();
     const next = place();

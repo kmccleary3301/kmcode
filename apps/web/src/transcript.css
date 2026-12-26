@@ -1718,6 +1718,25 @@
   display: flow-root;
 }
 
+/* The transcript's rows travel over a panel at the foot of a row (rowGlide), so it takes its new
+   height at once. What it held stays drawn while they close over it. */
+[data-carries] {
+  /* The list sets paint containment inline. */
+  contain: layout style !important;
+  clip-path: inset(-200px -200px calc(100% - var(--row-room)));
+}
+[data-carries] .tool-io-pane {
+  overflow: clip;
+  overflow-clip-margin: 100vh;
+}
+[data-carries] .activity-disclosure-panel {
+  transition-timing-function: step-start;
+  transition-duration: calc(var(--motion-duration) + var(--motion-exit));
+}
+[data-carries] .activity-disclosure-panel:not([data-open]) > .activity-disclosure-inner {
+  overflow: visible;
+}
+
 /* Keyboard toggles and instant overrides skip disclosure transition without affecting child animations */
 .activity-disclosure-panel[data-instant] {
   transition: none !important;

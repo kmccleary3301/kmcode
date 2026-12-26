@@ -3928,14 +3928,12 @@
   "0745ea74f03145e2": "Searched",
   "ea574da92ebcba02": "Searching the web for",
   "6d07faf247417c31": "Searched the web for",
-  "f5e042679c75b2ef": "Finding",
-  "21cedf89de93448e": "Found",
+  "861ac98be08b1de8": "Looking for",
+  "d5718a1b93c6b0d9": "Looked for",
   "f88b7cfde6563aae": "Listing",
   "af8bb0ed271cc3bf": "Listed",
   "8e87a705b94895b2": "実行中",
   "655a9b2155c83a1f": "Ran",
-  "701ef5afd818caf7": "Evaluating",
-  "4b2dd6c4829667e5": "Evaluated",
   "c4aa9146e51406fa": "Updating plan",
   "ef98ad961fd57035": "Updated plan",
   "f1634da646f6c2b0": "Waiting for",
@@ -3946,6 +3944,17 @@
   "283cc977193dc945": "Browsed",
   "4125a3ad55d1b013": "Fetching",
   "541664c4b6951120": "Fetched",
+  "d2f1f49377d898f6": "Viewing",
+  "fa327bfae95210d9": "Viewed",
+  "93222917228e794b": "Planning",
+  "a9aa3cec035efa0b": "Planned",
+  "70911945d26264a6": "Adding to plan",
+  "96dde0cad1a154eb": "Added to plan",
+  "d9e1765307098ba6": "Started",
+  "66fb853d9a4889c7": "Checking off",
+  "b798de4fa5ec1143": "Checked off",
+  "e682c151a657654e": "Dropping",
+  "15a77cf7f2e0dd2b": "Dropped",
   "41dd939fd452631b": ["Running ", ["name"]],
   "e34f1e2c16b5711c": ["Ran ", ["name"]],
   "8e1289daf71cb3a1": [
@@ -3984,8 +3993,11 @@
   "8f402ebc41a46bea": "files",
   "dbdb82c640c38d87": "code",
   "3be74a43370d5b9b": "plan",
+  "2e48e2d0c1a93b42": "the work",
   "0715044669d02061": "background jobs",
   "27e5b4084d300af6": "task",
+  "19aa95dd336926e0": "Delegating to",
+  "a3d7707e0d4faf5b": "Delegated to",
   "6e4eada167f0d943": "the web",
   "5adf4a9b90f2f182": [["duration"], "作業しました"],
   "29b81a372276b911": "作業しました",
@@ -4042,7 +4054,7 @@
       }
     ]
   ],
-  "77c48c3c35e9fdd6": [
+  "5301c5ee83e21b8f": [
     [
       "count",
       "plural",
@@ -4052,7 +4064,7 @@
     ]
   ],
   "87c10abe82b4aaef": "ファイルを検索しました",
-  "7701f3e9568afec7": [
+  "fdd5e278bb421e80": [
     [
       "count",
       "plural",
@@ -10160,8 +10172,8 @@
   "814e279cb2aa2ff7": "To-dos",
   "07d9c8bd8ee015c0": "New goal",
   "5fd3e9d8430ef53c": "Queued",
-  "a1f1a7b8e7f56166": ["Waiting on ", ["name"]],
-  "c6a2cc913112afc5": ["Waiting on ", ["count"], " agents"],
+  "ccc24432aaa3dde6": [["name"], " running"],
+  "60e26a9ce8164bae": [["count"], " agents running"],
   "98a35b2c8d1942a0": "Could not stop work",
   "359e12d215e24940": "Could not stop all work",
   "d7d74ac6a9f96f6a": "停止",
@@ -10998,8 +11010,7 @@
     ["failed"],
     " failed"
   ],
-  "19aa95dd336926e0": "Delegating to",
-  "a3d7707e0d4faf5b": "Delegated to",
+  "e9b143ff56fcc911": [["failed"], " 件失敗"],
   "1772e093ed82c73b": ["Hide details for ", ["title"]],
   "958e2fc57cee41dc": ["Show details for ", ["title"]],
   "8ecb601325fea12b": [["title"], " を開く"],
@@ -11768,6 +11779,8 @@
   "ba400c7c3881af91": "a thread",
   "b9eddde08dc02dbe": "Copy input",
   "659daa565f6092db": "Copy output",
+  "b1f1a0e4b1af399d": ["Failed (exit ", ["code"], ")"],
+  "2fd8f7b2b667030c": "No matches",
   "7b48d7cd03af3170": "Could not load tool input.",
   "e7588632064e0364": "コピーしました",
   "ffd3cdd328e21c9d": "コピー",
@@ -11775,16 +11788,6 @@
   "30a7692c63fcc6e7": "Could not load tool output.",
   "4240ac4425fb21c6": "Copy output",
   "441f9db3c6366116": "Could not load the output.",
-  "77998ee06e0b3d81": [
-    "Failed (exit ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "1168d0b54232a485": "Failed",
-  "e082466cc5345dcf": "No matches",
   "3c6c746fd9d96b14": "Queued",
   "622a159ad0eabdcb": "Running",
   "496f4b9a48eba645": "Completed",
@@ -16071,7 +16074,6 @@
   "de362c885cc0eb94": "スレッドで指摘事項を修正",
   "1e4cf3ff5b623253": [["total"], " 件中 ", ["pending"], " 件実行中"],
   "d9d94f6262580527": [["total"], " 件中 ", ["actionRequired"], " 件が対応待ち"],
-  "e9b143ff56fcc911": [["failed"], " 件失敗"],
   "65188586054eb059": [["total"], " 件中 ", ["failed"], " 件失敗"],
   "6ec90227c1607200": "すべてのチェックに成功しました",
   "60da053abc3c4c8d": [["total"], " 件中 ", ["passed"], " 件成功"],

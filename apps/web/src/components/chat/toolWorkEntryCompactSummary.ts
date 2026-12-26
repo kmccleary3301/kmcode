@@ -20,7 +20,7 @@ import { msg } from "gt-react";
 import { resolveT3McpToolDefinition } from "@t3tools/shared/t3McpToolPresentation";
 
 import { workEntryDisplayIndicatesToolFailure, type WorkLogEntry } from "../../session-logic";
-import { formatWorkspaceRelativePath } from "../../filePathDisplay";
+import { formatStepPath, formatWorkspaceRelativePath } from "../../filePathDisplay";
 import { m } from "../../i18n/messages";
 import { isRecord } from "../../lib/typeGuards";
 
@@ -42,6 +42,13 @@ export function resolveT3McpThreadTargetDefinition(toolName: string) {
     default:
       return null;
   }
+}
+
+/** The end of the folder a command ran in, when that is not the workspace itself. */
+function commandFolder(folder: string | undefined, root: string | undefined): string | undefined {
+  const path = folder?.replace(/[\\/]+$/u, "");
+  if (!path || path === "." || path === root?.replace(/[\\/]+$/u, "")) return undefined;
+  return formatStepPath(path, root).split(/[\\/]/u).slice(-2).join("/");
 }
 
 /** The tool name, family, intent, target and code-cell kind a work entry's row presents. */
@@ -245,12 +252,16 @@ export interface ToolWorkEntryCompactSummaryData {
   readonly isQueued: boolean;
   readonly isRunning: boolean;
   readonly isNoMatch: boolean;
+  /** Where a command ran, when that is not the workspace itself. */
+  readonly folder: string | undefined;
   /** Edit size from typed counts; null for non-edits and failed edits. */
   readonly diffStats: DiffStats | null;
   readonly stateSummary: string | null;
   readonly stateLabel: string | null;
   readonly exitCode: number | undefined;
   readonly failed: boolean;
+  /** Ended before it finished: the turn was stopped, not the step's own failure. */
+  readonly stopped: boolean;
   readonly failureSnippet: string | null;
   readonly subagentLiveContent: OrchestrationV2SubagentLiveContent | null;
 }
@@ -375,6 +386,10 @@ export function resolveToolWorkEntryCompactSummary(input: {
   const isQueued = nativeItem?.status === "pending";
   const isRunning =
     !isQueued && (nativeItem?.status === "running" || entry.toolLifecycleStatus === "inProgress");
+  const isStopped =
+    nativeItem?.status === "cancelled" ||
+    nativeItem?.status === "interrupted" ||
+    entry.toolLifecycleStatus === "stopped";
   const verbObj = deriveToolVerbObject({
     toolName:
       deviceOperation?.kind === "call"
@@ -385,9 +400,11 @@ export function resolveToolWorkEntryCompactSummary(input: {
             ? nativeItem.title === "write"
               ? "write"
               : "edit"
-            : nativeItem?.type === "dynamic_tool"
-              ? (nativeItem.toolName ?? presentation.toolName)
-              : (entry.toolTitle ?? entry.label),
+            : nativeItem?.type === "file_search"
+              ? "search"
+              : nativeItem?.type === "dynamic_tool"
+                ? (nativeItem.toolName ?? presentation.toolName)
+                : (entry.toolTitle ?? entry.label),
     args:
       deviceOperation?.kind === "call"
         ? deviceOperation.input
@@ -395,10 +412,13 @@ export function resolveToolWorkEntryCompactSummary(input: {
           ? { command: nativeItem.input }
           : nativeItem?.type === "file_change"
             ? { path: nativeItem.fileName }
-            : nativeItem?.type === "dynamic_tool"
-              ? nativeItem.input
-              : (entry.toolData ?? (entry.command ? { command: entry.command } : undefined)),
+            : nativeItem?.type === "file_search"
+              ? { pattern: nativeItem.pattern }
+              : nativeItem?.type === "dynamic_tool"
+                ? nativeItem.input
+                : (entry.toolData ?? (entry.command ? { command: entry.command } : undefined)),
     running: isRunning,
+    formatPath: (path) => formatStepPath(path, input.workspaceRoot),
     result: nativeItem?.type === "dynamic_tool" ? nativeItem : undefined,
     displayName:
       deviceOperation?.kind === "call" ||
@@ -419,10 +439,12 @@ export function resolveToolWorkEntryCompactSummary(input: {
     verbObj.object.trim() === entry.label.trim() ||
     verbObj.object.trim() === entry.toolTitle?.trim() ||
     verbObj.object.trim() === entry.detail?.trim();
+  // A T3 tool's name is a whole sentence; nothing has to stand in for a missing object.
+  const isT3Tool = resolveT3McpToolDefinition(nativeToolName) !== null;
   const displayObject =
     isDelegateTask && (objectRepeatsLabel || verbObj.object.trim().length === 0)
       ? (delegateTaskTarget ?? target ?? presentation.toolName)
-      : verbObj.object || target || presentation.toolName;
+      : verbObj.object || (isT3Tool ? "" : (target ?? presentation.toolName));
   const threadDetailSuffix =
     t3ThreadToolDefinition?.labels[3].endsWith("a T3 thread") === true ? " a T3 thread" : "";
   const threadVerb =
@@ -454,20 +476,26 @@ export function resolveToolWorkEntryCompactSummary(input: {
     verb: isQueued
       ? m(msg("Queued"))
       : isWebSearch
-        ? isRunning
-          ? m(msg("Searching the web"))
-          : m(msg("Searched the web"))
+        ? searchObject
+          ? isRunning
+            ? m(msg("Searching the web for"))
+            : m(msg("Searched the web for"))
+          : isRunning
+            ? m(msg("Searching the web"))
+            : m(msg("Searched the web"))
         : threadVerb,
     object: isWebSearch ? searchObject : (threadTarget ?? displayObject),
     objectIsPath: verbObj.objectIsPath,
     isQueued,
     isRunning,
     isNoMatch: verbObj.noMatch,
+    folder: commandFolder(verbObj.folder, input.workspaceRoot),
     diffStats: turnItemDiffStats(nativeItem),
     stateSummary,
     stateLabel,
     exitCode,
     failed: failed && !verbObj.noMatch,
+    stopped: isStopped,
     failureSnippet: verbObj.noMatch ? null : failureSnippet,
     subagentLiveContent,
   };

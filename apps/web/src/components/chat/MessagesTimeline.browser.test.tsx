@@ -725,6 +725,13 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
 });
 
+// Legend pads the scroll range for a moment while it moves past the old end, so scrollHeight
+// overstates how far the end is.
+function distanceFromContentEnd(viewport: HTMLElement) {
+  const end = viewport.querySelector("[data-timeline-end-space]")!;
+  return Math.round(end.getBoundingClientRect().bottom - viewport.getBoundingClientRect().bottom);
+}
+
 describe("MessagesTimeline work rows", () => {
   it("stays at the end when a shorter question reveals an unmeasured earlier reply", async () => {
     setup();
@@ -762,7 +769,7 @@ describe("MessagesTimeline work rows", () => {
     );
     await using screen = await render(timeline(initialInset));
     const viewport = props.listRef.current!.getScrollableNode()!;
-    const distance = () => viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    const distance = () => distanceFromContentEnd(viewport);
     await vi.waitFor(() => {
       expect(screen.container.textContent).toContain("Still working.");
       expect(viewport.scrollTop).toBeGreaterThan(0);
@@ -925,13 +932,12 @@ describe("MessagesTimeline work rows", () => {
       container,
     });
     const viewport = props.listRef.current!.getScrollableNode()!;
-    const distanceFromEnd = () =>
-      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    const distanceFromEnd = () => distanceFromContentEnd(viewport);
     await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
     using scrollTo = vi.spyOn(viewport, "scrollTo");
-    const pinnedEnd = (behavior: ScrollBehavior) =>
+    const pinnedEnd = () =>
       vi.waitFor(() => {
-        expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior }));
+        expect(scrollTo).toHaveBeenLastCalledWith(expect.objectContaining({ behavior: "instant" }));
         expect(distanceFromEnd()).toBeLessThan(2);
       });
 
@@ -946,28 +952,25 @@ describe("MessagesTimeline work rows", () => {
         change();
       });
 
-    // Start a smooth streaming pin, then narrow the viewport while it is running.
+    // Pin streamed growth, then narrow the viewport.
     await screen.rerender(
       <MessagesTimeline {...props} timelineEntries={[...entries, reply("first")]} />,
     );
-    await vi.waitFor(() =>
-      expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: "smooth" })),
-    );
+    await pinnedEnd();
     expect(
       await distanceAfterResize(() => {
         container.style.width = "380px";
       }),
     ).toBeLessThan(2);
-    await pinnedEnd("instant");
+    await pinnedEnd();
 
-    // Normal streaming growth with a steady viewport still scrolls smoothly.
     await screen.rerender(
       <MessagesTimeline
         {...props}
         timelineEntries={[...entries, reply("first"), reply("second")]}
       />,
     );
-    await pinnedEnd("smooth");
+    await pinnedEnd();
 
     // Shrinking height (terminal drawer) pins immediately, including concurrent row growth
     // and while scrollToOffset temporarily clears Legend's isFollowingEnd.
@@ -2359,7 +2362,8 @@ describe("MessagesTimeline attachments", () => {
         // The first message row is always mounted, so the recordings go in the second.
         message("Start of the thread.", { role: "user" }, "opening"),
         message(
-          "Two recordings.",
+          // As long as the history, so the list reuses its container once it is unpinned.
+          "Two recordings. ".repeat(56),
           {
             attachments: ["one", "two"].map((name) => ({
               type: "file",

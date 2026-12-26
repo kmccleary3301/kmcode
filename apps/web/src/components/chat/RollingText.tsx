@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { use, useLayoutEffect, useRef, useState } from "react";
 
-import { DISCLOSURE_EASING, prefersReducedMotion } from "~/lib/motion";
+import { DISCLOSURE_EASING, MOTION_MS, prefersReducedMotion } from "~/lib/motion";
 import { TranscriptStyleCtx } from "./transcriptStyle";
 
 export interface RollSplit {
@@ -65,13 +65,10 @@ export function splitRoll(previous: string, next: string): RollSplit {
   };
 }
 
-// The following text glides on the recording's curve for the length it
-// measured; transforms only, added onto any glide in flight.
-const GLIDE_MS = 470;
-
+// Transforms only, added onto any glide in flight.
 function glide(element: Element, fromX: number) {
   element.animate([{ transform: `translateX(${fromX}px)` }, { transform: "translateX(0)" }], {
-    duration: GLIDE_MS,
+    duration: MOTION_MS,
     easing: DISCLOSURE_EASING,
     composite: "add",
   });
@@ -79,8 +76,7 @@ function glide(element: Element, fromX: number) {
 
 /**
  * Where the text itself sits: a block root is as wide as its line, not its
- * words, and a leaving word (positioned out of flow) overhangs the line, so
- * the text ends where its last in-flow part (suffix, slot, or digits) ends.
+ * words, so the text ends where its last part (suffix, slot, or digits) ends.
  */
 function measureText(element: Element): { readonly left: number; readonly width: number } {
   const range = document.createRange();
@@ -107,7 +103,7 @@ interface RollState {
   readonly fromWidth: number;
 }
 
-/** Rolls changed words or digits and glides adjacent text when the line fits. */
+/** Changes words in place, rolls digits, and glides adjacent text when the line fits. */
 export function RollingText({
   text,
   className,
@@ -128,7 +124,7 @@ export function RollingText({
     const root = rootRef.current;
     if (root === null) return;
     if (roll.text !== text) {
-      const before = enabled ? measureText(root) : undefined;
+      const before = enabled && !prefersReducedMotion() ? measureText(root) : undefined;
       setRoll({
         text,
         split: before === undefined ? null : splitRoll(roll.text, text),
@@ -140,8 +136,8 @@ export function RollingText({
     }
     if (!enabled || roll.split === null) return;
     const after = measureText(root);
-    // A rolled word is one block, which the ellipsis cannot cut: on a line too
-    // long for its row it would draw past the ellipsis (and its blur with it).
+    // A changed word is one block, which the ellipsis cannot cut: on a line too
+    // long for its row it would draw past the ellipsis.
     // Such a line shows the change as plain text before it paints.
     if (after.left + after.width > clipRight(root) + 0.5) {
       setRoll((current) =>
@@ -149,12 +145,16 @@ export function RollingText({
       );
       return;
     }
-    if (prefersReducedMotion()) return;
     const widthDelta = roll.fromWidth - after.width;
     if (Math.abs(widthDelta) >= 0.5) {
       if (suffixRef.current) glide(suffixRef.current, widthDelta);
-      for (let sibling = root.nextElementSibling; sibling; sibling = sibling.nextElementSibling) {
-        glide(sibling, widthDelta);
+      // The rest of the line starts where the old words left it, wherever the
+      // changed text is nested.
+      const line = root.closest("[data-roll-line]") ?? root.parentElement;
+      for (let node: Element | null = root; node && node !== line; node = node.parentElement) {
+        for (let next = node.nextElementSibling; next; next = next.nextElementSibling) {
+          glide(next, widthDelta);
+        }
       }
     }
     // The line itself moved (its status glyph left as it settled): glide it home.
@@ -171,7 +171,7 @@ export function RollingText({
     );
   }
   return (
-    // Once the new words have risen in, the line settles back to plain text,
+    // Once the new words are in, the line settles back to plain text,
     // so a line too long for its row ellipsizes by letter, not by rolled block.
     <span
       ref={rootRef}
@@ -180,7 +180,7 @@ export function RollingText({
         const target = event.target;
         if (!(target instanceof Element)) return;
         if (
-          !target.classList.contains("roll-in") &&
+          !target.classList.contains("minimal-word-in") &&
           !target.classList.contains("digit-roll-column")
         )
           return;
@@ -194,13 +194,8 @@ export function RollingText({
       {split.numeric ? (
         <DigitRoll key={roll.version} from={split.from} to={split.to} />
       ) : (
-        <span key={roll.version} className="roll-slot">
-          <span className="roll-in">{split.to}</span>
-          {split.from.length > 0 ? (
-            <span className="roll-out" aria-hidden="true">
-              {split.from}
-            </span>
-          ) : null}
+        <span key={roll.version} className="roll-word minimal-word-in">
+          {split.to}
         </span>
       )}
       {split.suffix.length > 0 ? (

@@ -1,0 +1,91 @@
+import type { MessageId } from "@t3tools/contracts";
+import { useEffect, useState } from "react";
+
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
+
+/** A reply that has not drawn its end by then holds nothing back any longer. */
+const HOLD_MS = 250;
+
+type Rows = MessagesTimelineRow[];
+type MessageRow = Extract<MessagesTimelineRow, { kind: "message" }>;
+
+const isMessage = (row: MessagesTimelineRow, role: "assistant" | "user"): row is MessageRow =>
+  row.kind === "message" && row.message.role === role;
+
+const messageRow = (rows: Rows, id: MessageId) =>
+  rows.find((row): row is MessageRow => row.kind === "message" && row.message.id === id);
+
+/** The turn that was at work is over, and nothing was sent since. */
+function turnEnded(before: Rows, after: Rows) {
+  const works = (row: MessagesTimelineRow) => row.kind === "working";
+  const lastSent = (rows: Rows) => rows.findLast((row) => isMessage(row, "user"))?.id;
+  return before.some(works) && !after.some(works) && lastSent(before) === lastSent(after);
+}
+
+interface HeldRows {
+  readonly rows: Rows;
+  /** The reply the rows wait for. */
+  readonly waitsFor: MessageId | null;
+}
+
+/**
+ * A reply's last blocks are drawn in a worker, a frame or two after the turn is over. Until then
+ * the turn's steps, its status line and the space under the reply stay as they were, so that the
+ * whole end of a turn is one change.
+ */
+export function createTurnEndHold() {
+  let identity = "";
+  let source: Rows = [];
+  let lastDrawn: MessageId | null = null;
+  let settling: MessageId | null = null;
+  let base: Rows | null = null;
+  let held: HeldRows = { rows: source, waitsFor: null };
+  return (rows: Rows, nextIdentity: string, drawn: MessageId | null): HeldRows => {
+    const sameList = identity === nextIdentity;
+    if (sameList && source === rows && lastDrawn === drawn) return held;
+    if (!sameList) {
+      settling = null;
+      base = null;
+    } else if (source !== rows) {
+      const live = source.findLast((row) => isMessage(row, "assistant"));
+      if (live?.kind === "message" && live.message.streaming)
+        settling = messageRow(rows, live.message.id)?.message.streaming ? null : live.message.id;
+      if (settling !== null && base === null && turnEnded(source, rows)) base = held.rows;
+    }
+    if (settling === drawn) settling = null;
+    if (settling === null || (base !== null && !turnEnded(base, rows))) base = null;
+    identity = nextIdentity;
+    source = rows;
+    lastDrawn = drawn;
+    const reply = base !== null && settling !== null ? messageRow(rows, settling) : undefined;
+    held =
+      base !== null && reply !== undefined
+        ? {
+            rows: base.map((row) =>
+              isMessage(row, "assistant") && row.message.id === settling
+                ? {
+                    ...row,
+                    message: reply.message,
+                    ...(reply.projectedItem && { projectedItem: reply.projectedItem }),
+                  }
+                : row,
+            ),
+            waitsFor: settling,
+          }
+        : { rows, waitsFor: null };
+    return held;
+  };
+}
+
+export function useTurnEndHold(rows: Rows, identity: string) {
+  const [project] = useState(createTurnEndHold);
+  const [drawn, onReplyDrawn] = useState<MessageId | null>(null);
+  const held = project(rows, identity, drawn);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Bounds the wait for the reply's renderer in time.
+  useEffect(() => {
+    if (held.waitsFor === null) return;
+    const timer = window.setTimeout(onReplyDrawn, HOLD_MS, held.waitsFor);
+    return () => window.clearTimeout(timer);
+  }, [held.waitsFor]);
+  return { rows: held.rows, onReplyDrawn };
+}

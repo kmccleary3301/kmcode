@@ -54,7 +54,7 @@ export function V2EventTimelineRow({ row }: { row: Extract<TimelineRow, { kind: 
     const Chevron = disclosure?.expanded ? ChevronUpIcon : ChevronDownIcon;
     return (
       <WorkLogBlock continues={row.continuesWorkLog}>
-        <SubagentTaskTracker members={members}>
+        <SubagentTaskTracker members={members} awaited={row.awaitedAgents}>
           {members.map((child) => (
             <V2LifecycleRow
               key={child.id}

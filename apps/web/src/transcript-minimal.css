@@ -131,7 +131,9 @@
   }
   .tool-io-pane.borderless-step-row .tool-disclosure-chevron {
     opacity: 0;
-    transition: opacity var(--motion-adjust) var(--ease-disclosure);
+    transition:
+      opacity var(--motion-adjust) var(--ease-disclosure),
+      transform var(--motion-duration) var(--ease-disclosure);
   }
   .tool-io-pane.borderless-step-row [aria-expanded="true"] .tool-disclosure-chevron,
   .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible .tool-disclosure-chevron {
@@ -314,6 +316,9 @@
   .minimal-agent-activity-failed {
     color: var(--destructive);
   }
+  :is(.minimal-agent-elapsed, .minimal-agent-details-toggle) {
+    transition: opacity var(--motion-adjust) var(--ease-disclosure);
+  }
   .minimal-agent-elapsed {
     flex-shrink: 0;
     color: var(--muted-foreground);
@@ -339,9 +344,12 @@
     transform: rotate(180deg);
   }
   .minimal-agent-details-toggle:focus-visible,
-  .minimal-agent-main:focus-visible {
+  .minimal-agent-main:focus-visible,
+  .minimal-agents-header:focus-visible,
+  .tool-io-pane.borderless-step-row .tool-header-disclosure:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: -2px;
+    border-radius: 4px;
   }
   .minimal-agent-line:focus-within .minimal-agent-elapsed,
   .minimal-agent-line:focus-within .minimal-agent-details-toggle,
@@ -532,7 +540,10 @@
   [data-transcript-style="minimal-plus"],
   [data-transcript-style="km"]
 ) {
-  .tool-io-pane.step-row-enter,
+  /* A step comes in where it stays; createRowGlide does the travelling. */
+  .tool-io-pane.step-row-enter {
+    animation: motion-fade var(--motion-exit) var(--ease-disclosure);
+  }
   .motion-enter {
     animation: minimal-enter var(--motion-duration) var(--ease-disclosure);
   }
@@ -551,29 +562,6 @@
     animation: none;
   }
 
-  /* The label rolls once as a subagent finishes. The glyph stays centered. */
-  .minimal-agent-roll-in {
-    animation: minimal-line-in var(--motion-duration) var(--ease-disclosure);
-  }
-  .minimal-agent-glyph-in {
-    animation: minimal-glyph-in var(--motion-duration) var(--ease-disclosure);
-  }
-  .minimal-agent-leaving {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    padding: inherit;
-    visibility: hidden;
-    pointer-events: none;
-  }
-  .minimal-agent-leaving > .minimal-agent-glyph {
-    animation: minimal-glyph-out var(--motion-exit) var(--ease-disclosure);
-  }
-  .minimal-agent-leaving > .minimal-agent-text {
-    animation: minimal-line-out var(--motion-exit) var(--ease-disclosure);
-  }
   /* The card fades and lifts as its disclosure height closes. */
   .minimal-agents-card {
     transform: translateY(0);
@@ -615,29 +603,18 @@
   ),
   [data-rolling-text]
 ) {
-  .roll-slot {
-    position: relative;
+  .roll-word {
     display: inline-block;
     vertical-align: top;
-    overflow-y: clip;
   }
   /* Inline blocks drop a leading space unless told to keep it (" for 3.9s"),
      and some rows set nowrap on every descendant. */
-  :is(.roll-slot, .roll-slot > *, .roll-suffix) {
+  :is(.roll-word, .roll-suffix) {
     white-space: pre;
   }
-  .roll-in {
-    display: inline-block;
-    animation: minimal-roll-in var(--motion-duration) var(--ease-disclosure);
-  }
-  .roll-out {
-    position: absolute;
-    inset-block-start: 0;
-    inset-inline-start: 0;
-    opacity: 0;
-    visibility: hidden;
-    pointer-events: none;
-    animation: minimal-roll-out var(--motion-exit) var(--ease-disclosure);
+  /* One word stands where another was: the old one is gone, the new one was never blank. */
+  .minimal-word-in {
+    animation: minimal-word-in var(--motion-exit) var(--ease-disclosure);
   }
   /* Their own boxes, so they can glide by the width a roll changed: inline
      spans ignore transforms. */
@@ -743,20 +720,9 @@
     transform: translateY(2px);
   }
 }
-@keyframes minimal-roll-in {
+@keyframes minimal-word-in {
   from {
-    opacity: 0;
-    transform: translateY(0.45em);
-  }
-}
-@keyframes minimal-roll-out {
-  from {
-    opacity: 1;
-    visibility: visible;
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-0.25em);
+    opacity: 0.4;
   }
 }
 @keyframes minimal-digit-up {
@@ -767,37 +733,6 @@
 @keyframes minimal-digit-down {
   from {
     transform: translateY(-50%);
-  }
-}
-@keyframes minimal-line-in {
-  from {
-    opacity: 0;
-    transform: translateY(0.5em);
-  }
-}
-@keyframes minimal-line-out {
-  from {
-    opacity: 1;
-    visibility: visible;
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-0.4em);
-  }
-}
-@keyframes minimal-glyph-in {
-  0%,
-  35% {
-    opacity: 0;
-  }
-}
-@keyframes minimal-glyph-out {
-  from {
-    opacity: 1;
-    visibility: visible;
-  }
-  to {
-    opacity: 0;
   }
 }
 /* The window spans the label, so (50% + 2rem) parks the band's centre 2rem
@@ -829,18 +764,8 @@
     [data-transcript-style="km"]
   ) {
     .tool-io-pane.step-row-enter,
-    :is(
-      .motion-enter,
-      .motion-swap,
-      .motion-swap-text,
-      .minimal-agent-roll-in,
-      .minimal-agent-glyph-in,
-      [data-streaming] .stream-word
-    ) {
+    :is(.motion-enter, .motion-swap, .motion-swap-text, [data-streaming] .stream-word) {
       animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
-    }
-    .minimal-agent-leaving {
-      display: none;
     }
     .minimal-agents-card {
       filter: none !important;
@@ -856,12 +781,6 @@
     ),
     [data-rolling-text]
   ) {
-    .roll-in {
-      animation: motion-fade var(--motion-exit) var(--ease-disclosure) !important;
-    }
-    .roll-out {
-      display: none;
-    }
     .digit-roll-column {
       animation: none !important;
     }

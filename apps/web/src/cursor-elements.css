@@ -612,10 +612,6 @@
   line-height: 1.25rem;
   white-space: nowrap;
 }
-/* Row spacing lives inside each collapsing row, so a leaving row takes its gap with it. */
-.cursor-composer-hub-rows > .motion-row + .motion-row .cursor-composer-hub-row {
-  margin-top: 0.25rem;
-}
 
 @media (prefers-reduced-motion: reduce) {
   .cursor-todo-header [data-chevron],

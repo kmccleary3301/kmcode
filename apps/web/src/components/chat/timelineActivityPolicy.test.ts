@@ -59,6 +59,22 @@ describe("deriveTimelineActivityDecisions", () => {
     expect(decisions.isGroupAutoExpanded("work-group", ["running"])).toBe(true);
   });
 
+  it("folds only the steps that are far enough back to be off screen while a turn runs", () => {
+    const decisions = deriveTimelineActivityDecisions({
+      timelineEntries: [
+        workEntry("far", "command_execution"),
+        workEntry("near", "command_execution"),
+        workEntry("thought", "reasoning", "completed", "Done."),
+      ],
+      autoOpen: "none",
+      stepsKeptInPlace: 2,
+    });
+
+    expect(decisions.isGroupAutoExpanded("far-group", ["far"])).toBe(false);
+    expect(decisions.isGroupAutoExpanded("near-group", ["near"])).toBe(true);
+    expect(decisions.autoExpandedEntryIds.has("near")).toBe(false);
+  });
+
   it("preserves the upstream default without holding settled work open", () => {
     const live = deriveTimelineActivityDecisions({
       timelineEntries: [workEntry("running", "command_execution", "inProgress")],

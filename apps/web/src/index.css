@@ -721,11 +721,14 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
-:where(.shimmer-base) {
-  display: contents;
-}
-:where(.shimmer-clip) {
-  display: none;
+/* In the base layer, so the shine utilities below can lay the copies out. */
+@layer base {
+  .shimmer-base {
+    display: contents;
+  }
+  .shimmer-clip {
+    display: none;
+  }
 }
 
 @keyframes live-tool-shine-window {

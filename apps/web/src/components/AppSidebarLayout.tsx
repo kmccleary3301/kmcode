@@ -70,13 +70,14 @@ import {
   useSidebar,
   useSidebarVisibility,
 } from "./ui/sidebar";
+import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
   blockConfirmationShortcut,
   registerCommands,
   registerMenuAction,
 } from "../shortcuts/dispatcher";
-import { resolveThreadRouteRef } from "../threadRoutes";
+import { isThreadRoutePathname, resolveThreadRouteRef } from "../threadRoutes";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const MACOS_TRAFFIC_LIGHTS_LEFT_INSET = "var(--desktop-window-controls-inset, 90px)";
@@ -88,6 +89,16 @@ function subscribeToViewportWidth(onChange: () => void): () => void {
 
 function readViewportWidth(): number {
   return window.innerWidth;
+}
+
+/** The first message of a draft moves the route to its thread; the conversation stays the same. */
+function isDraftPromotion(from: string, to: string): boolean {
+  const draftId = /^\/draft\/([^/]+)\/?$/u.exec(from)?.[1];
+  if (draftId === undefined) return false;
+  const promotedTo = useComposerDraftStore
+    .getState()
+    .getPromotedDraftRedirect(DraftId.make(draftId));
+  return promotedTo !== null && isThreadRoutePathname(to, promotedTo);
 }
 
 // Cache the synchronous fullscreen IPC read until subscription.
@@ -472,9 +483,10 @@ export function AppSidebarLayout({
   // The rendered route, not the location: a navigation moves the location one commit before
   // its route renders, and suppressing from there rendered the outgoing thread once more.
   const renderedPathname = useMatches({ select: (matches) => matches.at(-1)?.pathname ?? "" });
-  const surfaceRef = useSurfaceChange<HTMLDivElement>(
+  const surfaceRef = useSurfaceChange<HTMLDivElement, string>(
     renderedPathname,
     '[data-slot="sidebar-inset"]:not([inert])',
+    isDraftPromotion,
   );
   const panelAnimationsSuppressed = usePanelNavigationSuppression(
     renderedPathname,

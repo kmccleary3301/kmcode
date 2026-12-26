@@ -91,14 +91,17 @@ export const WorkGroupSection = memo(function WorkGroupSection({
   isExpandedToolGroup,
   displayLabel,
   nativeNoticeRepeat,
+  settled,
 }: {
   anchorKey: string;
   groupedEntries: Extract<MessagesTimelineRow, { kind: "work" }>["groupedEntries"];
   isExpandedToolGroup: boolean;
   displayLabel?: string | undefined;
   nativeNoticeRepeat?: Extract<MessagesTimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
+  settled?: LiveStepRow | undefined;
 }) {
   const { workspaceRoot, routeThreadKey } = use(TimelineRowCtx);
+  const from = useSettledLabel(settled);
   const gt = useGT();
   const terminal = use(TranscriptStyleCtx) === "terminal";
   const nonEmptyEntries = groupedEntries.filter(
@@ -140,6 +143,7 @@ export const WorkGroupSection = memo(function WorkGroupSection({
           displayLabel={displayLabel}
           groupAnchorKey={anchorKey}
           nativeNoticeRepeat={nativeNoticeRepeat}
+          from={from}
         />
       ))}
     </section>
@@ -830,15 +834,15 @@ function LiveActivityContent({
   );
 }
 
-/** What the live step's row said when another row took over from it. */
+/** What a step's row said when another row took over from it. */
 function useSettledLabel(step: LiveStepRow | undefined) {
   const { workspaceRoot, windowsHost } = use(TimelineRowCtx);
   const gt = useGT();
   const m = useMessages();
   if (step === undefined) return undefined;
-  return step.expanded && step.entry.itemType === "reasoning"
-    ? gt`Thinking`
-    : liveWorkEntryLabel(step.entry, workspaceRoot, step.active, m, windowsHost);
+  if (step.expanded && step.entry.itemType === "reasoning")
+    return step.active ? gt`Thinking` : gt`Thought`;
+  return liveWorkEntryLabel(step.entry, workspaceRoot, step.active, m, windowsHost);
 }
 
 export function LiveWorkEntryTimelineRow({

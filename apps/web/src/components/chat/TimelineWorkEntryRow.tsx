@@ -401,6 +401,8 @@ type WorkEntryRowProps = {
   displayLabel?: string | undefined;
   groupAnchorKey?: string;
   nativeNoticeRepeat?: Extract<TimelineRow, { kind: "work" }>["nativeNoticeRepeat"];
+  /** What the row this one takes over from said. */
+  from?: string | undefined;
 };
 const NO_LIFECYCLE_ITEMS: ReadonlyArray<OrchestrationV2TurnItem> = [];
 
@@ -1079,13 +1081,16 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
                 answerPreview || mcpSignIn ? "min-w-0" : "min-w-0 flex-1",
                 wrapLabel ? "whitespace-pre-wrap wrap-anywhere" : "truncate",
                 selectableLabel && "select-text!",
-                isReasoning ? "cursor-thinking-header" : headingClass,
+                isReasoning ? "cursor-thinking-header relative" : headingClass,
               )}
             >
+              {isReasoning && props.from ? (
+                <span aria-hidden className="roll-out" data-from={props.from} />
+              ) : null}
               {isReasoning && !expanded ? (
                 <ChatMarkdown
                   inline
-                  className="thinking-trace truncate"
+                  className={cn("thinking-trace truncate", props.from && "motion-swap-text")}
                   text={sliceThoughtPreviewSource(workEntry.detail ?? previewText)}
                   cwd={ctx.markdownCwd}
                   parseRawHtml={false}

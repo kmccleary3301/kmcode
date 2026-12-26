@@ -373,7 +373,7 @@ it.each([false, true])("reveals only new replies at 16× (reduced motion %s)", a
   expect([...animated]).toEqual([]);
 });
 
-it("keeps a thought's heading on screen when the thought ends", async () => {
+it("keeps a thought on screen as it ends and folds", async () => {
   const runId = RunId.make("run-thinking");
   const props = {
     ...baseProps(),
@@ -381,16 +381,19 @@ it("keeps a thought's heading on screen when the thought ends", async () => {
     transcriptStyle: "minimal" as const,
     latestRun: { runId, status: "running" as const, startedAt: CREATED_AT, completedAt: null },
   };
-  const thought = (toolLifecycleStatus: "inProgress" | "completed") => [
-    message("Look into it", { runId }),
-    work("thought-1", {
+  const reasoning = (id: string, detail: string, toolLifecycleStatus: "inProgress" | "completed") =>
+    work(id, {
       runId,
       itemType: "reasoning",
       tone: "thinking",
       label: "Thought",
-      detail: "The rows stutter when long messages stream.",
+      detail,
       toolLifecycleStatus,
-    }),
+    });
+  const detail = "The rows stutter when long messages stream.";
+  const thought = (toolLifecycleStatus: "inProgress" | "completed") => [
+    message("Look into it", { runId }),
+    reasoning("thought-1", detail, toolLifecycleStatus),
   ];
   await using screen = await renderElement(
     <MessagesTimeline {...props} timelineEntries={thought("inProgress")} />,
@@ -410,6 +413,15 @@ it("keeps a thought's heading on screen when the thought ends", async () => {
   await expect.element(heading).toBeInTheDocument();
   expect(heading.element().closest(".step-row-enter")).toBeNull();
   expect(heading.element().querySelector(".roll-out")?.getAttribute("data-from")).toBe("Thinking");
+
+  const later = reasoning("thought-2", "The list measures twice.", "inProgress");
+  await screen.rerender(
+    <MessagesTimeline {...props} timelineEntries={[...thought("completed"), next, later]} />,
+  );
+  const line = screen.getByRole("button", { name: detail });
+  await expect.element(line).toBeInTheDocument();
+  expect(line.element().closest(".step-row-enter")).toBeNull();
+  expect(line.element().querySelector(".roll-out")?.getAttribute("data-from")).toBe("Thought");
 });
 
 it("keeps historical OMP answers and hides adjacent setWidget terminal prompts", async () => {

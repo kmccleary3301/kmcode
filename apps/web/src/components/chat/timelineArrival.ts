@@ -1,7 +1,7 @@
 import { createContext, use, useLayoutEffect, useState } from "react";
 import { useStreamingReveal } from "~/lib/useStreamingReveal";
 import { TimelineRowCtx } from "./timelineRowContext";
-import { LIVE_ACTIVITY_ROW_ID, type MessagesTimelineRow } from "./MessagesTimeline.logic";
+import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
 export const TimelineArrivalCtx = createContext(false);
 
@@ -19,8 +19,18 @@ export type LiveStepRow = Extract<MessagesTimelineRow, { kind: "work-live" }>;
 
 export interface Arrival {
   readonly delay: number;
-  /** The live step this row now stands for: it is on screen already, so only its label changes. */
+  /** The step this row now stands for: it is on screen already, so only its label changes. */
   readonly settled?: LiveStepRow;
+}
+
+function standsFor(row: MessagesTimelineRow, step: LiveStepRow) {
+  if (row.kind === "work")
+    return (
+      !row.isExpandedToolGroup &&
+      step.entry.itemType === "reasoning" &&
+      row.groupedEntries[0]?.id === step.entry.id
+    );
+  return (row.kind === "work-live" || row.kind === "work-toggle") && row.groupId === step.groupId;
 }
 
 const displayed = new WeakSet<Arrival>();
@@ -59,23 +69,18 @@ export function createTimelineArrivals() {
         (row) => row.kind === "message" && row.message.role === "user",
       );
       const previous = new Set(source.slice(previousPrompt + 1).map((row) => row.id));
-      const step = source.find(
-        (row): row is LiveStepRow => row.kind === "work-live" && row.id === LIVE_ACTIVITY_ROW_ID,
-      );
+      const steps = source.filter((row): row is LiveStepRow => row.kind === "work-live");
       const appended = tail !== lastEntry;
       let index = 0;
       for (const row of rows.slice(lastPrompt + 1)) {
         const pending = arrivals.get(row.id);
         if (pending && !displayed.has(pending)) next.set(row.id, pending);
         else if (previous.has(row.id) || row.kind === "thinking") continue;
-        else if (
-          step &&
-          (row.kind === "work-live" || row.kind === "work-toggle") &&
-          row.groupId === step.groupId
-        ) {
-          next.set(row.id, { delay: 0, settled: step });
-        } else if (appended || working !== live) {
-          next.set(row.id, { delay: Math.min(index++, 4) * 36 });
+        else {
+          const settled = steps.find((step) => standsFor(row, step));
+          if (settled) next.set(row.id, { delay: 0, settled });
+          else if (appended || working !== live)
+            next.set(row.id, { delay: Math.min(index++, 4) * 36 });
         }
       }
     }

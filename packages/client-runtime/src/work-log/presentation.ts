@@ -486,6 +486,18 @@ export function deriveToolVerbObject(
   };
 }
 
+/** What a search looked for. */
+function searchedPattern(entry: WorkLogPresentationEntry): string | undefined {
+  if (toolGroupAction(entry) !== "code-search") return undefined;
+  const item = entry.structuredPayload;
+  const args = asRecord(workEntryToolInput(entry) ?? entry.toolData);
+  const pattern = item?.type === "file_search" ? item.pattern : (args?.pattern ?? args?.query);
+  return typeof pattern === "string" ? pattern.trim() || undefined : undefined;
+}
+
+/** A longer pattern would push the rest of a summary out of its line. */
+const SUMMARY_PATTERN_LENGTH = 40;
+
 /** `└ a.ts, b.ts, +4`: files by basename, searches by pattern. */
 export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEntry>): string {
   const seen = new Set<string>();
@@ -494,20 +506,13 @@ export function explorationSubline(entries: ReadonlyArray<WorkLogPresentationEnt
     const item = entry.structuredPayload;
     const args = asRecord(item?.type === "dynamic_tool" ? item.input : entry.toolData) ?? {};
     const path = entry.changedFiles?.[0] ?? (typeof args.path === "string" ? args.path : undefined);
-    const pattern =
-      typeof args.pattern === "string"
-        ? args.pattern
-        : typeof args.query === "string"
-          ? args.query
-          : undefined;
     const target =
-      toolGroupAction(entry) === "code-search" && pattern
-        ? pattern.trim()
-        : path
-            ?.trim()
-            .replace(/[\\/]+$/, "")
-            .split(/[\\/]/)
-            .pop();
+      searchedPattern(entry) ??
+      path
+        ?.trim()
+        .replace(/[\\/]+$/, "")
+        .split(/[\\/]/)
+        .pop();
     if (!target || seen.has(target)) continue;
     seen.add(target);
     targets.push(target);
@@ -1460,6 +1465,19 @@ function summarizedSteps(
   return steps.length > 0 ? steps : entries;
 }
 
+function toolGroupLabel(
+  action: ToolGroupAction,
+  entries: ReadonlyArray<WorkLogPresentationEntry>,
+  resolve: M,
+): string {
+  const pattern = entries.length === 1 ? searchedPattern(entries[0]!) : undefined;
+  return pattern !== undefined &&
+    pattern.length <= SUMMARY_PATTERN_LENGTH &&
+    !pattern.includes("\n")
+    ? resolve(msg`Searched for ${{ pattern }}`)
+    : toolGroupActionLabel(action, toolGroupActionCount(action, entries), resolve);
+}
+
 export function summarizeToolGroup(
   entries: ReadonlyArray<WorkLogPresentationEntry>,
   resolve: M = mFallback,
@@ -1510,11 +1528,7 @@ export function summarizeToolGroup(
     ...(group.t3Action
       ? summarizeT3ToolCalls(group.t3Action, group.entries.map(t3ToolSummaryCall), resolve)
       : {
-          label: toolGroupActionLabel(
-            group.action,
-            toolGroupActionCount(group.action, group.entries),
-            resolve,
-          ),
+          label: toolGroupLabel(group.action, group.entries, resolve),
           failedCount: group.entries.filter(workEntryDisplayIndicatesToolFailure).length,
         }),
   }));

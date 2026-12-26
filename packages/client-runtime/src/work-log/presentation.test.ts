@@ -258,6 +258,28 @@ describe("summarizeToolGroup read counts", () => {
   });
 });
 
+describe("summarizeToolGroup searches", () => {
+  const search = (id: string, pattern: string) =>
+    ({
+      id,
+      createdAt: "2026-11-27T00:00:00.000Z",
+      label: "Grep",
+      tone: "tool",
+      itemType: "dynamic_tool",
+      toolLifecycleStatus: "completed",
+      structuredPayload: dynamicToolItem({ toolName: "grep", input: { pattern } }),
+    }) satisfies WorkLogPresentationEntry;
+
+  it("says what the only search looked for, when that is short", () => {
+    const summary = (...patterns: string[]) =>
+      summarizeToolGroup(patterns.map((pattern, index) => search(`${index}`, pattern))).summary;
+    expect(summary("useRowHeight")).toBe("Searched for useRowHeight");
+    expect(summary("useRowHeight", "rowHeight")).toBe("Searched code 2 times");
+    expect(summary("a".repeat(41))).toBe("Searched code");
+    expect(summary("")).toBe("Searched code");
+  });
+});
+
 describe("summarizeToolGroup follow-on clauses", () => {
   const entry = (id: string, itemType: "command_execution" | "file_search", title: string) =>
     ({

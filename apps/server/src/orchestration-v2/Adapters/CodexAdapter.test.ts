@@ -18,6 +18,7 @@ import {
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2RuntimeRequest,
   type ProviderApprovalDecision,
+  PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   ProviderInstanceId,
   ProviderSessionId,
   ProviderSetupError,
@@ -54,6 +55,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
+import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
@@ -3952,6 +3954,110 @@ describe("CodexAdapter retries, failure classification, reasoning & media", () =
         "interrupted",
         "interrupted",
       ]);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the image seen at item start across deletion and replacement", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const shot = path.join(cwd, "shot.png");
+      const first = Buffer.from(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+        "base64",
+      );
+      const replacement = Buffer.from("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==", "base64");
+      const larger = Buffer.alloc(IMAGE_DIMENSIONS_HEADER_BYTES + 1);
+      first.copy(larger);
+      yield* fs.writeFile(shot, larger);
+      const { harness, thread, serverConfig } = yield* openCodexHarness({
+        scenario: "codex-viewed-images",
+        runtimePolicy: { cwd },
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              const view = (id: string, phase: "started" | "completed", source = shot) =>
+                controller.emitItem({
+                  phase,
+                  threadId,
+                  turnId,
+                  item: { type: "imageView", id, path: source },
+                });
+              yield* view("deleted", "started");
+              yield* fs.remove(shot).pipe(Effect.orDie);
+              yield* view("deleted", "completed");
+              yield* fs.writeFile(shot, first).pipe(Effect.orDie);
+              yield* view("repeat", "completed");
+              yield* view("overwritten", "started");
+              yield* fs.writeFile(shot, replacement).pipe(Effect.orDie);
+              yield* view("overwritten", "completed");
+              yield* view("completion-only", "completed", "shot.png");
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* thread.turn("View the screenshots.");
+      const views = harness.turnItems().filter((item) => item.type === "dynamic_tool");
+      assert.deepEqual(
+        views.map((item) => item.viewedImagePath),
+        [shot, shot, shot, "shot.png"],
+      );
+      const ids = views.map((item) => item.viewedImageAttachmentId);
+      assert.equal(ids[1], ids[2]);
+      assert.notEqual(ids[2], ids[3]);
+      const { attachmentsDir } = serverConfig;
+      assert.lengthOf(yield* fs.readDirectory(attachmentsDir), 3);
+      for (const [index, expected] of [larger, first, first, replacement].entries()) {
+        const attachmentId = ids[index];
+        assert.isDefined(attachmentId);
+        const file = resolveAttachmentPathById({ attachmentsDir, attachmentId });
+        assert.isNotNull(file);
+        assert.deepEqual(Buffer.from(yield* fs.readFile(file)), expected);
+      }
+      assert.notInclude(encodeUnknownJson(harness.events()), first.toString("base64"));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the old view path for missing, oversized, private and non-image files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped();
+      const large = path.join(cwd, "large.jpg");
+      const text = path.join(cwd, "text.jpg");
+      const bytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
+      yield* fs.writeFile(large, bytes);
+      yield* fs.truncate(large, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1);
+      yield* fs.writeFileString(text, "not an image");
+      const privateLink = path.join(cwd, "private.jpg");
+      const paths = [path.join(cwd, "missing.jpg"), large, text, privateLink];
+      const { harness, thread, serverConfig } = yield* openCodexHarness({
+        scenario: "codex-viewed-images-fallback",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            Effect.gen(function* () {
+              for (const [index, source] of paths.entries()) {
+                const item = { type: "imageView", id: String(index), path: source };
+                yield* controller.emitItem({ phase: "started", threadId, turnId, item });
+                yield* controller.emitItem({ phase: "completed", threadId, turnId, item });
+              }
+              yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+            }),
+        },
+      });
+      yield* fs.makeDirectory(serverConfig.secretsDir, { recursive: true });
+      const secret = path.join(serverConfig.secretsDir, "private.jpg");
+      yield* fs.writeFile(secret, bytes);
+      yield* fs.symlink(secret, privateLink);
+      yield* thread.turn("View the screenshots.");
+      const views = harness.turnItems().filter((item) => item.type === "dynamic_tool");
+      assert.deepEqual(
+        views.map((item) => item.viewedImagePath),
+        paths,
+      );
+      assert.isTrue(views.every((item) => item.viewedImageAttachmentId === undefined));
+      assert.isEmpty(yield* fs.readDirectory(serverConfig.attachmentsDir));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

@@ -8920,6 +8920,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         AND item.type = 'dynamic_tool'
         AND (item.payload_json LIKE '%htmlRender%'
           OR item.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`}
+          OR item.payload_json LIKE '%"viewedImageAttachmentId"%'
           OR item.payload_json LIKE '%preview_recording_stop%')
         AND ${runOrdinalBetween("item.run_id", from, through)}
     `,
@@ -8942,6 +8943,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             const item = parseEncodedPayload(row.payload_json);
             return {
               toolName: typeof item.toolName === "string" ? item.toolName : null,
+              viewedImageAttachmentId: item.viewedImageAttachmentId,
               output: item.output,
             };
           }),

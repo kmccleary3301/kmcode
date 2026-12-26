@@ -139,7 +139,9 @@ import {
   attachmentFileExtension,
   resolveAttachmentPath,
   resolveAttachmentPathById,
+  storeViewedImage,
 } from "../../attachmentStore.ts";
+import { startViewedImageRead } from "../../assets/MediaFile.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as WindowsProcessEnvironment from "../../process/windowsProcessEnvironment.ts";
 import { getCodexServiceTierOptionValue } from "../../codexModelOptions.ts";
@@ -1599,6 +1601,7 @@ interface ActiveCodexTurnContext extends CodexSteerState {
   readonly rootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly subagent: CodexSubagentThreadContext | null;
   readonly startedAt: DateTime.Utc;
+  viewedImages?: Map<string, Effect.Success<ReturnType<typeof startViewedImageRead>>>;
   readonly runningCompactionItemIds: Set<string>;
   readonly runningWebSearchItems: Map<string, CodexWebSearchItem>;
   // Modern approval requests omit paths; keep the kinds without retaining patch bodies.
@@ -2474,6 +2477,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   const readMcpSession = (threadId: ThreadId | null) =>
     threadId === null ? Effect.undefined : mcpSessions.read(threadId);
   const { clientFactory, digest, fileSystem, idAllocator, serverConfig } = adapterOptions;
+  const path = yield* Path.Path;
   const continuationRequests = adapterOptions.continuationRequests;
   return ProviderAdapter.ProviderAdapter.of({
     instanceId: adapterOptions.instanceId,
@@ -2489,6 +2493,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
     openSession: Effect.fn("CodexAdapter.openSession")(
       function* (input) {
         const scope = yield* Scope.Scope;
+        const captureViewedImage = (context: ActiveCodexTurnContext, source: string) =>
+          startViewedImageRead(source, context.input.runtimePolicy.cwd).pipe(
+            Scope.provide(scope),
+            Effect.provideService(Path.Path, path),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(ServerConfig, serverConfig),
+          );
         const resolvedRuntime =
           adapterOptions.resolveRuntime === undefined
             ? undefined
@@ -6528,6 +6539,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
 
+            if (payload.item.type === "imageView") {
+              // The next command can replace the path. Publish only completed views as attachments.
+              const views = (context.viewedImages ??= new Map());
+              if (!views.has(payload.item.id)) {
+                views.set(payload.item.id, yield* captureViewedImage(context, payload.item.path));
+              }
+              return;
+            }
+
             if (payload.item.type === "imageGeneration") {
               if (!(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)) {
                 imageTurn(payload.turnId).running.set(payload.item.id, {
@@ -6877,6 +6897,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }
 
             if (payload.item.type === "imageView") {
+              const read =
+                context.viewedImages?.get(payload.item.id) ??
+                (yield* captureViewedImage(context, payload.item.path));
+              context.viewedImages?.delete(payload.item.id);
               const artifacts = yield* buildDynamicToolArtifacts(context, {
                 type: "dynamicToolCall",
                 id: payload.item.id,
@@ -6889,10 +6913,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 driver: CODEX_PROVIDER,
                 node: artifacts.node,
               });
+              const image = yield* Fiber.join(read);
+              const viewedImageAttachmentId =
+                image === undefined
+                  ? undefined
+                  : yield* storeViewedImage({
+                      ...image,
+                      threadId: context.projectionThreadId,
+                      attachmentsDir: serverConfig.attachmentsDir,
+                    }).pipe(Effect.provideService(FileSystem.FileSystem, fileSystem));
               yield* emitProviderEvent({
                 type: "turn_item.updated",
                 driver: CODEX_PROVIDER,
-                turnItem: { ...artifacts.turnItem, viewedImagePath: payload.item.path },
+                turnItem: {
+                  ...artifacts.turnItem,
+                  viewedImagePath: payload.item.path,
+                  ...(viewedImageAttachmentId === undefined ? {} : { viewedImageAttachmentId }),
+                },
               });
               return;
             }
@@ -8082,6 +8119,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               for (const [key, part] of reasoningParts) {
                 if (part.turnId === input.nativeTurnId) reasoningParts.delete(key);
               }
+              input.context.viewedImages?.clear();
               // Failed compaction can end the turn without item/completed.
               for (const nativeItemId of input.context.runningCompactionItemIds) {
                 yield* emitCompactionItem(

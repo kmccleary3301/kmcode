@@ -12,6 +12,7 @@ import {
   formatDiffStats,
   formatTurnFoldSummary,
   liveThoughtLine,
+  resolveViewedImageAsset,
   resolveWorkEntryToolPresentation,
   summarizeToolGroup,
   toolItemForDisplay,
@@ -194,6 +195,28 @@ describe("workEntriesViewedImages", () => {
     itemType: "dynamic_tool",
     viewedImagePath: path,
     toolLifecycleStatus,
+  });
+
+  it("loads immutable attachments for successive views of one path and keeps old paths readable", () => {
+    const path = "/tmp/shot #1.png";
+    const entry = (id: string): WorkLogPresentationEntry => ({
+      ...read(id, path, "completed"),
+      structuredPayload: dynamicToolItem({ viewedImagePath: path, viewedImageAttachmentId: id }),
+    });
+    const threadId = ThreadId.make("thread");
+    const images = workEntriesViewedImages([
+      entry("first"),
+      entry("first"),
+      entry("replacement"),
+      read("old", path, "completed"),
+    ]);
+    expect(
+      images.map((image) => resolveViewedImageAsset(image.path, { threadId })?.resource),
+    ).toEqual([
+      { _tag: "attachment", attachmentId: "first", fileName: "shot #1.png" },
+      { _tag: "attachment", attachmentId: "replacement", fileName: "shot #1.png" },
+      { _tag: "media-file", threadId, path },
+    ]);
   });
 
   it("marks an image pending until a Read of it finishes", () => {

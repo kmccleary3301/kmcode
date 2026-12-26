@@ -19,7 +19,9 @@ import {
 import { classifyMarkdownImageSource } from "@t3tools/client-runtime/markdown-images";
 import { resolveMediaSource } from "@t3tools/client-runtime/media-source";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { markdownDestinationHostPath } from "@t3tools/shared/markdownLinks";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
+import { fileBasename } from "@t3tools/shared/path";
 import { formatTokens } from "@t3tools/shared/usageFormat";
 import { parseToolDeviceArguments, parseToolDeviceName } from "@t3tools/shared/toolDevice";
 import {
@@ -1127,12 +1129,19 @@ export function workEntryViewedImagePath(entry: WorkLogPresentationEntry): strin
     : viewedImagePathOf(entry);
 }
 
+// Timeline rows and galleries use the image href as their identity. Include the snapshot
+// there so two revisions of one path stay distinct, without changing the tool's file path.
+const VIEWED_IMAGE_ATTACHMENT = /^t3-attachment:\/\/([a-z0-9_-]+)\//i;
+
 function viewedImagePathOf(entry: WorkLogPresentationEntry): string | null {
-  return (
+  const path =
     viewedImagePreviewPath(entry.viewedImagePath) ??
     (toolGroupAction(entry) === "read" ? viewedImagePreviewPath(entry.detail) : undefined) ??
-    null
-  );
+    null;
+  const item = entry.structuredPayload;
+  return path && item?.type === "dynamic_tool" && item.viewedImageAttachmentId
+    ? `t3-attachment://${item.viewedImageAttachmentId}/${path}`
+    : path;
 }
 
 /** Distinct images the agent opened across a tool group, in viewing order. */
@@ -1164,7 +1173,7 @@ export function workEntriesViewedImages(
 }
 
 export interface ViewedImageAsset {
-  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" }>;
+  readonly resource: Extract<AssetResource, { readonly _tag: "media-file" | "attachment" }>;
   readonly alt: string;
   readonly srcFragment: string;
 }
@@ -1173,7 +1182,8 @@ export interface ViewedImageAsset {
  * A tool reports the literal path it read, not a markdown destination. Escape what markdown
  * resolution would decode or split off, so a name like Grok's `sessions/%2FUsers...` survives.
  */
-export function viewedImageMarkdownSource(path: string): string {
+export function viewedImageMarkdownSource(href: string): string {
+  const path = href.replace(VIEWED_IMAGE_ATTACHMENT, "");
   return /^file:/i.test(path) ? path : path.replace(/[%#?]/g, encodeURIComponent);
 }
 
@@ -1185,6 +1195,15 @@ export function resolveViewedImageAsset(
   },
 ): ViewedImageAsset | null {
   const source = viewedImageMarkdownSource(path);
+  const attachmentId = VIEWED_IMAGE_ATTACHMENT.exec(path)?.[1];
+  if (attachmentId) {
+    const alt = fileBasename(markdownDestinationHostPath(source) ?? source).trim();
+    return {
+      resource: { _tag: "attachment", attachmentId, fileName: alt.slice(0, 255) },
+      alt,
+      srcFragment: "",
+    };
+  }
   const imageSource = classifyMarkdownImageSource(source, input.workspaceRoot ?? ".");
   if (imageSource._tag !== "WorkspaceFile") return null;
   const resolvedFilePath =

@@ -116,12 +116,15 @@ export function createTimelineArrivals() {
       );
       const previous = new Set(source.slice(previousPrompt + 1).map((row) => row.id));
       const steps = source.filter((row): row is LiveStepRow => row.kind === "work-live");
-      const appended = tail !== lastEntry || rows[lastPrompt]?.id !== source[previousPrompt]?.id;
+      const samePrompt = rows[lastPrompt]?.id === source[previousPrompt]?.id;
+      const appended = tail !== lastEntry || !samePrompt;
       const wait = source.at(-1);
       const nextWait = rows.at(-1);
       // A reply takes over the wait's slot. Steps inserted above a wait that
       // remains visible must not start a second delayed copy below them.
+      // A fold can put a new turn's reply at the old wait's exact index.
       const visibleWait =
+        samePrompt &&
         wait?.kind === "thinking" &&
         !wait.groupId &&
         (!wait.waits || visibleWaits.has(wait) || arrivals.get(wait.id)?.continuingWait);
@@ -129,12 +132,11 @@ export function createTimelineArrivals() {
         visibleWait &&
         nextWait?.kind === "thinking" &&
         !nextWait.groupId &&
-        rows[lastPrompt]?.id === source[previousPrompt]?.id &&
         rows.at(-2)?.kind !== "message" &&
         (rows.at(-2)?.id !== source.at(-2)?.id || arrivals.get(nextWait.id)?.continuingWait);
       let index = 0;
       for (const row of rows.slice(lastPrompt + 1)) {
-        const pending = arrivals.get(row.id);
+        const pending = samePrompt ? arrivals.get(row.id) : undefined;
         if (continues && row === nextWait) next.set(row.id, { delay: 0, continuingWait: true });
         else if (pending && !displayed.has(pending)) next.set(row.id, pending);
         else if (previous.has(row.id) || row.kind === "thinking") continue;

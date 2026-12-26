@@ -48,6 +48,7 @@ import type { ThreadRunSummary, ThreadRuntimeSummary } from "@t3tools/client-run
 import { threadRuntimeHasInterruptibleRun } from "@t3tools/client-runtime/state/thread-execution";
 import {
   answeredApprovalIds,
+  turnItemsInDisplayOrder,
   turnItemIsWithdrawnReply,
   turnItemIsWorkspacePreparation,
 } from "@t3tools/client-runtime/state/turn-item-presentation";
@@ -635,6 +636,13 @@ export interface TimelineEntriesProjection {
 export function deriveTimelineEntriesFromVisibleTurnItems(
   input: TimelineEntriesInput,
 ): TimelineEntry[] {
+  return projectTimelineEntries({
+    ...input,
+    visibleTurnItems: turnItemsInDisplayOrder(input.visibleTurnItems),
+  });
+}
+
+function projectTimelineEntries(input: TimelineEntriesInput): TimelineEntry[] {
   const committedMessageIds = new Set<string>();
   const entries: TimelineEntry[] = [];
   const attemptByRootNodeId = new Map(
@@ -1130,7 +1138,7 @@ function reuseTimelineEntries(
   const rederived =
     changedItems.length === 0
       ? []
-      : deriveTimelineEntriesFromVisibleTurnItems({
+      : projectTimelineEntries({
           ...input,
           visibleTurnItems: changedItems,
           optimisticMessages: [],
@@ -1171,7 +1179,7 @@ function reuseTimelineEntries(
   if (rederivedCount !== rederivedEntries.size) return null;
   if (appended) {
     entries.push(
-      ...deriveTimelineEntriesFromVisibleTurnItems({
+      ...projectTimelineEntries({
         ...input,
         visibleTurnItems: input.visibleTurnItems.slice(before.visibleTurnItems.length),
       }),
@@ -1181,12 +1189,16 @@ function reuseTimelineEntries(
 }
 
 export function deriveTimelineEntriesFromVisibleTurnItemsWithState(
-  input: TimelineEntriesInput,
+  source: TimelineEntriesInput,
   previous: TimelineEntriesProjection | null = null,
 ): TimelineEntriesProjection {
+  // A first flush can insert a step into the retained prefix, ahead of a steer.
+  const visibleTurnItems = turnItemsInDisplayOrder(source.visibleTurnItems);
+  const input =
+    visibleTurnItems === source.visibleTurnItems ? source : { ...source, visibleTurnItems };
   const reused = previous === null ? null : reuseTimelineEntries(input, previous);
   if (reused !== null) return { input, entries: reused };
-  const entries = deriveTimelineEntriesFromVisibleTurnItems(input);
+  const entries = projectTimelineEntries(input);
   if (previous === null || !shallow(input.attachmentUrlById, previous.input.attachmentUrlById)) {
     return { input, entries };
   }

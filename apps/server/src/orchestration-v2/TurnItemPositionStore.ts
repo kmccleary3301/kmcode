@@ -26,12 +26,10 @@ export interface TurnItemPositionStoreV2Shape {
     readonly placement?: "append" | "run_start";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
-    readonly moveToEnd?: boolean;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
   readonly normalize: (
     item: OrchestrationV2TurnItem,
     runOrdinal?: number,
-    moveToEnd?: boolean,
   ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
 }
 
@@ -51,7 +49,6 @@ export function preparePosition(
     runOrdinal,
     placement,
     keepExisting,
-    moveToEnd,
   }: Parameters<TurnItemPositionStoreV2Shape["allocate"]>[0],
 ) {
   const run =
@@ -73,15 +70,12 @@ export function preparePosition(
       ? sql`CASE WHEN EXISTS(SELECT 1 FROM orchestration_v2_turn_item_positions WHERE thread_id = ${threadId} AND ordinal = ${lo}) THEN ${next} ELSE ${lo} END`
       : next;
   const writes = [];
-  if (moveToEnd || (!keepExisting && (runId !== null || runOrdinal !== undefined))) {
+  if (!keepExisting && (runId !== null || runOrdinal !== undefined)) {
     // A steer that missed its turn moves into the next run's range.
     writes.push(sql`${bounds} UPDATE orchestration_v2_turn_item_positions
       SET ordinal = (${allocate})
-      WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId} AND ${
-        moveToEnd
-          ? sql`ordinal IS NOT ${last}`
-          : sql`ordinal NOT BETWEEN (SELECT base FROM bounds) AND (SELECT base+999999 FROM bounds)`
-      }`);
+      WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
+        AND ordinal NOT BETWEEN (SELECT base FROM bounds) AND (SELECT base+999999 FROM bounds)`);
   }
   writes.push(sql`${bounds} INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal)
     SELECT ${threadId},${turnItemId},(${allocate}) WHERE NOT EXISTS (${position})`);
@@ -124,14 +118,13 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
     return TurnItemPositionStoreV2.of({
       allocate,
       // Per-event normalization shares the enclosing orchestration span.
-      normalize: Effect.fnUntraced(function* (item, runOrdinal, moveToEnd = false) {
+      normalize: Effect.fnUntraced(function* (item, runOrdinal) {
         return yield* allocate({
           threadId: item.threadId,
           turnItemId: item.id,
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
-          moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

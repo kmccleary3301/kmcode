@@ -329,9 +329,9 @@ describe("Regressions: Provider Event Ingestion", () => {
   );
 
   it.effect.each([
-    { name: "where it was queued", atPromptStart: false },
-    { name: "after the answer when read at the next prompt", atPromptStart: true },
-  ])("[PR #45978] keeps a late-read steer $name", ({ atPromptStart }) => {
+    { name: "on a late receipt", atPromptStart: false },
+    { name: "when read at the next prompt", atPromptStart: true },
+  ])("[PR #45978] keeps a steer at its original position $name", ({ atPromptStart }) => {
     const t1 = Thread.ref(`late-steer-${atPromptStart ? "prompt-start" : "queued"}`);
     let queuedAt = -1;
     let answerAt = -1;
@@ -373,7 +373,7 @@ describe("Regressions: Provider Event Ingestion", () => {
       Story.projection(t1, (p) => {
         const steer = steerOf(p);
         assert.equal(steer?.status, "completed");
-        assert.equal(steer?.ordinal, atPromptStart ? answerAt + 1 : queuedAt);
+        assert.equal(steer?.ordinal, queuedAt);
       }),
       // A repeated read report moves nothing.
       Story.emit(
@@ -384,9 +384,7 @@ describe("Regressions: Provider Event Ingestion", () => {
           }),
         ),
       ),
-      Story.projection(t1, (p) =>
-        assert.equal(steerOf(p)?.ordinal, atPromptStart ? answerAt + 1 : queuedAt),
-      ),
+      Story.projection(t1, (p) => assert.equal(steerOf(p)?.ordinal, queuedAt)),
       Story.emit(Provider.turnCompleted(t1)),
     );
   });

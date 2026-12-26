@@ -435,6 +435,32 @@ function piToolOutput(result: unknown, toolName: string): unknown {
   };
 }
 
+/** The to-do list or the waited jobs, as OMP reports them beside the text of these tools. */
+function ompToolDetails(toolName: string, result: unknown) {
+  const details = recordField(result, "details");
+  const op = recordString(details, "op");
+  const common = op === undefined ? {} : { op };
+  if (toolName === "todo") {
+    const phases = recordField(details, "phases");
+    return Array.isArray(phases) ? { details: { ...common, phases } } : {};
+  }
+  if (toolName !== "wait" && toolName !== "hub") return {};
+  const jobs = recordField(details, "jobs");
+  if (!Array.isArray(jobs)) return {};
+  return {
+    details: {
+      ...common,
+      jobs: jobs.map((job) => ({
+        id: recordField(job, "id"),
+        type: recordField(job, "type"),
+        status: recordField(job, "status"),
+        label: recordField(job, "label"),
+        durationMs: recordField(job, "durationMs"),
+      })),
+    },
+  };
+}
+
 function printedT3HtmlRenderText(value: string): string | undefined {
   const prefix = "{'text': '";
   const suffix = "', 'details': {'server': 't3-code', 'tool': 'html_render'}}";
@@ -1912,6 +1938,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
             toolName,
             input: args ?? {},
             ...(projectedOutput === undefined ? {} : { output: projectedOutput }),
+            ...(driver === "omp" ? ompToolDetails(toolName, resultRecord) : {}),
             ...(viewedImagePath === undefined ? {} : { viewedImagePath }),
           },
         });

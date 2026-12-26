@@ -147,7 +147,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   if (gone) return null;
   return createPortal(
     <div
-      className="flex h-dvh min-h-0 flex-col bg-background text-foreground"
+      className="flex h-dvh min-h-0 flex-col overflow-clip bg-background text-foreground"
       data-panel-animations={panelAnimations.active ? "true" : "false"}
       style={{ "--panel-animation-duration": `${panelAnimations.durationMs}ms` } as CSSProperties}
     >

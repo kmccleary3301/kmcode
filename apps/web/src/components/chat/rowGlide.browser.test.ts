@@ -154,13 +154,21 @@ describe("row glide", () => {
     expect(carried(glided.cells)).toEqual([]);
   });
 
-  it("lands rows a press set in motion when a key follows it", async () => {
+  it.each([
+    ["a key follows it", 0, () => {}],
+    [
+      "motion was reduced before the next",
+      1,
+      () => document.documentElement.style.setProperty("--t3-reduced-motion", "always-reduce"),
+    ],
+  ])("lands rows a press set in motion when %s", async (_case, detail, change) => {
     using glided = list(["a", "b", "c"], false);
     await seen();
     glided.press("a");
     glided.show(["a", "a1", "b", "c"]);
     await vi.waitFor(() => expect(carried(glided.cells)).not.toEqual([]));
-    glided.press("a", 0);
+    change();
+    glided.press("a", detail);
     glided.show(["a", "b", "c"]);
     await seen();
     expect(carried(glided.cells)).toEqual([]);

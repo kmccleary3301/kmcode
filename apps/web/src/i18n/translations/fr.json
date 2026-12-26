@@ -10274,6 +10274,7 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "330a7924408d8b10": ["Mis à jour le ", ["date"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -13046,7 +13047,6 @@
   "d9d8a9c7240fe119": ["Alertes activées pour : ", ["alerts"], "."],
   "78ebe2cc42dcb3fa": "Les notifications push sont activées, mais aucun type d’alerte n’est sélectionné.",
   "3577f8e035557271": "Date de mise à jour indisponible",
-  "330a7924408d8b10": ["Mis à jour le ", ["date"]],
   "ee856ecaee625d1e": [["label"], " : activé"],
   "beda20172c27fcda": [["label"], " : désactivé"],
   "d00ce5f6ca7e5cb0": "Notifications push",
@@ -18655,6 +18655,15 @@
   "a0115a6c72e4a254": "Les sessions sont facturées au compte Expo du projet. « Depuis le projet du fil » lit extra.eas.projectId dans la config de l’app du projet.",
   "0e195fc3051aab63": "Expo Simulators nécessite un compte Expo payant. Une session dure jusqu’à 115 minutes et s’arrête plus tôt après le nombre de minutes d’inactivité défini, qui doit donc être inférieur aux minutes de session.",
   "51871067d54921fa": "L’enregistrement redémarre cet hôte et arrête ses sessions en cours.",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "05d6d2fc015ae839": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets.",
   "36e52cafc2686202": "Connectez-vous à cet environnement pour changer son icône.",
   "3668294eefc55e68": "Votre session sur cet environnement ne peut pas modifier ses paramètres.",
   "9296fad97c2a6585": "détecté",

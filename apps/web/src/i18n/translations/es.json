@@ -10222,6 +10222,7 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "330a7924408d8b10": ["Actualizado el ", ["date"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -12972,7 +12973,6 @@
   "d9d8a9c7240fe119": ["Alertas activadas para ", ["alerts"], "."],
   "78ebe2cc42dcb3fa": "Las notificaciones push están activadas, pero no hay tipos de alerta seleccionados.",
   "3577f8e035557271": "Hora de actualización no disponible",
-  "330a7924408d8b10": ["Actualizado el ", ["date"]],
   "ee856ecaee625d1e": [["label"], ": activado"],
   "beda20172c27fcda": [["label"], ": desactivado"],
   "d00ce5f6ca7e5cb0": "Notificaciones push",
@@ -18572,6 +18572,15 @@
   "a0115a6c72e4a254": "Las sesiones se facturan a la cuenta de Expo del proyecto. \"Del proyecto del hilo\" lee extra.eas.projectId de la configuración de la app del proyecto.",
   "0e195fc3051aab63": "Los simuladores de Expo necesitan una cuenta de Expo de pago. Una sesión dura hasta 115 minutos y se detiene antes si está inactiva durante los minutos de inactividad, así que estos deben ser menos que los minutos de sesión.",
   "51871067d54921fa": "Al guardar se reinicia este host y se detienen sus sesiones en curso.",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "05d6d2fc015ae839": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets.",
   "36e52cafc2686202": "Conéctate a este entorno para cambiar su icono.",
   "3668294eefc55e68": "Tu sesión en este entorno no puede cambiar sus ajustes.",
   "9296fad97c2a6585": "detectado",

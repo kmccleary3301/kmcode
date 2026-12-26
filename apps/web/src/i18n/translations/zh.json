@@ -9413,6 +9413,7 @@
     },
     " needs a newer KM Code to show here."
   ],
+  "330a7924408d8b10": ["更新于 ", ["date"]],
   "f1a84eb2e1519fa6": [
     [
       "count",
@@ -12038,7 +12039,6 @@
   "d9d8a9c7240fe119": ["已为 ", ["alerts"], " 启用提醒。"],
   "78ebe2cc42dcb3fa": "推送通知已开启，但未选择任何提醒类型。",
   "3577f8e035557271": "更新时间不可用",
-  "330a7924408d8b10": ["更新于 ", ["date"]],
   "ee856ecaee625d1e": [["label"], "：开启"],
   "beda20172c27fcda": [["label"], "：关闭"],
   "d00ce5f6ca7e5cb0": "推送通知",
@@ -17354,6 +17354,15 @@
   "a0115a6c72e4a254": "模拟器会话费用计入项目的 Expo 账户。“来自会话的项目”会读取项目应用配置中的 extra.eas.projectId。",
   "0e195fc3051aab63": "Expo 模拟器需要付费 Expo 账号。模拟器会话最长运行 115 分钟，空闲达到指定时长后会提前停止，因此空闲时长必须短于模拟器会话时长。",
   "51871067d54921fa": "保存会重启此主机并停止其正在运行的模拟器会话。",
+  "17abd1d027d4f4fe": [
+    ["address"],
+    " is not an exact address. Use one like https://aperture.example.com, with no path or wildcard. http:// works only for localhost and 127.0.0.1."
+  ],
+  "3167dea0c333f00c": ["Enter at most ", ["max"], " addresses."],
+  "6b40e7b22e0f1c70": "Pages that may show KM Code",
+  "05d6d2fc015ae839": "Web addresses that may show KM Code inside them, one per line. People using those pages can act in KM Code, including approving agents. Reload the page after a change.",
+  "9862d1bb681af869": "Clear pages that may show KM Code",
+  "81e23d46acdcd0f8": "Mixed. Enter addresses to apply to all selected targets.",
   "36e52cafc2686202": "连接此环境后即可更改图标。",
   "3668294eefc55e68": "你在此环境中的连接无权更改其设置。",
   "9296fad97c2a6585": "已检测到",

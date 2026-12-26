@@ -477,7 +477,11 @@ export interface PullRequestProviderApi {
 
   /** Timings and workflow hierarchy, when the host exposes workflow runs. */
   readonly getChangeRequestTrace?: (
-    input: ProviderRepositoryRef & { readonly number: number },
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly headSha?: string | null;
+      readonly baseBranch?: string | null;
+    },
   ) => Effect.Effect<ProviderChangeRequestTrace, PullRequestProviderError>;
 
   /** Successful base-branch runs for one workflow, used to calculate timing baselines. */

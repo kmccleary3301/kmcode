@@ -5,6 +5,7 @@ import {
   landGrowingHeights,
   ARRIVE_MS,
   ARRIVE_EASING,
+  MOTION_MS,
   MOVE_EASING,
   MOVE_MS,
   motionPreference,
@@ -91,6 +92,7 @@ export function glideTimeline(
   timing: DockTiming,
   isFollowing: () => boolean,
 ): TimelineGlide | null {
+  if (scrollNode.dataset.promptScroll !== undefined) return null;
   const space = scrollNode.querySelector("[data-timeline-end-space]");
   if (!space) return null;
   const parts = timelineParts(scrollNode, space);
@@ -289,7 +291,10 @@ export function createDockMotion(overlay: HTMLElement): DockMotion {
       update();
       const current = shift;
       shift = null;
-      return current && performance.now() - current.at < SHIFT_LIFETIME_MS ? current.timing : null;
+      if (current && performance.now() - current.at < SHIFT_LIFETIME_MS) return current.timing;
+      return overlay.querySelector("[data-chat-composer-main-surface][data-composer-gliding]")
+        ? { duration: MOTION_MS, easing: DISCLOSURE_EASING }
+        : null;
     },
     reset() {
       settle();

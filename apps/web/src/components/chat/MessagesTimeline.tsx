@@ -1,3 +1,4 @@
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { readAloudController } from "../../speech/readAloud";
 import { setReadAloudRevealer } from "../../speech/readAloudHighlight";
 import { readAloudSourceAt } from "../../speech/readAloudHighlight";
@@ -37,6 +38,7 @@ import {
   createTimelineArrivals,
   TimelineArrivalCtx,
   useRowArrival,
+  usePresentedRows,
   useThoughtArrival,
   showWait,
 } from "./timelineArrival";
@@ -97,6 +99,7 @@ import {
   ArrowRightIcon,
   BotIcon,
   CircleAlertIcon,
+  Clock3Icon,
   MessageSquareIcon,
   MessagesSquareIcon,
   Minimize2Icon,
@@ -953,8 +956,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
     toolCallVisibility,
     revealedMessageId,
   });
+  const presented = usePresentedRows(rawRows, isWorking, listIdentityKey);
+  const lastPresented = presented.at(-1);
+  const inFlight = lastPresented?.kind === "thinking" && lastPresented.reserved;
   const { rows, onReplyDrawn, holding } = useTurnEndHold(
-    useStableRows(rawRows, listIdentityKey),
+    useStableRows(presented, listIdentityKey),
     listIdentityKey,
     replaySpeed !== undefined && animateArrivals && !reducedMotion,
   );
@@ -963,7 +969,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     rows,
     listIdentityKey,
     isWorking || holding,
-    animateArrivals,
+    animateArrivals && !reducedMotion,
     thought.timelineEntries.at(-1)?.id,
   );
   const [drawPredecessor, setDrawPredecessor] = useState<{
@@ -1776,13 +1782,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     providerStarting,
     latestRunId: latestRun?.runId ?? null,
     liveAnswerPreview:
-      isWorking && toolCallVisibility === "zen" ? liveAnswerPreview(timelineEntries) : null,
+      !inFlight && isWorking && toolCallVisibility === "zen"
+        ? liveAnswerPreview(timelineEntries)
+        : null,
   };
   // Mounted in both the empty and filled timeline so a thread's first turn
   // starts from a baseline instead of a fresh, silent region.
   const activityAnnouncer = (
     <ThreadActivityAnnouncer
-      threadKey={announceTurnStatus ? listIdentityKey : null}
+      threadKey={announceTurnStatus && !inFlight ? listIdentityKey : null}
       status={awaitingUser ?? (isWorking ? "working" : "idle")}
       requestId={awaitingRequestId}
       runId={announcedRun?.runId ?? null}
@@ -2085,7 +2093,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     <TimelineListFooter
       composerInset={anchoredEndSpace ? 0 : contentInsetEndAdjustment}
       onGrow={onFooterGrow}
-      status={footerStatus}
+      status={inFlight ? null : footerStatus}
     >
       {gapControls(null)}
       {footer}
@@ -2418,6 +2426,64 @@ function getItemType(item: MessagesTimelineRow) {
 
 // The message can finish before its run. During that interval the trailing
 // thinking indicator occupies the same slot as the eventual reply controls.
+function DeliveryLine({
+  rowId,
+  started,
+  accepted,
+  delay,
+}: {
+  rowId: string;
+  started: number;
+  accepted: boolean;
+  delay: number;
+}) {
+  const gt = useGT();
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Timeout changes only the label. Sending is never retried here.
+  useEffect(() => {
+    if (accepted) return;
+    const timer = window.setTimeout(
+      () => setUnconfirmed(true),
+      Math.max(0, started + 8000 - Date.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [started, accepted]);
+  const label = accepted
+    ? gt`Waiting for agent…`
+    : unconfirmed
+      ? gt`Receipt unconfirmed`
+      : gt`Sending…`;
+  return (
+    <div
+      className={cn(
+        "delivery-line flex h-9 items-start gap-1.75 leading-5 text-muted-foreground",
+        delay && "response-enter",
+      )}
+      style={delay ? { animationDelay: `${delay}ms` } : undefined}
+      data-timeline-row-id={rowId}
+      data-timeline-row-kind="thinking"
+      role="status"
+    >
+      <Clock3Icon aria-hidden className="mt-[3px] size-3.5" />
+      {unconfirmed && !accepted ? (
+        <SharedTooltipTrigger
+          render={
+            <button
+              type="button"
+              className="cursor-help underline decoration-dotted underline-offset-2"
+            />
+          }
+          label={gt`No receipt from the agent yet. Check the connection before resending.`}
+        >
+          {label}
+        </SharedTooltipTrigger>
+      ) : (
+        <span key={label}>{label}</span>
+      )}
+    </div>
+  );
+}
+
 function isLiveReply(row: TimelineRow | undefined) {
   return row?.kind === "message" && row.message.role === "assistant" && row.assistantCopyStreaming;
 }
@@ -2434,7 +2500,8 @@ const TimelineRowContent = memo(function TimelineRowContent({
   replyStatus: boolean;
 }) {
   const first = useRowArrival(arrival);
-  const priorWait = first?.wait && !use(TimelineRowCtx).instantText ? first.wait : undefined;
+  const instant = use(TimelineRowCtx).instantText;
+  const priorWait = first?.wait && !instant ? first.wait : undefined;
   const [wait, setWait] = useState(priorWait);
   const prose =
     row.kind === "message" ||
@@ -2442,8 +2509,10 @@ const TimelineRowContent = memo(function TimelineRowContent({
     (row.kind === "work" &&
       row.isExpandedToolGroup &&
       row.groupedEntries[0]?.itemType === "reasoning");
-  const entering = first !== undefined && !first.settled && !first.continuingWait && !prose;
-  const delaysWait = row.kind === "thinking" && row.waits && !arrival?.continuingWait;
+  const entering =
+    first !== undefined && !first.afterLanding && !first.settled && !first.continuingWait && !prose;
+  const delaysWait =
+    row.kind === "thinking" && row.waits && !first?.afterLanding && !arrival?.continuingWait;
   const isExpandedToolGroup = row.kind === "work" && row.isExpandedToolGroup;
   const isWorkLogEvent =
     row.kind === "event" &&
@@ -2458,13 +2527,29 @@ const TimelineRowContent = memo(function TimelineRowContent({
     (row.kind === "work-toggle" || row.kind === "work-live" || row.kind === "thinking") &&
     row.expanded === true;
 
+  if (row.kind === "thinking" && row.reserved)
+    return <div aria-hidden className="h-9" data-response-reserved="" />;
+  if (row.kind === "thinking" && row.delivery)
+    return (
+      <DeliveryLine
+        rowId={row.id}
+        {...row.delivery}
+        delay={first?.afterLanding ? first.delay : 0}
+      />
+    );
+
   return (
-    <TimelineArrivalCtx value={first !== undefined && first === arrival}>
+    <TimelineArrivalCtx value={first !== undefined && !first.afterLanding && first === arrival}>
       <div
-        style={entering && first.delay ? { animationDelay: `${first.delay}ms` } : undefined}
+        style={
+          (entering || first?.afterLanding) && first.delay
+            ? { animationDelay: `${first.delay}ms` }
+            : undefined
+        }
         className={cn(
           "km-transcript-row",
           wait && "relative",
+          first?.afterLanding && "response-enter",
           entering && "step-row-enter",
           entering && priorWait && "after-wait",
           replyStatus && "min-h-8 content-center",

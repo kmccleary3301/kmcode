@@ -1,3 +1,5 @@
+import { promptImageAspect } from "./attachmentMotion";
+import { useReceipt } from "./timelineArrival";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -607,6 +609,7 @@ function UserTimelineRow({
     (attachment) => !isImageAttachment(attachment) && !isFileAttachment(attachment),
   );
   const userMessage = resolveUserMessagePresentation(row.message);
+  const receipt = useReceipt(row);
   // Messages from other agents fold to one line so the user's own messages stay easy to find.
   const folded = userMessage.attribution === "agent";
   const terminal = use(TranscriptStyleCtx) === "terminal";
@@ -677,6 +680,7 @@ function UserTimelineRow({
   const standaloneMedia = mediaOnly || mediaAboveText;
   // A lone image keeps its own shape; a 4:3 crop hides most of a wide screenshot.
   const loneImage = standaloneMedia && userVideos.length === 0 && regularImages.length === 1;
+  const [aspect] = useState(() => promptImageAspect(row.message.id, 0));
   // Several images share one rounded shape, split by hairlines.
   const collage =
     standaloneMedia &&
@@ -882,8 +886,15 @@ function UserTimelineRow({
         {regularImages.map((image, index) => (
           <div
             key={image.id}
+            data-prompt-image={image.id}
+            data-image-fit={loneImage ? "contain" : "cover"}
+            style={
+              loneImage && aspect
+                ? { width: `${Math.max(6, 12 * aspect)}rem`, maxWidth: "100%", height: "12rem" }
+                : undefined
+            }
             className={cn(
-              "bg-background/70",
+              "relative bg-background/70",
               image.source?.kind === "snap-shot" && image.previewUrl
                 ? cn(
                     "col-span-2",
@@ -929,14 +940,16 @@ function UserTimelineRow({
                   src={image.previewUrl}
                   alt={image.name}
                   decoding="async"
-                  loading="lazy"
+                  loading={aspect ? "eager" : "lazy"}
                   className={cn(
                     "block transform-gpu",
-                    standaloneMedia && image.source?.kind === "snap-shot"
-                      ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
-                      : loneImage
-                        ? "h-48 w-auto min-w-24 max-w-full object-contain"
-                        : "size-full object-cover",
+                    loneImage && aspect
+                      ? "size-full object-contain"
+                      : standaloneMedia && image.source?.kind === "snap-shot"
+                        ? "h-auto max-h-48 w-auto min-w-24 max-w-full object-contain"
+                        : loneImage
+                          ? "h-48 w-auto min-w-24 max-w-full object-contain"
+                          : "size-full object-cover",
                   )}
                 />
               </button>
@@ -1012,7 +1025,11 @@ function UserTimelineRow({
       <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5">
         <SharedTooltipTrigger
           render={<p className="text-muted-foreground text-xs tabular-nums" />}
-          label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+          label={
+            receipt.accepted
+              ? gt`${{ time: formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m) }} · Received by agent`
+              : formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)
+          }
         >
           {formatDayAwareTimestamp(
             row.message.createdAt,
@@ -1236,7 +1253,16 @@ function UserTimelineRow({
               : !mediaOnly && !fileCardsOnly && !audioOnly && "bg-message",
             !mediaOnly && !fileCardsOnly && !audioOnly && "p-3",
           )}
+          ref={receipt.bubble}
           data-user-message-bubble=""
+          data-send-slot={
+            !terminal && userMessage.attribution !== "guest"
+              ? mediaOnly
+                ? "photo"
+                : "text"
+              : undefined
+          }
+          aria-description={receipt.accepted ? gt`Received by agent` : undefined}
           data-terminal-user-content={terminal || undefined}
         >
           {mediaAboveText || filesAboveText ? null : (
@@ -1247,6 +1273,30 @@ function UserTimelineRow({
             </MessageAuthorHeading>
           )}
           <div dir={markdownProseDirection(resolvedContext.text)}>{messageContent}</div>
+          {receipt.shown ? (
+            <span
+              role="status"
+              data-send-receipt=""
+              className="pointer-events-none absolute end-2.5 bottom-[15px] text-success"
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.8"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden
+              >
+                <path d="M2 7 5.2 10.2 12 3.6" />
+              </svg>
+              <span className="sr-only">
+                <T>Received by agent</T>
+              </span>
+            </span>
+          ) : null}
         </div>
       )}
       {!folded ? (

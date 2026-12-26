@@ -1112,6 +1112,43 @@ describe("native provider presentation in the v2 timeline", () => {
       "long-build",
       "steer",
     ]);
+
+    // The command can begin after the press but before the provider consumes the steer.
+    const waiting = visible({
+      ...steer,
+      inputIntent: "promoted_queued_to_steer",
+      status: "pending",
+      completedAt: null,
+    });
+    const older = visible({ ...command, ordinal: 2, startedAt: at(12) });
+    const before = deriveTimelineEntriesFromVisibleTurnItemsWithState({
+      visibleTurnItems: [waiting, older],
+      optimisticMessages: [],
+    });
+    expect(before.entries.map((row) => row.id)).toEqual(["long-build", "steer"]);
+    const accepted = visible({
+      ...steer,
+      inputIntent: "promoted_queued_to_steer",
+      completedAt: at(15),
+      updatedAt: at(15),
+    });
+    const newer = visible({
+      ...command,
+      id: TurnItemId.make("types"),
+      ordinal: 3,
+      startedAt: at(17),
+    });
+    const after = { visibleTurnItems: [accepted, older, newer], optimisticMessages: [] };
+    expect(
+      deriveTimelineEntriesFromVisibleTurnItemsWithState(after, before).entries.map(
+        (row) => row.id,
+      ),
+    ).toEqual(["long-build", "steer", "types"]);
+    expect(deriveTimelineEntriesFromVisibleTurnItems(after).map((row) => row.id)).toEqual([
+      "long-build",
+      "steer",
+      "types",
+    ]);
   });
 
   it("keeps an older run's late work fold above an idle send", () => {

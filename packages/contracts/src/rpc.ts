@@ -289,6 +289,7 @@ import {
   PullRequestPreview,
   PullRequestChecks,
   PullRequestTrace,
+  PullRequestTraceInput,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
   PullRequestFilesViewedResult,
@@ -1504,7 +1505,7 @@ const WsPullRequestsChecksRpc = Rpc.make(WS_METHODS.pullRequestsChecks, {
 });
 
 const WsPullRequestsTraceRpc = Rpc.make(WS_METHODS.pullRequestsTrace, {
-  payload: PullRequestRef,
+  payload: PullRequestTraceInput,
   success: PullRequestTrace,
   error: PullRequestRpcError,
 });

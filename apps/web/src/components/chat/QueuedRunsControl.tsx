@@ -41,7 +41,9 @@ import {
 import * as DateTime from "effect/DateTime";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { errorDisplayMessage, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { createSidebarListMotion } from "../Sidebar.motion";
+import { ADJUST_MS, motionPreference } from "~/lib/motion";
+import { promotePrompt, keyboardSend } from "./promptMotion";
+import { SEND_TIMING } from "./rowGlide";
 import {
   useId,
   useImperativeHandle,
@@ -207,11 +209,19 @@ export function QueuedRunsControl({
     })),
   ];
 
-  const sendQueuedMessage = async (queuedRunId: RunId) => {
+  const list = useRef<HTMLOListElement>(null);
+  const sendQueuedMessage = async (queuedRunId: RunId, keyboard = false) => {
     const startsOwnTurn = queued.some(
       (entry) => entry.run.id === queuedRunId && entry.startsOwnTurn,
     );
     if (!canSendRun(startsOwnTurn) || steerInFlightRef.current) return;
+    const messageId = queued.find((entry) => entry.run.id === queuedRunId)?.run.userMessageId;
+    const item =
+      messageId &&
+      list.current?.querySelector<HTMLElement>(
+        `[data-queued-message-id="${CSS.escape(messageId)}"]`,
+      );
+    const cancelFlight = item && messageId ? promotePrompt(item, messageId, keyboard) : undefined;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -227,6 +237,7 @@ export function QueuedRunsControl({
         : null;
     steerInFlightRef.current = false;
     setBusyRunId(null);
+    if (!result || result._tag === "Failure") cancelFlight?.();
     if (result?._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
       toastManager.add({
@@ -252,7 +263,7 @@ export function QueuedRunsControl({
       ) {
         return true;
       }
-      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
+      if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id, true);
       return true;
     },
     // Leave the key to caret navigation while editing.
@@ -280,26 +291,44 @@ export function QueuedRunsControl({
     },
   }));
 
-  const list = useRef<HTMLOListElement>(null);
-  const motion = useRef<ReturnType<typeof createSidebarListMotion> | null>(null);
+  const prior = useRef(new Map<HTMLElement, number>());
   const empty = items.length === 0;
-  const order = items.map((item) => item.messageId ?? item.key).join("|");
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- The ordered list lives only while this thread has a queue.
+  const order = [props.threadId, showAll, ...items.map((item) => item.messageId ?? item.key)].join(
+    "|",
+  );
+  const previousOrder = useRef("");
+  // Measure from the fixed bottom of the list. React owns removals, so no fading deletion
+  // copy competes with the promoted message, even when the list itself goes away.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure surviving queue cards before paint.
   useLayoutEffect(() => {
-    if (!list.current) return;
-    const controller = createSidebarListMotion(list.current);
-    motion.current = controller;
-    return () => {
-      controller.dispose();
-      motion.current = null;
-    };
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Recreate the motion controller on thread changes even when the list order matches.
-  }, [empty, props.threadId]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Capture final row positions before paint, including interrupted reorders.
-  useLayoutEffect(() => {
-    motion.current?.update(true);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Capture the new thread's row positions even when its queue order is unchanged.
-  }, [order, showAll, props.threadId]);
+    const ol = list.current;
+    if (previousOrder.current === order) return;
+    previousOrder.current = order;
+    const before = prior.current;
+    const next = new Map<HTMLElement, number>();
+    prior.current = next;
+    if (!ol) return;
+    const bottom = ol.offsetHeight;
+    for (const card of ol.querySelectorAll<HTMLElement>(":scope > li"))
+      next.set(card, card.offsetTop - bottom);
+    const instant = keyboardSend(ol.ownerDocument) || motionPreference(ol) !== "full";
+    for (const [card, top] of next) {
+      const old = before.get(card);
+      if (old === undefined) continue;
+      let by = old - top;
+      for (const effect of card.getAnimations()) {
+        if (effect.id !== "queue-position") continue;
+        by += Number.parseFloat(getComputedStyle(card).translate.split(" ")[1] ?? "0") || 0;
+        effect.cancel();
+      }
+      if (instant || Math.abs(by) < 0.5) continue;
+      card.animate([{ translate: `0px ${by}px` }, { translate: "0px 0px" }], {
+        ...SEND_TIMING,
+        id: "queue-position",
+        duration: before.size === next.size ? ADJUST_MS : SEND_TIMING.duration,
+      });
+    }
+  }, [order, list]);
   if (empty) return null;
 
   const remove = async (runId: RunId) => {
@@ -446,9 +475,10 @@ export function QueuedRunsControl({
                         size="xs"
                         variant="ghost-muted"
                         disabled={item.runId === null || busyRunId !== null}
-                        onClick={() => {
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={(event) => {
                           if (item.runId !== null) {
-                            void sendQueuedMessage(item.runId);
+                            void sendQueuedMessage(item.runId, event.detail === 0);
                           }
                         }}
                       >
@@ -667,10 +697,11 @@ function QueuedMessage(props: {
           {props.thumbnails.map((thumbnail) => (
             <button
               key={thumbnail.id}
+              data-prompt-image={thumbnail.id}
               type="button"
               aria-label={gt`Preview ${{ name: thumbnail.name }}`}
               disabled={!thumbnail.previewUrl}
-              className="size-8 overflow-hidden rounded-md border border-border/70 bg-background enabled:cursor-zoom-in"
+              className="relative size-8 overflow-hidden rounded-md border border-border/70 bg-background enabled:cursor-zoom-in"
               onPointerDown={(event) => event.preventDefault()}
               onClick={() => {
                 const preview = buildExpandedImagePreview(props.thumbnails, thumbnail.id);
@@ -730,7 +761,10 @@ function QueuedMessage(props: {
           {content}
         </div>
       )}
-      <div className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground">
+      <div
+        data-queue-actions=""
+        className="flex items-center gap-0.5 pe-1 text-xs text-muted-foreground"
+      >
         {props.message ? (
           <span className="me-1 flex items-center gap-2 px-1 opacity-0 transition-opacity duration-200 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/queued:opacity-100">
             {attribution === "agent" &&

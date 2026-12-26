@@ -394,21 +394,27 @@
   transform-origin: bottom;
 }
 
+/* Take at most 14px out of the two-line minimum, inside the 16px scroll dead band.
+   Preserve the normal line height, caret inset, wrapping and scrollable draft. */
+[data-scroll-collapsed] [data-testid="composer-editor"] {
+  min-height: max(1lh + --spacing(2), round(up, 2lh + --spacing(2) - 14px, 1px));
+}
+
 /* Only while the card resizes, divide its glass at a straight stretch of the side.
    The upper part slides behind that cut. Both pairs of corners keep their radius. */
 [data-composer-edge] {
   display: none;
 }
-[data-slot="composer-shell"]:has([data-composer-gliding])::before,
-[data-slot="composer-host"]:has([data-composer-gliding])::before,
-[data-slot="composer-host"]:has([data-composer-gliding])::after {
+[data-slot="composer-shell"]:has([data-composer-resizing])::before,
+[data-slot="composer-host"]:has([data-composer-resizing])::before,
+[data-slot="composer-host"]:has([data-composer-resizing])::after {
   visibility: hidden;
 }
-[data-chat-composer-main-surface][data-composer-gliding] {
-  background: transparent !important;
-  backdrop-filter: none !important;
+[data-chat-composer-main-surface][data-composer-resizing] {
+  background: transparent;
+  backdrop-filter: none;
 }
-[data-composer-gliding] > [data-composer-edge] {
+[data-composer-resizing] > [data-composer-edge] {
   pointer-events: none;
   display: block;
   position: absolute;
@@ -416,8 +422,8 @@
   overflow: clip;
   z-index: -1;
 }
-[data-composer-gliding] > [data-composer-edge] > div,
-[data-chat-composer-main-surface][data-composer-gliding]::after {
+[data-composer-resizing] > [data-composer-edge] > div,
+[data-chat-composer-main-surface][data-composer-resizing]::after {
   content: "";
   display: block;
   position: absolute;
@@ -434,7 +440,7 @@
   );
   backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-saturation));
 }
-[data-composer-gliding] > [data-composer-edge] > div {
+[data-composer-resizing] > [data-composer-edge] > div {
   inset: 0;
   height: auto;
   border-top: 1px solid var(--chat-composer-contrast-outline);
@@ -466,7 +472,7 @@
 
 /* The hint waits for the words to be clear of the field. */
 [data-composer-ready] [data-t3-part="prompt-editor"] .text-placeholder {
-  transition: opacity 120ms var(--ease-disclosure);
+  transition: opacity var(--motion-adjust) var(--ease-disclosure);
 }
 [data-prompt-lift] [data-t3-part="prompt-editor"] .text-placeholder {
   opacity: 0;
@@ -478,18 +484,21 @@
 
 /* A sent message on its way (promptMotion.ts): the bubble's own box, with copies of the draft
  * and of the bubble inside it, each clipped to the words that move together. */
-.prompt-flight {
+.prompt-flight,
+.prompt-flight-well {
   position: fixed;
   inset: 0 auto auto 0;
-  z-index: 48;
+  width: 100vw;
+  height: 100vh;
+  z-index: 20;
   pointer-events: none;
   user-select: none;
 }
-.prompt-flight-shell {
+.prompt-flight-shell,
+.prompt-flight-ink {
   position: absolute;
   inset: 0 auto auto 0;
   box-sizing: border-box;
-  overflow: clip;
 }
 .prompt-flight-piece {
   position: absolute;
@@ -507,4 +516,41 @@
 .prompt-flight-text {
   position: relative;
   pointer-events: none;
+}
+
+.delivery-line {
+  font-size: 0.8125rem;
+}
+
+@keyframes response-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .km-transcript .response-enter {
+    animation: response-enter var(--motion-adjust) var(--ease-disclosure) backwards;
+  }
+}
+
+.prompt-flight-ink :is([data-prompt-image], img, [data-send-receipt]) {
+  visibility: hidden;
+}
+
+.km-transcript[data-transcript-style]
+  [data-message-role="user"]
+  > .group
+  > [data-send-slot="text"].bg-message:has([data-user-message-body]),
+.km-transcript [data-message-role="user"] [data-send-slot="text"].bg-message {
+  max-width: 80%;
+  padding: 12px;
+  padding-inline-end: 32px;
+}
+.km-transcript [data-send-slot="photo"] {
+  padding-inline-end: 20px;
+}
+[data-send-slot="photo"] [data-send-receipt] {
+  inset-inline-end: 0;
+  background: var(--message);
 }

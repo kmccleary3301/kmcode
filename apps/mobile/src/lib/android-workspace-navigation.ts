@@ -1,5 +1,4 @@
 import type { NavigationState } from "@react-navigation/native";
-import { isSettingsRoute } from "../features/settings/settings-navigation";
 import { resetRootStack, type RootStackNavigation } from "./root-stack-reset";
 
 // Back follows history; Git confirmations can stack copies of the current thread, so skip those too.
@@ -67,14 +66,13 @@ export function returnToAndroidWorkspaceList(
   resetRootStack(navigation, () => ({ ...state, index, routes: state.routes.slice(0, index + 1) }));
 }
 
-// Keep crossfades inside the pane. A native push extends a stripe over the adjacent list.
+// The fork provides mirrored push resources, independent of the platform default on API 33+.
 export function androidWorkspaceDestinationAnimation(
-  route: { readonly key: string; readonly name: string },
+  route: { readonly name: string },
   usesSplitView: boolean,
+  enabled: boolean,
+  rtl: boolean,
 ) {
-  if (!usesSplitView) return undefined;
-  if (route.name === "Thread" || route.name === "PullRequest" || route.name === "Issue")
-    return "fade" as const;
-  if (route.name === "Settings" || !isSettingsRoute(route.name)) return undefined;
-  return "fade" as const;
+  if (!enabled || usesSplitView || route.name === "Home" || route.name === "Welcome") return "none";
+  return rtl ? "ios_from_left" : "ios_from_right";
 }

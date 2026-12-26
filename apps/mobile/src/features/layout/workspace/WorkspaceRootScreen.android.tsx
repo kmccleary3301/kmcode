@@ -131,21 +131,22 @@ function WorkspaceRoot() {
         ) : (
           <WorkspaceAppBarScope enabled={!layout.usesSplitView}>
             <SafeAreaInsetsContext value={paneInsets}>
-              <WorkspaceTabPanes
-                tabs={TABS}
-                selected={tab}
-                renderTab={(tab) => (
-                  <WorkspaceTabsContext value={paneContext}>
-                    <AndroidHomeFabLayout
-                      disabled={layout.usesSplitView}
-                      reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
-                      onStartNewTask={startNewTask}
-                    >
-                      {renderPane(tab)}
-                    </AndroidHomeFabLayout>
-                  </WorkspaceTabsContext>
-                )}
-              />
+              <AndroidHomeFabLayout
+                disabled={layout.usesSplitView}
+                reserveSafeAreaBottom={!workspaceUsesColumns(tab)}
+                onStartNewTask={startNewTask}
+              >
+                <WorkspaceTabPanes
+                  tabs={TABS}
+                  selected={tab}
+                  renderTab={renderPane}
+                  prewarm={
+                    !layout.usesSplitView && enabled.includes("pullRequests")
+                      ? "pullRequests"
+                      : undefined
+                  }
+                />
+              </AndroidHomeFabLayout>
             </SafeAreaInsetsContext>
           </WorkspaceAppBarScope>
         )}

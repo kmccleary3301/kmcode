@@ -106,10 +106,10 @@ export function HomeRouteScreen() {
   // Android's search field keeps its own open state, which a cleared query would leave open.
   const clearsSearchOnOpen = Platform.OS !== "android" && !layout.usesSplitView;
   const selectThreadRoute = (params: ReactNavigation.RootParamList["Thread"]) => {
-    rememberQuery(searchQuery);
     if (searchQuery !== "" && clearsSearchOnOpen && workspace)
       runWhenHomeCovered(() => workspace.cancelSearch("threads"));
     selectDetail({ name: "Thread", params });
+    rememberQuery(searchQuery);
   };
   const handleSelectThread = (thread: EnvironmentThreadShell) =>
     selectThreadRoute({ environmentId: String(thread.environmentId), threadId: String(thread.id) });

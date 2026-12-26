@@ -4,6 +4,7 @@ import { act, createElement, useContext, useState, type ReactNode } from "react"
 import { createRoot } from "react-dom/client";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 import { AndroidHomeFabLayout } from "../../home/AndroidHomeFab.android";
+import { WorkspaceTabPanes } from "./WorkspaceTabPanes";
 import { WorkspaceRootScreen } from "./WorkspaceRootScreen.android";
 import { WorkspaceTabsContext } from "./WorkspaceTabsContext";
 import {
@@ -159,7 +160,7 @@ vi.mock("react-native-reanimated", async () => {
   };
 });
 vi.mock("../../../components/ui/Motion", () => ({
-  FADE_IN: undefined,
+  PageSettle: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("react-native-safe-area-context", async () => {
   const { createContext, useContext } = await import("react");
@@ -255,6 +256,11 @@ function setup(split: boolean, floating: boolean, state = selected("usage")) {
     module.exports = 1;
   };
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "requestIdleCallback",
+    vi.fn(() => 1),
+  );
+  vi.stubGlobal("cancelIdleCallback", vi.fn());
   return {
     [Symbol.dispose]: () => {
       if (previousXmlExtension) {
@@ -275,6 +281,32 @@ function selected(tab: WorkspaceTab) {
 function pressBack() {
   return [...mocks.backListeners].reverse().some((listener) => listener());
 }
+
+it("warms the list at idle without changing selection or remounting the panes", async () => {
+  using _actEnvironment = setup(false, false, selected("threads"));
+  const node = document.createElement("div");
+  const root = createRoot(node);
+  using _root = { [Symbol.dispose]: () => act(() => root.unmount()) };
+  const render = (tab: WorkspaceTab) =>
+    createElement(WorkspaceTabPanes<WorkspaceTab>, {
+      tabs: ["threads", "pullRequests", "usage"],
+      selected: tab,
+      prewarm: "pullRequests",
+      renderTab: (name) => createElement("span", { id: name }, name),
+    });
+  await act(async () => root.render(render("threads")));
+  const threads = node.querySelector("#threads");
+  expect(threads).not.toBeNull();
+  expect(node.querySelector("#pullRequests")).toBeNull();
+  const idle = vi.mocked(requestIdleCallback).mock.calls[0]![0];
+  await act(async () => idle({ didTimeout: false, timeRemaining: () => 10 }));
+  const pulls = node.querySelector("#pullRequests");
+  expect(pulls).not.toBeNull();
+  expect(node.querySelector("#usage")).toBeNull();
+  await act(async () => root.render(render("pullRequests")));
+  expect(node.querySelector("#pullRequests")).toBe(pulls);
+  expect(node.querySelector("#threads")).toBe(threads);
+});
 
 it("Back from the Pulls tab returns to Threads instead of leaving the app", async () => {
   using _actEnvironment = setup(false, false, selected("pullRequests"));

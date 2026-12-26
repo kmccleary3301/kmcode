@@ -1,3 +1,4 @@
+import { pageCommand } from "../layout/workspace/page-input";
 import { StackActions, useNavigation } from "@react-navigation/native";
 import { msg, useMessages } from "gt-react-native";
 import { Platform } from "react-native";
@@ -137,6 +138,7 @@ export function HardwareKeyboardCommandProvider({
         threadJumpHints.setModifierHeld(command === "threadJumpHold");
         return;
       }
+      pageCommand();
       if (command === "commandPalette") {
         setPaletteOpen(true);
         return;

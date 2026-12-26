@@ -6,9 +6,7 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from "react-native";
-import Animated from "react-native-reanimated";
 import { SafeAreaInsetsContext, useSafeAreaInsets } from "react-native-safe-area-context";
-import { HOLD_OUT } from "../../components/ui/Motion";
 import { ScrollComposeButton } from "../../components/ScrollComposeButton.android";
 import {
   androidHomeFabPosition,
@@ -92,7 +90,6 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
   const bottomClearance = floatingTabsEnabled
     ? insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + size
     : Math.max(workspace?.bottomClearance ?? 0, fabPosition.bottom + size + 16);
-  const leaving = props.holdsOnLeave ? HOLD_OUT : undefined;
   const context =
     active && (floatingTabsEnabled || fabActive) && workspace
       ? { ...workspace, bottomClearance }
@@ -122,12 +119,12 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
         </FabScrollContext>
       </WorkspaceTabsContext>
       {active && floatingTabsEnabled ? (
-        <Animated.View pointerEvents="none" style={StyleSheet.absoluteFill} exiting={leaving}>
+        <View pointerEvents="none" style={StyleSheet.absoluteFill}>
           <FloatingWorkspaceTabsFade />
-        </Animated.View>
+        </View>
       ) : null}
       {showFab ? (
-        <Animated.View pointerEvents="box-none" style={StyleSheet.absoluteFill} exiting={leaving}>
+        <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
           <ScrollComposeButton
             key={`${appearance.baseFontSize}:${fontScale}:${floatingWidth}`}
             size={size}
@@ -141,7 +138,7 @@ export function AndroidHomeFabLayout(props: ComponentProps<typeof SharedAndroidH
                 : fabPosition
             }
           />
-        </Animated.View>
+        </View>
       ) : null}
     </View>
   );

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { keyboardPageChange } from "../../features/layout/workspace/page-input";
+import { useCallback, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Platform, View, type ViewProps } from "react-native";
 import Animated, {
   FadeIn,
@@ -10,7 +11,7 @@ import Animated, {
   withTiming,
   type ExitAnimationsValues,
 } from "react-native-reanimated";
-import { scheduleOnRN } from "react-native-worklets";
+import { scheduleOnRN, scheduleOnUI } from "react-native-worklets";
 
 import { useMobilePresentation } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import { useReduceMotionEnabled } from "../../lib/appState";
@@ -36,10 +37,6 @@ export const LEVEL_TIMING = {
   easing: MOBILE_EASING.enter,
   reduceMotion: ReduceMotion.Never,
 } as const;
-
-// React Native Screens' Android fade, plus a frame or two for the next page to draw.
-const PAGE_FADE_MS = 200;
-const INSTANT = { duration: 0, reduceMotion: ReduceMotion.Never } as const;
 
 // Stationary feedback is safe when the system disables movement.
 export const SHORT_FADE_IN = FadeIn.duration(MOBILE_MOTION.adjust)
@@ -135,16 +132,6 @@ export const PANEL_EXITING = (values: ExitAnimationsValues) => {
   return panelExit(values, 0);
 };
 
-// For chrome that the next page draws in the same place. It stays until that page has faded in
-// under it, so the two never show a gap.
-export function HOLD_OUT() {
-  "worklet";
-  return {
-    initialValues: { opacity: 1 },
-    animations: { opacity: withDelay(PAGE_FADE_MS, withTiming(0, INSTANT), ReduceMotion.Never) },
-  };
-}
-
 export function fadeStyle(visible: boolean) {
   return {
     opacity: visible ? 1 : 0,
@@ -182,37 +169,52 @@ export function DisclosureTurn({
   );
 }
 
-// A change of page or loading state, never a keystroke or streaming delta. Keep the native
-// subtree alive so focus, scroll restoration and a running terminal survive the transition.
+// Loading, filtering and sheet content must not start a second transition.
 export function MotionStage({
-  phase,
-  style,
+  phase: _phase,
   ...props
 }: ViewProps & {
   readonly phase: string | number | boolean;
 }) {
-  // The dim ships in the same commit as the new content. Set from an effect it would land a frame
-  // or two late, after a flash of that content at full strength.
-  const [shown, setShown] = useState(phase);
-  const changing = shown !== phase;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- starts the fade once the dimmed commit exists
-  useEffect(() => {
-    // oxlint-disable-next-line react/set-state-in-effect -- The dimmed frame must commit before the fade starts.
-    if (changing) setShown(phase);
-  }, [changing, phase]);
+  return <View {...props} />;
+}
+
+// A single retained layer owns the settle. A new selection during a settle lands at once.
+export function PageSettle({
+  identity,
+  preview = false,
+  children,
+}: {
+  readonly identity: string | number | null;
+  readonly preview?: boolean;
+  readonly children: ReactNode;
+}) {
+  const { animatePages } = useMobilePresentation();
+  const previous = useRef(identity);
+  const progress = useSharedValue(1);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- send only committed selections to the UI thread, keeping the editor and list mounted
+  useLayoutEffect(() => {
+    const changed = previous.current !== null && identity !== null && previous.current !== identity;
+    previous.current = identity;
+    const play = changed && animatePages && (preview || !keyboardPageChange());
+    scheduleOnUI(() => {
+      "worklet";
+      if (!play || progress.get() < 1) {
+        progress.set(1);
+        return;
+      }
+      progress.set(0);
+      progress.set(withTiming(1, { duration: 160, easing: MOBILE_EASING.enter }));
+    });
+  }, [animatePages, identity, preview, progress]);
+  const style = useAnimatedStyle(() => ({
+    opacity: 0.6 + progress.get() * 0.4,
+    transform: [{ translateY: (1 - progress.get()) * 6 }],
+  }));
   return (
-    <Animated.View
-      {...props}
-      style={[
-        style,
-        {
-          opacity: changing ? 0.32 : 1,
-          transitionProperty: "opacity",
-          transitionDuration: changing ? 0 : MOBILE_MOTION.swap,
-          transitionTimingFunction: MOBILE_TRANSITION.arrive,
-        },
-      ]}
-    />
+    <Animated.View className="flex-1" style={style} needsOffscreenAlphaCompositing>
+      {children}
+    </Animated.View>
   );
 }
 

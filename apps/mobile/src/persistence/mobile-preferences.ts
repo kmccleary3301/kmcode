@@ -1,3 +1,7 @@
+import {
+  readPageTransitions,
+  type PageTransitions,
+} from "../features/layout/workspace/page-transitions";
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { IssueInvolvement, IssueListSort, IssueListState } from "@t3tools/contracts/issue";
@@ -165,6 +169,7 @@ export interface Preferences {
   readonly messageFontId?: MessageFont;
   readonly density?: Density;
   readonly motion?: InterfaceMotion;
+  readonly pageTransitions?: PageTransitions;
   readonly savedLooks?: readonly SavedLook[];
   readonly previousLook?: Look | null;
   readonly monoFontId?: MobileMonoFontId;
@@ -306,6 +311,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     messageFontId?: MessageFont;
     density?: Density;
     motion?: InterfaceMotion;
+    pageTransitions?: PageTransitions;
     savedLooks?: readonly SavedLook[];
     previousLook?: Look | null;
     monoFontId?: MobileMonoFontId;
@@ -445,6 +451,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   if (isMessageFont(parsed.messageFontId)) preferences.messageFontId = parsed.messageFontId;
   if (isDensity(parsed.density)) preferences.density = parsed.density;
   if (isMotion(parsed.motion)) preferences.motion = parsed.motion;
+  if (parsed.pageTransitions !== undefined) {
+    preferences.pageTransitions = readPageTransitions(parsed.pageTransitions);
+  }
   if (Array.isArray(parsed.savedLooks)) {
     preferences.savedLooks = parsed.savedLooks.flatMap((item) => {
       const decoded = decodeSavedLook(item);

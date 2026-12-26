@@ -1,3 +1,4 @@
+import { Platform } from "react-native";
 import { useMemo } from "react";
 import { useMobileMotion } from "../../components/ui/Motion";
 import { MOBILE_EASING } from "../../lib/easing";
@@ -6,7 +7,10 @@ import { MOBILE_EASING } from "../../lib/easing";
 export function useWorkspacePaneTiming() {
   const { reduced, enter } = useMobileMotion();
   return useMemo(
-    () => ({ duration: reduced ? 0 : enter, easing: MOBILE_EASING.sheet }),
+    () => ({
+      duration: reduced || Platform.OS === "android" ? 0 : enter,
+      easing: MOBILE_EASING.sheet,
+    }),
     [enter, reduced],
   );
 }

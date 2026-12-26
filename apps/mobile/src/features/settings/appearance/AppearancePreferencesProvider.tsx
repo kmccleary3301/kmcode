@@ -1,4 +1,19 @@
-import { createContext, startTransition, use, useEffect, useMemo, type ReactNode } from "react";
+import {
+  pageTransitionsEnabled,
+  readPageTransitions,
+  type PageTransitions,
+} from "../../layout/workspace/page-transitions";
+import { setNativePageMotion } from "../../layout/workspace/page-input";
+import { useReduceMotionEnabled } from "../../../lib/appState";
+import {
+  createContext,
+  startTransition,
+  use,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  type ReactNode,
+} from "react";
 import { AppState, Appearance, Platform, useColorScheme } from "react-native";
 
 import Constants from "expo-constants";
@@ -93,6 +108,7 @@ interface AppearancePreferencesContextValue {
   readonly setMessageFontId: (value: MessageFont) => void;
   readonly density: Density;
   readonly motion: InterfaceMotion;
+  readonly pageTransitions: PageTransitions;
   readonly monoFontId: MobileMonoFontId;
   readonly monoFontFamily: string;
   readonly setMonoFontId: (value: MobileMonoFontId) => void;
@@ -118,8 +134,14 @@ const durations = {
   gentle: mobileDesign.motion.disclose,
 };
 
-function presentation(density: Density, motion: InterfaceMotion) {
-  return { density, motion, ...presentationSizes[density], duration: durations[motion] };
+function presentation(density: Density, motion: InterfaceMotion, animatePages = false) {
+  return {
+    density,
+    motion,
+    animatePages,
+    ...presentationSizes[density],
+    duration: durations[motion],
+  };
 }
 
 const PresentationContext = createContext(presentation("balanced", "crisp"));
@@ -373,7 +395,15 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
   };
 
   const density = storedPreferences?.density ?? "balanced";
-  const layout = useMemo(() => presentation(density, motion), [density, motion]);
+  const pageTransitions = readPageTransitions(storedPreferences?.pageTransitions);
+  const reduced = useReduceMotionEnabled();
+  const animatePages = pageTransitionsEnabled(isReady, reduced, motion, pageTransitions);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- native sheets and pops consult the policy before the next screen mounts
+  useLayoutEffect(() => setNativePageMotion(animatePages), [animatePages]);
+  const layout = useMemo(
+    () => presentation(density, motion, animatePages),
+    [density, motion, animatePages],
+  );
   const transcriptStyle = storedPreferences?.transcriptStyle ?? "minimal";
   const preferredMessageFont =
     storedPreferences?.messageFontId ??
@@ -429,6 +459,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMessageFontId,
       density,
       motion,
+      pageTransitions,
       monoFontId,
       monoFontFamily: MOBILE_MONO_FONT_FAMILIES[monoFontId],
       setMonoFontId,
@@ -465,6 +496,7 @@ export function AppearancePreferencesProvider(props: { readonly children: ReactN
       setMessageFontId,
       density,
       motion,
+      pageTransitions,
       monoFontId,
       setMonoFontId,
       setTerminalFontSize,

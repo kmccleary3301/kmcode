@@ -1,3 +1,4 @@
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -126,3 +127,33 @@ describe("mobile preferences state", () => {
     }),
   );
 });
+
+it.effect("restores the confirmed page preference when the next write fails", () =>
+  Effect.gen(function* () {
+    const state = makePreferencesState({
+      load: Effect.succeed({}),
+      savePatch: (patch) =>
+        patch.pageTransitions === "smooth"
+          ? Effect.fail(new MobilePreferences.MobilePreferencesSaveError({ cause: "offline" }))
+          : Effect.succeed(patch),
+    });
+    const registry = AtomRegistry.make();
+    const unmount = registry.mount(state.preferencesAtom);
+    yield* AtomRegistry.getResult(registry, state.preferencesAtom, { suspendOnWaiting: true });
+    const save = (pageTransitions: "smooth" | "instant") =>
+      Effect.promise(() =>
+        runAtomCommand(
+          registry,
+          state.savePreferences,
+          { pageTransitions },
+          { reportFailure: false },
+        ),
+      );
+    yield* save("instant");
+    expect((yield* save("smooth"))._tag).toBe("Failure");
+    const confirmed = yield* AtomRegistry.getResult(registry, state.preferencesAtom);
+    expect(confirmed.pageTransitions).toBe("instant");
+    unmount();
+    registry.dispose();
+  }),
+);

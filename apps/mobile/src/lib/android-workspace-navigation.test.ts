@@ -4,7 +4,11 @@ import {
   androidWorkspaceTabNavigationState,
   type AndroidWorkspaceNavigationTab,
 } from "../features/layout/workspace/android-workspace-tabs";
-import { linkedThreadStep, returnToAndroidWorkspaceList } from "./android-workspace-navigation";
+import {
+  androidWorkspaceDestinationAnimation,
+  linkedThreadStep,
+  returnToAndroidWorkspaceList,
+} from "./android-workspace-navigation";
 import type { RootStackResetAction } from "./root-stack-reset";
 
 const require = NodeModule.createRequire(import.meta.url);
@@ -173,4 +177,22 @@ describe("Android Settings tab", () => {
     expect(names(back)).toEqual(["Home"]);
     expect(back.routes[0]?.key).toBe(previous.routes[0]?.key);
   });
+});
+
+it("pushes compact pages from the trailing edge and never moves the pane boundary", () => {
+  for (const name of [
+    "Thread",
+    "ThreadFiles",
+    "ThreadReview",
+    "ThreadTerminal",
+    "Settings",
+    "SettingsAppearance",
+  ]) {
+    expect(androidWorkspaceDestinationAnimation({ name }, false, true, false)).toBe(
+      "ios_from_right",
+    );
+    expect(androidWorkspaceDestinationAnimation({ name }, false, true, true)).toBe("ios_from_left");
+    expect(androidWorkspaceDestinationAnimation({ name }, true, true, false)).toBe("none");
+    expect(androidWorkspaceDestinationAnimation({ name }, false, false, false)).toBe("none");
+  }
 });

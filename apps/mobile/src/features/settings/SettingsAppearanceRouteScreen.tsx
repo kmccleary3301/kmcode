@@ -1,3 +1,4 @@
+import { PageTransitionsSection } from "./appearance/sections/PageTransitionsSection";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
 import { useGT } from "gt-react-native";
@@ -230,7 +231,12 @@ export function AppearanceLayoutPage() {
           />
         ))}
       </SettingsSection>
-      {Platform.OS === "android" ? <AndroidNavigationAppearanceSection /> : null}
+      {Platform.OS === "android" ? (
+        <>
+          <PageTransitionsSection />
+          <AndroidNavigationAppearanceSection />
+        </>
+      ) : null}
     </AppearancePage>
   );
 }

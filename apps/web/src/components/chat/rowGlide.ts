@@ -90,9 +90,18 @@ export function carryTranscript(scrollNode: HTMLElement, until: number) {
  */
 export function createRowGlide(
   viewport: HTMLElement,
-  isLive: () => boolean,
-  replay = false,
-  keepEnd = isLive,
+  {
+    isLive,
+    keepEnd = isLive,
+    replay = false,
+    transcript = () => null,
+  }: {
+    readonly isLive: () => boolean;
+    readonly keepEnd?: () => boolean;
+    readonly replay?: boolean;
+    /** Which transcript the list shows. One list shows every thread in turn. */
+    readonly transcript?: () => string | null;
+  },
 ): () => void {
   const doc = viewport.ownerDocument;
   const view = doc.defaultView!;
@@ -144,6 +153,20 @@ export function createRowGlide(
   let laidOut = false;
   let rechecking = false;
   let cuts: Animation[] = [];
+  let showing = transcript();
+  /** Nothing seen in one transcript says where to hold the next. */
+  const startOver = () => {
+    if (transcript() === showing) return;
+    showing = transcript();
+    tops.clear();
+    queued = new Map();
+    left = [];
+    wait = undefined;
+    height = 0;
+    owed = 0;
+    reserve(0);
+    scroll = viewport.scrollTop;
+  };
 
   const read = () => {
     const rows: Placed[] = [];
@@ -226,6 +249,7 @@ export function createRowGlide(
   };
 
   const settle = () => {
+    startOver();
     const now = view.performance.now();
     const rows = read();
     for (const cut of cuts) cut.cancel();
@@ -280,12 +304,16 @@ export function createRowGlide(
         const first = [...before].findLast(([, top]) => top <= scroll)?.[0];
         const anchor = rows.find(({ id }) => id === first || (before.get(id) ?? -1) >= scroll);
         const shift = anchor ? Math.min(0, anchor.top - before.get(anchor.id)!) : 0;
-        const floor = Math.max(0, scroll + shift);
+        const seen = viewport.getBoundingClientRect();
+        const lastRow = rows[0]?.cell.parentElement?.getBoundingClientRect().bottom ?? seen.top;
         const edge =
-          endSpace.getBoundingClientRect().bottom -
-          viewport.getBoundingClientRect().bottom +
-          viewport.scrollTop -
-          slack;
+          endSpace.getBoundingClientRect().bottom - seen.bottom + viewport.scrollTop - slack;
+        const place = Math.max(0, scroll + shift);
+        // Everything that was on screen can fold or shrink at once. Holding on would show nothing.
+        const holds =
+          anchor !== undefined &&
+          lastRow - seen.top + viewport.scrollTop - place >= viewport.clientHeight / 3;
+        const floor = holds ? place : 0;
         reserve(Math.max(0, Math.round(floor - edge)));
         // A departing cell can still add scrollable overflow beyond the real end.
         const ceiling = Math.max(floor, edge);
@@ -645,6 +673,7 @@ export function createRowGlide(
   });
   // Hears what the list writes in resize callbacks that run after the probe's.
   const changes = new MutationObserver((records) => {
+    startOver();
     if (view.performance.now() >= toggle.until && !isLive()) {
       tops.clear();
       return;
